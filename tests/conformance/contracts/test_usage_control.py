@@ -1314,7 +1314,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         process, result = self.invoke("usage", "relay", "status", *binding)
         self.assert_result(process, result, action="CheckUsageRelay", exit_code=0,
             status="success", code="hive.usage-relay-current")
-        self.assertEqual(result["data"]["max_slots"], 2)
+        self.assertEqual(result["data"]["max_slots"], 3)
         foreign = (*binding[:-1], "78")
         process, result = self.invoke(*relay, *foreign, "--stdin-json", stdin=json.dumps(answer))
         self.assert_result(process, result, action="RelayUsage", exit_code=3,

@@ -39,8 +39,9 @@ CURRENT = {
     "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
     "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
     "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
-    "run", "project-transition", "product-update", "project-refresh", "advisor",
-    "team-execution", "multi-goal", "orchestrator", "overclock", "custom-subagent-create",
+    "project-transition", "product-update", "project-refresh", "advisor",
+    "orchestrator", "orchestrator-cloud", "overclock",
+        "custom-subagent-create",
 }
 
 
@@ -131,16 +132,16 @@ class Phase3SchemaContract(unittest.TestCase):
         self.assertEqual(logo[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", logo[16:24]), (512, 512))
 
-    def test_codex_plugin_declares_one_project_sync_session_hook(self) -> None:
+    def test_codex_plugin_declares_only_project_sync_and_automatic_handoff_hooks(self) -> None:
         manifest = json.loads(
             (
                 ROOT / "harness/plugins/aigent-hive/.codex-plugin/plugin.json"
             ).read_text(encoding="utf-8")
         )
         events = manifest["hooks"]["hooks"]
-        self.assertEqual(set(events), {"SessionStart"})
+        self.assertEqual(set(events), {"SessionStart", "Stop"})
         groups = events["SessionStart"]
-        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(groups), 2)
         self.assertEqual(
             groups[0]["hooks"],
             [
@@ -151,6 +152,20 @@ class Phase3SchemaContract(unittest.TestCase):
                 }
             ],
         )
+        # OV170-239: the automatic handoff at the start and the end of a session's work.
+        for event, group in (("SessionStart", groups[1]), ("Stop", events["Stop"][0])):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    group["hooks"],
+                    [
+                        {
+                            "type": "command",
+                            "command": f"hive run auto-handoff hook --host codex --event {event} --stdin-json",
+                            "timeout": 10,
+                        }
+                    ],
+                )
+        self.assertEqual(len(events["Stop"]), 1)
 
     def test_current_catalog_is_machine_readable_and_exact(self) -> None:
         catalog = yaml.safe_load((SKILLS / "catalog.yml").read_text(encoding="utf-8"))

@@ -69,7 +69,7 @@ pub(crate) enum AutomaticKind {
     LoopIteration,
     /// `hive run resume`.
     RunResume,
-    /// A `team-execution` or `multi-goal` lane, or the next step of a `hive msg flow`.
+    /// A worker of the `hive msg` mediation, including the next step of a `hive msg flow`.
     Lane,
     /// A run woken by a schedule.
     Scheduled,
@@ -261,26 +261,40 @@ fn refusal(code: &str, reason: impl std::fmt::Display) -> AdapterError {
     AdapterError::Safety(format!("{code}: {reason}"))
 }
 
-/// The relay rule for a Claude session without a fresh local measurement (decision 35).
+/// The relay rule for a Claude session without a usable measurement (decision 35). A snapshot
+/// the policy accepted answers by itself, also one held past its age (OV170-240).
 fn relay_refusal(
     request: &AutomaticRequest<'_>,
     snapshot: Option<&usage::NormalizedSnapshot>,
 ) -> Result<(), AdapterError> {
-    if request.host != "claude"
-        || snapshot.is_some_and(|snapshot| {
-            snapshot.source_confidence != MeasurementTrust::AgentRelayed.as_str()
-        })
-    {
+    if request.host != "claude" || snapshot.is_some() {
         return Ok(());
     }
-    let target = PinnedTarget::open(request.target)?;
-    let binding = bind_session(
-        &ParsedBinding {
-            session_id: request.session_id.to_owned(),
-            process_id: request.process_id,
-        },
-        "claude",
-    );
+    let parsed = ParsedBinding {
+        session_id: request.session_id.to_owned(),
+        process_id: request.process_id,
+    };
+    // The Hive source repository keeps its relay in the user root, keyed by the folder, where
+    // `hive usage relay` writes it (OV170-235).
+    let source = PinnedTarget::open_usage(request.target)?
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_some();
+    let (target, binding) = if source {
+        let mut scope = None;
+        let Some((inspected, runtime, global)) =
+            super::claude_runtime(request.target, request.user_root, &mut scope)?
+        else {
+            return Ok(());
+        };
+        let binding =
+            super::bind_runtime_session(&parsed, "claude", &inspected, global, Some(&runtime))?;
+        (runtime, binding)
+    } else {
+        (
+            PinnedTarget::open(request.target)?,
+            bind_session(&parsed, "claude"),
+        )
+    };
     let relayed = relay::read_snapshot(&target, &binding, SystemTime::now());
     match relay::slot_admission(false, &relayed, u8::MAX) {
         Ok(_) => Ok(()),
@@ -290,10 +304,7 @@ fn relay_refusal(
         )),
         Err(relay::SlotRefusal::RelayRequired) => Err(refusal(
             relay::RELAY_REQUIRED,
-            format!(
-                "this session has no local usage measurement and no relay from the last 120 seconds, so automatic work starts nothing. Fix: in the terminal let the status line record a reading; in the desktop app {}",
-                relay::RELAY_STEPS
-            ),
+            "this session has no usage measurement of its own yet, so automatic work starts nothing. The Hive plugin records one after a Claude response",
         )),
     }
 }
@@ -447,7 +458,7 @@ pub(crate) struct UsageView {
     pub(crate) state: Option<String>,
     /// The slots usage protection allows without overclock.
     pub(crate) slots: Option<u8>,
-    /// The measurement-trust limit: relayed values, unknown pace or the structural exception.
+    /// The measurement-trust limit: unknown pace or the structural exception.
     pub(crate) measurement_cap: Option<u8>,
 }
 
@@ -492,7 +503,6 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
                     measurement_cap: measurement_cap(
                         &judged.preflight,
                         exception.map(|(slots, _)| slots),
-                        request.user_root,
                     ),
                 },
             }
@@ -502,46 +512,32 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
 
 impl AutomaticAuthorization {
     /// The measurement-trust limit of this check, which overclock keeps (OV170-197).
-    pub(crate) fn measurement_cap(&self, user_root: Option<&Path>) -> Option<u8> {
+    pub(crate) fn measurement_cap(&self) -> Option<u8> {
         let exception = self.permit.as_ref().and_then(|permit| {
             (permit.usage_code == exception::STRUCTURAL_EXCEPTION)
                 .then_some(permit.allowed_slots)
                 .flatten()
         });
-        measurement_cap(&self.preflight, exception, user_root)
+        measurement_cap(&self.preflight, exception)
     }
 }
 
 /// Overclock keeps these limits (design "사용량 보호와의 관계"): the structural exception's
-/// cap, `relayed_max_slots` for a relayed measurement, and `unknown_pace_slots` when a limit's
-/// length is unknown. The smallest applies; `None` when none does.
-fn measurement_cap(
-    preflight: &DispatchPreflight,
-    exception: Option<u8>,
-    user_root: Option<&Path>,
-) -> Option<u8> {
-    let relayed = preflight.observed().is_some_and(|snapshot| {
-        snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str()
-    });
+/// cap, and `unknown_pace_slots` when a limit's length is unknown. The smallest applies; `None`
+/// when none does. A relayed measurement adds none (OV170-244): the automatic check already
+/// refuses a relay older than 120 seconds, so every claim still rests on a fresh reading.
+fn measurement_cap(preflight: &DispatchPreflight, exception: Option<u8>) -> Option<u8> {
     kept_cap(
         exception,
-        relayed.then(|| relay::relayed_max_slots(user_root)),
         preflight.result.data.as_ref().map(|data| &data["auto"]),
     )
 }
 
-/// [`measurement_cap`] from its parts: `relayed_max_slots` only for a relayed measurement, and
-/// the `auto` bundle of the usage result.
-pub(super) fn kept_cap(
-    exception: Option<u8>,
-    relayed_max_slots: Option<u8>,
-    auto: Option<&Value>,
-) -> Option<u8> {
+/// [`measurement_cap`] from its parts: the structural exception and the `auto` bundle of the
+/// usage result.
+pub(super) fn kept_cap(exception: Option<u8>, auto: Option<&Value>) -> Option<u8> {
     let mut caps = Vec::new();
     caps.extend(exception);
-    caps.extend(relayed_max_slots.map(|slots| {
-        hive_core::usage_guard::relay::cap_slots(u8::MAX, MeasurementTrust::AgentRelayed, slots)
-    }));
     if let Some(auto) = auto {
         let unknown = auto["windows"].as_array().is_some_and(|windows| {
             windows
@@ -572,6 +568,32 @@ fn disk_floor(request: &AutomaticRequest<'_>) -> Result<(), AdapterError> {
 }
 
 static PERMIT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// The folder whose `.hive/runtime/` keeps the permits of automatic work started for `target`:
+/// the project itself, or the user root for the Hive source repository (`hive-source.json`),
+/// which never gets a `.hive` folder (OV170-235). The owner check names the target, so permits
+/// of several targets in one user root never mix.
+pub(super) fn permit_runtime(
+    target: &Path,
+    user_root: Option<&Path>,
+) -> Result<PinnedTarget, AdapterError> {
+    let inspected = PinnedTarget::open_usage(target)?;
+    if inspected
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_none()
+    {
+        return PinnedTarget::open(target);
+    }
+    let user_root = match user_root {
+        Some(user_root) => user_root.to_path_buf(),
+        None => crate::user_install::resolve_user_root_path().map_err(|reason| {
+            AdapterError::Input(format!(
+                "the Hive source repository keeps usage permits in the user root, which could not be found: {reason}; pass --user-root"
+            ))
+        })?,
+    };
+    PinnedTarget::open(&user_root)
+}
 
 fn permit_path(permit_id: &str) -> Result<PathBuf, AdapterError> {
     let hex = permit_id
@@ -651,7 +673,7 @@ fn issue(
         consumed_at_unix_seconds: None,
         report_label: exception.map(|(_, label)| label.to_owned()),
     };
-    let target = PinnedTarget::open(request.target)?;
+    let target = permit_runtime(request.target, request.user_root)?;
     prune(&target, issued / 1000);
     let path = permit_path(&record.permit_id)?;
     let bytes =
@@ -703,7 +725,7 @@ pub(super) fn consume_at(
     now_millis: u64,
 ) -> Result<PermitRecord, AdapterError> {
     check_task_id(owner.task_id)?;
-    let target = PinnedTarget::open(owner.target)?;
+    let target = permit_runtime(owner.target, owner.user_root)?;
     let path = permit_path(permit_id)?;
     let bytes = target
         .read_optional(&path, MAX_PERMIT_BYTES)?
@@ -738,7 +760,12 @@ pub(super) fn consume_at(
             format!("the permit expired {PERMIT_SECONDS} seconds after it was issued; check again"),
         ));
     }
-    let config = read_effective_config(&target, owner.user_root, Some(owner.host))?;
+    // The policy is the target's own, wherever its permits are kept (OV170-235).
+    let config = read_effective_config(
+        &PinnedTarget::open_usage(owner.target)?,
+        owner.user_root,
+        Some(owner.host),
+    )?;
     if effective_policy_digest(&config)? != record.policy_digest {
         return Err(AdapterError::Conflict(format!(
             "{PERMIT_POLICY_CHANGED}: the usage policy changed after the permit was issued; check again"
@@ -973,9 +1000,7 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            if code == relay::RELAY_REQUIRED {
-                relay::RELAY_STEPS
-            } else if code == exception::STRUCTURALLY_UNAVAILABLE {
+            if code == exception::STRUCTURALLY_UNAVAILABLE {
                 exception::GRANT_STEPS
             } else {
                 "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes"

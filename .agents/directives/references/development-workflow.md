@@ -25,23 +25,46 @@ Maintainer decision, 2026-12-17:
   paths for it, and raise no compatibility objection.
 - Test-channel installs are not owed migration.
 
-## Cloud first
+## Where work runs
 
-Owner of `gate/local-task` (maintainer, 2026-12-18). Reason: the maintainer's Windows PC is off
-most of the time to save electricity.
+Owner of `gate/delegation` (maintainer, 2026-12-21). It replaces the cloud-first default of
+2026-12-18.
+
+- When to delegate (maintainer, 2026-12-23): work directly by default. Delegate only sizeable,
+  independent tasks, such as unrelated modules or a wide multi-file investigation, not work that
+  takes a handful of tool calls. Reason: a handoff costs time and usage, and detail gets lost.
+- Default: work runs on this computer. An orchestrator delegates each such task to a local worker
+  session here, in its own worktree at medium effort ([Sessions](#sessions)). It starts no cloud
+  session, cloud scheduled task, cloud routine or `cloud-worker` issue. Reason: the maintainer
+  chose local sessions as the delegation default; cloud-first tasking belongs to one Skill.
+- Cloud work runs only when the user explicitly calls
+  [`orchestrator-cloud`](../../../harness/skills/orchestrator-cloud/SKILL.md) or asks for cloud
+  workers in the current message, and only for that run. Then the [cloud rules](#cloud-rules)
+  apply as well.
+- An OS-specific test runs now only when it can be automated without a real machine of that OS
+  (mocked platform behavior, or a CI runner of that OS). Otherwise add it to
+  [deferred OS checks](../../../docs/plans/backlog/deferred-os-checks.md) with its item ID, and
+  run that OS's whole list at once when a machine with it is available; meanwhile finish
+  everything the current machine can do (maintainer, 2026-12-21). Reason: one batch per machine
+  wastes no PC time and no check gets lost.
+
+### Cloud rules
+
+These rules apply only during an `orchestrator-cloud` run (maintainer, 2026-12-18, scoped
+2026-12-21). Reason: such a run keeps going while the maintainer PC is off to save electricity.
 
 - "Cloud" means Claude cloud sessions and GitHub Actions. Work that can run in either runs there,
   never on the maintainer PC.
-- Every workflow, current and future, first splits its work into cloud tasks and local tasks.
-  Cloud tasks go first; local tasks wait until the PC is on.
+- The run first splits its work into cloud tasks and local tasks. Cloud tasks go first; local
+  tasks wait until the PC is on.
 - A local task needs that specific PC: installing a test release on it, its real user settings
   (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.hive`), backups to its `F:` drive, real host app
   sessions (Claude desktop, Codex, Antigravity), the Whale browser, or offline signing keys.
-- Each local task is one GitHub issue labelled `local-task` with exact steps, why it is local and
-  what it blocks. When the PC is on, the maintainer reviews the open issues and approves; then an
-  agent runs the approved tasks under the [05](../05-security-safety.md) backup rules. Never run a
-  local task without that approval. Hand the maintainer only steps an agent cannot run
-  ([Sessions](#sessions)).
+- Each local task the cloud coordinator leaves is one GitHub issue labelled `local-task` with
+  exact steps, why it is local and what it blocks. When the PC is on, the maintainer reviews the
+  open issues and approves; then an agent runs the approved tasks under the
+  [05](../05-security-safety.md) backup rules. Never run a `local-task` issue without that
+  approval. Hand the maintainer only steps an agent cannot run ([Sessions](#sessions)).
 - A cloud scheduled coordinator may review and merge PRs into `develop` while the PC is off, each
   after review and green CI on the exact head SHA. It runs only while development is in progress
   and stops when no cloud-doable work remains. Reason: an idle schedule spends usage for nothing.
@@ -53,6 +76,25 @@ most of the time to save electricity.
   text. The PR-body check (`branch-policy.py text --pr-body`) therefore exempts exactly one
   trailing host footer block and nothing else (maintainer, 2026-12-18). The watermark rule
   itself: [Git commits](git-commits.md).
+- One issue per task: every cloud task is one GitHub issue handled by one cloud worker session.
+  - Cloud work: an issue labelled `cloud-worker`, set when the issue is created. Three worker
+    routines (A, B and C) wake every hour at :15, :35 and :55 Seoul time; each claims the oldest
+    `cloud-worker` issue with no `claimed` label and works it in one session, or ends at once when
+    none is waiting. A new issue therefore waits up to about 20 minutes (maintainer, 2026-12-19).
+    Reason: an issue the cloud coordinator opens through the Claude GitHub App never starts the
+    `issues.opened` routine; only issues opened from the maintainer's PC did. An issue opened from
+    the PC still starts a worker at once.
+  - The cloud coordinator never does a `cloud-worker` issue's work itself and never closes and
+    reopens an issue to restart it. An issue still without `claimed` two hours after it opened is
+    listed as "unclaimed worker issues" in the coordinator's RUN END comment on the coordinator
+    log, and the local coordinator fixes the routines. When the cloud coordinator stops for good,
+    the routines to turn off are the coordinator and worker routines A, B and C.
+  - PC work: a `local-task` issue as above. When the PC is on, the local coordinator starts one
+    local worker session per approved issue, at medium effort in its own worktree. An issue that
+    needs only the maintainer's own action, such as moving a signing key to USB, starts no session.
+  - The issue body is the brief and stands alone (see [Sessions](#sessions)).
+  - A worker on an issue marks it `claimed` with a `CLAIMED` comment and reports results as an
+    issue comment, besides the worker rules in [Sessions](#sessions).
 
 ## Sessions
 
@@ -66,31 +108,17 @@ The split into two session roles is permanent.
   as a single agent. Each worker has its own worktree and branch from the latest `develop`
   ([06](../06-session-coordination.md) rule 7). Parallel tasks may touch the same files
   ([Parallel work and conflicts](#parallel-work-and-conflicts)).
-- One issue per task (maintainer, 2026-12-18): every piece of work is one GitHub issue handled by
-  one separate worker session, which the maintainer can see, answer and run in parallel in the
-  Claude app. Reason: the maintainer follows and answers each task in its own session.
-  - Cloud work: an issue labelled `cloud-worker`, set when the issue is created. Three worker
-    routines (A, B and C) wake every hour at :15, :35 and :55 Seoul time; each claims the oldest
-    `cloud-worker` issue with no `claimed` label and works it in one session, or ends at once when
-    none is waiting. A new issue therefore waits up to about 20 minutes (maintainer, 2026-12-19).
-    Reason: an issue the cloud coordinator opens through the Claude GitHub App never starts the
-    `issues.opened` routine; only issues opened from the maintainer's PC did. An issue opened from
-    the PC still starts a worker at once.
-  - The cloud coordinator never does a `cloud-worker` issue's work itself and never closes and
-    reopens an issue to restart it. An issue still without `claimed` two hours after it opened is
-    listed as "unclaimed worker issues" in the coordinator's RUN END comment on the coordinator
-    log, and the local coordinator fixes the routines. When the cloud coordinator stops for good,
-    the routines to turn off are the coordinator and worker routines A, B and C.
-  - PC work: an issue labelled `local-task`. When the PC is on, the local coordinator starts one
-    local worker session per issue, at medium effort in its own worktree. An issue that needs only
-    the maintainer's own action, such as moving a signing key to USB, starts no session.
-  - The issue body stands alone: goal, exact steps, files or area, done criteria, checks, branch
-    name, and which shared document the worker may edit (normally none).
-  - A worker, cloud or local, marks the issue `claimed` with a `CLAIMED` comment, changes only its
-    task's files, reports results as an issue comment, asks its questions in its own session,
-    posts important answers to the Decision inbox, and opens a non-draft PR into `develop`. The
-    coordinator merges it.
-  - The coordinator starts no worker session in any other way. Agent tool subagents serve only
+- One worker session per delegated task (maintainer, 2026-12-18): each task worth delegating
+  ([Where work runs](#where-work-runs)) is handled by one separate worker session, which the maintainer can see, answer and run in parallel in the Claude
+  app. Reason: the maintainer follows and answers each task in its own session. By default it is a
+  local session on this computer ([Where work runs](#where-work-runs)); only an
+  `orchestrator-cloud` run uses cloud sessions and task issues ([Cloud rules](#cloud-rules)).
+  - The brief stands alone: goal, exact steps, files or area, done criteria, checks, branch name,
+    and which shared document the worker may edit (normally none).
+  - A worker, local or cloud, changes only its task's files, asks its questions in its own
+    session, posts important answers to the Decision inbox, and opens a non-draft PR into
+    `develop`. The orchestrator merges it.
+  - The orchestrator starts no worker session in any other way. Agent tool subagents serve only
     small helper work.
 - Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker
   session and subagent runs at medium effort; pass the effort explicitly on each launch, because a
@@ -135,8 +163,8 @@ The split into two session roles is permanent.
 - Never hand the user a step you can run, such as git, install, hook or cleanup commands: run it
   yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
   drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
-  never park it in a plan or notes; a local task alone waits as its `local-task` issue
-  ([Cloud first](#cloud-first)). A step waiting only for a merge is your own follow-up after the
+  never park it in a plan or notes; under `orchestrator-cloud` a PC-only task alone waits as its
+  `local-task` issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
   merge. Reason: PR #363 ended with four git commands its worker could have run (maintainer,
   2026-12-18, OV170-203).
 
@@ -163,8 +191,9 @@ release to the user.
 Parallel work never loses a document.
 
 - Each feature task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
-- Shared documents have one owner, the coordinator session (maintainer, 2026-12-18): the cloud
-  coordinator, or the orchestrator session on the maintainer PC while no cloud coordinator runs.
+- Shared documents have one owner, the coordinator session (maintainer, 2026-12-18): the
+  orchestrator session on this computer, or the cloud coordinator during an `orchestrator-cloud`
+  run.
   Shared documents are `docs/state/`, `docs/plans/`, `docs/decisions/`, `AGENTS.md`, `CLAUDE.md`,
   `.agents/directives/` and `.agents/skills/`, with their `.claude/` copies. Other sessions change
   only the files of their own task. When a worker PR touches a shared document, the coordinator
@@ -233,11 +262,12 @@ this section says how.
 - Install every numbered test release on that PC right after it is published. This is standing
   maintainer approval under `gate/release-approval`: do not ask again for the version or for its
   issue. Reason: the PC is off most of the time, and a test not yet verified there blocks stable.
-- It is a local task: right after publication open one GitHub issue labelled `local-task` for the
-  version, with the steps below, and run it the next time the PC is on. Cloud work never waits
-  for it.
-- Run the steps in order and stop at the first failure; report it on the issue and keep the issue
-  open. Reason: an install over a missing or bad backup can lose the maintainer's settings.
+- Run it on that PC right after publication. Only when an `orchestrator-cloud` run published the
+  version while the PC is off, open one GitHub issue labelled `local-task` for the version with
+  the steps below and run it the next time the PC is on; cloud work never waits for it
+  ([Cloud rules](#cloud-rules)).
+- Run the steps in order and stop at the first failure; report it (on the issue, if any, and keep
+  that issue open). Reason: an install over a missing or bad backup can lose the maintainer's settings.
   1. Backup: copy `~/.hive`, `~/.claude/settings.json`, `~/.claude/CLAUDE.md`,
      `~/.codex/AGENTS.md` and the guidance files under `~/.gemini` (such as `GEMINI.md`) to a new
      dated folder `F:\hive-backups\<YYYY-MM-DD>-<version>\`. Verify that every file is there with
@@ -248,7 +278,7 @@ this section says how.
   3. Check: `hive --version` shows that version; the files backed up in step 1 keep the user's own
      content, with changes only inside Hive marker blocks or Hive paths; `hive doctor` passes and
      each host Hive set up on that PC (Claude, Codex, Antigravity) reports connected.
-- Record the results and the backup path on the issue, then close it.
+- Record the results and the backup path in the run's report, or on the issue and then close it.
 - The stable release, the `main` merge, the stable tag and npm `latest` stay outside this
   approval; each needs the maintainer's explicit go for that version (`gate/release-approval`).
 

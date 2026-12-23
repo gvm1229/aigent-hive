@@ -1,13 +1,24 @@
 {
-  "expires": "2028-12-17",
-  "issued": "2026-12-17",
+  "expires": "2028-12-21",
+  "issued": "2026-12-22",
   "min_serial": 1,
-  "recovery_key_id": "mt-recovery-2026",
-  "revoked_key_ids": [],
+  "recovery_key_id": "mt-recovery-2026-2",
+  "revoked_key_ids": [
+    "mt-2026-a",
+    "mt-2026-b"
+  ],
   "schema": "hive.model-table.trust/v1",
   "signing_keys": [
-    {"key_id": "mt-2026-a", "public_key": "cPsDezJ/WX++EJpqWNzs4VnD+eNSGnOnsChtqviH6+s=", "status": "active"},
-    {"key_id": "mt-2026-b", "public_key": "VjUT7xRtvhp6Nkc4/QZS03DwC0BlLy0thij7nAZ0v58=", "status": "standby"}
+    {
+      "key_id": "mt-2026-c",
+      "public_key": "ifcS9Z0u6ujdbCX4GaeqGLiLMLp8l2KRKscSG+ZHC7w=",
+      "status": "active"
+    },
+    {
+      "key_id": "mt-2026-d",
+      "public_key": "xbw2hngyny4jZr/NfYisD2qO5pEfjpRQAszprBGHGBA=",
+      "status": "standby"
+    }
   ],
-  "trust_epoch": 1
+  "trust_epoch": 2
 }

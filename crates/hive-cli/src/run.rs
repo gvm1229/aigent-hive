@@ -1,4 +1,5 @@
 use super::{emit_action_result, ActionResult, Evidence};
+mod auto_handoff;
 pub(crate) mod policy_review;
 use crate::usage::{
     qualify_and_dispatch_snapshot, AutomaticDispatchError, SensorError, UsageGuardEvidence,
@@ -48,6 +49,8 @@ Inspect a durable run, or prepare one session-bound automatic authorization with
 USAGE:
     hive run resume --target <dir> --run <run-id> --capabilities <fresh-json> [--dispatch-intent manual|automatic] [--account-digest <sha256:...>] [--session-id <host-session-id> --process-id <positive-u32>] [--user-root <dir>] [--role <role-id> [--threshold <0..99>]] [--output json]
     Automatic preparation requires --session-id, --process-id, and --role. Manual inspection remains read-only.
+    hive run resume --target <dir> [--user-root <dir>] [--output json]
+    Without a run, read the handoff Hive saved automatically for ordinary work in this folder.
 ";
 const CLOSURE_USAGE: &str = "\
 Calculate whether one durable Hive run may finish without spawning or mutation.
@@ -1387,6 +1390,12 @@ pub(crate) fn run_run(arguments: &[String]) -> ExitCode {
     {
         return policy_review::run(&arguments[1..]);
     }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "auto-handoff")
+    {
+        return auto_handoff::run(&arguments[1..]);
+    }
     if arguments == ["checkpoint", "--help"] {
         print!("{CHECKPOINT_USAGE}");
         return ExitCode::SUCCESS;
@@ -1410,7 +1419,9 @@ pub(crate) fn run_run(arguments: &[String]) -> ExitCode {
         ),
         Some("resume") => (
             "ResumeWork",
-            parse_resume_arguments(&arguments[1..]).and_then(|parsed| resume(&parsed)),
+            auto_handoff::resume_ordinary(&arguments[1..]).unwrap_or_else(|| {
+                parse_resume_arguments(&arguments[1..]).and_then(|parsed| resume(&parsed))
+            }),
         ),
         Some("closure") => (
             "CheckRunClosure",

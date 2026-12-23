@@ -44,14 +44,12 @@ EXPECTED_SKILLS = frozenset(
         "ship",
         "amend-directive",
         "user-setup",
-        "run",
         "project-transition",
-        "multi-goal",
         "product-update",
         "project-refresh",
         "advisor",
-        "team-execution",
         "orchestrator",
+        "orchestrator-cloud",
         "overclock",
     }
 )
@@ -284,6 +282,43 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn(rule, flat)
         self.assertLessEqual(len(source.splitlines()), 120)
 
+    def test_orchestrator_keeps_workers_local_and_cloud_work_needs_orchestrator_cloud(self) -> None:
+        """OV170-236: orchestrator never starts cloud sessions; orchestrator-cloud is explicit-only."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            orchestrator = " ".join((root / "orchestrator" / "SKILL.md").read_text(encoding="utf-8").split())
+            for rule in (
+                "as local sessions on this computer",
+                "`start_session` with a local target",
+                "never a cloud session, cloud scheduled task or cloud-agent issue",
+                "the user calls `orchestrator-cloud` for those",
+            ):
+                self.assertIn(rule, orchestrator)
+        body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator-cloud" / "SKILL.md").read_bytes(), body)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual(
+                {path.relative_to(root / "orchestrator-cloud").as_posix() for path in (root / "orchestrator-cloud").rglob("*") if path.is_file()},
+                {"SKILL.md", "agents/openai.yaml"},
+            )
+        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator-cloud").iterdir()], ["SKILL.md"])
+        metadata = (SKILL_ROOT / "orchestrator-cloud" / "agents" / "openai.yaml").read_bytes()
+        self.assertIn(b"allow_implicit_invocation: false", metadata)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator-cloud" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message",
+            "never infer it from parallel work, speed, or a large backlog",
+            "follow every section there",
+            "`start_session` with `target: \"cloud\"`",
+            "Cloud and local workers share one slot record and one cap",
+            "Never fall back silently",
+            "Never run `hive overclock on`",
+        ):
+            self.assertIn(rule, flat)
+        self.assertLessEqual(len(body.splitlines()), 60)
+
     def test_overclock_copies_match_and_only_an_explicit_request_turns_it_on(self) -> None:
         """OV170-197 (OC-24): one overclock body in four places; agents never turn it on themselves."""
         body = (SKILL_ROOT / "overclock" / "SKILL.md").read_bytes()
@@ -490,9 +525,6 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "knowledge-promote": "knowledge-manage",
             "knowledge-transfer": "knowledge-manage",
             "knowledge-scan": "knowledge-capture",
-            "run-checkpoint": "run",
-            "run-handoff": "run",
-            "run-resume": "run",
             "adversarial-judge": "advisor",
             "judge-evidence": "advisor",
         }
@@ -520,10 +552,41 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 )
         for current_name in set(merged.values()):
             self.assertNotIn(current_name, retired)
+        # OV170-238: Skills the user never calls were retired into the Skill that owns the work.
+        for old_name, owner in {
+            "team-execution": "orchestrator", "multi-goal": "orchestrator", "run": "athena",
+        }.items():
+            self.assertEqual(retired[old_name], owner)
+            self.assertEqual(events[old_name]["removed_in"], "0.17.0")
+            self.assertEqual(events[old_name]["replacement"], owner)
+            for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                self.assertFalse((root / old_name).exists())
+        for old_name in ("run-checkpoint", "run-handoff", "run-resume"):
+            self.assertEqual(retired[old_name], "athena")
         self.assertEqual(
             hashlib.sha256((SKILL_ROOT / "retired-names.yml").read_bytes()).hexdigest(),
             hashlib.sha256((SKILL_ROOT / "retired-names.yml").read_bytes()).hexdigest(),
         )
+
+    def test_retired_skill_procedures_moved_to_athena_and_poseidon(self) -> None:
+        """OV170-238: `hive run`, `hive role handoff`, `hive msg` and `hive stop` keep a procedure."""
+        moved = {
+            "athena": {"checkpoint.md": "hive run checkpoint", "handoff.md": "hive role handoff",
+                       "resume.md": "hive run resume", "policy-review.md": "hive run policy-review"},
+            "poseidon": {"mediation.md": "hive msg claim"},
+        }
+        for skill, references in moved.items():
+            for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                body = (root / skill / "SKILL.md").read_text(encoding="utf-8")
+                folder = root / skill / "references"
+                self.assertEqual({path.name for path in folder.iterdir()}, set(references))
+                for name, command in references.items():
+                    self.assertIn(f"(references/{name})", body)
+                    self.assertIn(command, (folder / name).read_text(encoding="utf-8"))
+                    self.assertEqual((folder / name).read_bytes(),
+                                     (SKILL_ROOT / skill / "references" / name).read_bytes())
+        poseidon = (SKILL_ROOT / "poseidon/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("hive usage authorize --kind lane|retry|advisor", poseidon)
 
 
 if __name__ == "__main__":

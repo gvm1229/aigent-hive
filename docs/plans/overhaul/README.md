@@ -31,7 +31,7 @@
 - 단계 5: 2026-11-15 cloud 세션 시작, `feature/overhaul-5-0.15.3-memory`. [시작 근거](../../research/overhaul/OV153-001.md), local 단계는 [실행 장소](venue.md) 넘기기. OV153-001–009 완료(검토·develop 병합·0.15.3-test.1 세 OS 수용), OV153-010–017 완료, 2026-11-20 정식 0.15.3·PC 설치·단계 브랜치 삭제([정식 근거](../../research/overhaul/OV153-010.md))
 - 단계 6: 2026-11-20 cloud 세션 시작, `feature/overhaul-6-0.16.0-mediation`. [시작 근거](../../research/overhaul/OV160-001.md), local 단계는 [실행 장소](venue.md) 넘기기. OV160-001–010 완료(검토·develop 병합·0.16.0-test.1 세 OS 수용), OV160-012는 [local 넘기기](../../research/overhaul/OV160-local-handoff.md)
 - 단계 7: 2026-11-28 유지관리자 0.17.0 승인, cloud 세션 시작, 단계 7 브랜치(이름에 0.17.0에서 없앤 옛 루프 이름이 들어 있어 표기 생략)(2026-12-11부터 작업 브랜치로 대체). 행동 기준 `autonomous-workflow`, local 단계는 [실행 장소](venue.md) 넘기기, 정식은 별도 승인
-- 단계 4: 기존 구현 8/8·검토 수정 012 완료, 계획 14/17, [최우선 CLI·설명·정정 013–017](../active/0.15.1-human-output.md) 추가. [검토 전 근거](../../research/overhaul/stage-4-implementation.md)·[REQUEST CHANGES 수정과 측정](../../research/overhaul/stage-4-review.md), 현재 요청의 태그·게시·병합 제외
+- 단계 4: 기존 구현 8/8·검토 수정 012 완료, 계획 14/17, [최우선 CLI·설명·정정 013–017](../../archive/plans/0.15.1-human-output.md) 추가. [검토 전 근거](../../research/overhaul/stage-4-implementation.md)·[REQUEST CHANGES 수정과 측정](../../research/overhaul/stage-4-review.md), 현재 요청의 태그·게시·병합 제외
 
 ## 승인
 
@@ -110,19 +110,19 @@
 | --- | --- | --- | --- | ---: |
 | 0 저장소 정리 | [repo-cleanup.md](repo-cleanup.md) | 없음 | 없음 | 10/10 |
 | 1 0.14.1 수정판 | [overhaul-0.14.1.md](../../archive/plans/overhaul-0.14.1.md) | 있음 | 단계 0 develop 병합·버전 승인 | 11/11 |
-| 1b 0.14.2 수정판 | [overhaul-0.14.2.md](../active/overhaul-0.14.2.md) | 있음 | 단계 1 병합·2026-11-12 승인 | 8/8 |
+| 1b 0.14.2 수정판 | [overhaul-0.14.2.md](../../archive/plans/overhaul-0.14.2.md) | 있음 | 단계 1 병합·2026-11-12 승인 | 8/8 |
 | 2 기준선·공식 확장점 결정 | [baseline-experiments.md](baseline-experiments.md) | 없음 | 0.14.2 정식·정리 | 10/10 처리 |
-| 3 0.15.0 작업 전달 | [0.15.0-orchestrator.md](../active/0.15.0-orchestrator.md) | 있음 | 단계 2 병합·OVX-009 결정, 첫 검증 OV150-001 | 6/6 |
-| 3 0.15.0 하위 기능 | [0.15.0-subfunctions.md](../active/0.15.0-subfunctions.md) | 있음 | OV150-002 | 7/7 |
-| 3 호스트 참조 처리기 | [0.15.0-host-reference.md](../active/0.15.0-host-reference.md) | 있음 | OV150-001·OV150-006, 정식 전 | 1/1 |
-| 3 컴파일러 호환 | [0.15.0-qualification.md](../active/0.15.0-qualification.md) | 있음 | 첫 원격 CI | 1/1 |
-| 3 운영체제 시험 도구 | [0.15.0-windows-qualification.md](../active/0.15.0-windows-qualification.md) | 없음 | 원격 CI 실패 | 4/4 |
-| 4 0.15.1 판별 | [0.15.1-detection.md](../active/0.15.1-detection.md) | 있음 | 0.15.0 정식 | 12/12 |
-| 4 CLI·업데이트 설명 | [0.15.1-human-output.md](../active/0.15.1-human-output.md) | 있음 | 2026-11-13 최우선 요청·2026-11-14 재확인(다른 모든 작업보다 먼저) | 6/6 |
-| 4 재검토 수정 | [0.15.1-review-fixes.md](../active/0.15.1-review-fixes.md) | 있음 | 2026-11-14 Fable REQUEST CHANGES·Skill 설명·지식 기록 요청·세 번째 검토 | 10/10 |
-| 4b 0.15.2 호스트 설치 복구 | [0.15.2-host-install.md](../active/0.15.2-host-install.md) | 없음 | 0.15.1 정식 뒤 실제 PC 결함·2026-11-15 요청 | 10/10·정식 |
-| 5 0.15.3 기억 | [0.15.3-memory.md](../active/0.15.3-memory.md) | 있음 | 0.15.2 정식 | 17/17·정식 |
-| 6 0.16.0 메시지 중재 | [0.16.0-mediation.md](../active/0.16.0-mediation.md) | 있음 | 0.15.3 정식 | 10/12 |
+| 3 0.15.0 작업 전달 | [0.15.0-orchestrator.md](../../archive/plans/0.15.0-orchestrator.md) | 있음 | 단계 2 병합·OVX-009 결정, 첫 검증 OV150-001 | 6/6 |
+| 3 0.15.0 하위 기능 | [0.15.0-subfunctions.md](../../archive/plans/0.15.0-subfunctions.md) | 있음 | OV150-002 | 7/7 |
+| 3 호스트 참조 처리기 | [0.15.0-host-reference.md](../../archive/plans/0.15.0-host-reference.md) | 있음 | OV150-001·OV150-006, 정식 전 | 1/1 |
+| 3 컴파일러 호환 | [0.15.0-qualification.md](../../archive/plans/0.15.0-qualification.md) | 있음 | 첫 원격 CI | 1/1 |
+| 3 운영체제 시험 도구 | [0.15.0-windows-qualification.md](../../archive/plans/0.15.0-windows-qualification.md) | 없음 | 원격 CI 실패 | 4/4 |
+| 4 0.15.1 판별 | [0.15.1-detection.md](../../archive/plans/0.15.1-detection.md) | 있음 | 0.15.0 정식 | 12/12 |
+| 4 CLI·업데이트 설명 | [0.15.1-human-output.md](../../archive/plans/0.15.1-human-output.md) | 있음 | 2026-11-13 최우선 요청·2026-11-14 재확인(다른 모든 작업보다 먼저) | 6/6 |
+| 4 재검토 수정 | [0.15.1-review-fixes.md](../../archive/plans/0.15.1-review-fixes.md) | 있음 | 2026-11-14 Fable REQUEST CHANGES·Skill 설명·지식 기록 요청·세 번째 검토 | 10/10 |
+| 4b 0.15.2 호스트 설치 복구 | [0.15.2-host-install.md](../../archive/plans/0.15.2-host-install.md) | 없음 | 0.15.1 정식 뒤 실제 PC 결함·2026-11-15 요청 | 10/10·정식 |
+| 5 0.15.3 기억 | [0.15.3-memory.md](../../archive/plans/0.15.3-memory.md) | 있음 | 0.15.2 정식 | 17/17·정식 |
+| 6 0.16.0 메시지 중재 | [0.16.0-mediation.md](../../archive/plans/0.16.0-mediation.md) | 있음 | 0.15.3 정식 | 10/12 |
 | 7 0.17.0 호스트 자율 반복·하위 기능 역할 재배치 | [0.17.0-autonomous-loop.md](../active/0.17.0-autonomous-loop.md)·[0.17.0-subfunctions-realign.md](../active/0.17.0-subfunctions-realign.md)·[0.17.0-skills-browser.md](../active/0.17.0-skills-browser.md) | 있음 | 0.16.0 정식·2026-11-28 승인 | 16/27 |
 
 ## 불변 조건

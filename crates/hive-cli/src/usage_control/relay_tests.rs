@@ -421,7 +421,7 @@ fn status_at(arguments: &RelayArguments, now: u64) -> ActionResult {
 }
 
 #[test]
-fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
+fn seventy_a_relay_admits_up_to_its_setting_and_a_local_measurement_three() {
     let now = now_unix();
     let workspace = workspace();
     let arguments = arguments(&workspace, "slots", 21);
@@ -430,7 +430,7 @@ fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
     assert_eq!(admitted.code, CURRENT, "{}", admitted.message);
     let data = admitted.data.as_ref().unwrap();
     assert_eq!(data["trust"], "agent-relayed");
-    assert_eq!(data["max_slots"], 2);
+    assert_eq!(data["max_slots"], 3);
     set_relayed_max_slots(&workspace, 1);
     assert_eq!(status_at(&arguments, now + 1).data.unwrap()["max_slots"], 1);
     // The same value from a local measurement admits three.
@@ -457,17 +457,17 @@ fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
 }
 
 #[test]
-fn seventy_relayed_max_slots_setting_accepts_one_or_two_only() {
+fn seventy_relayed_max_slots_setting_accepts_one_to_three_only() {
     let workspace = workspace();
-    set_relayed_max_slots(&workspace, 3);
+    set_relayed_max_slots(&workspace, 4);
     assert!(crate::usage_guard_tools::load_config(workspace.user.path()).is_none());
-    set_relayed_max_slots(&workspace, 2);
+    set_relayed_max_slots(&workspace, 3);
     assert_eq!(
         crate::usage_guard_tools::load_config(workspace.user.path())
             .unwrap()
             .usage_guard
             .relayed_max_slots,
-        Some(2)
+        Some(3)
     );
 }
 
@@ -484,7 +484,7 @@ fn seventy_one_old_missing_or_foreign_relays_are_refused() {
     assert!(missing
         .next_action
         .as_deref()
-        .is_some_and(|action| action.contains("get_usage")));
+        .is_some_and(|action| !action.contains("get_usage")));
     // 121 seconds after the relay.
     relay_at(&own, &answer(10, 10, now + 3_600), now);
     assert_eq!(status_at(&own, now + 120).code, CURRENT);
@@ -596,7 +596,7 @@ fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
     assert!(warned
         .next_action
         .as_deref()
-        .is_some_and(|action| action.contains("hive usage relay")));
+        .is_some_and(|action| !action.contains("hive usage relay")));
 }
 
 /// OV170-171: the decision never depends on the plan name. A Team or seat-based Enterprise
@@ -717,4 +717,130 @@ fn a_context_is_kept_for_the_session_it_names() {
         result.data.as_ref().unwrap()["session_context"]["reason"],
         "shape-unknown"
     );
+}
+
+/// OV170-235: in the Hive source repository a relayed reading admits a worker slot, and the
+/// relay and the permit stay in the user root, so the source gets no `.hive` folder.
+#[test]
+fn a_relay_admits_a_slot_in_the_hive_source_repository() {
+    let now = now_unix();
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "source-slot", 23);
+    assert_eq!(
+        relay_at(&arguments, &answer(10, 10, now + 3_600), now).code,
+        RECORDED
+    );
+    let request = crate::usage_control::AutomaticRequest {
+        target: workspace.source.path(),
+        host: "claude",
+        session_id: "source-slot",
+        process_id: 23,
+        user_root: Some(workspace.user.path()),
+        kind: crate::usage_control::AutomaticKind::Slot,
+        task_id: "s-1",
+        run_id: None,
+        account: None,
+    };
+    let authorization =
+        crate::usage_control::authorize_automatic_dispatch(&request, |_| Ok(())).expect("judged");
+    assert!(
+        authorization.permit.is_some(),
+        "{}",
+        authorization.preflight.result.message
+    );
+    authorization.spend().expect("spent");
+    assert!(!workspace.source.path().join(".hive").exists());
+    assert!(workspace
+        .user
+        .path()
+        .join(".hive/runtime/usage-permits")
+        .is_dir());
+}
+
+/// OV170-245: a session that once had a local reading and then lost it (the mod is off, or the
+/// status line stopped) falls back to a fresh relay instead of staying "stale" for good.
+#[test]
+fn a_fresh_relay_stands_in_for_an_old_local_reading() {
+    let now = now_unix();
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "source-stale", 29);
+    assert_eq!(
+        relay_at(&arguments, &answer(10, 10, now + 3_600), now).code,
+        RECORDED
+    );
+    let relayed = record_path(&workspace, &arguments);
+    let local = relayed
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap()
+        .join(relayed.file_name().unwrap());
+    let digest: Value = serde_json::from_slice(&fs::read(&relayed).unwrap()).unwrap();
+    let received = now - 600;
+    let window = |name: &str, minutes: u64| json!({"name": name, "window_minutes": minutes, "remaining_percent": 80.0, "resets_at_unix_seconds": now + 3_600});
+    let capture = json!({
+        "schema_version": 1,
+        "sensor_id": "claude-statusline",
+        "sensor_version": "2.1.354",
+        "host_scope": "claude",
+        "session_id_digest": digest["session_id_digest"],
+        "received_at_unix_seconds": received,
+        "received_at_unix_millis": received * 1_000,
+        "expires_at_unix_seconds": received + 120,
+        "windows": [window("session", 300), window("weekly", 10_080)],
+    });
+    fs::write(&local, serde_json::to_vec(&capture).unwrap()).unwrap();
+    let request = |session: &'static str| crate::usage_control::AutomaticRequest {
+        target: workspace.source.path(),
+        host: "claude",
+        session_id: session,
+        process_id: 29,
+        user_root: Some(workspace.user.path()),
+        kind: crate::usage_control::AutomaticKind::Slot,
+        task_id: "s-1",
+        run_id: None,
+        account: None,
+    };
+    let authorization =
+        crate::usage_control::authorize_automatic_dispatch(&request("source-stale"), |_| Ok(()))
+            .expect("judged");
+    assert!(
+        authorization.permit.is_some(),
+        "{}",
+        authorization.preflight.result.message
+    );
+    authorization.spend().expect("spent");
+
+    // Without a fresh relay the old local reading stays old, and other local faults still lead.
+    assert_eq!(
+        combine(Err(usage::SensorError::Stale), Ok(None)),
+        Err(usage::SensorError::Stale)
+    );
+    assert_eq!(
+        combine(
+            Err(usage::SensorError::Stale),
+            Err(usage::SensorError::RelayRequired)
+        ),
+        Err(usage::SensorError::RelayRequired)
+    );
+}
+
+/// OV170-234 defect 1: the host hook reads only the user root's per-tool reading, so a relay
+/// must also land there; otherwise the desktop app is always "unknown" to the hook. Only the
+/// 5-hour and all-models weekly limits are kept, in remaining percent.
+#[test]
+fn ov170_234_a_relay_also_updates_the_reading_the_host_hook_reads() {
+    use crate::usage_guard_tools::reading::{self, Limit};
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "desktop-hook", 4242);
+    let result = relay_at(&arguments, FIXTURE, FIXTURE_NOW);
+    assert_eq!(result.code, RECORDED, "{}", result.message);
+    let stored = reading::read(workspace.user.path(), "claude").expect("hook reading");
+    assert_eq!(stored.source, "agent-relayed:ccd.get_usage");
+    assert_eq!(stored.observed_at_unix_seconds, FIXTURE_NOW);
+    assert_eq!(
+        stored.limit(Limit::FiveHour).unwrap().remaining_percent,
+        70.0
+    );
+    assert_eq!(stored.limit(Limit::Weekly).unwrap().remaining_percent, 63.0);
+    assert!(stored.limit(Limit::Weekly).unwrap().resets_at_unix_seconds > FIXTURE_NOW);
 }

@@ -284,8 +284,10 @@ class QuickModeTest(unittest.TestCase):
     def test_quick_step_inventory_and_base_argument(self) -> None:
         names = [name for name, _ in MODULE.quick_steps("origin/develop")]
         self.assertEqual(names, [
+            "commit policy hooks",
             "cargo fmt --all --check",
             "plan state",
+            "Agent directives",
             "Markdown links",
             "state registry",
             "built-in Skill digests",

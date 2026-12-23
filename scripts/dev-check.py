@@ -265,6 +265,24 @@ def check_fact_pins(*, root: Path = ROOT) -> list[str]:
     return failures
 
 
+def check_commit_hooks(*, root: Path = ROOT) -> list[str]:
+    """Report when the commit policy hooks are missing or stale, so a wrong author is not caught.
+
+    CI clones have no hooks; CI checks every commit itself, so the step is skipped when CI is set.
+    """
+    if os.environ.get("CI"):
+        print("  skipped: CI is set (CI clones have no hooks)", flush=True)
+        return []
+    completed = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/branch-policy.py"), "--repo", str(root), "hooks-status"],
+        cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+    )
+    if completed.returncode == 0:
+        return []
+    return [line.removeprefix("branch-policy: ") for line in completed.stderr.strip().splitlines()
+            if line.strip()] or [f"hooks-status exit code {completed.returncode}"]
+
+
 def quick_steps(base: str) -> list[tuple[str, Callable[[], None]]]:
     def command(*arguments: str, tool: Path | None = None) -> Callable[[], None]:
         def step() -> None:
@@ -315,8 +333,10 @@ def quick_steps(base: str) -> list[tuple[str, Callable[[], None]]]:
         print(f"  {report.get('reviewed_count', 0)} changed file(s) since {base}", flush=True)
 
     return [
+        ("commit policy hooks", in_process(check_commit_hooks)),
         ("cargo fmt --all --check", cargo_fmt),
         ("plan state", command(str(ROOT / "scripts/check-plan-state.py"))),
+        ("Agent directives", command(str(ROOT / "scripts/check-agent-directives.py"), "--output", "json")),
         ("Markdown links", command(str(ROOT / "scripts/check-markdown-links.py"), "--output", "json")),
         ("state registry", command(str(ROOT / "scripts/check-state-registry.py"))),
         ("built-in Skill digests", in_process(check_skill_digests)),

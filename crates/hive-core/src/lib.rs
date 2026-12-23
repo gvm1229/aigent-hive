@@ -397,11 +397,13 @@ fn is_hive_skill_projection_portable(path: &str) -> bool {
                 | ("knowledge-capture", "ingest.md" | "scan.md")
                 | ("knowledge-manage", "maintenance.md" | "promote.md" | "transfer.md")
                 | (
-                    "run",
+                    // `run` and `team-execution` retired in 0.17.0; kept so authenticated
+                    // upgrades can remove them.
+                    "athena" | "run",
                     "checkpoint.md" | "handoff.md" | "resume.md" | "policy-review.md"
                 )
                 | ("advisor" | "judge", "adversarial.md" | "evidence.md")
-                | ("team-execution", "mediation.md")
+                | ("poseidon" | "team-execution", "mediation.md")
                 | (
                     "ai-slop-cleaner",
                     "code.md" | "design.md" | "hive-overrides.md" | "writing.md"

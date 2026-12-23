@@ -192,7 +192,7 @@ class Phase3HostProjection(Phase3ProjectionTestCase):
                 ):
                     self.assertIn(required, skill.lower())
                 self.assertNotIn("At every turn boundary", agents)
-                resume = (self.discovery_root(target, host) / "run/references/resume.md").read_text(encoding="utf-8")
+                resume = (self.discovery_root(target, host) / "athena/references/resume.md").read_text(encoding="utf-8")
                 for required in ("policy_evaluated=true", "outcome=disabled", "authorization ID",
                                  "exactly", "observation-unavailable", "v2 master opt-out"):
                     self.assertIn(required, resume)
@@ -310,7 +310,7 @@ class Phase3HostProjection(Phase3ProjectionTestCase):
                     if path.is_file()
                 )
                 self.assertNotIn(b"UserPromptSubmit", discovery_bytes)
-                for skill in ("run",):
+                for skill in ("athena",):
                     self.assertTrue(
                         (
                             self.discovery_root(target, host)

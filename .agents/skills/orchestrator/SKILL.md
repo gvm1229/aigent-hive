@@ -1,13 +1,13 @@
 ---
 name: orchestrator
-description: "(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready."
+description: "(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud."
 ---
 
 # Orchestrator
 
 You command; workers write. Workers start only through tools the host already gives (a new-session
-or subagent tool). Hive keeps the slot record, the model table and the usage decision; it delivers
-no run and claims no receipt or exactly-once launch.
+or subagent tool), as local sessions on this computer. Hive keeps the slot record, the model table
+and the usage decision; it delivers no run and claims no receipt or exactly-once launch.
 
 ## 1. Role check and when this applies
 
@@ -18,7 +18,9 @@ independent tasks, when host policy allows it and the host gives a way to launch
 request stays one agent. With no launch tool, or when policy blocks it, work alone and say why;
 never use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex
 commands only when the host reports subagent support. Antigravity works alone and reports
-`terms-unverified` until its terms and features are checked.
+`terms-unverified` until its terms and features are checked. Workers are local only (Claude Code
+desktop `start_session` with a local target, Codex subagents): never a cloud session, cloud
+scheduled task or cloud-agent issue; the user calls `orchestrator-cloud` for those.
 
 ## 2. What you do yourself
 
@@ -50,7 +52,8 @@ Every brief also carries the wake rule: never end a turn while CI or another lon
 unless a background command that blocks until the job ends is armed, so its end wakes the worker. On
 wake the worker fixes failures in a new commit, reruns jobs cancelled for lack of capacity, arms a
 new watch, and when done reports once by ending its turn. Reason: a worker ending its turn on
-"waiting" is never woken; its slot stalls.
+"waiting" is never woken; its slot stalls. Before reporting it runs `hive run auto-handoff save
+--target <worktree> --task <id> --pull-request <number> --next <step>`.
 
 Every brief also carries the no-delegation rule: the worker runs every step it can itself and its
 report lists no commands for the user. Only steps needing the user's own login or 2FA, or a physical
@@ -73,9 +76,10 @@ checkout's `.hive/runtime/orchestrator/`.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core logic
   as a running task (other overlap is settled at merge), the run budget is left, and the drive keeps
   at least 10% of its size free. If free space or usage cannot be measured, start nothing new and
-  say why; `claim` refuses both (`hive.disk-floor`, `hive.disk-unmeasured`). In the Claude desktop
-  app, every claim is `get_usage`, then `hive usage relay` with that answer, then `claim`. Reason:
-  only a relay from the last 120 seconds counts.
+  say why; `claim` refuses both (`hive.disk-floor`, `hive.disk-unmeasured`). The Hive Claude
+  plugin measures usage by itself, in the desktop app too: just `claim`. On
+  `hive.usage-relay-required`, do what the refusal's `next_action` says and claim again within
+  120 seconds.
 - Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a ticket;
   size is the brief's scope, and `--hard` marks a task you judge hard or raised a tier. Record the
   worktree in your session record; launch with the ticket in the brief; then `confirm-launch`. Move
@@ -88,32 +92,27 @@ checkout's `.hive/runtime/orchestrator/`.
   `hive.slot-model-limit` (another tier's model, or wait). Report each refusal or lowered tier in
   one line with its state, reason and next reset; never slow down silently.
 - Free a slot (`release`) after merge (or a checked result), archived worker session, removed
-  worktree and deleted branch. Read the worker's latest report first: a failed, skipped or
-  unverified item keeps it unarchived until it passes or an open issue or PR tracks it. Never
-  relaunch a finished task; its late notices get no tool calls. Refill a freed slot at once, the
-  documentation worker first after a merge. At start and each loop pass, compare `status` with host
-  sessions, `git worktree list` and PRs.
-- Where project rules forbid `.hive/` (the Hive source repository), keep the same ledger as folders
-  in the primary checkout's `.agents/work/orchestrator/`: `mkdir gen-NNNN` (`owner.md`), `mkdir
-  slots/slot-N` (`task.md`), `done/<task-id>.md`, `budget.md`; run the project's usage check before
-  each launch. Workers check newest generation = theirs as `verify` would; no lock closes the gap.
+  worktree and deleted branch. Read the worker's latest report and saved handoff first (`hive run
+  auto-handoff show --target <checkout> --all`), and pass what matters to the next slot's brief: a
+  failed, skipped or unverified item keeps it unarchived until it passes or an open issue or PR
+  tracks it. Never relaunch a finished task; its late notices get no tool calls. Refill a freed slot
+  at once, the documentation worker first after a merge. At start and each loop pass, compare
+  `status` with host sessions, `git worktree list` and PRs.
 
 ## 6. Retries and documents
 
 Depth 1. Environment failure (start failure, timeout, stop): one retry at the same tier. Quality
 failure (failed check, unmet criteria): one retry one tier up, claimed with `--hard`. At most 2
-extra runs per task (`claim --retry`), then record it as blocked.
-
-You decide when and what shared documents (plans, indexes, state pages, fact pairs) change; one
-documentation worker writes them, its PR merging before the next. Feature PRs write only their own
-record files.
+extra runs per task (`claim --retry`), then record it as blocked. You decide when and what shared
+documents (plans, indexes, state pages, fact pairs) change; one documentation worker writes them,
+its PR merging before the next. Feature PRs write only their own record files.
 
 ## 7. Other Skills, loops and boundaries
 
 - `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end.
 - `hive loop`: one loop pass is one slot batch; the smaller budget wins.
-- `team-execution` or `multi-goal`: they own lanes and budget; their lane agents never use this
-  Skill, and you open no slots while they run.
+- `hive msg flow` (`poseidon` mediation): a flow owns its own workers; they never use this Skill,
+  and you open no slot for a step a flow owns.
 - No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
   Approval-gated steps stay gated. Reason: this is delegation with host tools, not Hive-delivered
   orchestration. Before calling a source or capability missing, check host tools (deferred too), CLI

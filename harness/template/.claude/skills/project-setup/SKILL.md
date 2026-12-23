@@ -83,8 +83,9 @@ request only `hive setup --target <project-root> --user-root <home> --describe -
 - Return to any remaining authorized outer task after verified setup. A finished Skill is not a
   claim that the outer task is complete.
 
-For optional model-choice advice in Codex, suggest available Luna low for quick project setup and
-prefer normal speed. Evidence covers quick-setup accuracy, not custom-role reliability, measured
-speed or cost savings. Do not recommend a model for unqualified routes. On Antigravity and other
-hosts, discuss only their available light models (such as Flash); do not present Codex model names.
+For optional model-choice advice, suggest the lowest-tier model available on the current host for
+quick project setup, at low effort and normal speed: for example Luna for GPT, Haiku for Claude or
+Flash for Gemini. The names are examples; name only models the current host offers. Evidence covers
+quick-setup accuracy with Luna in Codex, not other models, custom-role reliability, measured speed
+or cost savings. Do not recommend a model for unqualified routes.
 Keep model and speed changes under the user's control. The direct CLI needs no model.

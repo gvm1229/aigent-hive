@@ -657,6 +657,81 @@ fn row_three_recovery_follows_the_table() {
     assert_eq!(repo.slot_count(), 1);
 }
 
+/// OV170-240 A4: a refused reservation is the one place that tells an agent to relay usage.
+#[test]
+fn an_unmeasured_claim_says_how_to_relay_usage() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-guard")).unwrap();
+    let refused = repo.claim(1, "t-1");
+    assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
+    let next = refused["next_action"].as_str().unwrap();
+    assert!(
+        next.contains("get_usage") && next.contains("hive usage relay"),
+        "{next}"
+    );
+}
+
+/// OV170-240: a reservation returned as `never-started` ran nothing, so the task is claimed again
+/// without `--retry` and uses up no run. `done` and `cancelled` tasks still never run again.
+#[test]
+fn a_never_started_task_is_claimed_again_without_retry() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let release = |ticket: &Value, outcome: &str| {
+        let released = repo.with_ticket("release", ticket, &["--outcome", outcome]);
+        assert_eq!(code(&released), "hive.slot-released", "{released}");
+    };
+    let claimed = repo.claim(1, "t-1");
+    release(&claimed["data"]["ticket"], "never-started");
+    let again = repo.claim(1, "t-1");
+    assert_eq!(code(&again), "hive.slot-claimed", "{again}");
+    assert_eq!(again["data"]["attempt"], 1, "{again}");
+    // The old ticket stays dead, and a failed run still counts toward the retry limit.
+    let old = repo.with_ticket("verify", &claimed["data"]["ticket"], &[]);
+    assert_ne!(old["exit_code"], 0, "{old}");
+    let ticket = &again["data"]["ticket"];
+    repo.with_ticket("confirm-launch", ticket, &["--worker", "w"]);
+    release(ticket, "failed");
+    assert_eq!(code(&repo.claim(1, "t-1")), "hive.slot-task-done");
+    let retry = repo.claim_from(&repo.main, 1, "t-1", &["--retry"]);
+    assert_eq!(retry["data"]["attempt"], 2, "{retry}");
+    release(&retry["data"]["ticket"], "never-started");
+    let again = repo.claim(1, "t-1");
+    assert_eq!(code(&again), "hive.slot-claimed", "{again}");
+    assert_eq!(again["data"]["attempt"], 2, "the failed run still counts");
+    release(&again["data"]["ticket"], "never-started");
+    for outcome in ["done", "cancelled"] {
+        let claimed = repo.claim(1, outcome);
+        let ticket = &claimed["data"]["ticket"];
+        repo.with_ticket("confirm-launch", ticket, &["--worker", "w"]);
+        release(ticket, outcome);
+        for retry in [&[][..], &["--retry"][..]] {
+            let refused = repo.claim_from(&repo.main, 1, outcome, retry);
+            assert_eq!(code(&refused), "hive.slot-task-done", "{refused}");
+        }
+    }
+    // The same rule holds once the full record has shrunk to an index line.
+    let line = |task: &str, outcome: &str| {
+        format!(
+            "{{\"task_id\":\"{task}\",\"generation\":1,\"outcome\":\"{outcome}\",\"finished_at_unix_seconds\":1}}\n"
+        )
+    };
+    let index = repo.record().join(DONE).join(INDEX_FILE);
+    fs::write(
+        index,
+        line("old-1", "never-started") + &line("old-2", "failed"),
+    )
+    .unwrap();
+    let shown = run_at("status", &repo.main, &["--task", "old-1"], *START);
+    assert!(
+        shown["message"].as_str().unwrap().contains("claimed again"),
+        "{shown}"
+    );
+    assert_eq!(code(&repo.claim(1, "old-1")), "hive.slot-claimed");
+    assert_eq!(code(&repo.claim(1, "old-2")), "hive.slot-task-done");
+}
+
 /// Reservation row 4: after more than one hundred finished tasks the oldest shrink to index
 /// lines, and a late notice for one of them starts nothing.
 #[test]
@@ -1115,7 +1190,7 @@ fn task_record(repo: &Repo, slot: &Value) -> Value {
 }
 
 /// Remove every usage reading of the main checkout, keeping the slot record.
-fn forget_local_measurement(repo: &Repo) {
+pub(crate) fn forget_local_measurement(repo: &Repo) {
     for entry in fs::read_dir(repo.main.join(".hive/runtime")).unwrap() {
         let path = entry.unwrap().path();
         if path.file_name().unwrap() != "orchestrator" {
@@ -1380,11 +1455,12 @@ fn twenty_five_a_tight_model_limit_defers_that_model_only() {
     assert_eq!(code(&opus), "hive.slot-claimed", "{opus}");
 }
 
-/// Test 70: a session whose only measurement is a plentiful relay claims 2 slots and the third
-/// is refused; the same values measured locally claim 3.
+/// Test 70 (changed by OV170-244): a session whose only measurement is a plentiful relay claims
+/// 3 slots, as the same values measured locally do, and the fourth is refused.
 #[test]
-fn seventy_a_relayed_session_claims_two_slots_and_a_local_one_three() {
+fn seventy_a_relayed_session_claims_three_slots_like_a_local_one() {
     let repo = repo();
+    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     forget_local_measurement(&repo);
     let relayed = crate::usage_control::relay_answer_for_test(
@@ -1400,6 +1476,7 @@ fn seventy_a_relayed_session_claims_two_slots_and_a_local_one_three() {
     assert_eq!(
         codes,
         [
+            "hive.slot-claimed",
             "hive.slot-claimed",
             "hive.slot-claimed",
             "hive.slot-usage-limit"

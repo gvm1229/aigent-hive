@@ -51,10 +51,10 @@ _exclude:
   - "{% if 'knowledge-manage' not in selected_project_skills %}.claude/skills/knowledge-manage{% endif %}"
   - "{% if 'knowledge-recall' not in selected_project_skills %}.agents/skills/knowledge-recall{% endif %}"
   - "{% if 'knowledge-recall' not in selected_project_skills %}.claude/skills/knowledge-recall{% endif %}"
-  - "{% if 'multi-goal' not in selected_project_skills %}.agents/skills/multi-goal{% endif %}"
-  - "{% if 'multi-goal' not in selected_project_skills %}.claude/skills/multi-goal{% endif %}"
   - "{% if 'orchestrator' not in selected_project_skills %}.agents/skills/orchestrator{% endif %}"
   - "{% if 'orchestrator' not in selected_project_skills %}.claude/skills/orchestrator{% endif %}"
+  - "{% if 'orchestrator-cloud' not in selected_project_skills %}.agents/skills/orchestrator-cloud{% endif %}"
+  - "{% if 'orchestrator-cloud' not in selected_project_skills %}.claude/skills/orchestrator-cloud{% endif %}"
   - "{% if 'overclock' not in selected_project_skills %}.agents/skills/overclock{% endif %}"
   - "{% if 'overclock' not in selected_project_skills %}.claude/skills/overclock{% endif %}"
   - "{% if 'product-update' not in selected_project_skills %}.agents/skills/product-update{% endif %}"
@@ -71,12 +71,8 @@ _exclude:
   - "{% if 'quick-answer' not in selected_project_skills %}.claude/skills/quick-answer{% endif %}"
   - "{% if 'research-best-practices' not in selected_project_skills %}.agents/skills/research-best-practices{% endif %}"
   - "{% if 'research-best-practices' not in selected_project_skills %}.claude/skills/research-best-practices{% endif %}"
-  - "{% if 'run' not in selected_project_skills %}.agents/skills/run{% endif %}"
-  - "{% if 'run' not in selected_project_skills %}.claude/skills/run{% endif %}"
   - "{% if 'ship' not in selected_project_skills %}.agents/skills/ship{% endif %}"
   - "{% if 'ship' not in selected_project_skills %}.claude/skills/ship{% endif %}"
-  - "{% if 'team-execution' not in selected_project_skills %}.agents/skills/team-execution{% endif %}"
-  - "{% if 'team-execution' not in selected_project_skills %}.claude/skills/team-execution{% endif %}"
   - "{% if 'usage-guard' not in selected_project_skills %}.agents/skills/usage-guard{% endif %}"
   - "{% if 'usage-guard' not in selected_project_skills %}.claude/skills/usage-guard{% endif %}"
   # Claude project projection carries Skill bodies only, matching the Rust renderer.
@@ -328,8 +324,8 @@ selected_project_skills:
     - knowledge-capture
     - knowledge-manage
     - knowledge-recall
-    - multi-goal
     - orchestrator
+    - orchestrator-cloud
     - overclock
     - poseidon
     - product-update
@@ -337,7 +333,5 @@ selected_project_skills:
     - prompt-refine
     - quick-answer
     - research-best-practices
-    - run
     - ship
-    - team-execution
     - usage-guard

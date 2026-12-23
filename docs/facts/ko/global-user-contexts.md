@@ -11,11 +11,11 @@ aliases: ["사용자 맥락", "사용자 프로필"]
 sources:
   - "repo:README.md#sha256:dc2c1e084950d1e629f2b29474c27db397fcc8cb98819c2b62a4de3469353583"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:migrate_legacy_single_profile#sha256:6fdf8db3c341e166bbc40cbed15cbfc57ae7779181acc6b45c8e2c9495cd9783"
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:render_user_directive#sha256:b1c69e91b68142cfd4a63ef09cbcb6b6b101da7683a0da5c3b64e650bb8ea975"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:render_user_directive#sha256:c8b8714010dc8fb30ea10a51069b12dda8cc134927e102900e933938c29e763d"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_user_profile#sha256:039e372b93170975ee6b9b1afc640597a9d0be341f385c9217d48be80fe576b9"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
-  - "repo:harness/user-setup/catalog.yml#sha256:7cc38fbd3fad8965f63426636a12daafa37b4a3229f023fb4633a6e48a13dbdc"
-  - "repo:schemas/user-setup.schema.json#sha256:cc6aec68ae079e3e73822bc55d5da334d6581a915fe6b63b765981392f5b4584"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
+  - "repo:harness/user-setup/catalog.yml#sha256:4f1f686e25d0b085f715e2c6438c91ec005cfacbb6a0531be22a1d4a5729b3c3"
+  - "repo:schemas/user-setup.schema.json#sha256:20bf81e1b48f8bc306dd3e9adf726f8cd4f83d1dc4a098e360aad4d9503e0438"
 links: [global-onboarding, language-consistency]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

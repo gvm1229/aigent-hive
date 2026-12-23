@@ -679,9 +679,9 @@ fn restore_guidance(
     current_copy: Option<&str>,
     items: &[String],
 ) -> serde_json::Value {
-    let prompt = super::agent_prompt::render(
-        &super::agent_prompt::root_label(user_root),
-        &super::agent_prompt::RestorePrompt {
+    let prompt = crate::agent_prompt::restore(
+        &crate::agent_prompt::root_label(user_root),
+        &crate::agent_prompt::RestorePrompt {
             situation: "I want files back from a Hive backup without losing the changes I made \
                         after it.",
             backup,

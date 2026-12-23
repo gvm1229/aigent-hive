@@ -2,7 +2,7 @@
 
 ## 범위와 결정
 
-- 요청: [유지관리자 원문](stage-4-human-output-request.md), [OV151-013–017](../../plans/active/0.15.1-human-output.md)
+- 요청: [유지관리자 원문](stage-4-human-output-request.md), [OV151-013–017](../../archive/plans/0.15.1-human-output.md)
 - 기준: `6ae5a050`, 브랜치 `feature/overhaul-4-0.15.1-detection`, 제품 0.15.1 미발행. 현재 구현·검사·커밋·push, Fable 추가 검토 전 태그·게시·병합 제외
 - 실행: Codex·Windows 11 10.0.26300. 설치된 Hive의 정확한 현재 Codex 프로세스 사전 확인 통과, 전역 하한 10%. 기준 변경·보호 우회·실제 설치 없음
 - 선택: 공통 ActionResult 출력 경계와 기존 직렬화 재사용. 기존 지식·세션·프로젝트·역할 목록의 별도 결과도 같은 출력기로 연결, 임의 명령별 출력 추가 제외

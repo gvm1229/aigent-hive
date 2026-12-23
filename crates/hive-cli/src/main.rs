@@ -531,6 +531,8 @@ fn run_usage(arguments: &[String]) -> ExitCode {
                 | "statusline"
                 | "summarize-tokens"
                 | "relay"
+                | "authorize"
+                | "exception"
         )
     ) {
         return usage_control::run_usage_control(arguments);

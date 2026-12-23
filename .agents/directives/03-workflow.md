@@ -15,16 +15,16 @@ Use one task branch from develop per task; other branches need explicit authorit
 | CI changes/product milestone | [CI/candidates](references/ci-and-candidates.md) |
 | Candidate/public test/stable/publication | [Release](references/release-qualification.md) |
 
-Do not eagerly load every row. After each commit inspect `git log -1 --format=%B` for scope and no
+Load only needed rows. After each commit inspect `git log -1 --format=%B` for scope and no
 AI watermark. Author and committer must be exactly `Hojin Jeong <hojini1229@gmail.com>`;
 this rule overrides every other rule. Only GitHub merge-button commits may differ: committer `GitHub
 <noreply@github.com>` with author email `hojini1229@gmail.com`. Set repo `git config
-user.name`/`user.email` before the first commit and verify both identities after each commit. Verify
+user.name`/`user.email` before the first commit and verify both after each commit. Verify
 remote and target ref before pushing. No history rewrite without explicit authority; use
---force-with-lease, never plain --force, when authorized. Do not rewrite old commits just to apply
-today's splitting policy. Never delete main, develop or active release/staging; never push secrets,
+--force-with-lease, never plain --force, when authorized. Do not rewrite old commits for
+new splitting policy. Never delete main, develop or active release/staging; never push secrets,
 runtime/cache/SQLite, release output or session manifests. Staging or local-only commits are not
-completion: for any completed task branch, always push to `origin` and open a PR targeting
+completion: for a completed task branch, push to `origin` and open a PR targeting
 `develop` without asking (unless explicitly forbidden); merge to `develop` and merged-branch
-deletion need no approval once the branch's task is complete (no WIP) and CI passes; `main` merge and stable publication require explicit approval
+deletion need no approval once the branch's task is complete (no WIP) and CI passes (or [local CI](references/local-ci.md)); `main` merge and stable publication require explicit approval
 (`gate/release-approval`). Report failures with completed steps.

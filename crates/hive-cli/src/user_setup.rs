@@ -946,7 +946,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     let result = setup_engine::file_options(arguments)
         .and_then(|(arguments, options)| {
-            parse(&arguments).and_then(|arguments| setup_engine::execute_file(&arguments, &options))
+            parse(&arguments).and_then(|arguments| {
+                let mut result = setup_engine::execute_file(&arguments, &options)?;
+                if arguments.mode == SetupMode::Apply {
+                    crate::usage_control::unmeasured_after_setup(&arguments.user_root, &mut result);
+                }
+                Ok(result)
+            })
         })
         .unwrap_or_else(|error| {
             setup_engine::messages::failure(&error, setup_engine::messages::language(arguments))
@@ -954,6 +960,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(&setup_engine::compact_result(result, summary))
 }
 
+pub(crate) use claude_statusline::measurement_settings as claude_measurement_settings;
 pub(crate) use setup_engine::{
     compact_result as setup_summary, summary_arguments as setup_output_arguments,
 };
@@ -4004,14 +4011,17 @@ fn render_projection_manifest(
     setup_bytes: &[u8],
     files: &BTreeMap<PathBuf, Vec<u8>>,
 ) -> Result<Vec<u8>, SetupError> {
-    let entries = files
+    let mut entries = files
         .iter()
         .map(|(path, bytes)| UserProjectionEntry {
             path: portable(path),
             digest: sha256_digest(bytes),
         })
         .collect::<Vec<_>>();
-    let base_entries = files
+    // The manifest reader wants text order, which differs from path order once one Skill name
+    // extends another with `-` (`orchestrator` and `orchestrator-cloud`, OV170-236).
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut base_entries = files
         .iter()
         .map(|(path, bytes)| {
             let content = String::from_utf8(bytes.clone()).map_err(|_| {
@@ -4024,6 +4034,7 @@ fn render_projection_manifest(
             })
         })
         .collect::<Result<Vec<_>, SetupError>>()?;
+    base_entries.sort_by(|left, right| left.path.cmp(&right.path));
     let manifest = UserProjectionManifest {
         schema_version: 2,
         product_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -4529,7 +4540,7 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
                 "- Global Wiki is disabled: do not write or refresh knowledge; preserve canonical Markdown until an explicit deletion request.\n"
             };
             format!(
-                "# Aigent Hive user preferences\n\n- Setup state: `operational`\n- Interface language: `en`\n- User contexts: {profile}\n- Agent persona: {persona}\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`\n- Judge invocation: `{judge_invocation}`\n- Active Skills: `{}`\n- `<home>` is the user's home folder (`~`, `$HOME`, `C:\\Users\\<name>`), never `~/.hive`; `--user-root` defaults to it, so omit it.\n{capture}- User contexts inform only the global background. They never select a project workflow, implementation approach, delivery priority, or active Skill set.\n- When daily update check is enabled, run `hive update --check --output json` before the first Hive task of each host session. A check may notify but must never install.\n{}- Use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference.\n- The response-language rule does not control a prompt that Hive authors or refines. Unless the user explicitly requests another language for the current prompt, write the prompt in English.\n- Never request provider credentials or call model-provider APIs on Hive's behalf.\n",
+                "# Aigent Hive user preferences\n\n- Setup state: `operational`\n- Interface language: `en`\n- User contexts: {profile}\n- Agent persona: {persona}\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`\n- Judge invocation: `{judge_invocation}`\n- Active Skills: `{}`\n- `<home>` is the user's home folder (`~`, `$HOME`, `C:\\Users\\<name>`), never `~/.hive`; `--user-root` defaults to it, so omit it except where a command here shows it.\n{capture}- User contexts inform only the global background. They never select a project workflow, implementation approach, delivery priority, or active Skill set.\n- When daily update check is enabled, run `hive update --check --output json` before the first Hive task of each host session. A check may notify but must never install.\n{}- Use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference.\n- The response-language rule does not control a prompt that Hive authors or refines. Unless the user explicitly requests another language for the current prompt, write the prompt in English.\n- Never request provider credentials or call model-provider APIs on Hive's behalf.\n",
                 resolved_skills.join(", "), judge_policy_line.0
             )
         }
@@ -4541,7 +4552,7 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지. 명시적 삭제 요청 전까지 canonical Markdown을 보존.\n"
             };
             format!(
-                "# Aigent Hive 사용자 설정\n\n- 설정 상태: `operational`\n- Interface language: `ko`\n- 사용자 기본 맥락: {profile}\n- 에이전트 페르소나: {persona}\n- 선택 호스트: `{hosts}`\n- Global Wiki: `{wiki}`\n- 일일 update 확인: `{update_check}`\n- Judge 호출: `{judge_invocation}`\n- 활성 Skill: `{}`\n- `<home>`은 `~/.hive`가 아닌 사용자 홈 폴더(`~`·`$HOME`·`C:\\Users\\<이름>`); `--user-root` 기본값이라 생략.\n{capture}- 사용자 기본 맥락은 전역 배경 정보만 제공하며 프로젝트 작업 흐름, 구현 방식, 작업 우선순위, 활성 Skill을 정하지 않음.\n- 일일 update 확인이 enabled이면 각 host session의 첫 Hive 작업 전에 `hive update --check --output json` 실행. 확인은 알림만 가능하며 설치 금지.\n{}- 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음.\n- 응답 언어 규칙은 Hive가 작성·개선하는 프롬프트에 적용하지 않음. 현재 프롬프트 언어를 사용자가 명시하지 않은 경우 프롬프트는 영어로 작성.\n- Provider credential을 요청하거나 Hive를 대신해 model-provider API를 호출하지 않음.\n",
+                "# Aigent Hive 사용자 설정\n\n- 설정 상태: `operational`\n- Interface language: `ko`\n- 사용자 기본 맥락: {profile}\n- 에이전트 페르소나: {persona}\n- 선택 호스트: `{hosts}`\n- Global Wiki: `{wiki}`\n- 일일 update 확인: `{update_check}`\n- Judge 호출: `{judge_invocation}`\n- 활성 Skill: `{}`\n- `<home>`은 `~/.hive`가 아닌 사용자 홈 폴더(`~`·`$HOME`·`C:\\Users\\<이름>`); `--user-root` 기본값이라 생략하되, 이 지침의 명령에 적혀 있으면 그대로 지정.\n{capture}- 사용자 기본 맥락은 전역 배경 정보만 제공하며 프로젝트 작업 흐름, 구현 방식, 작업 우선순위, 활성 Skill을 정하지 않음.\n- 일일 update 확인이 enabled이면 각 host session의 첫 Hive 작업 전에 `hive update --check --output json` 실행. 확인은 알림만 가능하며 설치 금지.\n{}- 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음.\n- 응답 언어 규칙은 Hive가 작성·개선하는 프롬프트에 적용하지 않음. 현재 프롬프트 언어를 사용자가 명시하지 않은 경우 프롬프트는 영어로 작성.\n- Provider credential을 요청하거나 Hive를 대신해 model-provider API를 호출하지 않음.\n",
                 resolved_skills.join(", "), judge_policy_line.1
             )
         }
@@ -6770,6 +6781,63 @@ usage_guard:
             .path()
             .join(".agents/skills/hive-knowledge-capture")
             .exists());
+    }
+
+    #[test]
+    fn user_projection_retires_only_authentic_team_goal_and_run_copies() {
+        // OV170-238: a copy from before the ownership record goes only when its bytes are a
+        // published release, and the 0.16.1 record authenticates every file it lists.
+        let temporary = tempfile::tempdir().expect("temporary user root");
+        let config = valid_config();
+        let catalog = parse_and_validate_catalog().expect("catalog");
+        let skills = resolve_skills(&config, &catalog).expect("skill closure");
+        let answers = canonical_config(&config).expect("answers");
+        let write = |name: &str, bytes: &[u8]| {
+            let path = temporary
+                .path()
+                .join(".agents/skills")
+                .join(name)
+                .join("SKILL.md");
+            fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+            fs::write(&path, bytes).expect("Skill");
+            path
+        };
+        let goal = write(
+            "multi-goal",
+            include_bytes!("../../../harness/project-bases/0.9.5/skills/multi-goal/SKILL.md"),
+        );
+        let mut edited =
+            include_bytes!("../../../harness/project-bases/0.9.5/skills/team-execution/SKILL.md")
+                .to_vec();
+        edited.extend_from_slice(b"\n# my note\n");
+        let team = write("team-execution", &edited);
+        let root =
+            super::super::user_install::open_user_root_for_setup(temporary.path()).expect("root");
+        apply_user_projection(&root, &config, &skills, &answers).expect("retired cleanup");
+        assert!(!goal.exists());
+        assert_eq!(fs::read(team).expect("edited copy kept"), edited);
+
+        let published = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/user-bases/0.16.1/plugins/aigent-hive/skills");
+        for relative in [
+            "multi-goal/SKILL.md",
+            "run/SKILL.md",
+            "run/references/checkpoint.md",
+            "run/references/handoff.md",
+            "run/references/policy-review.md",
+            "run/references/resume.md",
+            "team-execution/SKILL.md",
+            "team-execution/references/mediation.md",
+        ] {
+            let path = Path::new(".agents/skills").join(relative);
+            let mut bytes = fs::read(published.join(relative)).expect("published 0.16.1 file");
+            let authentic = |bytes: &[u8]| {
+                super::super::user_install::authentic_historical_user_skill("0.16.1", &path, bytes)
+            };
+            assert!(authentic(&bytes), "{relative}");
+            bytes.extend_from_slice(b"\n# my note\n");
+            assert!(!authentic(&bytes), "edited {relative}");
+        }
     }
 
     #[test]

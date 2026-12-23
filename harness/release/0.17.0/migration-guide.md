@@ -103,7 +103,9 @@ check in order.
 ### 3.3 Browser choice and status line (consent)
 
 - What changed: the user setup can deny the browser tools that the user did not choose, and can
-  connect the Hive status line in Claude Code. Both change `~/.claude/settings.json`, so both need
+  connect the Hive status line in Claude Code. The Hive plugin measures Claude usage by itself
+  (terminal 2.1.287, desktop app 2.1.286), so the status line serves only an older Claude Code or
+  a place where plugin code is blocked. Both change `~/.claude/settings.json`, so both need
   the user's consent.
 - Automatic: nothing is applied without a confirmed preview.
 - Commands (the agent runs only `preview` and shows the result):

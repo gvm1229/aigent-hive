@@ -141,7 +141,11 @@ pub(crate) fn read_choices(user_root: &Path) -> Result<FolderChoices, String> {
 }
 
 /// Replace `relative` under the user root through a synced temporary file and a rename.
-fn write_user_file(user_root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn write_user_file(
+    user_root: &Path,
+    relative: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
     let path = user_root.join(relative);
     let parent = path.parent().ok_or("user file has no parent")?;
     let mut current = user_root.to_path_buf();

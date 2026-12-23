@@ -20,10 +20,6 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "sessions or GitHub Actions can run. PC-only work runs only via a maintainer-approved"
-    },
-    {
-      "path": "AGENTS.md",
       "text": "- Take every user request with a grain of salt: accept it when it makes sense, ask whether a"
     },
     {
@@ -36,7 +32,7 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "are authorized nonshipping source Skills; no separate tracked Skill inventory beyond these exceptions."
+      "text": "are authorized nonshipping source Skills; no separate tracked Skill inventory, and"
     },
     {
       "path": ".agents/directives/00-editing-discipline.md",
@@ -116,7 +112,7 @@
     },
     {
       "path": ".agents/directives/02-architecture.md",
-      "text": "- Load only relevant approved Skills; none unrelated for simple questions."
+      "text": "- Load only relevant approved Skills; none for simple questions."
     },
     {
       "path": ".agents/directives/02-architecture.md",
@@ -136,7 +132,7 @@
     },
     {
       "path": ".agents/directives/03-workflow.md",
-      "text": "--force-with-lease, never plain --force, when authorized. Do not rewrite old commits just to apply"
+      "text": "--force-with-lease, never plain --force, when authorized. Do not rewrite old commits for"
     },
     {
       "path": ".agents/directives/03-workflow.md",
@@ -144,7 +140,7 @@
     },
     {
       "path": ".agents/directives/03-workflow.md",
-      "text": "deletion need no approval once the branch's task is complete (no WIP) and CI passes; `main` merge and stable publication require explicit approval"
+      "text": "deletion need no approval once the branch's task is complete (no WIP) and CI passes (or [local CI](references/local-ci.md)); `main` merge and stable publication require explicit approval"
     },
     {
       "path": ".agents/directives/03-workflow.md",
@@ -232,15 +228,15 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "what it blocks. When the PC is on, the maintainer reviews the open issues and approves; then an"
+      "text": "[`orchestrator-cloud`](../../../harness/skills/orchestrator-cloud/SKILL.md) or asks for cloud"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "agent runs the approved tasks under the [05](../05-security-safety.md) backup rules. Never run a"
+      "text": "open issues and approves; then an agent runs the approved tasks under the"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "local task without that approval. Hand the maintainer only steps an agent cannot run"
+      "text": "approval. Hand the maintainer only steps an agent cannot run ([Sessions](#sessions))."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -248,11 +244,15 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "local worker session per approved issue, at medium effort in its own worktree. An issue that"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- **Orchestrator session:** reviews PRs, makes technical decisions and asks the user questions."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "task's files, reports results as an issue comment, asks its questions in its own session,"
+      "text": "- A worker, local or cloud, changes only its task's files, asks its questions in its own"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -604,7 +604,7 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready.\""
+      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud.\""
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",

@@ -32,6 +32,7 @@
 | remember 범위 필수 | [en](en/remember-scope-required.md) | [ko](ko/remember-scope-required.md) |
 | 프로젝트 이름이 든 전역 사실 차단 | [en](en/project-fact-global-guard.md) | [ko](ko/project-fact-global-guard.md) |
 | 고정 규칙 매 요청 전달 | [en](en/pinned-rules-every-prompt.md) | [ko](ko/pinned-rules-every-prompt.md) |
+| 저장된 응답 언어 매 요청 상기 | [en](en/response-language-line.md) | [ko](ko/response-language-line.md) |
 | 자리 옮기기와 프로젝트 안내 한 줄 | [en](en/knowledge-rehome.md) | [ko](ko/knowledge-rehome.md) |
 | Windows 실행 파일의 버전 문자 해석 | [en](en/windows-native-version-output.md) | [ko](ko/windows-native-version-output.md) |
 | 대화형 CLI 모델 수용과 지속 회귀 | [en](en/interactive-cli-model-qualification.md) | [ko](ko/interactive-cli-model-qualification.md) |

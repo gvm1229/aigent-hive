@@ -9,7 +9,7 @@ summary: "Discord 알림 유지, Notion 정본 후보 폐기와 과거 설계의
 tags: [discord, integration, notion]
 aliases: ["Host integration priority"]
 sources:
-  - "repo:crates/hive-cli/src/discord.rs#sha256:f9be4969693e4c7cde7bf1511f6e47696d38bba647a2ce209030a0e50bf4e342"
+  - "repo:crates/hive-cli/src/discord.rs#sha256:4a0346b026833e7036bba557719f8a1fd796756e96994b6dbaad812e519b4f6b"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:halt_notification#sha256:91ff55b9223b6aa88ed66cf817878c5f75c8ae3e333f86bea5f7a919f2f16180"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_installed_config#sha256:417b8d4fa767dd75a196a3105be3183d284ecd633203ad8292aa7d4e10dafb89"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:read_run_notification_context#sha256:b248a79f6a2c57d9a38d66cef2b0a313845e4b8d4412cbf9105a8f49f1f35df8"
@@ -21,8 +21,8 @@ sources:
   - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:91a27ed57ddd259ac0a3270ee9242243f0a567bdae3fc756b90f76303c01c037"
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:160bc8bc434f1547e1fb3dad23902b740304323c800b92ece62ccda10a61114e"
   - "repo:docs/research/discord-notion-host-integrations.md#sha256:5b26108090c75343964f5452c3b7fd20a1df6300feda8561847bad6feb1748b9"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
-  - "repo:schemas/user-setup.schema.json#sha256:cc6aec68ae079e3e73822bc55d5da334d6581a915fe6b63b765981392f5b4584"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
+  - "repo:schemas/user-setup.schema.json#sha256:20bf81e1b48f8bc306dd3e9adf726f8cd4f83d1dc4a098e360aad4d9503e0438"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

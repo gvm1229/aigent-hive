@@ -27,7 +27,6 @@ const KNOWLEDGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/skills/knowledge-capture/SKILL.md");
 const KNOWLEDGE_QUERY: &[u8] = include_bytes!("../../../harness/skills/knowledge-recall/SKILL.md");
 const KNOWLEDGE_MANAGE: &[u8] = include_bytes!("../../../harness/skills/knowledge-manage/SKILL.md");
-const RUN: &[u8] = include_bytes!("../../../harness/skills/run/SKILL.md");
 const USAGE_GUARD: &[u8] = include_bytes!("../../../harness/skills/usage-guard/SKILL.md");
 const ADVISOR: &[u8] = include_bytes!("../../../harness/skills/advisor/SKILL.md");
 const UPDATE_HARNESS: &[u8] = include_bytes!("../../../harness/skills/product-update/SKILL.md");
@@ -36,9 +35,9 @@ const MIGRATE_HARNESS: &[u8] =
 const PROJECT_UPGRADE: &[u8] = include_bytes!("../../../harness/skills/project-refresh/SKILL.md");
 const AUTONOMOUS_WORKFLOW: &[u8] =
     include_bytes!("../../../harness/skills/autonomous-workflow/SKILL.md");
-const TEAM_EXECUTION: &[u8] = include_bytes!("../../../harness/skills/team-execution/SKILL.md");
-const MULTI_GOAL: &[u8] = include_bytes!("../../../harness/skills/multi-goal/SKILL.md");
 const ORCHESTRATOR: &[u8] = include_bytes!("../../../harness/skills/orchestrator/SKILL.md");
+const ORCHESTRATOR_CLOUD: &[u8] =
+    include_bytes!("../../../harness/skills/orchestrator-cloud/SKILL.md");
 const OVERCLOCK: &[u8] = include_bytes!("../../../harness/skills/overclock/SKILL.md");
 const CUSTOM_SUBAGENT_CREATE: &[u8] =
     include_bytes!("../../../harness/skills/custom-subagent-create/SKILL.md");
@@ -400,6 +399,9 @@ pub fn retired_builtin_skill_names() -> Result<BTreeMap<String, String>, Project
         "verified-workflow",
         "code-polish",
         "judge",
+        "team-execution",
+        "multi-goal",
+        "run",
     ]);
     if lifecycle_names != required_lifecycle {
         return Err(ProjectionError::new(
@@ -792,6 +794,28 @@ pub fn map_individual_skill_selection(
         }
     }
     Ok(mapping)
+}
+
+/// Replaces every retired Skill name with its current owner and keeps the first occurrence.
+///
+/// A list without a retired name is returned unchanged, so an invalid duplicate stays visible to
+/// the selection check.
+///
+/// # Errors
+/// Returns an error when the embedded retired-name ledger is invalid.
+pub fn carry_retired_skill_names(names: &[String]) -> Result<Vec<String>, ProjectionError> {
+    let retired = retired_builtin_skill_names()?;
+    if !names.iter().any(|name| retired.contains_key(name)) {
+        return Ok(names.to_vec());
+    }
+    let mut carried = Vec::<String>::new();
+    for name in names {
+        let current = retired.get(name).unwrap_or(name);
+        if !carried.contains(current) {
+            carried.push(current.clone());
+        }
+    }
+    Ok(carried)
 }
 
 /// Compile the maintained daily-work suite to the selected host.
@@ -1222,7 +1246,8 @@ fn skill_metadata_path(host: Host, name: &str) -> String {
 
 /// Skills a project keeps explicit-only. Overclock turns on a risky mode, so only the user's
 /// explicit request may start it (OV170-197); the project copy keeps the user plugin's policy.
-pub const EXPLICIT_ONLY_SKILLS: &[&str] = &["overclock"];
+/// Orchestrator-cloud starts cloud workers, which only the user's call allows (OV170-236).
+pub const EXPLICIT_ONLY_SKILLS: &[&str] = &["orchestrator-cloud", "overclock"];
 
 fn project_invocation_metadata(name: &str, metadata: &[u8]) -> Result<Vec<u8>, ProjectionError> {
     const IMPLICIT: &str = "  allow_implicit_invocation: true";
@@ -1528,6 +1553,7 @@ fn localized_skill_text(
             "지식 관리하기",
             "(knowledge-manage) 기존 Hive 지식을 명시 요청에 따라 검사·정리하거나 다른 작업과 공유하거나 다른 컴퓨터로 옮김. 옛 이름 knowledge-maintain·knowledge-promote·knowledge-transfer.",
         ),
+        // Retired names keep their published descriptors so historical installs authenticate.
         "run" => (
             "Save, hand off, or resume a run (run)",
             "(run) Save progress, record a role handoff, or resume an existing Hive run. Formerly run-checkpoint, run-handoff, run-resume.",
@@ -1613,6 +1639,7 @@ fn localized_skill_text(
             "지침 수정",
             "다른 프로젝트의 지침을 대상에 맞게 이식하거나 요청한 규칙을 수정합니다.",
         ),
+        // Retired in 0.17.0; kept so historical installs authenticate.
         "team-execution" => (
             "Coordinate a Hive team",
             "Coordinate bounded signed lanes with barriers and terminal verification.",
@@ -1630,6 +1657,12 @@ fn localized_skill_text(
             "Give independent tasks to worker sessions, keep the slots filled and merge their PRs.",
             "작업자 지휘",
             "독립 작업을 작업자 세션에 나눠 주고 자리를 채우며 PR을 검토·병합합니다.",
+        ),
+        "orchestrator-cloud" => (
+            "Orchestrate cloud workers",
+            "Give independent tasks to cloud worker sessions when the user asks, under the orchestrator rules.",
+            "클라우드 작업자 지휘",
+            "사용자가 부를 때만 독립 작업을 클라우드 작업자 세션에 나눠 주고 PR을 검토·병합합니다.",
         ),
         "overclock" => (
             "Overclock workers",
@@ -1740,22 +1773,22 @@ fn add_skill_resources(files: &mut BTreeMap<String, Vec<u8>>, host: Host, name: 
                 include_bytes!("../../../harness/skills/knowledge-manage/references/transfer.md"),
             ),
         ],
-        "run" => &[
+        "athena" => &[
             (
                 "references/checkpoint.md",
-                include_bytes!("../../../harness/skills/run/references/checkpoint.md"),
+                include_bytes!("../../../harness/skills/athena/references/checkpoint.md"),
             ),
             (
                 "references/handoff.md",
-                include_bytes!("../../../harness/skills/run/references/handoff.md"),
+                include_bytes!("../../../harness/skills/athena/references/handoff.md"),
             ),
             (
                 "references/resume.md",
-                include_bytes!("../../../harness/skills/run/references/resume.md"),
+                include_bytes!("../../../harness/skills/athena/references/resume.md"),
             ),
             (
                 "references/policy-review.md",
-                include_bytes!("../../../harness/skills/run/references/policy-review.md"),
+                include_bytes!("../../../harness/skills/athena/references/policy-review.md"),
             ),
         ],
         "advisor" => &[
@@ -1768,9 +1801,9 @@ fn add_skill_resources(files: &mut BTreeMap<String, Vec<u8>>, host: Host, name: 
                 include_bytes!("../../../harness/skills/advisor/references/evidence.md"),
             ),
         ],
-        "team-execution" => &[(
+        "poseidon" => &[(
             "references/mediation.md",
-            include_bytes!("../../../harness/skills/team-execution/references/mediation.md"),
+            include_bytes!("../../../harness/skills/poseidon/references/mediation.md"),
         )],
         "design-curate" => &[(
             "references/conflicts.md",
@@ -1869,9 +1902,6 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
         "knowledge-manage" => Some(include_bytes!(
             "../../../harness/skills/knowledge-manage/agents/openai.yaml"
         )),
-        "run" => Some(include_bytes!(
-            "../../../harness/skills/run/agents/openai.yaml"
-        )),
         "usage-guard" => Some(include_bytes!(
             "../../../harness/skills/usage-guard/agents/openai.yaml"
         )),
@@ -1890,14 +1920,11 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
         "autonomous-workflow" => Some(include_bytes!(
             "../../../harness/skills/autonomous-workflow/agents/openai.yaml"
         )),
-        "team-execution" => Some(include_bytes!(
-            "../../../harness/skills/team-execution/agents/openai.yaml"
-        )),
-        "multi-goal" => Some(include_bytes!(
-            "../../../harness/skills/multi-goal/agents/openai.yaml"
-        )),
         "orchestrator" => Some(include_bytes!(
             "../../../harness/skills/orchestrator/agents/openai.yaml"
+        )),
+        "orchestrator-cloud" => Some(include_bytes!(
+            "../../../harness/skills/orchestrator-cloud/agents/openai.yaml"
         )),
         "overclock" => Some(include_bytes!(
             "../../../harness/skills/overclock/agents/openai.yaml"
@@ -1957,7 +1984,7 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
     }
 }
 
-fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 35] {
+fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 33] {
     [
         ("user-setup", SETUP_HIVE),
         ("project-setup", SETUP_HARNESS),
@@ -1966,16 +1993,14 @@ fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 35] {
         ("knowledge-capture", KNOWLEDGE_CAPTURE),
         ("knowledge-recall", KNOWLEDGE_QUERY),
         ("knowledge-manage", KNOWLEDGE_MANAGE),
-        ("run", RUN),
         ("usage-guard", USAGE_GUARD),
         ("advisor", ADVISOR),
         ("product-update", UPDATE_HARNESS),
         ("project-transition", MIGRATE_HARNESS),
         ("project-refresh", PROJECT_UPGRADE),
         ("autonomous-workflow", AUTONOMOUS_WORKFLOW),
-        ("team-execution", TEAM_EXECUTION),
-        ("multi-goal", MULTI_GOAL),
         ("orchestrator", ORCHESTRATOR),
+        ("orchestrator-cloud", ORCHESTRATOR_CLOUD),
         ("overclock", OVERCLOCK),
         ("custom-subagent-create", CUSTOM_SUBAGENT_CREATE),
         ("ai-slop-cleaner", AI_SLOP_CLEANER),
@@ -2293,16 +2318,6 @@ fn resolve_non_plain_route(
 
     if let Some(simple_question) = resolve_simple_question_route(request)? {
         return Ok(simple_question);
-    }
-
-    if let Some(skill) = request
-        .hive_candidate
-        .as_deref()
-        .filter(|skill| is_phase_four_data_contract_skill(skill))
-    {
-        validate_skill_name(skill)?;
-        let action = action_for_skill(skill).unwrap_or(fallback_action);
-        return resolve_hive_skill(request, skill, action, Route::HiveSkill);
     }
 
     if let Some(external) = request
@@ -2665,6 +2680,7 @@ fn action_for_skill(skill: &str) -> Option<LogicalAction> {
         | "research-best-practices"
         | "autonomous-workflow"
         | "orchestrator"
+        | "orchestrator-cloud"
         | "overclock"
         | "usage-guard"
         | "ship"
@@ -2674,10 +2690,6 @@ fn action_for_skill(skill: &str) -> Option<LogicalAction> {
         }
         _ => None,
     }
-}
-
-fn is_phase_four_data_contract_skill(skill: &str) -> bool {
-    skill == "run"
 }
 
 fn explicit_skill_provider(skill: &str, host: Host) -> Result<RouteProvider, ProjectionError> {
@@ -3149,7 +3161,7 @@ mod tests {
                 "project-setup",
                 "knowledge-recall",
                 "autonomous-workflow",
-                "run",
+                "athena",
                 "advisor"
             ]
         );
@@ -3157,9 +3169,9 @@ mod tests {
             mapping.renamed,
             [
                 ("verified-workflow", "autonomous-workflow"),
-                ("run-checkpoint", "run"),
-                ("run-handoff", "run"),
-                ("run-resume", "run"),
+                ("run-checkpoint", "athena"),
+                ("run-handoff", "athena"),
+                ("run-resume", "athena"),
                 ("judge-evidence", "advisor"),
             ]
             .map(|(old, new)| (old.to_owned(), new.to_owned()))
@@ -3466,13 +3478,13 @@ description: Inspect one local file without changing it.
             let first = compile_projection(host, &[]).expect("projection");
             let second = compile_projection(host, &[]).expect("projection");
             assert_eq!(first, second);
-            assert_eq!(first.active_skills.skills.len(), 31);
+            assert_eq!(first.active_skills.skills.len(), 29);
             // Vendored upstream files ride along with the Skills that use them.
             let upstream = upstream_resources::UPSTREAM_RESOURCES
                 .iter()
                 .filter(|(skill, _, _)| first.active_skills.skills.iter().any(|s| s.name == *skill))
                 .count();
-            let expected_file_count = upstream + if host == Host::Claude { 54 } else { 85 };
+            let expected_file_count = upstream + if host == Host::Claude { 52 } else { 81 };
             assert_eq!(first.files.len(), expected_file_count);
             for skill in [
                 "ai-slop-cleaner",
@@ -3482,7 +3494,6 @@ description: Inspect one local file without changing it.
                 "autonomous-workflow",
                 "humanize-kor",
                 "prompt-refine",
-                "run",
                 "product-update",
                 "usage-guard",
                 "knowledge-manage",
@@ -3737,9 +3748,6 @@ description: Inspect one local file without changing it.
             ("knowledge-promote", "knowledge-manage", "promotion"),
             ("knowledge-transfer", "knowledge-manage", "transfer"),
             ("knowledge-scan", "knowledge-capture", "scan"),
-            ("run-checkpoint", "run", "checkpoint"),
-            ("run-handoff", "run", "handoff"),
-            ("run-resume", "run", "resume"),
             ("judge", "advisor", "consult"),
             ("adversarial-judge", "advisor", "adversarial"),
             ("judge-evidence", "advisor", "evidence"),
@@ -3816,7 +3824,7 @@ description: Inspect one local file without changing it.
         .expect("declared 0.16.0 merges");
         assert_eq!(
             migrated.selected,
-            ["advisor", "knowledge-capture", "knowledge-manage", "run"]
+            ["advisor", "athena", "knowledge-capture", "knowledge-manage"]
         );
         assert_eq!(migrated.merges.len(), 4);
 
@@ -3831,14 +3839,65 @@ description: Inspect one local file without changing it.
         )
         .expect("former names converge on one merged Skill");
         assert_eq!(legacy.active_skills.skills.len(), 1);
-        assert_eq!(legacy.active_skills.skills[0].name, "run");
+        assert_eq!(legacy.active_skills.skills[0].name, "athena");
         for duplicate in [
-            ["run", "run-checkpoint"],
+            ["athena", "run-checkpoint"],
             ["code-polish", "ai-slop-cleaner"],
         ] {
             let error = compile_user_projection(Host::Codex, &duplicate.map(str::to_owned), &[])
                 .expect_err("current and former names remain duplicates");
             assert_eq!(error.code(), "hive.skill-selection-invalid");
+        }
+    }
+
+    #[test]
+    fn team_execution_multi_goal_and_run_are_retired_into_their_current_owners() {
+        // OV170-238: a Skill exists only for something the user calls.
+        let retired = [
+            ("team-execution", "orchestrator"),
+            ("multi-goal", "orchestrator"),
+            ("run", "athena"),
+            ("run-checkpoint", "athena"),
+            ("run-handoff", "athena"),
+            ("run-resume", "athena"),
+        ];
+        let all = embedded_catalog().expect("catalog").skills;
+        for (old, owner) in retired {
+            assert!(all.iter().all(|skill| skill.name != old), "{old}");
+            assert!(embedded_skill_source(old).is_none(), "{old}");
+            assert_eq!(
+                canonical_builtin_skill_name(old).expect("ledger"),
+                Some(owner.to_owned())
+            );
+            // Published Korean copies still authenticate before removal.
+            let localized = historical_localized_builtin_artifacts(
+                old,
+                "SKILL.md",
+                b"---\nname: former\ndescription: former\n---\n",
+                DescriptorLanguage::Ko,
+            );
+            assert_ne!(localized.len(), 0, "{old}");
+        }
+        for host in [Host::Codex, Host::Claude, Host::Antigravity] {
+            let files = compile_projection(host, &[]).expect("projection").files;
+            let root = host.skill_root();
+            for (old, _) in retired {
+                assert!(files
+                    .keys()
+                    .all(|path| !path.starts_with(&format!("{root}/{old}/"))));
+            }
+            for reference in [
+                "athena/references/checkpoint.md",
+                "athena/references/handoff.md",
+                "athena/references/policy-review.md",
+                "athena/references/resume.md",
+                "poseidon/references/mediation.md",
+            ] {
+                assert!(
+                    files.contains_key(&format!("{root}/{reference}")),
+                    "{reference}"
+                );
+            }
         }
     }
 
@@ -4038,22 +4097,27 @@ description: Inspect one local file without changing it.
     fn overclock_stays_explicit_only_in_project_and_user_projections() {
         // OV170-197: overclock must never start from context, and the project copy must match the
         // user plugin so plugin delivery still covers every default Skill.
-        let selected = vec!["overclock".to_owned()];
-        let path = skill_metadata_path(Host::Codex, "overclock");
-        let project = compile_project_projection(Host::Codex, &selected, &[]).unwrap();
-        let user = compile_user_projection(Host::Codex, &selected, &[]).unwrap();
-        let metadata: serde_yaml::Value = serde_yaml::from_slice(&project.files[&path]).unwrap();
-        assert_eq!(
-            metadata["policy"]["allow_implicit_invocation"].as_bool(),
-            Some(false)
-        );
-        assert_eq!(project.files[&path], user.files[&path]);
+        // OV170-236: orchestrator-cloud starts cloud workers, so it follows the same rule.
+        for name in ["overclock", "orchestrator-cloud"] {
+            let selected = vec![name.to_owned()];
+            let path = skill_metadata_path(Host::Codex, name);
+            let project = compile_project_projection(Host::Codex, &selected, &[]).unwrap();
+            let user = compile_user_projection(Host::Codex, &selected, &[]).unwrap();
+            let metadata: serde_yaml::Value =
+                serde_yaml::from_slice(&project.files[&path]).unwrap();
+            assert_eq!(
+                metadata["policy"]["allow_implicit_invocation"].as_bool(),
+                Some(false),
+                "{name}"
+            );
+            assert_eq!(project.files[&path], user.files[&path], "{name}");
+        }
     }
 
     #[test]
     fn daily_work_excludes_setup_and_specialized_skills_but_allows_explicit_selection() {
         let default = super::project_default_skills().unwrap();
-        assert_eq!(default.len(), 31);
+        assert_eq!(default.len(), 29);
         let excluded = [
             "user-setup",
             "project-setup",
@@ -4209,11 +4273,6 @@ description: Inspect one local file without changing it.
                 "advisor",
                 ADVISOR,
                 include_bytes!("../../../harness/skills/advisor/SKILL.md").as_slice(),
-            ),
-            (
-                "run",
-                RUN,
-                include_bytes!("../../../harness/skills/run/SKILL.md").as_slice(),
             ),
             (
                 "product-update",
@@ -4419,7 +4478,7 @@ description: Inspect one local file without changing it.
 
     #[test]
     fn simple_question_gate_precedes_automatic_data_candidates() {
-        for skill in ["run", "advisor"] {
+        for skill in ["athena", "advisor"] {
             let mut request = routing_request();
             request.explicit_action = None;
             request.simple_question = true;
@@ -4435,10 +4494,10 @@ description: Inspect one local file without changing it.
     }
 
     #[test]
-    fn phase_four_data_contract_skills_precede_unrelated_external_workflows() {
+    fn run_state_owner_precedes_unselected_external_workflows() {
         for (skill, action) in [
-            ("run", LogicalAction::RunWork),
-            ("run", LogicalAction::ResumeWork),
+            ("athena", LogicalAction::RunWork),
+            ("athena", LogicalAction::ResumeWork),
         ] {
             let mut request = routing_request();
             request.explicit_action = Some(action);

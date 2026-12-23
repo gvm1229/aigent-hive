@@ -10,7 +10,8 @@
 //! and when a pinned rule matches a question it adds one to a per-day count (no content). At a
 //! fresh start it also shows the due knowledge-optimization line (S12), which records the day it
 //! was shown in the schedule state; `HIVE_RULE_REMINDER=off` does not turn that line off.
-//! `HIVE_RULE_REMINDER=off` turns the rule reminders off.
+//! `HIVE_RULE_REMINDER=off` turns the rule reminders off, including the saved response-language
+//! line (OV170-242) that opens the compaction reminder and every `prompt-context` answer.
 
 use std::io::Read;
 use std::path::Path;
@@ -34,6 +35,10 @@ const QUESTION_EN: &str = "Hive rule reminder before this question: offer select
 const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동(예: 정식판 출시)은 반드시 질문. 그 밖에는 묻지 않고 진행한 뒤 보고. 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
 const COMPACT_EN: &str = " This session was compacted; reread the always-on rules before deciding, and when the current unit of work is done, suggest starting a new session.";
 const COMPACT_KO: &str = " 이 세션은 압축을 거침: 결정 전에 항상 지킬 규칙을 다시 확인하고, 지금 단락의 일이 끝나면 새 세션 시작을 권장.";
+/// The saved response language (OV170-242); shown first so a shortened context keeps it.
+const LANGUAGE_EN: &str =
+    "Response language: English (saved setting). A message in another language does not change it.";
+const LANGUAGE_KO: &str = "응답 언어: 한국어(저장된 설정). 다른 언어 메시지로 바뀌지 않음.";
 /// Once per pending answer at session start: the host-memory question (OV170-076 S19).
 const MEMORY_EN: &str = "Hive setup question (shown once): Claude Code's own auto memory is on, so rules can be saved twice and drift apart. Handle the user's first request first; at the end of that turn ask once, as a self-contained choice question with the reasons from `hive setup --scope user --section tools --claude-memory-off status`: turn it off (recommended; tell them to record memos to keep in Hive first, preview, then apply after approval) or keep it (`decline`). Never change it without the user's answer.";
 const MEMORY_KO: &str = "Hive 설정 질문(한 번만 표시): Claude Code 자체 자동 메모리가 켜져 있어 규칙이 두 곳에 따로 쌓일 수 있음. 사용자의 첫 요청을 먼저 처리하고 그 턴 끝에 `hive setup --scope user --section tools --claude-memory-off status`의 이유를 담은 자기완결 선택형 질문으로 한 번 질문: 끄기(권장, 남길 메모는 먼저 Hive 지식에 기록하라고 안내, preview 뒤 승인받아 apply) 또는 그대로 두기(`decline`). 사용자 답 없이 변경 금지.";
@@ -43,6 +48,26 @@ pub(super) enum ReminderLanguage {
     En,
     Ko,
     Both,
+}
+
+/// The line restating the saved response language, or `None` when the reminders are off or no
+/// setup names a language.
+pub(super) fn response_language_line(
+    language: ReminderLanguage,
+    off: bool,
+) -> Option<&'static str> {
+    match language {
+        _ if off => None,
+        ReminderLanguage::En => Some(LANGUAGE_EN),
+        ReminderLanguage::Ko => Some(LANGUAGE_KO),
+        ReminderLanguage::Both => None,
+    }
+}
+
+/// [`response_language_line`] for the setup stored under this user root.
+pub(super) fn saved_language_line(user_root: &Path) -> Option<&'static str> {
+    let off = switched_off(std::env::var(OFF_SWITCH).ok().as_deref());
+    response_language_line(interface_language(user_root), off)
 }
 
 pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
@@ -444,7 +469,7 @@ pub(super) fn reminder_text(language: ReminderLanguage, compacted: bool) -> Stri
             question.to_owned()
         }
     };
-    match language {
+    let text = match language {
         ReminderLanguage::En => one(QUESTION_EN, COMPACT_EN),
         ReminderLanguage::Ko => one(QUESTION_KO, COMPACT_KO),
         ReminderLanguage::Both => format!(
@@ -452,6 +477,11 @@ pub(super) fn reminder_text(language: ReminderLanguage, compacted: bool) -> Stri
             one(QUESTION_EN, COMPACT_EN),
             one(QUESTION_KO, COMPACT_KO)
         ),
+    };
+    // The caller already honours the off switch for the whole reminder.
+    match response_language_line(language, false) {
+        Some(line) if compacted => format!("{line}\n{text}"),
+        _ => text,
     }
 }
 
