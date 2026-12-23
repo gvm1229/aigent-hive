@@ -10,7 +10,7 @@ tags: [ci, release, windows]
 aliases: ["Windows 후보 영수증"]
 sources:
   - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
-  - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
+  - "repo:.github/workflows/release.yml#sha256:18c44204dff1dbdc0145097f86393aa56be685ff172c0478f8f074143a515ec6"
   - "repo:scripts/check-test-release-gate.py#sha256:71655538ac3e730983ff9cc76bb1f30d904ddac5e22895daedeef29b7ba3cfcd"
   - "repo:scripts/qualify-real-host-clients.py#sha256:8d10caa3f430f98f4ded56117add8e36ddd7523f9946ed8a4a390f7352848a78"
 links: [automatic-test-release-gate, release-verification]
@@ -23,4 +23,4 @@ status: active
 2026-12-18부터 번호 시험판 후보 확인에 유지관리자 PC 불필요. `Release candidate`의 `windows-candidate-check`가
 그 run의 Windows npm 꾸러미를 임시 사용자 폴더에 설치하고 실제 Claude Code·Codex CLI로 새 설치·호스트 확인·
 직전 판에서 갱신 확인. 비밀값·로그인 없음. 영수증은 run·커밋·꾸러미 지문에 묶이고 게시가 확인.
-Antigravity·새 Claude 세션은 이유와 함께 미확인, 실제 PC 일은 `local-task` 이슈. 이 작업 전 run은 커밋된 PC 영수증 필요.
+Antigravity·새 Claude 세션은 이유와 함께 미확인, 실제 PC 일은 `local-task` 이슈. Claude Code는 반드시 통과, 아니면 후보 거부. 이 작업 전 run은 커밋된 PC 영수증 필요.

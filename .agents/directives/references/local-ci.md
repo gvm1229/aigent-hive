@@ -14,7 +14,9 @@
   open its fix; keep the check open.
 - Checks that alter an installation refuse a personal computer. `macos-hosted-checks.yml` runs them
   on GitHub before a stable release; no merge waits for it.
-- Stable is blocked until the Mac check passed on the candidate's exact product bytes, the hosted
+- GitHub builds the Apple silicon package on an Intel Mac, which cannot run it. For each candidate
+  also run `python3 scripts/mac-local-checks.py --candidate-run <run id>` at its commit.
+- Stable is blocked until both Mac checks passed on the candidate's exact product bytes, the hosted
   macOS checks passed, and no `local-mac` issue marked as blocking stable is open. A numbered test
   may go out earlier; its notes then say macOS is unverified.
 - Never replace a check that ran and failed, and never run code from outside contributors locally.

@@ -34,8 +34,10 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 | 검사 | 실행 장소 | 시점 |
 | --- | --- | --- |
 | 단위 시험, 정적 분석, 갱신 계약, 운영체제 간 이전 | 유지관리자의 맥, `python3 scripts/mac-local-checks.py` | 유지관리자가 맥 세션을 연 때 |
+| 출시용 애플 실리콘 파일의 실행 | 유지관리자의 맥, `python3 scripts/mac-local-checks.py --candidate-run <실행 번호>` | 정식판 전, 후보마다 |
 | 설정 화면, 옛 판 갱신, 삭제 | GitHub, `macos-hosted-checks.yml` | 정식판 전 |
 
+- 출시용 애플 실리콘 파일은 GitHub의 인텔 맥에서 제작(2026-12-23 유지관리자 결정, 시험 빌드 통과). GitHub 출처 증명 유지, 실행 확인만 맥 로컬
 - 설정 화면·옛 판 갱신·삭제 시험은 사용자 설치를 바꾸므로 일회용 GitHub 컴퓨터에서만 실행
 - 규칙과 정식판 조건: [로컬 검사 지침](../../.agents/directives/references/local-ci.md)
 
