@@ -305,6 +305,10 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 # OV170-266: a background command, not the model, looks for new sessions.
                 "keep a background `hive session slot watch` armed: it looks every 60 seconds without model use",
                 "run `--once` each pass",
+                # OV170-263 (OT-6): the desktop app keeps its own title, so the session renames itself.
+                "If the app can rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "
+                '"self"`), put `[orchestrator] ` before your own title once; leave it if already there',
+                "Codex and Antigravity titles stay unchanged",
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()

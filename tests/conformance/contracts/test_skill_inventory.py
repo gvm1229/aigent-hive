@@ -690,6 +690,8 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             [
                 "hive knowledge prompt-context --stdin-json 2>/dev/null || true",
                 "hive usage-guard hook --host claude --event UserPromptSubmit --stdin-json 2>/dev/null || true",
+                # Documented exception (OV170-263): the session title of an orchestrator call.
+                "hive session title-hook --stdin-json 2>/dev/null || true",
             ],
         )
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_guard_tools/hook.rs").read_text(encoding="utf-8")
@@ -716,6 +718,38 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         for forbidden in (
             '"decision"', '"permissionDecision', '"block"', '"deny"', '"continue":',
             "terminationBehavior", "stopReason", "updatedInput", "Command::new(",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+
+    def test_session_title_hook_exists_for_claude_only_and_changes_only_the_title(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-263). OT-5: the Codex and
+        # Antigravity hook outputs have no session-name field, so neither host gets the hook.
+        plugin = REPOSITORY_ROOT / "harness/plugins/aigent-hive"
+        others = [path for path in plugin.rglob("*.json") if path != plugin / ".claude-plugin/plugin.json"]
+        self.assertIn(plugin / "hooks.json", others)
+        self.assertIn(plugin / ".codex-plugin/plugin.json", others)
+        for path in others:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.relative_to(plugin).as_posix()):
+                self.assertNotIn("title-hook", text)
+                self.assertNotIn("sessionTitle", text)
+        sources = sorted(
+            path.relative_to(REPOSITORY_ROOT).as_posix()
+            for path in (REPOSITORY_ROOT / "crates").rglob("*.rs")
+            if "sessionTitle" in path.read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            sources,
+            [
+                "crates/hive-cli/src/session/title_hook.rs",
+                "crates/hive-cli/src/session/title_hook_tests.rs",
+            ],
+        )
+        text = (REPOSITORY_ROOT / sources[0]).read_text(encoding="utf-8")
+        for forbidden in (
+            '"decision"', '"additionalContext"', '"continue"', "updatedInput", "transcript_path",
+            "std::fs", "Command::new(",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)

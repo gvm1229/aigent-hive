@@ -232,6 +232,18 @@ Hook 금지 기능:
 - 근거: 한도를 다 쓰기 전에 AI 에이전트에게 마무리를 부탁하라는 유지관리자 요구([OV170-258](../research/overhaul/OV170-258.md))
 - 계약 시험: 훅 명령 1개 고정, 도구·요청·턴을 멈추는 출력 0건
 
+명시 예외(0.17.0, OV170-263): Claude 플러그인 선언의 세션 제목 훅 1개(`UserPromptSubmit`).
+
+- 동작: `hive session title-hook`. 사용자 메시지가 `/aigent-hive:orchestrator`나 `/orchestrator`로 시작할 때만 `sessionTitle`로 제목 앞에 `[orchestrator] ` 추가. 이미 붙은 제목은 그대로 유지
+- 제목이 입력에 없을 때: 요청 첫 줄(60자 이하), 첫 줄이 비면 폴더 이름 사용. Claude Code는 사용자나 훅이 정한 제목만 훅에 전달
+- 읽는 값: 훅 입력의 메시지·제목·폴더 이름. 대화 기록 파일 읽기와 저장 없음
+- 금지 유지: 차단·문장 변경·`additionalContext`, 뜻을 추측하는 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
+- 실패: 빈 출력과 종료 코드 0
+- 동의: 기본 활성. 플러그인 비활성화로 끄기
+- Codex·Antigravity: 훅 출력에 세션 이름 항목이 없어 등록 없음
+- 근거: 지휘 세션을 목록에서 바로 구분하려는 유지관리자 요구([OV170-263](../research/overhaul/OV170-263.md))
+- 계약 시험: 훅 명령 1개 고정, 다른 호스트의 제목 항목 0건
+
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
 
 명시 예외(Antigravity 호환성): Antigravity 플러그인 루트 `hooks.json`의 비재호출 훅(`SessionStart`, `PreInvocation`, `PreToolUse`, 기록 전용 `Stop`).

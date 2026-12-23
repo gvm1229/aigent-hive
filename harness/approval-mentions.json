@@ -560,7 +560,7 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "why; never use a hidden fallback: it skips usage and permission checks. Codex commands only when the"
+      "text": "fallback: it skips usage and permission checks. Codex commands only when the host reports subagent"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
