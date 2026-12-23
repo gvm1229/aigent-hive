@@ -396,7 +396,7 @@
     },
     {
       "path": ".agents/directives/references/git-branches.md",
-      "text": "- Use `scripts/branch-policy.py` for authorized branch creation and rename"
+      "text": "- Use `scripts/branch-name.py` for authorized branch creation and rename"
     },
     {
       "path": ".agents/directives/references/git-commits.md",

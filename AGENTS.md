@@ -30,7 +30,7 @@ local harness. Agent directives are English; human documentation is concise Kore
 - Use [PLAN](docs/state/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another. Never invent a later destination.
 - Before each push run `python scripts/dev-check.py quick`.
-  Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
+  Before branch creation/rename run `python scripts/branch-name.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
 - A blocked, silent or faulty check stops that step: fix it first or ask; never skip it.
 

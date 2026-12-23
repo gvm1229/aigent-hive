@@ -65,15 +65,18 @@ git remote -v
 ## 이름 검사와 설치
 
 ```sh
-python scripts/branch-policy.py check refactor/hive-foundations
-python scripts/branch-policy.py create refactor/example
-python scripts/branch-policy.py rename refactor/example refactor/new-name
+python scripts/branch-name.py check refactor/hive-foundations
+python scripts/branch-name.py create refactor/example
+python scripts/branch-name.py rename refactor/example refactor/new-name
 python scripts/branch-policy.py install-hooks
 python scripts/branch-policy.py install-hooks --apply
 python scripts/branch-policy.py install-hooks --apply --set-identity
 python scripts/branch-policy.py hooks-status
 ```
 
+- `branch-name.py`: 이름만 검사하는 도구(2026-12-23 분리). 커밋 신원을 담거나 읽지 않아 개인정보 보호 플러그인이 켜진 세션에서도 실행 목적.
+  허용 이름은 `.github/branch-policy-ruleset.json`에서 읽기, CI의 `ruleset --check`가 훅 규칙과 일치 확인
+- `branch-policy.py`: 커밋 신원·AI 표시 검사와 훅 설치. 훅은 사본 한 파일로 실행되므로 이름 검사도 유지
 - `check`: 접두사와 Git 문법 검사. `create`: 명시 승인된 작업의 새 브랜치 생성
 - `install-hooks`: 미리 보기(설치할 훅 `paths`, 바꿀 설정 `config`, `--set-identity`가 필요한 이름·주소 `needs_set_identity`),
   `--apply`: 훅 4개(`reference-transaction`·`pre-push`·`pre-commit`·`commit-msg`) 설치와 저장소 설정 `user.useConfigOnly=true`
