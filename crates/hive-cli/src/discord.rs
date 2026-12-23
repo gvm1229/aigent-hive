@@ -1239,7 +1239,7 @@ fn halt_lines(
                 "새 한도를 지키기 위한 설정에 따라 Hive가 작업을 시작하거나 이어가지 않았습니다."
             }
             (true, false) => {
-                "Your settings protect the new quota, so Hive did not start or continue the work."
+                "Your settings save the new quota, so Hive did not start or continue the work."
             }
             (false, true) => "설정한 기준에 닿아 Hive가 작업을 시작하거나 이어가지 않았습니다.",
             (false, false) => {

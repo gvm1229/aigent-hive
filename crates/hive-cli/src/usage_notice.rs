@@ -219,7 +219,7 @@ pub(crate) fn reset(
             if korean {
                 "새 한도를 지키기 위한 설정에 따른 것입니다."
             } else {
-                "Your settings protect the new quota this way."
+                "Your settings save the new quota this way."
             }
             .to_owned(),
         );
@@ -358,7 +358,7 @@ mod tests {
                      format!("✅ **{name} {en} usage was reset**")),
                     (Some(98.5), Some(1),
                      format!("✅ **{name} {ko} 사용량이 초기화되었습니다**\n지금 98.5% 남았습니다.\n{name} 작업 1개에 중단을 요청했습니다.\n새 한도를 지키기 위한 설정에 따른 것입니다."),
-                     format!("✅ **{name} {en} usage was reset**\n98.5% is left now.\nHive asked {name} to stop 1 task.\nYour settings protect the new quota this way.")),
+                     format!("✅ **{name} {en} usage was reset**\n98.5% is left now.\nHive asked {name} to stop 1 task.\nYour settings save the new quota this way.")),
                 ] {
                     assert_eq!(reset(host, &[(window, left)], stop, true), korean);
                     assert_eq!(reset(host, &[(window, left)], stop, false), english);

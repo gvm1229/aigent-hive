@@ -296,13 +296,13 @@ pub(super) fn monitor_down_session_line(
     let since = since.map(crate::discord::utc_time);
     if korean {
         format!(
-            "Aigent Hive 사용량 보호 · 사용량 감시기가 {}실행 중이 아니라 사용량 하한·초기화 보호가 동작하지 않음{}. 다시 시작: `schtasks /Run /TN \"{task}\"`, 상태: `hive usage monitor status`",
+            "Aigent Hive 사용량 모니터 · 사용량 감시기가 {}실행 중이 아니라 사용량 하한·초기화 알림이 동작하지 않음{}. 다시 시작: `schtasks /Run /TN \"{task}\"`, 상태: `hive usage monitor status`",
             since.map_or_else(String::new, |at| format!("{at}부터 ")),
             error.map_or_else(String::new, |error| format!("(마지막 오류: {error})")),
         )
     } else {
         format!(
-            "Aigent Hive usage guard · the usage monitor is not running{}, so usage-floor and reset protection do not work{}. Restart: `schtasks /Run /TN \"{task}\"`; status: `hive usage monitor status`",
+            "Aigent Hive usage monitor · the usage monitor is not running{}, so usage-floor and reset notices do not work{}. Restart: `schtasks /Run /TN \"{task}\"`; status: `hive usage monitor status`",
             since.map_or_else(String::new, |at| format!(" since {at}")),
             error.map_or_else(String::new, |error| format!(" (last error: {error})")),
         )
@@ -314,12 +314,12 @@ pub(super) fn unmeasured_session_line(since: u64, error: Option<&str>, korean: b
     let since = crate::discord::utc_time(since);
     if korean {
         format!(
-            "Aigent Hive 사용량 보호 · {since}부터 Codex 사용량을 재지 못하고 있음{}. 작업은 멈추지 않음. 상태: `hive usage monitor status`",
+            "Aigent Hive 사용량 모니터 · {since}부터 Codex 사용량을 재지 못하고 있음{}. 작업은 멈추지 않음. 상태: `hive usage monitor status`",
             error.map_or_else(String::new, |error| format!("(마지막 오류: {error})")),
         )
     } else {
         format!(
-            "Aigent Hive usage guard · no Codex usage value since {since}{}. Work is not stopped. Status: `hive usage monitor status`",
+            "Aigent Hive usage monitor · no Codex usage value since {since}{}. Work is not stopped. Status: `hive usage monitor status`",
             error.map_or_else(String::new, |error| format!(" (last error: {error})")),
         )
     }
@@ -368,10 +368,10 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
     };
     let when = crate::discord::utc_time(notice.detected_at);
     let text = match (notice.outcome.as_str(), korean) {
-        (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <home>`"),
-        (NOT_CONFIGURED, false) => format!("Aigent Hive usage guard · {when} {what} Discord usage notices are not set up, so this notice was not delivered (Hive no longer opens a window). Connect: `hive setup --scope user --section notifications`; record: `hive usage monitor status --user-root <home>`"),
-        (_, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 전송 실패({}). 기록: `hive usage monitor status --user-root <home>`", notice.outcome),
-        (_, false) => format!("Aigent Hive usage guard · {when} {what} Discord delivery failed ({}). Record: `hive usage monitor status --user-root <home>`", notice.outcome),
+        (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 모니터 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <home>`"),
+        (NOT_CONFIGURED, false) => format!("Aigent Hive usage monitor · {when} {what} Discord usage notices are not set up, so this notice was not delivered (Hive no longer opens a window). Connect: `hive setup --scope user --section notifications`; record: `hive usage monitor status --user-root <home>`"),
+        (_, true) => format!("Aigent Hive 사용량 모니터 · {when} {what} Discord 전송 실패({}). 기록: `hive usage monitor status --user-root <home>`", notice.outcome),
+        (_, false) => format!("Aigent Hive usage monitor · {when} {what} Discord delivery failed ({}). Record: `hive usage monitor status --user-root <home>`", notice.outcome),
     };
     (key, text)
 }
