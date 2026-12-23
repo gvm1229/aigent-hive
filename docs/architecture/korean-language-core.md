@@ -17,7 +17,7 @@ Hive: model 호출·재작성 주체 아님. 활성 host: 초안과 필요한 �
 
 ## 자연스러운 한국어의 바탕
 
-- 원본: [`im-not-ai`](https://github.com/epoko77-ai/im-not-ai)의 `skills/humanize-korean`. 고정 commit은 `harness/upstream/UPSTREAM.lock`, 매주 새 원본으로 PR 생성
+- 원본: [`im-not-ai`](https://github.com/epoko77-ai/im-not-ai)의 `skills/humanize-korean`. 고정 commit은 `harness/upstream/UPSTREAM.lock`, 매주 새 원본을 브랜치와 이슈로 알림
 - `humanize-kor`: 원본 규칙집 `quick-rules.md`를 바이트 그대로 동봉. 사용자가 고른 글의 윤문과 긴 한국어 초안 작성에 공통 사용
 - 모든 한국어 응답: 전역 사용자 지침(사용 언어 `ko`)의 핵심 규칙 한 줄, Hive 프로젝트의 `04-korean-language.md`
 - 우선순위: 사실·서법 보존과 Hive 변경 한도, 프로젝트 문체, 원본 규칙집 순
