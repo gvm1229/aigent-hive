@@ -1,12 +1,12 @@
 # 클라우드 동기화용 무료 DB 비교
 
-- 날짜: 2026-12-24. 공식 문서 조사만 진행, 아래 새 후보의 실제 연결 시험 없음
+- 날짜: 2026-12-24. Neon·Supabase·MongoDB는 실제 시험, 나머지는 공식 문서 조사만 진행
 - 기준: 지식 몇 MB, 사용자 한 명의 여러 PC, 비용 0원, 적은 설정 단계
 - Hive에 필요한 양: 서비스와 관계없이 프로젝트 1개
 
 | 서비스 | 무료 한도 | 미사용 때 정지 | 한도를 넘은 때 | 첫 유료 금액 | Hive 연결 |
 | --- | --- | --- | --- | --- | --- |
-| [Neon](https://neon.com/docs/introduction/plans) | 프로젝트 100개, 프로젝트당 1GB, 합계 20GB, 카드 불필요 | 없음 | 중단, 청구 없음 | 기본요금 없이 쓴 만큼 | Postgres. Supabase용 표 구조 재사용 가능, 드라이버 필요 |
+| [Neon](https://neon.com/docs/introduction/plans) | 프로젝트 100개, 프로젝트당 1GB, 합계 20GB, 카드 불필요 | 없음 | 중단, 청구 없음 | 기본요금 없이 쓴 만큼 | Postgres. [시험 통과](neon-connection-2026-12-24.md) |
 | [Cloudflare D1](https://developers.cloudflare.com/d1/platform/pricing/) | DB 10개, DB당 500MB, 합계 5GB | 문서에 없음 | 중단, 청구 없음 | DB 쪽은 포함량을 넘은 만큼. Workers 유료 기본요금 미확인 | SQLite, HTTPS API. 첫 토큰은 화면에서 직접 생성, 권한은 계정의 D1 전체 |
 | [Turso](https://turso.tech/pricing) | DB 100개, 5GB, 카드 불필요 | 문서에 없음 | 초과 요금을 켜기 전에는 중단으로 보이나 문서가 오래됐을 가능성 | 월 $4.99 | SQLite, HTTPS API. Windows는 WSL 안내만 확인. Supabase에 인수 |
 | [Firestore](https://firebase.google.com/pricing) | 1GiB, 하루 쓰기 2만 회, 결제 수단 불필요 | 문서에 없음 | 중단으로 추정 | 사용량 요금 | HTTPS API. 인증 설정 단계 증가 |

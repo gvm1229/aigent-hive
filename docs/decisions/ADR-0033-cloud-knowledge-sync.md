@@ -6,12 +6,13 @@
 
 ## 결정
 
-1. 사용자가 고를 때만 켜지는 클라우드 동기화 추가. 선택지는 Neon과 Supabase, 기본값은 지금과 같은 이 PC 전용. Neon은 실제 시험(OV170-280)을 통과하면 권장으로 표시
+1. 사용자가 고를 때만 켜지는 클라우드 동기화 추가. 선택지는 Neon과 Supabase, 기본값은 지금과 같은 이 PC 전용. 실제 시험을 통과한 Neon을 권장으로 표시
 2. 구조는 클라우드 동기화. 각 PC의 Markdown 정본과 SQLite 검색 색인 유지, 클라우드는 여러 PC가 나눠 쓰는 사본
 3. 벡터 색인은 항상 이 PC에만 보관
 4. 올리는 범위는 SQLite 색인에 들어가는 지식 전부. 전역, 프로젝트 전용, 기밀 표시 지식 포함(유지관리자: "Everything that the SQLite DB already gets")
 5. 연결 과정은 Hive가 진행. 사용자가 할 일은 로그인과 만들기·올리기 전 확인
 6. 선택 기준은 무료 요금제, 간편한 설정, Claude·Codex·Antigravity의 공식 연결 지원. 후보별 근거: [무료 DB 비교](../research/cloud-database-options-2026-12-24.md)
+7. 첫 설정 질문은 `다른 컴퓨터에서 Hive를 쓰고 있나요?`. DB 유무 대신 사용자가 확실히 아는 사실을 묻고, DB는 로그인 뒤 Hive가 확인. PC마다 별도 접속 권한 사용
 
 ## 제외한 서비스
 
@@ -41,17 +42,17 @@
 - 계정 토큰: 공식 CLI 소유. Hive의 읽기·복사·저장 0건
 - 지식 전용 프로젝트의 secret key 1개: Hive가 운영체제 자격 증명 저장소에 보관. 설정 파일·로그·명령 출력·대화 노출 0건
 - secret key는 행 수준 보안을 우회하므로 다른 용도의 Supabase 프로젝트 사용 금지. Hive 전용 프로젝트만 사용
-- Neon: 동기화 함수만 실행할 수 있는 `hive_sync` 역할의 접속 문자열 1개를 같은 방식으로 보관
+- Neon: 동기화 함수만 실행할 수 있는 PC 전용 역할의 접속 문자열 1개를 같은 방식으로 보관
 - [ADR-0018](ADR-0018-notion-wiki-backend.md)의 "token 저장 0건"은 폐기된 Notion 방식의 규칙. 이 결정은 고른 제공자의 접속 정보 1개만 허용
 
 ## 알려진 한계
 
 - 종단간 암호화 없음. 클라우드 프로젝트에 접근할 수 있는 사람은 기밀 표시 지식까지 열람 가능. 암호화는 PC마다 열쇠를 옮기는 단계가 필요해 첫 판에서 제외하고 올리기 전 화면에 고지
 - 무료 요금제([공식 요금표](https://supabase.com/pricing), 2026-12-24 확인): 활성 프로젝트 2개, 프로젝트당 DB 500MB, 1주일 동안 사용이 없으면 일시 정지
-- Neon: Postgres 드라이버 필요, 크기는 OV170-280에서 측정. Antigravity 공식 목록에는 없고 Neon이 제공하는 설치 명령으로 연결
+- Neon: Postgres 드라이버로 실행 파일 약 2.9MB 증가, 한국에서 가장 가까운 지역은 싱가포르. Antigravity 공식 목록에는 없고 Neon이 제공하는 설치 명령으로 연결
 
 ## 근거
 
-[Supabase 실제 시험](../research/supabase-connection-2026-12-24.md) 통과. Neon은 문서와 CLI 도움말만 확인. 비용 원칙은 [ADR-0034](ADR-0034-never-spend-user-money.md).
+[Neon 실제 시험](../research/neon-connection-2026-12-24.md)과 [Supabase 실제 시험](../research/supabase-connection-2026-12-24.md) 통과. 비용 원칙은 [ADR-0034](ADR-0034-never-spend-user-money.md).
 
 2026-12-24 확인: [OAuth 연동](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration) · [CLI 로그인](https://supabase.com/docs/reference/cli/supabase-login) · [API key](https://supabase.com/docs/guides/api/api-keys) · [MCP 범위 제한](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration/mcp-scoped-access) · [Neon 요금제](https://neon.com/docs/introduction/plans) · [Neon의 앱 연결](https://neon.com/docs/ai/connect-mcp-clients-to-neon) · [Antigravity 목록](https://antigravity.google/docs/marketplace/)
