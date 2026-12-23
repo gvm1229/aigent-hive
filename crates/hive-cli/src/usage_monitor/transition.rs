@@ -286,6 +286,7 @@ fn quiesce_inner(
             return Err(error("monitor choice changed since setup preview"));
         }
     }
+    let set_aside = super::activation::set_aside_unreadable(root);
     let candidate = if before.is_none()
         && expected_digest.is_none()
         && (operation_id.is_none() || review.is_some())
@@ -314,7 +315,8 @@ fn quiesce_inner(
             root_identity,
             _control: control,
             _controller: controller,
-            result: json!({"enabled":false,"configured":false,"controller_stopped":null,"changed_paths":[JOURNAL]}),
+            result: json!({"enabled":false,"configured":false,"controller_stopped":null,
+                "quarantined":set_aside,"changed_paths":[JOURNAL]}),
         });
     };
     // Persist the requested stop before touching the scheduler. A retry must never re-enable it.
@@ -348,7 +350,7 @@ fn quiesce_inner(
             _control: control,
             _controller: controller,
             result: json!({"enabled":false,"configured":true,"controller_stopped":true,
-                "incident_preserved":true,"changed_paths":[CONFIG,JOURNAL]}),
+                "incident_preserved":true,"quarantined":set_aside,"changed_paths":[CONFIG,JOURNAL]}),
         })
     })();
     if let Err(failure) = &result {
