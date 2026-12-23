@@ -2121,6 +2121,14 @@ fn usage_monitor_line() -> Option<String> {
     crate::usage_monitor::stopped_monitor_line(&user_root, ko)
 }
 
+/// The hosts the last `hive update` skipped, named at every session start until one refreshes
+/// them (OV170-260).
+fn skipped_host_line() -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    crate::user_install::pending_host::notice(&user_root, ko)
+}
+
 /// What to do now with the usage that is left, when that advice changed (OV170-257).
 fn usage_advice_line(hook: Hook) -> Option<String> {
     let host = match hook {
@@ -2138,6 +2146,7 @@ fn hook_line(target: &Path, result: &ProjectResult, hook: Hook) -> Option<String
         session_line(target, result),
         usage_monitor_line(),
         usage_advice_line(hook),
+        skipped_host_line(),
     ]
     .into_iter()
     .flatten()
@@ -2180,7 +2189,13 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 json!({}),
             )),
             Hook::Antigravity => println!("{{}}"),
-            Hook::Claude | Hook::Codex => {}
+            // Codex has no workspace hook, so only this one can name a skipped host here.
+            Hook::Codex => {
+                if let Some(line) = skipped_host_line() {
+                    println!("{}", session_start_output(&line));
+                }
+            }
+            Hook::Claude => {}
         }
         return ExitCode::SUCCESS;
     }

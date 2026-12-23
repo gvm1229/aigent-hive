@@ -140,7 +140,7 @@ market=str(root/'.hive/marketplaces/codex')
 if args==['--version']:print('codex-cli 0.145.0');raise SystemExit(0)
 if args==['plugin','marketplace','list','--json']:
     print(json.dumps({'marketplaces':[{'name':'aigent-hive','root':market}] if state['marketplace'] else []}));raise SystemExit(0)
-if args==['plugin','list','--json']:
+if args in (['plugin','list','--json'],['plugin','list','--json','--marketplace','aigent-hive']):
     entries=[{'pluginId':'aigent-hive@aigent-hive','version':'0.17.0','enabled':True,'source':{'path':market+'/plugins/aigent-hive'},'marketplaceSource':{'source':market}}] if state['plugin'] else []
     print(json.dumps({'installed':entries+[{'pluginId':'foreign@foreign'}],'available':[]}));raise SystemExit(0)
 if args[:3]==['plugin','marketplace','add'] and args[3:]==[market,'--json']:state['marketplace']=True
