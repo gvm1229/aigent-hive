@@ -438,6 +438,16 @@ ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
+pattern = ".agents/skills/humanize-kor/references/upstream/*/*"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".agents/skills/humanize-kor/references/upstream/*/*/*"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
 pattern = ".claude/skills/ai-slop-cleaner/references/code.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
@@ -514,6 +524,16 @@ source = "compiled-skill-projection"
 
 [[paths]]
 pattern = ".claude/skills/design-curate/references/upstream/*/*/*/*/*/*/*"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".claude/skills/humanize-kor/references/upstream/*/*"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".claude/skills/humanize-kor/references/upstream/*/*/*"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 

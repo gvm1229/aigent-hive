@@ -38,3 +38,10 @@ upstream license file (and notice file where the source has one). Pinned commits
 - License: Apache-2.0, Copyright 2025 Paul Bakaus
 - Files: `LICENSE`, `NOTICE.md` in `impeccable/`
 - Used by: `design-curate`
+
+## im-not-ai
+
+- Source: https://github.com/epoko77-ai/im-not-ai (`skills/humanize-korean`)
+- License: MIT, Copyright (c) 2026 epoko77-ai
+- Files: `LICENSE` in `im-not-ai/`
+- Used by: `humanize-kor`
