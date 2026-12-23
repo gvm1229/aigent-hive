@@ -67,6 +67,8 @@ EXPECTED_ACTIONS = {
     "CaptureUsage",
     "RelayUsage",
     "CheckUsageRelay",
+    "AuthorizeAutomaticWork",
+    "ConsumeUsagePermit",
     "InstallUsageFallback",
     "AnswerSimpleQuestion",
     "RefinePrompt",

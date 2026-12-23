@@ -210,6 +210,8 @@ def import_result(disposition: str = "planned") -> dict[str, Any]:
         "entry_count": 1,
         "added_count": 1,
         "unchanged_count": 0,
+        "lifetime_updated_count": 0,
+        "lifetime_updated_paths": [],
         "conflict_paths": [],
         "detached_collection_ids": [collection_id()],
         "collection_ids": [collection_id()],
@@ -643,6 +645,16 @@ class KnowledgeSchemaConformanceTests(unittest.TestCase):
         self.assert_invalid(name, hostile)
         hostile = import_result("applied")
         hostile["added_count"] = 0
+        self.assert_invalid(name, hostile)
+        lifetime_only = import_result("applied")
+        lifetime_only["added_count"] = 0
+        lifetime_only["lifetime_updated_count"] = 1
+        lifetime_only["lifetime_updated_paths"] = [
+            f".hive/knowledge/Claims/user-root/claim-{'a' * 64}.md"
+        ]
+        self.assert_valid(name, lifetime_only)
+        hostile = import_result("noop")
+        hostile["lifetime_updated_count"] = 1
         self.assert_invalid(name, hostile)
         hostile = import_result("planned")
         hostile["collection_tables"][3] = "semantic_cache"

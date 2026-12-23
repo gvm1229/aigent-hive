@@ -243,6 +243,8 @@ struct Context {
     user_root: std::path::PathBuf,
     /// The host session that runs a flow command, for the automatic usage check (OV170-172).
     usage_session: Option<UsageSession>,
+    /// The one notice for a step queued where usage cannot be measured (OV170-246).
+    unmeasured_notice: std::cell::RefCell<Option<String>>,
 }
 
 /// `--session-id` and `--process-id` of the host session that advances a flow.
@@ -303,6 +305,7 @@ impl Context {
             now,
             user_root: Path::new(required(options, "--user-root")?).to_path_buf(),
             usage_session: UsageSession::parse(options)?,
+            unmeasured_notice: std::cell::RefCell::default(),
         })
     }
 

@@ -470,7 +470,8 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 - 설정 때: `disableAllHooks`가 켜졌거나, 상태 줄 연결 없이 터미널 Claude Code가 2.1.287보다 오래된 경우
 - 첫 사용 때: Claude 세션의 셸에서 그 세션의 `hive usage enforce`를 실행했는데 측정값이 없는 경우. 플러그인은 셸 명령 직전에 값을 보내므로, 그때 값이 없으면 잴 수 없는 환경
 - 표시 제외: 최근 24시간 안에 다른 화면(예: 데스크톱 앱)이 잰 기록, 확인되지 않은 Claude Code 버전, `hard-cap`, 방식 선택 대기 중
-- 작업자 자리 예약은 별개: 측정값이 없으면 `hive.usage-relay-required`로 거부. 터미널에는 전달할 도구가 없으므로 측정이 될 때까지 예약 불가
+- 자동 작업(OV170-246): 첫 사용 조건을 만족하는 터미널 세션은 작업자 자리 예약·`hive usage authorize`·`hive msg flow` 통과. 다른 화면의 최근 기록이 있어 알림이 미뤄졌으면 첫 자동 작업 때 한 번 표시. 허가 기록에는 `measurement_trust: unmeasured`
+- 그대로인 제한: 작업자 수 상한(기본 3, overclock 중에도 유지), 디스크 기준, 기준에 닿은 측정값. 데스크톱 앱은 전달 도구 `get_usage`가 있으므로 `hive.usage-relay-required`로 전달 요청
 
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
 

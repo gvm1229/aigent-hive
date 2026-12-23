@@ -1116,6 +1116,41 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assert_result(process, result, action="RelayUsage", exit_code=3,
             status="blocked", code="hive.usage-relay-session-mismatch")
 
+    def test_unmeasurable_terminal_authorizes_automatic_work_with_one_notice(self) -> None:
+        # OV170-246 (D6): the command runs in the session's own shell and no source sent a value.
+        config = self.consumer / ".hive/config/harness.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                'primary_host = "codex"', 'primary_host = "claude"'
+            ),
+            encoding="utf-8",
+        )
+        user_root = self.work_root / "unmeasurable-user"
+        setup = user_root / ".hive/config/user-setup.yml"
+        setup.parent.mkdir(parents=True)
+        setup.write_text(
+            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n"
+            "profile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\n"
+            "skills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: true\n"
+            "  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+            encoding="utf-8",
+        )
+        arguments = ("usage", "authorize", "--kind", "slot", "--task-id", "work-1", "--host",
+            "claude", "--target", str(self.consumer), "--session-id", "terminal-session",
+            "--process-id", "77", "--user-root", str(user_root))
+        shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "terminal-session"}
+        process, result = self.invoke(*arguments,
+            extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
+        self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=3,
+            status="blocked", code="hive.usage-relay-required")
+        for index in range(2):
+            process, result = self.invoke(*arguments,
+                extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "cli"})
+            self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=0,
+                status="success", code="hive.usage-automatic-authorized")
+            self.assertEqual(result["data"]["permit"]["measurement_trust"], "unmeasured")
+            self.assertEqual("unmeasured_notice" in result["data"], index == 0, result)
+
     def test_antigravity_native_unsupported_never_uses_codexbar(self) -> None:
         # Google's Antigravity terms prohibit third-party tools such as CodexBar from
         # accessing Antigravity, so only its own statusLine callback counts.

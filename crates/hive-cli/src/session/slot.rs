@@ -1938,6 +1938,10 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         locator: path,
         digest: sha256_digest(&render(&task)?),
     });
+    if let Some(line) = authorization.unmeasured_notice() {
+        answer.message = format!("{}\n{line}", answer.message);
+        answer.data.get_or_insert_with(|| json!({}))["unmeasured_notice"] = json!(line);
+    }
     Ok(with_end(answer, ended.as_ref()))
 }
 
