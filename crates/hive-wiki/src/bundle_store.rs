@@ -39,6 +39,9 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+/// Cloud sync reuses the private readers, validators and transaction of this module.
+pub mod cloud_apply;
+
 /// Portable logical collection inventory carried by every Hive bundle.
 pub const PORTABLE_REGISTRY_PATH: &str = ".hive/portable/collections.json";
 /// User-root-owned dormant storage for Wiki bytes belonging to detached imports.
@@ -1882,19 +1885,7 @@ fn validate_incoming(plan: &ValidatedBundlePlan) -> Result<ValidatedIncoming, Wi
                             .to_owned(),
                     ));
                 }
-                let locator = format!("{WIKI_RELATIVE}/{file_name}");
-                let page = parse_page_bytes(entry.bytes(), &locator)?;
-                if page.frontmatter.id
-                    != Path::new(&file_name)
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .unwrap_or("")
-                {
-                    return Err(WikiError::Verification(format!(
-                        "portable Wiki filename does not match page ID: {}",
-                        entry.relative_path()
-                    )));
-                }
+                let page = checked_portable_page(entry.relative_path(), &file_name, entry.bytes())?;
                 if page
                     .frontmatter
                     .sources
@@ -1926,23 +1917,7 @@ fn validate_incoming(plan: &ValidatedBundlePlan) -> Result<ValidatedIncoming, Wi
                 let file_name = file_name.ok_or_else(|| {
                     WikiError::Verification("portable claim entry lacks a filename".to_owned())
                 })?;
-                let locator = format!("{CLAIMS_RELATIVE}/{collection_id}/{file_name}");
-                let claim = parse_claim_markdown(
-                    &locator,
-                    std::str::from_utf8(entry.bytes()).map_err(|error| {
-                        WikiError::Verification(format!("portable claim is not UTF-8: {error}"))
-                    })?,
-                )
-                .map_err(rag_error)?;
-                let stem = Path::new(&file_name)
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or("");
-                if claim.collection_id != collection_id || claim.claim_id != stem {
-                    return Err(WikiError::Verification(format!(
-                        "portable claim path does not match canonical IDs: {locator}"
-                    )));
-                }
+                let claim = checked_portable_claim(&collection_id, &file_name, entry.bytes())?;
                 if claim.visibility == RagVisibility::Confidential {
                     return Err(WikiError::Verification(
                         "portable bundle contains a confidential claim".to_owned(),
@@ -2018,6 +1993,42 @@ fn validate_incoming(plan: &ValidatedBundlePlan) -> Result<ValidatedIncoming, Wi
         });
     }
     Ok(ValidatedIncoming { metadata, payloads })
+}
+
+/// Parse one portable page and require the filename to match its ID.
+fn checked_portable_page(
+    relative_path: &str,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<crate::WikiPage, WikiError> {
+    let page = parse_page_bytes(bytes, &format!("{WIKI_RELATIVE}/{file_name}"))?;
+    if Path::new(file_name).file_stem().and_then(OsStr::to_str) != Some(&page.frontmatter.id) {
+        return Err(WikiError::Verification(format!(
+            "portable Wiki filename does not match page ID: {relative_path}"
+        )));
+    }
+    Ok(page)
+}
+
+/// Parse one portable claim and require its path to match its canonical IDs.
+fn checked_portable_claim(
+    collection_id: &str,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<crate::rag::CanonicalClaim, WikiError> {
+    let locator = format!("{CLAIMS_RELATIVE}/{collection_id}/{file_name}");
+    let markdown = std::str::from_utf8(bytes).map_err(|error| {
+        WikiError::Verification(format!("portable claim is not UTF-8: {error}"))
+    })?;
+    let claim = parse_claim_markdown(&locator, markdown).map_err(rag_error)?;
+    if claim.collection_id != collection_id
+        || Path::new(file_name).file_stem().and_then(OsStr::to_str) != Some(&claim.claim_id)
+    {
+        return Err(WikiError::Verification(format!(
+            "portable claim path does not match canonical IDs: {locator}"
+        )));
+    }
+    Ok(claim)
 }
 
 fn validate_metadata_scope(
@@ -2566,10 +2577,15 @@ fn activate_files(
         .install_staged(&plan.roots[0].dir, dirty_bytes)?;
     let mut changed = Vec::new();
     for (index, write) in plan.writes.iter().enumerate() {
-        if files[index + 1]
-            .snapshot
-            .install_staged(&plan.roots[write.root_index].dir, &write.bytes)?
-        {
+        let target = &plan.roots[write.root_index].dir;
+        let snapshot = &mut files[index + 1].snapshot;
+        // An empty write deletes the file, the same rule as the dirty journal.
+        let landed = if write.bytes.is_empty() {
+            snapshot.remove(target)?
+        } else {
+            snapshot.install_staged(target, &write.bytes)?
+        };
+        if landed {
             changed.push(write.logical_locator.clone());
         }
     }
@@ -2938,12 +2954,15 @@ fn validate_planned_suppressions(
     }
     for (root_index, collection_prefix) in groups {
         let wiki_relative = collection_prefix.join(WIKI_RELATIVE);
-        let planned_wiki = writes
+        let (planned_wiki, deleted_wiki): (Vec<_>, Vec<_>) = writes
             .iter()
             .filter(|candidate| {
                 candidate.root_index == root_index
                     && candidate.relative.parent() == Some(wiki_relative.as_path())
             })
+            .partition(|candidate| !candidate.bytes.is_empty());
+        let planned_wiki = planned_wiki
+            .into_iter()
             .map(|candidate| parse_page_bytes(&candidate.bytes, &candidate.logical_locator))
             .collect::<Result<Vec<_>, _>>()?;
         let suppression_relative = collection_prefix.join(SUPPRESSION_RELATIVE);
@@ -2966,7 +2985,12 @@ fn validate_planned_suppressions(
             serde_yaml::from_slice(&suppression_bytes).map_err(|error| {
                 WikiError::Verification(format!("invalid planned suppression ledger: {error}"))
             })?;
-        let existing_pages = wiki_inventory(&roots[root_index].dir, &wiki_relative)?;
+        let mut existing_pages = wiki_inventory(&roots[root_index].dir, &wiki_relative)?;
+        existing_pages.retain(|id, _| {
+            !deleted_wiki.iter().any(|write| {
+                write.relative.file_stem().and_then(OsStr::to_str) == Some(id.as_str())
+            })
+        });
         for entry in ledger.entries {
             let active_page = existing_pages.iter().any(|(id, digest)| {
                 digest == &entry.fingerprint
