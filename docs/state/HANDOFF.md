@@ -20,7 +20,7 @@
 | 로컬 작업 | `local-windows`와 `local-mac`으로 구분. 맥 검사는 GitHub 대신 유지관리자가 연 맥 세션에서 `scripts/mac-local-checks.py`로 실행([규칙](../../.agents/directives/references/local-ci.md)) |
 | 사용량 D4 | Claude 구독 로그인 토큰을 Anthropic 앱 밖에서 쓰는 모든 것 금지 |
 | 사용량 D6(2026-12-23) | 사용량을 잴 수 없는 환경에서도 자동 작업자 시작 통과, 한 번 알림. 구현 전(OV170-246) |
-| 사용량 D7(2026-12-23) | `hard-cap`에서 선을 넘으면 초기화까지 직접 시킨 일도 정지, 새 측정값이 선 안쪽이면 해제. 구현됨(#556) |
+| 사용량 모니터(2026-12-23) | 세션과 직접 시킨 일의 중단 기능 전부 제거, 이름을 "사용량 모니터"로 변경. 자동 작업의 새 시작 제한과 작업 추천은 유지. 시험판 29번([ADR-0032](../decisions/ADR-0032-usage-monitor-only.md), [계획](../plans/active/0.17.0-usage-monitor.md)) |
 
 ## 2. 지난 세션에서 끝난 것
 
