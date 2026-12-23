@@ -13,7 +13,7 @@
 | [Prisma Postgres](https://www.prisma.io/pricing) | DB 50개, 2GB, 월 20만 회, 카드 불필요 | 문서에 없음 | 중단 | 월 $10 | Postgres 드라이버 필요 |
 | [GitHub 비공개 저장소](https://docs.github.com/en/get-started/learning-about-github/githubs-plans) | 저장소 수 제한 없음 | 문서에 없음 | 호출 제한 때 대기 | 해당 없음 | DB 아님. Markdown에 적합, 쓰기 횟수 제한 있음 |
 | Supabase | 켜진 프로젝트 2개, 500MB | 1주일 | 기능 제한, 청구 없음 | 월 $25 | [시험 통과](supabase-connection-2026-12-24.md) |
-| MongoDB Atlas | 프로젝트당 1개, 0.5GB | 30일 | 속도 제한, 용량 초과 동작 미확인 | 월 $8부터 | [시험 통과](mongodb-atlas-connection-2026-12-24.md), 별도 프로그램 필요 |
+| MongoDB Atlas | 프로젝트당 1개, 0.5GB, [조직당 프로젝트 250개](https://www.mongodb.com/docs/atlas/reference/atlas-limits/) | 30일 | 속도 제한, 용량 초과 동작 미확인 | 월 $8부터 | [시험 통과](mongodb-atlas-connection-2026-12-24.md), 별도 프로그램 필요 |
 
 제외: CockroachDB는 30일 체험만 확인, Xata는 요금 정보 없음, PlanetScale은 무료 요금제 확인 안 됨.
 
@@ -31,5 +31,5 @@
 
 ## 결론
 
-- 채택: Neon, Supabase(유지관리자 2026-12-24)
+- 채택: Neon, MongoDB Atlas, Supabase 순서(유지관리자 2026-12-24)
 - 결정과 제외 이유: [ADR-0033](../decisions/ADR-0033-cloud-knowledge-sync.md)
