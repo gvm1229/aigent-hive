@@ -292,6 +292,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "`start_session` with a local target",
                 "never a cloud session, cloud scheduled task or cloud-agent issue",
                 "the user calls `orchestrator-cloud` for those",
+                # OV170-262: the commanding session reports progress as a percentage.
+                "After each confirmed merge or finished task, wake-up turns too, report plan progress as "
+                '"63% (24/38)" and the biggest one left.',
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
