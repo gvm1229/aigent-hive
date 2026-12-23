@@ -101,10 +101,18 @@ def is_candidate(name: str) -> bool:
 
 
 EXCLUDED_DIRECTORIES = {".agents/work", ".omx", "target", "tests/work", "hive-workspace"}
+# Third-party text kept byte-for-byte (OV170-254): editing it for style would break the exact copy.
+# Hive's own files beside these folders, such as THIRD_PARTY_NOTICES.md, stay checked.
+VENDORED_UPSTREAM = re.compile(
+    r"harness/(?:upstream/[^/]+"
+    r"|(?:skills|plugins/aigent-hive/skills|template/\.(?:agents|claude)/skills)/[^/]+/references/upstream)"
+)
 
 
 def excluded_directory(relative_directory: str) -> bool:
-    return relative_directory in EXCLUDED_DIRECTORIES or "hive-workspace" in relative_directory.split("/")
+    return (relative_directory in EXCLUDED_DIRECTORIES
+            or "hive-workspace" in relative_directory.split("/")
+            or VENDORED_UPSTREAM.fullmatch(relative_directory) is not None)
 
 
 def included(relative: str) -> bool:
