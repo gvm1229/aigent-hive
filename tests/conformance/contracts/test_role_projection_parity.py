@@ -200,7 +200,7 @@ class Phase1CopierParity(Phase1CliTestCase):
         skills = active_ledger["skills"]
         self.assertIsInstance(skills, list)
         suites = read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")
-        expected_names = sorted(next(item["skills"] for item in suites["project_skill_suites"] if item["id"] == "daily-work"))
+        expected_names = sorted(name for group in suites["project_skill_groups"] for name in group["skills"])
         self.assertEqual([entry["name"] for entry in skills], expected_names)
         for projection_root in projection_roots:
             projected_skill_root = target / projection_root / "skills"

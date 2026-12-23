@@ -40,7 +40,7 @@ CURRENT = {
     "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
     "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
     "project-transition", "product-update", "project-refresh", "advisor",
-    "orchestrator", "orchestrator-cloud", "overclock",
+    "orchestrator", "orchestrator-cloud", "overclock", "wrap-up",
         "custom-subagent-create",
 }
 

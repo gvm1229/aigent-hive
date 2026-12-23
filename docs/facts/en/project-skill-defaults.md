@@ -9,11 +9,12 @@ summary: "Project Skill Defaults"
 tags: [directive, project, skill]
 aliases: []
 sources:
-  - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:92ef3ae803dded2f039ace58122a9c1c8ee7d4021260a40147b30d0ca8a5f1d0"
+  - "repo:crates/hive-render/src/lib.rs#fn:follow_current_project_skills#sha256:de12ea6057cf88dd21beac009a7090a45626bda46d52303ae740a630d9bba3fc"
+  - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:295367ae57095a31a6395f0f36705cb13d5be7753f92c3103c2d354c60887e35"
   - "repo:crates/hive-render/src/lib.rs#fn:resolve_effective_project_preferences#sha256:03f145520f26c7d71dcc013a8b4989dc9f74390bfa78280fc8a6d2e121f90807"
-  - "repo:crates/hive-render/src/lib.rs#fn:resolve_project_skill_selection#sha256:1032e5fa597319fe6724dd6c863d1e982dd4ca827887a1c473fa46beb0cce6b6"
-  - "repo:harness/project-setup/skill-suites.yml#sha256:09080b1ad3611c07ed47f88daa259563df89fb2a46e452f86787ae25088378e9"
-  - "repo:schemas/setup-answers.schema.json#sha256:73ca873ef509e76d5b1f45a72a1c4d30f9e5d94fc5d83ccef33edd2824d5df5c"
+  - "repo:crates/hive-render/src/lib.rs#fn:resolve_project_skill_selection#sha256:90835f9e22480276ea61861ea68f4863f2dfe4f15fb6fae8d6feff9c94663824"
+  - "repo:harness/project-setup/skill-suites.yml#sha256:2591f9318ec49465caac1bb9b9e2903484376ae1d960f1b1d214ba2cedfec343"
+  - "repo:schemas/setup-answers.schema.json#sha256:c4b101005fa94cc019811ce74f6a958e934e29559587646c17401c23737ddd22"
 links: [agent-directive-ownership, codex-skill-delivery]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
@@ -21,4 +22,4 @@ status: active
 
 # Project Skill Defaults
 
-The daily-work project suite explicitly lists 29 built-ins. It excludes user-setup, project-setup, custom-subagent-create and project-transition. Project selection can be customized or empty; user-setup remains global-only. Wiki-off removes three knowledge Skills. Policy 1 moves a legacy recommended or unset selection to the new default once; an individually chosen list stays the user's, carried through the rename table, and later choices stay as chosen. Selected Skills support request routing without granting mutation or publication authority.
+A project uses all 33 project Skills except the ones its answers turn off, singly or by purpose; user-setup remains global-only. A Skill that needs an excluded one is off too. Disabling Wiki also turns off three knowledge Skills. An update adds new Skills and keeps exclusions; an individually chosen list, including an empty one, never gains a Skill. A stored 0.16 suite name means all Skills. Matching Skill use stays separate from authority to change or publish.

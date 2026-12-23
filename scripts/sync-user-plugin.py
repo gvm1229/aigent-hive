@@ -42,7 +42,7 @@ UPSTREAM = ROOT / "harness" / "upstream"
 MAX_PROJECTED_BYTES = 1024 * 1024
 UPSTREAM_RESOURCES_RS = ROOT / "crates" / "hive-projection" / "src" / "upstream_resources.rs"
 # Same list as hive_projection::EXPLICIT_ONLY_SKILLS: projects keep these explicit-only.
-EXPLICIT_ONLY_SKILLS = frozenset({"orchestrator-cloud", "overclock"})
+EXPLICIT_ONLY_SKILLS = frozenset({"custom-subagent-create", "orchestrator-cloud", "overclock", "project-transition"})
 
 
 def sync_directories(

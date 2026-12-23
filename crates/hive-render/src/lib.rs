@@ -470,6 +470,24 @@ struct ProjectSkillSelection {
     recommended_suite: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected: Option<Vec<String>>,
+    /// `all` mode: Skills the user turned off. Every other Skill, new ones included, stays on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    excluded: Option<Vec<String>>,
+    /// `all` mode: whole purpose groups the user turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    excluded_groups: Option<Vec<String>>,
+}
+
+impl ProjectSkillSelection {
+    fn all() -> Self {
+        Self {
+            mode: "all".to_owned(),
+            recommended_suite: None,
+            selected: None,
+            excluded: None,
+            excluded_groups: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -4128,13 +4146,13 @@ fn validate_project_setup_preferences(answers: &SetupAnswers) -> Result<(), Rend
 #[derive(Deserialize)]
 struct ProjectSuiteCatalog {
     schema_version: u32,
-    project_skill_suites: Vec<ProjectSuite>,
+    project_skill_groups: Vec<ProjectSkillGroup>,
     mandatory_skills: Vec<String>,
     skill_dependencies: Vec<ProjectSkillDependency>,
 }
 
 #[derive(Deserialize)]
-struct ProjectSuite {
+struct ProjectSkillGroup {
     id: String,
     skills: Vec<String>,
 }
@@ -4325,11 +4343,7 @@ fn normalize_project_skill_policy(
         }
     } else if harness.project_skill_policy_version == 0 {
         if answers.setup_mode == "custom" {
-            answers.skills = Some(ProjectSkillSelection {
-                mode: "recommended".to_owned(),
-                recommended_suite: Some("daily-work".to_owned()),
-                selected: None,
-            });
+            answers.skills = Some(ProjectSkillSelection::all());
         }
         if let Some(preferences) = effective_preferences.as_mut() {
             preferences.project_skill_policy_version = 1;
@@ -4349,7 +4363,40 @@ fn normalize_project_skill_policy(
             normalized_fields.push("selected_project_skills".to_owned());
         }
     }
+    if let Some(preferences) = effective_preferences.as_mut() {
+        follow_current_project_skills(answers, preferences, normalized_fields)?;
+    }
     Ok(skill_merges)
+}
+
+/// Only an individually chosen list is frozen. Every other project follows the current Skills
+/// minus its exclusions, so a Skill added by an update reaches it (OV170-259).
+fn follow_current_project_skills(
+    answers: &SetupAnswers,
+    preferences: &mut EffectiveProjectPreferences,
+    normalized_fields: &mut Vec<String>,
+) -> Result<(), RenderError> {
+    let selection = match answers.skills.as_ref() {
+        Some(skills) if answers.setup_mode == "custom" => skills.clone(),
+        _ => ProjectSkillSelection::all(),
+    };
+    if selection.mode == "individual" {
+        return Ok(());
+    }
+    let mut current = resolve_project_skill_selection(&selection)?;
+    if !preferences.wiki_enabled {
+        current.retain(|name| !is_project_knowledge_skill(name));
+    }
+    if current != preferences.selected_project_skills {
+        preferences.selected_project_skills = current;
+        if !normalized_fields
+            .iter()
+            .any(|field| field == "selected_project_skills")
+        {
+            normalized_fields.push("selected_project_skills".to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn is_project_knowledge_skill(name: &str) -> bool {
@@ -4467,40 +4514,35 @@ fn resolve_project_skill_selection(
         .map(|entry| entry.name)
         .collect::<BTreeSet<_>>();
     validate_project_skill_catalog(&catalog, &available)?;
-    let recommended = selection.mode == "recommended";
-    let mut selected = match selection.mode.as_str() {
-        "individual" => selection
-            .selected
-            .clone()
-            .expect("individual selection was schema-validated")
-            .into_iter()
+    let canonical = |names: &[String]| -> Result<BTreeSet<String>, RenderError> {
+        names
+            .iter()
             .map(|name| {
-                canonical_builtin_skill_name(&name)
-                    .map(|canonical| canonical.unwrap_or(name))
+                canonical_builtin_skill_name(name)
+                    .map(|canonical| canonical.unwrap_or_else(|| name.clone()))
                     .map_err(|error| RenderError::Internal(error.to_string()))
             })
-            .collect::<Result<BTreeSet<_>, _>>()?,
-        "recommended" => {
-            let suite_id = selection
-                .recommended_suite
+            .collect()
+    };
+    let mut selected = match selection.mode.as_str() {
+        "individual" => canonical(
+            selection
+                .selected
                 .as_deref()
-                .expect("recommended selection was schema-validated");
-            catalog
-                .project_skill_suites
-                .iter()
-                .find(|suite| suite.id == suite_id)
-                .map(|suite| suite.skills.iter().cloned().collect())
-                .ok_or_else(|| {
-                    RenderError::Internal(format!(
-                        "embedded recommended project Skill suite is missing: {suite_id}"
-                    ))
-                })?
+                .expect("individual selection was schema-validated"),
+        )?,
+        // `recommended` is the 0.16 form: its suites were Hive's advice, not an exclusion.
+        "all" | "recommended" => {
+            let excluded = canonical(selection.excluded.as_deref().unwrap_or_default())?;
+            return Ok(all_project_skills_except(
+                &catalog,
+                excluded,
+                selection.excluded_groups.as_deref().unwrap_or_default(),
+            ));
         }
         _ => unreachable!("Skill selection mode was schema-validated"),
     };
-    if recommended {
-        selected.remove("user-setup");
-    } else if selected.contains("user-setup") {
+    if selected.contains("user-setup") {
         return Err(RenderError::Input(
             "user-setup is user-scope only and cannot be selected for a project".to_owned(),
         ));
@@ -4529,6 +4571,44 @@ fn resolve_project_skill_selection(
     Ok(selected.into_iter().collect())
 }
 
+/// Every project Skill minus the excluded ones, and minus any Skill that needs an excluded one:
+/// an exclusion is never undone by a dependency.
+fn all_project_skills_except(
+    catalog: &ProjectSuiteCatalog,
+    mut excluded: BTreeSet<String>,
+    excluded_groups: &[String],
+) -> Vec<String> {
+    for group in &catalog.project_skill_groups {
+        if excluded_groups.contains(&group.id) {
+            excluded.extend(group.skills.iter().cloned());
+        }
+    }
+    loop {
+        let before = excluded.len();
+        for dependency in &catalog.skill_dependencies {
+            if dependency
+                .requires
+                .iter()
+                .any(|name| excluded.contains(name))
+            {
+                excluded.insert(dependency.skill.clone());
+            }
+        }
+        if excluded.len() == before {
+            break;
+        }
+    }
+    let mut skills = catalog
+        .project_skill_groups
+        .iter()
+        .flat_map(|group| &group.skills)
+        .filter(|name| !excluded.contains(*name))
+        .cloned()
+        .collect::<Vec<_>>();
+    skills.sort();
+    skills
+}
+
 fn project_skill_catalog() -> Result<ProjectSuiteCatalog, RenderError> {
     serde_yaml::from_str(include_str!(
         "../../../harness/project-setup/skill-suites.yml"
@@ -4542,28 +4622,35 @@ fn validate_project_skill_catalog(
     catalog: &ProjectSuiteCatalog,
     available: &BTreeSet<String>,
 ) -> Result<(), RenderError> {
-    let mut suite_ids = BTreeSet::new();
-    let suites_valid = catalog.project_skill_suites.iter().all(|suite| {
-        suite_ids.insert(suite.id.as_str())
-            && !suite.skills.is_empty()
-            && project_skill_names_are_valid(&suite.skills, available)
-    });
+    let group_ids = catalog
+        .project_skill_groups
+        .iter()
+        .map(|group| group.id.as_str())
+        .collect::<Vec<_>>();
+    let grouped = catalog
+        .project_skill_groups
+        .iter()
+        .flat_map(|group| group.skills.iter().cloned())
+        .collect::<Vec<_>>();
+    let groups_valid =
+        grouped.len() == available.len() && project_skill_names_are_valid(&grouped, available);
     let mut dependency_keys = BTreeSet::new();
     let dependencies_valid = catalog.skill_dependencies.iter().all(|dependency| {
         dependency_keys.insert(dependency.skill.as_str())
             && available.contains(&dependency.skill)
             && project_skill_names_are_valid(&dependency.requires, available)
     });
-    if catalog.schema_version != 1
+    if catalog.schema_version != 2
         || !catalog.mandatory_skills.is_empty()
-        || suite_ids
-            != BTreeSet::from([
-                "daily-work",
-                "game-developer",
-                "non-developer",
-                "web-developer",
-            ])
-        || !suites_valid
+        || group_ids
+            != [
+                "development",
+                "writing-design",
+                "knowledge",
+                "coordination",
+                "management",
+            ]
+        || !groups_valid
         || !dependencies_valid
     {
         return Err(RenderError::Internal(
@@ -7354,12 +7441,15 @@ fn custom_preferences_match_answers(
         .persona
         .as_ref()
         .expect("custom preferences were validated");
-    let selected = resolve_project_skill_selection(
+    let mut selected = resolve_project_skill_selection(
         answers
             .skills
             .as_ref()
             .expect("custom preferences were validated"),
     )?;
+    if !wiki.enabled {
+        selected.retain(|name| !is_project_knowledge_skill(name));
+    }
     Ok(effective.interface_language
         == *answers
             .interface_language
@@ -9089,12 +9179,136 @@ mod tests {
         assert!(harness.contains("codexbar_fallback_enabled = false"));
     }
 
+    fn all_except(excluded: &[&str], groups: &[&str]) -> Vec<String> {
+        let names = |list: &[&str]| Some(list.iter().map(|name| (*name).to_owned()).collect());
+        resolve_project_skill_selection(&ProjectSkillSelection {
+            excluded: names(excluded),
+            excluded_groups: names(groups),
+            ..ProjectSkillSelection::all()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn all_project_skills_stay_on_except_the_excluded_ones_and_what_needs_them() {
+        let everything = hive_projection::project_default_skills().unwrap();
+        assert_eq!(all_except(&[], &[]), everything);
+        // Turning off a needed Skill turns off what needs it; the exclusion is never undone.
+        let without = all_except(&["autonomous-workflow"], &[]);
+        for off in ["autonomous-workflow", "athena"] {
+            assert!(!without.iter().any(|name| name == off), "{off}");
+        }
+        assert_eq!(without.len(), everything.len() - 2);
+        let grouped = all_except(&["ship"], &["coordination"]);
+        for off in ["ship", "poseidon", "orchestrator", "overclock", "wrap-up"] {
+            assert!(!grouped.iter().any(|name| name == off), "{off}");
+        }
+        assert_eq!(grouped.len(), everything.len() - 6);
+        // A stable 0.16 project stored a suite name; it was Hive's advice, so it now means all.
+        for suite in [
+            "daily-work",
+            "web-developer",
+            "game-developer",
+            "non-developer",
+        ] {
+            let legacy = resolve_project_skill_selection(&ProjectSkillSelection {
+                mode: "recommended".to_owned(),
+                recommended_suite: Some(suite.to_owned()),
+                ..ProjectSkillSelection::all()
+            });
+            assert_eq!(legacy.unwrap(), everything, "{suite}");
+        }
+    }
+
+    #[test]
+    fn an_update_adds_new_skills_unless_the_user_chose_an_individual_list() {
+        // (setup mode, stored choice, whether the Skill missing from the installed list returns)
+        let cases = [
+            ("expedited", None, true),
+            ("custom", Some(ProjectSkillSelection::all()), true),
+            (
+                "custom",
+                Some(ProjectSkillSelection {
+                    excluded: Some(vec!["wrap-up".to_owned()]),
+                    ..ProjectSkillSelection::all()
+                }),
+                false,
+            ),
+            (
+                "custom",
+                Some(ProjectSkillSelection {
+                    mode: "individual".to_owned(),
+                    selected: Some(vec!["prompt-refine".to_owned()]),
+                    ..ProjectSkillSelection::all()
+                }),
+                false,
+            ),
+        ];
+        for (setup_mode, skills, returns) in cases {
+            for wiki_enabled in [true, false] {
+                let temporary = tempfile::tempdir().unwrap();
+                let target = temporary.path().canonicalize().unwrap();
+                let (mut answers, _) = load_answers(&fixture("answers-base.yml")).unwrap();
+                let mut global = test_global_preferences();
+                global.selected_project_skills = hive_projection::project_default_skills().unwrap();
+                global.wiki_enabled = wiki_enabled;
+                answers.usage_stop_remaining_percent = global.usage_stop_remaining_percent;
+                answers.setup_mode = setup_mode.to_owned();
+                if setup_mode == "custom" {
+                    answers.interface_language = Some("ko".to_owned());
+                    answers.wiki = Some(super::ProjectWikiPreferences {
+                        enabled: wiki_enabled,
+                        language: "ko".to_owned(),
+                    });
+                    answers.persona = Some(super::ProjectPreferenceSelection {
+                        id: "strict".to_owned(),
+                        custom_description: None,
+                    });
+                }
+                answers.skills.clone_from(&skills);
+                let path = temporary.path().join("answers.yml");
+                fs::write(&path, serde_yaml::to_string(&answers).unwrap()).unwrap();
+                let mut request = SetupRequest {
+                    target: &target,
+                    answers: &path,
+                    capabilities: &fixture("capabilities-codex-omx.json"),
+                    mode: SetupMode::Apply,
+                    reconfigure_roles: BTreeSet::new(),
+                    global_preferences: Some(global),
+                };
+                execute_setup(&request).unwrap();
+                request.mode = SetupMode::Validate;
+                execute_setup(&request).unwrap();
+                // The project as an older build left it: wrap-up did not exist yet.
+                let harness_path = target.join(".hive/config/harness.toml");
+                let older = fs::read_to_string(&harness_path)
+                    .unwrap()
+                    .replace(", \"wrap-up\"", "");
+                fs::write(&harness_path, older).unwrap();
+                let root = open_target_capability(&target).unwrap();
+                let updated = project_upgrade_candidate_in(&root).unwrap();
+                let harness =
+                    String::from_utf8(updated.support_files[".hive/config/harness.toml"].clone())
+                        .unwrap();
+                let context = format!("{setup_mode} {skills:?} wiki={wiki_enabled}");
+                assert_eq!(harness.contains("\"wrap-up\""), returns, "{context}");
+                assert_eq!(
+                    harness.contains("\"knowledge-recall\""),
+                    wiki_enabled && !harness.contains("[\"prompt-refine\"]"),
+                    "{context}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn custom_project_rejects_user_only_setup_hive_selection() {
         let selection = ProjectSkillSelection {
             mode: "individual".to_owned(),
             recommended_suite: None,
             selected: Some(vec!["user-setup".to_owned()]),
+            excluded: None,
+            excluded_groups: None,
         };
 
         let error = resolve_project_skill_selection(&selection)
@@ -9166,6 +9380,10 @@ mod tests {
             "orchestrator",
             "orchestrator-cloud",
             "overclock",
+            "wrap-up",
+            "project-setup",
+            "project-transition",
+            "custom-subagent-create",
         ];
         let mut expected = new_body_skills
             .iter()
@@ -9197,6 +9415,9 @@ mod tests {
             "ai-slop-cleaner/references/hive-overrides.md",
             "ai-slop-cleaner/references/writing.md",
             "design-curate/references/conflicts.md",
+            "project-setup/references/advanced-setup.md",
+            "project-setup/references/directive-recovery.md",
+            "project-setup/references/structured-choices.md",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -11325,10 +11546,11 @@ mod tests {
 
         // Vendored upstream files and ai-slop-cleaner references belong to the Claude projection.
         // The count includes amend-directive's rule-writing.md reference (OV170-077 S14), the
-        // orchestrator (OV170-158), overclock (OV170-197) and orchestrator-cloud (OV170-236)
-        // Skills, without the three Skills OV170-238 retired.
+        // orchestrator (OV170-158), overclock (OV170-197), orchestrator-cloud (OV170-236) and
+        // wrap-up (OV170-253) Skills, without the three Skills OV170-238 retired, and since
+        // OV170-259 project-setup, project-transition and custom-subagent-create.
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
-        assert_eq!(deletions.len(), 51 + upstream);
+        assert_eq!(deletions.len(), 58 + upstream);
         assert!(deletions
             .iter()
             .all(|path| path.starts_with(".claude/skills")));
@@ -12222,6 +12444,8 @@ mod tests {
                 mode: "individual".to_owned(),
                 recommended_suite: None,
                 selected: Some(vec!["prompt-refine".to_owned()]),
+                excluded: None,
+                excluded_groups: None,
             });
             let path = temporary.path().join("answers.yml");
             fs::write(&path, serde_yaml::to_string(&answers).unwrap()).unwrap();

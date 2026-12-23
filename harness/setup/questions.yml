@@ -232,14 +232,14 @@ questions:
     maximum: 500
     when: [{"key":"/persona/id","equals":"custom"}]
   - id: project-skills
-    revision: 1
+    revision: 2
     scope: "project"
     section: "skills"
     key: "/skills"
     input: "structured"
-    prompt: {"ko":"사용할 기능 묶음 또는 기능 목록을 JSON으로 입력해 주세요.","en":"Enter the feature bundle or feature selection as JSON."}
-    help: {"ko":"예: {\"mode\":\"recommended\",\"recommended_suite\":\"daily-work\"}. 직접 선택은 {\"mode\":\"individual\",\"selected\":[]}. 기능 설치와 외부 연결 동의는 별도 처리.","en":"Example: {\"mode\":\"recommended\",\"recommended_suite\":\"daily-work\"}. Select individually with {\"mode\":\"individual\",\"selected\":[]}. Installation and external connections require separate consent."}
-    default: {"mode":"recommended","recommended_suite":"daily-work"}
+    prompt: {"ko":"기능은 모두 켜집니다. 끌 기능이 있으면 JSON으로 입력해 주세요.","en":"Every feature is on. Enter JSON to turn some off."}
+    help: {"ko":"전부 켜기: {\"mode\":\"all\"}. 기능 끄기: {\"mode\":\"all\",\"excluded\":[\"overclock\"]}. 목적별로 끄기: {\"mode\":\"all\",\"excluded_groups\":[\"coordination\"]}. 목적: development(개발), writing-design(글·디자인), knowledge(지식), coordination(여러 작업 지휘), management(설정·관리). 끈 기능이 필요한 기능도 함께 꺼짐. 고른 것만 켜기: {\"mode\":\"individual\",\"selected\":[]}. 이 방식은 새 기능이 자동으로 추가되지 않음. 기능 설치와 외부 연결 동의는 별도 처리.","en":"All on: {\"mode\":\"all\"}. Turn off a feature: {\"mode\":\"all\",\"excluded\":[\"overclock\"]}. Turn off a purpose: {\"mode\":\"all\",\"excluded_groups\":[\"coordination\"]}. Purposes: development, writing-design, knowledge, coordination, management. A feature that needs one you turned off is turned off too. Only chosen features: {\"mode\":\"individual\",\"selected\":[]}; new features are then not added. Installation and external connections require separate consent."}
+    default: {"mode":"all"}
   - id: user-contexts
     revision: 1
     scope: "user"

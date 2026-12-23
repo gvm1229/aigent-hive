@@ -93,14 +93,17 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
         assert updated["project_skill_policy_version"] == 1
         for key, value in preferences.items():
             if key == "selected_project_skills":
-                if preferences.get("project_skill_policy_version", 0) == 0:
-                    suites = yaml.safe_load((ROOT / "harness/project-setup/skill-suites.yml").read_text(encoding="utf-8"))
-                    expected = next(suite["skills"] for suite in suites["project_skill_suites"] if suite["id"] == "daily-work")
+                # Only an individually chosen list stays as chosen; every other project follows
+                # all current Skills, whatever the older release had installed (OV170-259).
+                answers = yaml.safe_load((target / ".hive/setup-answers.yml").read_text(encoding="utf-8"))
+                if (answers.get("skills") or {}).get("mode") != "individual":
+                    groups = yaml.safe_load((ROOT / "harness/project-setup/skill-suites.yml").read_text(encoding="utf-8"))
+                    expected = [name for group in groups["project_skill_groups"] for name in group["skills"]]
                     if not preferences["wiki_enabled"]:
                         expected = [name for name in expected if name not in {
                             "knowledge-capture", "knowledge-recall", "knowledge-manage",
                         }]
-                    assert len(expected) == (29 if preferences["wiki_enabled"] else 26)
+                    assert len(expected) == (33 if preferences["wiki_enabled"] else 30)
                 else:
                     ledger = yaml.safe_load((ROOT / "harness/skills/retired-names.yml").read_text(encoding="utf-8"))
                     expected = list({ledger["retired_names"].get(name, name) for name in value})

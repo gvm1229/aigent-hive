@@ -28,7 +28,7 @@ HOST_PATHS = json.loads(
 LOCAL_SKILL_SOURCE = (
     PHASE3_FIXTURES / "optional/local-inspect/SKILL.md"
 )
-PROJECTED_BUILTINS = tuple(sorted(next(item["skills"] for item in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_suites"] if item["id"] == "daily-work")))
+PROJECTED_BUILTINS = tuple(sorted(name for group in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_groups"] for name in group["skills"]))
 CATALOG_ONLY = ()
 
 

@@ -51,6 +51,7 @@ EXPECTED_SKILLS = frozenset(
         "orchestrator",
         "orchestrator-cloud",
         "overclock",
+        "wrap-up",
     }
 )
 
@@ -318,6 +319,30 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         ):
             self.assertIn(rule, flat)
         self.assertLessEqual(len(body.splitlines()), 60)
+
+    def test_wrap_up_finishes_running_work_and_ends_with_one_verdict(self) -> None:
+        """OV170-253: one wrap-up body everywhere; it never cuts running work off or claims new authority."""
+        body = (SKILL_ROOT / "wrap-up" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "wrap-up" / "SKILL.md").read_bytes(), body)
+        metadata = (SKILL_ROOT / "wrap-up" / "agents" / "openai.yaml").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "wrap-up" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Finish what is already running; never cut it off",
+            "Calling this Skill grants no new authority",
+            "A usage halt outranks it",
+            "Start no new plan item, worker, loop pass or scheduled task",
+            "Never stop, kill or time out a running task to close sooner",
+            "only the user may choose to cut it off",
+            "Never discard, stash or overwrite changes",
+            "hive run auto-handoff save --target <folder>",
+            "Never write secrets, raw conversation or tool output into a handoff",
+            "**Safe to close:**",
+            "**Not safe to close yet:**",
+        ):
+            self.assertIn(rule, flat)
 
     def test_overclock_copies_match_and_only_an_explicit_request_turns_it_on(self) -> None:
         """OV170-197 (OC-24): one overclock body in four places; agents never turn it on themselves."""

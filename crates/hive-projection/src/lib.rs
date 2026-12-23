@@ -39,6 +39,7 @@ const ORCHESTRATOR: &[u8] = include_bytes!("../../../harness/skills/orchestrator
 const ORCHESTRATOR_CLOUD: &[u8] =
     include_bytes!("../../../harness/skills/orchestrator-cloud/SKILL.md");
 const OVERCLOCK: &[u8] = include_bytes!("../../../harness/skills/overclock/SKILL.md");
+const WRAP_UP: &[u8] = include_bytes!("../../../harness/skills/wrap-up/SKILL.md");
 const CUSTOM_SUBAGENT_CREATE: &[u8] =
     include_bytes!("../../../harness/skills/custom-subagent-create/SKILL.md");
 const AI_SLOP_CLEANER: &[u8] = include_bytes!("../../../harness/skills/ai-slop-cleaner/SKILL.md");
@@ -700,44 +701,39 @@ pub fn historical_builtin_skills(version: &str) -> Result<Vec<ActiveSkill>, Proj
 /// exact source/consent/capability proof, or projected names collide.
 #[derive(Deserialize)]
 struct ProjectDefaultCatalog {
-    project_skill_suites: Vec<ProjectDefaultSuite>,
+    project_skill_groups: Vec<ProjectSkillGroup>,
 }
 
 #[derive(Deserialize)]
-struct ProjectDefaultSuite {
-    id: String,
+struct ProjectSkillGroup {
     skills: Vec<String>,
 }
 
-/// Return the explicitly maintained daily-work project selection.
+/// Return every Skill a project uses unless its answers exclude some: all purpose groups.
 ///
 /// # Errors
-/// Returns an error when the embedded suite is missing, duplicated or contains unavailable names.
+/// Returns an error when the embedded groups miss, repeat or invent a project Skill.
 pub fn project_default_skills() -> Result<Vec<String>, ProjectionError> {
-    let suites: ProjectDefaultCatalog = serde_yaml::from_str(PROJECT_SUITES_YAML)
+    let groups: ProjectDefaultCatalog = serde_yaml::from_str(PROJECT_SUITES_YAML)
         .map_err(|error| ProjectionError::new("hive.skill-catalog-invalid", error.to_string()))?;
-    let mut selected = suites
-        .project_skill_suites
+    let mut selected = groups
+        .project_skill_groups
         .into_iter()
-        .find(|suite| suite.id == "daily-work")
-        .ok_or_else(|| {
-            ProjectionError::new("hive.skill-catalog-invalid", "daily-work suite is missing")
-        })?
-        .skills;
+        .flat_map(|group| group.skills)
+        .collect::<Vec<_>>();
     selected.sort();
-    let catalog = embedded_catalog()?;
-    let unique = selected.iter().collect::<BTreeSet<_>>();
-    if unique.len() != selected.len()
-        || selected.iter().any(|name| {
-            name == "user-setup"
-                || !catalog.skills.iter().any(|entry| {
-                    entry.name == *name && entry.availability == Availability::Implemented
-                })
-        })
-    {
+    let mut available = embedded_catalog()?
+        .skills
+        .into_iter()
+        .filter(|entry| entry.availability == Availability::Implemented)
+        .map(|entry| entry.name)
+        .filter(|name| name != "user-setup")
+        .collect::<Vec<_>>();
+    available.sort();
+    if selected != available {
         return Err(ProjectionError::new(
             "hive.skill-catalog-invalid",
-            "daily-work suite is invalid",
+            "every project Skill must belong to exactly one purpose group",
         ));
     }
     Ok(selected)
@@ -818,7 +814,7 @@ pub fn carry_retired_skill_names(names: &[String]) -> Result<Vec<String>, Projec
     Ok(carried)
 }
 
-/// Compile the maintained daily-work suite to the selected host.
+/// Compile every default project Skill to the selected host.
 ///
 /// # Errors
 /// Returns an error for invalid embedded resources or optional source proofs.
@@ -1247,7 +1243,14 @@ fn skill_metadata_path(host: Host, name: &str) -> String {
 /// Skills a project keeps explicit-only. Overclock turns on a risky mode, so only the user's
 /// explicit request may start it (OV170-197); the project copy keeps the user plugin's policy.
 /// Orchestrator-cloud starts cloud workers, which only the user's call allows (OV170-236).
-pub const EXPLICIT_ONLY_SKILLS: &[&str] = &["orchestrator-cloud", "overclock"];
+/// Custom-subagent-create and project-transition are on in every project by default (OV170-259);
+/// being on is no request to create an agent or migrate a project.
+pub const EXPLICIT_ONLY_SKILLS: &[&str] = &[
+    "custom-subagent-create",
+    "orchestrator-cloud",
+    "overclock",
+    "project-transition",
+];
 
 fn project_invocation_metadata(name: &str, metadata: &[u8]) -> Result<Vec<u8>, ProjectionError> {
     const IMPLICIT: &str = "  allow_implicit_invocation: true";
@@ -1670,6 +1673,12 @@ fn localized_skill_text(
             "작업자 상한 잠시 해제",
             "사용자가 요청하면 지휘 세션의 작업자 상한을 잠시 해제합니다.",
         ),
+        "wrap-up" => (
+            "Wrap up session",
+            "Let running work finish, keep every result, and write a handoff for the next session.",
+            "세션 마무리",
+            "돌고 있는 작업을 끝까지 마치고 결과를 보존한 뒤 다음 세션이 이어받을 인계 글을 남깁니다.",
+        ),
         "custom-subagent-create" => (
             "Create custom agent",
             "Recommend and create one consented Hive custom agent.",
@@ -1929,6 +1938,9 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
         "overclock" => Some(include_bytes!(
             "../../../harness/skills/overclock/agents/openai.yaml"
         )),
+        "wrap-up" => Some(include_bytes!(
+            "../../../harness/skills/wrap-up/agents/openai.yaml"
+        )),
         "custom-subagent-create" => Some(include_bytes!(
             "../../../harness/skills/custom-subagent-create/agents/openai.yaml"
         )),
@@ -1984,7 +1996,7 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
     }
 }
 
-fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 33] {
+fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 34] {
     [
         ("user-setup", SETUP_HIVE),
         ("project-setup", SETUP_HARNESS),
@@ -2002,6 +2014,7 @@ fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 33] {
         ("orchestrator", ORCHESTRATOR),
         ("orchestrator-cloud", ORCHESTRATOR_CLOUD),
         ("overclock", OVERCLOCK),
+        ("wrap-up", WRAP_UP),
         ("custom-subagent-create", CUSTOM_SUBAGENT_CREATE),
         ("ai-slop-cleaner", AI_SLOP_CLEANER),
         ("design-curate", DESIGN_CURATE),
@@ -2682,6 +2695,7 @@ fn action_for_skill(skill: &str) -> Option<LogicalAction> {
         | "orchestrator"
         | "orchestrator-cloud"
         | "overclock"
+        | "wrap-up"
         | "usage-guard"
         | "ship"
         | "amend-directive" => Some(LogicalAction::RunWork),
@@ -3478,13 +3492,13 @@ description: Inspect one local file without changing it.
             let first = compile_projection(host, &[]).expect("projection");
             let second = compile_projection(host, &[]).expect("projection");
             assert_eq!(first, second);
-            assert_eq!(first.active_skills.skills.len(), 29);
+            assert_eq!(first.active_skills.skills.len(), 33);
             // Vendored upstream files ride along with the Skills that use them.
             let upstream = upstream_resources::UPSTREAM_RESOURCES
                 .iter()
                 .filter(|(skill, _, _)| first.active_skills.skills.iter().any(|s| s.name == *skill))
                 .count();
-            let expected_file_count = upstream + if host == Host::Claude { 52 } else { 81 };
+            let expected_file_count = upstream + if host == Host::Claude { 59 } else { 92 };
             assert_eq!(first.files.len(), expected_file_count);
             for skill in [
                 "ai-slop-cleaner",
@@ -4098,7 +4112,7 @@ description: Inspect one local file without changing it.
         // OV170-197: overclock must never start from context, and the project copy must match the
         // user plugin so plugin delivery still covers every default Skill.
         // OV170-236: orchestrator-cloud starts cloud workers, so it follows the same rule.
-        for name in ["overclock", "orchestrator-cloud"] {
+        for name in super::EXPLICIT_ONLY_SKILLS.iter().copied() {
             let selected = vec![name.to_owned()];
             let path = skill_metadata_path(Host::Codex, name);
             let project = compile_project_projection(Host::Codex, &selected, &[]).unwrap();
@@ -4115,20 +4129,17 @@ description: Inspect one local file without changing it.
     }
 
     #[test]
-    fn daily_work_excludes_setup_and_specialized_skills_but_allows_explicit_selection() {
+    fn a_project_uses_every_skill_but_user_setup_and_allows_explicit_selection() {
         let default = super::project_default_skills().unwrap();
-        assert_eq!(default.len(), 29);
-        let excluded = [
-            "user-setup",
+        assert_eq!(default.len(), 33);
+        assert!(!default.iter().any(|selected| selected == "user-setup"));
+        let chosen = [
             "project-setup",
             "custom-subagent-create",
             "project-transition",
         ];
-        for name in excluded {
-            assert!(!default.iter().any(|selected| selected == name));
-        }
         for host in [Host::Codex, Host::Claude, Host::Antigravity] {
-            let selected = excluded[1..]
+            let selected = chosen
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect::<Vec<_>>();

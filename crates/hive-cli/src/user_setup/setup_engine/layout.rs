@@ -217,6 +217,17 @@ pub(super) fn values(
             if !selected.is_empty() {
                 lines.push(selected.join(", "));
             }
+            // What an "all" choice turns off: whole purposes first, then single features.
+            let excluded: Vec<&str> = ["excluded_groups", "excluded"]
+                .iter()
+                .filter_map(|key| record.get(*key).and_then(Value::as_array))
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !excluded.is_empty() {
+                let label = if korean { "끈 기능" } else { "Turned off" };
+                lines.push(format!("{label}: {}", excluded.join(", ")));
+            }
             lines
         }
         Value::Object(record) => {

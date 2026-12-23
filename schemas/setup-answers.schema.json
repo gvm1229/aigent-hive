@@ -785,6 +785,7 @@
         "orchestrator",
         "orchestrator-cloud",
         "overclock",
+        "wrap-up",
         "product-update",
         "project-refresh",
         "project-setup",
@@ -815,6 +816,38 @@
     },
     "skill_selection": {
       "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "const": "all"
+            },
+            "excluded": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/skill_name"
+              }
+            },
+            "excluded_groups": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "development",
+                  "writing-design",
+                  "knowledge",
+                  "coordination",
+                  "management"
+                ]
+              }
+            }
+          }
+        },
         {
           "type": "object",
           "additionalProperties": false,

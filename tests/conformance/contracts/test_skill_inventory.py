@@ -157,7 +157,7 @@ CURRENT_CONSUMER_SKILLS = frozenset(
         "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
         "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
         "project-transition", "product-update", "project-refresh", "advisor",
-        "orchestrator", "orchestrator-cloud", "overclock",
+        "orchestrator", "orchestrator-cloud", "overclock", "wrap-up",
         "custom-subagent-create",
     }
 )
@@ -479,7 +479,7 @@ class V09SkillInventoryDocumentContract(unittest.TestCase):
         self.assertEqual(actual_source, CURRENT_SOURCE_SKILLS)
         self.assertEqual(actual_consumer, CURRENT_CONSUMER_SKILLS)
         self.assertEqual(len(CURRENT_SOURCE_SKILLS), 4)
-        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 33)
+        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 34)
         self.assertEqual(CURRENT_SHARED_SKILLS, frozenset({"autonomous-workflow", "orchestrator"}))
 
         catalog_text = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
