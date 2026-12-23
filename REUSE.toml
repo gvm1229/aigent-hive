@@ -30,3 +30,9 @@ path = ["harness/upstream/impeccable/**", "harness/skills/design-curate/referenc
 precedence = "override"
 SPDX-FileCopyrightText = "2025 Paul Bakaus"
 SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["harness/upstream/im-not-ai/**", "harness/skills/humanize-kor/references/upstream/im-not-ai/**", "harness/plugins/aigent-hive/skills/humanize-kor/references/upstream/im-not-ai/**", "harness/template/.agents/skills/humanize-kor/references/upstream/im-not-ai/**", "harness/template/.claude/skills/humanize-kor/references/upstream/im-not-ai/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 epoko77-ai"
+SPDX-License-Identifier = "MIT"

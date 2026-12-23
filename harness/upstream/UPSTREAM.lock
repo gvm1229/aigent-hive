@@ -109,6 +109,27 @@
           "reference/shape.md"
         ]
       }
+    },
+    {
+      "name": "im-not-ai",
+      "repo": "epoko77-ai/im-not-ai",
+      "ref": "main",
+      "path": "skills/humanize-korean",
+      "commit": "2b38e63cbb48ac23d2909bce6d8206e214f90b20",
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "used_by": [
+        "humanize-kor"
+      ],
+      "synced_at": "2026-12-23",
+      "projection": {
+        "humanize-kor": [
+          "LICENSE",
+          "references/quick-rules.md"
+        ]
+      }
     }
   ]
 }
