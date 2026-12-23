@@ -11,7 +11,7 @@ aliases: ["Windows 후보 영수증"]
 sources:
   - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
   - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
-  - "repo:scripts/check-test-release-gate.py#sha256:e731d6d5596df4e18adcade302d11ec2a0735205b25a1689e8461d6ceedb5ae7"
+  - "repo:scripts/check-test-release-gate.py#sha256:71655538ac3e730983ff9cc76bb1f30d904ddac5e22895daedeef29b7ba3cfcd"
   - "repo:scripts/qualify-real-host-clients.py#sha256:8d10caa3f430f98f4ded56117add8e36ddd7523f9946ed8a4a390f7352848a78"
 links: [automatic-test-release-gate, release-verification]
 reviewed_revision: "git:4f1ec88842fa290c9e6fa40de3394b6624b06076"

@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:1de5c8d03e02b4c7d1e8cd3682d17f3b9b2510345945005d4715616726877f70"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:dabdf531bf0a6f6737342f141268a2f09f5be78b352604540cbc2f788c7c30a6"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:monitor_status#sha256:5223ebe318ad905df6b41db3a50de3d8f362c4c7d3522a8e52fbf1a5c20bc837"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:monitor_status#sha256:7cda59eac5d426a09f38610770e7e6efb504cdba1628ee780e0a7807466225f0"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:record_control#sha256:a4f68172c8470839b14123a9251c65f355a24050903872d2634d704a28c564e9"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:halt#sha256:60babd367e12722c91f2907e0fbf3ab5e196cc18e510eecdf232de55529557c2"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observe_confirmed#sha256:1b9b7db89892eb76132dbe870678e9d1cb9abba4e0cfc665dbb6d7e53788e136"
