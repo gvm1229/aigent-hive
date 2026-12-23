@@ -508,7 +508,7 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertEqual(
             {(entry["runner"], entry["target"]) for entry in unix_matrix},
             {
-                ("macos-15", "aarch64-apple-darwin"),
+                ("macos-15-intel", "aarch64-apple-darwin"),
                 ("macos-15-intel", "x86_64-apple-darwin"),
                 ("ubuntu-24.04", "x86_64-unknown-linux-musl"),
                 ("ubuntu-24.04-arm", "aarch64-unknown-linux-musl"),
@@ -533,7 +533,6 @@ class Phase6StaticContracts(unittest.TestCase):
         )
         for required in (
             "Release candidate",
-            "macos-15",
             "macos-15-intel",
             "ubuntu-24.04",
             "ubuntu-24.04-arm",

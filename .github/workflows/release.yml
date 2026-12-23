@@ -223,8 +223,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Built on Intel: GitHub is short of Apple silicon runners. That runner cannot execute
+          # the result, so the maintainer's Mac runs it before stable (local-ci.md).
           - label: macOS arm64
-            runner: macos-15
+            runner: macos-15-intel
             target: aarch64-apple-darwin
             platform_package: darwin-arm64
           - label: macOS x86_64
@@ -294,11 +296,11 @@ jobs:
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
             cargo build --release --locked --target "$TARGET" --bin hive
       - name: Qualify exact and grounded source graph questions
-        if: ${{ inputs.channel != 'stable' || inputs.promoted_test_version == '' }}
+        if: ${{ matrix.target != 'aarch64-apple-darwin' && (inputs.channel != 'stable' || inputs.promoted_test_version == '') }}
         run: |
           extra=()
           case "$TARGET" in
-            aarch64-apple-darwin|x86_64-unknown-linux-musl)
+            x86_64-unknown-linux-musl)
               extra+=(--require-graphify-preview)
               ;;
           esac
@@ -316,7 +318,7 @@ jobs:
           details=$(codesign --display --verbose=4 "$binary" 2>&1)
           grep -F "Signature=adhoc" <<<"$details"
           grep -F "TeamIdentifier=not set" <<<"$details"
-      - name: Verify native architecture and runtime
+      - name: Verify native architecture
         run: |
           binary="target/$TARGET/release/hive"
           file "$binary"
@@ -335,6 +337,10 @@ jobs:
               exit 4
               ;;
           esac
+      - name: Verify native runtime
+        if: ${{ matrix.target != 'aarch64-apple-darwin' }}
+        run: |
+          binary="target/$TARGET/release/hive"
           case "$PACKAGE_VERSION" in
             "$PRODUCT_VERSION")
               expected_version="AIgent Hive v$PRODUCT_VERSION (released $PACKAGE_RELEASE_DATE)"
@@ -354,6 +360,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Qualify every public stable predecessor
+        if: ${{ matrix.target != 'aarch64-apple-darwin' }}
         run: |
           python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
           python3 scripts/qualify-project-predecessors.py \

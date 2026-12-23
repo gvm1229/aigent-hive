@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import hashlib
 import io
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -276,6 +278,69 @@ class WorkflowShape(unittest.TestCase):
             self.assertEqual(MAC.main(["--only", "transfer-from-windows"]), 1)
         self.assertIn("NOT RUN transfer-from-windows (no archive)", printed.getvalue())
         self.assertIn("**FAIL**", printed.getvalue())
+
+    def test_release_builds_the_arm64_mac_package_on_intel_and_the_mac_runs_it(self) -> None:
+        path = ROOT / ".github/workflows/release.yml"
+        unix = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["unix"]
+        row = next(row for row in unix["strategy"]["matrix"]["include"]
+                   if row["target"] == "aarch64-apple-darwin")
+        self.assertEqual(row["runner"], "macos-15-intel")
+        moved = {"Qualify exact and grounded source graph questions": "candidate-source-graph",
+                 "Verify native runtime": "candidate-version",
+                 "Qualify every public stable predecessor": "candidate-predecessors"}
+        steps = {step.get("name"): step for step in unix["steps"]}
+        on_mac = dict(MAC.candidate_steps(Path("work"), "0.17.0", "0.17.0-test.28"))
+        for name, owner in moved.items():
+            with self.subTest(step=name):
+                self.assertIn("matrix.target != 'aarch64-apple-darwin'", steps[name]["if"])
+                self.assertIn(owner, on_mac)
+        self.assertIn("--require-graphify-preview", on_mac["candidate-source-graph"])
+        for name in ("Verify native architecture", "Apply and verify explicit macOS ad-hoc signature",
+                     "Generate GitHub artifact attestations"):
+            with self.subTest(kept=name):
+                self.assertNotIn("aarch64", str(steps[name].get("if", "")))
+
+    def candidate(self, folder: Path, recorded: str | None = None) -> None:
+        archive = folder / "aigent-hive-0.17.0-aarch64-apple-darwin.tar.gz"
+        with tarfile.open(archive, "w:gz") as made:
+            item = tarfile.TarInfo("aigent-hive-0.17.0-aarch64-apple-darwin/hive")
+            item.size = 4
+            made.addfile(item, io.BytesIO(b"hive"))
+        digest = recorded or hashlib.sha256(archive.read_bytes()).hexdigest()
+        Path(f"{archive}.sha256").write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+        (folder / "aigent-hive-darwin-arm64-0.17.0-test.28.tgz").write_bytes(b"npm")
+
+    def test_mac_checks_only_an_authentic_candidate_of_this_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as made, \
+                mock.patch.object(MAC, "output", return_value="a" * 40), \
+                mock.patch.object(MAC.subprocess, "run") as run:
+            work = Path(made)
+            with self.assertRaisesRegex(ValueError, "was built from"):
+                MAC.fetch_candidate("7", "b" * 40, work)
+            run.assert_not_called()
+            self.candidate(work, "0" * 64)
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                MAC.fetch_candidate("7", "a" * 40, work)
+            self.candidate(work)
+            self.assertEqual(MAC.fetch_candidate("7", "a" * 40, work), ("0.17.0", "0.17.0-test.28"))
+            self.assertEqual((work / MAC.CANDIDATE).read_bytes(), b"hive")
+            verified = [call.args[0] for call in run.call_args_list if "attestation" in call.args[0]]
+            self.assertEqual(len(verified), 2)
+            home = MAC.isolated_home(work)
+            self.assertTrue(Path(home["HOME"]).is_relative_to(work))
+            self.assertTrue(Path(home["CODEX_HOME"]).is_relative_to(work))
+
+    def test_candidate_version_check_reads_the_shown_build(self) -> None:
+        for shown, code in (("AIgent Hive v0.17.0-test #28 · developer test build", 0),
+                            ("AIgent Hive v0.17.0-test #27 · developer test build", 1),
+                            ("AIgent Hive v0.17.0 (released 2027-01-01)", 1)):
+            script = ("import subprocess, types\nsubprocess.run = lambda command, **_: "
+                      "types.SimpleNamespace(stdout={'--version': " + repr(shown)
+                      + ", 'doctor': 'aigent-hive 0.17.0'}[command[1]])\n" + MAC.VERSION_CHECK)
+            with self.subTest(shown=shown):
+                done = subprocess.run([sys.executable, "-X", "utf8", "-c", script, "hive", "0.17.0",
+                                       "0.17.0-test.28"], capture_output=True, check=False)
+                self.assertEqual(done.returncode, code, done.stderr)
 
     def test_rust_caches_are_saved_only_by_branch_pushes(self) -> None:
         caches = [step for job in self.workflow["jobs"].values() for step in job.get("steps", [])
