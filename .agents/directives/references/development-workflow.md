@@ -210,7 +210,7 @@ Parallel work never loses a document.
   and the related PR. The coordinator writes each such decision into its plan, decision record or
   directive in its next documentation PR, then edits that comment to start with
   `[recorded] <path>`. Reason: a decision kept only in one session is lost to the others.
-- If a worker change makes the generated `docs/plans/PLAN.md` or `docs/state/CURRENT.md` stale,
+- If a worker change makes the generated `docs/state/PLAN.md` or `docs/state/CURRENT.md` stale,
   the worker leaves both files unchanged and reports the failing check; the documentation worker
   runs `python scripts/check-plan-state.py --write`. Reason: two writers of one view conflict.
 - At each merge the orchestrator checks that every record file of the merged task is on `develop`

@@ -13,7 +13,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:render_user_directive#sha256:c8b8714010dc8fb30ea10a51069b12dda8cc134927e102900e933938c29e763d"
   - "repo:crates/hive-core/src/native_workflow.rs#sha256:c5ff78bf40587b35228a2afe6388d26761ba46253291618ae674e77b9cbf9c23"
   - "repo:docs/archive/plans/foundations/model-routed-custom-subagents.md#sha256:9fe4b79c4f4e0be1706600e06b74ab93ee8bbce01e767a38790bbf8bdd21b251"
-  - "repo:docs/research/host-work-delegation-2026-08-20.md#sha256:00e8c2821082ececec3cbef81538030fc9487a8ba0903f1ee1fb378d73aa6c74"
+  - "repo:docs/research/host-work-delegation-2026-08-20.md#sha256:9125c1c1c3a855a26396e33c2e4cfb4f06569401709e0d988e3aa1e75f088bec"
 links: [judge-verification, orchestration-ownership, role-state, skill-routing]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

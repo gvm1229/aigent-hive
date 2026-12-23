@@ -10,8 +10,8 @@ Source 개발자와 agent를 위한 공통 문서 진입점.
 | Skill 이름·기능 확인 | [스킬 모음](skills.md) |
 | 전체 문서 탐색 | [전체 색인](01-index.md) |
 | 현재 상태 확인 | [CURRENT](state/CURRENT.md) |
-| 다음 작업 확인 | [Active plan](plans/PLAN.md) |
-| 버전 미지정 후보 확인 | [Backlog](plans/backlog/README.md) |
+| 다음 작업 확인 | [Active plan](state/PLAN.md) |
+| 버전 미지정 후보 확인 | [Backlog](state/BACKLOG.md) |
 | 완료 기록 확인 | [Archive](archive/README.md) |
 | Source 구조 이해 | [Architecture 안내](architecture/README.md) |
 | 결정 근거 확인 | [Decision 안내](decisions/README.md) |

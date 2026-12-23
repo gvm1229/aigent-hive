@@ -9,7 +9,7 @@
 ## 분리 경계
 
 - 조사 계획·원자료 근거·후보 목록·일일 결과는 이 폴더 안에만 보관
-- `docs/plans/PLAN.md`, `docs/plans/active/`, `docs/plans/backlog/`, `docs/state/CURRENT.md`, 출시 계획·구현 체크리스트의 자동 변경 제외
+- `docs/state/PLAN.md`, `docs/state/BACKLOG.md`, `docs/plans/active/`, `docs/state/CURRENT.md`, 출시 계획·구현 체크리스트의 자동 변경 제외
 - 다른 구현 계획의 기준 ID·완료율·버전·차기 작업과 연구 후보의 별도 관리
 - 후속 편입: 사용자가 지정한 후보와 대상 구현 계획에 대한 명시 요청 뒤 별도 절차
 - 외부 원문·기밀 내용·원시 대화의 복사 제외, 공개 자료의 검토된 Hive 관련 요지와 안전한 논리 위치만 기록

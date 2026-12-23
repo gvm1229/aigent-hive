@@ -18,7 +18,7 @@ sources:
   - "repo:crates/hive-render/src/lib.rs#fn:requires_full_historical_project_base#sha256:cf5ea83a2a4e060cbc21da4aa7615940a0828e9c588511f157bff8921777a278"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
-  - "repo:scripts/check-project-base-coverage.py#sha256:9fb5bf18a2bc89f0f990c89d5dda633455e22fa5e3fbf527f83f08ae0519dff2"
+  - "repo:scripts/check-project-base-coverage.py#sha256:8a7367a4eb3fefaa7ddea3089c890855a86ff919e71674b8ca66bafcf20bdc4e"
   - "repo:scripts/qualify-project-predecessors.py#sha256:df5be492c56c1b932e9f9e4507bac97bd4583150e048b1d4004e5170472aac9f"
 links: [projection-upgrade-purge, update-transaction, version-policy]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

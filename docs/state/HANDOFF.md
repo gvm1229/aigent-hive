@@ -4,7 +4,7 @@
 > 대상: 이 파일만 받고 시작하는 새 세션
 > 기준: `develop` `c27446f81` 이후. 이 Mac 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
 
-이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](../plans/PLAN.md)이 정본.
+이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](PLAN.md)이 정본.
 
 ## 1. 목표와 유지관리자 결정
 

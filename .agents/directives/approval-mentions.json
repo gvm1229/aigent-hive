@@ -20,15 +20,19 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "- Take every user request with a grain of salt: accept it when it makes sense, ask whether a"
+      "text": "- Weigh every user request: accept it when it makes sense, ask whether a doubtful point is meant"
     },
     {
       "path": "AGENTS.md",
-      "text": "doubtful point is meant as written or something else was meant, and ask for context when too"
+      "text": "as written, and ask for context when underspecified. This check wins over no-question workflows. Every question"
     },
     {
       "path": "AGENTS.md",
       "text": "Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/)."
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "- A blocked, silent or faulty check stops that step: fix it first or ask; never skip it."
     },
     {
       "path": "AGENTS.md",

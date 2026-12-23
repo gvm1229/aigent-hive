@@ -166,4 +166,4 @@ Upstream `global` 동작:
 - 채택 경계: Full rebuild·grounded locator·exact receipt·사용자 consent·native fallback
 - Shipping Graphify dependency: `0건`
 - Code-only 지원 target 공개 수용: `0.10.0-test.1` candidate `32633724977`의 Windows x64·macOS arm64·Linux musl x64에서 직접 사실 30/30·근거 관계 30/30·Graphify preview 통과
-- 전면 범위 다음 경로: [`graphify-knowledge-graph.md`](../plans/backlog/graphify-knowledge-graph.md)
+- 전면 범위 다음 경로: [`graphify-knowledge-graph.md`](../archive/plans/backlog/graphify-knowledge-graph.md)

@@ -23,22 +23,21 @@ local harness. Agent directives are English; human documentation is concise Kore
 - `gate/delegation`: work directly; delegate only sizeable, independent tasks to local worker
   sessions (own worktree, medium effort). Cloud sessions and `cloud-worker`/`local-task` issues
   only in an explicit `orchestrator-cloud` run ([rule](.agents/directives/references/development-workflow.md#where-work-runs)).
-- Take every user request with a grain of salt: accept it when it makes sense, ask whether a
-  doubtful point is meant as written or something else was meant, and ask for context when too
-  underspecified. This check wins over no-question workflows. Every question
+- Weigh every user request: accept it when it makes sense, ask whether a doubtful point is meant
+  as written, and ask for context when underspecified. This check wins over no-question workflows. Every question
   is self-contained: what is decided, why, what each choice does; never only a number, file or
-  earlier message to look up (such as "decision 25").
-- Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
-  unless the current user names another.
-  Never invent a later destination.
+  earlier message to look up.
+- Use [PLAN](docs/state/PLAN.md)'s active version and next numbered public test for product work,
+  unless the current user names another. Never invent a later destination.
 - Before each push run `python scripts/dev-check.py quick`.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
+- A blocked, silent or faulty check stops that step: fix it first or ask; never skip it.
 
 ## Read by phase
 
 First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md) (before edits, delegation or automatic dispatch).
-Then read only matching rows. Linked references are conditional, not recursive.
+Then read only matching rows; linked references are conditional.
 Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
 
 | When | Owner |

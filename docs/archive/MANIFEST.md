@@ -2,7 +2,7 @@
 
 > 기준 commit: `8151f51`
 > 이전일: 2026-08-20
-> 현재 탐색: [`../plans/PLAN.md`](../plans/PLAN.md)
+> 현재 탐색: [`../plans/PLAN.md`](../state/PLAN.md)
 
 완료·대체 문서의 원본 경로와 보존 digest. Archive 파일은 현재 계약이 아니며 `대체 정본`에서 현재 탐색 시작.
 
@@ -114,5 +114,21 @@
 
 | 이전 경로 | 보존본 | SHA-256 | 현재 정본 |
 | --- | --- | --- | --- |
-| `docs/plans/PLAN.md` | [0.11.1 완료](plans/0.11.1-complete.md) | `sha256:65378bb4d47ee64ca8fdcf8f239da8184d6df7834f6c9b98af7af7fead971da4` | [현재](../plans/PLAN.md) |
+| `docs/plans/PLAN.md` | [0.11.1 완료](plans/0.11.1-complete.md) | `sha256:65378bb4d47ee64ca8fdcf8f239da8184d6df7834f6c9b98af7af7fead971da4` | [현재](../state/PLAN.md) |
 | `docs/state/CURRENT.md` | [0.11.1 완료](state/0.11.1-complete.md) | `sha256:56a20b67a09df6f38cbdb2535dfd09f138f7864a4eb6edf2c258c7fcd4fdc417` | [현재](../state/CURRENT.md) |
+
+2026-12-23 후속 목록 정비로 이전한 문서.
+
+| 이전 경로 | 보존본 | SHA-256 | 현재 정본 |
+| --- | --- | --- | --- |
+| `docs/plans/backlog/alternative-indexes.md` | [보존본](plans/backlog/alternative-indexes.md) | `sha256:57abf7e66d6aa552a9a8545f4b24131fd1360fc9e171074a008a01019af6c91e` | [현재 정본](plans/hybrid-vector-search-0.10.0.md) |
+| `docs/plans/backlog/notion-wiki-backend.md` | [보존본](plans/backlog/notion-wiki-backend.md) | `sha256:994b0909a294c48ff9f2495dbdcda10eb33eef47db0f6337b5db6b734bebdfa4` | [현재 정본](../decisions/ADR-0025-0.11.2-scope.md) |
+| `docs/plans/backlog/obsidian-integration.md` | [보존본](plans/backlog/obsidian-integration.md) | `sha256:cd5bad43e14289bd4301998414abb0bc15a2d364c3f7ac6deb9c22ca6b3b2242` | [현재 정본](../research/followup-feasibility-0.11.2.md) |
+| `docs/plans/backlog/graphify-knowledge-graph.md` | [보존본](plans/backlog/graphify-knowledge-graph.md) | `sha256:59f0ad7c79e74760ff1c2940f373c861139ef64b96f11e152609bf965b6a8b7b` | [현재 정본](../plans/backlog/0.12.0-deferred-host-acceptance.md) |
+| `docs/plans/backlog/host-work-delegation.md` | [보존본](plans/backlog/host-work-delegation.md) | `sha256:1a2647655ede57bdd1e9d69674f5b43a1c0928f4fc3cb1ea9756970cfdb04c39` | [현재 정본](../plans/backlog/0.12.0-deferred-host-acceptance.md) |
+| `docs/plans/backlog/periodic-usage-interruption.md` | [보존본](plans/backlog/periodic-usage-interruption.md) | `sha256:1e9c9a61656805fb8db1f9c65eb1a5d5cf776271b75956b53dafcf2c334b426d` | [현재 정본](../plans/backlog/0.12.0-deferred-host-acceptance.md) |
+| `docs/plans/backlog/knowledge-attachment-consistency.md` | [보존본](plans/backlog/knowledge-attachment-consistency.md) | `sha256:327ef84c95e7ae21a55fa847317ff01bdbcded95223fd8cbff5b0094e38e133a` | [현재 정본](../research/overhaul/OV141-004.md) |
+| `docs/plans/backlog/usage-threshold-provenance.md` | [보존본](plans/backlog/usage-threshold-provenance.md) | `sha256:daeea52df63e70943c11f7565226018aa20b1b328652a79d78998379e96ca14a` | [현재 정본](../research/overhaul/OV141-002.md) |
+| `docs/plans/ci-fast-prepush-check.md` | [보존본](plans/ci-fast-prepush-check.md) | `sha256:5379d7f5f8c9fd12a16c50556359e5b537cf918526a870a08d8f9ca5bdba7ee9` | [현재 정본](../guides/ci-pipeline.md) |
+| `docs/plans/ci-speed-up.md` | [보존본](plans/ci-speed-up.md) | `sha256:98f3e46190152c33ca7210086de39def06930aa8df84a1aef1cbdd28d909cba1` | [현재 정본](../guides/ci-pipeline.md) |
+| `docs/plans/ci-update-matrix-nightly.md` | [보존본](plans/ci-update-matrix-nightly.md) | `sha256:d4641e8bc12364952f6334027335d2fd002800ab6bd1239d950c0ac75db558bf` | [현재 정본](../architecture/update-matrix.md) |

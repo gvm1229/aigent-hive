@@ -1,6 +1,6 @@
 # CI 구성과 속도
 
-`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 시간 단축 계획](../plans/ci-speed-up.md).
+`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 시간 단축 계획](../archive/plans/ci-speed-up.md).
 
 ## 변경 분류
 
@@ -48,4 +48,4 @@
 | 같은 시험, 로컬 4코어 nextest | 17.8분 | 4.5분 |
 | 가장 느린 시험 `activation_phase_recovery_preserves_one_registration_and_start` | 943초 | 164초 |
 
-CI 작업별 시간: PR 설명과 [계획](../plans/ci-speed-up.md)의 결과 절.
+CI 작업별 시간: PR 설명과 [계획](../archive/plans/ci-speed-up.md)의 결과 절.

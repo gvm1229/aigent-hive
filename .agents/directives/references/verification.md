@@ -10,13 +10,14 @@
 
 ## Conclusions
 
-- Before you report a capability as impossible, unknown or unsupported, check host tools (deferred
+- Before reporting a capability as impossible, unknown or unsupported, check host tools (deferred
   ones via ToolSearch), CLI `--help`, hook and status-line fields and official docs. Record each
-  avenue (place, method, date, result). Without this list the conclusion is invalid; an unchecked
-  avenue makes it "unverified". Reason: an unchecked "none" hides real sources.
+  avenue (place, method, date, result); without the list the conclusion is invalid, and an
+  unchecked avenue makes it "unverified".
 - A failed step (lookup, check, script, workflow) ends as a failure, never as success: `pipefail`
-  for pipes, nonzero exit in scripts, "failed" in reports. Reason: a failure shown as success makes
-  the next step trust bad data.
+  for pipes, nonzero exit in scripts, "failed" in reports.
+- Every test and check prints `PASS` or `FAIL` and what it checked (Python: `-v`); fix a silent, faulty
+  or blocked one first, never bypass it.
 
 ## Test Artifact Lifecycle
 

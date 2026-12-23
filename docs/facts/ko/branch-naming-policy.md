@@ -10,7 +10,7 @@ tags: [branch, git, policy]
 aliases: []
 sources:
   - "repo:docs/guides/branching-rules.md#sha256:020bd415549456c26d5651c5fd83c55e1e0f14717f829faae77a3f17dbf411b3"
-  - "repo:scripts/branch-policy.py#sha256:9758279dd43fa3742cd8117a536a0781eed814273cbe8aee8635a531c3dc9433"
+  - "repo:scripts/branch-policy.py#sha256:aaa4a88a48d8fd6ef84c1317acb9cfad6278604dbbff9b62ef67468183a3f556"
 links: [git-worktree-lifecycle]
 reviewed_revision: "git:321cc18a4e8888741eb573010e4f51ab936e530d"
 status: active

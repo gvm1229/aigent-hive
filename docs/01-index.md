@@ -189,13 +189,13 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 | --- | --- |
 | [Plan 안내](plans/README.md) | Plan structure |
 | [계획 상태 검사](guides/plan-state.md) | 단일 파서·생성 구간·출시 근거 연결 |
-| [Active plan](plans/PLAN.md) | Sole active plan entrypoint |
+| [Active plan](state/PLAN.md) | Sole active plan entrypoint |
 | [기반 구조 리팩터링](archive/plans/refactor-foundations.md) | 공통 기준·실행 순서·검증·되돌리기 |
 | [작업 후 개선 후보 검토](archive/plans/hook-review-candidates-0.11.0.md) | 승인 제안의 후보·사람 검토·자동 수정 방지 |
 | [지식·호스트 리팩터링](archive/plans/refactor-context-hosts.md) | 지식 이어 가기·Codex 우선 수용 |
 | [안전·설치 리팩터링](archive/plans/refactor-policy-transactions.md) | 코드 검사·파일 변경 책임 분리 |
 | [계획·상태 리팩터링](archive/plans/refactor-plan-state.md) | Markdown 정본 기반 집계 생성 |
-| [Backlog](plans/backlog/README.md) | 버전 비종속 후보 |
+| [Backlog](state/BACKLOG.md) | 버전 비종속 후보 |
 | [References](plans/references.md) | Non-normative references |
 | [`0.9.5` 출시 마감](archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md) | Windows 공개 안정판 수용 완료 기록 |
 | [문서 구조 정리](archive/plans/releases/0.10.0/documentation-structure-0.10.0.md) | Archive·Backlog·현재 정본 축소 완료 기록 |
@@ -396,7 +396,7 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 
 - [OV142-007 공개 시험 근거](research/overhaul/OV142-007.md)
 - [에이전트 작업 규칙 저장](plans/agent-orchestration-rules.md)
-- [CI 시간 단축과 취소 낭비 감소](plans/ci-speed-up.md)
+- [CI 시간 단축과 취소 낭비 감소](archive/plans/ci-speed-up.md)
 
 - [OV142-008 정식 게시와 PC 갱신 근거](research/overhaul/OV142-008.md)
 

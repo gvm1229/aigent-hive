@@ -12,3 +12,5 @@ never override the active plan.
 
 After each release (tests too), move each fully complete fragment no open item needs to
 `docs/archive/plans/`, indexed, so `PLAN.md` stays under 8 KiB; later test intents omit its IDs.
+
+Postponing work adds a `docs/state/BACKLOG.md` row in the same PR; each stable release rechecks every row.
