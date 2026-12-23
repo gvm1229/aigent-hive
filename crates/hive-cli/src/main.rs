@@ -2526,11 +2526,10 @@ fn doctor() -> Result<(), String> {
         |root| usage_guard_tools::status_report(&root),
     );
     // Read-only: hosts the last update skipped, with the Hive version left there (OV170-260).
-    let skipped = serde_json::Value::Object(
-        user_install::resolve_user_root_path()
-            .map(|root| user_install::pending_host::report(&root))
-            .unwrap_or_default(),
-    );
+    let skipped = serde_json::Value::Object(user_install::resolve_user_root_path().map_or_else(
+        |_| serde_json::Map::new(),
+        |root| user_install::pending_host::report(&root),
+    ));
     let (code, message, next_action) = doctor_message(&monitor, &skipped);
     emit_json_result(&ActionResult {
         schema_version: 1,
