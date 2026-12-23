@@ -12,10 +12,11 @@
 
 ## Explanation policy
 
-Use familiar words so a five-year-old needs no background: purpose, then how and why, one idea
-at a time. Define technical terms. Use helpful examples/steps/comparisons, not baby talk or filler.
+In replies, use familiar words so a five-year-old needs no background: purpose, then how and why,
+one idea at a time. Define technical terms. Use helpful examples/steps/comparisons, not baby talk
+or filler.
 Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence and safety/approval
-limits. Check comprehension. Explicit audience/detail requests override this default for all explanations.
+limits. Explicit audience/detail requests win.
 
 ## Work selection
 

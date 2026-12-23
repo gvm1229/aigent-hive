@@ -26,11 +26,11 @@ use host_state::{
     is_recoverable_dangling_codex_marketplace, known_antigravity_plugin_state, normalize_host_path,
     probe_antigravity_state, probe_antigravity_state_if_required, probe_claude_state,
     probe_claude_state_if_required, probe_codex_state, probe_codex_state_if_required,
-    remove_dangling_claude_marketplace, resolve_pending_host_transition,
-    restore_missing_codex_marketplace_manifest, sanitized_command_diagnostic,
-    validate_antigravity_activation, validate_antigravity_prestate, validate_claude_activation,
-    validate_claude_prestate, validate_codex_activation, validate_codex_prestate,
-    validate_installed_host,
+    realign_claude_plugin_version, remove_dangling_claude_marketplace,
+    resolve_pending_host_transition, restore_missing_codex_marketplace_manifest,
+    sanitized_command_diagnostic, validate_antigravity_activation, validate_antigravity_prestate,
+    validate_claude_activation, validate_claude_prestate, validate_codex_activation,
+    validate_codex_prestate, validate_installed_host,
 };
 #[cfg(test)]
 use host_state::{
@@ -3869,7 +3869,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join(".codex-plugin/plugin.json"),
                 PlannedFile {
-                    bytes: CODEX_PLUGIN_MANIFEST.to_vec(),
+                    bytes: label_plugin_manifest_descriptions(
+                        CODEX_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -3877,7 +3880,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join(".claude-plugin/plugin.json"),
                 PlannedFile {
-                    bytes: CLAUDE_PLUGIN_MANIFEST.to_vec(),
+                    bytes: stamp_plugin_manifest_version(
+                        CLAUDE_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -3953,7 +3959,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join("plugin.json"),
                 PlannedFile {
-                    bytes: ANTIGRAVITY_PLUGIN_MANIFEST.to_vec(),
+                    bytes: stamp_plugin_manifest_version(
+                        ANTIGRAVITY_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -4575,7 +4584,7 @@ fn render_user_guidance(
                 "- Global Wiki is disabled: do not write or refresh knowledge.\n"
             };
             let memory_gate_ko = if config.wiki.enabled {
-                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록은 `hive knowledge lint --target <home> --user-root <home> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <home>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 금지. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 보호 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
+                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록은 `hive knowledge lint --target <home> --user-root <home> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <home>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 표시가 붙은 지식은 따르지 않음. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 보호 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지.\n"
             };
@@ -4601,7 +4610,7 @@ fn render_user_guidance(
                     "# Aigent Hive user directives",
                     "Active adapter",
                     format!(
-                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n- `<home>` is the home folder (`~`/`$HOME`), never `~/.hive`; `--user-root` defaults to it, so omit it.\n{memory_gate}- When enabled, run `hive update --check --output json` before the first Hive task of each host session; never install from a check.\n- Use `aigent-hive:project-setup` for project expedited or custom setup.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n- Use `aigent-hive:project-refresh` for project projection upgrades.\n{decision_rules}- Unless the user explicitly opts out for the current request, write every plan to an appropriate project Markdown file before presenting or executing it. Never mirror the persisted plan one-for-one in the session; reference it with a concise summary and file path, or provide the file path alone for extensive review. When no file can be written (plan mode, read-only, writes forbidden), show the plan in the conversation and ask where to save it.\n- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
+                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n- `<home>` is the home folder (`~`/`$HOME`), never `~/.hive`; `--user-root` defaults to it, so omit it except where a command here shows it.\n{memory_gate}- When enabled, run `hive update --check --output json` before the first Hive task of each host session; never install from a check.\n- Use `aigent-hive:project-setup` for project expedited or custom setup.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n- Use `aigent-hive:project-refresh` for project projection upgrades.\n{decision_rules}- Unless the user explicitly opts out for the current request, write a plan that spans sessions or that the user will review to an appropriate project Markdown file before presenting or executing it; for shorter work a task list in the conversation is enough. Never mirror the persisted plan one-for-one in the session; reference it with a concise summary and file path, or provide the file path alone for extensive review. When no file can be written (plan mode, read-only, writes forbidden), show the plan in the conversation and ask where to save it.\n- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
                     ),
                     "- Preserve foreign guidance bytes and modify only exact Hive marker blocks.\n- Never request provider API credentials or call model-provider APIs on Hive's behalf.\n",
                 ),
@@ -4609,7 +4618,7 @@ fn render_user_guidance(
                     "# Aigent Hive 사용자 지침",
                     "활성 어댑터",
                     format!(
-                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n- `<home>`은 `~/.hive`가 아닌 홈 폴더(`~`·`$HOME`); `--user-root` 기본값이라 생략.\n{memory_gate}- 활성화한 경우 각 호스트 세션의 첫 Hive 작업 전에 `hive update --check --output json` 실행. 확인만으로 설치 금지.\n- 프로젝트 빠른 설정 또는 사용자 지정 설정에는 `aigent-hive:project-setup` 사용.\n- 프로젝트 Markdown 위키가 정본이며 사용자 루트 SQLite 색인은 파생·공유 상태.\n- 프로젝트 투영 갱신에는 `aigent-hive:project-refresh` 사용.\n{decision_rules}- 현재 요청에서 사용자의 명시적 제외 요청이 없는 모든 계획을 적절한 프로젝트 Markdown 파일에 제시·실행 전 기록. 저장한 계획 전문을 session에 일대일 복제하지 않고 간결한 요약과 파일 경로로 참조하며, 광범위한 검토에는 파일 경로만 제시. 파일을 못 쓰면(계획 모드·읽기 전용·쓰기 금지) 대화에 계획을 보이고 저장 위치 질문.\n- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
+                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n- `<home>`은 `~/.hive`가 아닌 홈 폴더(`~`·`$HOME`); `--user-root` 기본값이라 생략하되, 이 지침의 명령에 적혀 있으면 그대로 지정.\n{memory_gate}- 활성화한 경우 각 호스트 세션의 첫 Hive 작업 전에 `hive update --check --output json` 실행. 확인만으로 설치 금지.\n- 프로젝트 빠른 설정 또는 사용자 지정 설정에는 `aigent-hive:project-setup` 사용.\n- 프로젝트 Markdown 위키가 정본이며 사용자 루트 SQLite 색인은 파생·공유 상태.\n- 프로젝트 투영 갱신에는 `aigent-hive:project-refresh` 사용.\n{decision_rules}- 여러 세션에 걸치거나 사용자가 검토할 계획은 현재 요청에서 사용자의 명시적 제외 요청이 없는 한 적절한 프로젝트 Markdown 파일에 제시·실행 전 기록. 그보다 짧은 작업은 대화의 할 일 목록으로 충분. 저장한 계획 전문을 session에 일대일 복제하지 않고 간결한 요약과 파일 경로로 참조하며, 광범위한 검토에는 파일 경로만 제시. 파일을 못 쓰면(계획 모드·읽기 전용·쓰기 금지) 대화에 계획을 보이고 저장 위치 질문.\n- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
                     ),
                     "- 외부 지침 바이트 보존, 정확한 Hive 표시 블록만 변경.\n- 제공자 API 자격 증명 요청 금지, Hive를 대신한 모델 제공자 API 호출 금지.\n",
                 ),
@@ -4649,13 +4658,13 @@ fn render_user_guidance(
         None => body,
     };
     let explanation_style = setup.map_or(
-        "- Explain every user-facing explanation and explanatory text so a five-year-old can follow it without technical background. Give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries. / 모든 사용자 설명과 설명형 글은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n",
+        "- Write replies and explanations to the user so a five-year-old can follow them without technical background; write documents and product text for their own readers. In replies, give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries. / 사용자에게 하는 답변과 설명은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 문서와 제품 문구는 그 글을 읽을 사람에게 맞춰 작성. 답변에서는 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n",
         |config| match config.interface_language {
             crate::user_setup::InterfaceLanguage::En => {
-                "- Explain every user-facing explanation and explanatory text so a five-year-old can follow it without technical background. Give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries.\n"
+                "- Write replies and explanations to the user so a five-year-old can follow them without technical background; write documents and product text for their own readers. In replies, give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries.\n"
             }
             crate::user_setup::InterfaceLanguage::Ko => {
-                "- 모든 사용자 설명과 설명형 글은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n"
+                "- 사용자에게 하는 답변과 설명은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 문서와 제품 문구는 그 글을 읽을 사람에게 맞춰 작성. 답변에서는 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n"
             }
         },
     );
@@ -4980,8 +4989,63 @@ fn render_codex_marketplace() -> Vec<u8> {
     .to_vec()
 }
 
+/// The Claude marketplace entry names the package version (OV170-241): a numbered public test
+/// says `0.17.0-test.N`, the stable release `0.17.0`. Claude Code copies a plugin into a folder
+/// named after this version and skips `plugin update` when it is unchanged, so every 0.17.0
+/// test shared one stale copy while the version said only `0.17.0`.
 fn render_claude_marketplace() -> Vec<u8> {
-    render_claude_marketplace_for(env!("CARGO_PKG_VERSION"))
+    render_claude_marketplace_for(env!("HIVE_PACKAGE_VERSION"))
+}
+
+/// Put the package version into a shipped plugin manifest whose source names the product
+/// version (OV170-241), so a host tells a numbered test, the stable release and a local
+/// developer build apart, as npm does with `0.17.0-test.N` and `0.17.0`. The source files keep
+/// the product version for the release checks; only the `"version"` field changes.
+fn stamp_plugin_manifest_version(manifest: &[u8], package_version: &str) -> Vec<u8> {
+    let product = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+    let text = std::str::from_utf8(manifest).expect("shipped plugin manifest is UTF-8");
+    assert_eq!(
+        text.matches(&product).count(),
+        1,
+        "shipped plugin manifest names the product version exactly once"
+    );
+    let stamped = text.replacen(&product, &format!("\"version\": \"{package_version}\""), 1);
+    label_plugin_manifest_descriptions(stamped.as_bytes(), package_version)
+}
+
+/// The visible mark of a build that is not the stable release (OV170-241). A host's version
+/// field accepts only a version string, so a test build, a local developer build included,
+/// also says so in plain words where the host shows the plugin's description. The project
+/// calls every such build a test build; the stable release carries no mark.
+fn test_build_label(package_version: &str) -> Option<String> {
+    // A package version is the product version, or that version with `-test`, `-test.N` or
+    // `-dev`; a past stable release rendered for authentication keeps its plain bytes.
+    package_version
+        .contains('-')
+        .then(|| format!("[TEST BUILD {package_version}] "))
+}
+
+/// Start a shipped plugin manifest's `description`, and Codex's `shortDescription`, with the
+/// test build mark (OV170-241). The stable release keeps the source bytes.
+fn label_plugin_manifest_descriptions(manifest: &[u8], package_version: &str) -> Vec<u8> {
+    let Some(label) = test_build_label(package_version) else {
+        return manifest.to_vec();
+    };
+    let mut text = std::str::from_utf8(manifest)
+        .expect("shipped plugin manifest is UTF-8")
+        .to_owned();
+    for (key, required) in [
+        ("\"description\": \"", true),
+        ("\"shortDescription\": \"", false),
+    ] {
+        let count = text.matches(key).count();
+        assert!(
+            count == 1 || (count == 0 && !required),
+            "shipped plugin manifest names {key} at most once"
+        );
+        text = text.replacen(key, &format!("{key}{label}"), 1);
+    }
+    text.into_bytes()
 }
 
 fn published_claude_marketplace_digest(version: &str) -> &'static str {
@@ -4992,8 +5056,9 @@ fn published_claude_marketplace_digest(version: &str) -> &'static str {
 }
 
 fn render_claude_marketplace_for(version: &str) -> Vec<u8> {
+    let label = test_build_label(version).unwrap_or_default();
     format!(
-        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
+        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"{label}Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
     )
     .into_bytes()
 }
@@ -6979,6 +7044,7 @@ fn recover(
     }
     let changed = restore_backup_files(arguments, &backup_relative, &backup)?;
     restore_root_index_after_rollback(arguments, &backup_relative, &backup)?;
+    realign_claude_plugin_version(arguments, &backup, executable.as_ref(), runner)?;
     let recovered_backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -8138,6 +8204,13 @@ fn rollback_after_failure(
             error.message()
         ));
     }
+    if compensation.is_ok() {
+        if let Err(error) =
+            realign_claude_plugin_version(arguments, &transaction.backup, executable, runner)
+        {
+            return InstallError::Internal(format!("{}; {}", primary.message(), error.message()));
+        }
+    }
     if let Err(error) = compensation {
         return InstallError::Internal(format!("{}; {}", primary.message(), error.message()));
     }
@@ -8553,16 +8626,20 @@ fn expected_host_state_after(
             });
             Ok(HostStateSnapshot::Claude(state))
         }
-        (
-            HostMutation::ClaudePluginInstalled | HostMutation::ClaudePluginRefreshed,
-            HostStateSnapshot::Claude(state),
-        ) => {
+        (HostMutation::ClaudePluginInstalled, HostStateSnapshot::Claude(state)) => {
             let mut state = state.clone();
             state.plugin = Some(ClaudePluginState {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
+                version: env!("HIVE_PACKAGE_VERSION").to_owned(),
                 enabled: true,
                 scope: "user".to_owned(),
             });
+            Ok(HostStateSnapshot::Claude(state))
+        }
+        // OV170-241: a refresh first removes the registered plugin; the `install` that follows
+        // copies the current package afresh (see `activation_commands`).
+        (HostMutation::ClaudePluginRefreshed, HostStateSnapshot::Claude(state)) => {
+            let mut state = state.clone();
+            state.plugin = None;
             Ok(HostStateSnapshot::Claude(state))
         }
         (
@@ -8638,29 +8715,33 @@ fn activation_commands<'a>(
                     Some(HostMutation::ClaudeMarketplaceAdded),
                 ));
             }
+            // OV170-241: never `plugin update`. Claude Code skips it when the version string is
+            // unchanged, and it reuses any cache folder already named after the new version, so
+            // a copy left by an earlier test (all named `0.17.0`) stayed stale even into the
+            // stable `0.17.0`. `install` on a registered plugin does nothing; `uninstall` then
+            // `install` always copies the current package, whatever folders remain.
             if before.plugin.is_some() {
                 commands.push((
                     vec![
                         "plugin",
-                        "update",
+                        "uninstall",
                         "aigent-hive@aigent-hive",
                         "--scope",
                         "user",
                     ],
                     Some(HostMutation::ClaudePluginRefreshed),
                 ));
-            } else {
-                commands.push((
-                    vec![
-                        "plugin",
-                        "install",
-                        "aigent-hive@aigent-hive",
-                        "--scope",
-                        "user",
-                    ],
-                    Some(HostMutation::ClaudePluginInstalled),
-                ));
             }
+            commands.push((
+                vec![
+                    "plugin",
+                    "install",
+                    "aigent-hive@aigent-hive",
+                    "--scope",
+                    "user",
+                ],
+                Some(HostMutation::ClaudePluginInstalled),
+            ));
             Ok(commands)
         }
         UserHost::Antigravity => {
@@ -9743,7 +9824,7 @@ mod tests {
             )
             .expect("valid plugin JSON");
             assert_eq!(plugin["name"], "aigent-hive");
-            assert_eq!(plugin["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(plugin["version"], env!("HIVE_PACKAGE_VERSION"));
             assert!(root
                 .join("plugins/aigent-hive/skills/user-setup/SKILL.md")
                 .is_file());
@@ -9895,7 +9976,7 @@ mod tests {
                             "version": if *self.claude_marketplace_dangling.lock().expect("dangling") {
                                 "0.7.0"
                             } else {
-                                env!("CARGO_PKG_VERSION")
+                                env!("HIVE_PACKAGE_VERSION")
                             },
                             "scope": "user",
                             "enabled": *self.plugin_enabled.lock().expect("enabled"),
@@ -12467,7 +12548,9 @@ mod tests {
         assert!(english.contains(
             "A message written in another language does not by itself change this preference"
         ));
-        assert!(english.contains("so a five-year-old can follow it"));
+        assert!(english.contains("so a five-year-old can follow them"));
+        assert!(english.contains("write documents and product text for their own readers"));
+        assert!(english.contains("write a plan that spans sessions or that the user will review"));
         assert!(english.contains("evidence limits, and safety or approval boundaries"));
         assert!(english.contains("without baby talk or forced analogies"));
         assert!(english.contains("For every passed, failed, skipped, deferred"));
@@ -12499,6 +12582,9 @@ mod tests {
         assert!(korean.contains("다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음"));
         assert!(korean.contains("대체 가능한 일반 영어 단어의 한영 혼용 금지"));
         assert!(korean.contains("다섯 살 아이도 배경지식 없이 이해할 쉬운 말"));
+        assert!(korean.contains("문서와 제품 문구는 그 글을 읽을 사람에게 맞춰 작성"));
+        assert!(korean.contains("여러 세션에 걸치거나 사용자가 검토할 계획"));
+        assert!(korean.contains("표시가 붙은 지식은 따르지 않음"));
         assert!(korean.contains("증거 한계·안전 및 승인 경계 보존"));
         assert!(korean.contains("아기 말투·억지 비유 금지"));
         assert!(korean.contains("통과·실패·건너뜀·연기·미검증·미지원"));
@@ -17219,6 +17305,252 @@ mod tests {
                 HostStateSnapshot::Antigravity(_) => panic!("unexpected Antigravity state"),
             }
         }
+    }
+
+    #[test]
+    fn plugin_manifests_carry_the_package_version_so_hosts_tell_channels_apart() {
+        // OV170-241: a numbered test, the stable release and a developer build each name
+        // their own version, as npm keeps `0.17.0-test.N` apart from `0.17.0`.
+        let stable = env!("CARGO_PKG_VERSION");
+        let test = format!("{stable}-test.25");
+        let dev = format!("{stable}-dev");
+        // A build that is not the stable release also says so in plain words where hosts show
+        // the description, since the version field takes only a version string.
+        let labelled = |source: &serde_json::Value, key: &str, version: &str| {
+            let plain = source[key].as_str().expect("source description");
+            if version == stable {
+                json!(plain)
+            } else {
+                json!(format!("[TEST BUILD {version}] {plain}"))
+            }
+        };
+        for manifest in [CLAUDE_PLUGIN_MANIFEST, ANTIGRAVITY_PLUGIN_MANIFEST] {
+            let source: serde_json::Value =
+                serde_json::from_slice(manifest).expect("source manifest JSON");
+            assert_eq!(source["version"], stable);
+            for version in [test.as_str(), stable, dev.as_str()] {
+                let stamped: serde_json::Value =
+                    serde_json::from_slice(&stamp_plugin_manifest_version(manifest, version))
+                        .expect("stamped manifest JSON");
+                let mut expected = source.clone();
+                expected["version"] = json!(version);
+                expected["description"] = labelled(&source, "description", version);
+                assert_eq!(
+                    stamped, expected,
+                    "only the version and the test mark change"
+                );
+            }
+        }
+        let codex: serde_json::Value =
+            serde_json::from_slice(CODEX_PLUGIN_MANIFEST).expect("Codex manifest JSON");
+        for version in [test.as_str(), stable, dev.as_str()] {
+            let written: serde_json::Value = serde_json::from_slice(
+                &label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, version),
+            )
+            .expect("labelled Codex manifest JSON");
+            let mut expected = codex.clone();
+            expected["description"] = labelled(&codex, "description", version);
+            expected["interface"]["shortDescription"] =
+                labelled(&codex["interface"], "shortDescription", version);
+            assert_eq!(
+                written, expected,
+                "Codex keeps its version; only the test mark changes"
+            );
+        }
+        assert_eq!(
+            label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, stable),
+            CODEX_PLUGIN_MANIFEST,
+            "the stable release keeps the source bytes"
+        );
+        let marketplace = |version: &str| -> serde_json::Value {
+            serde_json::from_slice(&render_claude_marketplace_for(version))
+                .expect("marketplace JSON")
+        };
+        assert_eq!(
+            marketplace(&test)["plugins"][0]["description"],
+            json!(format!(
+                "[TEST BUILD {test}] Initialize and maintain project-local Aigent Hive harnesses."
+            ))
+        );
+        assert_eq!(
+            marketplace(stable)["plugins"][0]["description"],
+            json!("Initialize and maintain project-local Aigent Hive harnesses.")
+        );
+        assert_ne!(
+            render_claude_marketplace_for(&test),
+            render_claude_marketplace_for(stable)
+        );
+        assert_eq!(
+            render_claude_marketplace(),
+            render_claude_marketplace_for(env!("HIVE_PACKAGE_VERSION"))
+        );
+    }
+
+    #[test]
+    fn claude_refresh_reinstalls_the_plugin_so_a_stale_copy_is_replaced() {
+        // OV170-241: Claude Code skips `plugin update` for an unchanged version and reuses a
+        // cache folder already named after the new one. A refresh therefore removes and
+        // installs the plugin, never `plugin update`.
+        let temporary = tempdir().expect("tempdir");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        runner.seed_installed_codex_state();
+        let arguments = args(temporary.path(), UserHost::Claude, UserMode::Apply);
+        execute(UserOperation::Update, &arguments, &runner).expect("update");
+        let calls = runner.calls.lock().expect("calls").clone();
+        let position = |wanted: &str| calls.iter().position(|call| call == wanted);
+        let refresh =
+            position("plugin marketplace update aigent-hive").expect("marketplace refresh");
+        let uninstall =
+            position("plugin uninstall aigent-hive@aigent-hive --scope user").expect("uninstall");
+        let install =
+            position("plugin install aigent-hive@aigent-hive --scope user").expect("install");
+        assert!(refresh < uninstall && uninstall < install, "{calls:?}");
+        assert!(
+            !calls.iter().any(|call| call.starts_with("plugin update ")),
+            "{calls:?}"
+        );
+        assert_eq!(runner.external_state(), (true, true));
+        let marketplace = temporary.path().join(".hive/marketplaces/claude");
+        let plugin: serde_json::Value = serde_json::from_slice(
+            &fs::read(marketplace.join("plugins/aigent-hive/.claude-plugin/plugin.json"))
+                .expect("Claude plugin manifest"),
+        )
+        .expect("Claude plugin JSON");
+        assert_eq!(plugin["version"], env!("HIVE_PACKAGE_VERSION"));
+        let listed: serde_json::Value = serde_json::from_slice(
+            &fs::read(marketplace.join(".claude-plugin/marketplace.json"))
+                .expect("Claude marketplace"),
+        )
+        .expect("Claude marketplace JSON");
+        assert_eq!(
+            listed["plugins"][0]["version"],
+            env!("HIVE_PACKAGE_VERSION")
+        );
+    }
+
+    /// Claude Code 2.1.352 as observed for OV170-241: `plugin update` registers the version the
+    /// Hive marketplace file names, and `plugin list --json` reports it.
+    struct ClaudeVersionRunner {
+        root: PathBuf,
+        version: Mutex<String>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl CommandRunner for ClaudeVersionRunner {
+        fn qualify(&self, program: &str) -> Result<QualifiedExecutable, SensorError> {
+            Ok(QualifiedExecutable::synthetic(program))
+        }
+
+        fn run(
+            &self,
+            _program: &QualifiedExecutable,
+            arguments: &[&str],
+            _timeout: Duration,
+            _output_limit: usize,
+        ) -> Result<CommandOutput, SensorError> {
+            let command = arguments.join(" ");
+            self.calls.lock().expect("calls").push(command.clone());
+            let stdout = match command.as_str() {
+                "plugin marketplace list --json" => serde_json::to_vec(&json!([{
+                    "name": "aigent-hive",
+                    "source": "directory",
+                    "path": self.root.join(".hive/marketplaces/claude")
+                }]))
+                .expect("marketplace JSON"),
+                "plugin list --json" => serde_json::to_vec(&json!([{
+                    "id": "aigent-hive@aigent-hive",
+                    "version": *self.version.lock().expect("version"),
+                    "scope": "user",
+                    "enabled": true
+                }]))
+                .expect("plugin JSON"),
+                "plugin marketplace update aigent-hive" => Vec::new(),
+                "plugin update aigent-hive@aigent-hive --scope user" => {
+                    let listed: serde_json::Value = serde_json::from_slice(
+                        &fs::read(
+                            self.root
+                                .join(".hive/marketplaces/claude/.claude-plugin/marketplace.json"),
+                        )
+                        .expect("marketplace file"),
+                    )
+                    .expect("marketplace file JSON");
+                    listed["plugins"][0]["version"]
+                        .as_str()
+                        .expect("listed version")
+                        .clone_into(&mut self.version.lock().expect("version"));
+                    Vec::new()
+                }
+                other => panic!("unexpected Claude command: {other}"),
+            };
+            Ok(CommandOutput {
+                stdout,
+                ..successful_output()
+            })
+        }
+    }
+
+    #[test]
+    fn claude_rollback_realigns_the_plugin_to_the_restored_version() {
+        // OV170-241: compensation reinstalls from the newer files before they are restored, so
+        // after the restore Hive registers the earlier version again.
+        let temporary = tempdir().expect("tempdir");
+        let marketplace = temporary
+            .path()
+            .join(".hive/marketplaces/claude/.claude-plugin");
+        fs::create_dir_all(&marketplace).expect("marketplace folder");
+        let earlier = format!("{}-test.24", env!("CARGO_PKG_VERSION"));
+        let newer = format!("{}-test.25", env!("CARGO_PKG_VERSION"));
+        fs::write(
+            marketplace.join("marketplace.json"),
+            render_claude_marketplace_for(&earlier),
+        )
+        .expect("restored marketplace");
+        let runner = ClaudeVersionRunner {
+            root: temporary.path().canonicalize().expect("canonical root"),
+            version: Mutex::new(newer.clone()),
+            calls: Mutex::default(),
+        };
+        let arguments = args(temporary.path(), UserHost::Claude, UserMode::Apply);
+        let backup: UserBackupManifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "host": "claude",
+            "plan_digest": "sha256:test",
+            "entries": [],
+            "claude_state_before": {
+                "marketplace": null,
+                "plugin": {"version": earlier, "enabled": true, "scope": "user"}
+            }
+        }))
+        .expect("backup");
+        let executable = QualifiedExecutable::synthetic("claude");
+        realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect("realigned");
+        assert_eq!(*runner.version.lock().expect("version"), earlier);
+        assert!(runner
+            .calls
+            .lock()
+            .expect("calls")
+            .contains(&"plugin update aigent-hive@aigent-hive --scope user".to_owned()));
+
+        runner.calls.lock().expect("calls").clear();
+        realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect("already at the earlier version");
+        assert!(!runner
+            .calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .any(|call| call.starts_with("plugin update ")));
+
+        fs::write(
+            marketplace.join("marketplace.json"),
+            render_claude_marketplace_for(&newer),
+        )
+        .expect("marketplace that was not restored");
+        newer.clone_into(&mut runner.version.lock().expect("version"));
+        let error = realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect_err("a version that cannot return is reported");
+        assert!(error.message().contains("run hive update again"));
     }
 
     #[test]
