@@ -2,7 +2,7 @@
 
 > 작성: 2026-12-23 저녁, Windows PC 세션
 > 대상: 이 파일만 받고 시작하는 새 세션
-> 기준: `develop` `377d8be43`(#564). Windows PC 설치판 `0.17.0-test.27`, 맥 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
+> 기준: `develop` `1a1fb545a`(#571)과 시험판 28번. Windows PC 설치판 `0.17.0-test.28`, 맥 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
 
 이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](PLAN.md)이 정본.
 
@@ -24,47 +24,39 @@
 
 ## 2. 지난 세션에서 끝난 것
 
+- 시험판 28번 공개와 Windows PC 설치(#571, 백업 `F:\hive-backups\2026-12-23-0.17.0-test.28`). 꺼져 있던 감시기가 저절로 시작. OV170-249·250·252 완료([기록](../research/overhaul/OV170-251.md))
 - 시험판 27번 공개와 Windows PC 설치(백업 `F:\hive-backups\2026-12-23-0.17.0-test.27`). Claude 플러그인이 새 사본으로 바뀐 것 확인
 - 병합: #539·#559·#545·#561·#530, 후속 목록 정비 #563, 맥 검사의 맥 로컬 이전 #564
 - 결정: 상태 문서 네 개를 `docs/state/`에 모음. 로컬 작업은 `local-windows`·`local-mac` 이슈로 구분. 맥에서 자동 시작 없음. 배포용 애플 실리콘 파일은 GitHub의 인텔 맥에서 제작(#568)
 
 ## 3. 시작 순서
 
-1. 최신 `develop`을 받고 #568의 병합 여부 확인. 열려 있으면 검사 통과 뒤 병합
-2. 다른 세션이 연 #566·#567은 그 세션 담당. 같은 지침 파일을 고치므로 병합 순서 확인
-3. 4.1부터 진행. 여러 작업자로 나눌 때는 저장소 폴더에서 `hive session slot status`를 보고 `takeover`
+1. 최신 `develop`을 받고 4.1의 24시간 측정 결과 확인
+2. OV170-254부터 진행(4.3). 여러 작업자로 나눌 때는 저장소 폴더에서 `hive session slot status`를 보고 `takeover`
 
 ## 4. 할 일(순서대로)
 
-### 4.1 감시기 수정과 시험판 28번 (기한 있음)
+### 4.1 24시간 측정 (기한 있음)
 
-Windows PC의 사용량 감시기는 27번 갱신 중 결함으로 **꺼진 상태**. 유지관리자 결정: 28번까지 그대로 두고, `~/.hive`의 상태 파일을 손으로 고치거나 옮기는 행동 금지.
-
-| 순서 | 항목 | 일 |
-| --- | --- | --- |
-| 1 | OV170-249 | 갱신 중 다른 `hive` 명령이 감시기를 바꿔 꺼진 채 남는 결함 |
-| 2 | OV170-250 | 옛 형식의 켜기 기록이 켜기·끄기·삭제를 막는 결함 |
-| 3 | OV170-251 | Claude·Antigravity까지 감시. 불가능한 부분은 이유 표시(유지관리자 요구) |
-
-- 상세와 시험: [사용량 auto](../plans/active/0.17.0-usage-auto.md). 249와 250은 같은 폴더의 파일을 고치므로 한 작업자가 이어서 진행
-- 기한: OV170-230의 24시간 측정은 늦어도 **2026-12-26 15:00 KST**에 시작해야 함([#484](https://github.com/gvm1229/aigent-hive/issues/484), 전체 기한 12-27 15:00). 251이 늦어지면 249·250만으로 28번을 먼저 낼지 유지관리자에게 질문
-- 28번 설치 뒤: 이 PC에서 `hive update`로 갱신해 감시기가 저절로 켜지는지 확인. 켜기에 동의 코드가 필요하면 유지관리자에게 질문. 그다음 Codex 앱을 켠 채 PC를 끄지 않고 24시간 측정
+- Windows PC에서 2026-12-23 22:33 KST 시작. 2026-12-24 22:33 KST 이후 `hive usage monitor status`로 끊김 확인 뒤 [#484](https://github.com/gvm1229/aigent-hive/issues/484)에 기록하고 OV170-230 완료 처리. 전체 기한 2026-12-27 15:00 KST
+- 측정 중에는 PC와 Codex 앱을 켜 두고, 이 PC에 새 시험판 설치 금지. 끊기면 늦어도 **2026-12-26 15:00 KST** 전에 다시 시작
 
 ### 4.2 함께 확인할 것
 
-- Claude 사용량: 27번 설치 뒤 새 Claude Code 세션을 열어 `hive usage-guard status`의 Claude 값이 나오는지 확인. 설치 직후에는 "기록 없음"이었고 새 세션 확인 전
+- OV170-251의 남은 확인: 28번 설치 뒤 새로 연 Claude Code 세션의 값, 실제 Discord 채널에서 세 도구 알림의 모양
 - 임시 설정 되돌리기: 하위 에이전트 시작을 확인한 뒤 실행
 
 ```bash
 hive usage-guard set --mode auto --tool claude
 ```
 
-- OV170-252: GitHub의 Windows 후보 확인에서 Claude가 항상 미검증. 28번 게시 전 수정이 목표, 안 되면 27번처럼 이 PC에서 `scripts/qualify-real-host-clients.py`로 확인
+- Codex CLI 0.179.0의 `codex plugin list --json`이 60초 안에 답하지 않아 Codex가 `unverified`. 답이 돌아오면 `hive update`를 한 번 더 실행
 
 ### 4.3 다음 구현
 
 | 항목 | 일 |
 | --- | --- |
+| OV170-254 → 257 → 258 → 255 → 256 | 사용량 모니터 전환([계획](../plans/active/0.17.0-usage-monitor.md)). 시험판 29번, 가장 먼저 진행 |
 | OV170-246 | 잴 수 없는 환경의 자동 작업자 통과(D6) |
 | OV170-247 | 자리 예약 없이 시작한 작업자까지 세고 제한 |
 | OV170-248 | 호스트 프로그램 버전 안내와 자동 갱신 제안 |
@@ -73,7 +65,7 @@ hive usage-guard set --mode auto --tool claude
 
 ### 4.4 맥에서 할 일
 
-유지관리자가 맥에서 세션을 연 때만 실행. [#565](https://github.com/gvm1229/aigent-hive/issues/565)와 다른 `local-mac` 이슈. 28번 후보의 실행 번호가 나오면 #565에 `--candidate-run` 확인을 추가.
+유지관리자가 맥에서 세션을 연 때만 실행. [#565](https://github.com/gvm1229/aigent-hive/issues/565)와 다른 `local-mac` 이슈. 28번 후보(run 51335115236)의 `--candidate-run` 확인 요청은 #565에 등록 완료.
 
 ### 4.5 나머지와 정식판 준비
 
@@ -86,10 +78,9 @@ hive usage-guard set --mode auto --tool claude
 
 ## 5. 유지관리자에게 할 질문(답을 기다리지 않고 진행)
 
-1. Windows PC 감시기의 완료 기준에 Codex 데스크톱 작업을 실제로 멈추는 연결(`--desktop-stop on`)을 넣을지, 알림만으로 충분한지(#484)
-2. overclock을 켤지
-3. Codex에도 요청마다 응답 언어를 알리는 훅을 넣을지
-4. [재작성 계획](../plans/active/solid-rewrite.md) 전체를 0.17.0 정식판 앞으로 옮길지. 결정 전 시작 금지
+1. overclock을 켤지
+2. Codex에도 요청마다 응답 언어를 알리는 훅을 넣을지
+3. [재작성 계획](../plans/active/solid-rewrite.md) 전체를 0.17.0 정식판 앞으로 옮길지. 결정 전 시작 금지
 
 ## 6. 알아둘 함정
 
