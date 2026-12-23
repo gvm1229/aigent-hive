@@ -17,7 +17,19 @@
 
 제외: CockroachDB는 30일 체험만 확인, Xata는 요금 정보 없음, PlanetScale은 무료 요금제 확인 안 됨.
 
-## 의견
+## 세 앱의 공식 연결
 
-- 1순위 추가 후보: Neon. 정지가 없고 무료 프로젝트가 많으며 청구 대신 중단
-- 확인할 가정: Windows의 `neon` CLI, 에이전트 환경의 동작, 아시아 지역, DB 하나로 제한한 역할, Rust 드라이버의 크기, 멈춘 계산 자원이 다시 켜지는 시간
+각 앱의 공식 목록을 기준으로 확인. 한 앱의 목록은 그 앱의 근거로만 사용.
+
+| 서비스 | Claude | Codex | Antigravity | 사용자 설정 |
+| --- | --- | --- | --- | --- |
+| Neon | 목록에 있음 | [목록에 있음](https://neon.com/docs/ai/agent-setup/codex) | 목록에 없음. [Neon 공식 설치 명령](https://neon.com/docs/ai/connect-mcp-clients-to-neon) 제공 | 링크를 열어 로그인 |
+| Supabase | 목록에 있음 | [목록에 있음](https://openai.com/business/plugins/supabase/) | [목록에 있음](https://antigravity.google/docs/marketplace/) | 로그인 명령을 직접 실행 |
+| Cloudflare D1 | 목록에 있음 | 목록에 있음 | 목록에 있음 | 웹에서 토큰 생성 |
+| MongoDB Atlas | 목록에 있음 | 확인 못 함 | 목록에 있음 | CLI 설치와 IP 등록 |
+| Prisma Postgres | 찾지 못함 | [제공사 배포](https://www.prisma.io/docs/ai/tools/mcp-server?view=full) | 목록에 없음 | 미확인 |
+
+## 결론
+
+- 채택: Neon, Supabase(유지관리자 2026-12-24)
+- 결정과 제외 이유: [ADR-0033](../decisions/ADR-0033-cloud-knowledge-sync.md)
