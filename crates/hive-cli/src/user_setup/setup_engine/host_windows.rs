@@ -132,7 +132,7 @@ pub(super) fn instance(id: &str) -> Option<(&str, &str)> {
     })
 }
 
-/// Create the tool's answer object so that a concrete key has a parent.
+/// Create the tool's or the reminder's answer object so that a concrete key has a parent.
 pub(super) fn prepare(answers: &mut Value, question: &Question) {
     if let Some((_, host)) = instance(&question.id) {
         let tools = &mut answers["usage_guard"]["tools"];
@@ -141,6 +141,12 @@ pub(super) fn prepare(answers: &mut Value, question: &Question) {
         }
         if !tools[host].is_object() {
             tools[host] = json!({});
+        }
+    }
+    if question.key.starts_with("/usage_guard/wrap_up_reminder/") {
+        let reminder = &mut answers["usage_guard"]["wrap_up_reminder"];
+        if !reminder.is_object() {
+            *reminder = json!({});
         }
     }
 }

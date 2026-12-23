@@ -3,6 +3,7 @@
 mod activation;
 mod platform;
 mod preferences;
+pub(crate) mod reminder;
 pub(crate) mod review;
 mod sensor;
 mod session_lines;
@@ -334,8 +335,13 @@ pub(crate) fn quiesce_for_uninstall(
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.is_empty() || args == ["--help"] {
-        print!("{HELP}");
+        print!("{HELP}{}", reminder::USAGE);
         return ExitCode::SUCCESS;
+    }
+    match args[0].as_str() {
+        "remind" => return reminder::remind(&args[1..]),
+        "continue" => return reminder::go_on(&args[1..]),
+        _ => {}
     }
     let result = parse_and_run(args);
     let mut result = match result {
@@ -490,6 +496,7 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
         "selection_error":selection.as_ref().err().map(AdapterError::message),
         "disable":load::<Value>(root, transition::JOURNAL)?,
         "usage_windows":codex_usage_windows(root),
+        "wrap_up_reminder":reminder::status_report(root.requested_path()),
         "providers":stored::report(root.requested_path())}),
     )
 }

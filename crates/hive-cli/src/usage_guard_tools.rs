@@ -283,6 +283,7 @@ pub(crate) fn tool_status(
         "below": crossings.iter().map(|crossing| crossing.limit.as_str()).collect::<Vec<_>>(),
         "floors_origin": limits.origin,
         "surfaces": surfaces(tool),
+        "wrap_up_reminder": crate::usage_monitor::reminder::status(config, tool),
     })
 }
 
@@ -353,7 +354,10 @@ pub(crate) fn status_summary(report: &Value, korean: bool) -> String {
             let advice = tool["recommendation"]["line"]
                 .as_str()
                 .map_or_else(String::new, |line| format!("\n  {line}"));
-            format!("{name}: {mode} ({source}{age}) — {floors}{advice}")
+            let reminder =
+                crate::usage_monitor::reminder::status_line(&tool["wrap_up_reminder"], korean)
+                    .map_or_else(String::new, |line| format!("\n  {line}"));
+            format!("{name}: {mode} ({source}{age}) — {floors}{reminder}{advice}")
         })
         .collect::<Vec<_>>();
     lines.join("\n")

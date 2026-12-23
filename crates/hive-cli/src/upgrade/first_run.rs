@@ -73,6 +73,10 @@ fn read_only(arguments: &[String]) -> bool {
     matches!(first, Some("doctor" | "check-target"))
         || (first == Some("knowledge") && second == Some("prompt-context"))
         || (first == Some("usage-guard") && second == Some("hook"))
+        // The wrap-up reminder runs after every tool batch (OV170-258).
+        || (first == Some("usage")
+            && second == Some("monitor")
+            && arguments.get(2).map(String::as_str) == Some("remind"))
         // The end-of-turn save writes its own handoff record only (OV170-239).
         || (first == Some("run")
             && second == Some("auto-handoff")
@@ -962,6 +966,7 @@ mod tests {
             "check-target --target .",
             "knowledge prompt-context --stdin-json",
             "usage-guard hook --host claude --event PreToolUse --stdin-json",
+            "usage monitor remind --host claude --event PostToolBatch --stdin-json",
             "usage monitor status --help",
         ] {
             assert_eq!(classify(&args(read_only)), Kind::Skip, "{read_only}");

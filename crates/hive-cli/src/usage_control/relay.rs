@@ -91,7 +91,7 @@ struct WindowWire {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExtraUsageWire {
-    #[allow(dead_code)]
+    /// Kept only in the per-tool reading, for the wrap-up reminder (OV170-258).
     enabled: bool,
     #[serde(default)]
     #[allow(dead_code)]
@@ -190,6 +190,8 @@ impl RelayedWindow {
 
 #[derive(Debug, PartialEq)]
 struct Validated {
+    /// `plan.extraUsage.enabled`; absent when the answer does not say.
+    paid_usage_on: Option<bool>,
     plan_status: &'static str,
     note: Option<String>,
     windows: Vec<RelayedWindow>,
@@ -213,6 +215,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
     if let Some(plan) = &answer.plan.plan {
         bounded_text(plan, 64, "plan name")?;
     }
+    let paid_usage_on = answer.plan.extra_usage.as_ref().map(|extra| extra.enabled);
     if let Some(extra) = &answer.plan.extra_usage {
         if let Some(currency) = &extra.currency {
             bounded_text(currency, 16, "extraUsage currency")?;
@@ -252,6 +255,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
             return Err(format!("plan status `{plan_status}` carries limit windows"));
         }
         return Ok(Validated {
+            paid_usage_on,
             plan_status,
             note,
             windows: Vec::new(),
@@ -273,6 +277,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
         return Err("the answer has neither the 5-hour nor the weekly limit".to_owned());
     }
     Ok(Validated {
+        paid_usage_on,
         plan_status,
         note,
         windows: normalized,
@@ -573,7 +578,10 @@ fn relay_bytes(
         if let Some(user_root) = arguments.user_root.as_deref() {
             // OV170-234: the host hook reads only the per-tool reading of the user root. A
             // failed write leaves the hook at "unknown", which never stops work.
-            let _ = crate::usage_guard_tools::reading::write(user_root, &hook_reading(&record));
+            let _ = crate::usage_guard_tools::reading::write(
+                user_root,
+                &hook_reading(&record, validated.paid_usage_on),
+            );
         }
     }
     let mut result = recorded_result(&record, &located.relative, changed, &desired);
@@ -585,9 +593,12 @@ fn relay_bytes(
 
 /// The host hook's reading of a relay: the 5-hour and all-models weekly limits in remaining
 /// percent. A 5-hour limit before its start is full with no reset; per-model limits stay out.
-fn hook_reading(record: &RelayRecord) -> crate::usage_guard_tools::reading::ToolReading {
+fn hook_reading(
+    record: &RelayRecord,
+    paid_usage_on: Option<bool>,
+) -> crate::usage_guard_tools::reading::ToolReading {
     use crate::usage_guard_tools::reading::{Limit, ToolReading};
-    record.windows.iter().fold(
+    let mut reading = record.windows.iter().fold(
         ToolReading::new("claude", SOURCE, record.received_at_unix_seconds),
         |reading, window| {
             let limit = match (window.name.as_str(), &window.model) {
@@ -601,7 +612,9 @@ fn hook_reading(record: &RelayRecord) -> crate::usage_guard_tools::reading::Tool
                 window.resets_at_unix_seconds.unwrap_or(0),
             )
         },
-    )
+    );
+    reading.paid_usage_on = paid_usage_on;
+    reading
 }
 
 /// OV170-180: keep the answer's `context` for its session beside the slot record. Display only;

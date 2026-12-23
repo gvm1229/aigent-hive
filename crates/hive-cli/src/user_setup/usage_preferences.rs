@@ -36,6 +36,35 @@ pub(crate) struct UsageGuardPreferences {
     pub(crate) structural_exception_hours: Option<u8>,
     /// Stored `auto` settings over the product defaults.
     pub(crate) auto: Option<AutoOverrides>,
+    /// The wrap-up reminder's choices (OV170-258). `None` uses the defaults.
+    pub(crate) wrap_up_reminder: Option<WrapUpReminder>,
+}
+
+/// When Hive asks the AI agent to slow down, wrap up or ask about paid usage.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct WrapUpReminder {
+    /// Stages 1 and 2.
+    pub(crate) early_enabled: bool,
+    /// Stage 3, once the included quota is used up.
+    pub(crate) paid_enabled: bool,
+    pub(crate) slow_down_remaining_percent: u8,
+    pub(crate) wrap_up_remaining_percent: u8,
+    pub(crate) apps: Vec<SelectedHost>,
+}
+
+impl Default for WrapUpReminder {
+    fn default() -> Self {
+        Self {
+            early_enabled: true,
+            paid_enabled: true,
+            slow_down_remaining_percent: 20,
+            // Not 0: with paid usage off the app no longer answers there.
+            wrap_up_remaining_percent: 3,
+            // The other apps join after their real check.
+            apps: vec![SelectedHost::Claude],
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -76,6 +105,8 @@ struct WirePreferences {
         deserialize_with = "AutoOverrides::read_layer"
     )]
     auto: Option<AutoOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wrap_up_reminder: Option<WrapUpReminder>,
 }
 
 impl<'de> Deserialize<'de> for UsageGuardPreferences {
@@ -123,6 +154,18 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
         if let Some(auto) = &wire.auto {
             auto.validate().map_err(serde::de::Error::custom)?;
         }
+        if wire.wrap_up_reminder.as_ref().is_some_and(|reminder| {
+            [
+                reminder.slow_down_remaining_percent,
+                reminder.wrap_up_remaining_percent,
+            ]
+            .iter()
+            .any(|percent| !(1..=99).contains(percent))
+        }) {
+            return Err(serde::de::Error::custom(
+                "usage_guard.wrap_up_reminder percentages must be 1 to 99",
+            ));
+        }
         let popup_enabled = wire
             .popup_enabled
             .or_else(|| policy.is_some().then_some(false));
@@ -140,6 +183,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             relayed_max_slots: wire.relayed_max_slots,
             structural_exception_hours: wire.structural_exception_hours,
             auto: wire.auto,
+            wrap_up_reminder: wire.wrap_up_reminder,
         })
     }
 }
@@ -169,6 +213,7 @@ impl Serialize for UsageGuardPreferences {
             relayed_max_slots: self.relayed_max_slots,
             structural_exception_hours: self.structural_exception_hours,
             auto: self.auto,
+            wrap_up_reminder: self.wrap_up_reminder.clone(),
         }
         .serialize(serializer)
     }
@@ -185,6 +230,10 @@ impl UsageGuardPreferences {
         self.policy.as_ref().map_or(self.enabled, |policy| {
             policy.effective_preflight().threshold_enabled
         })
+    }
+
+    pub(crate) fn wrap_up_reminder(&self) -> WrapUpReminder {
+        self.wrap_up_reminder.clone().unwrap_or_default()
     }
 
     /// Whether the saved thresholds limit automatic work: protection and a threshold check are on.
@@ -388,6 +437,40 @@ mod tests {
         assert!(saved["tools"]["codex"].get("auto").is_none(), "{saved}");
         assert_eq!(guard.auto, None);
         assert_eq!(guard.tools[&SelectedHost::Codex].auto, None);
+    }
+
+    #[test]
+    fn wrap_up_reminder_choices_round_trip_and_an_absent_one_is_never_written() {
+        let guard: UsageGuardPreferences =
+            serde_json::from_value(json!({"stop_remaining_percent": 20})).unwrap();
+        assert_eq!(guard.wrap_up_reminder(), WrapUpReminder::default());
+        let saved = serde_json::to_value(&guard).unwrap();
+        assert!(saved.get("wrap_up_reminder").is_none(), "{saved}");
+        // One changed key keeps the other defaults.
+        let guard: UsageGuardPreferences = serde_json::from_value(json!({
+            "stop_remaining_percent": 20,
+            "wrap_up_reminder": {"slow_down_remaining_percent": 30}
+        }))
+        .unwrap();
+        let reminder = guard.wrap_up_reminder();
+        assert_eq!(reminder.slow_down_remaining_percent, 30);
+        assert_eq!(reminder.wrap_up_remaining_percent, 3);
+        assert!(reminder.early_enabled && reminder.paid_enabled);
+        assert_eq!(reminder.apps, [SelectedHost::Claude]);
+        for refused in [
+            json!({"wrap_up_remaining_percent": 0}),
+            json!({"slow_down_remaining_percent": 100}),
+            json!({"apps": ["other"]}),
+            json!({"unknown": true}),
+        ] {
+            assert!(
+                serde_json::from_value::<UsageGuardPreferences>(json!({
+                    "stop_remaining_percent": 20, "wrap_up_reminder": refused
+                }))
+                .is_err(),
+                "{refused}"
+            );
+        }
     }
 
     /// OV170-165 test 11: a stored value out of range, not a number or an unknown key is an

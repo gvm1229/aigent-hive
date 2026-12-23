@@ -841,4 +841,6 @@ fn ov170_234_a_relay_also_updates_the_reading_the_host_hook_reads() {
     );
     assert_eq!(stored.limit(Limit::Weekly).unwrap().remaining_percent, 63.0);
     assert!(stored.limit(Limit::Weekly).unwrap().resets_at_unix_seconds > FIXTURE_NOW);
+    // OV170-258: the wrap-up reminder tells known paid usage from possible paid usage.
+    assert_eq!(stored.paid_usage_on, Some(false));
 }

@@ -362,6 +362,10 @@ check, probe-native, capture, relay, summarize-tokens, fallback-install
     hive usage probe-native --host codex|claude|antigravity [--output json]
     hive usage monitor preview|enable|disable|status --user-root <dir> [--output
         json]
+    hive usage monitor continue --session <id> [--user-root <dir>] [--output
+        json]
+    hive usage monitor remind --host claude|codex|antigravity --event <event>
+        --stdin-json [--user-root <dir>]
     hive usage enforce --target <dir> --session-id <id> --process-id
         <positive-u32> [--host codex|claude|antigravity] [--account-digest
         <sha256:...>] [--user-root <dir>] [--output json]
@@ -786,6 +790,10 @@ Full syntax
     hive usage probe-native --host codex|claude|antigravity [--output json]
     hive usage monitor preview|enable|disable|status --user-root <dir> [--output
         json]
+    hive usage monitor continue --session <id> [--user-root <dir>] [--output
+        json]
+    hive usage monitor remind --host claude|codex|antigravity --event <event>
+        --stdin-json [--user-root <dir>]
     hive usage enforce --target <dir> --session-id <id> --process-id
         <positive-u32> [--host codex|claude|antigravity] [--account-digest
         <sha256:...>] [--user-root <dir>] [--output json]

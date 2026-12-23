@@ -12351,6 +12351,7 @@ mod tests {
                 tools: BTreeMap::new(),
                 relayed_max_slots: None,
                 structural_exception_hours: None,
+                wrap_up_reminder: None,
                 auto: None,
             },
             preference_decisions: BTreeMap::new(),
