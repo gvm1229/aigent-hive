@@ -14,6 +14,7 @@ mod codex;
 mod hook;
 mod notice;
 pub(crate) mod reading;
+mod session_start;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +32,8 @@ pub(crate) use notice::{notify_passed_resets, notify_stored, record_reading_and_
 pub(crate) use notice::{
     notify_passed_resets_with, notify_stored_with, record_with as record_with_for_test,
 };
+
+pub(crate) use session_start::session_start_line;
 
 pub(crate) const TOOLS: [SelectedHost; 3] = [
     SelectedHost::Codex,
@@ -249,6 +252,8 @@ pub(crate) fn tool_status(
     } else {
         "on"
     };
+    let recommendation =
+        crate::usage_control::recommend_reading(guard, tool, reading.as_ref(), now, korean(config));
     let (state, reason, crossings) = match &verdict {
         Verdict::Below(crossings) => ("below-floor", None, crossings.clone()),
         Verdict::Above => ("above-floor", None, Vec::new()),
@@ -263,6 +268,10 @@ pub(crate) fn tool_status(
         "mode": mode,
         "state": state,
         "unknown_reason": reason,
+        "recommendation": recommendation.map(|advice| json!({
+            "state": advice.state.as_str(),
+            "line": advice.line(),
+        })),
         "source": reading.as_ref().map(|reading| reading.source.clone()),
         "reading_age_seconds": reading.as_ref().map(|reading| reading.age(now)),
         "stale_after_seconds": reading::STALE_AFTER_SECONDS,
@@ -296,7 +305,8 @@ pub(crate) fn status_report(user_root: &Path) -> Value {
     })
 }
 
-/// A short human summary of each tool: `Claude Code: on (claude-statusline, 2 min old)`.
+/// A short human summary of each tool: `Claude Code: on (claude-statusline, 2 min old)`, then
+/// what to do now when a current value gives advice.
 pub(crate) fn status_summary(report: &Value, korean: bool) -> String {
     let lines = report["tools"]
         .as_array()
@@ -340,7 +350,10 @@ pub(crate) fn status_summary(report: &Value, korean: bool) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join("; ");
-            format!("{name}: {mode} ({source}{age}) — {floors}")
+            let advice = tool["recommendation"]["line"]
+                .as_str()
+                .map_or_else(String::new, |line| format!("\n  {line}"));
+            format!("{name}: {mode} ({source}{age}) — {floors}{advice}")
         })
         .collect::<Vec<_>>();
     lines.join("\n")
