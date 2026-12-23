@@ -9,8 +9,8 @@ summary: "The 0.13.2 source validates protocol compatibility and qualifies reset
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:1de5c8d03e02b4c7d1e8cd3682d17f3b9b2510345945005d4715616726877f70"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:dabdf531bf0a6f6737342f141268a2f09f5be78b352604540cbc2f788c7c30a6"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:42529c9a9a08b426fbe112d117dd3a5ebb4e10a4c7934fca1ab6e6d247b2b505"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:f2b4b3b437c56fe8513e11bbf7ad896e761c1b9caf6ba634f6b7fe77eafb8aed"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:monitor_status#sha256:7cda59eac5d426a09f38610770e7e6efb504cdba1628ee780e0a7807466225f0"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:record_control#sha256:a4f68172c8470839b14123a9251c65f355a24050903872d2634d704a28c564e9"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:halt#sha256:60babd367e12722c91f2907e0fbf3ab5e196cc18e510eecdf232de55529557c2"

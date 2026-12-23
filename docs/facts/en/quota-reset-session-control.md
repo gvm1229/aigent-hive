@@ -9,11 +9,11 @@ summary: "0.13.1 reset comparison excludes expired observations and prior-proces
 tags: [reset, session, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:cce314e9541dfd55d28016f19054cb8fe0b32ae376eeda57de940d7501c79968"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:2e786a83778de1a87ab0277e8076e220056891e38235f1c55473739431df91e5"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:observe_usage#sha256:10abe8f9c35258fc7f40e2408f8f85d0a67dec3ab051d42e980cdec518397de2"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:claim_halt#sha256:3d1fd8bdc7c0be2319c654f84a8165d524859a1a70b13446d962903d3f0e748d"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:1de5c8d03e02b4c7d1e8cd3682d17f3b9b2510345945005d4715616726877f70"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:dabdf531bf0a6f6737342f141268a2f09f5be78b352604540cbc2f788c7c30a6"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:claim_halt#sha256:718668718dd95fb9bf0f78e7422524177d93501bf5f7072f02679190948cbe07"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:42529c9a9a08b426fbe112d117dd3a5ebb4e10a4c7934fca1ab6e6d247b2b505"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:f2b4b3b437c56fe8513e11bbf7ad896e761c1b9caf6ba634f6b7fe77eafb8aed"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:reset_already_dispatched#sha256:d298f3030f336694511b69b407cff6a8e85e17cde7c0c123ee6e55366f4bc16b"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observation_gap_monotonic#sha256:9c654546e8092c568a6d3c5029a7eb53edac2e9425f516963fb4ecdd3b762531"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observe_confirmed#sha256:1b9b7db89892eb76132dbe870678e9d1cb9abba4e0cfc665dbb6d7e53788e136"
@@ -22,7 +22,7 @@ sources:
   - "repo:crates/hive-core/src/usage_guard.rs#fn:detect_usage_reset#sha256:8a0c5ee9bfbcda062387b8880dfb7aaf5495db6084ed4ab96e766d863c0d27f5"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:official_recovery_signal#sha256:9be3db1cbda479edb89c17cbafb26b2b0d92c2e8a046fe3ff478ec05516b7364"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:fe4f469374b7cdc0285a28680044177ee5c2c617d78e3cd28893017f16ba3487"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:b185add9e566c401d9d4e9b27333af7324413900fc77afc07ad2fb21b73a37de"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"
   - "repo:docs/research/release-0.13.0.md#sha256:6b143f2aa5a5a0f4f6a484412470eef818af07151a983edfab5c3988e5cf7840"
   - "repo:docs/research/session-stop-0.12.1.md#sha256:a83c10e682047b37e2bf81c9eaa5a333f152fea87033b865ffb5a3cfd834ad31"
@@ -41,4 +41,4 @@ status: active
 
 # Session-Bound Reset-Only Control
 
-The opt-in 0.13.0 monitor stops local Windows tasks once on an observed reset or a 60s valid-reading gap. Poll starts are 15s apart, with 5s timeouts and 2s retries. No resume lock or acknowledgement exists; direct resume and new input remain possible. History prevents replay after restart; preflight deduplicates monitor-handled resets. Threshold and zero checks remain. The qualified 0.12.1-dev prototype proves four real native stops in 283–306ms with the app open, 4/4 reads, one-shot regressions and local always-on sensing. The same control/notice code and public test.1 pass three-OS package checks. Other OS, remote/cloud interruption and provider-refill/server-billing cutoff remain unproven.
+The opt-in 0.13.0 monitor stops local Windows tasks once on an observed reset or (before 0.17.0) a 60s reading gap. Poll starts are 15s apart, with 5s timeouts and 2s retries. No resume lock or acknowledgement exists; direct resume and new input remain possible. History prevents replay after restart; preflight deduplicates monitor-handled resets. Threshold and zero checks remain. The qualified 0.12.1-dev prototype proves four real native stops in 283–306ms with the app open, 4/4 reads, one-shot regressions and local always-on sensing. The same control/notice code and public test.1 pass three-OS package checks. Other OS, remote/cloud interruption and provider-refill/server-billing cutoff remain unproven.
