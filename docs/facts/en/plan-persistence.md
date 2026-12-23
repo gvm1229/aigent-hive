@@ -5,7 +5,7 @@ topic_slug: plan-persistence
 language: en
 counterpart: ../ko/plan-persistence.md
 title: "Plan Persistence"
-summary: "Plans default to canonical Markdown and session references stay concise."
+summary: "Plans that span sessions or need user review go to canonical Markdown; session references stay concise."
 tags: [documentation, plan, state]
 aliases: ["Markdown plan authority"]
 sources:
@@ -20,11 +20,13 @@ status: active
 
 # Plan Persistence
 
-Every plan defaults to an appropriate canonical Markdown file unless the current
-request explicitly opts out and no other durability rule applies. Session output
+A plan that spans sessions or that the user will review goes to an appropriate canonical
+Markdown file unless the current request explicitly opts out and no other durability rule
+applies. Shorter work needs only a conversation task list (maintainer, 2026-12-23). This
+source repository keeps directive `04`. Session output
 must not mirror the saved plan verbatim; it provides a concise summary and path,
 or only the path for extensive review. Acceptance requires matching source and
-consumer guidance plus projection tests. Origin: the maintainer requested durable
-plans without duplicating long plan text in the session. `PLAN.md` revision is a
+consumer guidance plus projection tests. Origin: durable plans
+without long plan text in the session. `PLAN.md` revision is a
 monotonic integer change counter: historical `1.99` followed by `2.00` means 99 then
 100, not a new plan generation.

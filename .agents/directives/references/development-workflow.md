@@ -30,7 +30,10 @@ Maintainer decision, 2026-12-17:
 Owner of `gate/delegation` (maintainer, 2026-12-21). It replaces the cloud-first default of
 2026-12-18.
 
-- Default: work runs on this computer. An orchestrator delegates each task to a local worker
+- When to delegate (maintainer, 2026-12-23): work directly by default. Delegate only sizeable,
+  independent tasks, such as unrelated modules or a wide multi-file investigation, not work that
+  takes a handful of tool calls. Reason: a handoff costs time and usage, and detail gets lost.
+- Default: work runs on this computer. An orchestrator delegates each such task to a local worker
   session here, in its own worktree at medium effort ([Sessions](#sessions)). It starts no cloud
   session, cloud scheduled task, cloud routine or `cloud-worker` issue. Reason: the maintainer
   chose local sessions as the delegation default; cloud-first tasking belongs to one Skill.
@@ -105,8 +108,8 @@ The split into two session roles is permanent.
   as a single agent. Each worker has its own worktree and branch from the latest `develop`
   ([06](../06-session-coordination.md) rule 7). Parallel tasks may touch the same files
   ([Parallel work and conflicts](#parallel-work-and-conflicts)).
-- One worker session per task (maintainer, 2026-12-18): every piece of work is handled by one
-  separate worker session, which the maintainer can see, answer and run in parallel in the Claude
+- One worker session per delegated task (maintainer, 2026-12-18): each task worth delegating
+  ([Where work runs](#where-work-runs)) is handled by one separate worker session, which the maintainer can see, answer and run in parallel in the Claude
   app. Reason: the maintainer follows and answers each task in its own session. By default it is a
   local session on this computer ([Where work runs](#where-work-runs)); only an
   `orchestrator-cloud` run uses cloud sessions and task issues ([Cloud rules](#cloud-rules)).

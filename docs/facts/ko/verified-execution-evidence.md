@@ -9,7 +9,7 @@ summary: "작업에 연결된 생성·검증 근거로 실행 적용 판정, 개
 tags: [orchestration, skills]
 aliases: []
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
+  - "repo:.agents/directives/01-behavior.md#sha256:f0e3e1b8bfdb01097a5ce9d3bb3dd0be7289ab97847e3c7883e758b11183fcd0"
   - "repo:.agents/directives/references/run-closure.md#sha256:38980a987cadcfe6457e446f879111f0116638f01b502feaa16bfff933aa6a2f"
   - "repo:harness/project-bases/0.16.1/skills/verified-workflow/SKILL.md#sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6"
 links: [host-neutral-continuation, verified-workflow]

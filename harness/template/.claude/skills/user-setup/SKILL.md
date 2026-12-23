@@ -70,11 +70,12 @@ Do not use a summary in place of a complete approval preview.
 Never call provider APIs, obtain credentials, read foreign runtime/session state or plugin caches,
 edit host-global configuration outside the CLI's consented preview-apply actions, install
 CodexBar without consent, or change host model/fast settings.
-Direct CLI setup makes zero provider-model calls. Optional AI explanations can use a light model
-at normal speed. For model-choice advice in Codex, suggest available Luna medium for quick or
-custom global setup. Evidence covers setup accuracy, not measured speed or cost savings. Do not
-extend that recommendation to custom project roles. On Antigravity and other hosts, discuss only
-their available light models (such as Flash); do not present Codex model names. Never change the user's model or speed settings.
+Direct CLI setup makes zero provider-model calls. For optional AI explanations and model-choice
+advice, suggest the lowest-tier model available on the current host for quick or custom global
+setup, at medium effort and normal speed: for example Luna for GPT, Haiku for Claude or Flash for
+Gemini. The names are examples; name only models the current host offers. Evidence covers setup
+accuracy with Luna in Codex, not other models, measured speed or cost savings. Do not extend that
+recommendation to custom project roles. Never change the user's model or speed settings.
 
 When both scopes were requested, finish user setup and continue the named project through
 project-setup. Otherwise do not inspect or create a project harness, compaction hook, Git commit
