@@ -1675,9 +1675,9 @@ fn localized_skill_text(
         ),
         "wrap-up" => (
             "Wrap up session",
-            "Let running work finish, keep every result, and write a handoff for the next session.",
+            "Let running work finish, keep every result, and give a handoff and a prompt for the next session.",
             "세션 마무리",
-            "돌고 있는 작업을 끝까지 마치고 결과를 보존한 뒤 다음 세션이 이어받을 인계 글을 남깁니다.",
+            "돌고 있는 작업을 끝까지 마치고 결과를 보존한 뒤 다음 세션이 이어받을 인계 글과 프롬프트를 남깁니다.",
         ),
         "custom-subagent-create" => (
             "Create custom agent",

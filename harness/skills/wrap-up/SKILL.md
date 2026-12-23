@@ -1,6 +1,6 @@
 ---
 name: wrap-up
-description: "(wrap-up) Close this session safely: start nothing new, let work that is already running finish, keep every result, and write a handoff another AI session can continue from. Use when the user asks to wrap up, close or hand off this session. Not for finishing all remaining work, a commit alone, or an ordinary final answer."
+description: "(wrap-up) Close this session safely: start nothing new, let work that is already running finish, keep every result, and write a handoff another AI session can continue from, with a prompt to start it. Use when the user asks to wrap up, close or hand off this session. Not for finishing all remaining work, a commit alone, or an ordinary final answer."
 ---
 
 # Wrap Up
@@ -73,8 +73,8 @@ Write for a session that has seen nothing of this conversation. Include only the
 Save it in this order:
 
 - The full text goes into the handoff or state document the project already uses, updated in place.
-  With no such document, put the full text in the final reply and create no new file unless the user
-  asks for one.
+  With no such document, put the full text in the prompt from section 8, once, and create no new file
+  unless the user asks for one.
 - An existing Hive run also gets its checkpoint through the `athena` Skill's checkpoint reference.
 - Last, after any commit, save the short pointer that a new session in the same folder receives
   automatically:
@@ -84,8 +84,8 @@ Save it in this order:
   ```
 
   Add `--task` and `--pull-request` when they exist. Each text holds at most 500 characters and no
-  absolute path, so name the full document by its project-relative path. Run it once per worktree that still holds work. If the command is missing
-  or fails, say so and rely on the full text.
+  absolute path, so name the full document by its project-relative path. Run it once per worktree
+  that still holds work. If the command is missing or fails, say so and rely on the full text.
 
 The pointer stays on this computer. When the work continues on another computer, the document and
 the commits must be pushed; say so if they are not. Never write secrets, raw conversation or tool
@@ -93,11 +93,27 @@ output into a handoff. A lasting fact or preference goes through `knowledge-capt
 
 ## 7. Give one verdict
 
-Re-check the running list and `git status`, then end with exactly one of these, in the user's
-language:
+Re-check the running list and `git status`, then give exactly one of these, in the user's language:
 
 - **Safe to close:** nothing that needs this session is running, and every result is saved.
 - **Not safe to close yet:** name each blocker, what closing now would lose, and what ends the wait.
 
 Add the handoff location and the first next step. Do not close or archive this session yourself
-unless the user asks. After the verdict, start nothing else.
+unless the user asks. After the verdict, start no other work; only the prompt below follows.
+
+## 8. Give the user a prompt for the next session
+
+End every wrap-up with one copy-ready prompt in a fenced code block, which the user sends as the
+first message of a new session. It is the last item of the reply. Give it with either verdict; when
+it is not yet safe to close, say above it what to wait for before sending it.
+
+- Write the prompt in English unless the user asks for another language. The rest of the reply stays
+  in the user's language.
+- Make it work without this conversation: the project and its folder, the handoff document and its
+  branch when that is not merged yet, the first next step, work still running and who owns it, and
+  the limits and deadlines that still apply.
+- Tell the new session to check the recorded state first, because it may have changed since.
+- Keep it short: point to the handoff document instead of repeating it. Only when no document holds
+  the handoff does the prompt carry the full text.
+- The prompt grants no new authority. Name each approval that is still missing as missing. Include
+  no secret and no raw conversation.

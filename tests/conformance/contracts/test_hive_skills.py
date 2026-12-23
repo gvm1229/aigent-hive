@@ -341,6 +341,13 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "Never write secrets, raw conversation or tool output into a handoff",
             "**Safe to close:**",
             "**Not safe to close yet:**",
+            # OV170-261: every wrap-up ends with a prompt the user sends to the new session.
+            "End every wrap-up with one copy-ready prompt in a fenced code block",
+            "It is the last item of the reply. Give it with either verdict",
+            "Write the prompt in English unless the user asks for another language",
+            "Tell the new session to check the recorded state first",
+            "The prompt grants no new authority",
+            "Include no secret and no raw conversation",
         ):
             self.assertIn(rule, flat)
 
