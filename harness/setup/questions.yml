@@ -510,17 +510,6 @@ questions:
     help: {"ko":"","en":""}
     default: false
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true},{"key":"/usage_guard/midway/enabled","equals":true}]
-  - id: usage-midway-failure
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/midway/observation_failure"
-    input: "choice"
-    prompt: {"ko":"실행 중 사용량 조회에 실패하면 어떻게 할까요?","en":"During execution, what should happen when observation fails?"}
-    help: {"ko":"","en":""}
-    default: "warn"
-    options: [{"value":"warn","label":{"ko":"안내 후 계속","en":"Warn and continue"}},{"value":"stop","label":{"ko":"작업 중단","en":"Stop"}}]
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true},{"key":"/usage_guard/midway/enabled","equals":true}]
   - id: codexbar-fallback
     revision: 1
     scope: "user"

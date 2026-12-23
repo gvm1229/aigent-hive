@@ -65,6 +65,7 @@ mod usage_control;
 mod usage_guard_tools;
 mod usage_install;
 mod usage_monitor;
+mod usage_notice;
 
 /// A directory link for tests: a symbolic link, or on Windows without the link privilege a
 /// junction (the same kind of directory link).

@@ -166,8 +166,8 @@ hive usage session --target <hive-target> --host <active-host> --session-id <cur
 ## Windows 실행 중 세션 중단
 
 - 공개0.13.0의 선택형 기능, 개발0.13.1에서 기존 하한·조회·갱신 보정. Windows 11 x64·Codex 26.1013.4894.0 범위, 다른 앱 버전·운영체제·원격·클라우드 미지원
-- 실제 초기화 또는 정상 조회 공백 60초 때 감지 당시 작업에 한 번 중단 요청. 같은 사건으로 사용자 재개·새 입력·앱 재시작 차단 없음
-- 시작 간격 15초·조회 제한 5초·실패 재시도 2초. 연속 실패당 한 번 중단, 정상 조회 회복 후 다음 실패 구간 감지
+- 실제로 잰 값이 선을 넘거나 초기화가 확인된 때만 감지 당시 작업에 한 번 중단 요청(0.17.0부터 Codex Desktop 중단을 켠 경우만). 사용량을 재지 못한 것과 감시기 오류로는 중단 없음(OV170-251). 같은 사건으로 사용자 재개·새 입력·앱 재시작 차단 없음
+- 시작 간격 15초·조회 제한 5초·실패 재시도 2초. 연속 실패는 상태에 한 번 기록, 정상 조회 회복 후 다음 실패 구간 감지
 - 앱 전체 종료·일시정지·호스트 프로세스 신호 없음. 현재 사용자·공식 패키지·생성 시각·보유 핸들 확인
 - 앱 연결로 대화 소유·실행 상태 확인, 응답의 문장 저장 없음. 사건 때 중단 요청 우선·5초 확인, 제어 연결 재시작의 과거 요청 재전송 억제
 - 사건은 원인·확인 결과의 기록. 보호 잠금·해제·확인 명령 없음, 사용자의 Codex 재개·새 메시지 허용. 이전 작업 자동 재개 없음
@@ -314,7 +314,7 @@ hive usage monitor disable --user-root <user-root>
 - Antigravity CLI: 상태 줄 사용량 묶음(`-5h`는 5시간, `-weekly`는 주간)으로 기록. `~/.gemini/config/hooks.json`에 `hive usage-guard hook --host antigravity --event PreInvocation|PreToolUse --stdin-json`이 등록되어 있을 때만 자동 중단(`terminationBehavior: terminate`, PreToolUse `deny`). 이 파일의 Hive 변경 없음. IDE·App은 실제 PC에서 훅이 확인될 때까지 알림만
 - Codex: 공식 app-server `account/rateLimits/read`로 기록(`hive usage-guard status --refresh`, 실행 중 감시기). 자동 중단은 Hive가 시작한 턴의 `turn/interrupt`만. 0.17.0의 Hive는 app-server 턴을 시작하지 않으므로 지금 Codex는 알림만
 - Codex Desktop 중단(비공식): 기본 비활성(기존 설치 포함). 켜기 `hive usage-guard set --tool codex --desktop-stop on` 또는 설정 질문. 켜는 곳마다 두 언어의 비공식 경고(Codex Desktop의 비공개 로컬 통신 방식 사용, 앱 갱신마다 고장 가능) 표시. 꺼져 있으면 감시기가 `codex-ipc`에 연결하지 않고 Codex Desktop은 알림만. 갱신 보고에 한 번 한 줄로 안내. 켜도 서명된 상대 확인(실패 시 연결 거부) 유지
-- Discord: 도구마다 하한을 넘을 때 1회. 사용량이 하한 위로 돌아오면 다시 알림 가능. 상태 `.hive/runtime/usage-guard/tools/notices.json`
+- Discord: 도구와 한도마다 하한에 닿을 때 1회. 하한 위로 돌아오면 다시 알림 가능. 상태 `.hive/runtime/usage-guard/tools/notices.json`
 - 상태: `hive usage-guard status`와 `hive doctor`의 `data.usage_guard_tools`가 도구마다 방식(`auto-stop`·`notice-only`·`usage-unknown`·`off`), 기록 출처·나이, 한도별 잔여량·하한을 표시
 - 수집 조건 수정: Claude·Antigravity 사용량 기록은 대표 앱이 아니어도 전역 설정에서 고른 도구면 받음(실제 PC 증상: `capture-failure.json`의 `host-not-enabled`)
 - 한계: 프로젝트별 기준은 이 도구별 보호에 반영하지 않음(사용자 전역만). 실제 Claude·Antigravity·Codex Desktop에서의 동작은 실제 PC 확인 전
@@ -395,6 +395,29 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 - 제외: 모델별 주간 한도(모드의 미제공 값), 데스크톱의 WSL 세션, 모드를 막은 환경(`disableAllHooks`, 관리자 정책, 신뢰하지 않은 폴더)
 - 확인 범위: macOS 데스크톱 앱 2.1.354에서 값 수신 확인(2026-12-22). Windows·Linux 데스크톱은 공식 문서 근거만 있고 실측 없음
 
+### 감시기의 도구별 범위(OV170-251)
+
+백그라운드 감시기는 Codex만 직접 측정. 다른 도구는 세션이 실행 중에 Hive에 넘긴 마지막 값(`.hive/runtime/usage-guard/tools/<도구>.json`)을 60초마다 확인. Codex 앱이 꺼져 있어도 계속 확인.
+
+| 도구 | 감시기가 하는 일 | 할 수 없는 일과 이유 |
+| --- | --- | --- |
+| Codex | 15초마다 직접 측정 | - |
+| Claude Code | 마지막 값이 하한 이하이면 알림, 초기화 시각 경과 표시 | 세션이 없는 동안의 새 측정. 재려면 Claude 구독 로그인이 필요한데, Hive는 그 로그인의 Anthropic 앱 밖 사용 금지 |
+| Antigravity | 마지막 값이 하한 이하이면 알림, 초기화 시각 경과 표시 | 세션이 없는 동안의 새 측정. Hive는 `agy`를 자동으로 실행하지 않고, `agy usage --json`의 답에는 계정·대화 번호 부재. IDE의 값 전달 부재 |
+
+- 표시: `hive usage monitor status`의 `providers`에 도구마다 상태(`above-floor`·`below-floor`·`stale`·`no-value`·`unknown`·`not-selected`), 마지막 값의 시각·나이, 한도별 잔여량과 초기화 경과 여부, 할 수 없는 일의 이유(`limitation`), 한 문장 요약(`summary`)
+- 알림: 훅과 같은 기록(`notices.json`)을 사용. 같은 하한 도달의 알림은 먼저 본 쪽이 1회. 규칙과 문구는 아래 "Discord 사용량 보호 알림"
+- 15분이 지난 값: 표시만 하고 알림 0건
+- 새 제공자 접속, 호스트 프로그램 실행, 로그인 파일 읽기 없음. 작업 중단은 지금처럼 각 도구의 훅 담당
+- 제외: Claude만 쓰는 사용자의 감시기 켜기(지금은 Codex 설치 필요), macOS·Linux(OV170-232)
+
+### 갱신 중 감시기 보호와 옛 켜기 기록(OV170-249, OV170-250)
+
+- `hive update`가 감시기를 잠시 멈춘 동안 다른 `hive` 명령의 감시기 변경 0건. 갱신이 직접 다시 시작
+- 이전 갱신이 감시기를 끈 채 끝났으면 다음 `hive update`가 다시 켬. 사용자가 직접 끈 감시기는 꺼진 상태 유지
+- 읽을 수 없는 옛 켜기 기록(정식판 0.14.0–0.16.1과 시험판 14번까지의 형식 포함)은 백업 뒤 `.hive/quarantine/`으로 옮김. 옮긴 위치는 켜기·끄기 결과의 `quarantined`에 표시. 옛 동의는 다시 쓰지 않으므로 켜기에는 새 미리 보기와 동의 필요
+- 감시기 설정·상태 파일의 쓰기가 끝나지 않은 흔적이 있으면 기록을 옮기지 않고 지금처럼 거부
+
 ### 선을 넘은 값의 유효 기간(OV170-240)
 
 - 규칙: Claude에서 사용자가 정한 선을 넘은 측정값은 그 한도의 초기화 시각 전까지 유효. 이유: 한 창 안의 사용량은 증가만 가능
@@ -463,10 +486,11 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 
 - 사용량 보호의 창·콘솔·대화 상자·알림 배너 표시 없음(모든 OS). 0.16.x의 Windows PowerShell 알림 창(`notice.ps1`) 제거([OV170-053](../research/overhaul/OV170-053.md))
 - 알림 경로: Hive 봇 하나가 보내는 Discord 사용량 알림(`usage_guard.discord.enabled`, 기본 채널 ID `usage_guard.discord.default_channel_id`, 사용자가 고른 종류만 따로 채널 `category_channels.<종류>`; `usage-guard` 종류가 따로 없으면 기본 채널). 토큰은 고정 이름 `HIVE_DISCORD_BOT_TOKEN`의 사용자 환경 변수. 웹후크 없음. 설정: `hive setup --scope user --section notifications`
-- 보내는 사건: 하한 도달·사용량 초기화·감지기 60초 무응답·감시기 오류. 사건마다 중단 요청 알림 1회, 중단 결과가 나오면 결과 알림 1회. 데스크톱 제어(Codex Desktop 연결)가 없어 중단을 실행하지 못하면 결과가 없어 알림은 1회, 문장은 "Codex Desktop 연결이 없어 Codex 작업을 확인하거나 중단하지 못했습니다"("중단 시도" 표현 없음)
-- 한도별 초기화: 5시간 한도 초기화(`five-hour-reset`)와 주간 한도 초기화(`weekly-reset`)는 서로 다른 사건. 5시간 초기화에는 주간 남은 양 변화가 없으므로 주간 사건·일반 "사용량 초기화" 보고 금지. 둘이 함께 초기화되면 `weekly-reset`. 사건의 `reset_windows`에 초기화된 한도(`five-hour`·`weekly`·`provider`) 기록, 알림 문장에 한도 이름(두 언어). 옛 기록의 `usage-reset` 읽기 유지. 한도별 하한은 수정 3 범위
-- 사용량 초기화: 데스크톱 제어가 연결되어 돌아가는 작업이 1건 이상일 때만 중단 요청과 알림. 돌아가는 작업이 0건이거나 제어가 끊겨 작업 수를 모르면 중단·Discord 알림 없이 사건 기록만 남김(`stop_method` `not-needed`, `notification` `not-sent`, `stop_error` `no-known-running-work` 또는 `desktop-control-unavailable`, `hive usage monitor status`의 `state.incident`). 감시기 시작·교체 뒤 첫 정상 관측은 기준값만 새로 잡음(옛 사본이 남긴 기준값과 비교 없음, [후속 기록](../research/overhaul/OV170-053-reset.md))
-- 감지기 무응답: 데스크톱 제어가 연결되어 돌아가는 대화가 0건으로 확인되면 사건 자체를 만들지 않음(잠자기에서 깨어난 뒤의 거짓 알림 방지). 제어가 끊겼거나 아직 모르면 대화 수를 알 수 없으니 "확인·중단 불가, 직접 확인" 알림을 끊긴 구간마다 1회만 보냄(제어가 다시 연결된 뒤 정상 관측이 오거나 마지막 알림 뒤 24시간이 지나야 다음 알림). 잠자기에서 깨어난 뒤 120초 안의 감지기 시간 초과는 제외. 한계: 감시기가 켜진 뒤 데스크톱 제어가 한 번도 연결되지 않으면 대화 목록이 비어 하한 도달을 잡지 못함([OV170-078](../research/overhaul/OV170-078.md) 6절). 내용은 이유·남은 사용량과 하한·중단 확인 결과·감시 대상 앱(지금은 Codex) 상태·감지 시각·재개 방법, 언어는 설정 언어
+- 보내는 사건은 실제로 잰 값에 근거한 것뿐: 하한 도달과 초기화. Codex·Claude·Antigravity 모두 같은 모양. 한도마다 따로 기록해 하한 도달 1회, 하한 위로 회복된 뒤 다시 도달하면 다시 1회
+- 초기화 알림: 주간 한도는 새 값으로 확인될 때마다 1회. 5시간 한도는 하루에도 여러 번 초기화되므로 그 한도가 하한에 닿았던 때만 1회. 하한에 닿은 한도의 초기화 시각이 지났는데 새 값이 없으면 시각 경과 알림 1회, 그 뒤 도착한 새 값은 알림 제외
+- 중단과 알림의 관계: 중단은 Codex Desktop 중단을 켠 때만 요청. 요청했을 때만 중단 요청 문구와 결과 알림 1회, 아니면 알림만 보냈고 작업은 계속된다는 문구. 초기화 때의 중단 요청은 돌아가는 작업이 1건 이상일 때만([후속 기록](../research/overhaul/OV170-053-reset.md))
+- 보내지 않는 것(유지관리자 결정 2026-12-23): 측정 실패, 측정 불가, 감시기 상태 확인 불가, 감시기 멈춤과 시작 실패. 세 도구 모두. 이런 오류로 작업 중단 0건. 볼 수 있는 곳은 `hive usage monitor status`와 새 세션 시작 안내 한 줄뿐. 옛 설정 `midway.observation_failure: stop`은 그대로 읽지만 `warn`과 같은 뜻이고, 설정 질문에서도 제거. 시작 전 검사의 `preflight.observation_failure`는 별개(OV170-246)
+- 문구: 구분선을 빼고 5줄 이하. 첫 줄에 도구, 한도, 남은 양. 모르는 값은 줄 자체를 생략, 5분 넘은 값은 측정 시각 표시. 사건 번호와 내부 용어 없음(사건 번호는 상태 명령에서 확인). 시작 전 검사가 작업을 막은 알림도 같은 모양이며 사용자가 고른 `message_fields`만 추가
 - 전송은 별도 스레드의 제한 시간 있는 요청. 작업 중단·감시기 심장 박동의 지연 없음
 - Discord 미설정·전송 실패: 창 대신 감시 상태에 기록. `hive usage monitor status`의 `usage_guard_notice.undelivered`와 다음 세션 시작 안내 한 줄(프로젝트마다 한 번)에 표시
 - 저장된 알림 선택 `usage_guard.popup_enabled`는 Discord 알림 요청으로 해석. Discord 사용량 알림을 켜 두면 이 선택 없이도 전송

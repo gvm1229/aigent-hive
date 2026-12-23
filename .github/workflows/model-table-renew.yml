@@ -1,7 +1,8 @@
 name: Model table renew
 
-# Weekly: when harness/roles/model-tiers.toml expires within 30 days, open one renewal PR into
-# develop that changes only serial, published and expires (OV170-155). Never merges, never signs.
+# Weekly: when harness/roles/model-tiers.toml expires within 30 days, push one renewal
+# branch that changes only serial, published and expires (OV170-155) and keep one issue open until a
+# session merges it through a pull request into develop. Never creates a PR, merges or signs.
 # The merged PR starts model-table-publish.yml.
 on:
   schedule:
@@ -10,7 +11,8 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
+  issues: write
+  pull-requests: read
 
 concurrency:
   group: model-table-renew
@@ -22,13 +24,12 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       BRANCH: build/model-table-renew
-      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: develop
           fetch-depth: 0
-          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
@@ -38,24 +39,28 @@ jobs:
           git show HEAD:harness/roles/model-tiers.toml > "$RUNNER_TEMP/base-model-tiers.toml"
           python scripts/model_table_publish.py renew --apply | tee "$RUNNER_TEMP/renew.json"
           python scripts/model_table_publish.py check-update --base "$RUNNER_TEMP/base-model-tiers.toml" --head harness/roles/model-tiers.toml --head-ref "$BRANCH" | tee "$RUNNER_TEMP/check.json"
-      - name: Open or update the renewal pull request
+      - name: Push the branch and report it in one issue
         shell: bash
         run: |
-          if git diff --quiet -- harness/roles/model-tiers.toml; then
+          changes=$(git status --porcelain -- harness/roles/model-tiers.toml)
+          if [ -z "$changes" ]; then
             echo "Model table does not expire within 30 days."
+            python scripts/sync-notice.py unchanged --job model-table-renew
             exit 0
           fi
-          git config user.name "Hojin Jeong"
-          git config user.email "hojini1229@gmail.com"
-          git switch -C "$BRANCH"
-          git add harness/roles/model-tiers.toml
-          git commit -q -m "chore: 모델 표 만료 전 갱신"
-          git push --force-with-lease origin "$BRANCH"
-          title="chore: 모델 표 만료 전 갱신"
-          body="만료 30일 전 자동 갱신. serial·published·expires 세 줄만 바뀜(필수 검사 Model table update rule이 확인). 병합하면 서명·게시 workflow가 시작됨."
-          number=$(gh pr list --head "$BRANCH" --base develop --state open --json number --jq '.[0].number')
-          if [ -n "$number" ]; then
-            gh pr edit "$number" --body "$body"
-          else
-            gh pr create --base develop --head "$BRANCH" --title "$title" --body "$body"
+          echo "만료 30일 전 자동 갱신. serial·published·expires 세 줄만 바뀜(필수 검사 Model table update rule이 확인). 병합하면 서명·게시 workflow가 시작됨." > "$RUNNER_TEMP/renew-body.md"
+          # A session may have added commits to the branch of an open pull request; keep them.
+          open_pr=$(python scripts/sync-notice.py open-pr --job model-table-renew)
+          if [ -z "$open_pr" ]; then
+            git config user.name "Hojin Jeong"
+            git config user.email "hojini1229@gmail.com"
+            git switch -C "$BRANCH"
+            git add -A harness/roles/model-tiers.toml
+            git commit -q -m "chore: 모델 표 만료 전 갱신"
+            git push --force-with-lease origin "$BRANCH"
           fi
+          python scripts/sync-notice.py changed --job model-table-renew --body-file "$RUNNER_TEMP/renew-body.md"
+      - name: Report a failed run
+        if: failure()
+        shell: bash
+        run: python scripts/sync-notice.py failed --job model-table-renew

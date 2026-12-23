@@ -575,43 +575,49 @@ fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
         ),
         Some(NotificationOutcome::Sent)
     );
-    // Usage reset above the floor re-arms; the next crossing sends again.
+    // A measured weekly reset is said once; the next crossing sends again.
+    let renewed = |left: f64, age: u64| {
+        ToolReading::new("claude", "claude-statusline", NOW + age).with_limit(
+            Limit::Weekly,
+            left,
+            NOW + 700_000,
+        )
+    };
     assert_eq!(
-        observe(
-            &ToolReading::new("claude", "claude-statusline", NOW + 4).with_limit(
-                Limit::Weekly,
-                100.0,
-                NOW + 700_000
-            ),
-            NOW + 4
-        ),
-        None
-    );
-    assert_eq!(
-        observe(
-            &ToolReading::new("claude", "claude-statusline", NOW + 5).with_limit(
-                Limit::Weekly,
-                19.0,
-                NOW + 700_000
-            ),
-            NOW + 5
-        ),
+        observe(&renewed(100.0, 4), NOW + 4),
         Some(NotificationOutcome::Sent)
     );
-    assert_eq!(sent.len(), 3);
+    assert_eq!(observe(&renewed(99.0, 5), NOW + 5), None);
+    assert_eq!(
+        observe(&renewed(19.0, 6), NOW + 6),
+        Some(NotificationOutcome::Sent)
+    );
+    assert_eq!(sent.len(), 4);
     assert!(
-        sent[0].contains("Claude Code weekly limit: 15% left · floor 20%"),
+        sent[0].starts_with("⚠️ **Claude weekly usage: 15% left**\nThat is below the 20% floor"),
+        "{}",
+        sent[0]
+    );
+    // This setup's hard cap makes the Claude hook refuse the next step.
+    assert!(
+        sent[0].contains("Hive block Claude's next step"),
         "{}",
         sent[0]
     );
     assert!(
-        sent[1].contains("Codex 5-hour limit: 3% left · floor 20%"),
+        sent[1].starts_with("⚠️ **Codex 5-hour usage: 3% left**"),
         "{}",
         sent[1]
     );
-    // Codex Desktop stop is off by default: the notice says notice-only and how to enable it.
+    // Codex Desktop stop is off by default: nothing was stopped and nothing claims it.
     assert!(
-        sent[1].contains("Codex Desktop is notice only") && sent[1].contains(DESKTOP_STOP_ENABLE)
+        sent[1].ends_with("Notice only. Running work was not stopped."),
+        "{}",
+        sent[1]
+    );
+    assert_eq!(
+        sent[2],
+        "✅ **Claude weekly usage was reset**\n100% is left now."
     );
     let state: Value = serde_json::from_slice(
         &fs::read(
@@ -622,7 +628,96 @@ fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
     )
     .unwrap();
     assert_eq!(state["tools"]["claude"]["outcome"], "sent");
-    assert_eq!(state["tools"]["claude"]["armed"], false);
+    assert_eq!(state["tools"]["claude"]["crossed"]["weekly"], NOW + 700_000);
+}
+
+/// OV170-251: a 5-hour limit resets several times a day, so its reset is said only after its
+/// floor was reached; each limit keeps its own record.
+#[test]
+fn a_five_hour_reset_is_said_only_after_its_floor_and_limits_are_independent() {
+    let root = all_hosts();
+    let mut sent = Vec::new();
+    let mut observe = |five: f64, five_reset: u64, weekly: f64, at: u64| {
+        let value = ToolReading::new("antigravity", "antigravity-statusline", at)
+            .with_limit(Limit::FiveHour, five, five_reset)
+            .with_limit(Limit::Weekly, weekly, NOW + 500_000);
+        record_with(root.path(), &value, at, |_, _, text| {
+            sent.push(text.to_owned());
+            NotificationOutcome::Sent
+        });
+        std::mem::take(&mut sent)
+    };
+    assert_eq!(observe(60.0, NOW + 3_600, 50.0, NOW), Vec::<String>::new());
+    // An ordinary 5-hour reset is quiet.
+    assert_eq!(
+        observe(100.0, NOW + 21_600, 50.0, NOW + 3_700),
+        Vec::<String>::new()
+    );
+    let weekly = observe(90.0, NOW + 21_600, 20.0, NOW + 3_800);
+    assert_eq!(weekly.len(), 1);
+    assert!(
+        weekly[0].contains("Antigravity weekly usage: 20% left"),
+        "{weekly:?}"
+    );
+    assert!(
+        weekly[0].contains("model pool with the least left"),
+        "{weekly:?}"
+    );
+    // No Hive hook is registered for Antigravity here, so nothing claims to block.
+    assert!(
+        weekly[0].ends_with("Running work was not stopped."),
+        "{weekly:?}"
+    );
+    let five = observe(10.0, NOW + 21_600, 19.0, NOW + 3_900);
+    assert_eq!(
+        five.len(),
+        1,
+        "the other limit is still announced: {five:?}"
+    );
+    assert!(five[0].contains("5-hour usage: 10% left"), "{five:?}");
+    let reset = observe(100.0, NOW + 40_000, 19.0, NOW + 21_700);
+    assert_eq!(
+        reset,
+        ["✅ **Antigravity 5-hour usage was reset**\n100% is left now."]
+    );
+}
+
+/// OV170-251: the reset time of an announced limit passes with no session open.
+#[test]
+fn a_passed_reset_time_is_said_once_and_the_later_value_is_not_news() {
+    let root = all_hosts();
+    let deliver = |sent: &mut Vec<String>, text: &str| {
+        sent.push(text.to_owned());
+        NotificationOutcome::Sent
+    };
+    let mut sent = Vec::new();
+    let value = |left: f64, reset: u64, at: u64| {
+        ToolReading::new("claude", "claude-statusline", at).with_limit(Limit::Weekly, left, reset)
+    };
+    record_with(
+        root.path(),
+        &value(5.0, NOW + 100, NOW),
+        NOW,
+        |_, _, text| deliver(&mut sent, text),
+    );
+    notify_passed_resets_with(root.path(), NOW + 50, |_, _, text| deliver(&mut sent, text));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    for later in [NOW + 100, NOW + 200] {
+        notify_passed_resets_with(root.path(), later, |_, _, text| deliver(&mut sent, text));
+    }
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent[1].contains("The next Claude session shows the new value."),
+        "{sent:?}"
+    );
+    let at = NOW + 300;
+    record_with(
+        root.path(),
+        &value(100.0, NOW + 600_000, at),
+        at,
+        |_, _, text| deliver(&mut sent, text),
+    );
+    assert_eq!(sent.len(), 2, "{sent:?}");
 }
 
 #[test]

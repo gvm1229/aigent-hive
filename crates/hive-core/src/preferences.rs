@@ -53,13 +53,17 @@ pub enum PreflightFailure {
 }
 
 /// Response to unavailable usage during monitored work.
+///
+/// Since 0.17.0 both values mean the same: a missing measurement or a monitor error never stops
+/// work and never sends a notice (OV170-251). `stop` is still read, so older settings stay valid
+/// and unchanged.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MidwayFailure {
     /// Explain the missing observation without interrupting work.
     #[default]
     Warn,
-    /// Interrupt under the user's strict monitoring policy.
+    /// An older choice; it no longer interrupts anything.
     Stop,
 }
 

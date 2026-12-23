@@ -152,6 +152,14 @@
     },
     {
       "path": ".agents/directives/05-security-safety.md",
+      "text": "- Never enable or propose letting GitHub Actions create and approve PRs: a hijacked job could"
+    },
+    {
+      "path": ".agents/directives/05-security-safety.md",
+      "text": "approve its own ([case](../../docs/decisions/actions-pr-permission-off.md))."
+    },
+    {
+      "path": ".agents/directives/05-security-safety.md",
       "text": "- Project-local host configuration remains foreign-owned by default. The only exception is an exact Hive-namespaced data-integrity hook projection when the host-native hook surface is supported, no explicit external compatibility owner is active, the user has approved the displayed events/capabilities/paths/digest, and the ownership manifest authorizes a non-clobbering structured merge."
     },
     {

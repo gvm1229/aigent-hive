@@ -52,6 +52,7 @@ fn run_with(
         ));
     }
     let control = lock(root, "control.lock")?;
+    let set_aside = super::set_aside_unreadable(root);
     let (mut store, saved) = Store::open(root)?;
     let mut record = match saved {
         Some(record) if record.phase == Phase::Cancelled && record.approval == approval => return Err(error("this monitor activation consent was cancelled; request a fresh preview")),
@@ -234,7 +235,7 @@ fn run_with(
     }
     Ok(
         json!({"enabled":true,"activation":"verified","operation_id":record.operation_id,"health":health,
-        "history_preserved":true,"changed_paths":[CONFIG,STATE,super::journal::PATH,record.desired.executable]}),
+        "quarantined":set_aside,"history_preserved":true,"changed_paths":[CONFIG,STATE,super::journal::PATH,record.desired.executable]}),
     )
 }
 
