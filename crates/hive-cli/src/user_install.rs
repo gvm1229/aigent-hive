@@ -26,11 +26,11 @@ use host_state::{
     is_recoverable_dangling_codex_marketplace, known_antigravity_plugin_state, normalize_host_path,
     probe_antigravity_state, probe_antigravity_state_if_required, probe_claude_state,
     probe_claude_state_if_required, probe_codex_state, probe_codex_state_if_required,
-    remove_dangling_claude_marketplace, resolve_pending_host_transition,
-    restore_missing_codex_marketplace_manifest, sanitized_command_diagnostic,
-    validate_antigravity_activation, validate_antigravity_prestate, validate_claude_activation,
-    validate_claude_prestate, validate_codex_activation, validate_codex_prestate,
-    validate_installed_host,
+    realign_claude_plugin_version, remove_dangling_claude_marketplace,
+    resolve_pending_host_transition, restore_missing_codex_marketplace_manifest,
+    sanitized_command_diagnostic, validate_antigravity_activation, validate_antigravity_prestate,
+    validate_claude_activation, validate_claude_prestate, validate_codex_activation,
+    validate_codex_prestate, validate_installed_host,
 };
 #[cfg(test)]
 use host_state::{
@@ -3869,7 +3869,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join(".codex-plugin/plugin.json"),
                 PlannedFile {
-                    bytes: CODEX_PLUGIN_MANIFEST.to_vec(),
+                    bytes: label_plugin_manifest_descriptions(
+                        CODEX_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -3877,7 +3880,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join(".claude-plugin/plugin.json"),
                 PlannedFile {
-                    bytes: CLAUDE_PLUGIN_MANIFEST.to_vec(),
+                    bytes: stamp_plugin_manifest_version(
+                        CLAUDE_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -3953,7 +3959,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join("plugin.json"),
                 PlannedFile {
-                    bytes: ANTIGRAVITY_PLUGIN_MANIFEST.to_vec(),
+                    bytes: stamp_plugin_manifest_version(
+                        ANTIGRAVITY_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -4980,8 +4989,63 @@ fn render_codex_marketplace() -> Vec<u8> {
     .to_vec()
 }
 
+/// The Claude marketplace entry names the package version (OV170-241): a numbered public test
+/// says `0.17.0-test.N`, the stable release `0.17.0`. Claude Code copies a plugin into a folder
+/// named after this version and skips `plugin update` when it is unchanged, so every 0.17.0
+/// test shared one stale copy while the version said only `0.17.0`.
 fn render_claude_marketplace() -> Vec<u8> {
-    render_claude_marketplace_for(env!("CARGO_PKG_VERSION"))
+    render_claude_marketplace_for(env!("HIVE_PACKAGE_VERSION"))
+}
+
+/// Put the package version into a shipped plugin manifest whose source names the product
+/// version (OV170-241), so a host tells a numbered test, the stable release and a local
+/// developer build apart, as npm does with `0.17.0-test.N` and `0.17.0`. The source files keep
+/// the product version for the release checks; only the `"version"` field changes.
+fn stamp_plugin_manifest_version(manifest: &[u8], package_version: &str) -> Vec<u8> {
+    let product = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+    let text = std::str::from_utf8(manifest).expect("shipped plugin manifest is UTF-8");
+    assert_eq!(
+        text.matches(&product).count(),
+        1,
+        "shipped plugin manifest names the product version exactly once"
+    );
+    let stamped = text.replacen(&product, &format!("\"version\": \"{package_version}\""), 1);
+    label_plugin_manifest_descriptions(stamped.as_bytes(), package_version)
+}
+
+/// The visible mark of a build that is not the stable release (OV170-241). A host's version
+/// field accepts only a version string, so a test build, a local developer build included,
+/// also says so in plain words where the host shows the plugin's description. The project
+/// calls every such build a test build; the stable release carries no mark.
+fn test_build_label(package_version: &str) -> Option<String> {
+    // A package version is the product version, or that version with `-test`, `-test.N` or
+    // `-dev`; a past stable release rendered for authentication keeps its plain bytes.
+    package_version
+        .contains('-')
+        .then(|| format!("[TEST BUILD {package_version}] "))
+}
+
+/// Start a shipped plugin manifest's `description`, and Codex's `shortDescription`, with the
+/// test build mark (OV170-241). The stable release keeps the source bytes.
+fn label_plugin_manifest_descriptions(manifest: &[u8], package_version: &str) -> Vec<u8> {
+    let Some(label) = test_build_label(package_version) else {
+        return manifest.to_vec();
+    };
+    let mut text = std::str::from_utf8(manifest)
+        .expect("shipped plugin manifest is UTF-8")
+        .to_owned();
+    for (key, required) in [
+        ("\"description\": \"", true),
+        ("\"shortDescription\": \"", false),
+    ] {
+        let count = text.matches(key).count();
+        assert!(
+            count == 1 || (count == 0 && !required),
+            "shipped plugin manifest names {key} at most once"
+        );
+        text = text.replacen(key, &format!("{key}{label}"), 1);
+    }
+    text.into_bytes()
 }
 
 fn published_claude_marketplace_digest(version: &str) -> &'static str {
@@ -4992,8 +5056,9 @@ fn published_claude_marketplace_digest(version: &str) -> &'static str {
 }
 
 fn render_claude_marketplace_for(version: &str) -> Vec<u8> {
+    let label = test_build_label(version).unwrap_or_default();
     format!(
-        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
+        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"{label}Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
     )
     .into_bytes()
 }
@@ -6979,6 +7044,7 @@ fn recover(
     }
     let changed = restore_backup_files(arguments, &backup_relative, &backup)?;
     restore_root_index_after_rollback(arguments, &backup_relative, &backup)?;
+    realign_claude_plugin_version(arguments, &backup, executable.as_ref(), runner)?;
     let recovered_backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -8138,6 +8204,13 @@ fn rollback_after_failure(
             error.message()
         ));
     }
+    if compensation.is_ok() {
+        if let Err(error) =
+            realign_claude_plugin_version(arguments, &transaction.backup, executable, runner)
+        {
+            return InstallError::Internal(format!("{}; {}", primary.message(), error.message()));
+        }
+    }
     if let Err(error) = compensation {
         return InstallError::Internal(format!("{}; {}", primary.message(), error.message()));
     }
@@ -8553,16 +8626,20 @@ fn expected_host_state_after(
             });
             Ok(HostStateSnapshot::Claude(state))
         }
-        (
-            HostMutation::ClaudePluginInstalled | HostMutation::ClaudePluginRefreshed,
-            HostStateSnapshot::Claude(state),
-        ) => {
+        (HostMutation::ClaudePluginInstalled, HostStateSnapshot::Claude(state)) => {
             let mut state = state.clone();
             state.plugin = Some(ClaudePluginState {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
+                version: env!("HIVE_PACKAGE_VERSION").to_owned(),
                 enabled: true,
                 scope: "user".to_owned(),
             });
+            Ok(HostStateSnapshot::Claude(state))
+        }
+        // OV170-241: a refresh first removes the registered plugin; the `install` that follows
+        // copies the current package afresh (see `activation_commands`).
+        (HostMutation::ClaudePluginRefreshed, HostStateSnapshot::Claude(state)) => {
+            let mut state = state.clone();
+            state.plugin = None;
             Ok(HostStateSnapshot::Claude(state))
         }
         (
@@ -8638,29 +8715,33 @@ fn activation_commands<'a>(
                     Some(HostMutation::ClaudeMarketplaceAdded),
                 ));
             }
+            // OV170-241: never `plugin update`. Claude Code skips it when the version string is
+            // unchanged, and it reuses any cache folder already named after the new version, so
+            // a copy left by an earlier test (all named `0.17.0`) stayed stale even into the
+            // stable `0.17.0`. `install` on a registered plugin does nothing; `uninstall` then
+            // `install` always copies the current package, whatever folders remain.
             if before.plugin.is_some() {
                 commands.push((
                     vec![
                         "plugin",
-                        "update",
+                        "uninstall",
                         "aigent-hive@aigent-hive",
                         "--scope",
                         "user",
                     ],
                     Some(HostMutation::ClaudePluginRefreshed),
                 ));
-            } else {
-                commands.push((
-                    vec![
-                        "plugin",
-                        "install",
-                        "aigent-hive@aigent-hive",
-                        "--scope",
-                        "user",
-                    ],
-                    Some(HostMutation::ClaudePluginInstalled),
-                ));
             }
+            commands.push((
+                vec![
+                    "plugin",
+                    "install",
+                    "aigent-hive@aigent-hive",
+                    "--scope",
+                    "user",
+                ],
+                Some(HostMutation::ClaudePluginInstalled),
+            ));
             Ok(commands)
         }
         UserHost::Antigravity => {
@@ -9743,7 +9824,7 @@ mod tests {
             )
             .expect("valid plugin JSON");
             assert_eq!(plugin["name"], "aigent-hive");
-            assert_eq!(plugin["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(plugin["version"], env!("HIVE_PACKAGE_VERSION"));
             assert!(root
                 .join("plugins/aigent-hive/skills/user-setup/SKILL.md")
                 .is_file());
@@ -9895,7 +9976,7 @@ mod tests {
                             "version": if *self.claude_marketplace_dangling.lock().expect("dangling") {
                                 "0.7.0"
                             } else {
-                                env!("CARGO_PKG_VERSION")
+                                env!("HIVE_PACKAGE_VERSION")
                             },
                             "scope": "user",
                             "enabled": *self.plugin_enabled.lock().expect("enabled"),
@@ -17224,6 +17305,252 @@ mod tests {
                 HostStateSnapshot::Antigravity(_) => panic!("unexpected Antigravity state"),
             }
         }
+    }
+
+    #[test]
+    fn plugin_manifests_carry_the_package_version_so_hosts_tell_channels_apart() {
+        // OV170-241: a numbered test, the stable release and a developer build each name
+        // their own version, as npm keeps `0.17.0-test.N` apart from `0.17.0`.
+        let stable = env!("CARGO_PKG_VERSION");
+        let test = format!("{stable}-test.25");
+        let dev = format!("{stable}-dev");
+        // A build that is not the stable release also says so in plain words where hosts show
+        // the description, since the version field takes only a version string.
+        let labelled = |source: &serde_json::Value, key: &str, version: &str| {
+            let plain = source[key].as_str().expect("source description");
+            if version == stable {
+                json!(plain)
+            } else {
+                json!(format!("[TEST BUILD {version}] {plain}"))
+            }
+        };
+        for manifest in [CLAUDE_PLUGIN_MANIFEST, ANTIGRAVITY_PLUGIN_MANIFEST] {
+            let source: serde_json::Value =
+                serde_json::from_slice(manifest).expect("source manifest JSON");
+            assert_eq!(source["version"], stable);
+            for version in [test.as_str(), stable, dev.as_str()] {
+                let stamped: serde_json::Value =
+                    serde_json::from_slice(&stamp_plugin_manifest_version(manifest, version))
+                        .expect("stamped manifest JSON");
+                let mut expected = source.clone();
+                expected["version"] = json!(version);
+                expected["description"] = labelled(&source, "description", version);
+                assert_eq!(
+                    stamped, expected,
+                    "only the version and the test mark change"
+                );
+            }
+        }
+        let codex: serde_json::Value =
+            serde_json::from_slice(CODEX_PLUGIN_MANIFEST).expect("Codex manifest JSON");
+        for version in [test.as_str(), stable, dev.as_str()] {
+            let written: serde_json::Value = serde_json::from_slice(
+                &label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, version),
+            )
+            .expect("labelled Codex manifest JSON");
+            let mut expected = codex.clone();
+            expected["description"] = labelled(&codex, "description", version);
+            expected["interface"]["shortDescription"] =
+                labelled(&codex["interface"], "shortDescription", version);
+            assert_eq!(
+                written, expected,
+                "Codex keeps its version; only the test mark changes"
+            );
+        }
+        assert_eq!(
+            label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, stable),
+            CODEX_PLUGIN_MANIFEST,
+            "the stable release keeps the source bytes"
+        );
+        let marketplace = |version: &str| -> serde_json::Value {
+            serde_json::from_slice(&render_claude_marketplace_for(version))
+                .expect("marketplace JSON")
+        };
+        assert_eq!(
+            marketplace(&test)["plugins"][0]["description"],
+            json!(format!(
+                "[TEST BUILD {test}] Initialize and maintain project-local Aigent Hive harnesses."
+            ))
+        );
+        assert_eq!(
+            marketplace(stable)["plugins"][0]["description"],
+            json!("Initialize and maintain project-local Aigent Hive harnesses.")
+        );
+        assert_ne!(
+            render_claude_marketplace_for(&test),
+            render_claude_marketplace_for(stable)
+        );
+        assert_eq!(
+            render_claude_marketplace(),
+            render_claude_marketplace_for(env!("HIVE_PACKAGE_VERSION"))
+        );
+    }
+
+    #[test]
+    fn claude_refresh_reinstalls_the_plugin_so_a_stale_copy_is_replaced() {
+        // OV170-241: Claude Code skips `plugin update` for an unchanged version and reuses a
+        // cache folder already named after the new one. A refresh therefore removes and
+        // installs the plugin, never `plugin update`.
+        let temporary = tempdir().expect("tempdir");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        runner.seed_installed_codex_state();
+        let arguments = args(temporary.path(), UserHost::Claude, UserMode::Apply);
+        execute(UserOperation::Update, &arguments, &runner).expect("update");
+        let calls = runner.calls.lock().expect("calls").clone();
+        let position = |wanted: &str| calls.iter().position(|call| call == wanted);
+        let refresh =
+            position("plugin marketplace update aigent-hive").expect("marketplace refresh");
+        let uninstall =
+            position("plugin uninstall aigent-hive@aigent-hive --scope user").expect("uninstall");
+        let install =
+            position("plugin install aigent-hive@aigent-hive --scope user").expect("install");
+        assert!(refresh < uninstall && uninstall < install, "{calls:?}");
+        assert!(
+            !calls.iter().any(|call| call.starts_with("plugin update ")),
+            "{calls:?}"
+        );
+        assert_eq!(runner.external_state(), (true, true));
+        let marketplace = temporary.path().join(".hive/marketplaces/claude");
+        let plugin: serde_json::Value = serde_json::from_slice(
+            &fs::read(marketplace.join("plugins/aigent-hive/.claude-plugin/plugin.json"))
+                .expect("Claude plugin manifest"),
+        )
+        .expect("Claude plugin JSON");
+        assert_eq!(plugin["version"], env!("HIVE_PACKAGE_VERSION"));
+        let listed: serde_json::Value = serde_json::from_slice(
+            &fs::read(marketplace.join(".claude-plugin/marketplace.json"))
+                .expect("Claude marketplace"),
+        )
+        .expect("Claude marketplace JSON");
+        assert_eq!(
+            listed["plugins"][0]["version"],
+            env!("HIVE_PACKAGE_VERSION")
+        );
+    }
+
+    /// Claude Code 2.1.352 as observed for OV170-241: `plugin update` registers the version the
+    /// Hive marketplace file names, and `plugin list --json` reports it.
+    struct ClaudeVersionRunner {
+        root: PathBuf,
+        version: Mutex<String>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl CommandRunner for ClaudeVersionRunner {
+        fn qualify(&self, program: &str) -> Result<QualifiedExecutable, SensorError> {
+            Ok(QualifiedExecutable::synthetic(program))
+        }
+
+        fn run(
+            &self,
+            _program: &QualifiedExecutable,
+            arguments: &[&str],
+            _timeout: Duration,
+            _output_limit: usize,
+        ) -> Result<CommandOutput, SensorError> {
+            let command = arguments.join(" ");
+            self.calls.lock().expect("calls").push(command.clone());
+            let stdout = match command.as_str() {
+                "plugin marketplace list --json" => serde_json::to_vec(&json!([{
+                    "name": "aigent-hive",
+                    "source": "directory",
+                    "path": self.root.join(".hive/marketplaces/claude")
+                }]))
+                .expect("marketplace JSON"),
+                "plugin list --json" => serde_json::to_vec(&json!([{
+                    "id": "aigent-hive@aigent-hive",
+                    "version": *self.version.lock().expect("version"),
+                    "scope": "user",
+                    "enabled": true
+                }]))
+                .expect("plugin JSON"),
+                "plugin marketplace update aigent-hive" => Vec::new(),
+                "plugin update aigent-hive@aigent-hive --scope user" => {
+                    let listed: serde_json::Value = serde_json::from_slice(
+                        &fs::read(
+                            self.root
+                                .join(".hive/marketplaces/claude/.claude-plugin/marketplace.json"),
+                        )
+                        .expect("marketplace file"),
+                    )
+                    .expect("marketplace file JSON");
+                    listed["plugins"][0]["version"]
+                        .as_str()
+                        .expect("listed version")
+                        .clone_into(&mut self.version.lock().expect("version"));
+                    Vec::new()
+                }
+                other => panic!("unexpected Claude command: {other}"),
+            };
+            Ok(CommandOutput {
+                stdout,
+                ..successful_output()
+            })
+        }
+    }
+
+    #[test]
+    fn claude_rollback_realigns_the_plugin_to_the_restored_version() {
+        // OV170-241: compensation reinstalls from the newer files before they are restored, so
+        // after the restore Hive registers the earlier version again.
+        let temporary = tempdir().expect("tempdir");
+        let marketplace = temporary
+            .path()
+            .join(".hive/marketplaces/claude/.claude-plugin");
+        fs::create_dir_all(&marketplace).expect("marketplace folder");
+        let earlier = format!("{}-test.24", env!("CARGO_PKG_VERSION"));
+        let newer = format!("{}-test.25", env!("CARGO_PKG_VERSION"));
+        fs::write(
+            marketplace.join("marketplace.json"),
+            render_claude_marketplace_for(&earlier),
+        )
+        .expect("restored marketplace");
+        let runner = ClaudeVersionRunner {
+            root: temporary.path().canonicalize().expect("canonical root"),
+            version: Mutex::new(newer.clone()),
+            calls: Mutex::default(),
+        };
+        let arguments = args(temporary.path(), UserHost::Claude, UserMode::Apply);
+        let backup: UserBackupManifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "host": "claude",
+            "plan_digest": "sha256:test",
+            "entries": [],
+            "claude_state_before": {
+                "marketplace": null,
+                "plugin": {"version": earlier, "enabled": true, "scope": "user"}
+            }
+        }))
+        .expect("backup");
+        let executable = QualifiedExecutable::synthetic("claude");
+        realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect("realigned");
+        assert_eq!(*runner.version.lock().expect("version"), earlier);
+        assert!(runner
+            .calls
+            .lock()
+            .expect("calls")
+            .contains(&"plugin update aigent-hive@aigent-hive --scope user".to_owned()));
+
+        runner.calls.lock().expect("calls").clear();
+        realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect("already at the earlier version");
+        assert!(!runner
+            .calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .any(|call| call.starts_with("plugin update ")));
+
+        fs::write(
+            marketplace.join("marketplace.json"),
+            render_claude_marketplace_for(&newer),
+        )
+        .expect("marketplace that was not restored");
+        newer.clone_into(&mut runner.version.lock().expect("version"));
+        let error = realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect_err("a version that cannot return is reported");
+        assert!(error.message().contains("run hive update again"));
     }
 
     #[test]

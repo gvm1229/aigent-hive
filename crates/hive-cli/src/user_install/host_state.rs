@@ -824,7 +824,7 @@ pub(super) fn validate_claude_activation(
         marketplace.source == "directory" && marketplace.path == expected_path
     });
     let plugin_valid = state.plugin.as_ref().is_some_and(|plugin| {
-        plugin.version == env!("CARGO_PKG_VERSION") && plugin.enabled && plugin.scope == "user"
+        plugin.version == env!("HIVE_PACKAGE_VERSION") && plugin.enabled && plugin.scope == "user"
     });
     if marketplace_valid && plugin_valid {
         Ok(())
@@ -1442,7 +1442,7 @@ pub(super) fn reconcile_claude_state(
         runner,
     };
     current = reconcile_claude_marketplace(&mut context, current, desired)?;
-    if current.plugin != desired.plugin {
+    if !same_claude_registration(current.plugin.as_ref(), desired.plugin.as_ref()) {
         if current.plugin.is_some() {
             let mut after = current.clone();
             after.plugin = None;
@@ -1462,7 +1462,12 @@ pub(super) fn reconcile_claude_state(
         }
         if let Some(plugin) = desired.plugin.as_ref() {
             let mut after = current.clone();
+            // Compensation runs before the file restore, so `install` registers the version
+            // the Hive marketplace on disk names now; `realign_claude_plugin_version` returns
+            // to the prior version after the restore (OV170-241).
             after.plugin = Some(ClaudePluginState {
+                version: claude_marketplace_file_version(arguments)?
+                    .unwrap_or_else(|| plugin.version.clone()),
                 enabled: true,
                 ..plugin.clone()
             });
@@ -1481,7 +1486,10 @@ pub(super) fn reconcile_claude_state(
             )?;
             if !plugin.enabled {
                 let mut after = current.clone();
-                after.plugin = Some(plugin.clone());
+                after.plugin = Some(ClaudePluginState {
+                    enabled: false,
+                    ..after.plugin.clone().unwrap_or_else(|| plugin.clone())
+                });
                 current = run_claude_reconciliation_step(
                     &mut context,
                     &[
@@ -1498,12 +1506,133 @@ pub(super) fn reconcile_claude_state(
             }
         }
     }
-    if current == *desired {
+    if current.marketplace == desired.marketplace
+        && same_claude_registration(current.plugin.as_ref(), desired.plugin.as_ref())
+    {
         Ok(())
     } else {
         Err(InstallError::Verification(format!(
             "Claude compensation did not restore the pre-mutation structured state for {}",
             arguments.host.as_str()
+        )))
+    }
+}
+
+/// The same Claude registration apart from its version (OV170-241). The version follows the
+/// Hive marketplace files, which the rollback restores only after host compensation.
+fn same_claude_registration(
+    current: Option<&ClaudePluginState>,
+    desired: Option<&ClaudePluginState>,
+) -> bool {
+    match (current, desired) {
+        (None, None) => true,
+        (Some(current), Some(desired)) => {
+            current.enabled == desired.enabled && current.scope == desired.scope
+        }
+        _ => false,
+    }
+}
+
+const CLAUDE_MARKETPLACE_MANIFEST: &str =
+    ".hive/marketplaces/claude/.claude-plugin/marketplace.json";
+
+/// The plugin version the Hive Claude marketplace on disk names, which `plugin install` and
+/// `plugin update` register; `None` when the file is absent or names no version.
+pub(super) fn claude_marketplace_file_version(
+    arguments: &UserArguments,
+) -> Result<Option<String>, InstallError> {
+    let Some(bytes) = read_optional_regular(
+        &arguments.root_cap,
+        Path::new(CLAUDE_MARKETPLACE_MANIFEST),
+        MAX_USER_FILE_BYTES,
+    )?
+    else {
+        return Ok(None);
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        InstallError::Verification("Hive Claude marketplace manifest is malformed JSON".to_owned())
+    })?;
+    Ok(value
+        .get("plugins")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|plugins| {
+            plugins.iter().find(|plugin| {
+                plugin.get("name").and_then(serde_json::Value::as_str) == Some("aigent-hive")
+            })
+        })
+        .and_then(|plugin| plugin.get("version"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned))
+}
+
+/// After the rollback restored the Hive marketplace files, register the Claude plugin version
+/// the transaction started from again (OV170-241). Compensation reinstalled from the newer
+/// files, and Claude Code reuses the cache folder still named after the earlier version, so
+/// `plugin update` brings back the exact earlier copy. Only Hive's own registration with the
+/// earlier enabled state and scope is touched; anything else stays as the user left it.
+pub(super) fn realign_claude_plugin_version(
+    arguments: &UserArguments,
+    backup: &UserBackupManifest,
+    executable: Option<&QualifiedExecutable>,
+    runner: &impl CommandRunner,
+) -> Result<(), InstallError> {
+    if arguments.host != UserHost::Claude {
+        return Ok(());
+    }
+    let Some(desired) = backup
+        .claude_state_before
+        .as_ref()
+        .and_then(|state| state.plugin.as_ref())
+    else {
+        return Ok(());
+    };
+    let Some(executable) = executable else {
+        return Ok(());
+    };
+    let observed = probe_claude_state(executable, runner)?;
+    let Some(current) = observed.plugin.as_ref() else {
+        return Ok(());
+    };
+    if current.version == desired.version || !same_claude_registration(Some(current), Some(desired))
+    {
+        return Ok(());
+    }
+    for command in [
+        &["plugin", "marketplace", "update", "aigent-hive"][..],
+        &[
+            "plugin",
+            "update",
+            "aigent-hive@aigent-hive",
+            "--scope",
+            "user",
+        ][..],
+    ] {
+        let output = runner
+            .run(executable, command, COMMAND_TIMEOUT, COMMAND_OUTPUT_LIMIT)
+            .map_err(|error| {
+                InstallError::Unsupported(format!(
+                    "Claude plugin version realignment `{}` failed: {error}",
+                    command.join(" ")
+                ))
+            })?;
+        if !output.success {
+            return Err(InstallError::Unsupported(format!(
+                "Claude plugin version realignment exited unsuccessfully: {}",
+                sanitized_command_diagnostic(command, &output)
+            )));
+        }
+    }
+    let realigned = probe_claude_state(executable, runner)?;
+    if realigned
+        .plugin
+        .as_ref()
+        .is_some_and(|plugin| plugin.version == desired.version)
+    {
+        Ok(())
+    } else {
+        Err(InstallError::Verification(format!(
+            "Claude plugin stayed at a newer version than {} after the rollback; run hive update again",
+            desired.version
         )))
     }
 }
