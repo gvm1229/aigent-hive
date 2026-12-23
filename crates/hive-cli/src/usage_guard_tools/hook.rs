@@ -1,27 +1,20 @@
-//! Host hooks that stop a tool at its floor (OV170-053 fix 3).
+//! Host hooks for usage (OV170-053 fix 3, ADR-0032).
 //!
-//! Claude Code: `PreToolUse` denies the tool call and `UserPromptSubmit` blocks the prompt; both
-//! also return `continue: false` so the turn ends. Antigravity CLI: `PreInvocation` terminates
-//! before the model call and `PreToolUse` denies the tool call. A missing or stale reading, a
-//! guard that is off, a tool in `auto` mode, or any error returns the host's "no decision" answer: usage unknown never
-//! blocks. The hook only reads; it never writes, senses or sends anything. A Claude hook input that carries
-//! `rate_limits` is read as it is; without the field the stored reading answers (OV170-240).
-//!
-//! `auto` mode after the mode is chosen (OV170-172, decision 31): a direct tool call or prompt
-//! is never stopped by a floor; it passes with a notice. Only a tool call that starts a
-//! subagent or a new session (automatic work) is judged (OV170-234, decision D2): a permit from
-//! `hive usage authorize --kind subagent` for this session lets it start, and otherwise it
-//! stops only when a measured value is past the user's line before that limit resets. Usage
-//! unknown lets it start with a one-line notice. Spending a permit is the one write the hook
-//! makes. `hard-cap` and a setup still waiting for the mode question keep the behavior above.
-//! A session whose guard `hive usage session --action disable` turned off always passes.
+//! A tool call or prompt the user asked for is never stopped: at or below a threshold it passes
+//! with a one-line notice. Only a Claude Code `PreToolUse` call that starts a subagent or a new
+//! session (automatic work) is judged (OV170-234, decision D2): a permit from
+//! `hive usage authorize --kind subagent` for this session lets it start, and otherwise that one
+//! call is denied only when a measured value is past the user's line before that limit resets.
+//! The denial never ends the turn. Usage unknown lets it start with a one-line notice. Spending
+//! a permit is the one write the hook makes; it never senses or sends anything. A Claude hook
+//! input that carries `rate_limits` is read as it is; without the field the stored reading
+//! answers (OV170-240). A session whose guard `hive usage session --action disable` turned off
+//! always passes.
 use super::reading::{self, Limit, ToolReading};
-use super::{
-    effective_limits, evaluate, floor_stop_enabled, korean, load_config, stop_enabled, tool_name,
-    Verdict,
-};
-use crate::user_setup::{ModeSource, SelectedHost, UserSetupConfig};
-use hive_core::usage_guard::auto::{evaluate_auto, AutoBlock, AutoWindow, GuardMode};
+use super::{effective_limits, evaluate, korean, load_config, tool_name, Verdict};
+use crate::usage_control::AutoView;
+use crate::user_setup::{SelectedHost, UserSetupConfig};
+use hive_core::usage_guard::auto::{AutoBlock, AutoWindow};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
@@ -44,7 +37,6 @@ pub(super) const CLAUDE_SUBAGENT_TOOLS: &[&str] = &[
 pub(super) enum Event {
     ClaudePreToolUse,
     ClaudeUserPromptSubmit,
-    AntigravityPreInvocation,
     AntigravityPreToolUse,
 }
 
@@ -53,7 +45,6 @@ impl Event {
         match (host, event) {
             ("claude", "PreToolUse") => Some(Self::ClaudePreToolUse),
             ("claude", "UserPromptSubmit") => Some(Self::ClaudeUserPromptSubmit),
-            ("antigravity", "PreInvocation") => Some(Self::AntigravityPreInvocation),
             ("antigravity", "PreToolUse") => Some(Self::AntigravityPreToolUse),
             _ => None,
         }
@@ -62,9 +53,7 @@ impl Event {
     const fn tool(self) -> SelectedHost {
         match self {
             Self::ClaudePreToolUse | Self::ClaudeUserPromptSubmit => SelectedHost::Claude,
-            Self::AntigravityPreInvocation | Self::AntigravityPreToolUse => {
-                SelectedHost::Antigravity
-            }
+            Self::AntigravityPreToolUse => SelectedHost::Antigravity,
         }
     }
 
@@ -76,15 +65,13 @@ impl Event {
                 .is_some_and(|tool| CLAUDE_SUBAGENT_TOOLS.contains(&tool))
     }
 
-    /// Let the call continue with a one-line notice where the host can show one.
+    /// Let the call continue with a one-line notice.
     pub(super) fn notice(self, line: &str) -> Value {
         match self {
             Self::ClaudePreToolUse | Self::ClaudeUserPromptSubmit => {
                 json!({"systemMessage": line})
             }
             Self::AntigravityPreToolUse => json!({"decision": "ask", "reason": line}),
-            // `PreInvocation` has no notice field; the call continues unchanged.
-            Self::AntigravityPreInvocation => json!({}),
         }
     }
 
@@ -93,90 +80,25 @@ impl Event {
         match self {
             // Antigravity requires a decision; `ask` keeps its own permission review.
             Self::AntigravityPreToolUse => {
-                json!({"decision":"ask","reason":"Hive usage guard: no usage block"})
+                json!({"decision":"ask","reason":"Hive usage guard: no usage notice"})
             }
             _ => json!({}),
         }
     }
-
-    /// The host's stop answer.
-    pub(super) fn stop(self, reason: &str) -> Value {
-        match self {
-            Self::ClaudePreToolUse => json!({
-                "continue": false,
-                "stopReason": reason,
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                },
-            }),
-            Self::ClaudeUserPromptSubmit => json!({
-                "continue": false,
-                "stopReason": reason,
-                "decision": "block",
-                "reason": reason,
-            }),
-            Self::AntigravityPreInvocation => json!({
-                "injectSteps": [{"errorMessage": {"userMessage": reason}}],
-                "terminationBehavior": "terminate",
-            }),
-            Self::AntigravityPreToolUse => json!({"decision": "deny", "reason": reason}),
-        }
-    }
 }
 
-/// The stop reason: tool, each crossed limit with its remaining percent and floor, the reading's
-/// age and source, and how to change the floor.
-pub(super) fn reason(
-    tool: SelectedHost,
-    crossings: &[super::Crossing],
-    age_seconds: u64,
-    source: &str,
-    korean: bool,
-) -> String {
-    let name = tool_name(tool);
-    let detail = crossings
-        .iter()
-        .map(|crossing| {
-            if korean {
-                format!(
-                    "{} 남은 {:.0}%(하한 {}%)",
-                    crossing.limit.label(true),
-                    crossing.remaining_percent,
-                    crossing.floor
-                )
-            } else {
-                format!(
-                    "{} {:.0}% left (floor {}%)",
-                    crossing.limit.label(false),
-                    crossing.remaining_percent,
-                    crossing.floor
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let limit = crossings
-        .first()
-        .map_or(Limit::Weekly, |crossing| crossing.limit);
-    let minutes = age_seconds / 60;
-    if korean {
-        format!(
-            "Hive 사용량 보호가 {name}을(를) 멈춤: {detail}. 기록 {minutes}분 전({source}). 하한 변경: hive usage-guard set --tool {} --limit {} --threshold <0..99>",
-            tool.as_str(),
-            limit.as_str()
-        )
-    } else {
-        format!(
-            "Hive usage guard stopped {name}: {detail}. Reading {minutes} min old ({source}). Change the floor: hive usage-guard set --tool {} --limit {} --threshold <0..99>",
-            tool.as_str(),
-            limit.as_str()
-        )
-    }
+/// Deny one Claude tool call. The turn goes on, so the session itself is never stopped.
+fn deny(reason: &str) -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        },
+    })
 }
 
-/// The notice for a direct call under a floor in `auto`: it continues.
+/// The notice for a direct call at or below a threshold: it continues.
 fn auto_notice(tool: SelectedHost, crossings: &[super::Crossing], korean: bool) -> String {
     let detail = crossings
         .iter()
@@ -202,43 +124,84 @@ fn auto_notice(tool: SelectedHost, crossings: &[super::Crossing], korean: bool) 
 }
 
 /// The one-line notice when a subagent or session start passes without a usable measurement
-/// (OV170-234, decision D2: unknown never stops work).
+/// (OV170-234, decision D2: unknown never holds work back).
 fn unknown_notice(event: Event, korean: bool) -> Value {
     event.notice(if korean {
-        "Hive 사용량 보호: 사용량을 아직 재지 못해 하위 에이전트·세션 시작을 그대로 진행함(멈춤은 실제로 잰 값이 선을 넘었을 때만)"
+        "Hive 사용량 보호: 사용량을 아직 재지 못해 하위 에이전트·세션 시작을 그대로 진행함(시작을 막는 것은 실제로 잰 값이 선을 넘었을 때만)"
     } else {
-        "Hive usage guard: usage is not measured yet, so the subagent or session start goes ahead (it stops only on a measured value past your line)"
+        "Hive usage guard: usage is not measured yet, so the subagent or session start goes ahead (only a measured value past your line holds it back)"
     })
 }
 
-/// The stop answer for a measured value past the user's line before its reset: the number,
-/// the reset time and one command to go on.
-fn subagent_stop(event: Event, tool: SelectedHost, block: &AutoBlock, korean: bool) -> Value {
+/// Why a subagent or session start is held back: the number, the reset time and one command to
+/// go on.
+fn held_reason(tool: SelectedHost, block: &AutoBlock, korean: bool) -> String {
     let name = tool_name(tool);
     let tool = tool.as_str();
-    event.stop(&match (block, korean) {
-        (AutoBlock::WeeklyFloor { remaining_percent, floor_percent, .. }, true) => format!(
-            "Hive 사용량 보호가 하위 에이전트·세션 시작을 멈춤(hive.usage-auto-weekly-floor): {name} 주간 한도 남은 {remaining_percent:.0}%로 정한 선 {floor_percent}% 이하. 직접 시킨 작업은 그대로 할 수 있음. 선 변경: hive usage-guard set --tool {tool} --limit weekly --threshold <0..99>"
+    match block {
+        AutoBlock::WeeklyFloor {
+            remaining_percent,
+            floor_percent,
+            ..
+        } => past_the_line(
+            name,
+            tool,
+            Limit::Weekly,
+            *remaining_percent,
+            *floor_percent,
+            korean,
         ),
-        (AutoBlock::WeeklyFloor { remaining_percent, floor_percent, .. }, false) => format!(
-            "Hive usage guard stopped a subagent or session start (hive.usage-auto-weekly-floor): {name} weekly limit has {remaining_percent:.0}% left, at or below your {floor_percent}% line. Work you ask for directly continues. Change the line: hive usage-guard set --tool {tool} --limit weekly --threshold <0..99>"
+        AutoBlock::Threshold {
+            remaining_percent,
+            floor_percent,
+            ..
+        } => past_the_line(
+            name,
+            tool,
+            Limit::FiveHour,
+            *remaining_percent,
+            *floor_percent,
+            korean,
         ),
-        (AutoBlock::Exhausted { window, resets_at_unix_seconds }, true) => format!(
-            "Hive 사용량 보호가 하위 에이전트·세션 시작을 멈춤(hive.usage-auto-exhausted): {name} {window} 한도 0% 남음, 초기화 {}. 직접 시킨 작업은 그대로 할 수 있음. 초기화 뒤 다시 시도",
-            crate::discord::utc_time(*resets_at_unix_seconds)
-        ),
-        (AutoBlock::Exhausted { window, resets_at_unix_seconds }, false) => format!(
-            "Hive usage guard stopped a subagent or session start (hive.usage-auto-exhausted): {name} {window} limit has 0% left and resets at {}. Work you ask for directly continues. Retry after the reset",
-            crate::discord::utc_time(*resets_at_unix_seconds)
-        ),
-    })
+        AutoBlock::Exhausted {
+            window,
+            resets_at_unix_seconds,
+        } => {
+            let at = crate::discord::utc_time(*resets_at_unix_seconds);
+            if korean {
+                format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음(hive.usage-auto-exhausted): {name} {window} 한도 0% 남음, 초기화 {at}. 직접 시킨 작업은 그대로 할 수 있음. 초기화 뒤 다시 시도")
+            } else {
+                format!("Hive starts no new subagent or session (hive.usage-auto-exhausted): {name} {window} limit has 0% left and resets at {at}. Work you ask for directly continues. Retry after the reset")
+            }
+        }
+    }
 }
 
-/// The automatic judgment for a subagent or session start in `auto` (OV170-234, decision D2).
-/// It stops only when a measured value is past the user's line and that limit has not reset
+fn past_the_line(
+    name: &str,
+    tool: &str,
+    limit: Limit,
+    remaining: f64,
+    floor: u8,
+    korean: bool,
+) -> String {
+    let code = match limit {
+        Limit::Weekly => "hive.usage-auto-weekly-floor",
+        Limit::FiveHour => "hive.usage-auto-threshold",
+    };
+    let (label, limit) = (limit.label(korean), limit.as_str());
+    if korean {
+        format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음({code}): {name} {label} 남은 {remaining:.0}%로 정한 선 {floor}% 이하. 직접 시킨 작업은 그대로 할 수 있음. 선 변경: hive usage-guard set --tool {tool} --limit {limit} --threshold <0..99>")
+    } else {
+        format!("Hive starts no new subagent or session ({code}): {name} {label} has {remaining:.0}% left, at or below your {floor}% line. Work you ask for directly continues. Change the line: hive usage-guard set --tool {tool} --limit {limit} --threshold <0..99>")
+    }
+}
+
+/// The automatic judgment for a subagent or session start (OV170-234, decision D2). It is held
+/// back only when a measured value is past the user's line and that limit has not reset
 /// yet; the reading's age does not matter, because use inside one window only grows. No
 /// reading, no limit with a future reset, or a value that cannot be judged passes with a
-/// one-line notice. Pacing alone (a low 5-hour limit that resets soon) never stops it.
+/// one-line notice. Pacing alone (a low 5-hour limit that resets soon) never holds it back.
 fn subagent(
     event: Event,
     config: &UserSetupConfig,
@@ -292,17 +255,19 @@ fn subagent(
     if windows.is_empty() {
         return unknown_notice(event, korean);
     }
-    match evaluate_auto(
-        &windows,
-        &[],
-        now,
-        &guard.auto_settings(tool.as_str()),
-        guard.weekly_floor(tool.as_str(), None),
-    ) {
-        Ok(decision) => match decision.block {
-            Some(block) => subagent_stop(event, tool, &block, korean),
-            None => event.pass(),
-        },
+    let view = AutoView::from_preferences(guard, tool.as_str(), None, None);
+    match view.judge(&windows, &[], now) {
+        Ok(mut decision) => {
+            // A wait for the reset is pacing; here only the user's own line counts.
+            decision.wait = None;
+            decision
+                .hold_at_threshold(&windows, view.five_hour_threshold, None)
+                .block
+                .map_or_else(
+                    || event.pass(),
+                    |block| deny(&held_reason(tool, &block, korean)),
+                )
+        }
         Err(_) => unknown_notice(event, korean),
     }
 }
@@ -351,7 +316,7 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
         return event.pass();
     };
     let tool = event.tool();
-    if !config.selected_hosts.contains(&tool) || !stop_enabled(&config.usage_guard) {
+    if !config.selected_hosts.contains(&tool) || !config.usage_guard.thresholds_enabled() {
         return event.pass();
     }
     // `hive usage session --action disable` turns the guard off for that session (OV170-234).
@@ -365,36 +330,13 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
             return event.pass();
         }
     }
-    let limits = effective_limits(&config.usage_guard, tool);
     let stored = with_hook_limits(event, input, reading::read(user_root, tool.as_str()), now);
-    let (mode, source) = config.usage_guard.effective_mode(tool.as_str());
-    // `auto` with a chosen mode judges subagent starts here (OV170-172); every other `auto`
-    // stays quiet because `floor_stop_enabled` keeps typed requests from floor stops (OV170-165).
-    if mode == GuardMode::Auto && source != ModeSource::PendingQuestion {
-        if event.starts_subagent(input) {
-            return subagent(event, &config, input, user_root, stored.as_ref(), now);
-        }
-        return match evaluate(&limits, stored.as_ref(), now) {
-            Verdict::Below(crossings) => {
-                event.notice(&auto_notice(tool, &crossings, korean(&config)))
-            }
-            Verdict::Above | Verdict::Unknown(_) => event.pass(),
-        };
+    if event.starts_subagent(input) {
+        return subagent(event, &config, input, user_root, stored.as_ref(), now);
     }
-    if !floor_stop_enabled(&config.usage_guard, tool) {
-        return event.pass();
-    }
+    let limits = effective_limits(&config.usage_guard, tool);
     match evaluate(&limits, stored.as_ref(), now) {
-        Verdict::Below(crossings) => {
-            let stored = stored.expect("a crossing has a reading");
-            event.stop(&reason(
-                tool,
-                &crossings,
-                stored.age(now),
-                &stored.source,
-                korean(&config),
-            ))
-        }
+        Verdict::Below(crossings) => event.notice(&auto_notice(tool, &crossings, korean(&config))),
         Verdict::Above | Verdict::Unknown(_) => event.pass(),
     }
 }

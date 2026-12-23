@@ -80,52 +80,57 @@ fn set_stop_percent(fixture: &Fixture, percent: u8) {
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 
-/// Plan test 49: with no measurement, every automatic kind is refused by this one function and
-/// no permit exists, while the same request typed by the user only warns. No automatic path
-/// passes on `hive.usage-observation-warning`. A Claude session's fix is a fresh relay.
+/// Plan test 49 and UM-3: without a measurement a typed request only warns, and so do a run
+/// resume and a loop (OV160-013 U1). Every other automatic kind is refused by this one
+/// function without a permit; a Claude session's fix is a fresh relay.
 #[test]
-fn forty_nine_every_kind_refuses_a_missing_measurement_in_both_modes() {
-    for mode in ["auto", "hard-cap"] {
-        let fixture = fixture(Some(mode), None);
-        let direct = enforce(&arguments(&fixture)).unwrap();
-        assert_eq!(direct.code, "hive.usage-observation-warning", "{mode}");
-        for kind in AutomaticKind::ALL {
-            let code = refusal_code(authorize(&fixture, kind, "work-1"));
-            assert_eq!(code, relay::RELAY_REQUIRED, "{mode} {}", kind.as_str());
-        }
-        assert_eq!(permits(&fixture), 0, "{mode}");
-    }
-}
-
-/// Plan tests 33 and 59 with OV170-172: while the mode question waits, the paths that existed
-/// before 0.17.0 keep warn-and-continue; the new paths are refused.
-#[test]
-fn pending_question_keeps_old_paths_and_refuses_new_ones() {
-    let fixture = fixture(None, None);
+fn forty_nine_a_missing_measurement_warns_old_paths_and_refuses_the_others() {
+    let fixture = fixture(None);
+    let direct = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(direct.code, "hive.usage-observation-warning");
+    let mut issued = 0;
     for kind in AutomaticKind::ALL {
         let answer = authorize(&fixture, kind, "work-1");
-        match kind {
-            AutomaticKind::RunResume | AutomaticKind::LoopIteration | AutomaticKind::Lane => {
-                let answer = answer.unwrap();
-                assert_eq!(
-                    answer.preflight.result.code,
-                    "hive.usage-observation-warning"
-                );
-                assert_eq!(
-                    answer.permit.unwrap().usage_code,
-                    "hive.usage-observation-warning"
-                );
-            }
-            _ => assert_eq!(refusal_code(answer), relay::RELAY_REQUIRED, "{kind:?}"),
+        if kind.goes_on_unmeasured() {
+            issued += 1;
+            assert_eq!(
+                answer.unwrap().permit.unwrap().usage_code,
+                "hive.usage-observation-warning"
+            );
+        } else {
+            assert_eq!(refusal_code(answer), relay::RELAY_REQUIRED, "{kind:?}");
         }
     }
+    assert_eq!((issued, permits(&fixture)), (2, 2));
+}
+
+/// UM-2: every automatic kind is refused at a threshold, and none gets a permit.
+#[test]
+fn um_2_every_kind_is_refused_at_a_threshold() {
+    let fixture = fixture(None);
+    for (windows, code) in [
+        (
+            [("session", 300, 20.0, 120), ("weekly", 10_080, 80.0, 120)],
+            "hive.usage-auto-threshold",
+        ),
+        (
+            [("session", 300, 80.0, 120), ("weekly", 10_080, 20.0, 120)],
+            "hive.usage-auto-weekly-floor",
+        ),
+    ] {
+        capture(fixture.project.path(), &windows);
+        for kind in AutomaticKind::ALL {
+            assert_eq!(refusal_code(authorize(&fixture, kind, "work-1")), code);
+        }
+    }
+    assert_eq!(permits(&fixture), 0);
 }
 
 /// Plan test 50: a typed request's pass is not a permit for the work it hands on. The
 /// delegation is checked again when it starts and refused once the measurement is old.
 #[test]
 fn fifty_a_typed_request_pass_never_covers_its_delegation() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     capture(fixture.project.path(), HEALTHY);
     let direct = enforce(&arguments(&fixture)).unwrap();
     assert_eq!(direct.code, "hive.usage-allowed");
@@ -146,7 +151,7 @@ fn fifty_a_typed_request_pass_never_covers_its_delegation() {
 /// 60 seconds and under the same policy.
 #[test]
 fn fifty_one_reuse_policy_change_expiry_and_other_sessions_are_refused() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let user = fixture.user.path().to_path_buf();
     capture(fixture.project.path(), HEALTHY);
     let answer = authorize(&fixture, AutomaticKind::Slot, "task-a").unwrap();
@@ -213,7 +218,7 @@ fn fifty_one_reuse_policy_change_expiry_and_other_sessions_are_refused() {
 /// A fresh relay of the own session passes with at most the relayed slot ceiling.
 #[test]
 fn seventy_one_relay_age_absence_and_other_sessions_are_refused() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let user = fixture.user.path().to_path_buf();
     let project = fixture.project.path();
     assert_eq!(
@@ -245,7 +250,7 @@ fn seventy_one_relay_age_absence_and_other_sessions_are_refused() {
 /// the `auto` code; a healthy measurement gives a permit bound to the work.
 #[test]
 fn loop_iteration_and_run_resume_follow_the_auto_answer() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     capture(
         fixture.project.path(),
         &[("session", 300, 90.0, 60), ("weekly", 10_080, 4.0, 120)],
@@ -256,8 +261,7 @@ fn loop_iteration_and_run_resume_follow_the_auto_answer() {
             "hive.usage-auto-weekly-floor"
         );
     }
-    // A fresh session: a jump from 4% to 80% left in one session is the reset guard's case.
-    let fixture = super::super::auto_mode::tests::fixture(Some("auto"), None);
+    // A refilled limit starts automatic work again in the same session.
     capture(fixture.project.path(), HEALTHY);
     let answer = authorize(&fixture, AutomaticKind::LoopIteration, "run-1:exec").unwrap();
     let permit = answer.permit.unwrap_or_else(|| {
@@ -274,7 +278,7 @@ fn loop_iteration_and_run_resume_follow_the_auto_answer() {
 /// The user's own choices stay passes and are recorded on the permit.
 #[test]
 fn a_session_opt_out_still_passes_and_is_recorded() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let session = super::super::control_session(&super::super::SessionArguments {
         target: fixture.project.path().into(),
         binding: ParsedBinding {
@@ -285,8 +289,6 @@ fn a_session_opt_out_still_passes_and_is_recorded() {
         host: Some("claude".into()),
         action: super::super::SessionAction::Disable,
         confirm_disable: true,
-        confirm_reset_guard_disable: false,
-        confirm_zero_quota_guard_disable: false,
     })
     .unwrap();
     assert_eq!(session.exit_code, 0, "{}", session.message);
@@ -300,7 +302,7 @@ fn a_session_opt_out_still_passes_and_is_recorded() {
 /// `hive usage authorize` and `consume`: blocked answers have their own code and exit 3.
 #[test]
 fn the_command_issues_and_spends_one_permit() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let base = |extra: &[&str]| {
         let mut list = extra
             .iter()
@@ -358,7 +360,7 @@ fn the_command_issues_and_spends_one_permit() {
 /// Old permits are removed when a new one is issued; current ones stay.
 #[test]
 fn permits_an_hour_past_expiry_are_pruned() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     capture(fixture.project.path(), HEALTHY);
     let old = authorize(&fixture, AutomaticKind::Slot, "old")
         .unwrap()
@@ -387,7 +389,7 @@ fn permits_an_hour_past_expiry_are_pruned() {
 /// session, found from the folder the tool runs in; never one of another session or kind.
 #[test]
 fn the_hook_spends_one_subagent_permit_of_its_own_session() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let user = fixture.user.path().to_path_buf();
     capture(fixture.project.path(), HEALTHY);
     let nested = fixture.project.path().join("src/deep");
@@ -413,37 +415,12 @@ fn the_hook_spends_one_subagent_permit_of_its_own_session() {
     assert!(!spend_hook_permit(&nested, &user, "claude", SESSION, now()));
 }
 
-/// Design "실행 중 감시의 중단 요청": a session that was given an automatic permit is one the
-/// live monitor may interrupt in `auto`; a subagent permit or another session does not count.
-#[test]
-fn a_session_with_an_automatic_permit_is_marked_for_the_monitor() {
-    let fixture = fixture(Some("auto"), None);
-    capture(fixture.project.path(), HEALTHY);
-    let target = PinnedTarget::open(fixture.project.path()).unwrap();
-    let digest = session_digest("claude", SESSION, 1);
-    assert!(!session_ran_automatic(&target, &digest, now()));
-    authorize(&fixture, AutomaticKind::Subagent, "agent-1").unwrap();
-    assert!(!session_ran_automatic(&target, &digest, now()));
-    authorize(&fixture, AutomaticKind::LoopIteration, "loop-1").unwrap();
-    assert!(session_ran_automatic(&target, &digest, now()));
-    assert!(!session_ran_automatic(
-        &target,
-        &session_digest("claude", "other", 1),
-        now()
-    ));
-    assert!(!session_ran_automatic(
-        &target,
-        &digest,
-        now() + PERMIT_SECONDS + PRUNE_AFTER_SECONDS + 1
-    ));
-}
-
 /// OV170-188: every automatic kind stops below 10% free space and without a measurement, even
 /// with healthy usage, and issues no permit; at the floor it passes as before.
 #[test]
 fn the_disk_floor_refuses_every_automatic_kind() {
     use hive_core::disk_floor::DiskSpace;
-    let fixture = super::super::auto_mode::tests::fixture(Some("auto"), None);
+    let fixture = super::super::auto_mode::tests::fixture(None);
     capture(fixture.project.path(), HEALTHY);
     let space = |available_bytes| {
         Some(Ok(DiskSpace {

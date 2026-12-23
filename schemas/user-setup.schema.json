@@ -381,14 +381,8 @@
           "maximum": 24,
           "default": 12
         },
-        "mode": {
-          "$ref": "#/$defs/usage_guard_mode"
-        },
         "auto": {
           "$ref": "#/$defs/usage_guard_auto"
-        },
-        "mode_question_pending": {
-          "type": "boolean"
         },
         "quota_reset_guard_enabled": {
           "type": "boolean",
@@ -466,8 +460,6 @@
             "properties": {
               "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
               "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
-              "desktop_stop": { "type": "boolean" },
-              "mode": { "$ref": "#/$defs/usage_guard_mode" },
               "auto": { "$ref": "#/$defs/usage_guard_auto" }
             }
           },
@@ -679,13 +671,6 @@
         "stop_remaining_percent"
       ]
     },
-    "usage_guard_mode": {
-      "description": "auto paces automatic work by remaining usage and reset times; hard-cap stops at a fixed remaining percent.",
-      "enum": [
-        "auto",
-        "hard-cap"
-      ]
-    },
     "usage_guard_auto": {
       "type": "object",
       "additionalProperties": false,
@@ -857,14 +842,8 @@
           "maximum": 24,
           "default": 12
         },
-        "mode": {
-          "$ref": "#/$defs/usage_guard_mode"
-        },
         "auto": {
           "$ref": "#/$defs/usage_guard_auto"
-        },
-        "mode_question_pending": {
-          "type": "boolean"
         },
         "project_overrides": {
           "type": "object",
@@ -938,8 +917,6 @@
             "properties": {
               "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
               "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
-              "desktop_stop": { "type": "boolean" },
-              "mode": { "$ref": "#/$defs/usage_guard_mode" },
               "auto": { "$ref": "#/$defs/usage_guard_auto" }
             }
           },
@@ -1139,12 +1116,15 @@
               "type": "boolean"
             },
             "reset_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "zero_quota_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "observation_failure": {
+              "description": "An older choice: read and kept, without effect.",
               "enum": [
                 "warn",
                 "block"
@@ -1166,15 +1146,19 @@
               "type": "boolean"
             },
             "threshold_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "reset_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "zero_quota_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "observation_failure": {
+              "description": "An older choice: read and kept, without effect.",
               "enum": [
                 "warn",
                 "stop"
@@ -1190,6 +1174,7 @@
           ]
         },
         "popup_enabled": {
+          "description": "An older choice: read and kept, without effect.",
           "type": "boolean",
           "default": false
         }

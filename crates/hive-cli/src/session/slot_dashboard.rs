@@ -21,11 +21,11 @@ use std::path::Path;
 #[cfg(test)]
 pub(super) const STATE_FILE_NAME: &str = dashboard::STATE_FILE;
 
-/// Usage codes of the weekly floor and exhausted limits: OV170-111 sends their notice.
-const HALT_CODES: [&str; 3] = [
+/// Usage codes of a reached threshold and of used-up limits: OV170-111 sends their notice.
+const HELD_CODES: [&str; 3] = [
     "hive.usage-auto-weekly-floor",
+    "hive.usage-auto-threshold",
     "hive.usage-auto-exhausted",
-    "hive.usage-quota-exhausted",
 ];
 
 /// The dashboard settings and language saved in the user setup (`--user-root`, else the
@@ -63,7 +63,7 @@ pub(super) fn settings(user_root: Option<&Path>) -> (Settings, bool) {
 /// The `auto` reading a claim made: the bundle's state, or the usage refusal's code.
 pub(super) fn auto_snapshot(bundle: Option<&Value>, code: &str) -> AutoSnapshot {
     let halted =
-        HALT_CODES.contains(&code) || bundle.is_some_and(|bundle| bundle["block"].is_object());
+        HELD_CODES.contains(&code) || bundle.is_some_and(|bundle| bundle["block"].is_object());
     let Some(bundle) = bundle.filter(|bundle| bundle["state"].is_string()) else {
         return AutoSnapshot {
             state: if halted { "stopped" } else { "unknown" }.to_owned(),

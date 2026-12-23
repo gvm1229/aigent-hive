@@ -1,10 +1,6 @@
 use crate::run::AdapterError;
-use hive_core::sha256_digest;
 use hive_core::usage_guard::{detect_usage_reset, official_recovery_signal, UsageSnapshot};
 use serde::{Deserialize, Serialize};
-
-/// `control_error` and `stop_error` when Codex Desktop stop over `codex-ipc` is off.
-pub(crate) const DESKTOP_STOP_OFF: &str = "desktop-stop-off";
 
 pub(super) const POLL_SECONDS: u64 = 15;
 pub(super) const BLIND_SECONDS: u64 = 60;
@@ -12,17 +8,6 @@ pub(super) const BLIND_SECONDS: u64 = 60;
 pub(super) const STALL_SECONDS: u64 = 30;
 /// After such a pause the host app needs time to come back before readings count again.
 pub(super) const RESUME_GRACE_SECONDS: u64 = 120;
-/// A sensor incident that stopped no turn is not repeated within this window (OV170-078).
-pub(super) const SENSOR_REPEAT_SECONDS: u64 = 1800;
-/// Without desktop control an outage is reported once, then again at most daily.
-pub(super) const UNAVAILABLE_REPEAT_SECONDS: u64 = 86_400;
-/// An idle reset record never replaces another incident whose stop is this recent and unfinished.
-pub(super) const IDLE_RESET_OVERWRITE_SECONDS: u64 = 60;
-/// `Incident::stop_method` of a reset that needed no stop.
-pub(super) const IDLE_RESET_STOP_METHOD: &str = "not-needed";
-/// `Incident::notification` of a reset that needed no stop: no Discord notice is sent.
-pub(super) const IDLE_RESET_NOTIFICATION: &str = "not-sent";
-
 /// Monotonic controller deadlines, independent of the sensor worker and wall clock.
 pub(super) struct Cadence {
     pub next_sample: std::time::Duration,
@@ -75,8 +60,9 @@ impl Cadence {
     }
 }
 
+/// What the monitor measured last and what it noticed. Records of an earlier Hive may carry
+/// more fields, such as stop requests; they are ignored and not written again (ADR-0032).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct MonitorState {
     pub schema_version: u8,
     pub generation: u64,
@@ -96,13 +82,11 @@ pub(super) struct MonitorState {
     pub controller_identity: Option<String>,
     #[serde(default)]
     pub runtime_version: Option<String>,
-    pub incident: Option<Incident>,
-    #[serde(default)]
-    pub sensor_outage_stopped_at: Option<u64>,
+    /// The latest reset, measurement gap or monitor error, for `status` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<Event>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation_outage_noticed_at: Option<u64>,
-    #[serde(default)]
-    pub last_reset_dispatched_at: Option<u64>,
     #[serde(default)]
     pub observation_count: u64,
     #[serde(default)]
@@ -117,165 +101,23 @@ pub(super) struct MonitorState {
     pub consecutive_query_failures: u64,
     #[serde(default)]
     pub query_elapsed_ms: Option<u64>,
-    #[serde(default)]
-    pub control_connected: bool,
-    /// When an alert was last raised while the control link was down (one per episode).
-    #[serde(default)]
-    pub unavailable_alerted_at: Option<u64>,
     /// Wall time of the last detected sleep/freeze resume.
     #[serde(default)]
     pub resumed_at: Option<u64>,
     #[serde(default)]
-    pub desktop_version: Option<String>,
-    #[serde(default)]
-    pub control_compatibility: Option<String>,
-    #[serde(default)]
-    pub control_stage: Option<String>,
-    #[serde(default)]
-    pub control_error: Option<String>,
-    #[serde(default)]
-    pub control_stopping: bool,
-    #[serde(default)]
-    pub active_turns: u64,
-    #[serde(default)]
-    pub activity_observed_at: Option<u64>,
-    #[serde(default)]
-    pub known_sessions: u64,
-    #[serde(default)]
-    pub unknown_sessions: u64,
-    #[serde(default)]
     pub app_alive: bool,
-    #[serde(default)]
-    pub threshold_receipts: Vec<super::threshold::Receipt>,
-    #[serde(default)]
-    pub threshold_policy_errors: u64,
-    /// The latest usage-guard notice Discord did not receive (OV170-053).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undelivered_notice: Option<super::alert::UndeliveredNotice>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Incident {
-    pub digest: String,
-    #[serde(default)]
-    pub stop_dispatched_at: Option<u64>,
-    #[serde(default)]
-    pub stop_finished_at: Option<u64>,
+/// One thing the monitor noticed. It is a record: nothing is stopped and no notice is sent for it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct Event {
     pub reason: String,
     pub detected_at: u64,
     #[serde(default)]
-    pub detected_at_ms: Option<u64>,
-    pub stop_method: String,
-    // Read-only compatibility for earlier incidents. No app-termination action exists.
-    pub termination_verified: bool,
-    #[serde(default)]
-    pub termination_elapsed_ms: Option<u64>,
-    #[serde(default)]
-    pub targeted_processes: Option<u64>,
-    #[serde(default)]
-    pub last_verified_scope: Option<String>,
-    #[serde(default)]
-    pub confirmed_termination: Option<TerminationReceipt>,
-    pub notification: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub policy_suppressed: bool,
-    #[serde(default)]
-    pub stop_confirmed: bool,
-    #[serde(default)]
-    pub stop_error: Option<String>,
-    #[serde(default)]
-    pub targeted_turns: u64,
-    #[serde(default)]
-    pub confirmed_turns: u64,
-    #[serde(default)]
-    pub confirmed_stop: Option<SessionStopReceipt>,
-    #[serde(default)]
-    pub last_verified_session_scope: Option<String>,
-    #[serde(default)]
-    pub target_sessions: Option<Vec<String>>,
-    #[serde(default)]
-    pub threshold_details: Vec<super::threshold::Receipt>,
-    #[serde(default)]
     pub query_error: Option<String>,
-    /// Which limits reset (`five-hour`, `weekly`, `provider`); empty for other incidents.
+    /// Which limits reset (`five-hour`, `weekly`, `provider`); empty for other events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reset_windows: Vec<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SessionStopReceipt {
-    pub completed_at: u64,
-    pub scope_digest: String,
-    pub targeted_turns: u64,
-    pub elapsed_ms: u64,
-    pub request_ms: u64,
-    pub app_alive: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct TerminationReceipt {
-    pub completed_at: u64,
-    pub scope_digest: String,
-    pub targeted_processes: u64,
-    pub elapsed_ms: u64,
-}
-
-impl Incident {
-    pub fn record_session_stop(&mut self, packet: &serde_json::Value, at: u64) {
-        if self.stop_finished_at.is_some() {
-            return;
-        }
-        if packet["finished"] == true {
-            self.stop_finished_at = Some(at);
-        }
-        self.stop_method = "desktop-session-interrupt".into();
-        self.targeted_turns = packet["targeted"].as_u64().unwrap_or_default();
-        self.confirmed_turns = packet["confirmed"].as_u64().unwrap_or_default();
-        let elapsed = packet["elapsed_ms"].as_u64().unwrap_or(u64::MAX);
-        let request = packet["request_ms"].as_u64().unwrap_or(u64::MAX);
-        let scope = packet["scope_digest"].as_str().unwrap_or_default();
-        let scope_valid = scope.len() == 71
-            && scope.starts_with("sha256:")
-            && scope[7..].bytes().all(|b| b.is_ascii_hexdigit());
-        let verified = scope_valid
-            && packet["verified"] == true
-            && self.targeted_turns > 0
-            && self.targeted_turns == self.confirmed_turns
-            && packet["app_alive"] == true
-            && packet["unknown_sessions"] == 0
-            && packet["active_turns"] == 0;
-        self.stop_confirmed = verified
-            && (elapsed <= 5000 && request <= 2000
-                || self
-                    .last_verified_session_scope
-                    .as_ref()
-                    .is_some_and(|saved| saved == scope));
-        self.stop_error = if self.stop_confirmed {
-            None
-        } else if elapsed > 5000 && packet["unknown_sessions"].as_u64().unwrap_or(1) > 0 {
-            Some("session-scope-unverified".into())
-        } else if request > 2000 && elapsed > 2000 {
-            Some("session-stop-request-late".into())
-        } else if elapsed > 5000 {
-            Some("session-stop-unconfirmed".into())
-        } else {
-            None
-        };
-        if verified && elapsed <= 5000 && request <= 2000 {
-            self.last_verified_session_scope = Some(scope.into());
-            self.confirmed_stop.get_or_insert(SessionStopReceipt {
-                completed_at: at,
-                scope_digest: scope.into(),
-                targeted_turns: self.targeted_turns,
-                elapsed_ms: elapsed,
-                request_ms: request,
-                app_alive: true,
-            });
-        }
-    }
 }
 
 impl MonitorState {
@@ -306,7 +148,7 @@ impl MonitorState {
     }
     /// Like `record_query`, but the first reading after a monitor start or upgrade only
     /// re-baselines: a baseline saved by an earlier process (or an older monitor copy) is never
-    /// compared, so it cannot raise a reset or rollover incident. A failed reading keeps the
+    /// compared, so it cannot record a reset. A failed reading keeps the
     /// saved baseline for the next try (OV170-053 follow-up).
     pub fn record_query_after_start(
         &mut self,
@@ -347,50 +189,6 @@ impl MonitorState {
         windows.sort();
         windows.dedup();
         windows
-    }
-
-    /// Record a reset that needed no stop: no known running work, or no desktop control link
-    /// to know it. The record is an incident that is already finished and never notified, so
-    /// no stop request and no Discord notice follow. An unfinished stop of another incident is
-    /// never overwritten.
-    fn record_idle_reset(&mut self, reason: &str, windows: &[String], now: u64) {
-        if self.incident.as_ref().is_some_and(|incident| {
-            !incident.policy_suppressed
-                && incident.stop_finished_at.is_none()
-                && incident
-                    .stop_dispatched_at
-                    .is_none_or(|sent| now.saturating_sub(sent) < IDLE_RESET_OVERWRITE_SECONDS)
-        }) {
-            return;
-        }
-        let control_connected = self.control_connected;
-        let unavailable = self.control_unavailable_reason();
-        self.halt(reason, now);
-        if let Some(incident) = self.incident.as_mut() {
-            incident.reset_windows = windows.to_vec();
-            incident.stop_dispatched_at = Some(now);
-            incident.stop_finished_at = Some(now);
-            IDLE_RESET_STOP_METHOD.clone_into(&mut incident.stop_method);
-            IDLE_RESET_NOTIFICATION.clone_into(&mut incident.notification);
-            incident.stop_error = Some(
-                if control_connected {
-                    "no-known-running-work"
-                } else {
-                    unavailable
-                }
-                .to_owned(),
-            );
-        }
-    }
-
-    /// Why no desktop control is connected: the user left Codex Desktop stop off
-    /// (`desktop-stop-off`, OV170-053 fix 3) or the connection is down.
-    pub fn control_unavailable_reason(&self) -> &'static str {
-        if self.control_error.as_deref() == Some(DESKTOP_STOP_OFF) {
-            DESKTOP_STOP_OFF
-        } else {
-            "desktop-control-unavailable"
-        }
     }
 
     pub fn new() -> Self {
@@ -441,41 +239,13 @@ impl MonitorState {
         self.observation_gap(true, at)
     }
 
-    pub fn halt(&mut self, reason: &str, now: u64) {
+    pub fn record_event(&mut self, reason: &str, now: u64, reset_windows: Vec<String>) {
         self.generation = self.generation.saturating_add(1);
-        let digest = sha256_digest(
-            format!(
-                "{}:{reason}:{now}:{:?}",
-                self.generation, self.account_digest
-            )
-            .as_bytes(),
-        );
-        self.incident = Some(Incident {
-            digest,
-            stop_dispatched_at: None,
-            stop_finished_at: None,
+        self.event = Some(Event {
             reason: reason.to_owned(),
             detected_at: now,
-            detected_at_ms: None,
-            stop_method: "pending".to_owned(),
-            termination_verified: false,
-            termination_elapsed_ms: None,
-            targeted_processes: None,
-            last_verified_scope: None,
-            confirmed_termination: None,
-            notification: "pending".to_owned(),
-            policy_suppressed: false,
-            stop_confirmed: false,
-            stop_error: (!self.control_connected)
-                .then(|| self.control_unavailable_reason().to_owned()),
-            targeted_turns: 0,
-            confirmed_turns: 0,
-            confirmed_stop: None,
-            last_verified_session_scope: None,
-            target_sessions: None,
-            threshold_details: Vec::new(),
             query_error: self.last_query_error.clone(),
-            reset_windows: Vec::new(),
+            reset_windows,
         });
     }
 
@@ -530,7 +300,6 @@ impl MonitorState {
                 return Err(invalid("account-change-requires-independent-observation"));
             }
             self.baseline.clear();
-            self.threshold_receipts.clear();
         }
         if !self.baseline.is_empty() {
             if (current.len() != self.baseline.len()
@@ -578,19 +347,7 @@ impl MonitorState {
             // A provider-confirmed new period also detects a refill hidden by fast consumption.
             let reset_windows = self.reset_windows(current);
             if !reset_windows.is_empty() {
-                self.threshold_receipts.clear();
-                // A reset only needs a stop while known work runs: the turn count comes from a
-                // connected desktop control link. Without known running work nothing was asked
-                // to stop, so no notice is sent; the reset is only recorded (OV170-053 follow-up).
-                let reason = reset_reason(&reset_windows);
-                if self.control_connected && self.active_turns > 0 {
-                    self.halt(reason, now);
-                    if let Some(incident) = self.incident.as_mut() {
-                        incident.reset_windows.clone_from(&reset_windows);
-                    }
-                } else {
-                    self.record_idle_reset(reason, &reset_windows, now);
-                }
+                self.record_event(reset_reason(&reset_windows), now, reset_windows);
             }
         }
         self.account_digest = Some(first.account_scope_digest.clone());
@@ -609,11 +366,7 @@ impl MonitorState {
             }
         }
         self.baseline = next;
-        self.sensor_outage_stopped_at = None;
         self.observation_outage_noticed_at = None;
-        if self.control_connected {
-            self.unavailable_alerted_at = None;
-        }
         self.last_success = Some(now);
         if self
             .observation_watch_started_at
@@ -625,45 +378,6 @@ impl MonitorState {
         Ok(())
     }
 
-    /// Whether a blind-sensor alert is due (OV170-078). A reset uses known running work only.
-    ///
-    /// `active_turns` is refreshed only while the app control link is up, so with the link down
-    /// the turn count is unknown and may be running. Hive can then neither verify nor stop, so
-    /// it sends one "check manually" alert per continuous unavailable episode: again only after
-    /// a healthy observation with control reconnected, or 24 hours after the last one (a fixed
-    /// interval, so no time zone decides when a reminder lands). With control up, an alert
-    /// needs a running turn.
-    fn alert_due(&self, at: u64) -> bool {
-        if !self.control_connected {
-            return self
-                .unavailable_alerted_at
-                .is_none_or(|sent| at.saturating_sub(sent) >= UNAVAILABLE_REPEAT_SECONDS);
-        }
-        self.active_turns > 0
-    }
-
-    fn mark_unavailable_alert(&mut self, at: u64) {
-        if !self.control_connected {
-            self.unavailable_alerted_at = Some(at);
-        }
-    }
-
-    /// A blind sensor matters only while a turn may run. Sensor timeouts right after a
-    /// sleep/wake are the host waking up, not an outage, and a sensor incident that stopped
-    /// nothing is not repeated for a while (OV170-078).
-    fn sensor_alert_due(&self, at: u64) -> bool {
-        let waking = self
-            .resumed_at
-            .is_some_and(|resumed| at < resumed.saturating_add(RESUME_GRACE_SECONDS));
-        !waking
-            && self.alert_due(at)
-            && !self.incident.as_ref().is_some_and(|incident| {
-                incident.reason == "sensor-unresponsive"
-                    && incident.targeted_turns == 0
-                    && at.saturating_sub(incident.detected_at) < SENSOR_REPEAT_SECONDS
-            })
-    }
-
     /// Forget the pause after a sleep or freeze so the next gap starts now.
     pub fn rearm_after_stall(&mut self, at: u64, uptime: Option<u64>) {
         self.resumed_at = Some(at);
@@ -673,105 +387,34 @@ impl MonitorState {
         }
     }
 
+    /// Record a measurement gap once until the next good reading. Timeouts right after a
+    /// sleep/wake are the host waking up, not an outage (OV170-078).
     pub fn observation_warning(&mut self, at: u64) {
-        if self.sensor_outage_stopped_at.is_none()
-            && self.observation_outage_noticed_at.is_none()
-            && self.sensor_alert_due(at)
-        {
+        let waking = self
+            .resumed_at
+            .is_some_and(|resumed| at < resumed.saturating_add(RESUME_GRACE_SECONDS));
+        if self.observation_outage_noticed_at.is_none() && !waking {
             self.observation_outage_noticed_at = Some(at);
-            if self.stop_in_progress(at) {
-                return;
-            }
-            self.halt("sensor-unresponsive", at);
-            self.mark_unavailable_alert(at);
-            self.suppress_pending();
+            self.record_event("sensor-unresponsive", at, Vec::new());
         }
     }
 
-    /// Whether a stop Hive asked for is still waiting for its result; its record must stay.
-    fn stop_in_progress(&self, at: u64) -> bool {
-        self.incident.as_ref().is_some_and(|incident| {
-            !incident.policy_suppressed
-                && incident.stop_finished_at.is_none()
-                && incident
-                    .stop_dispatched_at
-                    .is_some_and(|sent| at.saturating_sub(sent) < IDLE_RESET_OVERWRITE_SECONDS)
-        })
-    }
-
+    /// Record a controller error once until the next good reading.
     pub fn controller_warning(&mut self, at: u64) {
-        if self.incident.as_ref().is_some_and(|incident| {
-            incident.reason == "monitor-fault"
+        if self.event.as_ref().is_some_and(|event| {
+            event.reason == "monitor-fault"
                 && self
                     .last_success
-                    .is_none_or(|good| good <= incident.detected_at)
+                    .is_none_or(|good| good <= event.detected_at)
         }) {
             return;
         }
-        if self.stop_in_progress(at) {
-            return;
-        }
-        self.halt("monitor-fault", at);
-        self.suppress_pending();
-    }
-
-    pub fn suppress_pending(&mut self) {
-        if let Some(incident) = self
-            .incident
-            .as_mut()
-            .filter(|incident| incident.stop_dispatched_at.is_none())
-        {
-            incident.policy_suppressed = true;
-            "not-requested".clone_into(&mut incident.stop_method);
-            "suppressed".clone_into(&mut incident.notification);
-            self.threshold_receipts.retain(|receipt| receipt.confirmed);
-        }
-    }
-
-    pub fn reset_already_dispatched(
-        &self,
-        current: &[UsageSnapshot],
-        previous: &[UsageSnapshot],
-    ) -> bool {
-        let Some(at) = self
-            .last_reset_dispatched_at
-            .and_then(|at| i64::try_from(at).ok())
-        else {
-            return false;
-        };
-        !current.is_empty()
-            && current.iter().all(|fresh| {
-                let Some(old) = previous.iter().find(|old| same_window(fresh, old)) else {
-                    return false;
-                };
-                self.baseline.iter().any(|observed| {
-                    same_window(fresh, observed)
-                        && old.measured_at_unix_seconds <= at
-                        && observed.measured_at_unix_seconds >= at
-                        && fresh.measured_at_unix_seconds >= observed.measured_at_unix_seconds
-                        && fresh
-                            .resets_at_unix_seconds
-                            .abs_diff(observed.resets_at_unix_seconds)
-                            <= 2
-                        && (0.0..=100.0).contains(&observed.remaining_percent)
-                        && fresh.remaining_percent <= observed.remaining_percent
-                })
-            })
+        self.record_event("monitor-fault", at, Vec::new());
     }
 
     pub fn migrate(&mut self) -> Result<(), AdapterError> {
         match self.schema_version {
             1 | 2 => {
-                // Earlier notices are history, never permission to stop a resumed run.
-                if let Some(incident) = &mut self.incident {
-                    incident.stop_dispatched_at = Some(incident.detected_at);
-                    incident.stop_finished_at = Some(incident.detected_at);
-                    if is_reset_reason(&incident.reason) {
-                        self.last_reset_dispatched_at = Some(incident.detected_at);
-                    }
-                    self.sensor_outage_stopped_at =
-                        (incident.reason == "sensor-unresponsive").then_some(incident.detected_at);
-                }
                 self.schema_version = 3;
                 self.baseline.clear();
                 Ok(())
@@ -782,19 +425,12 @@ impl MonitorState {
     }
 }
 
-/// Reset incident reasons. `usage-reset` is kept for incidents an earlier Hive recorded.
-pub(super) const FIVE_HOUR_RESET: &str = "five-hour-reset";
-pub(super) const WEEKLY_RESET: &str = "weekly-reset";
-pub(super) const PROVIDER_RESET: &str = "provider-reset";
+/// Reset event reasons.
+const FIVE_HOUR_RESET: &str = "five-hour-reset";
+const WEEKLY_RESET: &str = "weekly-reset";
+const PROVIDER_RESET: &str = "provider-reset";
 
-pub(super) fn is_reset_reason(reason: &str) -> bool {
-    matches!(
-        reason,
-        "usage-reset" | FIVE_HOUR_RESET | WEEKLY_RESET | PROVIDER_RESET
-    )
-}
-
-pub(super) const fn window_name(window: hive_core::usage_guard::UsageWindow) -> &'static str {
+const fn window_name(window: hive_core::usage_guard::UsageWindow) -> &'static str {
     match window {
         hive_core::usage_guard::UsageWindow::Session => "five-hour",
         hive_core::usage_guard::UsageWindow::Weekly => "weekly",
@@ -802,7 +438,7 @@ pub(super) const fn window_name(window: hive_core::usage_guard::UsageWindow) -> 
     }
 }
 
-/// One incident reason for the limits that reset; the weekly limit names it when both did.
+/// One event reason for the limits that reset; the weekly limit names it when both did.
 fn reset_reason(windows: &[String]) -> &'static str {
     if windows.iter().any(|window| window == "weekly") {
         WEEKLY_RESET
@@ -832,13 +468,11 @@ mod tests {
     #[test]
     fn expired_balance_increase_is_not_a_refill_but_next_fresh_increase_is() {
         let mut state = MonitorState::new();
-        state.active_turns = 1;
-        state.control_connected = true;
         state.observe(&sample(30.0, 100, 500), 100).unwrap();
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
-        assert!(state.incident.is_none());
+        assert!(state.event.is_none());
         state.observe(&sample(70.0, 176, 500), 176).unwrap();
-        assert_eq!(state.incident.as_ref().unwrap().reason, WEEKLY_RESET);
+        assert_eq!(state.event.as_ref().unwrap().reason, WEEKLY_RESET);
     }
 
     #[test]
@@ -855,7 +489,7 @@ mod tests {
         state.observe_confirmed(&corrected, 115, true).unwrap();
         assert_eq!(state.last_success, Some(115));
         assert_eq!(state.baseline[0].resets_at_unix_seconds, 390);
-        assert!(state.incident.is_none());
+        assert!(state.event.is_none());
     }
 
     #[test]
@@ -873,7 +507,7 @@ mod tests {
             .observe_confirmed(&sample(79.0, 90, 400), 90, true)
             .unwrap();
         assert_eq!(state.last_success, Some(90));
-        assert!(state.incident.is_none());
+        assert!(state.event.is_none());
         assert!(state
             .observe_confirmed(&sample(78.0, 90, 400), 110, true)
             .is_err());
@@ -913,7 +547,7 @@ mod tests {
         assert!(state.observe(&changed, 115).is_err());
         state.observe_confirmed(&changed, 115, true).unwrap();
         assert_eq!(state.observation_count, 2);
-        assert!(state.incident.is_none());
+        assert!(state.event.is_none());
     }
     /// Plan test 64: with an official recovery signal both reset paths
     /// (`reset_windows` here and `detect_usage_reset` in `hive-core`) give the same answer,
@@ -1001,110 +635,34 @@ mod tests {
         }]
     }
     #[test]
-    fn session_stop_requires_actual_interruption_app_survival_and_bounded_confirmation() {
-        let mut state = MonitorState::new();
-        state.halt("usage-reset", 100);
-        let incident = state.incident.as_mut().unwrap();
-        let mut packet = serde_json::json!({"scope_digest":format!("sha256:{}","a".repeat(64)),"targeted":2,"confirmed":1,"verified":true,"elapsed_ms":100,"request_ms":10,"app_alive":true,"unknown_sessions":0,"active_turns":0});
-        incident.record_session_stop(&packet, 101);
-        assert!(!incident.stop_confirmed);
-        packet["confirmed"] = serde_json::json!(2);
-        packet["app_alive"] = serde_json::json!(false);
-        incident.record_session_stop(&packet, 101);
-        assert!(!incident.stop_confirmed);
-        packet["app_alive"] = serde_json::json!(true);
-        packet["elapsed_ms"] = serde_json::json!(5001);
-        incident.record_session_stop(&packet, 106);
-        assert!(!incident.stop_confirmed);
-        assert!(incident.confirmed_stop.is_none());
-        packet["unknown_sessions"] = serde_json::json!(1);
-        incident.record_session_stop(&packet, 106);
-        assert_eq!(
-            incident.stop_error.as_deref(),
-            Some("session-scope-unverified")
-        );
-        assert!(!incident.stop_confirmed);
-        packet["unknown_sessions"] = serde_json::json!(0);
-        packet["elapsed_ms"] = serde_json::json!(200);
-        incident.record_session_stop(&packet, 101);
-        assert!(incident.stop_confirmed);
-        packet["elapsed_ms"] = serde_json::json!(6000);
-        incident.record_session_stop(&packet, 107);
-        assert!(incident.stop_confirmed);
-        packet["scope_digest"] = serde_json::json!(format!("sha256:{}", "b".repeat(64)));
-        incident.record_session_stop(&packet, 108);
-        assert!(!incident.stop_confirmed);
-        assert_eq!(incident.confirmed_stop.as_ref().unwrap().elapsed_ms, 200);
-        packet["targeted"] = serde_json::json!(0);
-        packet["confirmed"] = serde_json::json!(0);
-        incident.record_session_stop(&packet, 109);
-        assert!(!incident.stop_confirmed);
-    }
-    #[test]
     fn countdown_rounding_is_fresh_but_cannot_drift_the_period_anchor() {
         let mut state = MonitorState::new();
-        state.active_turns = 1;
-        state.control_connected = true;
         state.observe(&sample(80.0, 100, 200), 100).unwrap();
         for (measured, reset) in [(115, 199), (130, 201), (145, 198)] {
             state
                 .observe(&sample(70.0, measured, reset), measured)
                 .unwrap();
             assert_eq!(state.baseline[0].resets_at_unix_seconds, 200);
-            assert!(state.incident.is_none());
+            assert!(state.event.is_none());
         }
         assert_eq!(state.last_success, Some(145));
         assert!(state.observe(&sample(60.0, 160, 197), 160).is_err());
         state.observe(&sample(99.0, 160, 199), 160).unwrap();
-        assert_eq!(state.incident.unwrap().reason, WEEKLY_RESET);
-    }
-    #[test]
-    fn refill_history_does_not_latch_and_a_new_refill_creates_a_new_event() {
-        let mut s = MonitorState::new();
-        s.active_turns = 1;
-        s.control_connected = true;
-        s.observe(&sample(1.0, 100, 200), 100).unwrap();
-        assert!(s.incident.is_none());
-        s.observe(&sample(99.0, 115, 300), 115).unwrap();
-        s.incident.as_mut().unwrap().stop_dispatched_at = Some(115);
-        let digest = s.incident.as_ref().unwrap().digest.clone();
-        let saved = serde_json::to_vec(&s).unwrap();
-        let mut s: MonitorState = serde_json::from_slice(&saved).unwrap();
-        s.observe(&sample(98.0, 130, 300), 130).unwrap();
-        assert_eq!(s.incident.as_ref().unwrap().digest, digest);
-        assert!(s.incident.as_ref().unwrap().stop_dispatched_at.is_some());
-        s.observe(&sample(99.0, 145, 300), 145).unwrap();
-        assert_ne!(s.incident.as_ref().unwrap().digest, digest);
-        assert!(s.incident.as_ref().unwrap().stop_dispatched_at.is_none());
-    }
-    #[test]
-    fn a_handled_reset_does_not_stop_the_first_resumed_preflight_again() {
-        let mut state = MonitorState::new();
-        state.observe(&sample(1.0, 100, 200), 100).unwrap();
-        state.observe(&sample(99.0, 115, 300), 115).unwrap();
-        state.last_reset_dispatched_at = Some(115);
-        assert!(state.reset_already_dispatched(&sample(98.0, 130, 300), &sample(1.0, 100, 200)));
-        assert!(!state.reset_already_dispatched(&sample(99.5, 130, 300), &sample(1.0, 100, 200)));
-        assert!(!state.reset_already_dispatched(&sample(98.0, 130, 400), &sample(1.0, 100, 200)));
-        assert!(!state.reset_already_dispatched(&sample(98.0, 145, 300), &sample(97.0, 130, 300)));
-        state.last_reset_dispatched_at = None;
-        assert!(!state.reset_already_dispatched(&sample(98.0, 130, 300), &sample(1.0, 100, 200)));
+        assert_eq!(state.event.unwrap().reason, WEEKLY_RESET);
     }
     #[test]
     fn rollover_detects_reset_even_when_new_quota_already_spent() {
         let mut s = MonitorState::new();
-        s.active_turns = 1;
-        s.control_connected = true;
         s.observe(&sample(80.0, 100, 110), 100).unwrap();
         s.observe(&sample(70.0, 115, 300), 115).unwrap();
-        assert!(s.incident.is_some());
+        assert!(s.event.is_some());
     }
     #[test]
-    fn clock_alone_does_not_stop_or_advance_baseline() {
+    fn clock_alone_records_nothing_and_does_not_advance_the_baseline() {
         let mut s = MonitorState::new();
         s.observe(&sample(80.0, 100, 110), 100).unwrap();
         assert!(s.observe(&sample(80.0, 100, 110), 120).is_err());
-        assert!(s.incident.is_none());
+        assert!(s.event.is_none());
         assert_eq!(s.last_success, Some(100));
     }
     #[test]
@@ -1121,99 +679,6 @@ mod tests {
         assert!(s.observe(&sample(70.0, 100, 200), 115).is_err());
         assert_eq!(s.last_success, Some(100));
     }
-    #[test]
-    fn blind_sensor_without_a_running_turn_neither_halts_nor_alerts() {
-        let mut s = MonitorState::new();
-        s.control_connected = true;
-        s.active_turns = 0;
-        s.observation_warning(160);
-        s.observation_warning(170);
-        assert!(s.incident.is_none());
-        assert_eq!(s.generation, 0);
-        assert_eq!(s.sensor_outage_stopped_at, None);
-        assert_eq!(s.observation_outage_noticed_at, None);
-    }
-
-    /// An idle reset is recorded as finished history: no stop request and no notice follow.
-    fn assert_idle_reset(state: &MonitorState, at: u64, why: &str) {
-        let incident = state.incident.as_ref().expect("idle reset is recorded");
-        assert_eq!(incident.reason, WEEKLY_RESET);
-        assert_eq!(incident.reset_windows, ["weekly"]);
-        assert_eq!(incident.detected_at, at);
-        assert_eq!(incident.stop_method, IDLE_RESET_STOP_METHOD);
-        assert_eq!(incident.notification, IDLE_RESET_NOTIFICATION);
-        assert_eq!(incident.stop_dispatched_at, Some(at));
-        assert_eq!(incident.stop_finished_at, Some(at));
-        assert_eq!(incident.targeted_turns, 0);
-        assert!(!incident.stop_confirmed);
-        assert_eq!(incident.stop_error.as_deref(), Some(why));
-        // Never a result notice, and never a stop of resumed work.
-        let mut copy = state.clone();
-        assert!(super::super::alert::claim_result(&mut copy).is_none());
-        assert_eq!(state.last_reset_dispatched_at, None);
-        assert_eq!(state.unavailable_alerted_at, None);
-    }
-
-    #[test]
-    fn a_reset_without_a_running_turn_is_recorded_without_a_stop_or_notice() {
-        let mut state = MonitorState::new();
-        state.control_connected = true;
-        state.observe(&sample(30.0, 100, 500), 100).unwrap();
-        state.observe(&sample(60.0, 161, 500), 161).unwrap();
-        state.observe(&sample(70.0, 176, 500), 176).unwrap();
-        assert_idle_reset(&state, 176, "no-known-running-work");
-        // The baseline still moves on, so a later reset is judged from the new period.
-        assert_eq!(state.last_success, Some(176));
-    }
-
-    #[test]
-    fn a_reset_without_desktop_control_never_claims_a_stop_attempt() {
-        // The real 2026-12-11 alert: control down, stale turn count, a reset at monitor start.
-        for stale_turns in [0, 3] {
-            let mut state = MonitorState::new();
-            assert!(!state.control_connected);
-            state.active_turns = stale_turns;
-            state.observe(&sample(30.0, 100, 500), 100).unwrap();
-            state.observe(&sample(60.0, 161, 500), 161).unwrap();
-            state.observe(&sample(70.0, 176, 500), 176).unwrap();
-            assert_idle_reset(&state, 176, "desktop-control-unavailable");
-        }
-    }
-
-    #[test]
-    fn a_reset_with_known_running_work_still_requests_a_stop() {
-        let mut state = MonitorState::new();
-        state.control_connected = true;
-        state.active_turns = 1;
-        state.observe(&sample(30.0, 100, 500), 100).unwrap();
-        state.observe(&sample(60.0, 161, 500), 161).unwrap();
-        state.observe(&sample(70.0, 176, 500), 176).unwrap();
-        let incident = state.incident.as_ref().unwrap();
-        assert_eq!(incident.reason, WEEKLY_RESET);
-        assert_eq!(incident.stop_method, "pending");
-        assert_eq!(incident.notification, "pending");
-        assert_eq!(incident.stop_dispatched_at, None);
-        assert_eq!(incident.stop_error, None);
-    }
-
-    #[test]
-    fn an_idle_reset_never_replaces_an_unfinished_recent_stop() {
-        let mut state = MonitorState::new();
-        state.control_connected = true;
-        state.active_turns = 1;
-        state.observe(&sample(80.0, 100, 900), 100).unwrap();
-        state.halt("usage-threshold", 110);
-        state.incident.as_mut().unwrap().stop_dispatched_at = Some(110);
-        let digest = state.incident.as_ref().unwrap().digest.clone();
-        state.active_turns = 0;
-        state.observe(&sample(95.0, 115, 900), 115).unwrap();
-        assert_eq!(state.incident.as_ref().unwrap().digest, digest);
-        // Once that stop is old (or finished), the idle reset is recorded.
-        state.observe(&sample(90.0, 200, 900), 200).unwrap();
-        state.observe(&sample(99.0, 215, 900), 215).unwrap();
-        assert_idle_reset(&state, 215, "no-known-running-work");
-    }
-
     /// One reading of both limits: the 5-hour window (`Session`) and the weekly window.
     fn limits(now: u64, five: (f64, i64), weekly: (f64, i64)) -> Vec<UsageSnapshot> {
         let mut short = sample(five.0, now, five.1);
@@ -1224,61 +689,104 @@ mod tests {
     }
 
     #[test]
-    fn a_five_hour_rollover_with_weekly_unchanged_is_a_five_hour_reset_only() {
-        let mut state = MonitorState::new();
-        state.control_connected = true;
-        state.active_turns = 1;
-        state
-            .observe(&limits(100, (3.0, 200), (40.0, 9_000)), 100)
-            .unwrap();
-        // The 5-hour period rolled over and refilled; weekly stays at 40%.
-        state
-            .observe(&limits(205, (100.0, 18_200), (40.0, 9_000)), 205)
-            .unwrap();
-        let incident = state.incident.as_ref().unwrap();
-        assert_eq!(incident.reason, FIVE_HOUR_RESET);
-        assert_eq!(incident.reset_windows, ["five-hour"]);
-        assert_ne!(incident.reason, "usage-reset");
-        assert_ne!(incident.reason, WEEKLY_RESET);
-        assert_eq!(
-            incident.stop_method, "pending",
-            "known running work is still stopped"
-        );
+    fn each_limit_resets_on_its_own_and_is_recorded_with_its_name() {
+        for (five, weekly, reason, windows) in [
+            (
+                (3.0, 200),
+                (40.0, 9_000),
+                FIVE_HOUR_RESET,
+                vec!["five-hour"],
+            ),
+            ((50.0, 18_000), (2.0, 200), WEEKLY_RESET, vec!["weekly"]),
+            (
+                (3.0, 200),
+                (2.0, 200),
+                WEEKLY_RESET,
+                vec!["five-hour", "weekly"],
+            ),
+        ] {
+            let mut state = MonitorState::new();
+            state.observe(&limits(100, five, weekly), 100).unwrap();
+            let after = |(left, reset): (f64, i64), length: i64| {
+                if reset == 200 {
+                    (100.0, 205 + length)
+                } else {
+                    (left, reset)
+                }
+            };
+            state
+                .observe(
+                    &limits(205, after(five, 18_000), after(weekly, 604_000)),
+                    205,
+                )
+                .unwrap();
+            let event = state.event.as_ref().unwrap();
+            assert_eq!(event.reason, reason);
+            assert_eq!(event.reset_windows, windows);
+            assert_eq!(event.detected_at, 205);
+            // The baseline moves on, so a later reset is judged from the new period.
+            assert_eq!(state.last_success, Some(205));
+            assert_eq!(state.generation, 1);
+        }
     }
 
+    /// UM-3: a gap or a monitor error is one record per episode, never a stop or a notice.
     #[test]
-    fn a_weekly_reset_is_a_weekly_event() {
+    fn a_measurement_gap_or_a_monitor_error_is_recorded_once_until_recovery() {
         let mut state = MonitorState::new();
-        state.control_connected = true;
-        state
-            .observe(&limits(100, (50.0, 18_000), (2.0, 200)), 100)
-            .unwrap();
-        state
-            .observe(&limits(205, (50.0, 18_000), (100.0, 604_000)), 205)
-            .unwrap();
-        let incident = state.incident.as_ref().unwrap();
-        assert_eq!(incident.reason, WEEKLY_RESET);
-        assert_eq!(incident.reset_windows, ["weekly"]);
-        // No running work: recorded only, never notified.
-        assert_eq!(incident.notification, IDLE_RESET_NOTIFICATION);
-        // Both limits at once: weekly names the event and both limits are recorded.
-        let mut both = MonitorState::new();
-        both.control_connected = true;
-        both.active_turns = 1;
-        both.observe(&limits(100, (3.0, 200), (2.0, 200)), 100)
-            .unwrap();
-        both.observe(&limits(205, (100.0, 18_200), (100.0, 604_000)), 205)
-            .unwrap();
-        let incident = both.incident.as_ref().unwrap();
-        assert_eq!(incident.reason, WEEKLY_RESET);
-        assert_eq!(incident.reset_windows, ["five-hour", "weekly"]);
+        state.observation_warning(160);
+        let saved = serde_json::to_vec(&state).unwrap();
+        let mut state: MonitorState = serde_json::from_slice(&saved).unwrap();
+        state.observation_warning(300);
+        assert_eq!(state.generation, 1);
+        assert_eq!(state.event.as_ref().unwrap().reason, "sensor-unresponsive");
+        state.observe(&sample(90.0, 301, 9_000), 301).unwrap();
+        assert_eq!(state.observation_outage_noticed_at, None);
+        // Timeouts inside the wake grace are the computer waking up.
+        state.rearm_after_stall(400, None);
+        state.observation_warning(400 + RESUME_GRACE_SECONDS - 1);
+        assert_eq!(state.generation, 1);
+        state.observation_warning(400 + RESUME_GRACE_SECONDS);
+        assert_eq!(state.generation, 2);
+        state.controller_warning(600);
+        state.controller_warning(610);
+        assert_eq!(state.generation, 3);
+        state.last_success = Some(620);
+        state.controller_warning(630);
+        assert_eq!(state.generation, 4);
+    }
+
+    /// The state file of an earlier Hive, with its stop requests, is read; the stop records are
+    /// dropped and the measurements stay.
+    #[test]
+    fn an_older_state_with_stop_records_is_read_and_the_records_are_dropped() {
+        let mut state = MonitorState::new();
+        state.observe(&sample(80.0, 100, 900), 100).unwrap();
+        let mut old = serde_json::to_value(&state).unwrap();
+        old["incident"] = serde_json::json!({"digest":"sha256:x","reason":"usage-threshold",
+            "detected_at":100,"stop_method":"pending","termination_verified":false,
+            "notification":"pending"});
+        old["threshold_receipts"] = serde_json::json!([{"session_digest":"a"}]);
+        old["control_connected"] = serde_json::json!(true);
+        old["last_reset_dispatched_at"] = serde_json::json!(90);
+        old["undelivered_notice"] = serde_json::json!({"incident":"x"});
+        let mut read: MonitorState = serde_json::from_value(old.clone()).unwrap();
+        read.migrate().unwrap();
+        assert_eq!(read.baseline, state.baseline);
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(),
+            serde_json::to_value(&state).unwrap()
+        );
+        old["schema_version"] = serde_json::json!(1);
+        let mut first: MonitorState = serde_json::from_value(old).unwrap();
+        first.migrate().unwrap();
+        assert_eq!(first.schema_version, 3);
+        assert_eq!(first.baseline, Vec::<UsageSnapshot>::new());
     }
 
     #[test]
     fn a_restart_or_upgrade_raises_no_event_for_either_limit() {
         let mut old = MonitorState::new();
-        old.control_connected = true;
-        old.active_turns = 1;
         old.observe(&limits(100, (3.0, 200), (2.0, 300)), 100)
             .unwrap();
         let saved = serde_json::to_vec(&old).unwrap();
@@ -1289,7 +797,7 @@ mod tests {
             true,
         );
         assert!(success);
-        assert!(restarted.incident.is_none());
+        assert!(restarted.event.is_none());
         assert_eq!(restarted.generation, 0);
         assert_eq!(restarted.baseline.len(), 2);
     }
@@ -1307,30 +815,25 @@ mod tests {
         // A test.16 monitor copy saved this baseline hours ago; the period has since rolled
         // over and the quota refilled. The new process must not call that a reset.
         let mut old = MonitorState::new();
-        old.control_connected = true;
-        old.active_turns = 2;
         old.observe(&sample(5.0, 100, 200), 100).unwrap();
         let saved = serde_json::to_vec(&old).unwrap();
         let mut state: MonitorState = serde_json::from_slice(&saved).unwrap();
         let (success, _) =
             state.record_query_after_start(reading(sample(97.0, 900, 5_000)), 900, true);
         assert!(success);
-        assert!(
-            state.incident.is_none(),
-            "first reading is never an incident"
-        );
+        assert!(state.event.is_none(), "first reading is never an event");
         assert_eq!(state.generation, 0);
         assert_eq!(state.baseline[0].remaining_percent, 97.0);
         assert_eq!(state.baseline[0].resets_at_unix_seconds, 5_000);
         // Later readings compare again: a real refill after the start is still caught.
         state.record_query_after_start(reading(sample(10.0, 915, 5_000)), 915, false);
-        assert!(state.incident.is_none());
+        assert!(state.event.is_none());
         state.record_query_after_start(reading(sample(99.0, 930, 5_000)), 930, false);
-        assert_eq!(state.incident.as_ref().unwrap().reason, WEEKLY_RESET);
+        assert_eq!(state.event.as_ref().unwrap().reason, WEEKLY_RESET);
         // Without the start flag the same old baseline would have raised a reset.
         let mut unflagged: MonitorState = serde_json::from_slice(&saved).unwrap();
         unflagged.record_query_after_start(reading(sample(97.0, 900, 5_000)), 900, false);
-        assert!(unflagged.incident.is_some());
+        assert!(unflagged.event.is_some());
     }
 
     #[test]
@@ -1344,85 +847,7 @@ mod tests {
         let (success, _) =
             state.record_query_after_start(reading(sample(99.0, 415, 900)), 415, true);
         assert!(success);
-        assert!(state.incident.is_none());
-    }
-
-    #[test]
-    fn hours_without_control_plus_a_wake_and_three_sensor_timeouts_alert_once() {
-        // This PC (OV170-078 review): desktop control unavailable for hours, stale turns 0.
-        let mut s = MonitorState::new();
-        assert!(!s.control_connected);
-        s.active_turns = 0;
-        let day = 1_796_601_600; // 2026-12-07 00:00 UTC
-        s.observation_warning(day + 100);
-        let first = s
-            .incident
-            .clone()
-            .expect("one alert while turns are unknown");
-        assert_eq!(
-            first.stop_error.as_deref(),
-            Some("desktop-control-unavailable")
-        );
-        // The sensor recovers without control, then the computer sleeps and wakes.
-        s.observe(&sample(70.0, day + 200, 1_796_691_600), day + 200)
-            .unwrap();
-        s.rearm_after_stall(day + 7_200, None);
-        // Timeouts inside the wake grace are ignored, later ones belong to the same episode.
-        s.observation_warning(day + 7_230);
-        s.observation_warning(day + 7_300);
-        s.sensor_outage_stopped_at = None;
-        s.observation_warning(day + 7_200 + RESUME_GRACE_SECONDS + 3_600);
-        assert_eq!(
-            s.incident.as_ref().map(|i| i.digest.clone()),
-            Some(first.digest.clone())
-        );
-        assert_eq!(s.generation, 1, "exactly one alert");
-        // A usage reset in the same episode does not add a second alert.
-        s.observe(&sample(95.0, day + 9_000, 1_796_691_600), day + 9_000)
-            .unwrap();
-        assert_eq!(s.generation, 1);
-        // Just under 24 hours later it is still the same episode; at 24 hours one reminder.
-        s.sensor_outage_stopped_at = None;
-        s.observation_warning(day + 100 + 86_399);
-        assert_eq!(s.generation, 1);
-        s.observation_warning(day + 100 + 86_400);
-        assert_eq!(s.generation, 2);
-    }
-
-    #[test]
-    fn reconnecting_with_a_healthy_observation_rearms_the_unavailable_alert() {
-        let mut s = MonitorState::new();
-        s.observation_warning(160);
-        assert_eq!(s.unavailable_alerted_at, Some(160));
-        s.observe(&sample(70.0, 200, 900), 200).unwrap();
-        assert_eq!(
-            s.unavailable_alerted_at,
-            Some(160),
-            "recovery without control keeps it"
-        );
-        s.control_connected = true;
-        s.observe(&sample(70.0, 215, 900), 215).unwrap();
-        assert_eq!(s.unavailable_alerted_at, None);
-    }
-
-    #[test]
-    fn a_sensor_incident_that_stopped_nothing_is_sent_once() {
-        let mut s = MonitorState::new();
-        s.active_turns = 1;
-        s.control_connected = true;
-        s.observation_warning(160);
-        let digest = s.incident.as_ref().unwrap().digest.clone();
-        // The stop could not run: zero targeted turns. The sensor then flaps.
-        s.observe(&sample(90.0, 200, 900), 200).unwrap();
-        s.observation_warning(320);
-        s.observe(&sample(90.0, 330, 900), 330).unwrap();
-        s.observation_warning(400);
-        assert_eq!(s.generation, 1);
-        assert_eq!(s.incident.as_ref().unwrap().digest, digest);
-        // After the repeat window a new outage is a new incident again.
-        s.observe(&sample(90.0, 410, 900), 410).unwrap();
-        s.observation_warning(160 + SENSOR_REPEAT_SECONDS);
-        assert_eq!(s.generation, 2);
+        assert!(state.event.is_none());
     }
 
     #[test]
@@ -1450,67 +875,6 @@ mod tests {
             s.observation_gap_monotonic(true, 80_000, Some(70_000_000)),
             Duration::ZERO
         );
-    }
-
-    #[test]
-    fn continuous_sensor_outage_stops_once_until_fresh_recovery() {
-        let mut s = MonitorState::new();
-        s.active_turns = 1;
-        s.control_connected = true;
-        s.observation_warning(160);
-        let digest = s.incident.as_ref().unwrap().digest.clone();
-        let saved = serde_json::to_vec(&s).unwrap();
-        let mut s: MonitorState = serde_json::from_slice(&saved).unwrap();
-        s.observation_warning(300);
-        assert_eq!(s.generation, 1);
-        assert_eq!(s.incident.as_ref().unwrap().digest, digest);
-        s.incident.as_mut().unwrap().targeted_turns = 1;
-        s.observe(&sample(90.0, 301, 900), 301).unwrap();
-        s.observation_warning(361);
-        assert_eq!(s.generation, 2);
-        assert_ne!(s.incident.as_ref().unwrap().digest, digest);
-    }
-
-    #[test]
-    fn legacy_incidents_migrate_to_history_without_replay_or_acknowledgement() {
-        let mut s = MonitorState::new();
-        s.halt("usage-reset", 100);
-        s.schema_version = 1;
-        s.migrate().unwrap();
-        let incident = s.incident.as_ref().unwrap();
-        assert!(incident.stop_dispatched_at.is_some() && incident.stop_finished_at.is_some());
-        assert_eq!(s.schema_version, 3);
-        s.migrate().unwrap();
-        assert_eq!(s.generation, 1);
-    }
-    #[test]
-    fn a_controller_error_is_recorded_once_and_never_asks_for_a_stop() {
-        let mut state = MonitorState::new();
-        state.controller_warning(100);
-        let first = state.incident.clone().unwrap();
-        assert!(first.policy_suppressed);
-        assert_eq!(first.stop_dispatched_at, None);
-        let mut state: MonitorState =
-            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
-        state.controller_warning(110);
-        assert_eq!(state.incident.as_ref().unwrap().digest, first.digest);
-        state.last_success = Some(120);
-        state.controller_warning(130);
-        assert_ne!(state.incident.as_ref().unwrap().digest, first.digest);
-    }
-
-    /// An error record never replaces a stop that still waits for its result.
-    #[test]
-    fn an_error_never_replaces_a_stop_in_progress() {
-        let mut state = MonitorState::new();
-        state.active_turns = 1;
-        state.control_connected = true;
-        state.halt("usage-threshold", 100);
-        let digest = state.incident.as_ref().unwrap().digest.clone();
-        state.incident.as_mut().unwrap().stop_dispatched_at = Some(100);
-        state.controller_warning(110);
-        state.observation_warning(110);
-        assert_eq!(state.incident.as_ref().unwrap().digest, digest);
     }
 
     #[test]
@@ -1545,7 +909,7 @@ mod tests {
         assert!(c.blind(D::from_secs(122)));
     }
     #[test]
-    fn invalid_observation_cannot_postpone_protective_stop() {
+    fn an_invalid_observation_does_not_hide_a_measurement_gap() {
         use std::time::Duration as D;
         let mut c = Cadence::new();
         let mut state = MonitorState::new();
@@ -1557,8 +921,8 @@ mod tests {
             c.complete(D::from_secs(at - 100), accepted);
         }
         assert!(c.blind(D::from_secs(61)));
-        state.halt("sensor-unresponsive", 161);
-        assert_eq!(state.incident.unwrap().reason, "sensor-unresponsive");
+        state.observation_warning(161);
+        assert_eq!(state.event.unwrap().reason, "sensor-unresponsive");
     }
     #[test]
     fn controller_restart_preserves_the_last_normal_observation_deadline() {

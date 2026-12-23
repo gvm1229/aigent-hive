@@ -1,14 +1,13 @@
 //! The one-time notice where Hive cannot measure Claude usage at all (OV170-240 A5).
 //!
 //! The Hive plugin measures by itself in the terminal and the desktop app, and the status line is
-//! the older way. Only where neither can give a value does `auto` have nothing to stop on, so the
+//! the older way. Only where neither can give a value does Hive have nothing to judge, so the
 //! user hears that once at setup and once at first use. Without clear evidence nothing is said:
 //! an unknown Claude Code version or a session that has not answered yet is no evidence.
 use super::ActionResult;
 use crate::run::FileSnapshot;
 use crate::usage_guard_tools::{korean, load_config, now, reading};
-use crate::user_setup::{ModeSource, SelectedHost, UserSetupConfig};
-use hive_core::usage_guard::auto::GuardMode;
+use crate::user_setup::{SelectedHost, UserSetupConfig};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -54,17 +53,14 @@ fn text(cause: Cause, korean: bool) -> String {
     format!("{line} ({reason}). {slots}.")
 }
 
-/// The setup where the notice can matter: protection on, Claude selected, `auto` chosen, and no
+/// The setup where the notice can matter: protection on, Claude selected and no
 /// recent reading from any screen.
 fn relevant(user_root: &Path) -> Option<UserSetupConfig> {
     let config = load_config(user_root)?;
-    let (mode, source) = config.usage_guard.effective_mode("claude");
     let measured = reading::read(user_root, "claude")
         .is_some_and(|reading| !reading.limits.is_empty() && reading.age(now()) <= RECENT_SECONDS);
     (config.usage_guard.enabled
         && config.selected_hosts.contains(&SelectedHost::Claude)
-        && mode == GuardMode::Auto
-        && source != ModeSource::PendingQuestion
         && !measured)
         .then_some(config)
 }

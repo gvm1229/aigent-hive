@@ -1,4 +1,4 @@
-//! Optional, outbound-only Discord notification for usage-guard halts and other notices.
+//! Optional, outbound-only Discord notification for usage and other notices.
 //!
 //! Hive uses one Discord bot for every Discord purpose and no webhook. The bot token is read
 //! from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable at the moment of a call and is
@@ -41,8 +41,8 @@ Hive uses one Discord bot for every Discord purpose. Its token is always read fr
 the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive never
 asks for a variable name. Channel IDs are plain IDs, not secrets.
 
-Message categories: usage-guard (halt notices, missing-measurement warnings,
-usage-monitor alerts), loop (autonomous-loop status), decision (questions answered
+Message categories: usage-guard (reached thresholds, usage resets and runs held
+back at a threshold), loop (autonomous-loop status), decision (questions answered
 by an emoji reaction) and mediation (hive msg notices). Each category goes to the
 channel you chose for it in setup, otherwise to the default channel. A loop whose
 scorecard sets decision_channel.channel_id sends its decisions there.
@@ -101,17 +101,15 @@ pub(crate) fn separated(content: &str) -> String {
     )
 }
 
-/// Non-sensitive halt fields allowed in an outbound notification.
-pub(crate) struct UsageHaltNotification<'a> {
+/// Non-sensitive fields of the notice that Hive did not resume a run at a threshold.
+pub(crate) struct HeldRunNotification<'a> {
     pub(crate) project_name: &'a str,
     pub(crate) host_scope: &'a str,
     pub(crate) selected_window: &'a str,
-    /// Why the halt was recorded: it selects the recovery advice.
-    pub(crate) decision: &'a str,
     pub(crate) remaining_percent: Option<f64>,
     pub(crate) measured_at: u64,
     pub(crate) evidence_digest: &'a str,
-    pub(crate) run_id: Option<&'a str>,
+    pub(crate) run_id: &'a str,
     pub(crate) request_summary: Option<&'a str>,
     pub(crate) progress: Option<&'a str>,
     pub(crate) request_privacy: &'a str,
@@ -344,14 +342,6 @@ impl NotificationOutcome {
             Self::Sent => "sent",
             Self::DeliveryFailed => "delivery-failed",
         }
-    }
-
-    /// Nothing could be sent because Discord is off or not set up yet (no network call).
-    pub(crate) const fn not_configured(self) -> bool {
-        matches!(
-            self,
-            Self::Disabled | Self::ChannelNotConfigured | Self::MissingBotToken
-        )
     }
 }
 
@@ -820,15 +810,14 @@ fn test_result(arguments: &TestArguments) -> ActionResult {
         unreachable!("resolve_test_channel turns a saved category into an ID")
     };
     let payload = payload_for(
-        &UsageHaltNotification {
+        &HeldRunNotification {
             project_name: "example-project",
             host_scope: "codex",
             selected_window: "session",
-            decision: "halted",
             remaining_percent: Some(20.0),
             measured_at: 0,
             evidence_digest: "sha256:test-notification",
-            run_id: None,
+            run_id: "example-run",
             request_summary: None,
             progress: None,
             request_privacy: "summary",
@@ -1019,10 +1008,10 @@ struct AllowedMentions {
     parse: Vec<String>,
 }
 
-/// The exact text a halt notice would send.
+/// The exact text a held-run notice would send.
 #[cfg(test)]
-pub(crate) fn halt_content(halt: &UsageHaltNotification<'_>) -> String {
-    payload_for(halt, false).content
+pub(crate) fn held_content(held: &HeldRunNotification<'_>) -> String {
+    payload_for(held, false).content
 }
 
 /// One prepared bot request: `POST /channels/{channel_id}/messages` with `Authorization: Bot`.
@@ -1059,16 +1048,16 @@ impl std::fmt::Debug for BotPost {
     }
 }
 
-/// Deliver one fresh halt notification if the optional integration is enabled.
-pub(crate) fn notify_usage_halt(
+/// Deliver one held-run notice if the optional integration is enabled.
+pub(crate) fn notify_held_run(
     enabled: bool,
     channel_id: Option<&str>,
-    halt: &UsageHaltNotification<'_>,
+    held: &HeldRunNotification<'_>,
 ) -> NotificationOutcome {
     deliver_payload(
         enabled,
         channel_id,
-        &payload_for(halt, false),
+        &payload_for(held, false),
         |name| env::var(name).ok(),
         https_transport,
     )
@@ -1173,10 +1162,10 @@ fn content_payload(content: &str) -> DiscordPayload {
     }
 }
 
-fn payload_for(halt: &UsageHaltNotification<'_>, test: bool) -> DiscordPayload {
-    let korean = halt.interface_language == "ko";
-    let request_summary = matches!(halt.request_privacy, "summary" | "raw-prompt")
-        .then_some(halt.request_summary)
+fn payload_for(held: &HeldRunNotification<'_>, test: bool) -> DiscordPayload {
+    let korean = held.interface_language == "ko";
+    let request_summary = matches!(held.request_privacy, "summary" | "raw-prompt")
+        .then_some(held.request_summary)
         .flatten();
     let mut lines = Vec::<String>::new();
     if test {
@@ -1198,72 +1187,59 @@ fn payload_for(halt: &UsageHaltNotification<'_>, test: bool) -> DiscordPayload {
         );
         lines.push(String::new());
     }
-    lines.extend(halt_lines(halt, request_summary, korean));
+    lines.extend(held_lines(held, request_summary, korean));
     DiscordPayload {
         content: lines.join("\n"),
         allowed_mentions: AllowedMentions { parse: Vec::new() },
     }
 }
 
-/// What Hive did not start or continue, why, and what helps, in at most five lines. The user's
+/// Which run Hive did not resume, why, and what helps, in at most five lines. The user's
 /// `message_fields` choose the optional facts; a fact Hive does not have leaves no trace.
-fn halt_lines(
-    halt: &UsageHaltNotification<'_>,
+fn held_lines(
+    held: &HeldRunNotification<'_>,
     request_summary: Option<&str>,
     korean: bool,
 ) -> Vec<String> {
-    let chosen = |field: &str| halt.message_fields.iter().any(|item| item == field);
-    let left = halt
+    let chosen = |field: &str| held.message_fields.iter().any(|item| item == field);
+    let left = held
         .remaining_percent
         .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
         .filter(|_| chosen("remaining-usage"));
-    let (host, window) = (halt.host_scope, halt.selected_window);
-    let reset = halt.decision == "usage-reset";
-    let mut lines = Vec::new();
-    if reset {
-        lines.push(crate::usage_notice::reset(
-            host,
-            &[(window, left)],
-            None,
-            korean,
-        ));
-    } else {
-        lines.push(left.map_or_else(
-            || crate::usage_notice::low_title_without_amount(host, window, korean),
-            |left| crate::usage_notice::low_title(host, window, left, korean),
-        ));
-    }
+    let (host, window) = (held.host_scope, held.selected_window);
+    let mut lines = vec![left.map_or_else(
+        || crate::usage_notice::low_title_without_amount(host, window, korean),
+        |left| crate::usage_notice::low_title(host, window, left, korean),
+    )];
     lines.push(
-        match (reset, korean) {
-            (true, true) => {
-                "새 한도를 지키기 위한 설정에 따라 Hive가 작업을 시작하거나 이어가지 않았습니다."
-            }
-            (true, false) => {
-                "Your settings save the new quota, so Hive did not start or continue the work."
-            }
-            (false, true) => "설정한 기준에 닿아 Hive가 작업을 시작하거나 이어가지 않았습니다.",
-            (false, false) => {
-                "The floor you set was reached, so Hive did not start or continue the work."
-            }
+        if korean {
+            "설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다."
+        } else {
+            "The floor you set was reached, so Hive did not resume the work automatically."
         }
         .to_owned(),
     );
-    let facts = halt
+    let facts = held
         .message_fields
         .iter()
-        .filter_map(|field| halt_fact(halt, request_summary, field, korean))
+        .filter_map(|field| held_fact(held, request_summary, field, korean))
         .collect::<Vec<_>>();
     if !facts.is_empty() {
         lines.push(facts.join(" · "));
     }
     if chosen("resume") {
-        lines.push(halt_resume(halt, reset, korean));
+        let run_id = held.run_id;
+        lines.push(if korean {
+            format!("사용량이 초기화된 뒤 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요.")
+        } else {
+            format!("After usage resets, ask the Hive conversation to continue run `{run_id}`.")
+        });
     }
     lines
 }
 
-fn halt_fact(
-    halt: &UsageHaltNotification<'_>,
+fn held_fact(
+    held: &HeldRunNotification<'_>,
     request_summary: Option<&str>,
     field: &str,
     korean: bool,
@@ -1271,7 +1247,7 @@ fn halt_fact(
     let (label, value) = match field {
         "project" => (
             if korean { "프로젝트" } else { "project" },
-            display_project_name(halt.project_name),
+            display_project_name(held.project_name),
         ),
         "request" => (
             if korean { "요청" } else { "request" },
@@ -1279,34 +1255,19 @@ fn halt_fact(
         ),
         "progress" => (
             if korean { "진행" } else { "progress" },
-            halt.progress?.to_owned(),
+            held.progress?.to_owned(),
         ),
-        "measured-at" if halt.measured_at > 0 => (
+        "measured-at" if held.measured_at > 0 => (
             if korean { "측정" } else { "measured" },
-            format!("<t:{}:R>", halt.measured_at),
+            format!("<t:{}:R>", held.measured_at),
         ),
         "evidence" => (
             if korean { "검증 참조" } else { "evidence" },
-            halt.evidence_digest.to_owned(),
+            held.evidence_digest.to_owned(),
         ),
         _ => return None,
     };
     Some(format!("{label}: {value}"))
-}
-
-fn halt_resume(halt: &UsageHaltNotification<'_>, reset: bool, korean: bool) -> String {
-    match (reset, halt.run_id, korean) {
-        (true, _, true) => "계속하려면 새 요청을 보내세요.".to_owned(),
-        (true, _, false) => "To go on, send a new request.".to_owned(),
-        (false, None, true) => "사용량이 초기화된 뒤 새 요청을 보내세요.".to_owned(),
-        (false, None, false) => "Send a new request after usage resets.".to_owned(),
-        (false, Some(run_id), true) => {
-            format!("사용량이 초기화된 뒤 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요.")
-        }
-        (false, Some(run_id), false) => {
-            format!("After usage resets, ask the Hive conversation to continue run `{run_id}`.")
-        }
-    }
 }
 
 fn display_project_name(value: &str) -> String {
@@ -1361,7 +1322,7 @@ mod tests {
     use super::{
         bot_check_result, default_message_fields, deliver_payload, display_project_name,
         inbound_result, parse_bot_check, parse_test, payload_for, resolve_test_channel,
-        DiscordCategory, DiscordRoutes, NotificationOutcome, TestChannel, UsageHaltNotification,
+        DiscordCategory, DiscordRoutes, HeldRunNotification, NotificationOutcome, TestChannel,
         BOT_TOKEN_ENV,
     };
     use std::path::{Path, PathBuf};
@@ -1393,16 +1354,15 @@ mod tests {
         assert_eq!(data["outcome"], "missing-bot-token");
     }
 
-    fn notification(fields: &[String]) -> UsageHaltNotification<'_> {
-        UsageHaltNotification {
+    fn notification(fields: &[String]) -> HeldRunNotification<'_> {
+        HeldRunNotification {
             project_name: "aigent-hive",
             host_scope: "codex",
             selected_window: "weekly",
-            decision: "halted",
             remaining_percent: Some(18.5),
             measured_at: 1_700_000_000,
             evidence_digest: "sha256:allowed-evidence",
-            run_id: None,
+            run_id: "example-run",
             request_summary: None,
             progress: None,
             request_privacy: "summary",
@@ -1431,36 +1391,29 @@ mod tests {
 
     /// OV170-251: exact text, at most five lines, and no line for a fact Hive does not have.
     #[test]
-    fn halt_notices_say_only_known_facts_in_both_languages() {
+    fn held_run_notices_say_only_known_facts_in_both_languages() {
         let fields = default_message_fields();
-        let mut halt = notification(&fields);
-        halt.host_scope = "claude";
-        halt.selected_window = "session";
-        halt.remaining_percent = Some(3.0);
-        halt.interface_language = "ko";
+        let mut held = notification(&fields);
+        held.host_scope = "claude";
+        held.selected_window = "session";
+        held.remaining_percent = Some(3.0);
+        held.interface_language = "ko";
         assert_eq!(
-            payload_for(&halt, false).content,
-            "⚠️ **Claude 5시간 사용량이 3% 남았습니다**\n설정한 기준에 닿아 Hive가 작업을 시작하거나 이어가지 않았습니다.\n프로젝트: aigent-hive\n사용량이 초기화된 뒤 새 요청을 보내세요."
+            payload_for(&held, false).content,
+            "⚠️ **Claude 5시간 사용량이 3% 남았습니다**\n설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다.\n프로젝트: aigent-hive\n사용량이 초기화된 뒤 Hive 대화에서 run `example-run` 이어 하기를 요청하세요."
         );
-        halt.interface_language = "en";
+        held.interface_language = "en";
         assert_eq!(
-            payload_for(&halt, false).content,
-            "⚠️ **Claude 5-hour usage: 3% left**\nThe floor you set was reached, so Hive did not start or continue the work.\nproject: aigent-hive\nSend a new request after usage resets."
-        );
-        halt.interface_language = "ko";
-        halt.decision = "usage-reset";
-        halt.remaining_percent = Some(100.0);
-        assert_eq!(
-            payload_for(&halt, false).content,
-            "✅ **Claude 5시간 사용량이 초기화되었습니다**\n지금 100% 남았습니다.\n새 한도를 지키기 위한 설정에 따라 Hive가 작업을 시작하거나 이어가지 않았습니다.\n프로젝트: aigent-hive\n계속하려면 새 요청을 보내세요."
+            payload_for(&held, false).content,
+            "⚠️ **Claude 5-hour usage: 3% left**\nThe floor you set was reached, so Hive did not resume the work automatically.\nproject: aigent-hive\nAfter usage resets, ask the Hive conversation to continue run `example-run`."
         );
         // The user's field choice decides what is shared.
         let only_project = vec!["project".to_owned()];
-        let mut halt = notification(&only_project);
-        halt.interface_language = "ko";
+        let mut held = notification(&only_project);
+        held.interface_language = "ko";
         assert_eq!(
-            payload_for(&halt, false).content,
-            "⚠️ **Codex 주간 사용량이 설정한 기준에 닿았습니다**\n설정한 기준에 닿아 Hive가 작업을 시작하거나 이어가지 않았습니다.\n프로젝트: aigent-hive"
+            payload_for(&held, false).content,
+            "⚠️ **Codex 주간 사용량이 설정한 기준에 닿았습니다**\n설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다.\n프로젝트: aigent-hive"
         );
     }
 
@@ -1506,7 +1459,7 @@ mod tests {
             "resume".to_owned(),
         ];
         let mut notification = notification(&fields);
-        notification.run_id = Some("release-verify");
+        notification.run_id = "release-verify";
         notification.request_summary = Some("Verify the release package");
         notification.progress = Some("2/3");
         let payload = payload_for(&notification, false).content;
@@ -1679,8 +1632,6 @@ mod tests {
             NotificationOutcome::MissingBotToken.as_str(),
             "missing-bot-token"
         );
-        assert!(NotificationOutcome::ChannelNotConfigured.not_configured());
-        assert!(!NotificationOutcome::InvalidBotToken.not_configured());
     }
 
     #[test]
@@ -1757,11 +1708,11 @@ mod tests {
     #[test]
     fn every_message_starts_with_exactly_one_separator_line() {
         let fields = default_message_fields();
-        let halt = notification(&fields);
+        let held = notification(&fields);
         let already = format!("{MESSAGE_SEPARATOR}\nAlready separated");
         for payload in [
-            payload_for(&halt, false),
-            payload_for(&halt, true),
+            payload_for(&held, false),
+            payload_for(&held, true),
             content_payload("mediation notice"),
             content_payload(&already),
         ] {

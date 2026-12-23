@@ -9,7 +9,7 @@ summary: "고정 im-not-ai 파생 rule pack·결정적 보존 gate·host-owned �
 tags: [korean, language, skill, v0-10]
 aliases: ["Korean output gate", "humanize-kor"]
 sources:
-  - "repo:.github/workflows/public-test-acceptance.yml#sha256:139e5e92e86fd69f7fe39fadaaff406d81074fd1a6dfcfc0c6c8cc31f2a2ed79"
+  - "repo:.github/workflows/public-test-acceptance.yml#sha256:ee7b1aab56a6e694903442bf72635268e0970aaae5de27916e7dde6300e19d76"
   - "repo:crates/hive-core/src/korean.rs#sha256:bb575d5e73f1567755656c7e6be98cca871416a052e83e920d95b91e77186188"
   - "repo:docs/architecture/korean-language-core.md#sha256:20e44390a0f608f24c2403c3af42ca4077310f94381048713a78a0ac24805a55"
   - "repo:docs/archive/plans/korean-language-core-0.10.0.md#sha256:d84549268a83748e23da88c1e9c1d51163776e9511b258feb2b79c3318239e09"

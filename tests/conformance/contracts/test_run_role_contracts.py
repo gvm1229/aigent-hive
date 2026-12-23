@@ -299,23 +299,6 @@ class Phase4Contracts(unittest.TestCase):
             b"foreign OMC namespace bytes\n",
         )
 
-    def assert_only_new_guard_marker(self, target, before, payload):
-        """A shared guard refusal may add its sanitized halt, never edit prior or foreign bytes."""
-        after = snapshot_tree(target)
-        for path, value in before.items():
-            self.assertEqual(after[path], value)
-        added_files = [path for path in after.keys() - before.keys() if after[path][0] == "file"]
-        self.assertEqual(len(added_files), 1)
-        marker = added_files[0]
-        self.assertRegex(marker, r"^\.hive/runtime/usage-guard/sessions/[0-9a-f]{64}/halt\.json$")
-        self.assertEqual(payload["changed_paths"], [marker])
-        for path in after.keys() - before.keys():
-            if after[path][0] == "directory":
-                self.assertTrue(marker.startswith(path + "/"), path)
-        stored = json.loads((target / marker).read_text(encoding="utf-8"))
-        self.assertEqual(stored["decision"], "usage-unknown")
-        self.assertEqual(stored["snapshots"], [])
-
     def ensure_handoff(self, target: Path) -> dict[str, Any]:
         process, payload = self.run_cli(
             "role",
@@ -1537,7 +1520,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assertEqual(usage_guard["role_id"], "reviewer")
         self.assertEqual(usage_guard["history"], "absent")
         self.assertNotIn(RAW_USAGE_ACCOUNT, resumed.stdout)
-        self.assertEqual(len(resume_payload["changed_paths"]), 3)
+        self.assertEqual(len(resume_payload["changed_paths"]), 2)
         self.assertRegex(usage_guard["session_guard_digest"], r"^sha256:[0-9a-f]{64}$")
         self.assertEqual(usage_guard["session_id_digest"], digest_bytes(b"fixture-session"))
         self.assertEqual(usage_guard["process_id"], 4242)
@@ -1784,7 +1767,7 @@ class Phase4Contracts(unittest.TestCase):
                     )
                     continue
                 self.assertEqual(resumed.returncode, 3, resume_payload)
-                self.assertEqual(resume_payload["code"], "hive.usage-unknown")
+                self.assertTrue(resume_payload["code"].startswith("hive.usage-"), resume_payload)
                 self.assertEqual(
                     resume_payload["data"]["dispatch_briefs"],
                     [],
@@ -1794,7 +1777,13 @@ class Phase4Contracts(unittest.TestCase):
                     "unknown",
                 )
                 self.assertFalse(sensor_log.exists())
-                self.assert_only_new_guard_marker(target, before, resume_payload)
+                self.assertEqual(resume_payload["changed_paths"], [])
+                after = snapshot_tree(target)
+                for path, value in before.items():
+                    self.assertEqual(after[path], value)
+                # Only the record that the warning was shown once is new.
+                for path in after.keys() - before.keys():
+                    self.assertTrue(path.startswith(".hive/runtime/usage-notices"), path)
 
     def test_claude_automatic_resume_allowlisted_errors_fallback_once(
         self,
@@ -1947,8 +1936,8 @@ class Phase4Contracts(unittest.TestCase):
 
     def test_automatic_resume_blocks_at_ten_percent_and_warns_without_sensor(self) -> None:
         for case, sensor_case, threshold, expected_code, expected_outcome in (
-            ("default-threshold", "threshold", None, "hive.usage-limited", "limited"),
-            ("configured-threshold", "allow", 60, "hive.usage-limited", "limited"),
+            ("default-threshold", "threshold", None, "hive.usage-auto-weekly-floor", "limited"),
+            ("configured-threshold", "allow", 60, "hive.usage-auto-weekly-floor", "limited"),
             ("missing", "missing", None, "hive.run-resume-prepared", "observation-unavailable"),
         ):
             with self.subTest(case=case):
@@ -2007,17 +1996,10 @@ class Phase4Contracts(unittest.TestCase):
                 self.assertIs(usage_guard["enforced"], False)
                 self.assertEqual(usage_guard["outcome"], expected_outcome)
                 self.assertNotIn(RAW_USAGE_ACCOUNT, resumed.stdout)
-                after = snapshot_tree(target)
-                if case == "missing":
-                    self.assert_only_new_guard_marker(target, before, resume_payload)
-                else:
-                    self.assertEqual(len(resume_payload["changed_paths"]), 2)
-                    self.assertTrue(any(path.startswith(".hive/runtime/usage-history/") for path in resume_payload["changed_paths"]))
-                    self.assertTrue(any(path.startswith(".hive/runtime/usage-guard/sessions/") and path.endswith("/halt.json") for path in resume_payload["changed_paths"]))
-                    for path, value in before.items():
-                        self.assertEqual(after[path], value)
+                self.assertEqual(resume_payload["changed_paths"], [])
+                self.assertEqual(snapshot_tree(target), before)
 
-    def test_automatic_resume_session_precedes_low_weekly(self) -> None:
+    def test_automatic_resume_is_held_by_a_low_weekly_limit_behind_a_high_session(self) -> None:
         target = self.fresh_target("automatic-session-precedence")
         self.ensure_handoff(target)
         process, payload = self.checkpoint(
@@ -2038,16 +2020,13 @@ class Phase4Contracts(unittest.TestCase):
             ),
         )
 
-        self.assert_success(resumed, resume_payload)
+        self.assertEqual(resumed.returncode, 3, resume_payload)
+        self.assertEqual(resume_payload["code"], "hive.usage-auto-weekly-floor")
         self.assert_resume_payload(
             resume_payload,
             state="executing",
-            brief_count=1,
-            recovery_only=False,
-        )
-        self.assertEqual(
-            resume_payload["data"]["usage_guard"]["window"],
-            "session",
+            brief_count=0,
+            recovery_only=True,
         )
 
     def test_automatic_threshold_is_bound_to_installed_config(self) -> None:
@@ -2147,7 +2126,7 @@ class Phase4Contracts(unittest.TestCase):
             self.assertEqual(payload["changed_paths"], [])
             self.assertEqual(snapshot_tree(self.target), before)
 
-    def test_session_reset_stops_once_and_fresh_resume_needs_no_acknowledgement(self) -> None:
+    def test_a_usage_reset_never_holds_back_a_resume(self) -> None:
         target = self.fresh_target("bound-reset")
         self.ensure_handoff(target)
         process, payload = self.checkpoint(target, self.checkpoint_request(state="executing", continuation={
@@ -2158,11 +2137,10 @@ class Phase4Contracts(unittest.TestCase):
         args = ["usage","enforce","--target",target,"--session-id","fixture-session",
                 "--process-id","4242","--account-digest",USAGE_ACCOUNT_DIGEST,"--output","json"]
         low, _ = self.run_cli(*args,extra_environment=self.fake_codexbar_environment("threshold",log=sensor_log))
-        self.assertEqual(low.returncode,3)
+        self.assertEqual(low.returncode,0)
         reset, reset_payload = self.run_cli(*args,extra_environment=self.fake_codexbar_environment("allow",log=sensor_log))
-        self.assertEqual(reset.returncode,3)
-        self.assertEqual(reset_payload["code"],"hive.usage-reset")
-        self.assertNotIn("reset_acknowledgement_digest",reset_payload["data"])
+        self.assertEqual(reset.returncode,0)
+        self.assertEqual(reset_payload["code"],"hive.usage-allowed")
         calls = sensor_log.read_bytes()
         resumed, resumed_payload = self.resume(target,CAPABILITIES["codex-omx"],dispatch_intent="automatic",
             account_digest=USAGE_ACCOUNT_DIGEST,extra_environment=self.fake_codexbar_environment("allow",log=sensor_log))
@@ -2195,7 +2173,7 @@ class Phase4Contracts(unittest.TestCase):
             account_digest=USAGE_ACCOUNT_DIGEST,user_root=self.setup_user_root,
             extra_environment=self.fake_codexbar_environment("allow"))
         self.assertEqual(process.returncode,3)
-        self.assertEqual(payload["code"],"hive.usage-limited")
+        self.assertEqual(payload["code"],"hive.usage-auto-weekly-floor")
         self.assertEqual(payload["data"]["usage_guard"]["configured_threshold_percent"],60)
         self.assertEqual(payload["data"]["dispatch_briefs"],[])
         self.assertEqual(config.read_bytes(),before)
@@ -2360,26 +2338,18 @@ class Phase4Contracts(unittest.TestCase):
                         "FAKE_CODEXBAR_RESET_AT": reset_at,
                     },
                 )
+                if case == "remaining-increase":
+                    # A refilled limit never holds the run back.
+                    self.assert_success(second, second_payload)
+                    self.assertEqual(len(second_payload["data"]["dispatch_briefs"]), 1)
+                    continue
                 self.assertEqual(second.returncode, 3, second_payload)
-                self.assertEqual(second_payload["code"], "hive.usage-reset" if case == "remaining-increase" else "hive.usage-unknown")
+                self.assertEqual(second_payload["code"], "hive.usage-unknown")
                 self.assertEqual(
                     second_payload["data"]["usage_guard"]["history"],
                     "available",
                 )
                 self.assertEqual(second_payload["data"]["dispatch_briefs"], [])
-                if case == "remaining-increase":
-                    self.assertNotIn("reset_acknowledgement_digest",second_payload["data"]["usage_guard"]["preflight"])
-                    # The next fresh observation permits resume without lifting a lock.
-                    resumed, resumed_payload = self.resume(
-                        target, CAPABILITIES["codex-omx"], dispatch_intent="automatic",
-                        account_digest=USAGE_ACCOUNT_DIGEST,
-                        extra_environment={
-                            **self.fake_codexbar_environment(case),
-                            "FAKE_CODEXBAR_RESET_AT": reset_at,
-                        },
-                    )
-                    self.assert_success(resumed, resumed_payload)
-                    self.assertEqual(len(resumed_payload["data"]["dispatch_briefs"]), 1)
 
         for corruption in ("tampered", "symlink"):
             if corruption == "symlink" and os.name == "nt":

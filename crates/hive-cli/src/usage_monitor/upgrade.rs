@@ -1,8 +1,8 @@
 //! Preserve the monitor choice and history while replacing its version-bound executable/task.
 use super::{
     configuration, error, load, lock, monitor_root_path, monitor_status, monitor_task_name, now,
-    platform, require_app_safe_control, require_desktop_inspection, task_request, with_state,
-    write, Configuration, BASE, CONFIG,
+    platform, require_desktop_inspection, require_supported_os, task_request, with_state, write,
+    Configuration, BASE, CONFIG,
 };
 use crate::run::{AdapterError, PinnedTarget};
 use hive_core::sha256_digest;
@@ -17,7 +17,7 @@ pub(super) const JOURNAL: &str = ".hive/runtime/usage-monitor/upgrade.json";
 
 pub(crate) fn upgrade_existing(user_root: &Path) -> Result<Option<Value>, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
-    upgrade_existing_with(&root, platform::call, await_ready, require_app_safe_control)
+    upgrade_existing_with(&root, platform::call, await_ready, require_supported_os)
 }
 
 fn upgrade_existing_with(
@@ -72,7 +72,7 @@ pub(crate) fn refresh_stale(user_root: &Path) -> Result<Option<Value>, AdapterEr
         &root,
         platform::call,
         await_ready,
-        require_app_safe_control,
+        require_supported_os,
         (now(), program_version()),
     )
 }
@@ -376,7 +376,7 @@ where
     if stopped["restore"]["restored"] == "prior" && stopped["before_digest"] == digest.as_str() {
         // OV170-068: a failed run already restarted the exact prior monitor. Upgrade it like
         // any running monitor; its saved choice is the original one again.
-        require_app_safe_control()?;
+        require_supported_os()?;
         return upgrade_with_choice(root, call, ready, None);
     }
     if stopped["after_digest"] != digest
@@ -408,7 +408,7 @@ where
             "monitor changed after setup; no automatic reactivation",
         ));
     }
-    require_app_safe_control()?;
+    require_supported_os()?;
     upgrade_with_choice(root, call, ready, Some(operation_id))
 }
 
@@ -478,8 +478,7 @@ where
     }
     let mut new_error = Value::Null;
     if try_new {
-        match require_app_safe_control().and_then(|()| resume_with(root, operation_id, call, ready))
-        {
+        match require_supported_os().and_then(|()| resume_with(root, operation_id, call, ready)) {
             Ok(health) => {
                 return record_restore(
                     root,
@@ -689,11 +688,10 @@ fn upgrade_with_choice(
             }
             if next.enabled {
                 with_state(root, |state| {
-                    // Preserve baseline, incidents, deduplication and manual-resume receipts.
+                    // Preserve the baseline and the last event.
                     state.observation_count = 0;
                     state.controller_pid = None;
                     state.controller_identity = None;
-                    state.control_connected = false;
                     state.heartbeat = 0;
                     state.heartbeat_uptime_ms = None;
                     Ok(())
@@ -921,32 +919,11 @@ fn readiness(status: &Value) -> Option<Value> {
         return None;
     }
     if status["monitoring_verified"] == true {
-        return Some(
-            json!({"controller_verified":true,"state":"healthy","control_verified":true,
-            "fresh_observations":observations,"query_source":status["last_query_source"]}),
-        );
+        return Some(json!({"controller_verified":true,"state":"healthy",
+            "fresh_observations":observations,"query_source":status["last_query_source"]}));
     }
-    // Usage observation is proven; only the desktop stop channel is missing. Report it as a
-    // warning instead of failing the update. Every other gap keeps waiting and then fails.
-    let state = &status["state"];
-    let control_only_gap = status["sensor_health"] == "healthy"
-        && status["last_query_error"].is_null()
-        && status["saved_selection_verified"] == true
-        && status["verified_saved_selection"] == true
-        && status["desktop_compatibility"]["state"] == "unavailable"
-        && state["control_connected"] == false
-        && state["control_stopping"] != true
-        && state["threshold_policy_errors"].as_u64() == Some(0);
-    control_only_gap.then(|| {
-        json!({"controller_verified":true,"state":"observing-control-unavailable",
-        "control_verified":false,"warning":CONTROL_UNAVAILABLE_WARNING,
-        "control_error":status["desktop_compatibility"]["error"],
-        "fresh_observations":observations,"query_source":status["last_query_source"]})
-    })
+    None
 }
-
-/// Machine-readable warning: usage is observed but automatic stop control is unavailable.
-pub(crate) const CONTROL_UNAVAILABLE_WARNING: &str = "automatic-stop-control-unavailable";
 
 #[cfg(test)]
 mod tests {
@@ -987,8 +964,7 @@ mod tests {
         )
         .unwrap();
         with_state(&root, |state| {
-            state.halt("usage-reset", 100);
-            state.incident.as_mut().unwrap().stop_dispatched_at = Some(100);
+            state.controller_warning(100);
             Ok(())
         })
         .unwrap();
@@ -1016,44 +992,20 @@ mod tests {
     fn observed_status() -> Value {
         json!({"controller_alive":true,"controller_heartbeat_fresh":true,
             "running_monitor_version":env!("HIVE_PACKAGE_VERSION"),"sensor_health":"healthy",
-            "monitoring_verified":false,"last_query_error":null,"last_query_source":"primary",
+            "monitoring_verified":true,"last_query_error":null,"last_query_source":"primary",
             "saved_selection_verified":true,"verified_saved_selection":true,
-            "desktop_compatibility":{"state":"unavailable","error":"desktop-control-unavailable"},
-            "state":{"observation_count":5,"control_connected":false,"control_stopping":false,
-                "threshold_policy_errors":0}})
+            "state":{"observation_count":5}})
     }
 
     #[test]
-    fn observed_monitor_without_desktop_control_is_ready_with_a_warning() {
-        let health = readiness(&observed_status()).expect("control-only gap must not fail");
-        assert_eq!(health["controller_verified"], true);
-        assert_eq!(health["state"], "observing-control-unavailable");
-        assert_eq!(health["control_verified"], false);
-        assert_eq!(health["warning"], CONTROL_UNAVAILABLE_WARNING);
-        assert_eq!(health["control_error"], "desktop-control-unavailable");
-        assert_eq!(health["fresh_observations"], 5);
-
-        let mut verified = observed_status();
-        verified["monitoring_verified"] = json!(true);
-        assert_eq!(readiness(&verified).unwrap()["state"], "healthy");
-        assert_eq!(readiness(&verified).unwrap()["control_verified"], true);
-    }
-
-    #[test]
-    fn every_other_readiness_gap_still_waits_and_fails() {
-        let gaps: [(&str, Value); 12] = [
+    fn only_a_verified_monitor_is_ready() {
+        assert_eq!(readiness(&observed_status()).unwrap()["state"], "healthy");
+        let gaps: [(&str, Value); 5] = [
             ("/controller_alive", json!(false)),
             ("/controller_heartbeat_fresh", json!(false)),
             ("/running_monitor_version", json!("0.0.0")),
-            ("/sensor_health", json!("recovering")),
-            ("/last_query_error", json!("query-timeout")),
-            ("/saved_selection_verified", json!(false)),
-            ("/verified_saved_selection", json!(false)),
-            ("/desktop_compatibility/state", json!("incompatible")),
+            ("/monitoring_verified", json!(false)),
             ("/state/observation_count", json!(3)),
-            ("/state/control_connected", json!(true)),
-            ("/state/control_stopping", json!(true)),
-            ("/state/threshold_policy_errors", json!(1)),
         ];
         for (pointer, value) in gaps {
             let mut status = observed_status();
@@ -1399,13 +1351,8 @@ mod tests {
         assert_eq!(result["enabled"], false);
         assert_eq!(result["task_replaced"], false);
         assert_eq!(
-            load::<MonitorState>(&root, STATE)
-                .unwrap()
-                .unwrap()
-                .incident
-                .unwrap()
-                .digest,
-            before.incident.unwrap().digest
+            load::<MonitorState>(&root, STATE).unwrap().unwrap().event,
+            before.event
         );
         assert!(
             !load::<Configuration>(&root, CONFIG)
@@ -1710,7 +1657,7 @@ mod tests {
             },
             |root, next| {
                 let state: MonitorState = load(root, STATE)?.unwrap();
-                assert!(state.incident.unwrap().stop_dispatched_at.is_some());
+                assert!(state.event.is_some());
                 assert!(next.enabled);
                 Ok(json!({"fresh_observations":4}))
             },
@@ -1791,7 +1738,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_transition_is_incomplete_and_does_not_change_opt_in_or_replay_old_incident() {
+    fn failed_transition_is_incomplete_and_changes_neither_the_opt_in_nor_the_last_event() {
         let (_directory, root) = fixture(true);
         assert!(upgrade_with(
             &root,
@@ -1812,9 +1759,7 @@ mod tests {
         assert!(load::<MonitorState>(&root, STATE)
             .unwrap()
             .unwrap()
-            .incident
-            .unwrap()
-            .stop_dispatched_at
+            .event
             .is_some());
     }
 
@@ -1885,8 +1830,8 @@ mod tests {
     #[test]
     fn failed_setup_brings_back_the_new_monitor_when_its_files_are_in_place() {
         let (_directory, root, _old) = paused_by_setup("setup-b");
-        if require_app_safe_control().is_err() {
-            return; // The new monitor needs the Windows desktop control.
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
         }
         let outcome = restore_with(
             &root,
@@ -1998,7 +1943,6 @@ mod tests {
         with_state(root, |state| {
             state.runtime_version = Some("0.17.0-test.16".into());
             state.controller_pid = Some(4242);
-            state.control_connected = false;
             Ok(())
         })
         .unwrap();
@@ -2059,9 +2003,9 @@ mod tests {
         let after = version_report(directory.path());
         assert_eq!(after["monitor_version"], env!("HIVE_PACKAGE_VERSION"));
         assert_eq!(after["version_matches"], true);
-        // History survives the swap: the earlier incident is kept as it was.
+        // History survives the swap: the earlier event is kept as it was.
         let state: MonitorState = load(&root, STATE).unwrap().unwrap();
-        assert_eq!(state.incident.unwrap().reason, "usage-reset");
+        assert_eq!(state.event.unwrap().reason, "monitor-fault");
         // Running it again writes nothing and calls no scheduler.
         let journal = root.read_required(Path::new(JOURNAL), 65536).unwrap();
         assert!(refresh_stale_with(
@@ -2262,8 +2206,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(failure.message(), PAUSED_BY_SETUP);
         assert!(load::<Value>(&root, JOURNAL).unwrap().is_none());
-        if require_app_safe_control().is_err() {
-            return; // The new monitor needs the Windows desktop control.
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
         }
         resume_with(&root, "setup-r1", &native_ok, &|_, _| Ok(json!({}))).unwrap();
         assert!(enabled(&root));
@@ -2273,8 +2217,8 @@ mod tests {
     /// resumes the same setup or begins a new one.
     #[test]
     fn the_next_update_starts_a_monitor_an_earlier_refresh_moved() {
-        if require_app_safe_control().is_err() {
-            return; // The new monitor needs the Windows desktop control.
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
         }
         let (directory, root, old) = paused_by_setup("setup-r2");
         let before = sha256_digest(&super::super::serialize(&old).unwrap());
@@ -2374,8 +2318,8 @@ mod tests {
     /// OV170-249 MR-4: commands that refresh while the setup stops and restarts the monitor.
     #[test]
     fn concurrent_refreshes_never_leave_the_monitor_off() {
-        if require_app_safe_control().is_err() {
-            return; // The new monitor needs the Windows desktop control.
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
         }
         let (directory, root, _old) = paused_by_setup("setup-r6");
         let path = directory.path().to_owned();

@@ -70,12 +70,11 @@ class UsageGuardHasNoWindow(unittest.TestCase):
         self.assertNotIn("WindowStyle", body)
 
     def test_monitor_notices_use_the_discord_path(self):
-        alert = (SRC / "usage_monitor/alert.rs").read_text(encoding="utf-8")
-        self.assertIn("crate::discord::notify_content_with", alert)
-        self.assertIn("thread::spawn", alert)
+        notice = (SRC / "usage_guard_tools/notice.rs").read_text(encoding="utf-8")
+        self.assertIn("crate::discord::notify_content(", notice)
         monitor = (SRC / "usage_monitor.rs").read_text(encoding="utf-8")
         self.assertNotIn("platform::notify", monitor)
-        self.assertGreaterEqual(monitor.count("alert::send("), 2)
+        self.assertIn("usage_guard_tools::record_reading_and_notify(", monitor)
 
 
 if __name__ == "__main__":

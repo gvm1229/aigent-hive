@@ -2,9 +2,8 @@
 //!
 //! A loop applies up to three floors that never replace each other (design "한도 길이와 세
 //! 가지 하한"): the loop budget's `usage_floor_percent` on every measured limit, the `auto`
-//! weekly floor on long limits, and a project threshold (in `auto` it raises the weekly floor;
-//! in `hard-cap` it raises the stop threshold on every limit). The strictest one applies and
-//! the pause names it. A pause resumes once every limit is at or above min(floor + 5, 100).
+//! weekly floor on long limits, and a project threshold, which raises the weekly floor. The
+//! strictest one applies and the pause names it. A pause resumes once every limit is at or above min(floor + 5, 100).
 
 use super::{UsageReading, USAGE_RESUME_MARGIN};
 use serde::{Deserialize, Serialize};
