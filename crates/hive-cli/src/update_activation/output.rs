@@ -238,7 +238,8 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
         return Vec::new();
     };
     let ko = data["interface_language"] == "ko";
-    let mut lines = Vec::new();
+    // OV170-260: first, a skipped host, the Hive version left in it and what to do.
+    let mut lines = crate::user_install::pending_host::lines(&data["pending_host_refresh"], ko);
     if let Some(line) = cleanup_guidance(data, ko) {
         lines.push(line);
     }

@@ -154,8 +154,9 @@ fn option_literals(text: &str) -> BTreeSet<String> {
 const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["main.rs"], &["setup", "update", "usage", "advanced", "hook"], &[]),
     (&["user_setup.rs", "user_setup"], &["setup"], &[]),
+    // `--marketplace` belongs to `codex plugin list` (OV170-260).
     (&["user_install.rs", "user_install"], &["install", "uninstall", "update"],
-     &["--json", "--version", "--full", "--purge", "--operation"]),
+     &["--json", "--version", "--full", "--purge", "--operation", "--marketplace"]),
     // update_help names the hidden handoff protocol option the 0.17 parent passes to its child.
     (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge",
        "update_help.rs", "update_help"],

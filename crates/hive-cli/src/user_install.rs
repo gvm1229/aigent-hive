@@ -1837,6 +1837,13 @@ fn finish_command(
             }
         }
     }
+    if result.exit_code == 0 && command.mode == UserMode::Apply {
+        for host in &command.hosts {
+            if !removed.iter().any(|(gone, _)| gone == host) {
+                pending_host::refreshed(&command.user_root, selected_host(*host));
+            }
+        }
+    }
     if result.exit_code == 0 && !removed.is_empty() {
         park_removed_hosts(operation, command, &mut result, &removed);
     }
@@ -1915,11 +1922,9 @@ fn park_removed_hosts(
     let mut pending = serde_json::Map::new();
     for (selected, reason) in &unverified {
         match pending_host::park(&command.user_root, *selected, reason, &hint) {
-            Ok(set_aside) => {
-                pending.insert(
-                    selected.as_str().to_owned(),
-                    json!({"reason":reason,"next":hint,"older_hive_copy_set_aside":set_aside,
-                    "marker":".hive/install/pending-host-refresh.json"}),
+            Ok(_) => {
+                pending.extend(
+                    pending_host::report(&command.user_root).remove_entry(selected.as_str()),
                 );
             }
             Err(error) => {
@@ -3683,6 +3688,7 @@ fn execute_apply(
                 primary,
             )
         })?;
+    pending_host::record_package(&arguments.root_cap, arguments.host.as_str());
     refreshed.changed_paths = applied_changed_paths;
     refreshed.changed_paths.extend(projection.changed_paths);
     refreshed.changed_paths.sort();
@@ -10013,7 +10019,17 @@ mod tests {
                             .expect("Codex marketplace JSON"),
                     })
                 }
-                ("plugin list --json", false) => {
+                ("plugin list --json --marketplace aigent-hive", false)
+                    if !*self.marketplace_installed.lock().expect("marketplace") =>
+                {
+                    Some(CommandOutput {
+                        stderr: b"marketplace `aigent-hive` is not registered".to_vec(),
+                        exit_code: Some(1),
+                        success: false,
+                        stdout: Vec::new(),
+                    })
+                }
+                ("plugin list --json --marketplace aigent-hive" | "plugin list --json", false) => {
                     let plugin_visible = *self.plugin_installed.lock().expect("plugin")
                         && (*self.marketplace_installed.lock().expect("marketplace")
                             || !matches!(
@@ -16214,21 +16230,168 @@ mod tests {
             [
                 "--version".to_owned(),
                 "plugin marketplace list --json".to_owned(),
-                "plugin list --json".to_owned(),
                 "plugin marketplace list --json".to_owned(),
-                "plugin list --json".to_owned(),
                 format!("plugin marketplace add {marketplace} --json"),
                 "plugin marketplace list --json".to_owned(),
-                "plugin list --json".to_owned(),
+                "plugin list --json --marketplace aigent-hive".to_owned(),
                 "plugin marketplace list --json".to_owned(),
-                "plugin list --json".to_owned(),
+                "plugin list --json --marketplace aigent-hive".to_owned(),
                 "plugin add aigent-hive@aigent-hive --json".to_owned(),
                 "plugin marketplace list --json".to_owned(),
-                "plugin list --json".to_owned(),
+                "plugin list --json --marketplace aigent-hive".to_owned(),
                 "plugin marketplace list --json".to_owned(),
-                "plugin list --json".to_owned(),
+                "plugin list --json --marketplace aigent-hive".to_owned(),
             ]
         );
+    }
+
+    /// How a Codex answers the two plugin listings; every other call goes to `inner`.
+    #[derive(Clone, Copy, PartialEq)]
+    enum CodexListing {
+        /// The full listing hangs, the listing of one marketplace answers (Codex 0.179.0).
+        FullHangs,
+        /// The `--marketplace` option is unknown, as in an older Codex.
+        OldArguments,
+        /// Neither listing answers.
+        BothHang,
+    }
+
+    struct ListingCodex<'a> {
+        inner: &'a StatefulHostRunner,
+        listing: CodexListing,
+    }
+
+    impl CommandRunner for ListingCodex<'_> {
+        fn qualify(&self, program: &str) -> Result<QualifiedExecutable, SensorError> {
+            self.inner.qualify(program)
+        }
+
+        fn run(
+            &self,
+            program: &QualifiedExecutable,
+            arguments: &[&str],
+            timeout: Duration,
+            output_limit: usize,
+        ) -> Result<CommandOutput, SensorError> {
+            let narrow = arguments == ["plugin", "list", "--json", "--marketplace", "aigent-hive"];
+            let full = arguments == ["plugin", "list", "--json"];
+            let hangs = match self.listing {
+                CodexListing::FullHangs => full,
+                CodexListing::OldArguments => false,
+                CodexListing::BothHang => full || narrow,
+            };
+            if hangs {
+                self.inner
+                    .calls
+                    .lock()
+                    .expect("calls")
+                    .push(arguments.join(" "));
+                return Err(SensorError::Timeout);
+            }
+            if narrow && self.listing == CodexListing::OldArguments {
+                return Ok(CommandOutput {
+                    stderr: b"error: unexpected argument '--marketplace' found\n\nUsage: codex plugin list --json\n"
+                        .to_vec(),
+                    exit_code: Some(2),
+                    success: false,
+                    stdout: Vec::new(),
+                });
+            }
+            self.inner.run(program, arguments, timeout, output_limit)
+        }
+    }
+
+    fn full_listings(runner: &StatefulHostRunner) -> usize {
+        let calls = runner.calls.lock().expect("calls");
+        calls
+            .iter()
+            .filter(|call| *call == "plugin list --json")
+            .count()
+    }
+
+    #[test]
+    fn codex_updates_while_its_full_plugin_listing_hangs() {
+        // OV170-260 CP-1 and CP-3: the first install has no Hive marketplace yet, and the
+        // fixture refuses the narrow listing until it is registered.
+        let temporary = tempdir().expect("tempdir");
+        let inner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let codex = ListingCodex {
+            inner: &inner,
+            listing: CodexListing::FullHangs,
+        };
+        let arguments = args(temporary.path(), UserHost::Codex, UserMode::Apply);
+        execute(UserOperation::Install, &arguments, &codex).expect("first install");
+        execute(UserOperation::Update, &arguments, &codex).expect("update");
+        assert_eq!(inner.external_state(), (true, true));
+        assert_eq!(full_listings(&inner), 0);
+    }
+
+    #[test]
+    fn an_older_codex_without_the_marketplace_option_gets_the_full_listing() {
+        // OV170-260 CP-2.
+        let temporary = tempdir().expect("tempdir");
+        let inner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let codex = ListingCodex {
+            inner: &inner,
+            listing: CodexListing::OldArguments,
+        };
+        let arguments = args(temporary.path(), UserHost::Codex, UserMode::Apply);
+        execute(UserOperation::Install, &arguments, &codex).expect("install");
+        assert_eq!(inner.external_state(), (true, true));
+        assert!(full_listings(&inner) > 0);
+    }
+
+    #[test]
+    fn a_codex_that_hangs_on_both_listings_is_unresponsive_and_not_asked_again() {
+        // OV170-260 change 2: a timeout never falls back to the full listing.
+        let temporary = tempdir().expect("tempdir");
+        let inner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let arguments = args(temporary.path(), UserHost::Codex, UserMode::Apply);
+        execute(UserOperation::Install, &arguments, &inner).expect("install");
+        let before = fs::read(temporary.path().join(".hive/install/codex.json")).expect("record");
+        let codex = ListingCodex {
+            inner: &inner,
+            listing: CodexListing::BothHang,
+        };
+        let error = execute(UserOperation::Update, &arguments, &codex)
+            .err()
+            .expect("no listing answers");
+        assert!(
+            is_unresponsive_host_probe(error.message()),
+            "{}",
+            error.message()
+        );
+        assert_eq!(full_listings(&inner), 0);
+        assert_eq!(
+            fs::read(temporary.path().join(".hive/install/codex.json")).expect("record"),
+            before
+        );
+    }
+
+    #[test]
+    fn an_install_notes_its_exact_version_and_a_direct_update_clears_the_pending_host() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let command = UserCommandArguments {
+            hosts: vec![UserHost::Codex],
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        let installed = execute_command(UserOperation::Install, &command, &runner);
+        assert_eq!(installed.status, "success", "{}", installed.message);
+        let codex = crate::user_setup::SelectedHost::Codex;
+        pending_host::park(&user_root, codex, "silent", "retry").expect("pending");
+        let report = pending_host::report(&user_root);
+        assert_eq!(
+            report["codex"]["installed_version"],
+            env!("HIVE_PACKAGE_VERSION")
+        );
+        assert_eq!(report["codex"]["installed_version_exact"], true);
+        let updated = execute_command(UserOperation::Update, &command, &runner);
+        assert_eq!(updated.status, "success", "{}", updated.message);
+        assert_eq!(pending_host::pending(&user_root), Vec::new());
     }
 
     #[test]

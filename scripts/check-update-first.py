@@ -50,6 +50,7 @@ ALLOWED_CRATE_PATHS = {
     "crate::display_options::quiet": "reads the in-process quiet flag",
     "crate::migration::pointer_sentence": "formats a sentence from a given value",
     "crate::update_help::fallback": "a fixed help address",
+    "crate::user_install::pending_host::lines": "formats skipped-host lines from a given value; reads no state",
     "crate::update_help::help_url_here": "builds a help address from the code and platform",
     "crate::update_help::trusted_help_url": "checks the shape of a help address",
 }
