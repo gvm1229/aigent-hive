@@ -1,0 +1,40 @@
+{
+  "interface_language": "ko",
+  "persona": {
+    "id": "balanced"
+  },
+  "profile": {
+    "contexts": [
+      "non-developer"
+    ]
+  },
+  "schema_version": 3,
+  "selected_hosts": [
+    "codex"
+  ],
+  "skills": {
+    "mode": "all"
+  },
+  "usage_monitor": {
+    "codexbar_fallback_enabled": true,
+    "midway": {
+      "enabled": false,
+      "observation_failure": "warn",
+      "reset_enabled": false,
+      "threshold_enabled": false,
+      "zero_quota_enabled": false
+    },
+    "monitor_enabled": false,
+    "preflight": {
+      "observation_failure": "warn",
+      "reset_enabled": false,
+      "threshold_enabled": false,
+      "zero_quota_enabled": false
+    },
+    "stop_remaining_percent": 20,
+    "warnings_enabled": true
+  },
+  "wiki": {
+    "language": "ko"
+  }
+}

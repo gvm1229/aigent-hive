@@ -17,7 +17,7 @@ use crate::usage;
 use crate::{ActionResult, Evidence};
 use hive_core::session_context::{desktop_reading, ContextReading, ContextSource};
 use hive_core::sha256_digest;
-use hive_core::usage_guard::relay::{
+use hive_core::usage_policy::relay::{
     cap_slots, check_relay_regression, relay_is_fresh, MeasurementTrust, RelayedWindowUse,
     DEFAULT_RELAYED_MAX_SLOTS, LOCAL_MAX_SLOTS, RELAY_MAX_AGE_SECONDS,
 };
@@ -578,7 +578,7 @@ fn relay_bytes(
         if let Some(user_root) = arguments.user_root.as_deref() {
             // OV170-234: the host hook reads only the per-tool reading of the user root. A
             // failed write leaves the hook at "unknown", which never stops work.
-            let _ = crate::usage_guard_tools::reading::write(
+            let _ = crate::usage_tools::reading::write(
                 user_root,
                 &hook_reading(&record, validated.paid_usage_on),
             );
@@ -596,8 +596,8 @@ fn relay_bytes(
 fn hook_reading(
     record: &RelayRecord,
     paid_usage_on: Option<bool>,
-) -> crate::usage_guard_tools::reading::ToolReading {
-    use crate::usage_guard_tools::reading::{Limit, ToolReading};
+) -> crate::usage_tools::reading::ToolReading {
+    use crate::usage_tools::reading::{Limit, ToolReading};
     let mut reading = record.windows.iter().fold(
         ToolReading::new("claude", SOURCE, record.received_at_unix_seconds),
         |reading, window| {
@@ -849,7 +849,7 @@ pub(super) fn combine(
                     .iter()
                     .find(|other| other.name == window.name)
                 {
-                    let combined = hive_core::usage_guard::relay::combine_remaining(
+                    let combined = hive_core::usage_policy::relay::combine_remaining(
                         Some(window.remaining_percent),
                         Some(other.remaining_percent),
                     )
@@ -922,8 +922,8 @@ pub(crate) fn slot_admission(
 
 pub(super) fn relayed_max_slots(user_root: Option<&Path>) -> u8 {
     user_root
-        .and_then(crate::usage_guard_tools::load_config)
-        .and_then(|config| config.usage_guard.relayed_max_slots)
+        .and_then(crate::usage_tools::load_config)
+        .and_then(|config| config.usage_monitor.relayed_max_slots)
         .unwrap_or(DEFAULT_RELAYED_MAX_SLOTS)
 }
 
@@ -1024,7 +1024,7 @@ fn session_mismatch(binding: &SessionBinding) -> ActionResult {
 
 fn regression_result(
     binding: &SessionBinding,
-    regression: &hive_core::usage_guard::relay::RelayRegression,
+    regression: &hive_core::usage_policy::relay::RelayRegression,
 ) -> ActionResult {
     ActionResult {
         schema_version: 1,

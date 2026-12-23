@@ -3811,10 +3811,10 @@ mod tests {
         let temporary = tempdir().expect("temporary target");
         let target = target_dir(temporary.path());
         let paths = [
-            ".agents/skills/usage-guard/SKILL.md",
-            ".agents/skills/usage-guard/agents/openai.yaml",
-            ".agents/skills/usage-guard/references/control.md",
-            ".agents/skills/usage-guard/references/sensors.md",
+            ".agents/skills/usage-monitor/SKILL.md",
+            ".agents/skills/usage-monitor/agents/openai.yaml",
+            ".agents/skills/usage-monitor/references/control.md",
+            ".agents/skills/usage-monitor/references/sensors.md",
         ];
         for path in paths {
             let file = temporary.path().join(path);
@@ -3831,7 +3831,10 @@ mod tests {
 
         apply_with_failure_after(&target, &plan, None).expect("delete owned companions");
 
-        assert!(!temporary.path().join(".agents/skills/usage-guard").exists());
+        assert!(!temporary
+            .path()
+            .join(".agents/skills/usage-monitor")
+            .exists());
         assert!(!temporary.path().join(JOURNAL_PATH).exists());
         assert!(temporary.path().join(".agents").exists());
     }
@@ -3840,7 +3843,7 @@ mod tests {
     fn project_reference_cleanup_preserves_foreign_resources() {
         let temporary = tempdir().expect("temporary target");
         let target = target_dir(temporary.path());
-        let relative = ".agents/skills/usage-guard/references/control.md";
+        let relative = ".agents/skills/usage-monitor/references/control.md";
         let owned = temporary.path().join(relative);
         let foreign = owned.with_file_name("user-notes.md");
         fs::create_dir_all(owned.parent().expect("resource parent")).expect("parent");
@@ -3862,12 +3865,12 @@ mod tests {
     fn project_directory_cleanup_requires_its_own_valid_file() {
         let temporary = tempdir().expect("temporary target");
         let target = target_dir(temporary.path());
-        let relative = Path::new(".agents/skills/usage-guard/references");
+        let relative = Path::new(".agents/skills/usage-monitor/references");
         fs::create_dir_all(temporary.path().join(relative)).expect("resource directory");
         for witness in [
             ".agents/skills/knowledge-capture/references/ingest.md",
-            ".agents/skills/usage-guard/references/unknown-file.md",
-            ".agents/skills/usage-guard/references/../SKILL.md",
+            ".agents/skills/usage-monitor/references/unknown-file.md",
+            ".agents/skills/usage-monitor/references/../SKILL.md",
         ] {
             assert!(remove_empty_project_owned_dir(&target, relative, Path::new(witness)).is_err());
             assert!(temporary.path().join(relative).is_dir());
@@ -3875,7 +3878,7 @@ mod tests {
         assert!(remove_empty_project_owned_dir(
             &target,
             Path::new(".agents"),
-            Path::new(".agents/skills/usage-guard/references/control.md"),
+            Path::new(".agents/skills/usage-monitor/references/control.md"),
         )
         .is_err());
     }
@@ -3887,7 +3890,7 @@ mod tests {
 
         let temporary = tempdir().expect("temporary target");
         let outside = tempdir().expect("outside");
-        let parent = temporary.path().join(".agents/skills/usage-guard");
+        let parent = temporary.path().join(".agents/skills/usage-monitor");
         fs::create_dir_all(&parent).expect("Skill parent");
         fs::write(outside.path().join("keep"), b"outside\n").expect("outside sentinel");
         symlink(outside.path(), parent.join("references")).expect("resource alias");
@@ -3895,7 +3898,7 @@ mod tests {
         assert!(prune_empty_project_skill_ancestors(
             &target_dir(temporary.path()),
             [Path::new(
-                ".agents/skills/usage-guard/references/control.md"
+                ".agents/skills/usage-monitor/references/control.md"
             )],
         )
         .is_err());
@@ -5541,9 +5544,9 @@ mod tests {
             persona_id: "balanced".to_owned(),
             persona_custom_description: None,
             selected_project_skills: selected,
-            usage_guard_enabled: true,
+            usage_monitor_enabled: true,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: vec!["remaining-usage".to_owned()],
             usage_stop_remaining_percent: 20,
@@ -6316,11 +6319,17 @@ mod tests {
 
     /// OV170-238: numbered tests share the product version, so a project made by an earlier
     /// 0.17.0 test build still selects and records the retired Skills without a version step.
+    /// UM-5 and UM-7 (OV170-255): the same sync moves the old usage names and Skill.
     #[test]
     fn earlier_test_package_projects_drop_the_retired_skills_and_keep_foreign_ones() {
         let temporary = tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
-        project_fixture_with_skills(&root, vec!["athena".to_owned(), "orchestrator".to_owned()]);
+        project_fixture_with_skills(
+            &root,
+            ["athena", "orchestrator", "usage-monitor"]
+                .map(str::to_owned)
+                .to_vec(),
+        );
         let cap = target_dir(&root);
         let empty = hive_render::skill_delivery::VerifiedPlugins::default();
         apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
@@ -6328,7 +6337,7 @@ mod tests {
 
         let base = root.join(BASE_PATH);
         let mut ledger: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
-        for name in ["multi-goal", "run", "team-execution"] {
+        for name in ["multi-goal", "run", "team-execution", "usage-guard"] {
             let path = format!(".agents/skills/{name}/SKILL.md");
             let content = format!("---\nname: {name}\ndescription: former\n---\n");
             fs::create_dir_all(root.join(&path).parent().unwrap()).unwrap();
@@ -6344,7 +6353,7 @@ mod tests {
         let mut record: hive_render::skill_delivery::SkillProviders =
             serde_json::from_slice(&fs::read(&providers).unwrap()).unwrap();
         let reason = record.local_skills["athena"].clone();
-        for name in ["multi-goal", "run", "team-execution"] {
+        for name in ["multi-goal", "run", "team-execution", "usage-guard"] {
             record.local_skills.insert(name.to_owned(), reason.clone());
         }
         let mut bytes = serde_json::to_vec(&record).unwrap();
@@ -6367,13 +6376,18 @@ mod tests {
             .find(|line| line.starts_with("selected_project_skills = "))
             .unwrap()
             .to_owned();
-        let old = "selected_project_skills = [\"athena\", \"autonomous-workflow\", \"multi-goal\", \"orchestrator\", \"run\", \"team-execution\"]";
-        fs::write(&harness, settings.replace(&line, old)).unwrap();
+        let old = "selected_project_skills = [\"athena\", \"autonomous-workflow\", \"multi-goal\", \"orchestrator\", \"run\", \"team-execution\", \"usage-guard\"]";
+        let old_names = settings
+            .replace(&line, old)
+            .replace("usage_monitor_enabled", "usage_guard_enabled")
+            .replace("discord_notice_enabled", "discord_guard_enabled");
+        assert_ne!(old_names, settings.replace(&line, old));
+        fs::write(&harness, old_names).unwrap();
         commit_all(&root);
 
         let synced = sync::sync(&root).unwrap();
         assert_eq!(synced.code, "hive.project-synced", "{:?}", synced.message);
-        for name in ["multi-goal", "run", "team-execution"] {
+        for name in ["multi-goal", "run", "team-execution", "usage-guard"] {
             assert!(
                 !root
                     .join(format!(".agents/skills/{name}/SKILL.md"))
@@ -6383,7 +6397,10 @@ mod tests {
         }
         assert!(foreign.is_file());
         unfold_project_settings(&root).unwrap();
-        assert!(fs::read_to_string(&harness).unwrap().contains(&line));
+        let stored = fs::read_to_string(&harness).unwrap();
+        assert!(stored.contains(&line), "{stored}");
+        // OV170-255: the renamed settings keep their values.
+        assert_eq!(stored, settings);
     }
 
     /// OV170-259: a quick-setup project made by an earlier test build has no Skill added since.

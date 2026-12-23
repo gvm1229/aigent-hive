@@ -125,7 +125,7 @@ mod tests {
             super::super::tests::installed_config("codex", true, false),
         )
         .unwrap();
-        config.policy = Some(hive_core::preferences::UsageProtection::default());
+        config.policy = Some(hive_core::preferences::UsageMonitorPolicy::default());
         let barrier = std::sync::Barrier::new(2);
         let results = std::thread::scope(|scope| {
             let claim = || {

@@ -88,7 +88,7 @@ class ConnectedSetupLifecycleConformance(Phase1CliTestCase):
                         "hive-knowledge-query",
                     ],
                 },
-                "usage_guard": {
+                "usage_monitor": {
                     "enabled": True,
                     "stop_remaining_percent": 17,
                     "codexbar_fallback_enabled": False,
@@ -266,10 +266,10 @@ else:
         self.assertEqual(defaults["schema_version"], 2)
         self.assertEqual(defaults["persona"], {"id": "balanced"})
         self.assertEqual(defaults["skills"], {"mode": "all"})
-        self.assertFalse(defaults["usage_guard"]["enforcement_enabled"])
-        self.assertTrue(defaults["usage_guard"]["warnings_enabled"])
-        self.assertFalse(defaults["usage_guard"]["midway"]["enabled"])
-        self.assertEqual(defaults["usage_guard"]["stop_remaining_percent"], 20)
+        self.assertFalse(defaults["usage_monitor"]["monitor_enabled"])
+        self.assertTrue(defaults["usage_monitor"]["warnings_enabled"])
+        self.assertFalse(defaults["usage_monitor"]["midway"]["enabled"])
+        self.assertEqual(defaults["usage_monitor"]["stop_remaining_percent"], 20)
         answers = self.work_root / "product-owned-expedited-defaults.yml"
         write_yaml(answers, defaults)
 
@@ -447,7 +447,7 @@ else:
         self.assertTrue(harness["wiki_enabled"])
         self.assertEqual(harness["wiki_language"], "both")
         self.assertEqual(harness["persona_id"], "friendly")
-        self.assertTrue(harness["usage_guard_enabled"])
+        self.assertTrue(harness["usage_monitor_enabled"])
         self.assertEqual(harness["usage_stop_remaining_percent"], 17)
         self.assertEqual(
             harness["selected_project_skills"],
@@ -508,7 +508,7 @@ else:
         self.assertTrue(harness["wiki_enabled"])
         self.assertEqual(harness["wiki_language"], "en")
         self.assertEqual(harness["persona_id"], "strict")
-        self.assertTrue(harness["usage_guard_enabled"])
+        self.assertTrue(harness["usage_monitor_enabled"])
         self.assertEqual(harness["usage_stop_remaining_percent"], 20)
         self.assertEqual(harness["selected_project_skills"], ["project-setup"])
         agents = (target / "AGENTS.md").read_text(encoding="utf-8")

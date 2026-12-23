@@ -393,41 +393,41 @@ if mode in {"cancel", "cancel-resume", "deadline", "slow", "late-slow", "parent-
         answers += terminal_run([str(binary), "update", "--user-root", str(user)])
         saved = config.read_text()
         progress = (user / ".hive/config/setup-progress/user.yml").read_text()
-        assert "schema_version: 2" in saved and "interface_language: ko" in saved
-        assert "enforcement_enabled: false" in saved and "phase: complete" in progress
+        assert "schema_version: 3" in saved and "interface_language: ko" in saved
+        assert "monitor_enabled: false" in saved and "phase: complete" in progress
         assert (root / "install-count").read_text() == "1"
 else:
     saved = config.read_text()
-    assert "schema_version: 2" in saved and "interface_language: ko" in saved and "phase: complete" in progress
+    assert "schema_version: 3" in saved and "interface_language: ko" in saved and "phase: complete" in progress
     if mode in {"confirm", "migration-review"}:
-        assert "enforcement_enabled: true" in saved and "warnings_enabled: false" in saved
+        assert "monitor_enabled: true" in saved and "warnings_enabled: false" in saved
         shown = subprocess.run([str(binary), "setup", "--scope", "user", "--show",
             "--user-root", str(user), "--output", "json"], env=environment,
             capture_output=True, text=True, timeout=30)
         assert shown.returncode == 0, shown.stderr
         data = json.loads(shown.stdout)["data"]
-        guard = data["stored"]["usage_guard"]
+        guard = data["stored"]["usage_monitor"]
         assert guard["preflight"] == {"threshold_enabled": False, "reset_enabled": False,
             "zero_quota_enabled": True, "observation_failure": "block"}, guard
         assert not guard["midway"]["enabled"] and guard["stop_remaining_percent"] == 5
-        assert data["pending_questions"] == ["usage-enforcement", "usage-warnings"], data
+        assert data["pending_questions"] == ["usage-monitor-enabled", "usage-warnings"], data
     elif mode == "monitor-decline":
         shown=subprocess.run([str(binary),"setup","--scope","user","--show","--user-root",str(user),"--output","json"],env=environment,capture_output=True,text=True,timeout=30)
         assert shown.returncode==0,shown.stderr
         stored=json.loads(shown.stdout)["data"]["stored"]
-        assert stored["usage_guard"]["enforcement_enabled"] and not stored["usage_guard"]["midway"]["enabled"]
-        decision=stored["preference_decisions"]["/usage_guard/midway/enabled"]
+        assert stored["usage_monitor"]["monitor_enabled"] and not stored["usage_monitor"]["midway"]["enabled"]
+        decision=stored["preference_decisions"]["/usage_monitor/midway/enabled"]
         assert decision["question_id"]=="user-monitor-activation" and decision["origin"]=="explicit"
         assert answers.count("unsupported-yes")==1 and answers.count("runtime-no")==1
         assert answers[-1]=="final",answers
         assert not (user/".hive/runtime/usage-monitor/config.json").exists()
     else:
-        assert "enforcement_enabled: false" in saved and "final" in answers
+        assert "monitor_enabled: false" in saved and "final" in answers
         if mode == "file-monitor-block":
             shown=subprocess.run([str(binary),"setup","--scope","user","--show","--user-root",str(user),"--output","json"],env=environment,capture_output=True,text=True,check=True)
             settings=json.loads(shown.stdout)["data"]["stored"]
-            settings["usage_guard"]["enforcement_enabled"]=True
-            settings["usage_guard"]["midway"]["enabled"]=True
+            settings["usage_monitor"]["monitor_enabled"]=True
+            settings["usage_monitor"]["midway"]["enabled"]=True
             document=root/"monitor-answers.json";document.write_text(json.dumps(settings))
             args=[str(binary),"setup","--scope","user","--answers",str(document),"--user-root",str(user),"--output","json"]
             dry=subprocess.run([*args,"--dry-run"],env=environment,capture_output=True,text=True,timeout=30)
@@ -594,16 +594,16 @@ if mode == "migration-review":
     migrated = [(path, record) for path, record in migrated if record.get("migration", {}).get("from_schema") == 1]
     assert len(migrated) == 1, migrated
     migration_path, record = migrated[0]
-    assert record["migration"]["to_schema"] == 2 and record["migration"]["policy_version"] == "0.17.0"
+    assert record["migration"]["to_schema"] == 3 and record["migration"]["policy_version"] == "0.17.0"
     assert record["phase"] == "complete" and record["before_digest"] != record["after_digest"]
     migration_receipt = migration_path.read_bytes()
     answers += terminal_run([str(binary), "setup", "--scope", "user", "--user-root", str(user)])
     after_choice = config.read_bytes()
-    assert b"enforcement_enabled: false" in after_choice and "migration-opt-out" in answers
+    assert b"monitor_enabled: false" in after_choice and "migration-opt-out" in answers
     shown = subprocess.run([str(binary), "setup", "--scope", "user", "--show", "--user-root", str(user), "--output", "json"],
                            env=environment, capture_output=True, text=True, check=True)
     settings = json.loads(shown.stdout)["data"]
-    decision = settings["stored"]["preference_decisions"]["/usage_guard/enforcement_enabled"]
+    decision = settings["stored"]["preference_decisions"]["/usage_monitor/monitor_enabled"]
     assert decision["origin"] == "explicit" and decision["input_channel"] == "terminal"
     assert settings["pending_questions"] == []
     # The frozen handshake used the registry's public test label. The following

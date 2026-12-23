@@ -85,7 +85,7 @@ pub(in crate::user_setup) fn failure(
         "duplicate setup option" | "duplicate project setup option" =>
             ["같은 설정 옵션을 두 번 지정했습니다. 중복된 입력을 지워 주세요.", "A setup option was supplied twice. Remove the duplicate input."],
         "turn off Codex background monitoring before deselecting Codex" =>
-            ["Codex의 상시 감시를 먼저 꺼 주세요. 감시 선택을 바꾼 뒤 앱 선택을 해제할 수 있습니다.", "Turn off Codex background monitoring before removing Codex from the selected apps."],
+            ["Codex의 백그라운드 측정를 먼저 꺼 주세요. 측정 선택을 바꾼 뒤 앱 선택을 해제할 수 있습니다.", "Turn off Codex background monitoring before removing Codex from the selected apps."],
         _ => match error {
             SetupError::Input(_) => ["설정 입력을 확인해 주세요. 자세한 원인은 JSON 출력의 diagnostic 항목에서 확인할 수 있습니다.", "Check the setup input. The diagnostic field in JSON output contains the original cause."],
             SetupError::Conflict(_) => ["설정이나 진행 기록이 예상과 다릅니다. 현재 상태를 확인한 뒤 저장된 진행을 재개해 주세요. 자세한 원인은 JSON 출력의 diagnostic 항목에 있습니다.", "Settings or progress differ from the expected state. Inspect the current state before resuming saved progress. JSON diagnostic contains the original cause."],

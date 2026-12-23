@@ -651,7 +651,7 @@ fn save_discord(project: &Project, discord: &str) {
     std::fs::write(
         config.join("user-setup.yml"),
         format!(
-            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: true\n{discord}    request_privacy: summary\n    message_fields:\n      - project\n"
+            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: true\n{discord}    request_privacy: summary\n    message_fields:\n      - project\n"
         ),
     )
     .unwrap();
@@ -674,7 +674,7 @@ fn a_loop_without_its_own_channel_uses_the_saved_decision_route() {
     assert_eq!(asked_channel(&asked), DEFAULT);
     assert_eq!(fake.calls()[0], format!("create:{DEFAULT}"));
 
-    // Decisions split out to their own channel; usage-guard alerts stay in the default.
+    // Decisions split out to their own channel; usage monitor notices stay in the default.
     let split = project_with("independent-work", None, None);
     split.start("site");
     save_discord(

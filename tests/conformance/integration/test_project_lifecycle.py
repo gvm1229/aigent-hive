@@ -649,7 +649,7 @@ else:
                 "persona": {"id": "balanced"},
                 "selected_hosts": hosts,
                 "skills": skills,
-                "usage_guard": {
+                "usage_monitor": {
                     "enabled": usage_enabled,
                     "stop_remaining_percent": threshold,
                     "codexbar_fallback_enabled": False,
@@ -984,7 +984,7 @@ else:
             ).is_file()
         )
         self.assertTrue(
-            (user_root / ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-guard/SKILL.md").is_file()
+            (user_root / ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-monitor/SKILL.md").is_file()
         )
         guidance = (user_root / ".codex/AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("상태: `operational`", guidance)
@@ -1008,12 +1008,12 @@ else:
         # This scenario explicitly selects v2 protection while reducing its Skills.
         reduced_values = read_yaml(reduced)
         reduced_values["schema_version"] = 2
-        reduced_values["usage_guard"] = read_yaml(
+        reduced_values["usage_monitor"] = read_yaml(
             user_root / ".hive/config/user-setup.yml"
-        )["usage_guard"]
-        reduced_values["usage_guard"]["enforcement_enabled"] = True
-        reduced_values["usage_guard"]["preflight"]["threshold_enabled"] = True
-        reduced_values["usage_guard"]["stop_remaining_percent"] = 17
+        )["usage_monitor"]
+        reduced_values["usage_monitor"]["monitor_enabled"] = True
+        reduced_values["usage_monitor"]["preflight"]["threshold_enabled"] = True
+        reduced_values["usage_monitor"]["stop_remaining_percent"] = 17
         write_yaml(reduced, reduced_values)
         reapplied, reapplied_result = self.invoke(
             "setup",
@@ -1031,7 +1031,7 @@ else:
         self.assertFalse((user_root / ".hive/index/hive.sqlite3").exists())
         self.assertTrue((user_root / ".hive/knowledge/Wiki/index.md").is_file())
         self.assertTrue(
-            (user_root / ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-guard/SKILL.md").is_file()
+            (user_root / ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-monitor/SKILL.md").is_file()
         )
         self.assertFalse(
             (user_root / ".agents/skills/knowledge-recall/SKILL.md").exists()
@@ -1045,7 +1045,7 @@ else:
         )
         installed_config = read_yaml(user_root / ".hive/config/user-setup.yml")
         self.assertEqual(
-            installed_config["usage_guard"]["stop_remaining_percent"], 17
+            installed_config["usage_monitor"]["stop_remaining_percent"], 17
         )
 
         valid, valid_result = self.invoke(

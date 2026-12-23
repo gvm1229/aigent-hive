@@ -117,7 +117,7 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
         );
     }
     // Fail closed when every known pool is absent or unused: an empty capture would carry no quota
-    // window, and the usage guard must not read "no windows" as "nothing is limited".
+    // window, and the usage monitor must not read "no windows" as "nothing is limited".
     if pools.is_empty() {
         return Err(SensorError::WrongWindows);
     }
@@ -154,7 +154,7 @@ fn path(session_digest: &str) -> Result<PathBuf, AdapterError> {
         ));
     }
     Ok(PathBuf::from(format!(
-        ".hive/runtime/usage-guard/antigravity/{}.json",
+        ".hive/runtime/usage-readings/antigravity/{}.json",
         &session_digest[7..]
     )))
 }
@@ -162,7 +162,7 @@ fn path(session_digest: &str) -> Result<PathBuf, AdapterError> {
 fn capture_path_for(binding: &SessionBinding) -> Result<PathBuf, AdapterError> {
     let relative = path(&binding.session_digest)?;
     Ok(match binding.runtime_scope.as_deref() {
-        Some(scope) => Path::new(".hive/runtime/usage-guard/targets")
+        Some(scope) => Path::new(".hive/runtime/usage-readings/targets")
             .join(scope.strip_prefix("sha256:").unwrap_or(scope))
             .join("antigravity")
             .join(relative.file_name().expect("capture file name")),
@@ -354,7 +354,7 @@ fn capture_target_path(
     }
 }
 
-/// OV170-053 fix 3: store the per-tool guard's user-level Antigravity reading and notify on a
+/// OV170-053 fix 3: store the per-tool user-level Antigravity reading and notify on a
 /// crossing. Returns the user root it used.
 fn record_tool_reading(arguments: &CaptureArguments, input: &Input) -> Option<PathBuf> {
     let root = arguments
@@ -364,9 +364,9 @@ fn record_tool_reading(arguments: &CaptureArguments, input: &Input) -> Option<Pa
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     if supported_version(&input.version) {
         if let Some(reading) =
-            crate::usage_guard_tools::reading::from_antigravity_quota(&input.quota, now.as_secs())
+            crate::usage_tools::reading::from_antigravity_quota(&input.quota, now.as_secs())
         {
-            crate::usage_guard_tools::record_reading_and_notify(&root, &reading);
+            crate::usage_tools::record_reading_and_notify(&root, &reading);
         }
     }
     Some(root)
@@ -393,7 +393,7 @@ fn keep_seen_pools(
 
 /// A pool this session already reported as used must keep appearing. A plan that lacks a pool
 /// never reports it, so one that vanishes mid-session (for example an exhausted third-party pool
-/// Antigravity starts hiding) must not lift the guard (OV170-065).
+/// Antigravity starts hiding) must not lift the limit (OV170-065).
 fn drops_a_seen_pool(existing: &Capture, input: &Input) -> bool {
     existing
         .pools

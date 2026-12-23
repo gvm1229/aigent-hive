@@ -7,7 +7,7 @@
 //! decisions; the CLI reads and writes them under the slot record's lock.
 //!
 //! Overclock lifts only count limits (the setting limit, `auto`'s pacing slot count, the
-//! `relayed_max_slots` of relayed usage, `max_slots` and the constant 3). Usage-guard stops, measurement-trust limits, the disk floor and model
+//! `relayed_max_slots` of relayed usage, `max_slots` and the constant 3). The usage monitor's limit, measurement-trust limits, the disk floor and model
 //! limits stay. Nothing watches the switch: every command that reads it checks the end
 //! conditions first and records the end it finds.
 
@@ -101,7 +101,7 @@ impl EndReason {
             Self::TaskDone => ("작업 완료", "task done"),
             Self::UserOff => ("사용자의 끄기", "turned off by you"),
             Self::DiskFloor => ("디스크 여유 공간 부족", "low free disk space"),
-            Self::UsageStop => ("사용량 보호 정지", "usage guard stop"),
+            Self::UsageStop => ("자동 작업 제한", "automatic work limit"),
             Self::TimeLimit => ("시간 제한 경과", "time limit passed"),
             Self::LeaseExpired => ("지휘 세션 신호 끊김", "orchestrator stopped renewing"),
             Self::GenerationChanged => ("지휘 세션 교체", "orchestrator changed"),
@@ -271,14 +271,14 @@ pub struct Surroundings {
     pub task_done: Option<String>,
     /// `Some(detail)` when the disk floor refuses new automatic work or cannot be measured.
     pub disk_stop: Option<String>,
-    /// `Some(detail)` when the usage guard says stop.
+    /// `Some(detail)` when the usage monitor lets no automatic work start.
     pub usage_stop: Option<String>,
 }
 
 /// The first end condition that holds at `now`, with its detail, or `None` while it stays on.
 ///
 /// Order: a clock that moved back first (every other time is unreliable then), then the
-/// orchestrator changing, the task finishing, the disk floor, the usage guard, the time limit and
+/// orchestrator changing, the task finishing, the disk floor, the usage monitor, the time limit and
 /// the lease.
 #[must_use]
 pub fn end_condition(

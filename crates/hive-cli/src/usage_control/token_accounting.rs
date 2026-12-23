@@ -60,7 +60,7 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
         exit_code: 0,
         code: "hive.token-accounting",
         message:
-            "normalized token measurement summarized without enforcing a cap or subscription quota"
+            "normalized token measurement summarized without applying a cap or subscription quota"
                 .to_owned(),
         changed_paths: vec![],
         evidence: vec![Evidence {

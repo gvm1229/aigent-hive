@@ -153,7 +153,7 @@ class Phase1ForeignNamespaceReadWriteGate(Phase1CliTestCase):
                     b"---\nname: foreign-skill\n---\nforeign skill bytes\x00\xff\n"
                 )
 
-        foreign_reference = target / ".agents/skills/usage-guard/references/user-note.md"
+        foreign_reference = target / ".agents/skills/usage-monitor/references/user-note.md"
         foreign_reference.parent.mkdir(parents=True, exist_ok=True)
         foreign_reference.write_bytes(b"foreign reference must survive exactly\n")
         before = {

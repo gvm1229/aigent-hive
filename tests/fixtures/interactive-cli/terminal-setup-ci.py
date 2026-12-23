@@ -164,7 +164,7 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
                 else:
                     if preserve_legacy and step == "user-language":
                         raise AssertionError("saved language was asked again during update")
-                    answer = ("yes" if phase == "previewed" or preserve_legacy and step == "usage-enforcement"
+                    answer = ("yes" if phase == "previewed" or preserve_legacy and step == "usage-monitor-enabled"
                               else "no" if preserve_legacy and step == "usage-warnings" else ("1" if language == "ko" else "2")
                               if step == "user-language" else "terminal-project" if step == "project-name" else "")
                     os.write(descriptor, (answer + "\n").encode())
@@ -326,8 +326,8 @@ def main():
             settings_path = user / ".hive/config/user-setup.yml"
             values = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
             values["interface_language"] = args.language
-            values["usage_guard"]["enabled"] = False
-            values["usage_guard"]["codexbar_fallback_enabled"] = False
+            values["usage_monitor"]["enabled"] = False
+            values["usage_monitor"]["codexbar_fallback_enabled"] = False
             settings_path.write_text(yaml.safe_dump(values), encoding="utf-8")
             before = settings_path.read_bytes()
             terminal(["setup", "--target", str(project), "--user-root", str(user), "--interactive"],
@@ -358,7 +358,7 @@ def main():
             terminal(base + (["--resume"] if previous else []) + ["--interactive"], "complete",
                      "user-resume" if previous else "user-quick-" + args.language)
             actual = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
-            assert not actual["usage_guard"]["enforcement_enabled"]
+            assert not actual["usage_monitor"]["monitor_enabled"]
             final = journal(user, False)
             assert final["phase"] == "complete"
             assert actual["interface_language"] == (previous["answers"]["interface_language"] if previous else args.language)

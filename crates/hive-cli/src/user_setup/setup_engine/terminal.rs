@@ -370,7 +370,7 @@ mod tests {
         let question = catalog
             .questions
             .iter()
-            .find(|q| q.id == "usage-enforcement")
+            .find(|q| q.id == "usage-monitor-enabled")
             .unwrap();
         let mut terminal = Terminal {
             reader: Cursor::new(b"maybe\nyes\n"),

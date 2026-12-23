@@ -47,8 +47,8 @@ BUILTIN_REFERENCE_PATHS = (
     "athena/references/policy-review.md",
     "advisor/references/adversarial.md",
     "advisor/references/evidence.md",
-    "usage-guard/references/control.md",
-    "usage-guard/references/sensors.md",
+    "usage-monitor/references/control.md",
+    "usage-monitor/references/sensors.md",
     "poseidon/references/mediation.md",
     "ai-slop-cleaner/references/code.md",
     "ai-slop-cleaner/references/design.md",
@@ -213,7 +213,7 @@ def write_operational_user_setup(root: Path) -> None:
             "persona": {"id": "balanced"},
             "selected_hosts": ["codex", "claude", "antigravity"],
             "skills": {"mode": "all"},
-            "usage_guard": {
+            "usage_monitor": {
                 "enabled": True,
                 "stop_remaining_percent": 20,
                 "codexbar_fallback_enabled": True,
@@ -306,7 +306,7 @@ def assert_initial_file_provenance(test, answers: dict, supplied: dict, started_
     Draft202012Validator(json.loads((REPOSITORY_ROOT / "schemas/setup-answers.schema.json").read_text())).validate(answers)
     inherited = {
         "/interface_language": "/interface_language", "/wiki": "/wiki", "/persona": "/persona",
-        "/skills": "/project_defaults/skills", "/usage_stop_remaining_percent": "/usage_guard/stop_remaining_percent",
+        "/skills": "/project_defaults/skills", "/usage_stop_remaining_percent": "/usage_monitor/stop_remaining_percent",
     } if answers["setup_mode"] == "expedited" else {}
     records = answers["preference_decisions"]
     expected_paths = {"/" + key for key in answers if key not in {"schema_version", "preference_decisions", "user_store_binding"}} | inherited.keys()

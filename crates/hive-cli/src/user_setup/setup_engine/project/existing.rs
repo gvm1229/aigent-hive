@@ -161,8 +161,9 @@ pub(super) fn confirm_roles<R: std::io::BufRead, W: std::io::Write>(
 }
 
 pub(super) fn answers(bytes: &[u8]) -> Result<Value, SetupError> {
-    let original: Value = serde_yaml::from_slice(bytes)
+    let mut original: Value = serde_yaml::from_slice(bytes)
         .map_err(|_| SetupError::Verification("invalid saved project answers".into()))?;
+    hive_core::usage_name_migration::project_answers(&mut original);
     let mut answers = hive_render::normalized_project_answers(bytes)
         .map_err(|error| SetupError::Verification(error.to_string()))?;
     let mut decisions: PreferenceDecisions = serde_json::from_value(

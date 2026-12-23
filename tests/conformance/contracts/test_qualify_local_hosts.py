@@ -53,7 +53,7 @@ class QualifyLocalHostsTests(unittest.TestCase):
         self.assertNotIn("verdict", report)
         self.assertEqual(report["inputs"]["installed_version"]["stdout"], "AIgent Hive v0.16.0\n")
         self.assertEqual(report["inputs"]["user_install_validation"]["returncode"], 0)
-        self.assertEqual(report["inputs"]["usage_enforcement"]["returncode"], 0)
+        self.assertEqual(report["inputs"]["usage_check"]["returncode"], 0)
         self.assertEqual(report["inputs"]["hook_preview"]["returncode"], 0)
         self.assertEqual(report["inputs"]["skill_projection_names"]["codex"], ["sample-skill"])
         self.assertFalse(report["inputs"]["flow_start_preview"]["supported"])
@@ -95,7 +95,7 @@ class QualifyLocalHostsTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertFalse(report["inputs"]["usage_enforcement"]["supported"])
+        self.assertFalse(report["inputs"]["usage_check"]["supported"])
         calls_seen = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
         self.assertFalse(any(call[:2] == ["usage", "enforce"] for call in calls_seen))
 

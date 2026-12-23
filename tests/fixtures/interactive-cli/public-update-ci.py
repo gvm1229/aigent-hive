@@ -23,12 +23,18 @@ sys.path.insert(0, str(ROOT))
 from scripts.test_artifacts import Run
 
 
-def expected_usage_guard(installed):
-    """Saved usage protection after an update keeps every choice. Only the documented 0.17.0
-    Discord changes apply: the webhook variable name is dropped (one bot, fixed
+def expected_usage_monitor(installed):
+    """The saved usage settings after an update keep every choice under the current names
+    (OV170-255). Otherwise only the documented 0.17.0 Discord changes apply: the webhook variable name is dropped (one bot, fixed
     HIVE_DISCORD_BOT_TOKEN), a legacy channel_id becomes default_channel_id, and the new
     channel layout fields are written with their defaults (one channel, no split categories)."""
     guard = json.loads(json.dumps(installed))
+    for old, new in (("enforcement_enabled", "monitor_enabled"), ("quota_reset_guard_enabled", "quota_reset_enabled")):
+        if old in guard:
+            guard[new] = guard.pop(old)
+    for windows in guard.get("host_windows", {}).values():
+        if "guard" in windows:
+            windows["windows"] = windows.pop("guard")
     discord = guard.get("discord")
     if isinstance(discord, dict):
         discord.pop("webhook_url_env", None)
@@ -36,7 +42,9 @@ def expected_usage_guard(installed):
         if legacy is not None:
             discord.setdefault("default_channel_id", legacy)
         discord.setdefault("layout", "single")
-        discord.setdefault("category_channels", {})
+        channels = discord.setdefault("category_channels", {})
+        if "usage-guard" in channels:
+            channels["usage-monitor"] = channels.pop("usage-guard")
     return guard
 
 
@@ -299,7 +307,7 @@ runpy.run_path(STUB,run_name='__main__')
             original = identity_row(platform_name, args.previous_version)
             details["terminal_trace"] = {"mac_probe": str(probe), "original_cdhash": original["code_directory_hash"], "probe_sha256": sha(probe)}
         installed = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
-        # Only schema 1 (0.13.x) is asked the usage-protection questions during an update.
+        # Only schema 1 (0.13.x) is asked the usage monitor questions during an update.
         migrating = installed["schema_version"] == 1
         details["settings_migration_expected"] = migrating
         update = [*entry, "update", "--channel", "test", "--user-root", user]
@@ -332,7 +340,7 @@ runpy.run_path(STUB,run_name='__main__')
             else:
                 outcome = terminal.posix_terminal(Path(entry[0]), list(map(str, update[1:])), env, user,
                     preserve_legacy=True, timeout_seconds=610, language="en", trace=details.setdefault("terminal_trace", {}))
-                assert any(s["step"] == "usage-enforcement" for s in outcome["steps"]) == migrating, outcome
+                assert any(s["step"] == "usage-monitor-enabled" for s in outcome["steps"]) == migrating, outcome
                 events.append({"command": list(map(str, update)), **outcome})
         current = old
         assert current.is_file() and sha(current) == wanted_hash
@@ -344,13 +352,13 @@ runpy.run_path(STUB,run_name='__main__')
         settings = shown["data"]["stored"]
         for key in ["interface_language", "selected_hosts", "wiki", "profile", "persona", "skills", "update_check", "judge_invocation"]:
             assert settings[key] == choices[key], key
-        guard = settings["usage_guard"]
+        guard = settings["usage_monitor"]
         assert guard["stop_remaining_percent"] == 20 and not guard["codexbar_fallback_enabled"]
         if not migrating:
             saved = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
-            assert settings["schema_version"] == installed["schema_version"]
-            assert saved["usage_guard"] == expected_usage_guard(installed["usage_guard"]), "update changed saved usage protection"
-        elif settings["schema_version"] == 2:
+            assert settings["schema_version"] == 3
+            assert saved["usage_monitor"] == expected_usage_monitor(installed["usage_guard"]), "update changed the saved usage settings"
+        elif settings["schema_version"] == 3:
             assert guard["preflight"]["zero_quota_enabled"] and not guard["preflight"]["threshold_enabled"]
             assert not guard["preflight"]["reset_enabled"] and not guard["midway"]["enabled"]
         else:

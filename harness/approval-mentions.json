@@ -280,11 +280,11 @@
     },
     {
       "path": "harness/skills/aither/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [usage-guard](../usage-guard/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [usage-monitor](../usage-monitor/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/aither/SKILL.md",
-      "text": "3. Use usage-guard to inspect or adjust only the authorized usage scope; obey an installed halt without further work."
+      "text": "3. Use usage-monitor to inspect or adjust only the authorized usage scope; obey an installed halt without further work."
     },
     {
       "path": "harness/skills/amend-directive/SKILL.md",
@@ -584,7 +584,7 @@
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
-      "text": "description: \"(orchestrator-cloud) Command worker sessions that run in the cloud: give each independent task to a cloud session or a task issue a cloud agent picks up, under the same worker cap, slot record, model table, usage protection and merge review as orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog.\""
+      "text": "description: \"(orchestrator-cloud) Command worker sessions that run in the cloud: give each independent task to a cloud session or a task issue a cloud agent picks up, under the same worker cap, slot record, model table, usage monitor and merge review as orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog.\""
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
@@ -624,7 +624,7 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "5. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the usage guard stop or the disk floor."
+      "text": "5. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the usage monitor stop or the disk floor."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
@@ -855,23 +855,23 @@
       "text": "9. Follow the repository's `AGENTS.md` or branch directive when it explicitly requires pushing a completed task branch; otherwise push only when the user explicitly authorizes it. Never rewrite history, bypass hooks, or stage unrelated changes."
     },
     {
-      "path": "harness/skills/usage-guard/SKILL.md",
+      "path": "harness/skills/usage-monitor/SKILL.md",
       "text": "*Windows midway monitor*. If the request could mean either safeguard, ask which one."
     },
     {
-      "path": "harness/skills/usage-guard/SKILL.md",
+      "path": "harness/skills/usage-monitor/SKILL.md",
       "text": "5. Exit `0` from `enforce` never authorizes dispatch. Require a fresh same-binding"
     },
     {
-      "path": "harness/skills/usage-guard/SKILL.md",
-      "text": "`data.usage_guard.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief."
+      "path": "harness/skills/usage-monitor/SKILL.md",
+      "text": "`data.usage_monitor.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief."
     },
     {
-      "path": "harness/skills/usage-guard/SKILL.md",
+      "path": "harness/skills/usage-monitor/SKILL.md",
       "text": "Other automatic starts: `hive usage authorize` (*One automatic check*)."
     },
     {
-      "path": "harness/skills/usage-guard/SKILL.md",
+      "path": "harness/skills/usage-monitor/SKILL.md",
       "text": "Accept `enforced=true` with `outcome=authorized`; `outcome=disabled`, `enforced=false`,"
     },
     {

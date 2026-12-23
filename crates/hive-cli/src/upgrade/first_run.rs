@@ -66,17 +66,20 @@ fn read_only_flag(argument: &str) -> bool {
 
 /// OV170-100: commands that only look never write migration state or convert projects:
 /// `doctor`/`check-target`, and the per-prompt hooks `knowledge prompt-context` and
-/// `usage-guard hook` (OV170-053 fix 3), which must stay fast and side-effect free.
+/// `usage monitor hook` (OV170-053 fix 3), which must stay fast and side-effect free.
 fn read_only(arguments: &[String]) -> bool {
     let first = arguments.first().map(String::as_str);
     let second = arguments.get(1).map(String::as_str);
     matches!(first, Some("doctor" | "check-target"))
         || (first == Some("knowledge") && second == Some("prompt-context"))
-        || (first == Some("usage-guard") && second == Some("hook"))
-        // The wrap-up reminder runs after every tool batch (OV170-258).
+        // Both run around tool calls: the start check of a subagent and, after every tool
+        // batch, the wrap-up reminder (OV170-258).
         || (first == Some("usage")
             && second == Some("monitor")
-            && arguments.get(2).map(String::as_str) == Some("remind"))
+            && matches!(
+                arguments.get(2).map(String::as_str),
+                Some("remind" | "hook")
+            ))
         // The end-of-turn save writes its own handoff record only (OV170-239).
         || (first == Some("run")
             && second == Some("auto-handoff")
@@ -147,15 +150,20 @@ pub(crate) fn before_command(arguments: &[String]) {
         return;
     }
     migrate_before(arguments, kind);
+    if kind == Kind::Run {
+        rename_usage_settings(arguments, false);
+    }
     if kind == Kind::Run && !monitor_command(arguments) {
         refresh_monitor(arguments);
     }
 }
 
-/// `hive usage monitor …` (including the scheduled `run`) never replaces its own monitor.
+/// `hive usage monitor …` (including the scheduled `run`) never replaces the background
+/// measurement it manages. `set` only changes a setting, so it does.
 fn monitor_command(arguments: &[String]) -> bool {
     arguments.first().map(String::as_str) == Some("usage")
         && arguments.get(1).map(String::as_str) == Some("monitor")
+        && arguments.get(2).map(String::as_str) != Some("set")
 }
 
 /// Automatic monitor replacement runs only in a release build: a developer or test build must
@@ -191,14 +199,14 @@ fn monitor_line(
         Ok(Some(result)) => {
             let version = result["version"].as_str().unwrap_or(product());
             Some(if ko {
-                format!("Hive 사용량 감시기를 {version}(으)로 교체하고 예약 작업을 다시 시작함")
+                format!("Hive 백그라운드 측정를 {version}(으)로 교체하고 예약 작업을 다시 시작함")
             } else {
                 format!("Hive replaced the usage monitor with {version} and restarted its scheduled task")
             })
         }
         Err(failure) => Some(if ko {
             format!(
-                "Hive 사용량 감시기 교체 미완료({}). 확인: `hive usage monitor status`, 다시 시도: `hive update`",
+                "Hive 백그라운드 측정 교체 미완료({}). 확인: `hive usage monitor status`, 다시 시도: `hive update`",
                 failure.message()
             )
         } else {
@@ -363,7 +371,67 @@ pub(crate) fn after_command(arguments: &[String], succeeded: bool) {
         return;
     }
     migrate_after(arguments);
+    rename_usage_settings(arguments, true);
     refresh_monitor(arguments);
+}
+
+/// OV170-255: stored settings and measurement records move to the usage monitor's current
+/// names. It does not depend on the done marker, so an earlier 0.17.0 test build is covered
+/// too. Every reader takes both forms, so a failure loses nothing and never fails the command;
+/// it is tried again on an update or after the retry wait.
+fn rename_usage_settings(arguments: &[String], update: bool) {
+    // Like the monitor refresh: a developer build never rewrites a real user folder it merely
+    // happens to resolve.
+    if cfg!(debug_assertions) && !arguments.iter().any(|argument| argument == "--user-root") {
+        return;
+    }
+    let Some(root) = user_root(arguments) else {
+        return;
+    };
+    if !root.join(".hive").is_dir() {
+        return;
+    }
+    let current = current_project(arguments);
+    for folder in std::iter::once(&root).chain(&current) {
+        // Only measurement records: what cannot move now is measured again.
+        let _ = hive_core::usage_name_migration::runtime_folder(folder);
+    }
+    let failure = marker(&root, "usage-names");
+    if !update && recently_failed(&failure) {
+        return;
+    }
+    let ko = crate::human_output::language() == InterfaceLanguage::Ko;
+    match crate::user_setup::store_current_usage_names(&root) {
+        Ok(moved) => {
+            let _ = std::fs::remove_file(&failure);
+            if let Some(backup) = moved {
+                let backup = backup.display();
+                eprintln!(
+                    "{}",
+                    if ko {
+                        format!("Hive 설정의 사용량 항목을 새 이름(usage_monitor)으로 이전함(백업: {backup})")
+                    } else {
+                        format!("Hive moved the usage settings to their current name, usage_monitor (backup: {backup})")
+                    }
+                );
+            }
+        }
+        Err(reason) => {
+            let _ = write_marker(
+                &root,
+                "usage-names",
+                &json!({"schema_version": 1, "status": "failed", "reason": reason}),
+            );
+            eprintln!(
+                "{}",
+                if ko {
+                    format!("Hive 설정의 사용량 항목 이름 이전 미완료({reason}). 설정은 그대로 적용되며 `hive update` 때 다시 시도")
+                } else {
+                    format!("Hive did not rename the usage settings ({reason}). They still apply; `hive update` tries again")
+                }
+            );
+        }
+    }
 }
 
 fn migrate_after(arguments: &[String]) {
@@ -965,7 +1033,7 @@ mod tests {
             "doctor",
             "check-target --target .",
             "knowledge prompt-context --stdin-json",
-            "usage-guard hook --host claude --event PreToolUse --stdin-json",
+            "usage monitor hook --host claude --event PreToolUse --stdin-json",
             "usage monitor remind --host claude --event PostToolBatch --stdin-json",
             "usage monitor status --help",
         ] {

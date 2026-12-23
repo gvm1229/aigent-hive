@@ -355,7 +355,7 @@ fn usage_refusal(error: crate::run::AdapterError) -> MsgError {
 /// OV170-172: a step message starts a worker without anyone typing it, so it is automatic work
 /// (kind `lane`). The host session that creates it must pass the automatic check; without a
 /// session nothing is queued and the flow stays ready for `msg flow advance`. `None` when the
-/// folder has no usage protection to check.
+/// folder has no usage monitor to check.
 fn usage_check(
     context: &Context,
     flow_id: &str,

@@ -73,7 +73,7 @@ if case == "oversized-stderr":
     sys.stderr.write("x" * (1024 * 1024 + 1))
     raise SystemExit(0)
 
-account = "usage-guard@example.invalid"
+account = "usage-monitor@example.invalid"
 updated_at = now
 primary_used = 43
 secondary_used = 43

@@ -44,7 +44,7 @@ pub(super) fn settings(user_root: Option<&Path>) -> (Settings, bool) {
     let Some(config) = config else {
         return (Settings::default(), false);
     };
-    let discord = &config.usage_guard.discord;
+    let discord = &config.usage_monitor.discord;
     (
         Settings {
             discord_enabled: discord.enabled,

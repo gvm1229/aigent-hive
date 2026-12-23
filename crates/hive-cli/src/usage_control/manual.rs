@@ -1,11 +1,11 @@
-//! An explicit observation never enforces policy, grants dispatch or writes Hive state.
+//! An explicit observation never checks policy, grants dispatch or writes Hive state.
 use super::{native_then_consented_fallback, AdapterError, PinnedTarget, USER_CONFIG_PATH};
 use crate::{
     usage::{self, NormalizedSnapshot, SensorError, UsageHost},
     user_setup::InterfaceLanguage,
     ActionResult, Evidence,
 };
-use hive_core::usage_guard::{evaluate_observation_only, UsageDecision, UsagePolicy};
+use hive_core::usage_policy::{evaluate_observation_only, UsageDecision, UsagePolicy};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -97,17 +97,17 @@ fn read_stored_antigravity(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| SensorError::Unavailable)?
         .as_secs();
-    let stored = crate::usage_guard_tools::reading::read(user_root, "antigravity")
+    let stored = crate::usage_tools::reading::read(user_root, "antigravity")
         .filter(|reading| !reading.stale(now_secs))
         .ok_or(SensorError::Unavailable)?;
     let mut windows = Vec::new();
     for (limit, pool_name) in [
         (
-            crate::usage_guard_tools::reading::Limit::FiveHour,
+            crate::usage_tools::reading::Limit::FiveHour,
             "antigravity-5h",
         ),
         (
-            crate::usage_guard_tools::reading::Limit::Weekly,
+            crate::usage_tools::reading::Limit::Weekly,
             "antigravity-weekly",
         ),
     ] {
@@ -115,7 +115,7 @@ fn read_stored_antigravity(
             let resets_at = if entry.resets_at_unix_seconds > now_secs {
                 entry.resets_at_unix_seconds
             } else {
-                now_secs.saturating_add(crate::usage_guard_tools::reading::STALE_AFTER_SECONDS)
+                now_secs.saturating_add(crate::usage_tools::reading::STALE_AFTER_SECONDS)
             };
             windows.push(crate::usage::NormalizedWindow {
                 name: "provider",
@@ -138,7 +138,7 @@ fn read_stored_antigravity(
         measured_at: stored.observed_at_unix_seconds,
         expires_at: stored
             .observed_at_unix_seconds
-            .saturating_add(crate::usage_guard_tools::reading::STALE_AFTER_SECONDS),
+            .saturating_add(crate::usage_tools::reading::STALE_AFTER_SECONDS),
         source_confidence: "local".to_owned(),
         windows,
         recovery: None,
@@ -208,10 +208,10 @@ fn observe(
         .ok()
         .and_then(|t| i64::try_from(t.as_secs()).ok())
         .ok_or_else(|| AdapterError::Internal("cannot validate observation time".into()))?;
-    // Manual observation uses the saved fallback consent, independent of enforcement switches.
+    // Manual observation uses the saved fallback consent, independent of check switches.
     let observation = sample(
         options.host,
-        config.usage_guard.codexbar_fallback_enabled,
+        config.usage_monitor.codexbar_fallback_enabled,
         options.account.as_deref(),
         now,
     )
@@ -271,9 +271,9 @@ fn observation_result(
         exit_code: 0,
         code: "hive.usage-observed",
         message: if korean {
-            "사용량을 확인했습니다. 보호 설정과 작업 상태는 변경하지 않았습니다."
+            "사용량을 확인했습니다. 저장한 설정과 작업 상태는 변경하지 않았습니다."
         } else {
-            "Usage observed. Protection settings and work state are unchanged."
+            "Usage observed. Your settings and work state are unchanged."
         }
         .into(),
         changed_paths: vec![],
@@ -296,9 +296,9 @@ fn observation_result(
             result.exit_code = 2;
             result.code = "hive.usage-observation-unavailable";
             result.message = if korean {
-                "사용량을 확인하지 못했습니다. 보호 설정과 작업 상태는 그대로입니다."
+                "사용량을 확인하지 못했습니다. 저장한 설정과 작업 상태는 그대로입니다."
             } else {
-                "Usage is unavailable. Protection settings and work state are unchanged."
+                "Usage is unavailable. Your settings and work state are unchanged."
             }
             .into();
             result.data.as_mut().expect("manual data")["reason"] = json!(error.to_string());
@@ -327,7 +327,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(USER_CONFIG_PATH);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let bytes = br#"{"schema_version":2,"interface_language":"ko","wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":{"enforcement_enabled":false,"warnings_enabled":true,"stop_remaining_percent":20,"codexbar_fallback_enabled":true,"preflight":{"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"},"midway":{"enabled":false,"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"}}}"#.to_vec();
+        let bytes = br#"{"schema_version":2,"interface_language":"ko","wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"monitor_enabled":false,"warnings_enabled":true,"stop_remaining_percent":20,"codexbar_fallback_enabled":true,"preflight":{"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"},"midway":{"enabled":false,"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"}}}"#.to_vec();
         std::fs::write(path, &bytes).unwrap();
         let options = Options {
             root: root.path().into(),
@@ -359,7 +359,7 @@ mod tests {
         }
     }
     #[test]
-    fn manual_zero_observation_succeeds_with_protection_off_and_keeps_all_hive_state() {
+    fn manual_zero_observation_succeeds_with_the_monitor_off_and_keeps_all_hive_state() {
         let (root, options, before) = fixture();
         let calls = Cell::new(0);
         let result = observe(

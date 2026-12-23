@@ -38,7 +38,7 @@ CURRENT = {
 
     "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
     "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
-    "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
+    "knowledge-recall", "usage-monitor", "ship", "amend-directive", "user-setup",
     "project-transition", "product-update", "project-refresh", "advisor",
     "orchestrator", "orchestrator-cloud", "overclock", "wrap-up",
         "custom-subagent-create",

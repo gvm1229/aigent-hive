@@ -309,7 +309,7 @@ mod tests {
         std::fs::write(
             config.join("user-setup.yml"),
             format!(
-                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\n{providers}skills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: false\n  stop_remaining_percent: 20\n"
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\n{providers}skills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: false\n  stop_remaining_percent: 20\n"
             ),
         )
         .unwrap();

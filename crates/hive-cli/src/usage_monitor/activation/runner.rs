@@ -22,7 +22,7 @@ pub(in crate::usage_monitor) fn enable(
     require_supported_os()?;
     if usage_policy_disabled(root)? {
         return Err(error(
-            "enable usage enforcement and select midway monitoring in setup first",
+            "turn on the usage monitor and the background measurement in setup first",
         ));
     }
     run_with(
@@ -360,20 +360,20 @@ pub(super) mod tests {
     ) -> (tempfile::TempDir, PinnedTarget, String) {
         let temp = tempfile::tempdir().unwrap();
         let root = PinnedTarget::open_usage(temp.path()).unwrap();
-        let policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: true,
+        let policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: true,
             midway: hive_core::preferences::MidwayPreferences {
                 enabled: true,
                 ..Default::default()
             },
             ..Default::default()
         };
-        let mut guard = serde_json::to_value(policy).unwrap();
-        guard["stop_remaining_percent"] = json!(20);
-        guard["popup_enabled"] = json!(false);
+        let mut prefs = serde_json::to_value(policy).unwrap();
+        prefs["stop_remaining_percent"] = json!(20);
+        prefs["popup_enabled"] = json!(false);
         let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"enabled":false,"language":"en"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],
-            "skills":{"mode":"all"},"usage_guard":guard});
+            "skills":{"mode":"all"},"usage_monitor":prefs});
         std::fs::create_dir_all(temp.path().join(".hive/config")).unwrap();
         std::fs::create_dir_all(temp.path().join(".hive/install")).unwrap();
         std::fs::write(

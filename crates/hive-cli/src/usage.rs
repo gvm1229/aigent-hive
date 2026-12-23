@@ -1,5 +1,5 @@
 use hive_core::sha256_digest;
-use hive_core::usage_guard::{
+use hive_core::usage_policy::{
     evaluate_usage, SourceConfidence, UsageDecision, UsagePermit, UsagePermitError, UsagePolicy,
     UsageSnapshot, UsageWindow,
 };
@@ -603,7 +603,7 @@ pub(crate) struct NormalizedWindow {
     pub(crate) resets_at: u64,
     /// Official provider recovery signal for this window (Codex only today).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) recovery_signal: Option<hive_core::usage_guard::RecoverySignal>,
+    pub(crate) recovery_signal: Option<hive_core::usage_policy::RecoverySignal>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -620,7 +620,7 @@ pub(crate) struct NormalizedSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) recovery: Option<RecoveryReport>,
     /// Per-model limits the provider reports beside the account limit (OV170-178). Recorded
-    /// only: they never enter `windows`, the guard decision or the evidence digest.
+    /// only: they never enter `windows`, the threshold decision or the evidence digest.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) model_windows: Vec<ModelWindow>,
     /// Whether this reading could report per-model limits at all (OV170-168): a Codex reply or
@@ -1039,14 +1039,14 @@ pub(crate) enum AutomaticDispatchError {
 }
 
 #[derive(Debug)]
-pub(crate) struct UsageGuardEvidence {
+pub(crate) struct UsageMonitorEvidence {
     pub(crate) digest: String,
     pub(crate) window: &'static str,
 }
 
 #[derive(Debug)]
 pub(crate) struct UsageObservation {
-    pub(crate) evidence: UsageGuardEvidence,
+    pub(crate) evidence: UsageMonitorEvidence,
     pub(crate) snapshots: Vec<UsageSnapshot>,
 }
 
@@ -1094,7 +1094,7 @@ pub(crate) fn qualify_and_dispatch_snapshot<T, C>(
 where
     C: FnOnce() -> Result<i64, SensorError>,
 {
-    let evidence = UsageGuardEvidence {
+    let evidence = UsageMonitorEvidence {
         digest: snapshot.evidence_digest(),
         window: snapshot.selected_window_label(),
     };
@@ -1694,7 +1694,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     use super::{validate_version_for_executable, OUTPUT_LIMIT};
     use hive_core::sha256_digest;
-    use hive_core::usage_guard::{
+    use hive_core::usage_policy::{
         evaluate_usage, UsageDecision, UsagePermitError, UsagePolicy, UsageWindow,
     };
     use serde_json::Value;
@@ -2220,7 +2220,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_callback_snapshots_enforce_both_quota_pools() {
+    fn antigravity_callback_snapshots_check_both_quota_pools() {
         let output = antigravity_row(None, Some(serde_json::json!(10_080)), 44, 95);
         let snapshot = normalize_output_for_account(
             &output,
@@ -3109,7 +3109,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_adapter_never_claims_enforcement_or_dispatches_when_sensor_is_unknown() {
+    fn dispatch_adapter_never_claims_a_check_or_dispatches_when_sensor_is_unknown() {
         let runner = FakeRunner::new([Err(SensorError::Unavailable)]);
         let dispatches = RefCell::new(0_u8);
         let result = qualify_and_dispatch_with_runner(

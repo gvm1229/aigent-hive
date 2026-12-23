@@ -157,6 +157,7 @@ pub(in crate::user_setup) fn execute(
         serde_yaml::from_slice(&input)
             .map_err(|_| SetupError::Input("invalid answer document".into()))?
     };
+    hive_core::usage_name_migration::user_setup(&mut supplied);
     user_setup::migrate_legacy_skill_names(&mut supplied)?;
     user_setup::migrate_legacy_single_profile(&mut supplied);
     let legacy_input = (config.schema_version == 1).then(|| config.clone());
@@ -390,7 +391,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut old = input();
         old["schema_version"] = json!(1);
-        old["usage_guard"] = json!({"enabled":false,"stop_remaining_percent":5});
+        old["usage_monitor"] = json!({"enabled":false,"stop_remaining_percent":5});
         let current = parse(&old);
         let baseline = user_setup::migration::inspect(root.path(), &current)
             .unwrap()
@@ -406,7 +407,7 @@ mod tests {
             Some(42),
         )
         .unwrap();
-        let record = &config.preference_decisions["/usage_guard/enforcement_enabled"];
+        let record = &config.preference_decisions["/usage_monitor/monitor_enabled"];
         assert_eq!(record.origin, DecisionOrigin::Explicit);
         assert_eq!(record.input_channel, PreferenceInput::AnswersFile);
         assert_eq!(record.decided_at, Some(42));
@@ -488,11 +489,11 @@ mod tests {
             PreferenceInput::AnswersFile
         );
         assert_eq!(
-            choices["/usage_guard/enforcement_enabled"].origin,
+            choices["/usage_monitor/monitor_enabled"].origin,
             DecisionOrigin::AcceptedDefault
         );
         assert_eq!(
-            choices["/usage_guard/enforcement_enabled"].decided_at,
+            choices["/usage_monitor/monitor_enabled"].decided_at,
             Some(42)
         );
         assert_eq!(
@@ -517,11 +518,11 @@ mod tests {
             Some(42),
         )
         .unwrap();
-        let key = "/usage_guard/enforcement_enabled";
+        let key = "/usage_monitor/monitor_enabled";
         previous.preference_decisions.insert(
             key.into(),
             PreferenceDecision::new(
-                &value["usage_guard"]["enforcement_enabled"],
+                &value["usage_monitor"]["monitor_enabled"],
                 DecisionOrigin::LegacyUnknown,
                 PreferenceInput::Migration,
                 PreferenceScope::User,
@@ -587,7 +588,7 @@ mod tests {
             Some(1),
         )
         .unwrap();
-        value["preference_decisions"]["/usage_guard/enforcement_enabled"] = json!(forged);
+        value["preference_decisions"]["/usage_monitor/monitor_enabled"] = json!(forged);
         let mut config = parse(&value);
         annotate(
             &mut config,
@@ -601,7 +602,7 @@ mod tests {
             Some(42),
         )
         .unwrap();
-        let choice = &config.preference_decisions["/usage_guard/enforcement_enabled"];
+        let choice = &config.preference_decisions["/usage_monitor/monitor_enabled"];
         assert_eq!(choice.origin, DecisionOrigin::ExternalChange);
         assert_eq!(choice.input_channel, PreferenceInput::Agent);
         assert_eq!(choice.decided_at, None);
@@ -687,11 +688,11 @@ mod tests {
     /// interactive aid. A category left out uses the default channel; names never pass.
     #[test]
     fn answers_file_takes_discord_channel_ids_directly_and_stays_strict() {
-        use crate::user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        use crate::user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageMonitor};
         let previous = parse(&input());
-        let supplied = json!({"usage_guard": {"discord": {"enabled": true, "layout": "split",
+        let supplied = json!({"usage_monitor": {"discord": {"enabled": true, "layout": "split",
             "default_channel_id": "100000000000000001",
-            "category_channels": {"usage-guard": "200000000000000002"}}}});
+            "category_channels": {"usage-monitor": "200000000000000002"}}}});
         let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
         let mut config = user_setup::parse_and_validate_config(&merged).unwrap();
         annotate(
@@ -705,13 +706,16 @@ mod tests {
             Some(7),
         )
         .unwrap();
-        let discord = &config.usage_guard.discord;
-        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        let discord = &config.usage_monitor.discord;
+        assert_eq!(
+            discord.channel_for(UsageMonitor),
+            Some("200000000000000002")
+        );
         for category in [Loop, Decision, Mediation] {
             assert_eq!(discord.channel_for(category), Some("100000000000000001"));
         }
         assert_eq!(
-            config.preference_decisions["/usage_guard/discord/category_channels/usage-guard"]
+            config.preference_decisions["/usage_monitor/discord/category_channels/usage-monitor"]
                 .input_channel,
             PreferenceInput::Agent
         );
@@ -726,7 +730,8 @@ mod tests {
             ),
         ] {
             let mut bad = supplied.clone();
-            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            super::super::answer_patch::merge(&mut bad["usage_monitor"]["discord"], &patch)
+                .unwrap();
             let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
             let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
             assert!(
@@ -742,13 +747,13 @@ mod tests {
     #[test]
     fn answers_file_takes_decision_answerers_directly_and_stays_strict() {
         let previous = parse(&input());
-        let supplied = json!({"usage_guard": {"discord": {"enabled": true,
+        let supplied = json!({"usage_monitor": {"discord": {"enabled": true,
             "default_channel_id": "100000000000000001",
             "allowed_user_ids": ["111111111111111111", "222222222222222222"]}}});
         let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
         let config = user_setup::parse_and_validate_config(&merged).unwrap();
         assert_eq!(
-            config.usage_guard.discord.allowed_user_ids,
+            config.usage_monitor.discord.allowed_user_ids,
             ["111111111111111111", "222222222222222222"]
         );
         let nine: Vec<String> = (0..9).map(|n| format!("11111111111111111{n}")).collect();
@@ -765,7 +770,8 @@ mod tests {
             ),
         ] {
             let mut bad = supplied.clone();
-            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            super::super::answer_patch::merge(&mut bad["usage_monitor"]["discord"], &patch)
+                .unwrap();
             let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
             let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
             assert!(
@@ -782,24 +788,27 @@ mod tests {
     #[test]
     fn answers_file_takes_the_no_reply_mode_and_waiting_time_and_stays_strict() {
         let previous = parse(&input());
-        let supplied = json!({"usage_guard": {"discord": {"enabled": true,
+        let supplied = json!({"usage_monitor": {"discord": {"enabled": true,
             "default_channel_id": "100000000000000001",
             "no_reply_mode": "manual", "decision_wait_seconds": 3600}}});
         let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
         let config = user_setup::parse_and_validate_config(&merged).unwrap();
         assert_eq!(
-            config.usage_guard.discord.no_reply_mode,
+            config.usage_monitor.discord.no_reply_mode,
             Some(hive_core::loop_decision::NoReplyMode::Manual)
         );
-        assert_eq!(config.usage_guard.discord.decision_wait_seconds, Some(3600));
+        assert_eq!(
+            config.usage_monitor.discord.decision_wait_seconds,
+            Some(3600)
+        );
         // Absent values stay absent: auto and 30 minutes.
-        let plain = json!({"usage_guard": {"discord": {"enabled": true}}});
+        let plain = json!({"usage_monitor": {"discord": {"enabled": true}}});
         let config = user_setup::parse_and_validate_config(
             &merge_answers_patch(&plain, Some(&previous)).unwrap(),
         )
         .unwrap();
-        assert_eq!(config.usage_guard.discord.no_reply_mode, None);
-        assert_eq!(config.usage_guard.discord.decision_wait_seconds, None);
+        assert_eq!(config.usage_monitor.discord.no_reply_mode, None);
+        assert_eq!(config.usage_monitor.discord.decision_wait_seconds, None);
         for (patch, refusal) in [
             (json!({"no_reply_mode": "sometimes"}), "no_reply_mode"),
             (json!({"decision_wait_seconds": 59}), "60 to 86400"),
@@ -810,7 +819,8 @@ mod tests {
             ),
         ] {
             let mut bad = supplied.clone();
-            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            super::super::answer_patch::merge(&mut bad["usage_monitor"]["discord"], &patch)
+                .unwrap();
             let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
             let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
             assert!(

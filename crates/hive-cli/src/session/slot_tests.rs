@@ -52,7 +52,7 @@ pub(in crate::session) fn repo() -> Repo {
     fs::create_dir_all(home.join(".hive/config")).unwrap();
     fs::write(
         home.join(".hive/config/user-setup.yml"),
-        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
     )
     .unwrap();
     Repo {
@@ -337,7 +337,7 @@ fn slots_total_three_across_worktrees() {
 pub(in crate::session) fn user_setup(repo: &Repo, worker_limit: &str) {
     fs::write(
         repo.home.join(".hive/config/user-setup.yml"),
-        format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),
+        format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),
     )
     .unwrap();
 }
@@ -379,7 +379,7 @@ fn the_worker_limit_setting_bounds_the_claims() {
 /// OV170-187: a number above 3 still stops at the slots `auto` allows now (3 at most), and
 /// "no limit" claims exactly up to that number.
 #[test]
-fn usage_protection_allowed_slots_cap_a_larger_setting() {
+fn usage_monitor_allowed_slots_cap_a_larger_setting() {
     for setting in [
         "worker_limit:\n  mode: custom\n  count: 5\n",
         "worker_limit:\n  mode: unlimited\n",
@@ -623,7 +623,7 @@ fn row_three_recovery_follows_the_table() {
 fn an_unmeasured_claim_says_how_to_relay_usage() {
     let repo = repo();
     repo.takeover(TEST_SESSION, 0, false);
-    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-guard")).unwrap();
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
     let refused = repo.claim(1, "t-1");
     assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
     let next = refused["next_action"].as_str().unwrap();
@@ -639,7 +639,7 @@ fn an_unmeasured_claim_says_how_to_relay_usage() {
 fn an_unmeasurable_terminal_claims_up_to_the_worker_limit_with_one_notice() {
     let repo = repo();
     repo.takeover(TEST_SESSION, 0, false);
-    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-guard")).unwrap();
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
     let shell = crate::usage_control::ClaudeShell {
         session: Some(TEST_SESSION.to_owned()),
         desktop: false,
@@ -1228,7 +1228,7 @@ fn thirteen_a_third_claim_is_refused_when_two_slots_are_allowed() {
 #[test]
 fn fourteen_running_workers_keep_their_slots_when_the_allowed_number_drops() {
     let repo = repo();
-    // A worker limit above 3, so only usage protection holds the claims back.
+    // A worker limit above 3, so only the usage monitor holds the claims back.
     user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     let mut tickets = Vec::new();
@@ -1511,7 +1511,7 @@ fn the_dashboard_settings_are_validated_with_the_discord_switch() {
     let path = repo.home.join(".hive/config/user-setup.yml");
     let text = fs::read_to_string(&path).unwrap();
     let parsed = crate::user_setup::parse_and_validate_installed_config(text.as_bytes()).unwrap();
-    let discord = parsed.usage_guard.discord;
+    let discord = parsed.usage_monitor.discord;
     assert_eq!(
         discord.dashboard,
         Some(crate::user_setup::DiscordDashboardSwitch::On)

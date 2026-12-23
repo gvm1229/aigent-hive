@@ -10,7 +10,7 @@ use crate::user_setup::{
     SetupError, UserSetupConfig,
 };
 use hive_core::preferences::{
-    DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope, UsageProtection,
+    DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope, UsageMonitorPolicy,
 };
 use hive_core::setup::{AnswerInput, Question};
 use serde_json::{json, Value};
@@ -39,7 +39,7 @@ pub(super) fn transition_progress(
 ) -> Result<SetupProgress, SetupError> {
     let preview = user_setup::migration::review(root, config)?;
     let mut record = store.new_progress(
-        "usage-enforcement".into(),
+        "usage-monitor-enabled".into(),
         serde_json::to_value(&preview.candidate)
             .map_err(|error| SetupError::Internal(error.to_string()))?,
     )?;
@@ -75,11 +75,11 @@ pub(super) fn collect<R: BufRead, W: Write>(
         ));
     }
     let questions = catalog()?;
-    let guard = questions
+    let prefs = questions
         .questions
         .iter()
-        .find(|q| q.id == "usage-enforcement")
-        .expect("guard question");
+        .find(|q| q.id == "usage-monitor-enabled")
+        .expect("usage monitor question");
     let warnings = questions
         .questions
         .iter()
@@ -90,15 +90,15 @@ pub(super) fn collect<R: BufRead, W: Write>(
         .as_ref()
         .expect("review")
         .questions
-        .contains(&guard.id)
-        && !super::interactive::answered(progress, guard)
+        .contains(&prefs.id)
+        && !super::interactive::answered(progress, prefs)
     {
         show_effects(progress, terminal)?;
         terminal.say(
-            "현재 보호를 유지하려면 예, 모든 사용량 차단·중단과 상시 감시를 끄려면 아니요를 선택해 주세요. 권장: 아니요. 잔여량 기준과 지난 기록은 보존합니다.",
-            "Choose yes to keep the current protection, or no to disable all usage blocking, interruption, and background monitoring. Recommended: no. Thresholds and past records are preserved.",
+            "사용량 모니터를 계속 쓰려면 예, 알림·자동 작업 제한과 백그라운드 측정을 모두 끄려면 아니요를 선택해 주세요. 권장: 아니요. 잔여량 기준과 지난 기록은 보존합니다.",
+            "Choose yes to keep the usage monitor, or no to turn off its notices, the automatic work limit and the background measurement. Recommended: no. Thresholds and past records are preserved.",
         )?;
-        if !ask_choice(store, progress, guard, terminal, true)? {
+        if !ask_choice(store, progress, prefs, terminal, true)? {
             return Ok(false);
         }
     }
@@ -120,7 +120,7 @@ fn ask_choice<R: BufRead, W: Write>(
     progress: &mut Conversation,
     question: &Question,
     terminal: &mut Terminal<R, W>,
-    protection: bool,
+    keeps_monitor: bool,
 ) -> Result<bool, SetupError> {
     progress.step.clone_from(&question.id);
     persist(store, progress)?;
@@ -131,8 +131,8 @@ fn ask_choice<R: BufRead, W: Write>(
         .as_bool()
         .ok_or_else(|| SetupError::Input("expected yes or no".into()))?;
     let mut changes = vec![(question.key.clone(), value)];
-    if protection && !enabled {
-        let off = serde_json::to_value(UsageProtection::default()).expect("typed policy");
+    if keeps_monitor && !enabled {
+        let off = serde_json::to_value(UsageMonitorPolicy::default()).expect("typed policy");
         for key in [
             "/preflight/threshold_enabled",
             "/preflight/reset_enabled",
@@ -145,7 +145,7 @@ fn ask_choice<R: BufRead, W: Write>(
             "/midway/observation_failure",
         ] {
             changes.push((
-                format!("/usage_guard{key}"),
+                format!("/usage_monitor{key}"),
                 off.pointer(key).expect("policy field").clone(),
             ));
         }
@@ -191,18 +191,18 @@ fn show_effects<R: BufRead, W: Write>(
     terminal: &mut Terminal<R, W>,
 ) -> Result<(), SetupError> {
     terminal.say(
-        "현재 사용량 보호의 실제 효과:",
-        "Current usage protection effects:",
+        "현재 사용량 모니터의 실제 효과:",
+        "Current usage monitor effects:",
     )?;
-    let threshold = &progress.answers["usage_guard"]["stop_remaining_percent"];
+    let threshold = &progress.answers["usage_monitor"]["stop_remaining_percent"];
     terminal.say(
         &format!("현재 잔여량 기준: {threshold}%"),
         &format!("Current remaining-quota threshold: {threshold}%"),
     )?;
     for question in catalog()?.questions.iter().filter(|question| {
         question.scope == PreferenceScope::User
-            && (question.key.starts_with("/usage_guard/preflight/")
-                || question.key.starts_with("/usage_guard/midway/"))
+            && (question.key.starts_with("/usage_monitor/preflight/")
+                || question.key.starts_with("/usage_monitor/midway/"))
     }) {
         if let Some(value) = progress.answers.pointer(&question.key) {
             let korean = terminal.language == user_setup::InterfaceLanguage::Ko;
@@ -292,8 +292,10 @@ fn checkpoint_using<T>(
 ) -> Result<Option<Vec<u8>>, SetupError> {
     use crate::user_install::{read_user_setup_file, replace_user_setup_file};
     let config = user_setup::parse_and_validate_config(answers)?;
-    if config.schema_version != 2 {
-        return Err(SetupError::Input("migration requires v2 settings".into()));
+    if config.schema_version != user_setup::USER_SETUP_VERSION {
+        return Err(SetupError::Input(
+            "migration requires current settings".into(),
+        ));
     }
     let desired = user_setup::canonical_config(&config)?;
     let relative = Path::new(user_setup::USER_SETUP_RELATIVE);
@@ -335,7 +337,9 @@ fn checkpoint_using<T>(
             != progress
                 .legacy_migration
                 .as_ref()
-                .map_or(2, |binding| binding.from_schema)
+                .map_or(user_setup::USER_SETUP_VERSION, |binding| {
+                    binding.from_schema
+                })
     {
         return Err(SetupError::Conflict(
             "legacy settings changed after preview".into(),
@@ -369,10 +373,10 @@ pub(super) fn finish_monitor(
     let config = user_setup::parse_and_validate_config(answers)?;
     if binding.monitor_choice.enabled
         && config
-            .usage_guard
+            .usage_monitor
             .policy
             .as_ref()
-            .is_some_and(|policy| policy.enforcement_enabled && policy.midway.enabled)
+            .is_some_and(|policy| policy.monitor_enabled && policy.midway.enabled)
     {
         crate::usage_monitor::resume_after_setup(root, &progress.operation_id)
             .map_err(|failure| SetupError::Verification(failure.message().into()))?;
@@ -415,10 +419,10 @@ pub(super) fn restore_monitor(
     }
     let wanted = user_setup::parse_and_validate_config(answers).is_ok_and(|config| {
         config
-            .usage_guard
+            .usage_monitor
             .policy
             .as_ref()
-            .is_some_and(|policy| policy.enforcement_enabled && policy.midway.enabled)
+            .is_some_and(|policy| policy.monitor_enabled && policy.midway.enabled)
     });
     let _ = crate::usage_monitor::restore_after_failed_setup(
         root,
@@ -491,7 +495,7 @@ mod tests {
         let raw = serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"both"},"profile":{"contexts":["web-developer"]},
             "persona":{"id":"balanced"},"selected_hosts":["codex"],"skills":{"mode":"all"},
-            "usage_guard":{"enabled":bits & 1 != 0,"quota_reset_guard_enabled":bits & 2 != 0,"stop_remaining_percent":5}})).unwrap();
+            "usage_monitor":{"enabled":bits & 1 != 0,"quota_reset_enabled":bits & 2 != 0,"stop_remaining_percent":5}})).unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, &raw).unwrap();
@@ -512,7 +516,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut record = store
             .new_progress(
-                "usage-enforcement".into(),
+                "usage-monitor-enabled".into(),
                 serde_json::to_value(preview.candidate).unwrap(),
             )
             .unwrap();
@@ -520,7 +524,7 @@ mod tests {
             migration_id: preview.migration_id,
             monitor_choice: preview.monitor_choice,
             from_schema: 1,
-            questions: vec!["usage-enforcement".into(), "usage-warnings".into()],
+            questions: vec!["usage-monitor-enabled".into(), "usage-warnings".into()],
         });
         let progress = Conversation {
             record,
@@ -542,41 +546,47 @@ mod tests {
                     language: user_setup::InterfaceLanguage::Ko,
                 };
                 let questions = catalog().unwrap();
-                for (id, protection) in [("usage-enforcement", true), ("usage-warnings", false)] {
+                for (id, keeps_monitor) in
+                    [("usage-monitor-enabled", true), ("usage-warnings", false)]
+                {
                     let question = questions
                         .questions
                         .iter()
                         .find(|question| question.id == id)
                         .unwrap();
-                    assert!(
-                        ask_choice(&store, &mut progress, question, &mut terminal, protection)
-                            .unwrap()
-                    );
+                    assert!(ask_choice(
+                        &store,
+                        &mut progress,
+                        question,
+                        &mut terminal,
+                        keeps_monitor
+                    )
+                    .unwrap());
                 }
                 let config = user_setup::parse_and_validate_config(
                     &serde_json::to_vec(&progress.answers).unwrap(),
                 )
                 .unwrap();
-                let policy = config.usage_guard.policy.unwrap();
-                assert_eq!(policy.enforcement_enabled, keep);
+                let policy = config.usage_monitor.policy.unwrap();
+                assert_eq!(policy.monitor_enabled, keep);
                 assert_eq!(policy.warnings_enabled, !keep);
-                assert_eq!(config.usage_guard.stop_remaining_percent, 5);
+                assert_eq!(config.usage_monitor.stop_remaining_percent, 5);
                 assert_eq!(progress.answers["wiki"], before["wiki"]);
                 assert_eq!(progress.answers["profile"], before["profile"]);
                 if keep {
                     assert_eq!(
-                        progress.answers["usage_guard"]["preflight"],
-                        before["usage_guard"]["preflight"]
+                        progress.answers["usage_monitor"]["preflight"],
+                        before["usage_monitor"]["preflight"]
                     );
                     assert_eq!(
-                        progress.answers["usage_guard"]["midway"],
-                        before["usage_guard"]["midway"]
+                        progress.answers["usage_monitor"]["midway"],
+                        before["usage_monitor"]["midway"]
                     );
                 } else {
-                    assert_eq!(policy.preflight, UsageProtection::default().preflight);
-                    assert_eq!(policy.midway, UsageProtection::default().midway);
+                    assert_eq!(policy.preflight, UsageMonitorPolicy::default().preflight);
+                    assert_eq!(policy.midway, UsageMonitorPolicy::default().midway);
                 }
-                let choice = &config.preference_decisions["/usage_guard/enforcement_enabled"];
+                let choice = &config.preference_decisions["/usage_monitor/monitor_enabled"];
                 assert_eq!(
                     choice.origin,
                     if keep {
@@ -602,7 +612,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let questions = &progress.legacy_migration.as_ref().unwrap().questions;
-        assert_eq!(questions, &["usage-enforcement", "usage-warnings"]);
+        assert_eq!(questions, &["usage-monitor-enabled", "usage-warnings"]);
         store.save(&store.load().unwrap(), &progress).unwrap();
         for id in questions {
             assert!(catalog()
@@ -622,7 +632,7 @@ mod tests {
                 .unwrap()
                 .questions
                 .into_iter()
-                .find(|q| q.id == "usage-enforcement")
+                .find(|q| q.id == "usage-monitor-enabled")
                 .unwrap();
             let mut terminal = Terminal {
                 reader: Cursor::new(input),
@@ -648,8 +658,8 @@ mod tests {
                     &std::fs::read(&self.0).unwrap(),
                 )
                 .unwrap();
-                assert_eq!(config.schema_version, 2);
-                assert!(!config.usage_guard.policy.unwrap().enforcement_enabled);
+                assert_eq!(config.schema_version, user_setup::USER_SETUP_VERSION);
+                assert!(!config.usage_monitor.policy.unwrap().monitor_enabled);
             }
         }
         let (root, store, mut progress, raw) = fixture(7);
@@ -657,7 +667,7 @@ mod tests {
             .unwrap()
             .questions
             .into_iter()
-            .find(|q| q.id == "usage-enforcement")
+            .find(|q| q.id == "usage-monitor-enabled")
             .unwrap();
         let mut terminal = Terminal {
             reader: Cursor::new("no\n"),
@@ -735,7 +745,7 @@ mod tests {
                         .unwrap();
                 assert!(
                     !config
-                        .usage_guard
+                        .usage_monitor
                         .policy
                         .unwrap()
                         .effective_midway()
@@ -749,8 +759,8 @@ mod tests {
                 crate::user_install::open_canonical_user_root_for_setup(root.path()).unwrap();
             let mut original =
                 super::super::default_answers(Some(user_setup::InterfaceLanguage::Ko));
-            original["usage_guard"]["enforcement_enabled"] = json!(true);
-            original["usage_guard"]["midway"]["enabled"] = json!(true);
+            original["usage_monitor"]["monitor_enabled"] = json!(true);
+            original["usage_monitor"]["midway"]["enabled"] = json!(true);
             let raw = user_setup::canonical_config(
                 &user_setup::parse_and_validate_config(&serde_json::to_vec(&original).unwrap())
                     .unwrap(),
@@ -764,8 +774,8 @@ mod tests {
             )
             .unwrap();
             let mut desired = original;
-            desired["usage_guard"]["enforcement_enabled"] = json!(master_enabled);
-            desired["usage_guard"]["midway"]["enabled"] = json!(!master_enabled);
+            desired["usage_monitor"]["monitor_enabled"] = json!(master_enabled);
+            desired["usage_monitor"]["midway"]["enabled"] = json!(!master_enabled);
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = store.new_progress("usage-review".into(), desired).unwrap();
             progress.monitor_stop = Some(crate::usage_monitor::SavedMonitorChoice {

@@ -1665,7 +1665,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     let occupied = u8::try_from(entries.len()).unwrap_or(u8::MAX);
     // OV170-197: the overclock switch is read again before every claim. A time limit, lease,
     // generation or finished task that ended it is recorded now; the disk floor and the usage
-    // guard are judged by the automatic check below and end it there.
+    // monitor are judged by the automatic check below and end it there.
     let evaluation = super::overclock::evaluate(record, &super::overclock::Checks::default())?;
     let switch = evaluation.on;
     let ended = evaluation.ended;
@@ -1766,7 +1766,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             &usage.message,
         );
     };
-    // The slots usage protection allows now: the `auto` number, or 3 for a result without one (design "사용량 보호의 auto 방식", test 18). A larger
+    // The slots the usage monitor allows now: the `auto` number, or 3 for a result without one (design "사용량 모니터의 auto 방식", test 18). A larger
     // setting or "no limit" never passes it (OV170-187). Overclock lifts these count limits
     // and keeps only the measurement-trust limit (OV170-197); the `auto` size, tier and model
     // checks below still apply while it is on (design "상한 계산", "유지").
@@ -1801,7 +1801,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         let why = if switch.is_some() {
             "overclock is on, and the usage measurement is trusted for"
         } else {
-            "usage protection allows"
+            "the usage monitor allows"
         };
         return Ok(with_end(
             refused(
@@ -1834,7 +1834,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 Action::Claim,
                 "hive.slot-task-too-large",
                 with_report(format!(
-                    "usage protection allows small tasks only now and task {task_id} is not claimed with --size small"
+                    "the usage monitor allows small tasks only now and task {task_id} is not claimed with --size small"
                 )),
                 "split it into small tasks that merge on their own and claim those with --size small, or defer it and report the reason",
             ), ended.as_ref()))
@@ -1844,7 +1844,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 Action::Claim,
                 "hive.slot-task-deferred",
                 with_report(format!(
-                    "usage protection lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"
+                    "the usage monitor lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"
                 )),
                 "defer it until usage allows the table's tier and report the reason",
             ), ended.as_ref()))
@@ -1981,7 +1981,7 @@ fn model_limit(
     if !matches!(host, "claude" | "codex") {
         return None;
     }
-    let family = hive_core::usage_guard::auto::model_family(host, model);
+    let family = hive_core::usage_policy::auto::model_family(host, model);
     let windows = bundle["model_windows"].as_array();
     let own = windows.and_then(|windows| {
         windows
@@ -2008,7 +2008,7 @@ fn model_limit(
                 .as_u64()
                 .and_then(|cap| usize::try_from(cap).ok())
                 .unwrap_or(usize::from(
-                    hive_core::usage_guard::auto::DEFAULT_AUTO_SETTINGS.unknown_pace_slots,
+                    hive_core::usage_policy::auto::DEFAULT_AUTO_SETTINGS.unknown_pace_slots,
                 ));
             let held = entries
                 .iter()
@@ -2016,7 +2016,7 @@ fn model_limit(
                     matches!(&entry.task, Ok(Some(task)) if task.model.as_deref().is_some_and(|held| {
                         held == model
                             || (family.is_some()
-                                && hive_core::usage_guard::auto::model_family(host, held) == family)
+                                && hive_core::usage_policy::auto::model_family(host, held) == family)
                     }))
                 })
                 .count();

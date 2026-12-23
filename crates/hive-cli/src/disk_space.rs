@@ -203,10 +203,10 @@ pub(crate) fn notify_floor(user_root: Option<&Path>, reason: &str) {
     let Some(user_root) = user_root else {
         return;
     };
-    let Some(config) = crate::usage_guard_tools::load_config(user_root) else {
+    let Some(config) = crate::usage_tools::load_config(user_root) else {
         return;
     };
-    let discord = &config.usage_guard.discord;
+    let discord = &config.usage_monitor.discord;
     if !discord.enabled {
         return;
     }
@@ -219,7 +219,7 @@ pub(crate) fn notify_floor(user_root: Option<&Path>, reason: &str) {
     if !notice_due(&root, now) {
         return;
     }
-    let korean = crate::usage_guard_tools::korean(&config);
+    let korean = crate::usage_tools::korean(&config);
     let text = if korean {
         format!("[Hive] 디스크 여유 공간이 전체의 10%보다 적어 새 자동 작업을 시작하지 않습니다. 실행 중인 작업과 직접 요청한 작업은 계속됩니다. 자세히: {reason}")
     } else {
@@ -227,7 +227,7 @@ pub(crate) fn notify_floor(user_root: Option<&Path>, reason: &str) {
     };
     let _ = send(
         discord.enabled,
-        discord.channel_for(crate::user_setup::DiscordCategory::UsageGuard),
+        discord.channel_for(crate::user_setup::DiscordCategory::UsageMonitor),
         &text,
     );
 }
