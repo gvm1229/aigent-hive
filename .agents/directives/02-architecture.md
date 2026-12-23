@@ -51,17 +51,17 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 ## Skill boundary
 
 - A Skill exists only for something the user calls; agent-only procedures are its references.
-- Use narrow descriptions and host-native discovery; do not add a duplicate prompt-classifier hook.
+- Use narrow descriptions and host-native discovery; no duplicate prompt-classifier hook.
 - Keep execution Skills declarative: validate state and prepare envelopes for official host
   extensions only.
-- Product Skills: `harness/skills/<name>/`. Source exceptions: `.agents/skills/update-summary/`,
-  `.agents/skills/draft-devlog/`, `.agents/skills/autonomous-workflow/` and
-  `.agents/skills/orchestrator/`; neither ships. No general source Skill inventory.
+- Product Skills: `harness/skills/<name>/`. Source exceptions, none shipping:
+  `.agents/skills/{update-summary,draft-devlog,autonomous-workflow,orchestrator}/`.
 - Reuse a consumer workflow in source only after scope, consent, safety, and conformance review.
   Never copy installed project state or weaken source-root, usage, or mutation boundaries.
 - Apply a Skill rename through the complete current inventory and transitive rename ledger in one
   reviewed migration. Historical release bases remain immutable.
 - Load only relevant approved Skills; none for simple questions.
+- Register a feature's minimum host version first in `crates/hive-core/src/host_requirements.rs`.
 - New user-facing features go in the fitting sub-function (`harness/subfunctions.toml`);
   cleanup and deletion in Hades.
 

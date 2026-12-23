@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:b72336c482fb8493e1f0d2a42fe307924543c76f1bcbd17c31e7c1797ab99864"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:fdf9a1e086ed1bdd0baebfe5645cf72323af8ae90385bac456024c03ef72efe0"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:5d6906b407dfb17bab2214734cb0139e9ddd1685080d4fea4790c05cc3a542bf"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:c37b218f7d1b6fed9cab73ba9746a659d0ca5c539d57ebae4dd01270de06e180"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:validate_snapshot#sha256:8aa41dc320939f19cfb74491cb323ba1de9803bf790cad2972ef68052631d397"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/usage-defaults-0.14.0.md#sha256:3f64e2281b9184166dc381fb32fd27322bbcfc2dfa6aa093fb070a25a9cbc8dd"
