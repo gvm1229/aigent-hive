@@ -84,6 +84,7 @@ LINUX_ONLY_SCRIPT_PATTERNS = (
     "scripts/prepare-release-integrity.py",
     "scripts/publish-*.py",
     "scripts/qualify-*.py",
+    "scripts/sync-notice.py",
     "scripts/sync-role-models.py",
     "scripts/test-lanes.py",
     "scripts/update-matrix/*",
