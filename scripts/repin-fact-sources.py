@@ -40,7 +40,7 @@ def repin(page: Path) -> tuple[bool, list[str]]:
 
     updated = "---\n" + PIN.sub(fix, frontmatter) + "\n---\n" + body
     if updated != text:
-        page.write_text(updated, encoding="utf-8")
+        page.write_text(updated, encoding="utf-8", newline="\n")
         return True, problems
     return False, problems
 
