@@ -284,6 +284,10 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "ask once how to fix it for good. If permissions or the command changed since, try again before"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
     },
     {
@@ -392,7 +396,7 @@
     },
     {
       "path": ".agents/directives/references/git-branches.md",
-      "text": "- Use `scripts/branch-policy.py` for authorized branch creation and rename"
+      "text": "- Use `scripts/branch-name.py` for authorized branch creation and rename"
     },
     {
       "path": ".agents/directives/references/git-commits.md",

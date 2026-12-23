@@ -378,10 +378,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn("Never hand the user a step you can do yourself", text, path)
             self.assertIn("never park it in a plan or notes", text, path)
             self.assertIn("A step waiting only for a merge is your own follow-up", text, path)
+            self.assertIn("A step a safety check refused is no exception: never bypass the check", text, path)
+            self.assertIn("try again before calling it blocked", text, path)
         brief = flat(".agents/skills/orchestrator/SKILL.md").split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
         self.assertIn("Every brief also carries the no-delegation rule", brief)
         self.assertIn("its report lists no commands for the user", brief)
-        self.assertIn("Never hand the user a step you can run", flat(".agents/directives/references/development-workflow.md"))
+        workflow = flat(".agents/directives/references/development-workflow.md")
+        self.assertIn("Never hand the user a step you can run", workflow)
+        self.assertIn("A step a safety check refused is no exception: never bypass the check", workflow)
         rust = (ROOT / "crates/hive-cli/src/user_directives.rs").read_text(encoding="utf-8")
         english = [line for line in rust.splitlines() if line.startswith("- Never hand the user a step you can do yourself")]
         korean = [line for line in rust.splitlines() if line.startswith("- 사용자에게 넘기기 과잉 금지")]
@@ -389,6 +393,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for words in (("2FA", "2단계 인증"), ("GUI you cannot drive", "조작 못 하는 화면"),
                       ("approval-required", "승인 필요"), ("choice question", "선택형 질문"),
                       ("never park an approval", "묻어 두기 금지"),
+                      ("safety check refused is no exception: never bypass", "안전장치가 막은 단계도 예외 아님: 우회 금지"),
+                      ("try again before calling it blocked", "막혔다고 말하기 전 재시도"),
                       ("your own follow-up after the merge", "병합 뒤 Agent의 후속 작업")):
             self.assertIn(words[0], english[0])
             self.assertIn(words[1], korean[0])

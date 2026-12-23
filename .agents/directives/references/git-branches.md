@@ -26,5 +26,5 @@ After bootstrap:
 - A task or authorized branch name starts with its narrowest truthful work class: `feature/`,
   `fix/`, `release/`, `docs/`, `test/`, `refactor/` or `build/`. Never `chore/` (too vague;
   maintainer, 2026-12-18), `stack/`, or an agent, model, assistant or person name (`claude/`).
-- Use `scripts/branch-policy.py` for authorized branch creation and rename
+- Use `scripts/branch-name.py` for authorized branch creation and rename
   ([guide](../../../docs/guides/branching-rules.md)).
