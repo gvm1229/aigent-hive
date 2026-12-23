@@ -51,17 +51,6 @@ pub(super) fn claim_failure(
     change_failure(TERMINAL, user_root, fallback, config, account, true).unwrap_or(false)
 }
 
-/// One Discord missing-measurement warning per failure episode (OV160-013 U5).
-pub(super) fn claim_discord_failure(
-    user_root: Option<&Path>,
-    fallback: &PinnedTarget,
-    config: &InstalledUsageConfig,
-    account: Option<&str>,
-) -> bool {
-    config.discord_guard_enabled
-        && change_failure(DISCORD, user_root, fallback, config, account, true).unwrap_or(false)
-}
-
 pub(super) fn recover_failure(
     user_root: Option<&Path>,
     fallback: &PinnedTarget,

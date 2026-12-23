@@ -119,16 +119,6 @@ pub(crate) struct UsageHaltNotification<'a> {
     pub(crate) message_fields: &'a [String],
 }
 
-/// Non-sensitive fields of a missing-measurement warning (OV160-013 U5). Work continues.
-pub(crate) struct UsageObservationWarning<'a> {
-    pub(crate) project_name: &'a str,
-    pub(crate) host_scope: &'a str,
-    pub(crate) missing_windows: &'a [&'a str],
-    pub(crate) cause: &'a str,
-    pub(crate) capture_reason: Option<&'a str>,
-    pub(crate) interface_language: &'a str,
-}
-
 /// `YYYY-MM-DD HH:MM:SS UTC`, the plain text next to a Discord `<t:N:F>` timestamp.
 pub(crate) fn utc_time(at: u64) -> String {
     let days = i64::try_from(at / 86_400).unwrap_or(0);
@@ -231,35 +221,6 @@ pub(crate) fn observation_fix_command(host: &str) -> &'static str {
         "codex" => "hive usage probe-native --host codex",
         "antigravity" => "hive setup --scope user --section usage --antigravity-statusline preview",
         _ => "hive setup --scope user --section usage",
-    }
-}
-
-/// Dedicated missing-measurement notice. It never says that work stopped.
-pub(crate) fn observation_warning_content(warning: &UsageObservationWarning<'_>) -> String {
-    let korean = warning.interface_language == "ko";
-    let windows = warning
-        .missing_windows
-        .iter()
-        .map(|window| window_display(window, korean))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let cause = observation_cause_display(
-        warning.cause,
-        warning.host_scope,
-        warning.capture_reason,
-        korean,
-    );
-    let project = display_project_name(warning.project_name);
-    let host = host_display(warning.host_scope);
-    let fix = observation_fix_command(warning.host_scope);
-    if korean {
-        format!(
-            "⚠️ **Aigent Hive 사용량 확인 경고**\n사용량을 측정하지 못해 경고 후 작업을 계속합니다.\n\n📊 **빠진 측정**\n한도: {windows}\n원인: {cause}\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}\n\n🔧 **해결 방법**\n`{fix}`"
-        )
-    } else {
-        format!(
-            "⚠️ **Aigent Hive usage check warning**\nUsage could not be measured. Work continues with this warning.\n\n📊 **Missing measurement**\nwindows: {windows}\ncause: {cause}\n\n📋 **Task details**\nproject: {project}\nhost: {host}\n\n🔧 **To fix**\n`{fix}`"
-        )
     }
 }
 
@@ -1237,191 +1198,115 @@ fn payload_for(halt: &UsageHaltNotification<'_>, test: bool) -> DiscordPayload {
         );
         lines.push(String::new());
     }
-    lines.push(
-        if korean {
-            "🚨 **Aigent Hive 사용량 보호 알림**"
-        } else {
-            "🚨 **Aigent Hive usage guard alert**"
-        }
-        .to_owned(),
-    );
-    lines.push(
-        if korean {
-            "작업이 중단되었습니다."
-        } else {
-            "Workflow stopped."
-        }
-        .to_owned(),
-    );
-    let mut previous_section = None;
-    for field in halt.message_fields {
-        let Some(line) = notification_field_line(halt, request_summary, field, korean) else {
-            continue;
-        };
-        let section = match field.as_str() {
-            "remaining-usage" => "usage",
-            "resume" => "resume",
-            _ => "task",
-        };
-        if previous_section != Some(section) {
-            lines.push(String::new());
-            lines.push(
-                match (section, korean) {
-                    ("usage", true) => "📊 **사용량**",
-                    ("usage", false) => "📊 **Usage**",
-                    ("resume", true) => "▶️ **작업을 계속하려면**",
-                    ("resume", false) => "▶️ **To continue this task**",
-                    (_, true) => "📋 **작업 정보**",
-                    (_, false) => "📋 **Task details**",
-                }
-                .to_owned(),
-            );
-            previous_section = Some(section);
-        }
-        lines.push(line);
-    }
+    lines.extend(halt_lines(halt, request_summary, korean));
     DiscordPayload {
         content: lines.join("\n"),
         allowed_mentions: AllowedMentions { parse: Vec::new() },
     }
 }
 
-fn notification_field_line(
+/// What Hive did not start or continue, why, and what helps, in at most five lines. The user's
+/// `message_fields` choose the optional facts; a fact Hive does not have leaves no trace.
+fn halt_lines(
+    halt: &UsageHaltNotification<'_>,
+    request_summary: Option<&str>,
+    korean: bool,
+) -> Vec<String> {
+    let chosen = |field: &str| halt.message_fields.iter().any(|item| item == field);
+    let left = halt
+        .remaining_percent
+        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        .filter(|_| chosen("remaining-usage"));
+    let (host, window) = (halt.host_scope, halt.selected_window);
+    let reset = halt.decision == "usage-reset";
+    let mut lines = Vec::new();
+    if reset {
+        lines.push(crate::usage_notice::reset(
+            host,
+            &[(window, left)],
+            None,
+            korean,
+        ));
+    } else {
+        lines.push(left.map_or_else(
+            || crate::usage_notice::low_title_without_amount(host, window, korean),
+            |left| crate::usage_notice::low_title(host, window, left, korean),
+        ));
+    }
+    lines.push(
+        match (reset, korean) {
+            (true, true) => {
+                "새 한도를 지키기 위한 설정에 따라 Hive가 작업을 시작하거나 이어가지 않았습니다."
+            }
+            (true, false) => {
+                "Your settings protect the new quota, so Hive did not start or continue the work."
+            }
+            (false, true) => "설정한 기준에 닿아 Hive가 작업을 시작하거나 이어가지 않았습니다.",
+            (false, false) => {
+                "The floor you set was reached, so Hive did not start or continue the work."
+            }
+        }
+        .to_owned(),
+    );
+    let facts = halt
+        .message_fields
+        .iter()
+        .filter_map(|field| halt_fact(halt, request_summary, field, korean))
+        .collect::<Vec<_>>();
+    if !facts.is_empty() {
+        lines.push(facts.join(" · "));
+    }
+    if chosen("resume") {
+        lines.push(halt_resume(halt, reset, korean));
+    }
+    lines
+}
+
+fn halt_fact(
     halt: &UsageHaltNotification<'_>,
     request_summary: Option<&str>,
     field: &str,
     korean: bool,
 ) -> Option<String> {
-    Some(match field {
-        // Claude's own screen counts up (used); Codex and Antigravity count down (remaining).
-        "remaining-usage" => {
-            let used = crate::usage_control::native_usage_direction(halt.host_scope) == "used";
-            let label = match (used, korean) {
-                (true, true) => "사용한 양",
-                (true, false) => "used",
-                (false, true) => "남은 사용량",
-                (false, false) => "remaining usage",
-            };
-            let shown = halt
-                .remaining_percent
-                .map(|remaining| if used { 100.0 - remaining } else { remaining });
-            format!("{label}: {}", display_usage_percent(shown, korean))
-        }
-        "project" => format!(
-            "{}: {}",
+    let (label, value) = match field {
+        "project" => (
             if korean { "프로젝트" } else { "project" },
-            display_project_name(halt.project_name)
+            display_project_name(halt.project_name),
         ),
-        // A start-of-work check has no run plan; say so instead of an empty field.
-        "request" if korean && halt.run_id.is_none() => "요청: 실행 계획 없음".to_owned(),
-        "request" if halt.run_id.is_none() => "request: no run plan".to_owned(),
-        "request" if korean => request_summary.map_or_else(
-            || "요청: 공유하지 않음(확인 가능한 작업 요약 없음)".to_owned(),
-            |summary| format!("요청: {summary}"),
+        "request" => (
+            if korean { "요청" } else { "request" },
+            request_summary?.to_owned(),
         ),
-        "request" => request_summary.map_or_else(
-            || "request: not shared (no canonical request summary is available)".to_owned(),
-            |summary| format!("request: {summary}"),
+        "progress" => (
+            if korean { "진행" } else { "progress" },
+            halt.progress?.to_owned(),
         ),
-        "progress" if korean && halt.run_id.is_none() => "진행 상태: 실행 계획 없음".to_owned(),
-        "progress" if halt.run_id.is_none() => "progress: no run plan".to_owned(),
-        "progress" if korean => halt.progress.map_or_else(
-            || "진행 상태: 알 수 없음(확인 가능한 작업 진행 정보 없음)".to_owned(),
-            |progress| format!("진행 상태: {progress} 완료 항목"),
+        "measured-at" if halt.measured_at > 0 => (
+            if korean { "측정" } else { "measured" },
+            format!("<t:{}:R>", halt.measured_at),
         ),
-        "progress" => halt.progress.map_or_else(
-            || "progress: unknown (no canonical run progress is available)".to_owned(),
-            |progress| format!("progress: {progress} checklist items complete"),
-        ),
-        "host" => format!(
-            "{}: {} · {}",
-            if korean { "호스트" } else { "host" },
-            host_display(halt.host_scope),
-            window_display(halt.selected_window, korean)
-        ),
-        "resume" if halt.decision == "usage-reset" => if korean {
-            "사용량 초기화를 감지해 새 할당량을 지키려고 멈췄습니다. 계속하려면 이 프로젝트의 Hive 대화에서 새 요청을 보내세요."
-        } else {
-            "Hive stopped to protect the quota after a detected reset. To continue, send a new request in this project's Hive conversation."
-        }
-        .to_owned(),
-        // Without a measurement there is nothing to recover above the threshold.
-        "resume" if halt.remaining_percent.is_none() => {
-            let fix = observation_fix_command(halt.host_scope);
-            if korean {
-                format!("한도 초과가 아니라 사용량을 읽지 못해 멈췄습니다. 같은 요청을 반복하기 전에 측정을 복구하세요: `{fix}`")
-            } else {
-                format!("Usage could not be read; this is not a reached limit. Restore the measurement before you repeat the request: `{fix}`")
-            }
-        }
-        "resume" if crate::usage_control::native_usage_direction(halt.host_scope) == "used" => {
-            used_direction_resume(halt, korean)
-        }
-        // Asking to continue before usage recovers only repeats the same stop, so the advice
-        // names the recovery condition first.
-        "resume" if korean => halt.run_id.map_or_else(
-            || "사용량이 기준 위로 회복된 뒤(초기화 뒤) 이 프로젝트의 Hive 대화에서 새 요청을 보내세요. 새 요청마다 사용량을 다시 확인합니다."
-                .to_owned(),
-            |run_id| {
-                format!(
-                    "사용량이 기준 위로 회복된 뒤 이 프로젝트의 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요."
-                )
-            },
-        ),
-        "resume" => halt.run_id.map_or_else(
-            || "After usage recovers above the threshold (after the reset), send a new request in this project's Hive conversation. Each new request rechecks usage."
-                .to_owned(),
-            |run_id| {
-                format!(
-                    "After usage recovers above the threshold, ask this project's Hive conversation to continue run `{run_id}`."
-                )
-            },
-        ),
-        "measured-at" => format!(
-            "{}: {}",
-            if korean {
-                "측정 시각"
-            } else {
-                "measured at"
-            },
-            halt.measured_at
-        ),
-        "evidence" => format!(
-            "{}: {}",
-            if korean {
-                "검증 참조"
-            } else {
-                "evidence reference"
-            },
-            halt.evidence_digest
+        "evidence" => (
+            if korean { "검증 참조" } else { "evidence" },
+            halt.evidence_digest.to_owned(),
         ),
         _ => return None,
-    })
+    };
+    Some(format!("{label}: {value}"))
 }
 
-/// A used number counts up, so recovery means falling below the stop point.
-fn used_direction_resume(halt: &UsageHaltNotification<'_>, korean: bool) -> String {
-    match (korean, halt.run_id) {
-                (true, None) => "사용량이 초기화되어 사용한 양이 멈춤 기준 아래로 내려간 뒤 이 프로젝트의 Hive 대화에서 새 요청을 보내세요. 새 요청마다 사용량을 다시 확인합니다.".to_owned(),
-                (true, Some(run_id)) => format!("사용량이 초기화되어 사용한 양이 멈춤 기준 아래로 내려간 뒤 이 프로젝트의 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요."),
-                (false, None) => "After usage resets below the stop point, send a new request in this project's Hive conversation. Each new request rechecks usage.".to_owned(),
-                (false, Some(run_id)) => format!("After usage resets below the stop point, ask this project's Hive conversation to continue run `{run_id}`."),
-            }
-}
-
-fn display_usage_percent(percent: Option<f64>, korean: bool) -> String {
-    percent
-        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
-        .map_or_else(
-            || {
-                if korean {
-                    "알 수 없음".to_owned()
-                } else {
-                    "unknown".to_owned()
-                }
-            },
-            |value| format!("{value:.2}%"),
-        )
+fn halt_resume(halt: &UsageHaltNotification<'_>, reset: bool, korean: bool) -> String {
+    match (reset, halt.run_id, korean) {
+        (true, _, true) => "계속하려면 새 요청을 보내세요.".to_owned(),
+        (true, _, false) => "To go on, send a new request.".to_owned(),
+        (false, None, true) => "사용량이 초기화된 뒤 새 요청을 보내세요.".to_owned(),
+        (false, None, false) => "Send a new request after usage resets.".to_owned(),
+        (false, Some(run_id), true) => {
+            format!("사용량이 초기화된 뒤 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요.")
+        }
+        (false, Some(run_id), false) => {
+            format!("After usage resets, ask the Hive conversation to continue run `{run_id}`.")
+        }
+    }
 }
 
 fn display_project_name(value: &str) -> String {
@@ -1470,9 +1355,8 @@ pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bot, content_payload, observation_warning_content, parse_register, register,
-        register_result, saved_routes, separated, DiscordPayload, RegisterArguments,
-        UsageObservationWarning, MAX_MESSAGE_CHARS, MESSAGE_SEPARATOR,
+        bot, content_payload, parse_register, register, register_result, saved_routes, separated,
+        DiscordPayload, RegisterArguments, MAX_MESSAGE_CHARS, MESSAGE_SEPARATOR,
     };
     use super::{
         bot_check_result, default_message_fields, deliver_payload, display_project_name,
@@ -1539,86 +1423,45 @@ mod tests {
         assert!(!payload.contains("token"));
         assert!(!payload.contains("webhook"));
         assert!(payload.contains("project: aigent-hive"));
-        assert!(payload.contains("progress: no run plan"));
-        assert!(payload.contains("request: no run plan"));
-        assert!(payload.contains("host: Codex · weekly"));
-        assert!(payload.contains("remaining usage: 18.50%"));
+        assert!(payload.contains("Codex weekly usage: 18.5% left"));
+        assert!(!payload.contains("progress"));
+        assert!(!payload.contains("request:"));
         assert!(!payload.contains("continue the task"));
     }
 
+    /// OV170-251: exact text, at most five lines, and no line for a fact Hive does not have.
     #[test]
-    fn korean_halt_names_the_window_and_drops_the_looping_continue_advice() {
+    fn halt_notices_say_only_known_facts_in_both_languages() {
         let fields = default_message_fields();
-        let mut notification = notification(&fields);
-        notification.interface_language = "ko";
-        notification.host_scope = "claude";
-        notification.selected_window = "session";
-        let payload = payload_for(&notification, false).content;
-
-        assert!(payload.contains("호스트: Claude Code · 세션(5시간)"));
-        assert!(payload.contains("요청: 실행 계획 없음"));
-        assert!(payload.contains("진행 상태: 실행 계획 없음"));
-        assert!(payload.contains("멈춤 기준 아래로 내려간 뒤"));
-        assert!(!payload.contains("기준 위로"));
-        assert!(!payload.contains("작업을 계속 진행해 주세요"));
-        assert!(!payload.contains("unknown"));
-    }
-
-    #[test]
-    fn claude_halts_show_used_and_unreadable_usage_never_promises_recovery() {
-        let fields = default_message_fields();
-        let mut notification = notification(&fields);
-        notification.interface_language = "ko";
-        notification.host_scope = "claude";
-        notification.remaining_percent = Some(3.0);
-        let limited = payload_for(&notification, false).content;
-        assert!(limited.contains("사용한 양: 97.00%"), "{limited}");
-        assert!(!limited.contains("남은 사용량"), "{limited}");
-
-        notification.decision = "usage-unknown";
-        notification.remaining_percent = None;
-        let unknown = payload_for(&notification, false).content;
-        assert!(unknown.contains("사용한 양: 알 수 없음"), "{unknown}");
-        assert!(unknown.contains("한도 초과가 아니라"), "{unknown}");
-        assert!(unknown.contains("claude update"), "{unknown}");
-        assert!(!unknown.contains("회복된 뒤"), "{unknown}");
-
-        notification.decision = "usage-reset";
-        notification.remaining_percent = Some(100.0);
-        let reset = payload_for(&notification, false).content;
-        assert!(reset.contains("초기화를 감지해"), "{reset}");
-        assert!(!reset.contains("회복된 뒤"), "{reset}");
-    }
-
-    #[test]
-    fn missing_measurement_notice_is_a_warning_with_windows_cause_and_fix() {
-        let windows = ["session", "weekly"];
-        let korean = super::observation_warning_content(&super::UsageObservationWarning {
-            project_name: "aigent-hive",
-            host_scope: "claude",
-            missing_windows: &windows,
-            cause: "no-measurement",
-            capture_reason: None,
-            interface_language: "ko",
-        });
+        let mut halt = notification(&fields);
+        halt.host_scope = "claude";
+        halt.selected_window = "session";
+        halt.remaining_percent = Some(3.0);
+        halt.interface_language = "ko";
         assert_eq!(
-            korean,
-            "⚠️ **Aigent Hive 사용량 확인 경고**\n사용량을 측정하지 못해 경고 후 작업을 계속합니다.\n\n📊 **빠진 측정**\n한도: 세션(5시간), 주간\n원인: 이 세션의 사용량 기록 없음(첫 응답 전이거나 플러그인이 자동으로 재지 못하는 환경)\n\n📋 **작업 정보**\n프로젝트: aigent-hive\n호스트: Claude Code\n\n🔧 **해결 방법**\n`claude update`"
+            payload_for(&halt, false).content,
+            "⚠️ **Claude 5시간 사용량이 3% 남았습니다**\n설정한 기준에 닿아 Hive가 작업을 시작하거나 이어가지 않았습니다.\n프로젝트: aigent-hive\n사용량이 초기화된 뒤 새 요청을 보내세요."
         );
-        assert!(!korean.contains("중단"));
-        let english = super::observation_warning_content(&super::UsageObservationWarning {
-            project_name: "aigent-hive",
-            host_scope: "claude",
-            missing_windows: &windows[1..],
-            cause: "capture-failed",
-            capture_reason: Some("user-setup-missing"),
-            interface_language: "en",
-        });
-        assert!(english.starts_with("⚠️ **Aigent Hive usage check warning**\nUsage could not be measured. Work continues with this warning."));
-        assert!(
-            english.contains("windows: weekly\ncause: usage record rejected (user-setup-missing)")
+        halt.interface_language = "en";
+        assert_eq!(
+            payload_for(&halt, false).content,
+            "⚠️ **Claude 5-hour usage: 3% left**\nThe floor you set was reached, so Hive did not start or continue the work.\nproject: aigent-hive\nSend a new request after usage resets."
         );
-        assert!(!english.contains("stopped"));
+        halt.interface_language = "ko";
+        halt.decision = "usage-reset";
+        halt.remaining_percent = Some(100.0);
+        assert_eq!(
+            payload_for(&halt, false).content,
+            "✅ **Claude 5시간 사용량이 초기화되었습니다**\n지금 100% 남았습니다.\n새 한도를 지키기 위한 설정에 따라 Hive가 작업을 시작하거나 이어가지 않았습니다.\n프로젝트: aigent-hive\n계속하려면 새 요청을 보내세요."
+        );
+        // The user's field choice decides what is shared.
+        let only_project = vec!["project".to_owned()];
+        let mut halt = notification(&only_project);
+        halt.interface_language = "ko";
+        assert_eq!(
+            payload_for(&halt, false).content,
+            "⚠️ **Codex 주간 사용량이 설정한 기준에 닿았습니다**\n설정한 기준에 닿아 Hive가 작업을 시작하거나 이어가지 않았습니다.\n프로젝트: aigent-hive"
+        );
     }
 
     #[test]
@@ -1627,11 +1470,7 @@ mod tests {
         let actual = payload_for(&notification(&fields), false).content;
         let test = payload_for(&notification(&fields), true).content;
 
-        assert!(actual.starts_with(
-            "🚨 **Aigent Hive usage guard alert**\nWorkflow stopped.\n\n📊 **Usage**"
-        ));
-        assert!(actual.contains("\n\n📋 **Task details**"));
-        assert!(actual.contains("\n\n▶️ **To continue this task**"));
+        assert!(actual.starts_with("⚠️ **Codex weekly usage: 18.5% left**\n"));
         assert!(!actual.contains("__"));
         assert!(test.starts_with(
             "🧪 **Test notification**\nYou can freely ask to change this format.\n\n"
@@ -1653,9 +1492,7 @@ mod tests {
 
         assert!(payload
             .starts_with("🧪 **시험 알림**\n이 형식은 자유롭게 변경을 요청할 수 있습니다.\n\n"));
-        assert!(payload.contains("📊 **사용량**"));
-        assert!(payload.contains("📋 **작업 정보**"));
-        assert!(payload.contains("남은 사용량: 18.50%"));
+        assert!(payload.contains("Codex 주간 사용량이 18.5% 남았습니다"));
         assert!(payload.contains("프로젝트: aigent-hive"));
         assert!(!payload.contains("remaining usage:"));
         assert!(!payload.contains("project:"));
@@ -1675,9 +1512,8 @@ mod tests {
         let payload = payload_for(&notification, false).content;
 
         assert!(payload.contains("request: Verify the release package"));
-        assert!(payload.contains("progress: 2/3 checklist items complete"));
-        assert!(payload
-            .contains("ask this project's Hive conversation to continue run `release-verify`"));
+        assert!(payload.contains("progress: 2/3"));
+        assert!(payload.contains("ask the Hive conversation to continue run `release-verify`"));
     }
 
     #[test]
@@ -1922,19 +1758,10 @@ mod tests {
     fn every_message_starts_with_exactly_one_separator_line() {
         let fields = default_message_fields();
         let halt = notification(&fields);
-        let warning = UsageObservationWarning {
-            project_name: "example",
-            host_scope: "claude",
-            missing_windows: &["session"],
-            cause: "no-measurement",
-            capture_reason: None,
-            interface_language: "en",
-        };
         let already = format!("{MESSAGE_SEPARATOR}\nAlready separated");
         for payload in [
             payload_for(&halt, false),
             payload_for(&halt, true),
-            content_payload(&observation_warning_content(&warning)),
             content_payload("mediation notice"),
             content_payload(&already),
         ] {

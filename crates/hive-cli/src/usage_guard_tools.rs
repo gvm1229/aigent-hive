@@ -27,9 +27,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) use notice::{notify_stored, record_reading_and_notify};
+pub(crate) use notice::{
+    notify_passed_resets, notify_stored, record_reading_and_notify, record_reading_announced,
+};
 #[cfg(test)]
-pub(crate) use notice::{notify_stored_with, record_with as record_with_for_test};
+pub(crate) use notice::{
+    notify_passed_resets_with, notify_stored_with, record_with as record_with_for_test,
+};
 
 /// The unofficial-protocol warning shown wherever Codex Desktop stop can be turned on.
 pub(crate) const DESKTOP_STOP_WARNING_EN: &str =

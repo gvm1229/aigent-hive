@@ -96,12 +96,6 @@ pub(super) fn result(
     })
 }
 
-/// What a warning reported, for the optional Discord notice.
-pub(super) struct WarningSummary {
-    pub(super) missing_windows: Vec<&'static str>,
-    pub(super) cause: &'static str,
-}
-
 /// Name the missing windows, the cause and the fix in the warning result (OV160-013 U1/U3/U5).
 pub(super) fn describe(
     result: &mut ActionResult,
@@ -109,7 +103,7 @@ pub(super) fn describe(
     observation: &TurnObservation,
     failure: Option<&CaptureFailure>,
     shown: bool,
-) -> WarningSummary {
+) {
     let korean = config.interface_language == "ko";
     let missing_windows = if observation.missing_windows.is_empty() {
         missing_window_labels(config, None)
@@ -162,9 +156,5 @@ pub(super) fn describe(
         } else {
             serde_json::Value::Null
         };
-    }
-    WarningSummary {
-        missing_windows,
-        cause,
     }
 }

@@ -162,7 +162,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
      &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction", "--protocol"]),
     (&["usage_control.rs", "usage_control", "usage_install.rs", "usage_monitor.rs", "usage_monitor"],
      &["usage"], &["--cask", "--headless", "--incident", "--unknown"]),
-    (&["usage_guard_tools.rs", "usage_guard_tools"], &["usage-guard"], &[]),
+    (&["usage_guard_tools.rs", "usage_guard_tools", "usage_notice.rs"], &["usage-guard"], &[]),
     (&["knowledge.rs", "knowledge", "knowledge_transfer.rs", "knowledge_scan.rs", "vector.rs",
        "vector_auth.rs", "vector_batch.rs", "vector_index.rs", "vector_query.rs"],
      &["knowledge", "source-wiki", "index"],

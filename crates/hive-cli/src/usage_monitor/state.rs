@@ -673,24 +673,30 @@ impl MonitorState {
         }
     }
 
-    pub fn observation_blind(&mut self, at: u64) {
-        if self.sensor_outage_stopped_at.is_none() && self.sensor_alert_due(at) {
-            self.halt("sensor-unresponsive", at);
-            self.mark_unavailable_alert(at);
-            self.sensor_outage_stopped_at = Some(at);
-        }
-    }
-
     pub fn observation_warning(&mut self, at: u64) {
         if self.sensor_outage_stopped_at.is_none()
             && self.observation_outage_noticed_at.is_none()
             && self.sensor_alert_due(at)
         {
+            self.observation_outage_noticed_at = Some(at);
+            if self.stop_in_progress(at) {
+                return;
+            }
             self.halt("sensor-unresponsive", at);
             self.mark_unavailable_alert(at);
-            self.observation_outage_noticed_at = Some(at);
             self.suppress_pending();
         }
+    }
+
+    /// Whether a stop Hive asked for is still waiting for its result; its record must stay.
+    fn stop_in_progress(&self, at: u64) -> bool {
+        self.incident.as_ref().is_some_and(|incident| {
+            !incident.policy_suppressed
+                && incident.stop_finished_at.is_none()
+                && incident
+                    .stop_dispatched_at
+                    .is_some_and(|sent| at.saturating_sub(sent) < IDLE_RESET_OVERWRITE_SECONDS)
+        })
     }
 
     pub fn controller_warning(&mut self, at: u64) {
@@ -700,6 +706,9 @@ impl MonitorState {
                     .last_success
                     .is_none_or(|good| good <= incident.detected_at)
         }) {
+            return;
+        }
+        if self.stop_in_progress(at) {
             return;
         }
         self.halt("monitor-fault", at);
@@ -717,21 +726,6 @@ impl MonitorState {
             "suppressed".clone_into(&mut incident.notification);
             self.threshold_receipts.retain(|receipt| receipt.confirmed);
         }
-    }
-
-    pub fn controller_fault(&mut self, at: u64) -> Option<String> {
-        if self.incident.as_ref().is_some_and(|incident| {
-            incident.reason == "monitor-fault"
-                && self
-                    .last_success
-                    .is_none_or(|good| good <= incident.detected_at)
-        }) {
-            return None;
-        }
-        self.halt("monitor-fault", at);
-        let incident = self.incident.as_mut()?;
-        incident.stop_dispatched_at = Some(at);
-        Some(incident.digest.clone())
     }
 
     pub fn reset_already_dispatched(
@@ -1132,7 +1126,7 @@ mod tests {
         let mut s = MonitorState::new();
         s.control_connected = true;
         s.active_turns = 0;
-        s.observation_blind(160);
+        s.observation_warning(160);
         s.observation_warning(170);
         assert!(s.incident.is_none());
         assert_eq!(s.generation, 0);
@@ -1360,7 +1354,7 @@ mod tests {
         assert!(!s.control_connected);
         s.active_turns = 0;
         let day = 1_796_601_600; // 2026-12-07 00:00 UTC
-        s.observation_blind(day + 100);
+        s.observation_warning(day + 100);
         let first = s
             .incident
             .clone()
@@ -1374,10 +1368,10 @@ mod tests {
             .unwrap();
         s.rearm_after_stall(day + 7_200, None);
         // Timeouts inside the wake grace are ignored, later ones belong to the same episode.
-        s.observation_blind(day + 7_230);
+        s.observation_warning(day + 7_230);
         s.observation_warning(day + 7_300);
         s.sensor_outage_stopped_at = None;
-        s.observation_blind(day + 7_200 + RESUME_GRACE_SECONDS + 3_600);
+        s.observation_warning(day + 7_200 + RESUME_GRACE_SECONDS + 3_600);
         assert_eq!(
             s.incident.as_ref().map(|i| i.digest.clone()),
             Some(first.digest.clone())
@@ -1389,16 +1383,16 @@ mod tests {
         assert_eq!(s.generation, 1);
         // Just under 24 hours later it is still the same episode; at 24 hours one reminder.
         s.sensor_outage_stopped_at = None;
-        s.observation_blind(day + 100 + 86_399);
+        s.observation_warning(day + 100 + 86_399);
         assert_eq!(s.generation, 1);
-        s.observation_blind(day + 100 + 86_400);
+        s.observation_warning(day + 100 + 86_400);
         assert_eq!(s.generation, 2);
     }
 
     #[test]
     fn reconnecting_with_a_healthy_observation_rearms_the_unavailable_alert() {
         let mut s = MonitorState::new();
-        s.observation_blind(160);
+        s.observation_warning(160);
         assert_eq!(s.unavailable_alerted_at, Some(160));
         s.observe(&sample(70.0, 200, 900), 200).unwrap();
         assert_eq!(
@@ -1416,18 +1410,18 @@ mod tests {
         let mut s = MonitorState::new();
         s.active_turns = 1;
         s.control_connected = true;
-        s.observation_blind(160);
+        s.observation_warning(160);
         let digest = s.incident.as_ref().unwrap().digest.clone();
         // The stop could not run: zero targeted turns. The sensor then flaps.
         s.observe(&sample(90.0, 200, 900), 200).unwrap();
-        s.observation_blind(320);
+        s.observation_warning(320);
         s.observe(&sample(90.0, 330, 900), 330).unwrap();
         s.observation_warning(400);
         assert_eq!(s.generation, 1);
         assert_eq!(s.incident.as_ref().unwrap().digest, digest);
         // After the repeat window a new outage is a new incident again.
         s.observe(&sample(90.0, 410, 900), 410).unwrap();
-        s.observation_blind(160 + SENSOR_REPEAT_SECONDS);
+        s.observation_warning(160 + SENSOR_REPEAT_SECONDS);
         assert_eq!(s.generation, 2);
     }
 
@@ -1463,16 +1457,16 @@ mod tests {
         let mut s = MonitorState::new();
         s.active_turns = 1;
         s.control_connected = true;
-        s.observation_blind(160);
+        s.observation_warning(160);
         let digest = s.incident.as_ref().unwrap().digest.clone();
         let saved = serde_json::to_vec(&s).unwrap();
         let mut s: MonitorState = serde_json::from_slice(&saved).unwrap();
-        s.observation_blind(300);
+        s.observation_warning(300);
         assert_eq!(s.generation, 1);
         assert_eq!(s.incident.as_ref().unwrap().digest, digest);
         s.incident.as_mut().unwrap().targeted_turns = 1;
         s.observe(&sample(90.0, 301, 900), 301).unwrap();
-        s.observation_blind(361);
+        s.observation_warning(361);
         assert_eq!(s.generation, 2);
         assert_ne!(s.incident.as_ref().unwrap().digest, digest);
     }
@@ -1490,21 +1484,35 @@ mod tests {
         assert_eq!(s.generation, 1);
     }
     #[test]
-    fn persistent_controller_fault_is_not_replayed_after_recovery_or_restart() {
+    fn a_controller_error_is_recorded_once_and_never_asks_for_a_stop() {
         let mut state = MonitorState::new();
-        let first = state.controller_fault(100).unwrap();
+        state.controller_warning(100);
+        let first = state.incident.clone().unwrap();
+        assert!(first.policy_suppressed);
+        assert_eq!(first.stop_dispatched_at, None);
         let mut state: MonitorState =
             serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
-        assert!(state
-            .incident
-            .as_ref()
-            .unwrap()
-            .stop_dispatched_at
-            .is_some());
-        assert!(state.controller_fault(110).is_none());
+        state.controller_warning(110);
+        assert_eq!(state.incident.as_ref().unwrap().digest, first.digest);
         state.last_success = Some(120);
-        assert_ne!(state.controller_fault(130).unwrap(), first);
+        state.controller_warning(130);
+        assert_ne!(state.incident.as_ref().unwrap().digest, first.digest);
     }
+
+    /// An error record never replaces a stop that still waits for its result.
+    #[test]
+    fn an_error_never_replaces_a_stop_in_progress() {
+        let mut state = MonitorState::new();
+        state.active_turns = 1;
+        state.control_connected = true;
+        state.halt("usage-threshold", 100);
+        let digest = state.incident.as_ref().unwrap().digest.clone();
+        state.incident.as_mut().unwrap().stop_dispatched_at = Some(100);
+        state.controller_warning(110);
+        state.observation_warning(110);
+        assert_eq!(state.incident.as_ref().unwrap().digest, digest);
+    }
+
     #[test]
     fn slow_query_does_not_add_another_fifteen_seconds() {
         use std::time::Duration as D;

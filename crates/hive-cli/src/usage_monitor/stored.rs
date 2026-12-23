@@ -34,6 +34,7 @@ pub(super) fn watch(user_root: &Path) -> Watch {
     let user_root: PathBuf = user_root.to_path_buf();
     thread::spawn(move || loop {
         check(&user_root, now(), guard::notify_stored);
+        guard::notify_passed_resets(&user_root, now());
         match stopped.recv_timeout(Duration::from_secs(WATCH_SECONDS)) {
             Err(RecvTimeoutError::Timeout) => {}
             Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
@@ -232,7 +233,7 @@ mod tests {
     /// MS-1: no Codex state exists here at all, as when the Codex app never runs.
     #[test]
     fn a_stored_claude_or_antigravity_value_at_its_floor_sends_one_notice() {
-        for (tool, name) in [("claude", "Claude Code"), ("antigravity", "Antigravity")] {
+        for (tool, name) in [("claude", "Claude"), ("antigravity", "Antigravity")] {
             let root = user_root();
             reading::write(root.path(), &value(tool, 60, 12.0, NOW + 3_600)).unwrap();
             let sent = pass(root.path());

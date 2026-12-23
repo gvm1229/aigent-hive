@@ -38,8 +38,17 @@ impl Desktop {
         self.enabled.store(enabled, Ordering::Relaxed);
     }
 
-    pub fn stop(&self, digest: &str, detected_at_ms: Option<u64>) {
-        self.stop_scoped(digest, detected_at_ms, None);
+    /// No helper process: the test reads every command that would have been sent.
+    #[cfg(test)]
+    pub fn recording() -> (Self, Receiver<Value>) {
+        let (commands, sent) = mpsc::sync_channel(16);
+        let (_, events) = mpsc::sync_channel(1);
+        let desktop = Self {
+            commands,
+            events,
+            enabled: Arc::new(AtomicBool::new(false)),
+        };
+        (desktop, sent)
     }
 
     pub fn stop_scoped(&self, digest: &str, detected_at_ms: Option<u64>, scope: Option<&[String]>) {

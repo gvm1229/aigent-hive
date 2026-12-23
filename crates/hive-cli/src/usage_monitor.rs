@@ -884,31 +884,17 @@ fn controller(root: &PinnedTarget) -> Result<Value, AdapterError> {
     if let Err(failure) = &result {
         report["error"] = json!(failure.message());
         report["exited_at"] = json!(now());
+        // `hive usage monitor status` and the next session start show it (`stopped_monitor_line`).
+        // Monitor errors are never sent to Discord (maintainer, 2026-12-23, OV170-251).
         let _ = write(root, STARTUP, &report);
-        // Never end silently: the scheduled task does not restart a monitor that exited
-        // with an error, so say so on Discord before the process ends (#484, OV170-230).
-        if exit_is_reportable(failure) {
-            notify_monitor_down(root, alert::MonitorDown::Exited, failure.message());
-        }
     }
     result
-}
-
-/// Whether a controller that ended with `failure` leaves the PC without a monitor. A
-/// `Conflict` means another holder has `controller.lock`: a running monitor, or a setup or
-/// update transition that rebinds and restarts it. Saying "monitor down" then would be false.
-fn exit_is_reportable(failure: &AdapterError) -> bool {
-    !matches!(failure, AdapterError::Conflict(_))
 }
 
 /// Startup checks run right after logon, when PowerShell can take far longer than usual.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Pause before each retry of a failed startup check, in seconds; the last one repeats.
 const STARTUP_RETRY_PAUSES: [u64; 5] = [2, 5, 15, 30, 60];
-/// Failed startup attempts before one Discord notice says the monitor is not measuring yet.
-const STARTUP_ALERT_AFTER: u32 = 4;
-/// Longest wait for a monitor-down Discord delivery before the process goes on.
-const DOWN_NOTICE_WAIT: Duration = Duration::from_secs(15);
 
 fn startup_pause(failures: u32) -> Duration {
     let index = usize::try_from(failures.saturating_sub(1))
@@ -944,25 +930,8 @@ fn retry_startup(
     }
 }
 
-/// Send one monitor-down Discord notice and wait a bounded time for it (never a window).
-fn notify_monitor_down(root: &PinnedTarget, down: alert::MonitorDown, failure: &str) {
-    let Ok(selected) = preferences::load(root) else {
-        return;
-    };
-    if !selected.notify() {
-        return;
-    }
-    let task = load::<Configuration>(root, CONFIG)
-        .ok()
-        .flatten()
-        .map_or_else(String::new, |config| config.task_name);
-    let receiver = alert::send_monitor_down(selected.alert, down, failure, now(), &task);
-    let _ = receiver.recv_timeout(DOWN_NOTICE_WAIT);
-}
-
 /// The startup check callback for the real monitor: keep the last error visible in
-/// `startup.json`, stop when the monitor was disabled, and send one Discord notice once
-/// the checks have failed for a while.
+/// `startup.json` and stop when the monitor was disabled.
 fn startup_failure(
     root: &PinnedTarget,
     qualification: bool,
@@ -981,9 +950,6 @@ fn startup_failure(
         report["error"] = json!(failure.message());
         report["startup_failures"] = json!(failures);
         let _ = write(root, STARTUP, &report);
-    }
-    if failures == STARTUP_ALERT_AFTER {
-        notify_monitor_down(root, alert::MonitorDown::Retrying, failure.message());
     }
     Ok(true)
 }
@@ -1021,6 +987,19 @@ pub(crate) fn stopped_monitor_line(user_root: &Path, korean: bool) -> Option<Str
         now(),
         korean,
     )
+    .or_else(|| unmeasured_line(state.as_ref()?, korean))
+}
+
+/// A running monitor that gets no Codex value while the app is open.
+fn unmeasured_line(state: &MonitorState, korean: bool) -> Option<String> {
+    let since = state
+        .observation_outage_noticed_at
+        .filter(|_| state.app_alive)?;
+    Some(alert::unmeasured_session_line(
+        since,
+        state.last_query_error.as_deref(),
+        korean,
+    ))
 }
 
 const DOWN_AFTER_SECONDS: u64 = 120;
@@ -1135,8 +1114,6 @@ fn controller_scoped(
     let _stored = (!qualifying).then(|| stored::watch(root.requested_path()));
     // The first reading of this process only re-baselines (OV170-053 follow-up).
     let mut rebaseline = true;
-    let mut fault_notice = None;
-    let mut fault_delivery: Option<NoticeDelivery> = None;
     loop {
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
@@ -1150,44 +1127,12 @@ fn controller_scoped(
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
         }
-        let selected = preferences::load(root)?;
-        let incident = match with_state(root, |s| {
-            if selected.stop_on_failure() {
-                Ok(s.controller_fault(now()))
-            } else {
-                s.controller_warning(now());
-                Ok(None)
-            }
-        }) {
-            Ok(value) => value,
-            Err(_) if selected.stop_on_failure() => fault_notice
-                .is_none()
-                .then(|| sha256_digest(b"monitor-state-repair-required")),
-            Err(_) => None,
-        };
-        if let Some(incident) = incident {
-            desktop.stop(&incident, Some(now().saturating_mul(1000)));
-            // One Discord notice per fault incident; never a window (OV170-053).
-            if selected.notify() && fault_notice.as_deref() != Some(incident.as_str()) {
-                let notice = alert::Notice {
-                    incident: incident.clone(),
-                    reason: "monitor-fault".to_owned(),
-                    stage: alert::Stage::Requested,
-                    stop_confirmed: false,
-                    stop_error: None,
-                    detected_at: now(),
-                    app_alive: active,
-                    floors: Vec::new(),
-                    host: alert::Host::from_scope(alert::MONITOR_SCOPE),
-                };
-                let receiver = alert::send(selected.alert.clone(), &notice);
-                fault_delivery = Some((notice, receiver));
-            }
-            fault_notice = Some(incident);
-        }
-        // Recover observation without repeatedly stopping user-resumed work.
+        // The error is recorded for `status`; it never stops work or sends a notice (OV170-251).
+        let _ = with_state(root, |s| {
+            s.controller_warning(now());
+            Ok(())
+        });
         thread::sleep(Duration::from_secs(2));
-        collect_notice(root, &mut fault_delivery, None);
     }
 }
 
@@ -1321,19 +1266,14 @@ fn record_sample(
     let measured = qualification::observation(root.requested_path(), measured);
     // OV170-053 fix 3: the per-tool guard's Codex reading (app-server `account/rateLimits`).
     // Its store and any Discord notice run on their own thread, never delaying the heartbeat.
-    if let Some(reading) = measured.snapshots.as_ref().ok().and_then(|snapshots| {
+    let reading = measured.snapshots.as_ref().ok().and_then(|snapshots| {
         crate::usage_guard_tools::reading::from_core_snapshots(
             "codex",
             "codex-app-server",
             snapshots,
         )
-    }) {
-        let user_root = root.requested_path().to_path_buf();
-        thread::spawn(move || {
-            crate::usage_guard_tools::record_reading_and_notify(&user_root, &reading);
-        });
-    }
-    with_state(root, |state| {
+    });
+    let (result, stopping) = with_state(root, |state| {
         state.query_elapsed_ms = Some(elapsed);
         let result = state.record_query_after_start(measured, now(), rebaseline);
         selected.filter_pending(state);
@@ -1341,16 +1281,63 @@ fn record_sample(
             threshold::observe(state, policies, &state.baseline.clone(), now());
         }
         selected.filter_pending(state);
-        Ok(result)
+        Ok((result, will_stop(&selected, state)))
     })
-    .unwrap_or((false, false))
+    .unwrap_or(((false, false), false));
+    if let Some(reading) = reading {
+        let user_root = root.requested_path().to_path_buf();
+        thread::spawn(move || {
+            if stopping {
+                // The stop notice says the same value and what Hive did about it.
+                crate::usage_guard_tools::record_reading_announced(&user_root, &reading);
+            } else {
+                crate::usage_guard_tools::record_reading_and_notify(&user_root, &reading);
+            }
+        });
+    }
+    result
+}
+
+/// Whether Hive is about to ask Codex Desktop to stop work for the pending incident.
+fn will_stop(selected: &preferences::Preferences, state: &MonitorState) -> bool {
+    state.incident.as_ref().is_some_and(|incident| {
+        incident.stop_dispatched_at.is_none()
+            && !incident.policy_suppressed
+            && asks_for_stop(selected, incident)
+    })
+}
+
+/// Only a measured value past the user's line, or a measured reset, may stop work, and only
+/// while the user keeps Codex Desktop stop on.
+fn asks_for_stop(selected: &preferences::Preferences, incident: &state::Incident) -> bool {
+    selected.desktop_stop
+        && incident.stop_method != threshold::NOTICE_STOP_METHOD
+        && (incident.reason == "usage-threshold" || state::is_reset_reason(&incident.reason))
+}
+
+/// A floor the per-tool notice does not know: a project line above the user's own Codex floor.
+fn only_this_monitor_knows(
+    selected: &preferences::Preferences,
+    incident: &state::Incident,
+) -> bool {
+    use crate::usage_guard_tools::reading::Limit;
+    incident.threshold_details.iter().any(|receipt| {
+        let limit = match receipt.window {
+            hive_core::usage_guard::UsageWindow::Session => Limit::FiveHour,
+            _ => Limit::Weekly,
+        };
+        selected
+            .floors
+            .floor(limit)
+            .is_none_or(|floor| receipt.remaining_percent > f64::from(floor))
+    })
 }
 
 fn claim_halt(
     root: &PinnedTarget,
     digest: &str,
     selected: &preferences::Preferences,
-) -> Result<Option<(state::Incident, bool)>, AdapterError> {
+) -> Result<Option<(state::Incident, Option<alert::Notice>)>, AdapterError> {
     with_state(root, |s| {
         selected.filter_pending(s);
         let Some(current) = s.incident.as_mut().filter(|i| i.digest == digest) else {
@@ -1363,13 +1350,19 @@ fn claim_halt(
         if state::is_reset_reason(&current.reason) {
             s.last_reset_dispatched_at = Some(current.detected_at);
         }
-        let notify = current.notification == "pending" && selected.notify();
+        let stops = asks_for_stop(selected, current);
+        let notify = current.notification == "pending"
+            && selected.notify()
+            && (stops || only_this_monitor_knows(selected, current));
         if notify {
             alert::REQUESTED.clone_into(&mut current.notification);
         } else if current.notification == "pending" {
-            current.notification = "suppressed".into();
+            // The per-tool notice (`usage_guard_tools`) announces it.
+            state::IDLE_RESET_NOTIFICATION.clone_into(&mut current.notification);
         }
-        Ok(Some((current.clone(), notify)))
+        let incident = current.clone();
+        let notice = notify.then(|| alert::Notice::requested(&incident, s, stops));
+        Ok(Some((incident, notice)))
     })
     .or_else(|failure| {
         if matches!(failure, AdapterError::Conflict(_)) {
@@ -1391,11 +1384,10 @@ fn dispatch_halt(
     // OV170-053 fix 3: codex-ipc is used only while the user keeps Codex Desktop stop on.
     desktop.set_enabled(selected.desktop_stop);
     if let Some(incident) = incident {
-        let Some((incident, should_notify)) = claim_halt(root, &incident.digest, &selected)? else {
+        let Some((incident, notice)) = claim_halt(root, &incident.digest, &selected)? else {
             return Ok(());
         };
-        if selected.desktop_stop
-            && incident.stop_method != threshold::NOTICE_STOP_METHOD
+        if asks_for_stop(&selected, &incident)
             && sent_incident.as_deref() != Some(incident.digest.as_str())
         {
             desktop.stop_scoped(
@@ -1409,14 +1401,8 @@ fn dispatch_halt(
             );
             *sent_incident = Some(incident.digest.clone());
         }
-        if should_notify {
+        if let Some(notice) = notice {
             // Discord only; delivery never delays the interruption above (OV170-053).
-            let app_alive = load::<MonitorState>(root, STATE)
-                .ok()
-                .flatten()
-                .is_none_or(|state| state.app_alive);
-            let notice =
-                alert::Notice::from_incident(&incident, alert::Stage::Requested, app_alive);
             let receiver = alert::send(selected.alert.clone(), &notice);
             *notification = Some((notice, receiver));
         }
@@ -1614,11 +1600,7 @@ fn controller_loop(
         if active && cadence.blind(tick.duration_since(started)) {
             let selected = preferences::load(root)?;
             with_state(root, |state| {
-                if selected.stop_on_failure() {
-                    state.observation_blind(now());
-                } else {
-                    state.observation_warning(now());
-                }
+                state.observation_warning(now());
                 selected.filter_pending(state);
                 Ok(())
             })?;
@@ -1740,42 +1722,6 @@ mod tests {
         assert!(!never.contains(" since "), "{never}");
     }
 
-    /// A second start that finds `controller.lock` held (a running monitor, or a setup or
-    /// update transition) is not reported as a stopped monitor; a real failure is.
-    #[test]
-    fn a_held_controller_lock_is_not_reported_as_a_stopped_monitor() {
-        assert!(!exit_is_reportable(&AdapterError::Conflict(
-            "monitor operation already running".into()
-        )));
-        assert!(exit_is_reportable(&error(
-            "Windows monitor adapter timed out during inspect"
-        )));
-        assert!(exit_is_reportable(&error(
-            "monitor executable or configuration changed"
-        )));
-    }
-
-    #[test]
-    fn monitor_down_discord_notice_names_cause_and_restart_without_a_window() {
-        for down in [alert::MonitorDown::Retrying, alert::MonitorDown::Exited] {
-            for korean in [true, false] {
-                let text = alert::monitor_down_content(
-                    down,
-                    "Windows monitor adapter timed out during inspect",
-                    1_797_761_000,
-                    "AigentHive-UsageMonitor-463f6decec1ce880",
-                    korean,
-                );
-                assert!(text.contains("timed out during inspect"), "{text}");
-                assert!(
-                    text.contains("schtasks /Run /TN \"AigentHive-UsageMonitor-463f6decec1ce880\""),
-                    "{text}"
-                );
-                assert!(text.contains("hive usage monitor status"), "{text}");
-            }
-        }
-    }
-
     /// Upgrade contract U3: a monitor started by this version ignores fields that a newer
     /// Hive writes, instead of failing before it can be re-bound.
     #[test]
@@ -1862,7 +1808,7 @@ mod tests {
         state.last_success_uptime_ms = Some(100_000);
         state.active_turns = 1;
         state.control_connected = true;
-        state.observation_blind(101);
+        state.observation_warning(101);
         // This earlier incident stopped a turn, so a later outage is not a repeat of it.
         state.incident.as_mut().unwrap().targeted_turns = 1;
         let incident = serde_json::to_value(&state.incident).unwrap();
@@ -1886,9 +1832,9 @@ mod tests {
             state.observation_gap_monotonic(true, 960, Some(960_000)),
             Duration::from_secs(BLIND_SECONDS)
         );
-        state.observation_blind(960);
+        state.observation_warning(960);
         assert_eq!(state.generation, 2);
-        state.observation_blind(961);
+        state.observation_warning(961);
         assert_eq!(state.generation, 2);
     }
 
@@ -2035,6 +1981,12 @@ mod tests {
             popup_enabled: true,
             alert: alert::Settings::default(),
             desktop_stop: true,
+            floors: crate::usage_guard_tools::EffectiveLimits {
+                five_hour: Some(20),
+                weekly: Some(20),
+                desktop_stop: true,
+                origin: "tools",
+            },
         };
         let temporary = tempfile::tempdir().unwrap();
         let root = PinnedTarget::open_usage(temporary.path()).unwrap();
@@ -2046,20 +1998,20 @@ mod tests {
         let held = lock(&root, "state.lock").unwrap();
         assert!(claim_halt(&root, &incident, &selected)
             .unwrap()
-            .map(|(_, notify)| notify)
+            .map(|(_, notice)| notice.is_some())
             .is_none());
         assert!(record_control(&root, &json!({"control_stopping":false}), true, true).is_ok());
         drop(held);
         assert_eq!(
             claim_halt(&root, &incident, &selected)
                 .unwrap()
-                .map(|(_, notify)| notify),
+                .map(|(_, notice)| notice.is_some()),
             Some(true)
         );
         assert_eq!(
             claim_halt(&root, &incident, &selected)
                 .unwrap()
-                .map(|(_, notify)| notify),
+                .map(|(_, notice)| notice.is_some()),
             None
         );
         with_state(&root, |s| {
@@ -2069,7 +2021,7 @@ mod tests {
         .unwrap();
         assert!(claim_halt(&root, &incident, &selected)
             .unwrap()
-            .map(|(_, notify)| notify)
+            .map(|(_, notice)| notice.is_some())
             .is_none());
         assert!(load::<MonitorState>(&root, STATE)
             .unwrap()
@@ -2087,15 +2039,21 @@ mod tests {
             popup_enabled: false,
             alert: alert::Settings::default(),
             desktop_stop: true,
+            floors: crate::usage_guard_tools::EffectiveLimits {
+                five_hour: Some(20),
+                weekly: Some(20),
+                desktop_stop: true,
+                origin: "tools",
+            },
         };
         let digest = with_state(&root, |state| {
             state.halt("usage-reset", 100);
             Ok(state.incident.as_ref().unwrap().digest.clone())
         })
         .unwrap();
-        let (claimed, notify) = claim_halt(&root, &digest, &selected).unwrap().unwrap();
-        assert!(!notify);
-        assert_eq!(claimed.notification, "suppressed");
+        let (claimed, notice) = claim_halt(&root, &digest, &selected).unwrap().unwrap();
+        assert!(notice.is_none());
+        assert_eq!(claimed.notification, "not-sent");
         assert!(claimed.stop_dispatched_at.is_some());
         selected.checks.reset_enabled = false;
         selected.popup_enabled = true;
@@ -2114,6 +2072,130 @@ mod tests {
         assert!(history.policy_suppressed);
         assert_eq!(history.stop_dispatched_at, None);
     }
+    fn guarded_root(desktop_stop: bool) -> (tempfile::TempDir, PinnedTarget) {
+        let directory = crate::test_tempdir();
+        let path = directory.path().join(".hive/config/user-setup.yml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut config = opted_in_user_policy();
+        // The older strict choice: stop when usage cannot be measured.
+        assert_eq!(
+            config["usage_guard"]["midway"]["observation_failure"],
+            "stop"
+        );
+        config["usage_guard"]["popup_enabled"] = json!(true);
+        config["usage_guard"]["tools"] = json!({"codex":{"five_hour_remaining_percent":20,
+            "weekly_remaining_percent":20,"desktop_stop":desktop_stop}});
+        std::fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
+        let root = PinnedTarget::open_usage(directory.path()).unwrap();
+        (directory, root)
+    }
+
+    fn dispatch(root: &PinnedTarget) -> (Vec<Value>, Option<String>) {
+        let (desktop, sent) = desktop::Desktop::recording();
+        let state: MonitorState = load(root, STATE).unwrap().unwrap();
+        let (mut last, mut notification) = (None, None);
+        dispatch_halt(root, &desktop, state.incident, &mut last, &mut notification).unwrap();
+        let stops = sent
+            .try_iter()
+            .filter(|command| command["operation"] == "stop")
+            .collect();
+        (
+            stops,
+            notification.map(|(notice, _)| alert::content(&notice, true)),
+        )
+    }
+
+    /// OV170-251: no missing value and no monitor error stops work or reaches Discord, with
+    /// Codex Desktop stop on or off and with the older `stop` choice still saved.
+    #[test]
+    fn a_failed_measurement_or_monitor_error_never_stops_work_or_sends_a_notice() {
+        for desktop_stop in [true, false] {
+            for error in ["sensor", "controller"] {
+                let (directory, root) = guarded_root(desktop_stop);
+                let saved =
+                    std::fs::read(directory.path().join(".hive/config/user-setup.yml")).unwrap();
+                with_state(&root, |state| {
+                    state.control_connected = true;
+                    state.active_turns = 3;
+                    if error == "sensor" {
+                        state.observation_warning(100);
+                    } else {
+                        state.controller_warning(100);
+                    }
+                    assert!(
+                        state.incident.is_some(),
+                        "the error stays visible in status"
+                    );
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(dispatch(&root), (Vec::new(), None));
+                assert_eq!(
+                    std::fs::read(directory.path().join(".hive/config/user-setup.yml")).unwrap(),
+                    saved,
+                    "the user's file is never rewritten"
+                );
+            }
+        }
+    }
+
+    fn reached_floor(root: &PinnedTarget, remaining: f64) {
+        with_state(root, |state| {
+            state.control_connected = true;
+            state.halt("usage-threshold", now());
+            let incident = state.incident.as_mut().unwrap();
+            incident.target_sessions = Some(vec!["sha256:one".into()]);
+            incident.threshold_details = vec![serde_json::from_value(json!({
+                "session_digest":"sha256:one","target_digest":"t","policy_digest":"p",
+                "control_digest":"absent","account_digest":"a","window":"weekly",
+                "remaining_percent":remaining,"threshold_percent":30,"confirmed":false,
+                "zero_quota":false}))
+            .unwrap()];
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_reached_floor_stops_work_only_with_desktop_stop_on_and_says_exactly_that() {
+        let (_directory, root) = guarded_root(true);
+        reached_floor(&root, 18.0);
+        let (stops, notice) = dispatch(&root);
+        assert_eq!(stops.len(), 1);
+        assert_eq!(stops[0]["scope"], json!(["sha256:one"]));
+        let notice = notice.unwrap();
+        assert!(
+            notice.contains("Codex 작업 1개에 중단을 요청했습니다."),
+            "{notice}"
+        );
+        // Off: nothing is stopped; the per-tool notice announces the floor, not this one.
+        let (_directory, root) = guarded_root(false);
+        reached_floor(&root, 18.0);
+        assert_eq!(dispatch(&root), (Vec::new(), None));
+        // A project line above the user's own floor is known only here.
+        let (_directory, root) = guarded_root(false);
+        reached_floor(&root, 25.0);
+        let (stops, notice) = dispatch(&root);
+        assert_eq!(stops, Vec::<Value>::new());
+        let notice = notice.unwrap();
+        assert!(notice.contains("알림만 보냈습니다"), "{notice}");
+        assert!(!notice.contains("중단"), "{notice}");
+    }
+
+    #[test]
+    fn session_start_names_a_running_monitor_without_a_codex_value() {
+        let mut state = MonitorState::new();
+        state.app_alive = true;
+        assert_eq!(unmeasured_line(&state, true), None);
+        state.observation_outage_noticed_at = Some(1_797_761_000);
+        state.last_query_error = Some("usage sensor timed out".into());
+        let line = unmeasured_line(&state, true).unwrap();
+        assert!(line.contains("재지 못하고 있음"), "{line}");
+        assert!(line.contains("작업은 멈추지 않음"), "{line}");
+        state.app_alive = false;
+        assert_eq!(unmeasured_line(&state, true), None);
+    }
+
     #[test]
     fn no_monitor_event_is_a_dispatch_permission_or_resume_lock() {
         let source = include_str!("usage_control.rs");
