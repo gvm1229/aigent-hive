@@ -38,7 +38,7 @@
 
 ### 4.1 감시기 수정과 시험판 28번 (기한 있음)
 
-Windows PC의 사용량 감시기는 27번 갱신 중 결함으로 **꺼진 상태**. 유지관리자 결정: 28번까지 그대로 두고, `~/.hive`의 상태 파일을 손으로 고치거나 옮기지 않음.
+Windows PC의 사용량 감시기는 27번 갱신 중 결함으로 **꺼진 상태**. 유지관리자 결정: 28번까지 그대로 두고, `~/.hive`의 상태 파일을 손으로 고치거나 옮기는 행동 금지.
 
 | 순서 | 항목 | 일 |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ hive usage-guard set --mode auto --tool claude
 - `hive-cli`는 실행 파일 전용이라 시험은 `cargo test -p hive-cli --bins`. 이 Mac에서는 Claude Code 샌드박스 밖에서 실행
 - 이 Mac에만 있는 시험 문제: `test_static_contracts`는 PIL 필요, `test_korean_language_core`는 `HIVE_BIN` 필요, `test_agents_symlink_is_rejected_before_external_fifo_read`는 컴퓨터가 바쁘면 시간 초과, `test_comparison_argument_contract_keeps_readonly_help_and_exact_user_scope`는 macOS에서 실패
 - 고친 지침이나 `.github` 설정을 읽는 시험이 여러 묶음에 흩어져 있음. PR 전에 문서·출시 묶음 전체와 `test_hive_skills`·`test_static_contracts` 실행(#564에서 두 번 실패)
-- GitHub의 애플 실리콘 맥은 배정까지 몇 시간씩 걸림. 일상 검사에 맥 작업을 다시 넣지 않음
+- GitHub의 애플 실리콘 맥은 배정까지 몇 시간씩 걸림. 일상 검사에 맥 작업 재추가 금지
 - 시험판 26번에서는 이 결함으로 전달한 사용량이 무시될 가능성: 오래된 직접 측정값이 있는 세션. 수정은 #555
 - `~/.agents/skills/`에 남은 `team-execution`·`multi-goal` 사본은 0.17.0 시험판이 쓴 것으로, 갱신해도 자동 정리되지 않음(#553의 알려진 한계)
 - 커밋 메시지·PR 본문에 AI 작성 표시 금지. 사용자 자료를 바꾸기 전 백업(이 Mac `~/hive-backups/`, Windows PC `F:\hive-backups\`)
