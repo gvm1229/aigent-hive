@@ -1,6 +1,6 @@
 //! The words of every Discord usage notice (OV170-251). One shape for Codex, Claude and
 //! Antigravity, at most five lines, and only facts Hive knows: an unknown value leaves its line
-//! out, and a stop is named only when Hive really asked for it or saw its result.
+//! out. Hive stops nothing, so no notice names a stop.
 
 /// One limit in a floor notice.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,25 +11,6 @@ pub(crate) struct Low {
     pub floor: u8,
     /// Unix seconds of the reset; `None` when the source does not say.
     pub resets_at: Option<u64>,
-}
-
-/// What Hive did about running work.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Work {
-    /// Only this notice; nothing was stopped.
-    NoticeOnly,
-    /// The saved settings make Hive's host hook refuse this host's next step below the floor.
-    BlockedNext,
-    /// Hive asked the host to stop this many tasks. The result is not known yet.
-    StopRequested(u64),
-}
-
-/// What came of a stop request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Stopped {
-    All(u64),
-    NoneRunning,
-    Unconfirmed,
 }
 
 pub(crate) fn host_name(host: &str) -> &str {
@@ -96,13 +77,7 @@ pub(crate) fn reset_title(host: &str, windows: &[&str], korean: bool) -> String 
 }
 
 /// A floor was reached. `measured_at` is given only when the value is not from just now.
-pub(crate) fn floor(
-    host: &str,
-    limits: &[Low],
-    measured_at: Option<u64>,
-    work: Work,
-    korean: bool,
-) -> String {
+pub(crate) fn floor(host: &str, limits: &[Low], measured_at: Option<u64>, korean: bool) -> String {
     let Some(first) = limits.first() else {
         return String::new();
     };
@@ -155,39 +130,19 @@ pub(crate) fn floor(
             format!("Resets: <t:{at}:F> (<t:{at}:R>)")
         });
     }
-    lines.push(work_line(host, first.window, work, korean));
+    lines.push(
+        if korean {
+            "알림만 보냈습니다. 하던 작업은 멈추지 않았습니다."
+        } else {
+            "Notice only. Running work was not stopped."
+        }
+        .to_owned(),
+    );
     lines.join("\n")
 }
 
-fn work_line(host: &str, window: &str, work: Work, korean: bool) -> String {
-    let name = host_name(host);
-    match (work, korean) {
-        (Work::NoticeOnly, true) => "알림만 보냈습니다. 하던 작업은 멈추지 않았습니다.".to_owned(),
-        (Work::NoticeOnly, false) => "Notice only. Running work was not stopped.".to_owned(),
-        (Work::BlockedNext, true) => format!("기준 아래에서는 Hive가 {name}의 다음 작업을 막도록 설정되어 있습니다. 계속하려면 기준을 낮추세요: `hive usage-guard set --tool {host} --limit {window} --threshold <0..99>`"),
-        (Work::BlockedNext, false) => format!("Your settings make Hive block {name}'s next step below the floor. To go on, lower the floor: `hive usage-guard set --tool {host} --limit {window} --threshold <0..99>`"),
-        (Work::StopRequested(count), korean) => requested(name, count, korean),
-    }
-}
-
-fn requested(name: &str, count: u64, korean: bool) -> String {
-    if korean {
-        format!("{name} 작업 {count}개에 중단을 요청했습니다.")
-    } else {
-        format!(
-            "Hive asked {name} to stop {count} task{}.",
-            if count == 1 { "" } else { "s" }
-        )
-    }
-}
-
-/// A measured reset. `stop_requested` names the tasks Hive asked to stop for the new quota.
-pub(crate) fn reset(
-    host: &str,
-    limits: &[(&str, Option<f64>)],
-    stop_requested: Option<u64>,
-    korean: bool,
-) -> String {
+/// A measured reset.
+pub(crate) fn reset(host: &str, limits: &[(&str, Option<f64>)], korean: bool) -> String {
     let windows = limits.iter().map(|(window, _)| *window).collect::<Vec<_>>();
     let mut lines = vec![reset_title(host, &windows, korean)];
     let known = limits
@@ -212,18 +167,6 @@ pub(crate) fn reset(
             format!("Left now: {list}.")
         });
     }
-    if let Some(count) = stop_requested {
-        let name = host_name(host);
-        lines.push(requested(name, count, korean));
-        lines.push(
-            if korean {
-                "새 한도를 지키기 위한 설정에 따른 것입니다."
-            } else {
-                "Your settings save the new quota this way."
-            }
-            .to_owned(),
-        );
-    }
     lines.join("\n")
 }
 
@@ -239,19 +182,6 @@ pub(crate) fn reset_time_passed(host: &str, windows: &[&str], korean: bool) -> S
         format!("🕒 **{name} {list} 사용량의 초기화 시각이 지났습니다**\n새 값은 다음 {name} 세션에서 확인됩니다.")
     } else {
         format!("🕒 **The reset time of {name} {list} usage has passed**\nThe next {name} session shows the new value.")
-    }
-}
-
-/// The result of a stop request that an earlier notice named.
-pub(crate) fn stop_result(host: &str, result: Stopped, korean: bool) -> String {
-    let name = host_name(host);
-    match (result, korean) {
-        (Stopped::All(count), true) => format!("⏹️ **{name} 작업 {count}개를 중단했습니다**\n계속하려면 {name}에서 새 메시지를 보내세요."),
-        (Stopped::All(count), false) => format!("⏹️ **{name}: {count} task{} stopped**\nTo go on, send a new message in {name}.", if count == 1 { "" } else { "s" }),
-        (Stopped::NoneRunning, true) => format!("ℹ️ **중단할 {name} 작업이 없었습니다**\n중단을 요청했을 때 실행 중인 작업이 없었습니다."),
-        (Stopped::NoneRunning, false) => format!("ℹ️ **No {name} task was left to stop**\nNothing was running when the stop was requested."),
-        (Stopped::Unconfirmed, true) => format!("⚠️ **{name} 작업이 중단됐는지 확인하지 못했습니다**\n{name}에서 작업 상태를 직접 확인해 주세요."),
-        (Stopped::Unconfirmed, false) => format!("⚠️ **Hive could not confirm that {name} work stopped**\nCheck the task in {name}."),
     }
 }
 
@@ -316,24 +246,18 @@ mod tests {
                 };
                 let head_ko = format!("⚠️ **{name} {ko} 사용량이 18% 남았습니다**\n설정한 기준 20%보다 적습니다.{pool_ko}\n초기화: <t:{AT}:F> (<t:{AT}:R>)\n");
                 let head_en = format!("⚠️ **{name} {en} usage: 18% left**\nThat is below the 20% floor you set.{pool_en}\nResets: <t:{AT}:F> (<t:{AT}:R>)\n");
-                for (work, tail_ko, tail_en) in [
-                    (Work::NoticeOnly, "알림만 보냈습니다. 하던 작업은 멈추지 않았습니다.".to_owned(), "Notice only. Running work was not stopped.".to_owned()),
-                    (Work::StopRequested(1), format!("{name} 작업 1개에 중단을 요청했습니다."), format!("Hive asked {name} to stop 1 task.")),
-                    (Work::StopRequested(2), format!("{name} 작업 2개에 중단을 요청했습니다."), format!("Hive asked {name} to stop 2 tasks.")),
-                    (Work::BlockedNext,
-                     format!("기준 아래에서는 Hive가 {name}의 다음 작업을 막도록 설정되어 있습니다. 계속하려면 기준을 낮추세요: `hive usage-guard set --tool {host} --limit {window} --threshold <0..99>`"),
-                     format!("Your settings make Hive block {name}'s next step below the floor. To go on, lower the floor: `hive usage-guard set --tool {host} --limit {window} --threshold <0..99>`")),
-                ] {
-                    let korean = floor(host, &[low(window)], None, work, true);
-                    assert_eq!(korean, format!("{head_ko}{tail_ko}"));
-                    plain(&korean);
-                    let english = floor(host, &[low(window)], None, work, false);
-                    assert_eq!(english, format!("{head_en}{tail_en}"));
-                    plain(&english);
-                    if work == Work::NoticeOnly {
-                        assert!(!korean.contains("중단") && !english.contains("asked"));
-                    }
-                }
+                let korean = floor(host, &[low(window)], None, true);
+                assert_eq!(
+                    korean,
+                    format!("{head_ko}알림만 보냈습니다. 하던 작업은 멈추지 않았습니다.")
+                );
+                plain(&korean);
+                let english = floor(host, &[low(window)], None, false);
+                assert_eq!(
+                    english,
+                    format!("{head_en}Notice only. Running work was not stopped.")
+                );
+                plain(&english);
             }
         }
     }
@@ -349,19 +273,22 @@ mod tests {
                 ("five-hour", "5시간", "5-hour"),
                 ("weekly", "주간", "weekly"),
             ] {
-                for (left, stop, korean, english) in [
-                    (Some(100.0), None,
-                     format!("✅ **{name} {ko} 사용량이 초기화되었습니다**\n지금 100% 남았습니다."),
-                     format!("✅ **{name} {en} usage was reset**\n100% is left now.")),
-                    (None, None,
-                     format!("✅ **{name} {ko} 사용량이 초기화되었습니다**"),
-                     format!("✅ **{name} {en} usage was reset**")),
-                    (Some(98.5), Some(1),
-                     format!("✅ **{name} {ko} 사용량이 초기화되었습니다**\n지금 98.5% 남았습니다.\n{name} 작업 1개에 중단을 요청했습니다.\n새 한도를 지키기 위한 설정에 따른 것입니다."),
-                     format!("✅ **{name} {en} usage was reset**\n98.5% is left now.\nHive asked {name} to stop 1 task.\nYour settings save the new quota this way.")),
+                for (left, korean, english) in [
+                    (
+                        Some(100.0),
+                        format!(
+                            "✅ **{name} {ko} 사용량이 초기화되었습니다**\n지금 100% 남았습니다."
+                        ),
+                        format!("✅ **{name} {en} usage was reset**\n100% is left now."),
+                    ),
+                    (
+                        None,
+                        format!("✅ **{name} {ko} 사용량이 초기화되었습니다**"),
+                        format!("✅ **{name} {en} usage was reset**"),
+                    ),
                 ] {
-                    assert_eq!(reset(host, &[(window, left)], stop, true), korean);
-                    assert_eq!(reset(host, &[(window, left)], stop, false), english);
+                    assert_eq!(reset(host, &[(window, left)], true), korean);
+                    assert_eq!(reset(host, &[(window, left)], false), english);
                     plain(&korean);
                     plain(&english);
                 }
@@ -375,7 +302,7 @@ mod tests {
             }
         }
         assert_eq!(
-            reset("codex", &[("five-hour", Some(100.0)), ("weekly", Some(98.0))], None, true),
+            reset("codex", &[("five-hour", Some(100.0)), ("weekly", Some(98.0))], true),
             "✅ **Codex 5시간·주간 사용량이 초기화되었습니다**\n지금 5시간 100%, 주간 98% 남았습니다."
         );
     }
@@ -385,36 +312,19 @@ mod tests {
         let mut limit = low("weekly");
         limit.resets_at = None;
         assert_eq!(
-            floor("claude", &[limit], None, Work::NoticeOnly, true),
+            floor("claude", &[limit], None, true),
             "⚠️ **Claude 주간 사용량이 18% 남았습니다**\n설정한 기준 20%보다 적습니다.\n알림만 보냈습니다. 하던 작업은 멈추지 않았습니다."
         );
         limit.remaining_percent = 20.0;
         assert_eq!(
-            floor("claude", &[limit], Some(AT), Work::NoticeOnly, true),
+            floor("claude", &[limit], Some(AT), true),
             format!("⚠️ **Claude 주간 사용량이 20% 남았습니다**\n설정한 기준 20%에 닿았습니다. (측정: <t:{AT}:R>)\n알림만 보냈습니다. 하던 작업은 멈추지 않았습니다.")
         );
-        let both = floor(
-            "claude",
-            &[low("five-hour"), low("weekly")],
-            Some(AT),
-            Work::BlockedNext,
-            true,
-        );
+        let both = floor("claude", &[low("five-hour"), low("weekly")], Some(AT), true);
         assert!(
             both.contains("주간 사용량도 18% 남았습니다(기준 20%)."),
             "{both}"
         );
         plain(&both);
-    }
-
-    #[test]
-    fn stop_results_say_only_what_was_seen() {
-        for korean in [true, false] {
-            for result in [Stopped::All(2), Stopped::NoneRunning, Stopped::Unconfirmed] {
-                plain(&stop_result("codex", result, korean));
-            }
-        }
-        assert!(stop_result("codex", Stopped::All(2), true).contains("작업 2개를 중단했습니다"));
-        assert!(!stop_result("codex", Stopped::Unconfirmed, true).contains("중단했습니다"));
     }
 }

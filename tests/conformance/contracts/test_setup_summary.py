@@ -446,7 +446,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
                 self.assertNotIn("\x1b", stream)
             self.assertIn("\nPreview\n", process.stderr)
             self.assertIn("\nUsage\n", process.stderr)
-            self.assertIn("  Remaining-quota threshold  : 20\n", process.stderr)
+            self.assertIn("  Remaining-quota threshold : 20\n", process.stderr)
             screens.append(process.stderr)
         self.assertEqual(screens[0], screens[1])
 

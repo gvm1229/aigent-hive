@@ -1739,8 +1739,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             &usage.message,
         );
     };
-    // The slots usage protection allows now: the `auto` number, or the fixed 3 of `hard-cap`
-    // and of every result without one (design "사용량 보호의 auto 방식", test 18). A larger
+    // The slots usage protection allows now: the `auto` number, or 3 for a result without one (design "사용량 보호의 auto 방식", test 18). A larger
     // setting or "no limit" never passes it (OV170-187). Overclock lifts these count limits
     // and keeps only the measurement-trust limit (OV170-197); the `auto` size, tier and model
     // checks below still apply while it is on (design "상한 계산", "유지").
@@ -1752,7 +1751,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     } else {
         Some(allowed)
     };
-    // The `auto` bundle; `hard-cap` and the pending mode question have none (test 18).
+    // The `auto` bundle; none when the check is off.
     let bundle = authorization
         .preflight
         .result

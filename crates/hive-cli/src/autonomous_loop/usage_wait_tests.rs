@@ -2,9 +2,8 @@
 //! 19, 20, 21, 22 and 63). Test 23's real 5-hour reset is proven with shifted times: the pause
 //! target in `run.json` is moved into the past instead of waiting five hours.
 use super::*;
-use crate::usage_control::{LoopUsagePolicy, ModeView};
-use crate::user_setup::ModeSource;
-use hive_core::usage_guard::auto::{GuardMode, WeeklyFloor, DEFAULT_AUTO_SETTINGS};
+use crate::usage_control::AutoView;
+use hive_core::usage_guard::auto::{WeeklyFloor, DEFAULT_AUTO_SETTINGS};
 
 struct Project {
     root: tempfile::TempDir,
@@ -12,30 +11,25 @@ struct Project {
     user: tempfile::TempDir,
 }
 
-fn auto_policy(project_floor: Option<u8>) -> LoopUsagePolicy {
-    LoopUsagePolicy {
-        auto: Some(ModeView {
-            mode: GuardMode::Auto,
-            source: ModeSource::User,
-            settings: DEFAULT_AUTO_SETTINGS,
-            floor: project_floor.map_or(
-                WeeklyFloor {
-                    percent: 5,
-                    source: FloorSource::Default,
-                },
-                |percent| WeeklyFloor {
-                    percent,
-                    source: FloorSource::Project,
-                },
-            ),
-            five_hour_limit: None,
-            relayed_max_slots: 2,
+fn auto_policy(project_floor: Option<u8>) -> AutoView {
+    let auto_floor = WeeklyFloor {
+        percent: 5,
+        source: FloorSource::Default,
+    };
+    AutoView {
+        settings: DEFAULT_AUTO_SETTINGS,
+        floor: project_floor.map_or(auto_floor, |percent| WeeklyFloor {
+            percent,
+            source: FloorSource::Project,
         }),
-        hard_cap_project: None,
+        auto_floor,
+        five_hour_threshold: None,
+        five_hour_limit: None,
+        relayed_max_slots: 2,
     }
 }
 
-fn set_policy(policy: Option<LoopUsagePolicy>) {
+fn set_policy(policy: Option<AutoView>) {
     TEST_POLICY.with(|slot| *slot.borrow_mut() = Some(Ok(policy)));
 }
 
@@ -286,16 +280,11 @@ fn test_21_no_wait_when_the_deadline_comes_first_and_no_resume_after_a_stop() {
 }
 
 #[test]
-fn hard_cap_or_healthy_auto_never_waits() {
+fn a_switched_off_check_or_a_healthy_limit_never_waits() {
     let now = now();
-    for policy in [None, Some(auto_policy(None))] {
-        let hard_cap = policy.is_none();
-        set_policy(policy.or(Some(LoopUsagePolicy {
-            auto: None,
-            hard_cap_project: None,
-        })));
+    for (policy, session) in [(None, 10.0), (Some(auto_policy(None)), 90.0)] {
+        set_policy(policy);
         let project = project(None);
-        let session = if hard_cap { 10.0 } else { 90.0 };
         project.usage(&[
             ("claude", "session", session, now + 600),
             ("claude", "weekly", 80.0, now + 400_000),

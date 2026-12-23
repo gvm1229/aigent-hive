@@ -7,10 +7,9 @@
 //! - Antigravity CLI: the statusLine `quota` buckets, written by `hive usage capture`.
 //! - Codex: the app-server `account/rateLimits/read` answer.
 //!
-//! A reading older than 15 minutes, or none, means "usage unknown": nothing is blocked.
-//! Stopping uses only official stop paths: Claude Code hooks, Antigravity CLI hooks, and the
-//! Codex app-server `turn/interrupt` for turns Hive started. Stopping Codex Desktop work over
-//! its private `codex-ipc` protocol is a separate opt-in, off by default.
+//! A reading older than 15 minutes, or none, means "usage unknown". A reached floor sends a
+//! notice and holds back new automatic work; it never stops a running session or work the user
+//! asked for (ADR-0032).
 mod codex;
 mod hook;
 mod notice;
@@ -27,20 +26,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) use notice::{
-    notify_passed_resets, notify_stored, record_reading_and_notify, record_reading_announced,
-};
+pub(crate) use notice::{notify_passed_resets, notify_stored, record_reading_and_notify};
 #[cfg(test)]
 pub(crate) use notice::{
     notify_passed_resets_with, notify_stored_with, record_with as record_with_for_test,
 };
-
-/// The unofficial-protocol warning shown wherever Codex Desktop stop can be turned on.
-pub(crate) const DESKTOP_STOP_WARNING_EN: &str =
-    "unofficial: uses Codex Desktop's private local protocol; may break on any app update";
-pub(crate) const DESKTOP_STOP_WARNING_KO: &str =
-    "비공식: Codex Desktop의 공개되지 않은 로컬 통신 방식을 사용하며, 앱이 갱신될 때마다 작동하지 않을 수 있음";
-pub(crate) const DESKTOP_STOP_ENABLE: &str = "hive usage-guard set --tool codex --desktop-stop on";
 
 pub(crate) const TOOLS: [SelectedHost; 3] = [
     SelectedHost::Codex,
@@ -72,7 +62,6 @@ pub(crate) struct EffectiveLimits {
     /// `None` only for an older per-app choice that left this limit unguarded.
     pub(crate) five_hour: Option<u8>,
     pub(crate) weekly: Option<u8>,
-    pub(crate) desktop_stop: bool,
     /// `tools`, `host-windows` (older per-app choice) or `single-threshold` (older single floor).
     pub(crate) origin: &'static str,
 }
@@ -97,7 +86,6 @@ pub(crate) fn effective_limits(
         return EffectiveLimits {
             five_hour: Some(limits.five_hour_remaining_percent),
             weekly: Some(limits.weekly_remaining_percent),
-            desktop_stop: limits.desktop_stop,
             origin: "tools",
         };
     }
@@ -110,7 +98,6 @@ pub(crate) fn effective_limits(
             return EffectiveLimits {
                 five_hour: floor,
                 weekly: floor,
-                desktop_stop: false,
                 origin: "host-windows",
             };
         }
@@ -123,14 +110,12 @@ pub(crate) fn effective_limits(
                 .weekly_guarded()
                 .then_some(windows.weekly_stop_remaining_percent)
                 .flatten(),
-            desktop_stop: false,
             origin: "host-windows",
         };
     }
     EffectiveLimits {
         five_hour: Some(guard.stop_remaining_percent),
         weekly: Some(guard.stop_remaining_percent),
-        desktop_stop: false,
         origin: "single-threshold",
     }
 }
@@ -142,32 +127,11 @@ pub(crate) fn stored_or_migrated(
     tool: SelectedHost,
 ) -> ToolUsageLimits {
     let limits = effective_limits(guard, tool);
-    let stored = guard.tools.get(&tool);
     ToolUsageLimits {
         five_hour_remaining_percent: limits.five_hour.unwrap_or(guard.stop_remaining_percent),
         weekly_remaining_percent: limits.weekly.unwrap_or(guard.stop_remaining_percent),
-        desktop_stop: limits.desktop_stop,
-        mode: stored.and_then(|limits| limits.mode),
-        auto: stored.and_then(|limits| limits.auto),
+        auto: guard.tools.get(&tool).and_then(|limits| limits.auto),
     }
-}
-
-/// Whether the guard may stop work: the master switch and a threshold check are on.
-pub(crate) fn stop_enabled(guard: &UsageGuardPreferences) -> bool {
-    guard.projection_enabled()
-        && (guard.threshold_enabled()
-            || guard
-                .policy
-                .as_ref()
-                .is_some_and(|policy| policy.effective_midway().threshold_enabled))
-}
-
-/// Whether the fixed floors may stop this tool: the guard may stop work and the tool's mode is
-/// `hard-cap`. In `auto` a request the user typed is never refused (OV170-165), so the host
-/// hooks and the Codex interrupt stay quiet; automatic work is held by the dispatch preflight.
-pub(crate) fn floor_stop_enabled(guard: &UsageGuardPreferences, tool: SelectedHost) -> bool {
-    stop_enabled(guard)
-        && guard.effective_mode(tool.as_str()).0 != hive_core::usage_guard::auto::GuardMode::Auto
 }
 
 /// One limit at or below its floor.
@@ -251,66 +215,19 @@ pub(crate) fn korean(config: &UserSetupConfig) -> bool {
     config.interface_language == crate::user_setup::InterfaceLanguage::Ko
 }
 
-/// Whether Antigravity global hooks or the Hive plugin hooks file holds the usage-guard hook.
-fn antigravity_hook_registered(user_root: &Path) -> bool {
-    [
-        ".gemini/config/hooks.json",
-        ".gemini/config/plugins/aigent-hive/hooks.json",
-    ]
-    .iter()
-    .any(|relative| {
-        std::fs::read(user_root.join(relative))
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .is_some_and(|text| text.contains("hive usage-guard hook --host antigravity"))
-    })
-}
-
-/// How the guard can act on one tool, independent of the current reading.
-fn stop_path(
-    tool: SelectedHost,
-    limits: &EffectiveLimits,
-    user_root: &Path,
-) -> (&'static str, Vec<&'static str>) {
+/// What Hive can hold back on one host. Work the user asks for is never stopped anywhere.
+const fn surfaces(tool: SelectedHost) -> &'static [&'static str] {
     match tool {
-        SelectedHost::Claude => (
-            "auto-stop",
-            vec![
-                "claude-code-cli: auto-stop by Hive plugin hooks (PreToolUse deny, UserPromptSubmit block, continue:false)",
-                "claude-desktop-code-tab: auto-stop by the same hooks",
-                "claude-desktop-chat-and-web: not covered (no Hive hooks there)",
-            ],
-        ),
-        SelectedHost::Antigravity => {
-            let registered = antigravity_hook_registered(user_root);
-            (
-                if registered { "auto-stop" } else { "notice-only" },
-                vec![
-                    if registered {
-                        "antigravity-cli: auto-stop by hooks (PreInvocation terminate, PreToolUse deny)"
-                    } else {
-                        "antigravity-cli: notice-only until plugin or ~/.gemini/config/hooks.json registers `hive usage-guard hook --host antigravity`"
-                    },
-                    if registered {
-                        "antigravity-ide-and-app: plugin hooks configured; live PC turn verification pending"
-                    } else {
-                        "antigravity-ide-and-app: notice-only until hooks are proven to fire there on a real PC"
-                    },
-                ],
-            )
-        }
-        SelectedHost::Codex => (
-            if limits.desktop_stop { "auto-stop" } else { "notice-only" },
-            vec![
-                "codex-hive-turns: auto-stop by app-server turn/interrupt, only for turns Hive started",
-                if limits.desktop_stop {
-                    "codex-desktop: auto-stop over codex-ipc (unofficial: uses Codex Desktop's private local protocol; may break on any app update)"
-                } else {
-                    "codex-desktop: notice-only; enable stop with `hive usage-guard set --tool codex --desktop-stop on` (unofficial protocol)"
-                },
-                "codex-cli-and-other-turns: notice-only",
-            ],
-        ),
+        SelectedHost::Claude => &[
+            "hive-automatic-work: new worker slots, loops and automatic resumes are held back at the floor",
+            "claude-code-subagents: new subagent and session starts are held back by the Hive plugin hook (PreToolUse)",
+            "work-you-ask-for: notice only, never stopped",
+        ],
+        SelectedHost::Codex | SelectedHost::Antigravity => &[
+            "hive-automatic-work: new worker slots, loops and automatic resumes are held back at the floor",
+            "host-subagents: not held back; no hook reports their start",
+            "work-you-ask-for: notice only, never stopped",
+        ],
     }
 }
 
@@ -325,32 +242,25 @@ pub(crate) fn tool_status(
     let limits = effective_limits(guard, tool);
     let reading = reading::read(user_root, tool.as_str());
     let verdict = evaluate(&limits, reading.as_ref(), now);
-    let (path_mode, surfaces) = stop_path(tool, &limits, user_root);
     let mode = if !guard.projection_enabled() {
         "off"
     } else if matches!(verdict, Verdict::Unknown(_)) {
         "usage-unknown"
-    } else if !floor_stop_enabled(guard, tool) {
-        "notice-only"
     } else {
-        path_mode
+        "on"
     };
     let (state, reason, crossings) = match &verdict {
         Verdict::Below(crossings) => ("below-floor", None, crossings.clone()),
         Verdict::Above => ("above-floor", None, Vec::new()),
         Verdict::Unknown(reason) => ("unknown", Some(*reason), Vec::new()),
     };
-    let (guard_mode, guard_mode_source) = guard.effective_mode(tool.as_str());
     json!({
         "tool": tool.as_str(),
-        "guard_mode": guard_mode.as_str(),
-        "guard_mode_source": guard_mode_source.as_str(),
-        "auto": (guard_mode == hive_core::usage_guard::auto::GuardMode::Auto).then(|| json!({
+        "auto": {
             "effective": guard.auto_settings(tool.as_str()),
             "weekly_floor": guard.weekly_floor(tool.as_str(), None),
-        })),
+        },
         "mode": mode,
-        "stop_path": path_mode,
         "state": state,
         "unknown_reason": reason,
         "source": reading.as_ref().map(|reading| reading.source.clone()),
@@ -363,8 +273,7 @@ pub(crate) fn tool_status(
         })).collect::<Vec<_>>(),
         "below": crossings.iter().map(|crossing| crossing.limit.as_str()).collect::<Vec<_>>(),
         "floors_origin": limits.origin,
-        "desktop_stop": (tool == SelectedHost::Codex).then_some(limits.desktop_stop),
-        "surfaces": surfaces,
+        "surfaces": surfaces(tool),
     })
 }
 
@@ -381,15 +290,13 @@ pub(crate) fn status_report(user_root: &Path) -> Value {
         .collect::<Vec<_>>();
     json!({
         "configured": true,
-        "guard_mode": config.usage_guard.mode.map(hive_core::usage_guard::auto::GuardMode::as_str),
-        "mode_question_pending": config.usage_guard.mode.is_none(),
         "enabled": config.usage_guard.projection_enabled(),
-        "stop_enabled": stop_enabled(&config.usage_guard),
+        "thresholds_enabled": config.usage_guard.thresholds_enabled(),
         "tools": tools,
     })
 }
 
-/// A short human summary of each tool: `Claude Code: auto-stop (claude-statusline, 2 min old)`.
+/// A short human summary of each tool: `Claude Code: on (claude-statusline, 2 min old)`.
 pub(crate) fn status_summary(report: &Value, korean: bool) -> String {
     let lines = report["tools"]
         .as_array()
@@ -433,44 +340,10 @@ pub(crate) fn status_summary(report: &Value, korean: bool) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join("; ");
-            let guard_mode = match (tool["guard_mode"].as_str(), korean) {
-                (Some("auto"), true) => "자동 조절",
-                (Some("auto"), false) => "auto pacing",
-                (_, true) if tool["guard_mode_source"] == "pending-question" => {
-                    "고정 하한(방식 선택 대기)"
-                }
-                (_, false) if tool["guard_mode_source"] == "pending-question" => {
-                    "hard cap (mode question pending)"
-                }
-                (_, true) => "고정 하한",
-                (_, false) => "hard cap",
-            };
-            format!("{name}: {guard_mode}, {mode} ({source}{age}) — {floors}")
+            format!("{name}: {mode} ({source}{age}) — {floors}")
         })
         .collect::<Vec<_>>();
     lines.join("\n")
-}
-
-/// The update report line (spec 3, codex-ipc): shown once after an update when Codex is
-/// selected and its desktop stop is off.
-pub(crate) fn desktop_stop_update_line(user_root: &Path) -> Option<String> {
-    let config = load_config(user_root)?;
-    if !config.selected_hosts.contains(&SelectedHost::Codex)
-        || effective_limits(&config.usage_guard, SelectedHost::Codex).desktop_stop
-    {
-        return None;
-    }
-    let marker = user_root.join(".hive/state/usage-guard-desktop-stop-default-off");
-    if marker.exists() {
-        return None;
-    }
-    std::fs::create_dir_all(marker.parent()?).ok()?;
-    std::fs::write(&marker, b"shown\n").ok()?;
-    Some(if korean(&config) {
-        format!("Codex Desktop 작업 중단(codex-ipc)은 이제 기본으로 꺼져 있음(알림만). 켜기: `{DESKTOP_STOP_ENABLE}` ({DESKTOP_STOP_WARNING_KO})")
-    } else {
-        format!("Codex Desktop stop (codex-ipc) is now off by default (notice only). Enable: `{DESKTOP_STOP_ENABLE}` ({DESKTOP_STOP_WARNING_EN})")
-    })
 }
 
 struct Options {
@@ -478,8 +351,6 @@ struct Options {
     tool: Option<String>,
     limit: Option<String>,
     threshold: Option<String>,
-    desktop_stop: Option<String>,
-    guard_mode: Option<String>,
     auto: Option<String>,
     host: Option<String>,
     event: Option<String>,
@@ -493,8 +364,6 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
         tool: None,
         limit: None,
         threshold: None,
-        desktop_stop: None,
-        guard_mode: None,
         auto: None,
         host: None,
         event: None,
@@ -530,8 +399,6 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
             "--tool" => &mut options.tool,
             "--limit" => &mut options.limit,
             "--threshold" => &mut options.threshold,
-            "--desktop-stop" => &mut options.desktop_stop,
-            "--mode" => &mut options.guard_mode,
             "--auto" => &mut options.auto,
             "--host" => &mut options.host,
             "--event" => &mut options.event,
@@ -558,10 +425,8 @@ fn user_root(options: &Options) -> Result<PathBuf, String> {
 
 pub(crate) const USAGE: &str = "hive usage-guard status [--refresh] [--user-root <dir>] [--output json]
 hive usage-guard set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <0..99> [--user-root <dir>] [--output json]
-hive usage-guard set --tool codex --desktop-stop <on|off> [--user-root <dir>] [--output json]
-hive usage-guard set --mode <auto|hard-cap> [--tool <claude|codex|antigravity>] [--user-root <dir>] [--output json]
 hive usage-guard set --auto <key>=<value> [--tool <claude|codex|antigravity>] [--user-root <dir>] [--output json]
-hive usage-guard hook --host <claude|antigravity> --event <PreToolUse|UserPromptSubmit|PreInvocation> --stdin-json [--user-root <dir>]
+hive usage-guard hook --host <claude|antigravity> --event <PreToolUse|UserPromptSubmit> --stdin-json [--user-root <dir>]
 ";
 
 fn result(
@@ -660,64 +525,45 @@ fn run_set(arguments: &[String]) -> ActionResult {
         Ok(options) => options,
         Err(message) => return invalid(message),
     };
-    if options.guard_mode.is_some() || options.auto.is_some() {
-        return run_set_mode(&options);
+    if let Some(setting) = &options.auto {
+        return run_set_auto(&options, setting);
     }
     let Some(tool) = options.tool.as_deref().and_then(parse_tool) else {
         return invalid("--tool must be claude, codex or antigravity".to_owned());
     };
-    let change = match (&options.limit, &options.threshold, &options.desktop_stop) {
-        (Some(limit), Some(threshold), None) => {
-            let Some(limit) = Limit::parse(limit) else {
-                return invalid("--limit must be five-hour or weekly".to_owned());
-            };
-            let Some(percent) = threshold.parse::<u8>().ok().filter(|value| *value <= 99) else {
-                return invalid("--threshold must be an integer from 0 to 99".to_owned());
-            };
-            crate::user_setup::ToolGuardChange::Threshold {
-                five_hour: limit == Limit::FiveHour,
-                percent,
-            }
-        }
-        (None, None, Some(value)) => match value.as_str() {
-            "on" => crate::user_setup::ToolGuardChange::DesktopStop(true),
-            "off" => crate::user_setup::ToolGuardChange::DesktopStop(false),
-            _ => return invalid("--desktop-stop must be on or off".to_owned()),
-        },
-        _ => {
-            return invalid(
-                "give either --limit with --threshold, or --desktop-stop (codex only)".to_owned(),
-            )
-        }
+    let (Some(limit), Some(threshold)) = (&options.limit, &options.threshold) else {
+        return invalid("give --limit with --threshold, or --auto".to_owned());
     };
+    let Some(limit) = Limit::parse(limit) else {
+        return invalid("--limit must be five-hour or weekly".to_owned());
+    };
+    let Some(percent) = threshold.parse::<u8>().ok().filter(|value| *value <= 99) else {
+        return invalid("--threshold must be an integer from 0 to 99".to_owned());
+    };
+    let five_hour = limit == Limit::FiveHour;
     let root = match user_root(&options) {
         Ok(root) => root,
         Err(message) => return invalid(message),
     };
     let korean = load_config(&root).is_some_and(|config| korean(&config));
-    match crate::user_setup::set_tool_guard(&root, tool, change) {
+    match crate::user_setup::set_tool_guard(&root, tool, five_hour, percent) {
         Ok(update) => {
             let name = tool_name(tool);
-            let message = match change {
-                crate::user_setup::ToolGuardChange::Threshold { five_hour, percent } => {
-                    let limit = if five_hour { Limit::FiveHour } else { Limit::Weekly };
-                    let before = if five_hour {
-                        update.previous.five_hour_remaining_percent
-                    } else {
-                        update.previous.weekly_remaining_percent
-                    };
-                    if korean {
-                        format!("{name} {} 하한: 남은 {before}% → {percent}%", limit.label(true))
-                    } else {
-                        format!("{name} {} floor: {before}% left → {percent}%", limit.label(false))
-                    }
-                }
-                crate::user_setup::ToolGuardChange::DesktopStop(on) => match (on, korean) {
-                    (true, true) => format!("Codex Desktop 작업 중단 켬. {DESKTOP_STOP_WARNING_KO}"),
-                    (true, false) => format!("Codex Desktop stop is on. {DESKTOP_STOP_WARNING_EN}"),
-                    (false, true) => format!("Codex Desktop 작업 중단 끔. Codex Desktop은 알림만. 다시 켜기: `{DESKTOP_STOP_ENABLE}`"),
-                    (false, false) => format!("Codex Desktop stop is off; Codex Desktop is notice-only. Enable again: `{DESKTOP_STOP_ENABLE}`"),
-                },
+            let before = if five_hour {
+                update.previous.five_hour_remaining_percent
+            } else {
+                update.previous.weekly_remaining_percent
+            };
+            let message = if korean {
+                format!(
+                    "{name} {} 하한: 남은 {before}% → {percent}%",
+                    limit.label(true)
+                )
+            } else {
+                format!(
+                    "{name} {} floor: {before}% left → {percent}%",
+                    limit.label(false)
+                )
             };
             result(
                 if update.changed_paths.is_empty() {
@@ -731,8 +577,6 @@ fn run_set(arguments: &[String]) -> ActionResult {
                     "tool": tool.as_str(),
                     "previous": update.previous,
                     "current": update.current,
-                    "warning": matches!(change, crate::user_setup::ToolGuardChange::DesktopStop(true))
-                        .then_some(json!({"en": DESKTOP_STOP_WARNING_EN, "ko": DESKTOP_STOP_WARNING_KO})),
                 }),
                 update.changed_paths,
                 None,
@@ -749,14 +593,10 @@ fn run_set(arguments: &[String]) -> ActionResult {
     }
 }
 
-/// `hive usage-guard set --mode` and `--auto` (OV170-165).
-#[allow(clippy::too_many_lines)]
-fn run_set_mode(options: &Options) -> ActionResult {
-    if options.limit.is_some() || options.threshold.is_some() || options.desktop_stop.is_some() {
-        return invalid(
-            "give --mode or --auto alone, without --limit, --threshold or --desktop-stop"
-                .to_owned(),
-        );
+/// `hive usage-guard set --auto` (OV170-165).
+fn run_set_auto(options: &Options, setting: &str) -> ActionResult {
+    if options.limit.is_some() || options.threshold.is_some() {
+        return invalid("give --auto alone, without --limit or --threshold".to_owned());
     }
     let tool = match options.tool.as_deref() {
         None => None,
@@ -765,70 +605,41 @@ fn run_set_mode(options: &Options) -> ActionResult {
             None => return invalid("--tool must be claude, codex or antigravity".to_owned()),
         },
     };
-    let change = match (&options.guard_mode, &options.auto) {
-        (Some(mode), None) => match hive_core::usage_guard::auto::GuardMode::parse(mode) {
-            Some(mode) => crate::user_setup::UsageModeChange::Mode(mode),
-            None => return invalid("--mode must be auto or hard-cap".to_owned()),
-        },
-        (None, Some(setting)) => {
-            let Some((key, value)) = setting.split_once('=') else {
-                return invalid(
-                    "--auto needs <key>=<value>, for example weekly_floor_percent=10".to_owned(),
-                );
-            };
-            let Ok(value) = serde_json::from_str::<Value>(value) else {
-                return invalid("--auto value must be a number".to_owned());
-            };
-            if !value.is_number() {
-                return invalid("--auto value must be a number".to_owned());
-            }
-            crate::user_setup::UsageModeChange::Auto {
-                key: key.to_owned(),
-                value,
-            }
-        }
-        _ => return invalid("give either --mode or --auto".to_owned()),
+    let Some((key, value)) = setting.split_once('=') else {
+        return invalid(
+            "--auto needs <key>=<value>, for example weekly_floor_percent=10".to_owned(),
+        );
+    };
+    let Some(value) = serde_json::from_str::<Value>(value)
+        .ok()
+        .filter(Value::is_number)
+    else {
+        return invalid("--auto value must be a number".to_owned());
     };
     let root = match user_root(options) {
         Ok(root) => root,
         Err(message) => return invalid(message),
     };
     let korean = load_config(&root).is_some_and(|config| korean(&config));
-    match crate::user_setup::set_usage_mode(&root, tool, &change) {
+    match crate::user_setup::set_usage_auto(&root, tool, key, &value) {
         Ok(update) => {
-            let scope = tool.map_or(
-                if korean {
-                    "모든 도구"
-                } else {
-                    "every tool"
-                },
-                tool_name,
-            );
-            let message = match (&change, korean) {
-                (crate::user_setup::UsageModeChange::Mode(mode), true) => format!(
-                    "{scope} 사용량 보호 방식: {} → {}",
-                    mode_label(update.previous["mode"].as_str(), true),
-                    mode_label(Some(mode.as_str()), true)
-                ),
-                (crate::user_setup::UsageModeChange::Mode(mode), false) => format!(
-                    "{scope} usage protection mode: {} → {}",
-                    mode_label(update.previous["mode"].as_str(), false),
-                    mode_label(Some(mode.as_str()), false)
-                ),
-                (crate::user_setup::UsageModeChange::Auto { key, value }, true) => {
-                    format!("{scope} 자동 조절 설정 {key} = {value}")
-                }
-                (crate::user_setup::UsageModeChange::Auto { key, value }, false) => {
-                    format!("{scope} auto pacing setting {key} = {value}")
-                }
+            let every = if korean {
+                "모든 도구"
+            } else {
+                "every tool"
             };
-            let mut answer = result(
+            let scope = tool.map_or(every, tool_name);
+            result(
                 if update.changed_paths.is_empty() {
                     "hive.usage-guard-unchanged"
                 } else {
                     "hive.usage-guard-updated"
                 },
-                message,
+                if korean {
+                    format!("{scope} 자동 조절 설정 {key} = {value}")
+                } else {
+                    format!("{scope} auto pacing setting {key} = {value}")
+                },
                 0,
                 json!({
                     "tool": tool.map(SelectedHost::as_str),
@@ -837,14 +648,7 @@ fn run_set_mode(options: &Options) -> ActionResult {
                 }),
                 update.changed_paths,
                 None,
-            );
-            // Choosing the mode is a setup step too (OV170-240).
-            if matches!(change, crate::user_setup::UsageModeChange::Mode(_))
-                && tool.is_none_or(|tool| tool == SelectedHost::Claude)
-            {
-                crate::usage_control::unmeasured_after_setup(&root, &mut answer);
-            }
-            answer
+            )
         }
         Err(message) => result(
             "hive.usage-guard-set-failed",
@@ -854,14 +658,5 @@ fn run_set_mode(options: &Options) -> ActionResult {
             Vec::new(),
             None,
         ),
-    }
-}
-
-fn mode_label(mode: Option<&str>, korean: bool) -> &'static str {
-    match (mode, korean) {
-        (Some("auto"), true) => "자동 조절(auto)",
-        (Some("auto"), false) => "auto pacing (auto)",
-        (_, true) => "고정 하한(hard-cap)",
-        (_, false) => "hard cap (hard-cap)",
     }
 }

@@ -41,14 +41,17 @@ pub const HOST_USAGE_SENSORS: &[HostUsageSensor] = &[
     },
 ];
 
-/// Response to unavailable usage before starting work.
+/// The older choice for unavailable usage before starting work.
+///
+/// Since 0.17.0 both values mean the same: a missing or invalid measurement warns and work the
+/// user asked for goes on. `block` is still read, so older settings stay valid and unchanged.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PreflightFailure {
     /// Explain the missing observation without blocking work.
     #[default]
     Warn,
-    /// Block work under the user's strict policy.
+    /// An older choice; it no longer blocks anything.
     Block,
 }
 
@@ -67,17 +70,18 @@ pub enum MidwayFailure {
     Stop,
 }
 
-/// Independently selected checks before dispatch.
+/// The checks before Hive starts automatic work. Only that work is limited: a request the user
+/// typed is never blocked, whatever is stored here.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreflightPreferences {
-    /// Apply the selected remaining-quota floor.
+    /// Start no automatic work at or below the saved thresholds.
     pub threshold_enabled: bool,
-    /// Stop one request when a quota reset is observed.
+    /// An older choice, read and kept: a quota reset stops nothing.
     pub reset_enabled: bool,
-    /// Block on exhausted subscription quota.
+    /// An older choice, read and kept: a used-up limit always starts no automatic work.
     pub zero_quota_enabled: bool,
-    /// Policy for a missing or invalid observation.
+    /// An older choice, read and kept.
     pub observation_failure: PreflightFailure,
 }
 
@@ -89,13 +93,13 @@ pub struct PreflightPreferences {
 pub struct MidwayPreferences {
     /// The separately consented background monitor.
     pub enabled: bool,
-    /// Interrupt at the selected floor.
+    /// An older choice, read and kept; the monitor interrupts nothing.
     pub threshold_enabled: bool,
-    /// Interrupt on a confirmed reset.
+    /// An older choice, read and kept.
     pub reset_enabled: bool,
-    /// Interrupt on exhausted subscription quota.
+    /// An older choice, read and kept.
     pub zero_quota_enabled: bool,
-    /// Policy for an observation gap or monitor health failure.
+    /// An older choice, read and kept.
     pub observation_failure: MidwayFailure,
 }
 
@@ -250,9 +254,8 @@ impl HostUsageWindows {
 
 /// One tool's remaining-percent floors for its 5-hour and weekly limits (OV170-053 fix 3).
 ///
-/// Both limits always have a floor. `desktop_stop` is the separate opt-in for stopping Codex
-/// Desktop work over its private local protocol; it is valid only for Codex and is omitted
-/// when off, so every older setup reads as off.
+/// Both limits always have a floor: at or below it Hive sends a notice and starts no automatic
+/// work.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolUsageLimits {
@@ -260,12 +263,6 @@ pub struct ToolUsageLimits {
     pub five_hour_remaining_percent: u8,
     /// Floor for the weekly limit, 0–99.
     pub weekly_remaining_percent: u8,
-    /// Codex only: stop Codex Desktop work over `codex-ipc`. Off by default.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub desktop_stop: bool,
-    /// This tool's own protection mode (OV170-165); `None` follows `usage_guard.mode`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<crate::usage_guard::auto::GuardMode>,
     /// This tool's own `auto` settings over `usage_guard.auto`, such as its weekly floor.
     #[serde(
         default,
@@ -276,19 +273,16 @@ pub struct ToolUsageLimits {
 }
 
 impl ToolUsageLimits {
-    /// Default floors: 20% left for both limits, desktop stop off.
+    /// Default floors: 20% left for both limits.
     pub const DEFAULT_PERCENT: u8 = 20;
 
     /// Reject values the setup questions and `hive usage-guard set` cannot produce.
     ///
     /// # Errors
     /// Returns a message without echoing the stored values.
-    pub fn validate(&self, tool: &str) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if self.five_hour_remaining_percent > 99 || self.weekly_remaining_percent > 99 {
             return Err("each tool usage floor must be an integer from 0 to 99".into());
-        }
-        if self.desktop_stop && tool != "codex" {
-            return Err("desktop_stop is available only for codex".into());
         }
         if let Some(auto) = &self.auto {
             auto.validate()?;

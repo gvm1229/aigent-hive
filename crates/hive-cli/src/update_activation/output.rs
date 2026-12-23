@@ -305,10 +305,10 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
             }
         };
         lines.push(if ko {
-            format!("전역 기본 보호: 작업 전 기준 {} · 재설정 {} · 0% {} · 작업 중 감시 {}. 세션·프로젝트별 예외는 별도입니다.",
-                flag(&preflight["threshold_enabled"]),flag(&preflight["reset_enabled"]),flag(&preflight["zero_quota_enabled"]),flag(&midway["enabled"]))
-        } else { format!("Global protection defaults: preflight threshold {} · reset {} · zero quota {} · monitoring {}. Session and project overrides are separate.",
-            flag(&preflight["threshold_enabled"]),flag(&preflight["reset_enabled"]),flag(&preflight["zero_quota_enabled"]),flag(&midway["enabled"])) });
+            format!("전역 기본 사용량 설정: 기준 아래에서 자동 작업 제한 {} · 작업 중 감시 {}. 세션·프로젝트별 예외는 별도입니다.",
+                flag(&preflight["threshold_enabled"]),flag(&midway["enabled"]))
+        } else { format!("Global usage defaults: hold automatic work at the threshold {} · monitoring {}. Session and project overrides are separate.",
+            flag(&preflight["threshold_enabled"]),flag(&midway["enabled"])) });
     }
     if let Some(state) = data["monitor_state"]["controller_state"].as_str() {
         let state = if ko {
@@ -327,7 +327,6 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
             format!("Observed monitor state: {state}")
         });
     }
-    lines.extend(control_warning(data, ko));
     if let (true, Some(url)) = (result.exit_code != 0, data["help_url"].as_str()) {
         lines.push(if ko {
             format!("도움말: {url}")
@@ -336,20 +335,6 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
         });
     }
     lines
-}
-
-/// One-time warning when monitoring works but the Codex app cannot be stopped.
-fn control_warning(data: &serde_json::Value, ko: bool) -> Option<String> {
-    (data["monitor_state"]["control_warning"].is_string()
-        || data["monitor_upgrade"]["health"]["control_verified"] == false)
-        .then(|| {
-            if ko {
-                "경고: 사용량 감시는 동작하지만 Codex 앱과 연결되지 않아 자동 중지는 쓸 수 없습니다. 상태 확인: hive usage monitor status"
-            } else {
-                "Warning: usage monitoring works, but automatic stop is unavailable because the Codex app is not connected. Check: hive usage monitor status"
-            }
-            .to_owned()
-        })
 }
 
 #[cfg(test)]
@@ -528,39 +513,6 @@ mod tests {
         assert_eq!(data["to_version"], "0.14.0-test.1");
         assert_eq!(data["monitor_state"]["controller_state"], "stopped");
         assert!(data["effective_usage_policy"].is_null());
-    }
-
-    #[test]
-    fn unavailable_desktop_control_is_a_visible_warning_not_a_failure() {
-        for (language, marker) in [
-            ("ko", "자동 중지는 쓸 수 없습니다"),
-            ("en", "automatic stop is unavailable"),
-        ] {
-            for data in [
-                json!({"interface_language":language,"monitor_state":{"controller_state":"running",
-                    "control_warning":"automatic-stop-control-unavailable"}}),
-                json!({"interface_language":language,"monitor_upgrade":{"health":{
-                    "state":"observing-control-unavailable","control_verified":false}}}),
-            ] {
-                let mut result = result("success", "test", 0, "done".into());
-                result.data = Some(data);
-                assert!(guidance(&result)
-                    .join(
-                        "
-"
-                    )
-                    .contains(marker));
-            }
-            let mut result = result("success", "test", 0, "done".into());
-            result.data = Some(json!({"interface_language":language,
-                "monitor_state":{"controller_state":"running","control_warning":null}}));
-            assert!(!guidance(&result)
-                .join(
-                    "
-"
-                )
-                .contains(marker));
-        }
     }
 
     #[test]
