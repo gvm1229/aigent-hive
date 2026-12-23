@@ -1,30 +1,48 @@
-//! One Discord notice per tool per floor crossing (OV170-053 fix 3).
+//! Discord notices about each tool's measured usage (OV170-053 fix 3, OV170-251).
 //!
-//! Each tool has an "armed" flag in `.hive/runtime/usage-guard/tools/notices.json`. A reading at
-//! or below a floor while armed sends one notice and disarms the tool. A later reading with every
-//! guarded, reported limit above its floor (the usage reset) arms it again. Unknown readings
-//! change nothing. The claim is written before the send, so two writers never both send.
-use super::reading::{self, ToolReading};
+//! Every limit of every tool has its own record in
+//! `.hive/runtime/usage-guard/tools/notices.json`. A value at or below the floor sends one notice
+//! for that limit until the limit is above its floor again. A measured weekly reset sends one
+//! notice; a 5-hour limit resets several times a day, so its reset is said only after its floor
+//! had been reached. When that reset time passes and no new value arrives, one notice says so.
+//! Only measured values are announced: a missing or old value, or a monitor error, never is.
+//! The claim is written before the send, so two writers never both send.
+use super::reading::{self, Limit, ToolReading};
 use super::{
-    effective_limits, evaluate, korean, load_config, tool_name, Crossing, EffectiveLimits, Verdict,
-    DESKTOP_STOP_ENABLE, DESKTOP_STOP_WARNING_EN, DESKTOP_STOP_WARNING_KO,
+    effective_limits, floor_stop_enabled, korean, load_config, Crossing, EffectiveLimits, TOOLS,
 };
 use crate::discord::NotificationOutcome;
+use crate::usage_notice::{self as text, Low, Work};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const MAX_STATE_BYTES: usize = 16 * 1024;
+/// Hosts round a reset time and can move it by seconds; a later period moves it much further.
+const NEW_PERIOD_SECONDS: u64 = 120;
+/// A value older than this names its measuring time in the notice.
+const NAME_TIME_AFTER_SECONDS: u64 = 5 * 60;
+
+/// The last value seen for one limit.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Seen {
+    pub(super) remaining_percent: f64,
+    pub(super) resets_at: u64,
+}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ToolNoticeState {
-    pub(super) armed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) crossed_at: Option<u64>,
+    /// Limits at or below their floor that were announced, with their reset time (0: unknown).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) crossed: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) seen: BTreeMap<String, Seen>,
+    /// Limits whose passed reset time was announced; the new value is not news any more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) limits: Vec<String>,
+    pub(super) reset_told: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) outcome: Option<String>,
 }
@@ -37,149 +55,178 @@ pub(super) struct NoticeState {
     pub(super) tools: BTreeMap<String, ToolNoticeState>,
 }
 
-/// Update one tool's flag for `verdict`. Returns the crossings to announce, if a notice is due.
+/// What one value made worth saying.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct News {
+    pub(super) low: Vec<Crossing>,
+    pub(super) reset: Vec<(Limit, f64)>,
+}
+
+impl News {
+    fn is_empty(&self) -> bool {
+        self.low.is_empty() && self.reset.is_empty()
+    }
+}
+
+/// Compare one value with the record and update the record. An old value changes nothing.
 pub(super) fn observe(
-    state: &mut NoticeState,
-    tool: SelectedHost,
-    verdict: &Verdict,
+    entry: &mut ToolNoticeState,
+    floors: &EffectiveLimits,
+    value: &ToolReading,
     now: u64,
-) -> Option<Vec<Crossing>> {
-    state.schema_version = 1;
-    let entry = state
-        .tools
-        .entry(tool.as_str().to_owned())
-        .or_insert(ToolNoticeState {
-            armed: true,
-            ..ToolNoticeState::default()
+) -> News {
+    let mut news = News::default();
+    if value.stale(now) {
+        return news;
+    }
+    for limit in Limit::ALL {
+        let Some(current) = value.limit(limit) else {
+            continue;
+        };
+        let (left, resets_at) = (current.remaining_percent, current.resets_at_unix_seconds);
+        if resets_at != 0 && resets_at <= now {
+            continue; // A value from a period that already ended says nothing about now.
+        }
+        let key = limit.as_str().to_owned();
+        let new_period = entry.seen.get(&key).is_some_and(|old| {
+            old.resets_at != 0
+                && resets_at > old.resets_at.saturating_add(NEW_PERIOD_SECONDS)
+                && left >= old.remaining_percent + 1.0
         });
-    match verdict {
-        Verdict::Below(crossings) if entry.armed => {
-            entry.armed = false;
-            entry.crossed_at = Some(now);
-            entry.limits = crossings
-                .iter()
-                .map(|crossing| crossing.limit.as_str().to_owned())
-                .collect();
-            entry.outcome = None;
-            Some(crossings.clone())
+        let low = floors
+            .floor(limit)
+            .is_some_and(|floor| left <= f64::from(floor));
+        let was_low = entry.crossed.contains_key(&key);
+        if new_period {
+            entry.crossed.remove(&key);
+            let told = entry.reset_told.contains(&key);
+            entry.reset_told.retain(|other| *other != key);
+            if !told && (was_low || limit == Limit::Weekly) {
+                news.reset.push((limit, left));
+            }
         }
-        Verdict::Above => {
-            entry.armed = true;
-            None
+        if !low {
+            entry.crossed.remove(&key);
+        } else if !entry.crossed.contains_key(&key) {
+            entry.crossed.insert(key.clone(), resets_at);
+            news.low.push(Crossing {
+                limit,
+                remaining_percent: left,
+                floor: floors.floor(limit).unwrap_or_default(),
+            });
         }
-        _ => None,
+        entry.seen.insert(
+            key,
+            Seen {
+                remaining_percent: left,
+                resets_at,
+            },
+        );
     }
+    news
 }
 
-/// What the guard does for this tool, in one notice line.
-fn mode_line(tool: SelectedHost, limits: &EffectiveLimits, stop: bool, korean: bool) -> String {
-    match (tool, stop, korean) {
-        (_, false, true) => "방식: 알림만(사용량 보호의 하한 차단이 꺼져 있음)".to_owned(),
-        (_, false, false) => "Mode: notice only (the floor check is off)".to_owned(),
-        (SelectedHost::Claude, true, true) => {
-            "방식: 자동 중단. Hive 훅이 Claude Code CLI와 데스크톱 Code 탭의 다음 도구 호출·입력을 막음".to_owned()
-        }
-        (SelectedHost::Claude, true, false) => {
-            "Mode: auto-stop. Hive hooks block the next tool call or prompt in Claude Code CLI and the desktop Code tab".to_owned()
-        }
-        (SelectedHost::Antigravity, true, true) => {
-            "방식: Antigravity CLI는 Hive 훅을 등록했으면 자동 중단. IDE·앱은 알림만(실제 PC 확인 전)".to_owned()
-        }
-        (SelectedHost::Antigravity, true, false) => {
-            "Mode: Antigravity CLI auto-stops when the Hive hook is registered. IDE and app: notice only (not yet proven on a real PC)".to_owned()
-        }
-        (SelectedHost::Codex, true, true) if limits.desktop_stop => format!(
-            "방식: Hive가 시작한 작업은 turn/interrupt로, Codex Desktop 작업은 codex-ipc로 중단 요청({DESKTOP_STOP_WARNING_KO})"
-        ),
-        (SelectedHost::Codex, true, false) if limits.desktop_stop => format!(
-            "Mode: Hive-started turns stop by turn/interrupt; Codex Desktop work by codex-ipc ({DESKTOP_STOP_WARNING_EN})"
-        ),
-        (SelectedHost::Codex, true, true) => format!(
-            "방식: Hive가 시작한 작업만 turn/interrupt로 중단. Codex Desktop은 알림만. 켜기: `{DESKTOP_STOP_ENABLE}`({DESKTOP_STOP_WARNING_KO})"
-        ),
-        (SelectedHost::Codex, true, false) => format!(
-            "Mode: only Hive-started turns stop by turn/interrupt. Codex Desktop is notice only. Enable: `{DESKTOP_STOP_ENABLE}` ({DESKTOP_STOP_WARNING_EN})"
-        ),
+/// Announced limits whose reset time has passed without a new value.
+fn passed(entry: &mut ToolNoticeState, now: u64) -> Vec<&'static str> {
+    let done: Vec<&'static str> = Limit::ALL
+        .iter()
+        .map(|limit| limit.as_str())
+        .filter(|key| {
+            entry
+                .crossed
+                .get(*key)
+                .is_some_and(|at| *at != 0 && *at <= now)
+        })
+        .collect();
+    for key in &done {
+        entry.crossed.remove(*key);
+        entry.reset_told.push((*key).to_owned());
     }
+    done
 }
 
-/// The Discord text of one crossing notice. Bounded, non-secret fields only.
-pub(super) fn content(
+/// The messages for `news`: a reset first, then a reached floor.
+pub(super) fn messages(
     tool: SelectedHost,
-    crossings: &[Crossing],
-    limits: &EffectiveLimits,
-    stop: bool,
-    reading: &ToolReading,
+    news: &News,
+    value: &ToolReading,
+    blocks: bool,
     now: u64,
     korean: bool,
-) -> String {
-    let name = tool_name(tool);
-    let mut lines = vec![if korean {
-        "🛑 **Aigent Hive 사용량 보호**".to_owned()
-    } else {
-        "🛑 **Aigent Hive usage guard**".to_owned()
-    }];
-    lines.push(if korean {
-        format!("{name}이(가) 설정한 사용량 하한에 도달했습니다.")
-    } else {
-        format!("{name} reached a usage floor you set.")
-    });
-    for crossing in crossings {
-        lines.push(if korean {
-            format!(
-                "{name} {}: 남은 사용량 {:.0}% · 설정한 하한 {}%",
-                crossing.limit.label(true),
-                crossing.remaining_percent,
-                crossing.floor
-            )
-        } else {
-            format!(
-                "{name} {}: {:.0}% left · floor {}%",
-                crossing.limit.label(false),
-                crossing.remaining_percent,
-                crossing.floor
-            )
-        });
+) -> Vec<String> {
+    let host = tool.as_str();
+    let mut texts = Vec::new();
+    if !news.reset.is_empty() {
+        let limits = news
+            .reset
+            .iter()
+            .map(|(limit, left)| (limit.as_str(), Some(*left)))
+            .collect::<Vec<_>>();
+        texts.push(text::reset(host, &limits, None, korean));
     }
-    lines.push(mode_line(tool, limits, stop, korean));
-    let minutes = reading.age(now) / 60;
-    lines.push(if korean {
-        format!("기록: {}, {minutes}분 전", reading.source)
-    } else {
-        format!("Reading: {}, {minutes} min old", reading.source)
-    });
-    let first = crossings
-        .first()
-        .map_or("weekly", |crossing| crossing.limit.as_str());
-    lines.push(if korean {
-        format!("하한 변경: `hive usage-guard set --tool {} --limit {first} --threshold <0..99>`. 사용량이 하한 위로 회복되면 다음 도달 때 다시 알림", tool.as_str())
-    } else {
-        format!("Change the floor: `hive usage-guard set --tool {} --limit {first} --threshold <0..99>`. After usage recovers above the floor, the next crossing sends a new notice", tool.as_str())
-    });
-    lines.join("\n")
+    if !news.low.is_empty() {
+        let limits = news
+            .low
+            .iter()
+            .map(|low| Low {
+                window: low.limit.as_str(),
+                remaining_percent: low.remaining_percent,
+                floor: low.floor,
+                resets_at: value
+                    .limit(low.limit)
+                    .map(|limit| limit.resets_at_unix_seconds)
+                    .filter(|at| *at != 0),
+            })
+            .collect::<Vec<_>>();
+        texts.push(text::floor(
+            host,
+            &limits,
+            (value.age(now) > NAME_TIME_AFTER_SECONDS).then_some(value.observed_at_unix_seconds),
+            if blocks {
+                Work::BlockedNext
+            } else {
+                Work::NoticeOnly
+            },
+            korean,
+        ));
+    }
+    texts
+}
+
+/// Whether Hive's own hook refuses this tool's next step below the floor. Codex has no such
+/// hook: its running work is stopped only by the monitor, which says so itself.
+fn blocks_next(config: &UserSetupConfig, user_root: &Path, tool: SelectedHost) -> bool {
+    floor_stop_enabled(&config.usage_guard, tool)
+        && match tool {
+            SelectedHost::Codex => false,
+            SelectedHost::Claude => true,
+            SelectedHost::Antigravity => super::antigravity_hook_registered(user_root),
+        }
 }
 
 fn state_path() -> PathBuf {
     PathBuf::from(".hive/runtime/usage-guard/tools/notices.json")
 }
 
-/// Claim a notice in the state file. `None` when no notice is due or the state is unreadable.
-fn claim(
+/// Change one tool's record and return what the change found. `None` when nothing is due or the
+/// record cannot be read or written: a notice that cannot be claimed is never sent.
+fn claim<T>(
     user_root: &Path,
     tool: SelectedHost,
-    verdict: &Verdict,
-    now: u64,
-) -> Option<Vec<Crossing>> {
+    change: impl Fn(&mut ToolNoticeState) -> Option<T>,
+) -> Option<T> {
     let root = reading::open_root(user_root)?;
     let path = state_path();
     for _ in 0..3 {
         let snapshot = root.snapshot_bounded(&path, MAX_STATE_BYTES).ok()?;
-        let mut state = match snapshot.bytes() {
-            Some(bytes) => serde_json::from_slice::<NoticeState>(bytes).ok()?,
-            None => NoticeState::default(),
-        };
+        // A record in another shape is a derived file from another build: start a new one.
+        let mut state = snapshot
+            .bytes()
+            .and_then(|bytes| serde_json::from_slice::<NoticeState>(bytes).ok())
+            .unwrap_or_default();
         let before = state.clone();
-        let due = observe(&mut state, tool, verdict, now);
+        state.schema_version = 2;
+        let due = change(state.tools.entry(tool.as_str().to_owned()).or_default());
         if state == before {
             return due;
         }
@@ -217,8 +264,8 @@ fn record_outcome(user_root: &Path, tool: SelectedHost, outcome: NotificationOut
     }
 }
 
-/// Store a reading, then send the tool's crossing notice when one is due. `send` gets the
-/// Discord switch, the usage-guard channel and the text.
+/// Store a reading, then send what it made worth saying. `send` gets the Discord switch, the
+/// usage-guard channel and the text.
 pub(crate) fn record_with<S>(
     user_root: &Path,
     stored: &ToolReading,
@@ -226,15 +273,40 @@ pub(crate) fn record_with<S>(
     send: S,
 ) -> Option<NotificationOutcome>
 where
-    S: FnOnce(bool, Option<&str>, &str) -> NotificationOutcome,
+    S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
 {
-    let config = load_config(user_root)?;
-    let tool = super::parse_tool(&stored.tool)?;
-    if !config.selected_hosts.contains(&tool) {
-        return None;
-    }
+    let (config, tool) = selected(user_root, &stored.tool)?;
     let _ = reading::write(user_root, stored);
     notify_from_config(&config, user_root, tool, stored, now, send)
+}
+
+fn selected(user_root: &Path, tool: &str) -> Option<(UserSetupConfig, SelectedHost)> {
+    let config = load_config(user_root)?;
+    let tool = super::parse_tool(tool)?;
+    config
+        .selected_hosts
+        .contains(&tool)
+        .then_some((config, tool))
+}
+
+fn post<S>(
+    config: &UserSetupConfig,
+    user_root: &Path,
+    tool: SelectedHost,
+    texts: &[String],
+    mut send: S,
+) -> Option<NotificationOutcome>
+where
+    S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
+{
+    let discord = &config.usage_guard.discord;
+    let channel = discord.channel_for(crate::user_setup::DiscordCategory::UsageGuard);
+    let outcome = texts
+        .iter()
+        .map(|text| send(discord.enabled, channel, text))
+        .last()?;
+    record_outcome(user_root, tool, outcome);
+    Some(outcome)
 }
 
 fn notify_from_config<S>(
@@ -246,33 +318,95 @@ fn notify_from_config<S>(
     send: S,
 ) -> Option<NotificationOutcome>
 where
-    S: FnOnce(bool, Option<&str>, &str) -> NotificationOutcome,
+    S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
 {
-    let guard = &config.usage_guard;
-    if !guard.projection_enabled() {
+    if !config.usage_guard.projection_enabled() {
         return None;
     }
-    let limits = effective_limits(guard, tool);
-    let verdict = evaluate(&limits, Some(stored), now);
-    let crossings = claim(user_root, tool, &verdict, now)?;
-    let text = content(
-        tool,
-        &crossings,
-        &limits,
-        super::floor_stop_enabled(guard, tool),
-        stored,
-        now,
-        korean(config),
-    );
-    let outcome = send(
-        guard.discord.enabled,
-        guard
-            .discord
-            .channel_for(crate::user_setup::DiscordCategory::UsageGuard),
-        &text,
-    );
-    record_outcome(user_root, tool, outcome);
-    Some(outcome)
+    let news = observe_stored(config, user_root, tool, stored, now)?;
+    let blocks = blocks_next(config, user_root, tool);
+    let texts = messages(tool, &news, stored, blocks, now, korean(config));
+    post(config, user_root, tool, &texts, send)
+}
+
+fn observe_stored(
+    config: &UserSetupConfig,
+    user_root: &Path,
+    tool: SelectedHost,
+    stored: &ToolReading,
+    now: u64,
+) -> Option<News> {
+    let floors = effective_limits(&config.usage_guard, tool);
+    claim(user_root, tool, |entry| {
+        Some(observe(entry, &floors, stored, now)).filter(|news| !news.is_empty())
+    })
+}
+
+/// Judge a value that is already stored, without writing it again (OV170-251). It shares the
+/// notice record with [`record_with`], so one crossing sends one notice.
+pub(crate) fn notify_stored_with<S>(
+    user_root: &Path,
+    stored: &ToolReading,
+    now: u64,
+    send: S,
+) -> Option<NotificationOutcome>
+where
+    S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
+{
+    let (config, tool) = selected(user_root, &stored.tool)?;
+    notify_from_config(&config, user_root, tool, stored, now, send)
+}
+
+/// The monitor's production path for a stored value.
+pub(crate) fn notify_stored(
+    user_root: &Path,
+    stored: &ToolReading,
+    now: u64,
+) -> Option<NotificationOutcome> {
+    if crate::display_options::quiet() {
+        return None;
+    }
+    notify_stored_with(user_root, stored, now, production_send)
+}
+
+/// Say once that an announced limit's reset time has passed when no new value arrived.
+pub(crate) fn notify_passed_resets_with<S>(user_root: &Path, now: u64, mut send: S)
+where
+    S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
+{
+    let Some(config) = load_config(user_root) else {
+        return;
+    };
+    if !config.usage_guard.projection_enabled() {
+        return;
+    }
+    for tool in TOOLS {
+        if !config.selected_hosts.contains(&tool) {
+            continue;
+        }
+        let due = claim(user_root, tool, |entry| {
+            Some(passed(entry, now)).filter(|windows| !windows.is_empty())
+        });
+        if let Some(windows) = due {
+            let text = text::reset_time_passed(tool.as_str(), &windows, korean(&config));
+            post(&config, user_root, tool, &[text], &mut send);
+        }
+    }
+}
+
+pub(crate) fn notify_passed_resets(user_root: &Path, now: u64) {
+    if !crate::display_options::quiet() {
+        notify_passed_resets_with(user_root, now, production_send);
+    }
+}
+
+/// Store a reading and mark its news as said, because another notice already says it with the
+/// stop Hive asked for.
+pub(crate) fn record_reading_announced(user_root: &Path, stored: &ToolReading) {
+    if let Some((config, tool)) = selected(user_root, &stored.tool) {
+        let _ = reading::write(user_root, stored);
+        let _ = observe_stored(&config, user_root, tool, stored, super::now());
+    }
 }
 
 /// Production path: store the reading and send through the one Hive Discord bot.
