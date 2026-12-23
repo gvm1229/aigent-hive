@@ -10,6 +10,7 @@
 //! deleted except this session's own listing. `HIVE_WORKSPACE_GUARD=off` turns them off.
 
 use super::{exclude_workspace_in_git, parse, read_choices, write_user_file, WorkspaceHookHost};
+use crate::user_setup::SelectedHost;
 use hive_core::workspace::{
     decide, home_write_verdict, is_user_home_session, local_today, reportable_new_items,
     top_level_names, workspace_dir, Decision, FolderChoice, WriteVerdict, WORKSPACE_DIR,
@@ -238,24 +239,47 @@ pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Opt
         session_start_text(input, user_root, today),
         input,
         user_root,
-    )?;
-    Some(hook_context("SessionStart", &text))
+    );
+    let advice = usage_advice_line(input, user_root, SelectedHost::Claude);
+    let mut output = hook_context("SessionStart", &joined(text, advice.clone())?);
+    if let Some(advice) = advice {
+        // `additionalContext` reaches only the model; the advice is for the person.
+        output["systemMessage"] = json!(advice);
+    }
+    Some(output)
 }
 
-/// Add the stopped-usage-monitor line (#484, OV170-230). Inside a `.hive/` project the
-/// project-sync hook names it, so this hook stays quiet there to avoid saying it twice.
+/// Add the stopped-usage-monitor line (#484, OV170-230) and the hosts the last update skipped
+/// (OV170-260). Inside a `.hive/` project the project-sync hook names them, so this hook stays
+/// quiet there to avoid saying it twice.
 fn with_monitor_line(text: Option<String>, input: &Value, user_root: &Path) -> Option<String> {
     let line = cwd(input)
         .filter(|cwd| crate::project_upgrade::project_root(cwd).is_none())
         .and_then(|_| {
             let korean =
                 crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-            crate::usage_monitor::stopped_monitor_line(user_root, korean)
+            let lines = [
+                crate::usage_monitor::stopped_monitor_line(user_root, korean),
+                crate::user_install::pending_host::notice(user_root, korean),
+            ];
+            let lines = lines.into_iter().flatten().collect::<Vec<_>>();
+            (!lines.is_empty()).then(|| lines.join("\n"))
         });
+    joined(text, line)
+}
+
+fn joined(text: Option<String>, line: Option<String>) -> Option<String> {
     match (text, line) {
         (Some(text), Some(line)) => Some(format!("{text}\n{line}")),
         (text, line) => text.or(line),
     }
+}
+
+/// What to do now with the usage that is left, when that advice changed (OV170-257). A
+/// `.hive/` project gets it from the project-sync hook.
+fn usage_advice_line(input: &Value, user_root: &Path, host: SelectedHost) -> Option<String> {
+    cwd(input).filter(|cwd| crate::project_upgrade::project_root(cwd).is_none())?;
+    crate::usage_guard_tools::session_start_line(user_root, host, crate::usage_guard_tools::now())
 }
 
 pub(crate) fn antigravity_session_start(
@@ -267,6 +291,10 @@ pub(crate) fn antigravity_session_start(
         session_start_text(input, user_root, today),
         input,
         user_root,
+    );
+    let text = joined(
+        text,
+        usage_advice_line(input, user_root, SelectedHost::Antigravity),
     )?;
     Some(json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
 }

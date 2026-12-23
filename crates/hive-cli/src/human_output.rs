@@ -194,6 +194,12 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         };
         write!(output, "\n{line}").expect("formatting a String");
     }
+    // What to do now with the usage that is left (OV170-257).
+    if let Some(advice) = data["auto_notice"].as_str().filter(|_| family == "usage") {
+        if !output.contains(advice) {
+            write!(output, "\n{advice}").expect("formatting a String");
+        }
+    }
     output = with_roster_notices(output, value, language, family);
     if notice.is_none() && !value["changed_paths"].as_array().is_none_or(Vec::is_empty) {
         output.push_str(&if planned_only(value, data) {

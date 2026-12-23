@@ -44,10 +44,10 @@
   - 옛 설정 파일 7개(`role-seeds.yml`·`knowledge-scope.yml`·`approved-skills.yml`, `project-base.json`·`project-overrides.json`·`active-skills.yml`·`skill-providers.json`)는 `project.toml`·`project.lock` 구역으로 바이트 그대로 이동. 답·승인 구역은 사용자 수정 포함 바이트 일치. Hive 자체 기록(기준·덮어쓰기 기록, Skill 목록·제공 기록)만 이 버전의 파일 기준으로 다시 기록하고 Skill 이름 차이는 이름 변경표 범위
   - `npm install -g` 뒤 첫 명령이 설정 보기(`setup --show`)여도 첫 실행 변환 실행. 적용하는 `setup`·`install`과 훅만 다음 명령으로 미룸
   - 선택한 호스트의 실행 파일이 없거나(호스트 앱 삭제) 호스트 앱이 자기 파일을 잡고 있으면(`reason=host-folder-locked`, Windows os error 32·33, Unix os error 16) 그 호스트만 확인 안 됨으로 보고하고 사용자 갱신·프로젝트 변환·완료 표시는 끝까지 진행(종료 0). Antigravity만 고른 사용자의 잠금도 갱신 전체 실패가 아님(#246 계약 변경, #253)
-  - 건너뛴 호스트는 출력과 JSON(`unverified_reasons`·`pending_host_refresh`)에 호스트·이유·다음 단계(잠금은 앱을 닫고 `hive update` 재실행, 삭제는 다시 설치)를 적고, `~/.hive/install/pending-host-refresh.json` 대기 표시에 같은 내용 기록
+  - 건너뛴 호스트는 출력과 JSON(`unverified_reasons`·`pending_host_refresh`)에 호스트·이유·다음 단계(잠금은 앱을 닫고 `hive update` 재실행, 삭제는 다시 설치)를 적고, `~/.hive/install/pending-host-refresh.json` 대기 표시에 같은 내용 기록. 응답 없는 호스트도 대상. 남은 사본의 정확한 판(`0.17.0-test.N`)은 `~/.hive/install/host-packages.json`(파생 상태)에서 읽어 갱신 결과·`hive doctor`·세션 시작 안내에 표시
   - Hive의 호스트 플러그인 사본(`.hive/marketplaces/<host>/plugins/aigent-hive`)은 소유 기록이 호스트 stage(호스트 CLI만 씀)와 묶여 있어 호스트 없이 새로 쓰기 불가. 그래서 Antigravity(앱이 자기 stage 사본만 읽음)의 옛 사본은 `.hive/install/pending-host-refresh/`로 이동. 설치 위치에 옛 안내가 조용히 남는 일 없음
   - 옛 버전이 호스트에 등록한 플러그인 모양은 Hive 소유 이전 상태로 받아들이고, 갱신이 백업 뒤 지금 모양으로 다시 등록. 받아들이는 옛 모양은 `harness/setup/legacy-antigravity-plugin-shapes.json` 목록만(0.9.0–0.17.0-test.18의 Antigravity `["skills"]`). 모양은 구성 요소의 집합으로 비교(순서 무관). 사용자가 꺼 둔 플러그인도 모양이 맞으면 Hive 소유로 보고 갱신하되 꺼 둔 상태 유지, 다시 켜기 금지. 목록에 없는 모양은 바꾸지 않고 충돌(`hive.user-install-conflict`)로 보고. test.19에서 기대 모양이 `["skills","hooks"]`로 바뀌며 옛 모양을 모두 거부한 결함(0.11.0 사용자 갱신 실패 보고의 원인)의 수정
-  - 다음 `hive update`나, 호스트를 다시 쓸 수 있게 된 뒤의 다음 보통 명령이 옮긴 사본을 되돌리고 호스트를 새로 맞춘 뒤 대기 표시를 지우고 "<host> refreshed" 출력. 아직 잠겨 있거나 없으면 대기 유지
+  - 다음 `hive update`나, 호스트를 다시 쓸 수 있게 된 뒤의 다음 보통 명령이 옮긴 사본을 되돌리고 호스트를 새로 맞춘 뒤 대기 표시를 지우고 "<host> refreshed" 출력. 아직 잠겨 있거나 없으면 대기 유지. 응답 없는 호스트의 보통 명령 재시도는 하루 한 번(강제: `CodexPluginListingConformance`)
   - 대기 중인 호스트는 `hive setup --validate`와 옛 갱신 프로그램이 부르는 `hive update --scope user --validate` 모두 확인하지 않은 호스트(`unverified_hosts`)로 보고하고 나머지 호스트만 확인. 옮긴 사본을 없어진 관리 파일로 보지 않음(OV170-117)
   - 갱신이 활성화 뒤 실패해 되돌리면 Antigravity 플러그인 원본 폴더를 백업에서 먼저 되살린 뒤 다시 등록. 옛 등록 모양(hooks 없던 판의 `["skills"]`)을 그대로 되살림(OV170-115)
   - 다시 만들기의 임시 폴더는 링크를 푼 실제 경로 사용(macOS `/var` → `/private/var`). 운영체제별 임시 폴더 모양과 무관

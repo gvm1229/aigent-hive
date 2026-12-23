@@ -624,11 +624,15 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "never use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex"
+      "text": "breaks the slot cap and the single merge queue. When another live session commands, ask the user"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "up, ask the user, and make a fix of a few lines in one file. Do not read or write large documents"
+      "text": "why; never use a hidden fallback: it skips usage and permission checks. Codex commands only when the"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "up, ask the user, and make a fix of a few lines in one file. A worker reads and writes large"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
@@ -636,11 +640,15 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "ask its task, branch and files. Agree scopes so no two edit the same files; merges and new tasks"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
       "text": "- `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end."
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "Approval-gated steps stay gated. Reason: this is delegation with host tools, not Hive-delivered"
+      "text": "Approval-gated steps stay gated. Before calling a source or capability missing, check host tools"
     },
     {
       "path": ".agents/skills/update-summary/SKILL.md",

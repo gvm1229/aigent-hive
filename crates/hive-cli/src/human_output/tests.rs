@@ -561,3 +561,18 @@ fn storage_shows_free_space_and_the_disk_floor() {
         "{korean}"
     );
 }
+
+/// OV170-257: the check and the status show the advice a person can act on.
+#[test]
+fn usage_results_show_the_recommendation_once() {
+    let advice = "5시간 한도가 30%만 남았으니 작은 작업부터 하시는 것이 좋습니다.";
+    for (action, code) in [
+        ("CheckUsage", "hive.usage-allowed"),
+        ("ShowUsageStatus", "hive.usage-status"),
+    ] {
+        let value = json!({"action":action,"status":"success","exit_code":0,"code":code,
+            "message":advice,"data":{"auto_notice":advice}});
+        let text = render(&value, InterfaceLanguage::Ko, "usage");
+        assert_eq!(text.matches(advice).count(), 1, "{text}");
+    }
+}
