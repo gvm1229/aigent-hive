@@ -21,7 +21,6 @@ After bootstrap:
   pull request has `develop` as its head; never propose an exception, which bypasses the rule.
 - Delete merged local and remote task branches so only `main` and `develop` remain.
 - Stable authority approves only the final `develop → main` integration.
-- No named, purpose, or snapshot branches beyond task branches.
 - Create another branch only when the user explicitly authorizes that exception for a specific task.
 - A task or authorized branch name starts with its narrowest truthful work class: `feature/`,
   `fix/`, `release/`, `docs/`, `test/`, `refactor/` or `build/`. Never `chore/` (too vague;

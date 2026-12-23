@@ -2,9 +2,8 @@
 
 - Keep stable publication blocked while any active in-scope checklist item is incomplete. A future
   candidate is excluded only when `PLAN.md` names its exact IDs and target version.
-- Mac checks must pass (`local-ci.md`).
-- Handle every open `sync-pr-needed` issue or record on it why it waits; otherwise a stable release
-  ships outdated sources or a broken weekly job unnoticed.
+- Mac checks pass (`local-ci.md`).
+- Handle each open `sync-pr-needed` issue (stale sources) or note why it waits.
 - Stable needs a uniquely numbered public test version first.
 - A post-test change resets the affected acceptance item and requires the next numbered test.
 - Never use a stable channel that supplied the first or only evidence for product behavior,
