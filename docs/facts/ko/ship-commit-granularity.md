@@ -9,7 +9,7 @@ summary: "제품 ship Skill의 전체 변경 범위 처리와 독립 검토·되
 tags: [commit, git, skill, workflow]
 aliases: ["Atomic ship commits"]
 sources:
-  - "repo:docs/skills.md#sha256:c9cc747b6d2f39b4808986872fbeb54f240765b9f24a337a836a3c115e304332"
+  - "repo:docs/skills.md#sha256:f6a7688046c909f39d8f7850cbbfbfd843e64a1d35a01563b9137e6733bd02eb"
 links: [public-skill-identity, source-development]
 reviewed_revision: "git:23dafb9d646ea893ce06f6ec2cc9ea22b7eed673"
 status: active
