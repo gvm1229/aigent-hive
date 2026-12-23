@@ -17,6 +17,7 @@ pub mod file_ops;
 pub mod flow;
 pub mod hook_events;
 pub mod host_receipt;
+pub mod host_requirements;
 pub mod judge;
 pub mod judge_auth;
 pub mod korean;

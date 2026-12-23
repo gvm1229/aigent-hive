@@ -206,6 +206,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // shell_targets.rs reads shell commands (git, curl, wget, cp) for the rule 1 hook.
     (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix", "--branch",
        "--depth", "--origin", "--output", "--output-document", "--target-directory"]),
+    // `--host-update-ask` and `--scope` belong to `hive setup`, which calls into this file.
+    (&["host_update.rs", "host_update_tests.rs"], &["host", "setup"], &[]),
     (&["summon.rs"], &["summon"], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.

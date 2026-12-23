@@ -167,6 +167,23 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
             {
                 crate::usage_control::unmeasured_after_setup(&options.root, &mut result);
             }
+            // OV170-248: a host too old for a Hive feature, with the question where a person
+            // can answer it.
+            if matches!(options.section.as_deref(), None | Some("usage" | "hosts"))
+                && !options.dry_run
+                && !options.show
+            {
+                if mode == InteractionMode::Terminal {
+                    crate::host_update::ask_in_terminal(
+                        &options.root,
+                        &mut terminal.reader,
+                        &mut terminal.writer,
+                        &mut result,
+                    );
+                } else {
+                    crate::host_update::after_setup(&options.root, &mut result);
+                }
+            }
             // OV170-022: the tools section offers the consented Claude browser enforcement.
             if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
                 crate::user_setup::browser_report::report(&options.root, &mut result);

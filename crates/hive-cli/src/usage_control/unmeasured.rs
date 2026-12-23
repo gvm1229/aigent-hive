@@ -12,20 +12,26 @@ use super::{ActionResult, AutoView};
 use crate::run::FileSnapshot;
 use crate::usage_guard_tools::{judge_stored, korean, load_config, now, reading};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
+use hive_core::host_requirements::{minimum, Host, HostFeature, HostVersion, Surface};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
 /// A reading this recent proves that some screen of this user measures.
 const RECENT_SECONDS: u64 = 24 * 60 * 60;
 /// The first terminal Claude Code whose plugins can measure (OV170-245).
-const FIRST_MEASURING_VERSION: (u64, u64, u64) = (2, 1, 287);
+const FIRST_MEASURING_VERSION: HostVersion = minimum(
+    Host::Claude,
+    Surface::Terminal,
+    HostFeature::UsageMeasurement,
+);
 
 /// Why nothing can be measured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Cause {
     /// `disableAllHooks` stops plugin code and the status line together.
     HooksDisabled,
-    /// Claude Code is older than the first measuring version and has no Hive status line.
+    /// Claude Code is older than the first measuring version and has no Hive status line. The
+    /// host version notice (`crate::host_update`) says this one, so no second notice does.
     OldVersion,
     /// This session ran a shell command and neither source had sent a value.
     NothingArrived,
@@ -47,13 +53,13 @@ impl Cause {
     }
 }
 
-/// `text` names only what the evidence showed.
-fn text(cause: Cause, korean: bool) -> String {
+/// Names only what the evidence showed; `None` where another notice already says it.
+fn text(cause: Cause, korean: bool) -> Option<String> {
     let (reason, line) = if korean {
         (
             match cause {
                 Cause::HooksDisabled => "Claude 설정 `disableAllHooks`가 플러그인과 상태 줄을 모두 막음. 재려면 그 설정을 끔",
-                Cause::OldVersion => "터미널 Claude Code가 2.1.287보다 오래됨. 재려면 `claude update`",
+                Cause::OldVersion => return None,
                 Cause::NothingArrived => "이 세션에는 플러그인도 상태 줄도 사용량을 보내지 않음",
             },
             "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음",
@@ -62,13 +68,13 @@ fn text(cause: Cause, korean: bool) -> String {
         (
             match cause {
                 Cause::HooksDisabled => "the Claude setting `disableAllHooks` blocks both the plugin and the status line; turn it off to measure",
-                Cause::OldVersion => "the terminal Claude Code is older than 2.1.287; run `claude update` to measure",
+                Cause::OldVersion => return None,
                 Cause::NothingArrived => "neither the plugin nor the status line sent usage for this session",
             },
             "Usage cannot be measured on this screen, so automatic work is not stopped",
         )
     };
-    format!("{line} ({reason}).")
+    Some(format!("{line} ({reason})."))
 }
 
 /// The setup where the notice can matter: protection on, Claude selected and no
@@ -119,20 +125,18 @@ pub(crate) fn after_setup(user_root: &Path, result: &mut ActionResult) {
     if result.exit_code != 0 {
         return;
     }
-    if let Some(line) = setup_notice(user_root, || {
-        crate::user_install::inspect_setup_host(SelectedHost::Claude).1
-    }) {
+    if let Some(line) = setup_notice(user_root) {
         add(result, &line);
     }
 }
 
-fn setup_notice(user_root: &Path, version: impl FnOnce() -> Option<String>) -> Option<String> {
+fn setup_notice(user_root: &Path) -> Option<String> {
     if shown(user_root, "setup") {
         return None;
     }
     let config = relevant(user_root)?;
-    let cause = setup_cause(user_root, version)?;
-    claim(user_root, "setup").then(|| text(cause, korean(&config)))
+    let line = text(setup_cause(user_root, || None)?, korean(&config))?;
+    claim(user_root, "setup").then_some(line)
 }
 
 /// Why this computer's settings or terminal Claude Code cannot measure.
@@ -258,8 +262,8 @@ pub(super) fn start_notice(user_root: Option<&Path>, result: &ActionResult) -> O
     if shown(&user_root, "first-use") {
         return None;
     }
-    let config = load_config(&user_root)?;
-    claim(&user_root, "first-use").then(|| text(cause, korean(&config)))
+    let line = text(cause, korean(&load_config(&user_root)?))?;
+    claim(&user_root, "first-use").then_some(line)
 }
 
 /// After a direct `hive usage enforce` where nothing can measure. A recent reading from another

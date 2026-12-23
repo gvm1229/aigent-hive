@@ -75,6 +75,9 @@
     "worker_limit": {
       "$ref": "#/$defs/worker_limit"
     },
+    "host_updates": {
+      "$ref": "#/$defs/host_updates"
+    },
     "usage_guard": {
       "type": "object"
     },
@@ -315,6 +318,24 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 1000
+        }
+      }
+    },
+    "host_updates": {
+      "description": "Hosts whose program update Hive no longer asks about (OV170-248). Absent means it asks; a yes to one update is never stored.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "never_ask": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "codex",
+              "claude",
+              "antigravity"
+            ]
+          }
         }
       }
     },

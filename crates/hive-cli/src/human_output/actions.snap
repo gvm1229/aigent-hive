@@ -98,6 +98,10 @@ InspectInstallation
 ko: Hive 설치 상태 확인 완료.
 en: Success. Hive installation inspected.
 
+UpdateHostProgram
+ko: 호스트 프로그램 갱신 처리 완료.
+en: Success. Host program update processed.
+
 CheckTarget
 ko: 대상 폴더 확인 완료.
 en: Success. Target folder checked.

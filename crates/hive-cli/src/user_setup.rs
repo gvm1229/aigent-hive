@@ -139,6 +139,7 @@ USAGE:
     hive setup --progress status|clear --scope user [--user-root <dir>] [--output json]
     hive setup --progress save|status|clear --scope project --target <dir> [--step <step> --answers <yml>] [--user-root <dir>] [--output json]
     hive setup --scope user --backup-dir <absolute-folder>|default [--user-root <dir>] [--output json]
+    hive setup --scope user --host-update-ask <codex|claude|antigravity|all> [--user-root <dir>] [--output json]
 
 MODES:
     --summary    Bound JSON status/completion output; not an approval preview
@@ -574,6 +575,20 @@ pub(crate) struct WorkerLimitPreferences {
     pub(crate) count: Option<u8>,
 }
 
+/// "Do not ask for this host" (OV170-248). A yes to one update is never stored.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HostUpdatePreferences {
+    #[serde(default)]
+    pub(crate) never_ask: Vec<SelectedHost>,
+}
+
+impl HostUpdatePreferences {
+    fn is_default(&self) -> bool {
+        self.never_ask.is_empty()
+    }
+}
+
 /// The largest number the worker limit question accepts.
 pub(crate) const MAX_WORKER_LIMIT: u8 = 99;
 
@@ -715,6 +730,9 @@ pub(crate) struct UserSetupConfig {
     /// Writing workers at once (OV170-187); absent until asked, which means 3.
     #[serde(default, skip_serializing_if = "WorkerLimitPreferences::is_default")]
     pub(crate) worker_limit: WorkerLimitPreferences,
+    /// Hosts whose program update Hive no longer asks about (OV170-248); absent for none.
+    #[serde(default, skip_serializing_if = "HostUpdatePreferences::is_default")]
+    pub(crate) host_updates: HostUpdatePreferences,
     pub(crate) usage_guard: UsageGuardPreferences,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) preference_decisions: hive_core::preferences::PreferenceDecisions,
@@ -929,6 +947,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if backup_dir::handles(arguments) {
         return backup_dir::run(arguments);
     }
+    if crate::host_update::handles_setup(arguments) {
+        return crate::host_update::run_setup(arguments);
+    }
     if claude_memory::handles(arguments) {
         return claude_memory::run(arguments);
     }
@@ -950,6 +971,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 let mut result = setup_engine::execute_file(&arguments, &options)?;
                 if arguments.mode == SetupMode::Apply {
                     crate::usage_control::unmeasured_after_setup(&arguments.user_root, &mut result);
+                    crate::host_update::after_setup(&arguments.user_root, &mut result);
                 }
                 Ok(result)
             })
@@ -3276,11 +3298,21 @@ pub(crate) fn validate_worker_limit(limit: &WorkerLimitPreferences) -> Result<()
     }
 }
 
-/// Groups an older setup file may not write yet: the backup folder, other providers and the
-/// worker limit.
+/// Groups an older setup file may not write yet: the backup folder, other providers, the
+/// worker limit and the hosts whose update is never asked.
 fn validate_optional_groups(config: &UserSetupConfig) -> Result<(), SetupError> {
     validate_backup_preferences(&config.backup)?;
     validate_available_providers(config.available_providers.as_deref())?;
+    if !config
+        .host_updates
+        .never_ask
+        .windows(2)
+        .all(|pair| pair[0] < pair[1])
+    {
+        return Err(SetupError::Input(
+            "host_updates.never_ask must list each host once, in order".to_owned(),
+        ));
+    }
     validate_worker_limit(&config.worker_limit)
 }
 
@@ -5012,6 +5044,36 @@ pub(crate) fn set_backup_dir(user_root: &Path, text: &str) -> Result<BackupDirUp
         current,
         changed_paths,
     })
+}
+
+/// Ask again about updating `hosts`, or never (OV170-248). Returns the changed paths.
+pub(crate) fn set_host_update_question(
+    user_root: &Path,
+    hosts: &[SelectedHost],
+    ask: bool,
+) -> Result<Vec<String>, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| "global Hive setup is required first; run hive setup --scope user".to_owned())?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    let mut never = config.host_updates.never_ask.clone();
+    never.retain(|host| !hosts.contains(host));
+    if !ask {
+        never.extend_from_slice(hosts);
+    }
+    never.sort_unstable();
+    never.dedup();
+    if never == config.host_updates.never_ask {
+        return Ok(Vec::new());
+    }
+    config.host_updates.never_ask = never;
+    publish_changed_user_config(user_root, &root, &prior_bytes, config, "host update answer")
 }
 
 /// Result of one `hive usage-guard set` change (OV170-053 fix 3).

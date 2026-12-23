@@ -26,6 +26,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("ValidateHiveUser", "사용자 설치 확인 완료", "User installation checked"),
 
     ("InspectInstallation", "Hive 설치 상태 확인 완료", "Hive installation inspected"),
+    ("UpdateHostProgram", "호스트 프로그램 갱신 처리 완료", "Host program update processed"),
     ("CheckTarget", "대상 폴더 확인 완료", "Target folder checked"),
     ("SetupHarness", "프로젝트 설정 처리 완료", "Project setup processed"),
     ("SetupHiveUser", "사용자 설정 처리 완료", "User setup processed"),

@@ -22,9 +22,11 @@ fn settings(fixture: &Fixture, text: &str) {
     fs::write(fixture.user.path().join(".claude/settings.json"), text).unwrap();
 }
 
-fn setup(fixture: &Fixture, version: Option<&str>) -> Option<String> {
-    setup_notice(fixture.user.path(), || version.map(str::to_owned))
+fn setup(fixture: &Fixture) -> Option<String> {
+    setup_notice(fixture.user.path())
 }
+
+const BLOCKED: &str = r#"{"disableAllHooks": true}"#;
 
 fn stored_reading(fixture: &Fixture, age: u64) {
     let stored = ToolReading::new("claude", "claude-statusline", now() - age).with_limit(
@@ -77,46 +79,44 @@ fn notice(result: &ActionResult) -> Option<&str> {
 
 #[test]
 fn setup_says_it_once_only_where_nothing_can_measure() {
-    let old = korean_fixture();
-    let line = setup(&old, Some("2.1.286")).expect("an old version cannot measure");
-    assert!(line.starts_with(LINE), "{line}");
-    assert!(line.contains("claude update"), "{line}");
-    assert_eq!(setup(&old, Some("2.1.286")), None, "only once");
-
     let blocked = korean_fixture();
-    settings(&blocked, r#"{"disableAllHooks": true}"#);
-    let line = setup(&blocked, Some("2.1.354")).expect("hooks and status line are blocked");
+    settings(&blocked, BLOCKED);
+    let line = setup(&blocked).expect("hooks and status line are blocked");
     assert!(line.starts_with(LINE), "{line}");
     assert!(line.contains("disableAllHooks"), "{line}");
-    assert_eq!(setup(&blocked, Some("2.1.354")), None, "only once");
+    assert_eq!(setup(&blocked), None, "only once");
+}
+
+/// OV170-248: an old Claude Code is still evidence that nothing measures, but only the host
+/// version notice says so.
+#[test]
+fn an_old_version_opens_the_slots_and_leaves_the_notice_to_the_version_table() {
+    let old = korean_fixture();
+    let cause = |version: &str| setup_cause(old.user.path(), || Some(version.to_owned()));
+    assert_eq!(cause("2.1.286"), Some(Cause::OldVersion));
+    assert_eq!(cause("2.1.287"), None);
+    assert_eq!(text(Cause::OldVersion, true), None);
+    assert_eq!(text(Cause::OldVersion, false), None);
+    assert_eq!(setup(&old), None);
 }
 
 #[test]
 fn setup_stays_quiet_where_something_measures_or_nothing_is_known() {
     let current = korean_fixture();
-    assert_eq!(setup(&current, Some("2.1.287")), None);
-    assert_eq!(
-        setup(&current, None),
-        None,
-        "an unknown version is no evidence"
-    );
+    assert_eq!(setup(&current), None, "nothing is known");
     settings(
         &current,
         r#"{"statusLine": {"type": "command", "command": "hive usage statusline --host claude"}}"#,
     );
-    assert_eq!(
-        setup(&current, Some("2.1.200")),
-        None,
-        "the status line measures"
-    );
+    assert_eq!(setup(&current), None, "the status line measures");
     // Another screen, such as the desktop app, measured lately.
     let desktop = korean_fixture();
+    settings(&desktop, BLOCKED);
     stored_reading(&desktop, 3_600);
-    assert_eq!(setup(&desktop, Some("2.1.200")), None);
+    assert_eq!(setup(&desktop), None);
     // None of these spent the one notice.
-    assert!(setup(&korean_fixture(), Some("2.1.200")).is_some());
-    fs::remove_file(current.user.path().join(".claude/settings.json")).unwrap();
-    assert!(setup(&current, Some("2.1.200")).is_some());
+    settings(&current, BLOCKED);
+    assert!(setup(&current).is_some());
 }
 
 #[test]
@@ -129,7 +129,8 @@ fn first_use_says_it_once_and_work_continues() {
     assert!(first.message.contains(LINE), "{}", first.message);
     assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
     // Setup and first use each have their own single notice.
-    assert!(setup(&fixture, Some("2.1.200")).is_some());
+    settings(&fixture, BLOCKED);
+    assert!(setup(&fixture).is_some());
 }
 
 #[test]

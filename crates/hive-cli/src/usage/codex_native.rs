@@ -3,6 +3,7 @@ use super::{
     verify_executable_identity, CommandRunner, ModelWindow, NormalizedSnapshot, NormalizedWindow,
     RecoveryReport, SensorError, SystemCommandRunner, OUTPUT_LIMIT, VERSION_TIMEOUT,
 };
+use hive_core::host_requirements::{minimum, Host, HostFeature, HostVersion, Surface};
 use hive_core::sha256_digest;
 use hive_core::usage_guard::{RecoverySignal, UNKNOWN_RESET_UNIX_SECONDS};
 use serde_json::Value;
@@ -12,7 +13,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-const MINIMUM_VERSION: (u64, u64, u64) = (0, 145, 0);
+const MINIMUM_VERSION: HostVersion = minimum(
+    Host::Codex,
+    Surface::Terminal,
+    HostFeature::UsageMeasurement,
+);
 const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(15);
 const SENSOR_ID: &str = "codex-app-server";
 const SUPPORTED_PLANS: &[&str] = &[

@@ -249,7 +249,18 @@ pub(super) fn complete<R: BufRead, W: Write>(
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
 ) -> Result<ActionResult, SetupError> {
-    complete_bound(root, mode, terminal, None)
+    let mut result = complete_bound(root, mode, terminal, None)?;
+    // OV170-248: only a person in this terminal can answer. An older parent waits with a
+    // deadline and never comes here, so its user is asked in the next session instead.
+    if mode == InteractionMode::Terminal {
+        crate::host_update::ask_in_terminal(
+            root,
+            &mut terminal.reader,
+            &mut terminal.writer,
+            &mut result,
+        );
+    }
+    Ok(result)
 }
 
 struct LegacyCompletion<'a> {
