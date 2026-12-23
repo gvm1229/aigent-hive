@@ -10,6 +10,8 @@
 //! - Without a measurement (`hive.usage-observation-warning`) a run resume and a loop warn and
 //!   go on, as in every stable release; every other kind is refused, and so is every kind when
 //!   the measurement is damaged.
+//! - A terminal Claude session that nothing can measure passes with one notice (OV170-246,
+//!   decision D6). The worker limit stays; the desktop app is asked for a relay instead.
 //! - A Claude session whose only measurement is a relay needs one from the last 120 seconds
 //!   (`hive.usage-relay-required`); another session's relay is refused.
 //! - `auto` with zero allowed slots, or a limit at or below the user's threshold, starts nothing.
@@ -24,8 +26,8 @@
 
 use super::{
     auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception,
-    read_effective_config, relay, verify_dispatch_preflight, ActionResult, AdapterError,
-    DispatchPreflight, ParsedBinding,
+    read_effective_config, relay, unmeasured, verify_dispatch_preflight, ActionResult,
+    AdapterError, DispatchPreflight, ParsedBinding,
 };
 use crate::run::{FileSnapshot, PinnedTarget};
 use crate::usage;
@@ -148,6 +150,7 @@ pub(crate) struct PermitRecord {
     pub(crate) usage_code: String,
     /// What `auto` allows; `None` when the user switched protection off.
     pub(crate) allowed_slots: Option<u8>,
+    /// `local`, `agent-relayed`, or `unmeasured` where nothing can measure (OV170-246).
     pub(crate) measurement_trust: Option<String>,
     pub(crate) issued_at_unix_millis: u64,
     pub(crate) expires_at_unix_seconds: u64,
@@ -176,6 +179,11 @@ impl AutomaticAuthorization {
         })?;
         verify_dispatch_preflight(&self.preflight)?;
         consume_at(&self.owner.as_use(), &permit.permit_id, now_millis()?)
+    }
+
+    /// The one notice for work that starts where nothing can measure; `None` once shown.
+    pub(crate) fn unmeasured_notice(&self) -> Option<String> {
+        unmeasured::start_notice(self.owner.user_root.as_deref(), &self.preflight.result)
     }
 }
 
@@ -391,13 +399,29 @@ fn judge(
     }
     // Behind a missing measurement may be a missing, old or foreign relay; name that rule.
     let unmeasured = result.code == "hive.usage-observation-warning";
+    let unmeasurable = unmeasured && unmeasured::unmeasurable(result);
+    if unmeasured
+        && result
+            .data
+            .as_ref()
+            .is_some_and(|data| data["auto"]["block"].is_object())
+    {
+        return Err(unknown_refusal(result));
+    }
     let goes_on = result.data.as_ref().is_some_and(|data| {
         // A damaged or foreign measurement is not a missing one.
         data["guard_enabled"] == false
             || (request.kind.goes_on_unmeasured() && data["missing_measurement"] == true)
     });
     if result.code == "hive.usage-allowed" || (unmeasured && !goes_on) {
-        relay_refusal(request, preflight.observed())?;
+        match relay_refusal(request, preflight.observed()) {
+            // No tool here could relay a value; a relay of another process still refuses.
+            Err(error)
+                if unmeasurable
+                    && refusal_parts(&error)
+                        .is_some_and(|(code, _)| code == relay::RELAY_REQUIRED) => {}
+            answer => answer?,
+        }
     }
     if result.exit_code != 0 {
         return Ok(Judged {
@@ -418,7 +442,7 @@ fn judge(
             "automatic dispatch requires configured current usage protection".to_owned(),
         ));
     }
-    if unmeasured && !goes_on {
+    if unmeasured && !goes_on && !unmeasurable {
         return Err(unknown_refusal(result));
     }
     if let Some(reason) = auto_mode::automatic_refusal(result).filter(|_| !unmeasured) {
@@ -516,7 +540,8 @@ impl AutomaticAuthorization {
 }
 
 /// Overclock keeps these limits (design "사용량 보호와의 관계"): the structural exception's
-/// cap, and `unknown_pace_slots` when a limit's length is unknown. The smallest applies; `None`
+/// cap, `unknown_pace_slots` when a limit's length is unknown, and the usual worker limit where
+/// nothing can measure (OV170-246). The smallest applies; `None`
 /// when none does. A relayed measurement adds none (OV170-244): the automatic check already
 /// refuses a relay older than 120 seconds, so every claim still rests on a fresh reading.
 fn measurement_cap(preflight: &DispatchPreflight, exception: Option<u8>) -> Option<u8> {
@@ -532,6 +557,13 @@ pub(super) fn kept_cap(exception: Option<u8>, auto: Option<&Value>) -> Option<u8
     let mut caps = Vec::new();
     caps.extend(exception);
     if let Some(auto) = auto {
+        if auto["unmeasurable"].is_string() {
+            caps.extend(
+                auto["allowed_slots"]
+                    .as_u64()
+                    .and_then(|slots| u8::try_from(slots).ok()),
+            );
+        }
         let unknown = auto["windows"].as_array().is_some_and(|windows| {
             windows
                 .iter()
@@ -653,13 +685,20 @@ fn issue(
             preflight.result.code.to_owned()
         },
         allowed_slots,
-        measurement_trust: observed.map(|snapshot| {
-            if snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str() {
-                MeasurementTrust::AgentRelayed.as_str().to_owned()
-            } else {
-                MeasurementTrust::Local.as_str().to_owned()
-            }
-        }),
+        measurement_trust: observed.map_or_else(
+            || unmeasured::unmeasurable(&preflight.result).then(|| "unmeasured".to_owned()),
+            |snapshot| {
+                Some(
+                    if snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str() {
+                        MeasurementTrust::AgentRelayed
+                    } else {
+                        MeasurementTrust::Local
+                    }
+                    .as_str()
+                    .to_owned(),
+                )
+            },
+        ),
         issued_at_unix_millis: issued,
         expires_at_unix_seconds: issued / 1000 + PERMIT_SECONDS,
         state: "issued".to_owned(),
@@ -1021,6 +1060,10 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     };
     match authorize_automatic_dispatch(&request, |_| Ok(())) {
         Ok(authorization) => {
+            let notice = authorization
+                .permit
+                .as_ref()
+                .and_then(|_| authorization.unmeasured_notice());
             let mut result = authorization.preflight.result;
             result.action = "AuthorizeAutomaticWork";
             let Some(permit) = authorization.permit else {
@@ -1055,6 +1098,9 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
             }
             data["permit"] = serde_json::to_value(&permit)
                 .map_err(|error| AdapterError::Internal(error.to_string()))?;
+            if let Some(line) = notice {
+                unmeasured::add(&mut result, &line);
+            }
             Ok(result)
         }
         Err(error) => refused("AuthorizeAutomaticWork", &error).ok_or(error),

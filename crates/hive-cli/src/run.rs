@@ -2640,6 +2640,7 @@ fn resume_inner(
         )));
     }
     let mut usage_failure = None;
+    let mut unmeasured_notice = None;
     let mut usage_evidence = None;
     let mut usage_next_action = None;
     let (briefs, usage_guard) = 'dispatch: {
@@ -2893,6 +2894,7 @@ fn resume_inner(
                 )? {
                     runtime_changed_paths.push(portable_relative_path(&authorization_path));
                 }
+                unmeasured_notice = authorization.unmeasured_notice();
                 break 'dispatch (
                     vec![brief],
                     json!({
@@ -3088,6 +3090,14 @@ fn resume_inner(
             "hive.run-recovery-loaded",
             "durable recovery data loaded without a hidden transition".to_owned(),
         )
+    };
+    let mut data = data;
+    let message = match unmeasured_notice {
+        Some(line) => {
+            data["unmeasured_notice"] = json!(line);
+            format!("{message}\n{line}")
+        }
+        None => message,
     };
     let mut result_evidence = vec![
         Evidence {

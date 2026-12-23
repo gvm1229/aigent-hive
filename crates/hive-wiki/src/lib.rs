@@ -1,6 +1,7 @@
 //! Canonical Markdown knowledge operations and a disposable `SQLite` projection.
 
 pub mod bundle_io;
+mod bundle_lifetime_merge;
 pub mod bundle_store;
 pub mod collection;
 pub mod graph;

@@ -424,7 +424,9 @@ pub(super) fn attach(
 /// label a model passes (design "자동 소비와 직접 요청의 구분").
 pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
     let data = result.data.as_ref()?;
-    if result.code == "hive.usage-observation-warning" {
+    // A session without its own measurement can still know a crossed line from another screen.
+    let past_line = data["auto"]["block"].is_object();
+    if result.code == "hive.usage-observation-warning" && !past_line {
         let missing = data["missing_windows"]
             .as_array()
             .map_or_else(String::new, |windows| {
@@ -440,7 +442,7 @@ pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
             data["fix_command"].as_str().unwrap_or("hive setup --scope user --section usage"),
         ));
     }
-    if result.code != "hive.usage-allowed" {
+    if result.code != "hive.usage-allowed" && !past_line {
         return None;
     }
     let auto = &data["auto"];

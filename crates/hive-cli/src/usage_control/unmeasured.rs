@@ -4,9 +4,13 @@
 //! the older way. Only where neither can give a value does Hive have nothing to judge, so the
 //! user hears that once at setup and once at first use. Without clear evidence nothing is said:
 //! an unknown Claude Code version or a session that has not answered yet is no evidence.
-use super::ActionResult;
+//!
+//! The same evidence lets automatic work start there (OV170-246, decision D6): nobody could ever
+//! hand such a session a number. The worker limit, the disk floor and every measured value past a
+//! line keep holding. The desktop app has the `get_usage` tool, so it keeps asking for a relay.
+use super::{ActionResult, AutoView};
 use crate::run::FileSnapshot;
-use crate::usage_guard_tools::{korean, load_config, now, reading};
+use crate::usage_guard_tools::{judge_stored, korean, load_config, now, reading};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -27,9 +31,25 @@ enum Cause {
     NothingArrived,
 }
 
+impl Cause {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::HooksDisabled => "hooks-disabled",
+            Self::OldVersion => "old-version",
+            Self::NothingArrived => "nothing-arrived",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        [Self::HooksDisabled, Self::OldVersion, Self::NothingArrived]
+            .into_iter()
+            .find(|cause| cause.as_str() == value)
+    }
+}
+
 /// `text` names only what the evidence showed.
 fn text(cause: Cause, korean: bool) -> String {
-    let (reason, line, slots) = if korean {
+    let (reason, line) = if korean {
         (
             match cause {
                 Cause::HooksDisabled => "Claude 설정 `disableAllHooks`가 플러그인과 상태 줄을 모두 막음. 재려면 그 설정을 끔",
@@ -37,7 +57,6 @@ fn text(cause: Cause, korean: bool) -> String {
                 Cause::NothingArrived => "이 세션에는 플러그인도 상태 줄도 사용량을 보내지 않음",
             },
             "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음",
-            "작업자 세션 자리를 예약할 때는 사용량 확인을 따로 요구할 수 있음",
         )
     } else {
         (
@@ -47,10 +66,9 @@ fn text(cause: Cause, korean: bool) -> String {
                 Cause::NothingArrived => "neither the plugin nor the status line sent usage for this session",
             },
             "Usage cannot be measured on this screen, so automatic work is not stopped",
-            "Reserving a worker session slot may still ask for a measurement",
         )
     };
-    format!("{line} ({reason}). {slots}.")
+    format!("{line} ({reason}).")
 }
 
 /// The setup where the notice can matter: protection on, Claude selected and no
@@ -90,7 +108,7 @@ fn claim(user_root: &Path, kind: &str) -> bool {
     })
 }
 
-fn add(result: &mut ActionResult, line: &str) {
+pub(super) fn add(result: &mut ActionResult, line: &str) {
     result.message = format!("{}\n{line}", result.message);
     result.data.get_or_insert_with(|| json!({}))["unmeasured_notice"] = json!(line);
 }
@@ -113,56 +131,167 @@ fn setup_notice(user_root: &Path, version: impl FnOnce() -> Option<String>) -> O
         return None;
     }
     let config = relevant(user_root)?;
+    let cause = setup_cause(user_root, version)?;
+    claim(user_root, "setup").then(|| text(cause, korean(&config)))
+}
+
+/// Why this computer's settings or terminal Claude Code cannot measure.
+fn setup_cause(user_root: &Path, version: impl FnOnce() -> Option<String>) -> Option<Cause> {
     let settings = crate::user_setup::claude_measurement_settings(user_root)?;
-    let cause = if settings.hooks_disabled {
-        Cause::HooksDisabled
+    if settings.hooks_disabled {
+        Some(Cause::HooksDisabled)
     } else if !settings.status_line_connected
         && version()
             .and_then(|version| crate::user_install::parse_three_part_version(&version).ok())
             .is_some_and(|version| version < FIRST_MEASURING_VERSION)
     {
-        Cause::OldVersion
+        Some(Cause::OldVersion)
     } else {
-        return None;
-    };
-    claim(user_root, "setup").then(|| text(cause, korean(&config)))
+        None
+    }
 }
 
-/// The Claude session whose shell runs this command, from Claude Code's own variables.
-pub(super) fn calling_session() -> Option<String> {
+/// The Claude Code shell that runs this command, from Claude Code's own variables.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ClaudeShell {
+    /// Absent in versions that do not name the session.
+    pub(crate) session: Option<String>,
+    /// The desktop app, whose agents can relay usage with `get_usage`.
+    pub(crate) desktop: bool,
+}
+
+fn calling_shell() -> Option<ClaudeShell> {
+    #[cfg(test)]
+    if let Some(shell) = TEST_SHELL.with_borrow(|shells| shells.last().cloned()) {
+        return shell;
+    }
     std::env::var_os("CLAUDECODE")?;
-    std::env::var("CLAUDE_CODE_SESSION_ID").ok()
+    Some(ClaudeShell {
+        session: std::env::var("CLAUDE_CODE_SESSION_ID").ok(),
+        desktop: std::env::var("CLAUDE_CODE_ENTRYPOINT")
+            .is_ok_and(|entry| entry.starts_with("claude-desktop")),
+    })
 }
 
-/// After a direct `hive usage enforce` without a measurement. The plugin sends a reading right
-/// before each shell command, so a command from this very session without one shows that neither
-/// source works here.
-pub(super) fn first_use(
+/// Evidence that neither source can measure `session_id`. The plugin sends a reading right before
+/// each shell command, so a command from this very session without one shows that neither source
+/// works here. A version that does not name the session is judged by the settings and its version.
+fn evidence(user_root: Option<&Path>, session_id: &str) -> Option<Cause> {
+    let shell = calling_shell().filter(|shell| !shell.desktop)?;
+    if let Some(session) = shell.session {
+        return (session == session_id).then_some(Cause::NothingArrived);
+    }
+    let user_root = user_root?;
+    relevant(user_root)?;
+    setup_cause(user_root, || {
+        crate::user_install::inspect_setup_host(SelectedHost::Claude).1
+    })
+}
+
+/// Give automatic work its usual worker limit when `result` has no measurement and nothing can
+/// give one. Only an absent measurement counts: a damaged, rejected or old one is no evidence.
+/// Every screen of one account shares its limits, so a reading of another screen past the user's
+/// line still holds automatic work back until that limit resets.
+pub(super) fn open_slots(
     user_root: Option<&Path>,
     session_id: &str,
-    calling_session: Option<&str>,
+    view: &AutoView,
     result: &mut ActionResult,
 ) {
-    let Some(user_root) = user_root else {
+    let Some(data) = result.data.as_mut() else {
         return;
     };
-    let nothing_arrived = result.code == "hive.usage-observation-warning"
-        && result.data.as_ref().is_some_and(|data| {
-            data["host_scope"] == "claude"
-                && matches!(
-                    data["observation_cause"].as_str(),
-                    Some("no-measurement" | "relay-required")
-                )
-        });
-    if !nothing_arrived || calling_session != Some(session_id) || shown(user_root, "first-use") {
+    if data["host_scope"] != "claude"
+        || data["guard_enabled"] == false
+        || !data["auto"].is_object()
+        || !matches!(
+            data["observation_cause"].as_str(),
+            Some("no-measurement" | "relay-required")
+        )
+    {
         return;
     }
-    let Some(config) = relevant(user_root) else {
+    let Some(cause) = evidence(user_root, session_id) else {
         return;
     };
-    if claim(user_root, "first-use") {
-        add(result, &text(Cause::NothingArrived, korean(&config)));
+    let past_line = root_or_default(user_root).and_then(|user_root| {
+        judge_stored(
+            &load_config(&user_root)?,
+            SelectedHost::Claude,
+            reading::read(&user_root, "claude").as_ref(),
+            view,
+            now(),
+        )
+        .filter(|decision| decision.block.is_some())
+    });
+    let auto = &mut data["auto"];
+    if let Some(decision) = past_line {
+        auto["block"] = json!(decision.block);
+        auto["reason_code"] = json!(decision.reason_code);
+        return;
     }
+    auto["allowed_slots"] = auto["effective"]["max_slots"].clone();
+    auto["task_size"] = json!("normal");
+    auto["reason_code"] = json!("hive.usage-observation-warning");
+    auto["unmeasurable"] = json!(cause.as_str());
+}
+
+fn root_or_default(user_root: Option<&Path>) -> Option<PathBuf> {
+    user_root
+        .map(Path::to_path_buf)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())
+}
+
+fn cause_of(result: &ActionResult) -> Option<Cause> {
+    Cause::parse(result.data.as_ref()?["auto"]["unmeasurable"].as_str()?)
+}
+
+/// Whether [`open_slots`] found that nothing can measure this session.
+pub(super) fn unmeasurable(result: &ActionResult) -> bool {
+    cause_of(result).is_some()
+}
+
+/// The one notice for automatic work that starts without a measurement; `None` once shown.
+pub(super) fn start_notice(user_root: Option<&Path>, result: &ActionResult) -> Option<String> {
+    let cause = cause_of(result)?;
+    let user_root = root_or_default(user_root)?;
+    if shown(&user_root, "first-use") {
+        return None;
+    }
+    let config = load_config(&user_root)?;
+    claim(&user_root, "first-use").then(|| text(cause, korean(&config)))
+}
+
+/// After a direct `hive usage enforce` where nothing can measure. A recent reading from another
+/// screen keeps this quiet; the notice then comes with the first automatic start.
+pub(super) fn first_use(user_root: Option<&Path>, result: &mut ActionResult) {
+    if user_root.and_then(relevant).is_none() {
+        return;
+    }
+    if let Some(line) = start_notice(user_root, result) {
+        add(result, &line);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The last entry replaces what the environment says on this test thread.
+    static TEST_SHELL: std::cell::RefCell<Vec<Option<ClaudeShell>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Run `work` as if called from `shell`.
+#[cfg(test)]
+pub(crate) fn from_shell<T>(shell: Option<ClaudeShell>, work: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SHELL.with_borrow_mut(Vec::pop);
+        }
+    }
+    TEST_SHELL.with_borrow_mut(|shells| shells.push(shell));
+    let _restore = Restore;
+    work()
 }
 
 #[cfg(test)]
