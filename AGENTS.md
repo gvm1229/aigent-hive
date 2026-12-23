@@ -21,7 +21,7 @@ local harness. Agent directives are English; human documentation is concise Kore
 - `gate/token-budget`: plans and execution follow the
   [token budget](.agents/directives/references/token-budget.md).
 - `gate/delegation`: work directly; delegate only sizeable, independent tasks to local worker
-  sessions (own worktree, medium effort). Cloud sessions and `cloud-worker`/`local-task` issues
+  sessions (own worktree, medium effort). Cloud sessions and `cloud-worker` issues
   only in an explicit `orchestrator-cloud` run ([rule](.agents/directives/references/development-workflow.md#where-work-runs)).
 - Weigh every user request: accept it when it makes sense, ask whether a doubtful point is meant
   as written, and ask for context when underspecified. This check wins over no-question workflows. Every question

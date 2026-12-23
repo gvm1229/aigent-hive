@@ -38,7 +38,7 @@
 | 0.12.0에서 넘어온 실제 호스트 확인 9개([상세](../plans/backlog/0.12.0-deferred-host-acceptance.md)) | 외부 확인 | 외부 대기 | 호스트의 실제 연결·모델·사건 증거 | 2026-12-23 |
 | Claude Code의 허용·거부·시간 초과·취소·재개 실제 확인([상세](../plans/backlog/claude-host-acceptance.md)) | 외부 확인 | 외부 대기 | 버전 계획 편입과 실제 세션 실행 | 2026-12-23 |
 | 게시자 서명([상세](../plans/backlog/platform-signing.md)) | 외부 확인 | 외부 대기 | 승인된 인증서와 안전한 CI 서명 환경 | 2026-12-23 |
-| 운영체제별로 미룬 확인([상세](../plans/backlog/deferred-os-checks.md)) | 외부 확인 | 외부 대기 | 해당 운영체제 컴퓨터 사용 | 2026-12-23 |
+| 윈도우 로컬·맥 로컬 이슈의 실제 확인([상세](../plans/backlog/deferred-os-checks.md)) | 외부 확인 | 외부 대기 | 해당 운영체제 컴퓨터 사용 | 2026-12-23 |
 | 밤 갱신 행렬과 CI 실행기 재시도의 실제 동작 확인([행렬](../architecture/update-matrix.md), [CI](../guides/ci-pipeline.md)) | 외부 확인 | 외부 대기 | 0.17.0의 `main` 병합 | 2026-12-23 |
 
 끝난 후보의 기록: [보관 명세](../archive/MANIFEST.md).

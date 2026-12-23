@@ -1,12 +1,23 @@
-# Local CI
+# Local Checks By Computer
 
-- Local CI (maintainer, 2026-12-22): when GitHub cancels a job because no hosted runner was
-  available, and the current computer has that job's OS and architecture, run that job's `ci.yml`
-  steps locally instead of waiting. Use a clean worktree at the exact PR head SHA, the CI run's own
-  artifacts as input, and an isolated build folder. A pass counts as that job's success for a merge
-  to `develop`. First post a PR comment with the job, SHA, OS, commands, result and limits.
-  Never use it for a job that ran and failed, for code from outside contributors, for `main`, or
-  for release, candidate or stable evidence; those need green GitHub CI.
+- Every task that needs a real computer is `local-windows` or `local-mac`, never plain "local"
+  (maintainer, 2026-12-23). Track each as one GitHub issue with that label, exact steps and what it
+  blocks; a task that needs both computers is two issues.
+- Everyday CI has no macOS job: GitHub is short of Apple silicon runners and jobs waited for hours.
+  Merges to `develop` need the Windows and Linux checks and never wait for a Mac.
+- Nothing starts work on the maintainer's Mac: no self-hosted runner, schedule or trigger. The
+  maintainer opens a Claude session there; that request approves the listed `local-mac` checks.
+  Changing the Mac's real settings or installing there still follows [05](../05-security-safety.md).
+- Mac session: in a clean worktree at the latest `develop`, run `python3 scripts/mac-local-checks.py`
+  once; it covers every change up to that commit. Post its result table on the open `local-mac`
+  check issue, then do the other `local-mac` issues. On a failure find the change that caused it and
+  open its fix; keep the check open.
+- Checks that alter an installation refuse a personal computer. `macos-hosted-checks.yml` runs them
+  on GitHub before a stable release; no merge waits for it.
+- Stable is blocked until the Mac check passed on the candidate's exact product bytes, the hosted
+  macOS checks passed, and no `local-mac` issue marked as blocking stable is open. A numbered test
+  may go out earlier; its notes then say macOS is unverified.
+- Never replace a check that ran and failed, and never run code from outside contributors locally.
 - Documentation-only PR (maintainer, 2026-12-23): merge to `develop` as soon as the task is complete;
   do not wait for CI. First pass `dev-check.py quick` and the documentation tests locally. It must
   change only documents; product, Skill, script, test or workflow changes still wait for CI.

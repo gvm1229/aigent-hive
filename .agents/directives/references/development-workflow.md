@@ -42,8 +42,8 @@ Owner of `gate/delegation` (maintainer, 2026-12-21). It replaces the cloud-first
   workers in the current message, and only for that run. Then the [cloud rules](#cloud-rules)
   apply as well.
 - An OS-specific test runs now only when it can be automated without a real machine of that OS
-  (mocked platform behavior, or a CI runner of that OS). Otherwise add it to
-  [deferred OS checks](../../../docs/plans/backlog/deferred-os-checks.md) with its item ID, and
+  (mocked platform behavior, or a Windows or Linux CI runner). Otherwise open a `local-windows` or
+  `local-mac` issue with its item ID ([Local checks](local-ci.md)), and
   run that OS's whole list at once when a machine with it is available; meanwhile finish
   everything the current machine can do (maintainer, 2026-12-21). Reason: one batch per machine
   wastes no PC time and no check gets lost.
@@ -60,10 +60,10 @@ These rules apply only during an `orchestrator-cloud` run (maintainer, 2026-12-1
 - A local task needs that specific PC: installing a test release on it, its real user settings
   (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.hive`), backups to its `F:` drive, real host app
   sessions (Claude desktop, Codex, Antigravity), the Whale browser, or offline signing keys.
-- Each local task the cloud coordinator leaves is one GitHub issue labelled `local-task` with
-  exact steps, why it is local and what it blocks. When the PC is on, the maintainer reviews the
+- Each local task the cloud coordinator leaves is one GitHub issue labelled `local-windows` or
+  `local-mac` with exact steps, why it is local and what it blocks. When the PC is on, the maintainer reviews the
   open issues and approves; then an agent runs the approved tasks under the
-  [05](../05-security-safety.md) backup rules. Never run a `local-task` issue without that
+  [05](../05-security-safety.md) backup rules. Never run a local issue without that
   approval. Hand the maintainer only steps an agent cannot run ([Sessions](#sessions)).
 - A cloud scheduled coordinator may review and merge PRs into `develop` while the PC is off, each
   after review and green CI on the exact head SHA. It runs only while development is in progress
@@ -89,7 +89,7 @@ These rules apply only during an `orchestrator-cloud` run (maintainer, 2026-12-1
     listed as "unclaimed worker issues" in the coordinator's RUN END comment on the coordinator
     log, and the local coordinator fixes the routines. When the cloud coordinator stops for good,
     the routines to turn off are the coordinator and worker routines A, B and C.
-  - PC work: a `local-task` issue as above. When the PC is on, the local coordinator starts one
+  - PC work: a `local-windows` or `local-mac` issue as above. When the PC is on, the local coordinator starts one
     local worker session per approved issue, at medium effort in its own worktree. An issue that
     needs only the maintainer's own action, such as moving a signing key to USB, starts no session.
   - The issue body is the brief and stands alone (see [Sessions](#sessions)).
@@ -164,7 +164,7 @@ The split into two session roles is permanent.
   yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
   drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
   never park it in a plan or notes; under `orchestrator-cloud` a PC-only task alone waits as its
-  `local-task` issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
+  local issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
   merge. A step a safety check refused is no exception: never bypass the check; name the cause and
   ask once how to fix it for good. If permissions or the command changed since, try again before
   calling it blocked. Reason: a session handed over the same check three times, the last one after
@@ -265,7 +265,7 @@ this section says how.
   maintainer approval under `gate/release-approval`: do not ask again for the version or for its
   issue. Reason: the PC is off most of the time, and a test not yet verified there blocks stable.
 - Run it on that PC right after publication. Only when an `orchestrator-cloud` run published the
-  version while the PC is off, open one GitHub issue labelled `local-task` for the version with
+  version while the PC is off, open one GitHub issue labelled `local-windows` for the version with
   the steps below and run it the next time the PC is on; cloud work never waits for it
   ([Cloud rules](#cloud-rules)).
 - Run the steps in order and stop at the first failure; report it (on the issue, if any, and keep

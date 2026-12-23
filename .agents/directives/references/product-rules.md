@@ -59,7 +59,7 @@ work. Rules that a product document or shipped Skill owns live there; this file 
   the Hive plugin, the usage monitor running, and one new Claude session showing the Skill list
   and hooks.
 - Acceptance uses a dedicated test root on the real device, not a new OS account or a VM.
-- Passing GitHub-hosted macOS CI jobs replace a separate check on a real Mac.
+- macOS is checked on the maintainer's Mac before a stable release ([local checks](local-ci.md)).
 - A date-only display bug never gets its own test release; fix it in the next normal one.
 - Remove redundant or overlapping tests, CI and release checks when safety stays the same.
 - Public user docs show only the current stable; never show numbered-test install paths.

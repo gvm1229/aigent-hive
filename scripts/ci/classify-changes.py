@@ -5,11 +5,11 @@ Outputs two values:
 
 - scope: "documentation" when every changed path is human documentation that no
   build reads; otherwise "product".
-- platform: "full" when a product path can change what the Windows or macOS jobs
+- platform: "full" when a product path can change what the Windows jobs
   build or run; "skip" only when every product path is on the Linux-only list.
 
 Unknown paths are platform-relevant. A path must be listed here to skip the
-Windows and macOS jobs, so a new file never skips them by accident.
+Windows jobs, so a new file never skips them by accident.
 """
 from __future__ import annotations
 
@@ -74,6 +74,7 @@ LINUX_ONLY_SCRIPT_PATTERNS = (
     "scripts/evaluate-*.py",
     "scripts/extract-release-bundle.py",
     "scripts/generate-*.py",
+    "scripts/mac-local-checks.py",
     "scripts/human-documentation-style-allowlist.json",
     "scripts/make-*.py",
     "scripts/measure-*.py",
