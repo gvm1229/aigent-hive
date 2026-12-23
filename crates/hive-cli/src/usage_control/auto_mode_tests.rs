@@ -313,7 +313,7 @@ fn exhausted_limit_in_auto_reports_the_reset_and_stops_only_automatic_work() {
         .as_u64()
         .is_some());
     assert!(
-        result.message.contains("used up") && result.message.contains("resets in"),
+        result.message.contains("used up") && result.message.contains("It resets in about"),
         "{}",
         result.message
     );
@@ -322,6 +322,49 @@ fn exhausted_limit_in_auto_reports_the_reset_and_stops_only_automatic_work() {
         refusal.starts_with("hive.usage-auto-exhausted"),
         "{refusal}"
     );
+}
+
+/// UM-11: every judgment lets the typed request go on and says so. UM-12: without a current
+/// measurement neither the check nor the status recommends anything.
+#[test]
+fn um_11_and_um_12_the_check_advises_without_blocking_and_only_from_a_current_value() {
+    for (session, weekly, state) in [
+        ((90.0, 60), (80.0, 120), "large-now"),
+        ((30.0, 200), (80.0, 120), "small-only"),
+        ((90.0, 60), (30.0, 9_000), "defer-large"),
+        ((25.0, 20), (80.0, 120), "wait-reset"),
+    ] {
+        let fixture = fixture(None);
+        capture(
+            fixture.project.path(),
+            &[
+                ("session", 300, session.0, session.1),
+                ("weekly", 10_080, weekly.0, weekly.1),
+            ],
+        );
+        let result = enforce(&arguments(&fixture)).unwrap();
+        assert_eq!((result.code, result.exit_code), ("hive.usage-allowed", 0));
+        let data = result.data.unwrap();
+        assert_eq!(data["auto"]["state"], state);
+        let line = data["auto_notice"].as_str().unwrap();
+        assert!(line.contains("goes on as it is"), "{line}");
+        assert_eq!(status_data(&fixture)["auto_notice"], line);
+    }
+    // Past 15 minutes; a crossed line still holds automatic work back until its reset.
+    for age in [None, Some(1_000)] {
+        let fixture = fixture(None);
+        if let Some(age) = age {
+            capture_aged(
+                fixture.project.path(),
+                &[("session", 300, 3.0, 600), ("weekly", 10_080, 3.0, 6_000)],
+                age,
+            );
+        }
+        let result = enforce(&arguments(&fixture)).unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert!(result.data.unwrap().get("auto_notice").is_none());
+        assert!(status_data(&fixture).get("auto_notice").is_none());
+    }
 }
 
 /// UM-2: at or below the user's own thresholds no automatic work starts, whichever limit is

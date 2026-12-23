@@ -26,7 +26,8 @@ scheduled task or cloud-agent issue; the user calls `orchestrator-cloud` for tho
 
 Read the plan, split tasks, write briefs, give each PR a light review, run the merge queue, clean
 up, ask the user, and make a fix of a few lines in one file. Do not read or write large documents
-yourself; a worker does. Reason: your context is shared by every slot.
+yourself; a worker does. Reason: your context is shared by every slot. After each confirmed merge
+or finished task, wake-up turns too, report plan progress as "63% (24/38)" and the biggest one left.
 
 ## 3. Models
 

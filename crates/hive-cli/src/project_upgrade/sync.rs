@@ -10,6 +10,7 @@ use super::{
     read_bounded_optional, read_mergeable, BaseLedger, PackageRelation, ProjectEvidence,
     ProjectResult, BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES, MAX_LOCK_BYTES, OVERRIDES_PATH,
 };
+use crate::user_setup::SelectedHost;
 use cap_std::fs::Dir;
 use hive_core::project_store::{toml_string, Contents, Home, STORED};
 use hive_core::sha256_digest;
@@ -2128,13 +2129,28 @@ fn skipped_host_line() -> Option<String> {
     crate::user_install::pending_host::notice(&user_root, ko)
 }
 
-fn hook_line(target: &Path, result: &ProjectResult) -> Option<String> {
+/// What to do now with the usage that is left, when that advice changed (OV170-257).
+fn usage_advice_line(hook: Hook) -> Option<String> {
+    let host = match hook {
+        Hook::None => return None,
+        Hook::Claude => SelectedHost::Claude,
+        Hook::Codex => SelectedHost::Codex,
+        Hook::Antigravity => SelectedHost::Antigravity,
+    };
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    crate::usage_guard_tools::session_start_line(&user_root, host, crate::usage_guard_tools::now())
+}
+
+fn hook_line(target: &Path, result: &ProjectResult, hook: Hook) -> Option<String> {
     let lines = [
         session_line(target, result),
         usage_monitor_line(),
+        usage_advice_line(hook),
         skipped_host_line(),
-    ];
-    let lines = lines.into_iter().flatten().collect::<Vec<_>>();
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -2199,13 +2215,13 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         }
         // Hooks never block a session: the line is the whole output.
         Hook::Claude | Hook::Codex => {
-            if let Some(line) = hook_line(&parsed.target, &result) {
+            if let Some(line) = hook_line(&parsed.target, &result, parsed.hook) {
                 println!("{}", session_start_output(&line));
             }
             ExitCode::SUCCESS
         }
         Hook::Antigravity => {
-            match hook_line(&parsed.target, &result) {
+            match hook_line(&parsed.target, &result, parsed.hook) {
                 Some(line) => println!("{}", antigravity_session_start_output(&line)),
                 None => println!("{{}}"),
             }
