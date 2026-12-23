@@ -4365,7 +4365,7 @@ fn normalize_project_skill_policy(
     }
     if let Some(preferences) = effective_preferences.as_mut() {
         // Only an individually chosen list is frozen. Every other project follows the current
-        // Skills minus its exclusions, so a Skill added by an update reaches it (OV170-258).
+        // Skills minus its exclusions, so a Skill added by an update reaches it (OV170-259).
         let selection = match answers.skills.as_ref() {
             Some(skills) if answers.setup_mode == "custom" => Some(skills.clone()),
             _ => None,
@@ -11539,7 +11539,7 @@ mod tests {
         // The count includes amend-directive's rule-writing.md reference (OV170-077 S14), the
         // orchestrator (OV170-158), overclock (OV170-197), orchestrator-cloud (OV170-236) and
         // wrap-up (OV170-253) Skills, without the three Skills OV170-238 retired, and since
-        // OV170-258 project-setup, project-transition and custom-subagent-create.
+        // OV170-259 project-setup, project-transition and custom-subagent-create.
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
         assert_eq!(deletions.len(), 58 + upstream);
         assert!(deletions

@@ -21,7 +21,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:reset_already_dispatched#sha256:ff6de177c17f7b7868daede3f517735fb8ad8631dd54a1dd56eedc893fc481b0"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:detect_usage_reset#sha256:8a0c5ee9bfbcda062387b8880dfb7aaf5495db6084ed4ab96e766d863c0d27f5"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:official_recovery_signal#sha256:9be3db1cbda479edb89c17cbafb26b2b0d92c2e8a046fe3ff478ec05516b7364"
-  - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
+  - "repo:docs/decisions/reset-stop-boundary.md#sha256:3dce4e8783d5cfe01ec514a83ec58ff158a994ca4d0bda548fd6763ae7c3a52f"
   - "repo:docs/guides/installed-usage-guard.md#sha256:5db4a9dec6972398b8cf218565429528ccce5ca244bbd0c9dc1b6759425ec95d"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"
   - "repo:docs/research/release-0.13.0.md#sha256:6b143f2aa5a5a0f4f6a484412470eef818af07151a983edfab5c3988e5cf7840"
