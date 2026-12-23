@@ -38,7 +38,7 @@
 | 정식판 전 수정 | 23 | 3 | 88.5% |
 | 정식판 전 수정 2 | 7 | 5 | 58.3% |
 | 업데이트 경로 감사 결함 | 23 | 2 | 92.0% |
-| 갱신 실패 안내·계획 밖 작업 등록 | 12 | 2 | 85.7% |
+| 갱신 실패 안내·계획 밖 작업 등록 | 12 | 3 | 80.0% |
 | 전역 지식 오염 방지·고정 규칙 전달 | 4 | 0 | 100.0% |
 | 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
 | orchestrator 소스 Skill과 지침 | 6 | 0 | 100.0% |
@@ -46,7 +46,7 @@
 | 서명된 모델 표 | 3 | 2 | 60.0% |
 | 사용량 보호 auto 방식 | 16 | 8 | 66.7% |
 | 사용량 모니터 전환 | 0 | 5 | 0.0% |
-| **현재 범위 합계** | **166** | **42** | **79.8%** |
+| **현재 범위 합계** | **166** | **43** | **79.4%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -61,7 +61,7 @@
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–102`, `OV170-195` | 정식판 전 수정 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241` | 업데이트 경로 감사 결함 |
-| [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252` | 갱신 실패 안내·계획 밖 작업 등록 |
+| [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252,260` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108`, `OV170-242` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
