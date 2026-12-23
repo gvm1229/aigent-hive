@@ -186,6 +186,10 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.slot-released", "작업자 자리를 반환하고 끝난 작업으로 기록했습니다.", "The worker slot is free and the task is recorded as finished."),
     ("hive.slot-record-unavailable", "작업자 자리 기록을 둘 폴더가 없거나 열리지 않아 아무것도 바꾸지 않았습니다. 일반 프로젝트는 .hive 폴더에, Hive 소스 저장소는 .agents/work/orchestrator/record에 기록합니다.", "There is no folder for the slot record, or it cannot be opened, so nothing changed. A Hive project keeps it in its .hive folder; the Hive source repository keeps it in .agents/work/orchestrator/record."),
     ("hive.slot-record-locked", "다른 Hive 명령이 작업자 자리 기록을 오래 잠가 두어 아무것도 바꾸지 않았습니다. 잠시 뒤 다시 실행하세요.", "Another Hive command kept the slot record locked, so nothing changed. Run it again in a moment."),
+    ("hive.session-watch-found", "지휘 세션이 아직 모르는 세션이나 작업 폴더를 찾았습니다. 작업 범위를 맞춘 뒤 감시를 다시 시작하세요.", "Found a session or worktree the orchestrator does not know yet. Agree on scopes, then start the watch again."),
+    ("hive.session-watch-clear", "새로 나타난 세션이 없습니다.", "No new session appeared."),
+    ("hive.session-watch-unavailable", "Claude Code의 세션 기록에서 이 세션을 찾지 못해 자동 감시를 끕니다. 세션 목록을 직접 확인하세요.", "This session is missing from Claude Code's session files, so the automatic watch is off. Check the session list yourself."),
+    ("hive.session-watch-owner-ended", "지휘 세션의 프로그램이 끝나 감시를 멈췄습니다.", "The orchestrator's process ended, so the watch stopped."),
     ("hive.slot-task-done", "이미 끝난 작업이라 다시 실행하지 않습니다. 늦게 온 알림은 무시하세요.", "This task already finished and never runs again. Ignore any late notice for it."),
     // Problem reports.
     ("hive.report-preview", "문제 보고 자료를 미리 보았습니다. 대화 원문·비밀 정보·업로드는 포함하지 않습니다.", "Problem report previewed. It contains no conversation text, secrets or upload."),
