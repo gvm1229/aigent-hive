@@ -126,6 +126,12 @@ pub(super) fn complete(
         "preserved": ["user-content","project-files"]});
     data["effective_usage_policy"] = json!(policy);
     data["monitor_state"] = monitor;
+    // OV170-260: read from the record itself, since the setup worker's reply carries only the
+    // unverified hosts and their reasons.
+    let skipped = crate::user_install::pending_host::report(root);
+    if !skipped.is_empty() {
+        data["pending_host_refresh"] = Value::Object(skipped);
+    }
     data["resume_command"] = json!(result.next_action);
     data["to_version"] = json!(env!("CARGO_PKG_VERSION"));
     // OV170-052: an update from an install older than the migration guide points to it.

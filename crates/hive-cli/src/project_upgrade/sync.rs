@@ -2129,10 +2129,17 @@ fn usage_guard_line(target: &Path) -> Option<String> {
             remember_notice(target, &key);
             Some(line)
         });
-    match (stopped, undelivered) {
-        (Some(stopped), Some(undelivered)) => Some(format!("{stopped}\n{undelivered}")),
-        (stopped, undelivered) => stopped.or(undelivered),
-    }
+    let lines = [stopped, undelivered, skipped_host_line()];
+    let lines = lines.into_iter().flatten().collect::<Vec<_>>();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The hosts the last `hive update` skipped, named at every session start until one refreshes
+/// them (OV170-260).
+fn skipped_host_line() -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    crate::user_install::pending_host::notice(&user_root, ko)
 }
 
 fn hook_line(target: &Path, result: &ProjectResult) -> Option<String> {
@@ -2177,7 +2184,13 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 json!({}),
             )),
             Hook::Antigravity => println!("{{}}"),
-            Hook::Claude | Hook::Codex => {}
+            // Codex has no workspace hook, so only this one can name a skipped host here.
+            Hook::Codex => {
+                if let Some(line) = skipped_host_line() {
+                    println!("{}", session_start_output(&line));
+                }
+            }
+            Hook::Claude => {}
         }
         return ExitCode::SUCCESS;
     }

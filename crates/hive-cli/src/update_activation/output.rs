@@ -242,6 +242,11 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
     if let Some(line) = cleanup_guidance(data, ko) {
         lines.push(line);
     }
+    // OV170-260: a skipped host, the Hive version left in it and what to do.
+    lines.extend(crate::user_install::pending_host::lines(
+        &data["pending_host_refresh"],
+        ko,
+    ));
     // OV170-052: agents read this line; the guide itself is English for every language.
     if data["migration_guide"].is_object() && result.exit_code == 0 {
         lines.push(crate::migration::pointer_sentence(&data["migration_guide"]));

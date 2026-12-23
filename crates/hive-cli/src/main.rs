@@ -2525,7 +2525,13 @@ fn doctor() -> Result<(), String> {
         |_| serde_json::json!({"configured":false,"tools":[]}),
         |root| usage_guard_tools::status_report(&root),
     );
-    let (code, message, next_action) = doctor_monitor_message(&monitor);
+    // Read-only: hosts the last update skipped, with the Hive version left there (OV170-260).
+    let skipped = serde_json::Value::Object(
+        user_install::resolve_user_root_path()
+            .map(|root| user_install::pending_host::report(&root))
+            .unwrap_or_default(),
+    );
+    let (code, message, next_action) = doctor_message(&monitor, &skipped);
     emit_json_result(&ActionResult {
         schema_version: 1,
         action: "InspectInstallation",
@@ -2539,10 +2545,28 @@ fn doctor() -> Result<(), String> {
         data: Some(
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
             "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
-            "usage_monitor":monitor,"usage_guard_tools":tools}),
+            "usage_monitor":monitor,"usage_guard_tools":tools,"pending_host_refresh":skipped}),
         ),
     });
     Ok(())
+}
+
+/// The doctor summary: a skipped host first, since `hive update` also replaces an old monitor.
+fn doctor_message(
+    monitor: &serde_json::Value,
+    skipped: &serde_json::Value,
+) -> (&'static str, String, Option<String>) {
+    let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
+    let lines = user_install::pending_host::lines(skipped, korean);
+    if lines.is_empty() {
+        return doctor_monitor_message(monitor);
+    }
+    let (_, message, _) = doctor_monitor_message(monitor);
+    (
+        "hive.doctor-host-refresh-pending",
+        format!("{message}; the last update skipped at least one host"),
+        Some(lines.join("; ")),
+    )
 }
 
 /// The doctor summary: flags a usage monitor copy that is not this program's version.
@@ -2664,6 +2688,23 @@ mod tests {
             "doctor",
         );
         assert!(ko.contains("사용량 감시기 사본"), "{ko}");
+    }
+
+    #[test]
+    fn doctor_names_a_skipped_host_its_version_and_the_next_step() {
+        let monitor = serde_json::json!({"installed":false});
+        let skipped = serde_json::json!({"codex":{"reason":"silent",
+            "installed_version":"0.17.0-test.27","installed_version_exact":true,
+            "program_version":"0.17.0-test.28"}});
+        let (code, message, next) = super::doctor_message(&monitor, &skipped);
+        assert_eq!(code, "hive.doctor-host-refresh-pending");
+        assert!(message.contains("skipped"), "{message}");
+        let next = next.unwrap();
+        for part in ["codex", "0.17.0-test.27", "0.17.0-test.28", "hive update"] {
+            assert!(next.contains(part), "{next}");
+        }
+        let (code, ..) = super::doctor_message(&monitor, &serde_json::json!({}));
+        assert_eq!(code, "hive.doctor-complete");
     }
 
     fn message_for_render() -> String {

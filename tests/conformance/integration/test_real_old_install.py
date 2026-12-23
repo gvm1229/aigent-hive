@@ -117,7 +117,7 @@ state_path.write_text(json.dumps(state), encoding="utf-8")
 if command == "plugin marketplace list --json":
     entries = [{"name": "aigent-hive", "root": str(marketplace)}] if state["marketplace"] else []
     print(json.dumps({"marketplaces": entries}))
-elif command == "plugin list --json":
+elif command in {"plugin list --json", "plugin list --json --marketplace aigent-hive"}:
     installed = []
     if state["plugin"]:
         installed.append({
