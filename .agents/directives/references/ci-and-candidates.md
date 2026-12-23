@@ -7,8 +7,8 @@
   files are Markdown. Prose-only work uses documentation integration and starts no
   Rust, cross-platform, native package, runtime qualification, or candidate. Product work runs its
   affected lane, Linux conformance, and the smallest relevant Windows smoke (macOS: `local-ci.md`); full platforms
-  remain nightly or candidate evidence.
-- CI for a superseded PR or branch commit must cancel when a newer commit for that same PR or ref
+  stay nightly or candidate evidence.
+- CI for a superseded PR or branch commit must cancel when a newer commit for that PR or ref
   starts. Never apply cancellation to release publication, accepted public tests, or protected
   stable candidate workflows.
 - Cache only pinned dependencies per OS; never replace a test, lockfile contract, or artifact.
