@@ -451,13 +451,13 @@ else:
         self.assertEqual(harness["usage_stop_remaining_percent"], 17)
         self.assertEqual(
             harness["selected_project_skills"],
-            sorted(next(
-                suite["skills"]
-                for suite in read_yaml(
+            sorted(
+                name
+                for group in read_yaml(
                     REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml"
-                )["project_skill_suites"]
-                if suite["id"] == "daily-work"
-            )),
+                )["project_skill_groups"]
+                for name in group["skills"]
+            ),
         )
         self.assertEqual(harness["project_skill_policy_version"], 1)
         agents = (target / "AGENTS.md").read_text(encoding="utf-8")

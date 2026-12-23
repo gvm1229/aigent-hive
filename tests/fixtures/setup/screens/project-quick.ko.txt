@@ -36,8 +36,8 @@
 
 프로젝트 설정 미리보기
   선택한 대상에만 Hive 파일 작성. 사용자 파일 보존.
-  언어·문서·답변 방식은 전역 설정을 따르고, 기능은 프로젝트 권장 묶음을
-  사용합니다. 아래는 현재 적용값입니다.
+  언어·문서·답변 방식은 전역 설정을 따르고, 기능은 모두 켭니다. 나중에 추가되는
+  기능도 자동으로 켜집니다. 아래는 현재 적용값입니다.
 
 일반
   언어           : 한국어
@@ -51,14 +51,7 @@
   잔여량 기준    : 20
 
 기능
-  기능 묶음 : 개별 선택 30개
-              advisor, ai-slop-cleaner, aither, amend-directive, aphrodite,
-              apollon, artemis, athena, autonomous-workflow, demeter,
-              design-curate, eileithyia, hades, hephaistos, humanize-kor,
-              knowledge-capture, knowledge-manage, knowledge-recall,
-              orchestrator, orchestrator-cloud, overclock, poseidon,
-              product-update, project-refresh, prompt-refine, quick-answer,
-              research-best-practices, ship, usage-guard, wrap-up
+  기능 묶음 : 전체
   역할      : 없음
   선택 기능 : 없음
   후크      : 없음
@@ -74,7 +67,7 @@
   비공개 종류    : 없음
 
 변경 규모
-  변경 파일 수 : 131
+  변경 파일 수 : 140
 
 ------------------------------------------------------------------------
 이 변경을 적용할까요? [예/아니요, 기본: 아니요]

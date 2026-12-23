@@ -171,7 +171,7 @@ pub(super) fn seed_overrides(answers: &mut Value, global: &hive_render::GlobalPr
     });
     object
         .entry("skills")
-        .or_insert_with(|| json!({"mode":"individual","selected":global.selected_project_skills}));
+        .or_insert_with(|| json!({"mode":"all"}));
 }
 
 /// Preview of the effective project values, grouped into titled sections of `name: value` rows.
@@ -188,9 +188,9 @@ pub(super) fn preview<R: BufRead, W: Write>(
     if shown["setup_mode"] == "expedited" {
         lines.extend(layout::block(
             if korean {
-                "언어·문서·답변 방식은 전역 설정을 따르고, 기능은 프로젝트 권장 묶음을 사용합니다. 아래는 현재 적용값입니다."
+                "언어·문서·답변 방식은 전역 설정을 따르고, 기능은 모두 켭니다. 나중에 추가되는 기능도 자동으로 켜집니다. 아래는 현재 적용값입니다."
             } else {
-                "Language, documents, and response style inherit global settings; features use the project default bundle. Current effective values follow."
+                "Language, documents, and response style inherit global settings; every feature is on, and features added later turn on by themselves. Current effective values follow."
             },
             layout::INDENT,
         ));

@@ -5520,6 +5520,18 @@ mod tests {
         selected: Vec<String>,
         host: &str,
     ) -> hive_render::skill_delivery::VerifiedPlugins {
+        // A shorter list is an individual choice: a quick setup always has every Skill.
+        let quick = selected == hive_projection::project_default_skills().unwrap();
+        project_fixture(path, selected, host, quick)
+    }
+
+    fn project_fixture(
+        path: &Path,
+        selected: Vec<String>,
+        host: &str,
+        quick: bool,
+    ) -> hive_render::skill_delivery::VerifiedPlugins {
+        let individual = (!quick).then(|| selected.clone());
         let preferences = hive_render::GlobalProjectPreferences {
             codex_plugin_files: hive_render::skill_delivery::VerifiedPlugins::default(),
             interface_language: "en".to_owned(),
@@ -5540,6 +5552,13 @@ mod tests {
         let mut answers: Value =
             serde_yaml::from_slice(&fs::read(fixture.join("answers-base.yml")).unwrap()).unwrap();
         answers["primary_host"] = json!(host);
+        if let Some(selected) = individual {
+            answers["setup_mode"] = json!("custom");
+            answers["interface_language"] = json!("en");
+            answers["wiki"] = json!({"enabled": true, "language": "both"});
+            answers["persona"] = json!({"id": "balanced"});
+            answers["skills"] = json!({"mode": "individual", "selected": selected});
+        }
         let input = tempfile::NamedTempFile::new().unwrap();
         fs::write(input.path(), serde_json::to_vec(&answers).unwrap()).unwrap();
         let capabilities = fixture.join(if host == "codex" {
@@ -6348,7 +6367,7 @@ mod tests {
             .find(|line| line.starts_with("selected_project_skills = "))
             .unwrap()
             .to_owned();
-        let old = "selected_project_skills = [\"athena\", \"multi-goal\", \"orchestrator\", \"run\", \"team-execution\"]";
+        let old = "selected_project_skills = [\"athena\", \"autonomous-workflow\", \"multi-goal\", \"orchestrator\", \"run\", \"team-execution\"]";
         fs::write(&harness, settings.replace(&line, old)).unwrap();
         commit_all(&root);
 
@@ -6365,6 +6384,51 @@ mod tests {
         assert!(foreign.is_file());
         unfold_project_settings(&root).unwrap();
         assert!(fs::read_to_string(&harness).unwrap().contains(&line));
+    }
+
+    /// OV170-259: a quick-setup project made by an earlier test build has no Skill added since.
+    /// Sync brings the new Skill without a version step or a question.
+    #[test]
+    fn earlier_test_package_projects_gain_the_skills_added_since() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        project_fixture_with_skills(&root, hive_projection::project_default_skills().unwrap());
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        let test_build = format!("{}-test.1", env!("CARGO_PKG_VERSION"));
+        mark_base_from_package(&root, &test_build);
+
+        let folder = root.join(".agents/skills/wrap-up");
+        fs::remove_dir_all(&folder).unwrap();
+        let base = root.join(BASE_PATH);
+        let mut ledger: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
+        ledger["files"].as_array_mut().unwrap().retain(|file| {
+            !file["path"]
+                .as_str()
+                .unwrap()
+                .starts_with(".agents/skills/wrap-up/")
+        });
+        fs::write(&base, serde_json::to_vec(&ledger).unwrap()).unwrap();
+        mark_base_from_package(&root, &test_build);
+        let providers = root.join(hive_render::skill_delivery::PROVIDERS_PATH);
+        let mut record: hive_render::skill_delivery::SkillProviders =
+            serde_json::from_slice(&fs::read(&providers).unwrap()).unwrap();
+        record.local_skills.remove("wrap-up");
+        let mut bytes = serde_json::to_vec(&record).unwrap();
+        bytes.push(b'\n');
+        fs::write(&providers, bytes).unwrap();
+        let harness = root.join(".hive/config/harness.toml");
+        let settings = fs::read_to_string(&harness).unwrap();
+        assert!(settings.contains(", \"wrap-up\""));
+        fs::write(&harness, settings.replace(", \"wrap-up\"", "")).unwrap();
+        commit_all(&root);
+
+        let synced = sync::sync(&root).unwrap();
+        assert_eq!(synced.code, "hive.project-synced", "{:?}", synced.message);
+        assert!(folder.join("SKILL.md").is_file());
+        unfold_project_settings(&root).unwrap();
+        assert_eq!(fs::read_to_string(&harness).unwrap(), settings);
     }
 
     /// OV170-072: sync renames the project roster's old `[gods]` table inside the range only,
@@ -6743,7 +6807,13 @@ mod tests {
     }
 
     fn unselected_legacy_skill_fixture(root: &Path) -> Dir {
-        let _ = plugin_project_fixture(root);
+        // A quick setup from a release whose default list was shorter.
+        let _ = project_fixture(
+            root,
+            vec!["project-setup".to_owned(), "prompt-refine".to_owned()],
+            "codex",
+            true,
+        );
         let harness = root.join(".hive/config/harness.toml");
         let original = fs::read_to_string(&harness).unwrap();
         fs::write(
