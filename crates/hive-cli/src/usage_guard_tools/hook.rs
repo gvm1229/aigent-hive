@@ -14,7 +14,7 @@ use super::reading::{self, Limit, ToolReading};
 use super::{effective_limits, evaluate, korean, load_config, tool_name, Verdict};
 use crate::usage_control::AutoView;
 use crate::user_setup::{SelectedHost, UserSetupConfig};
-use hive_core::usage_guard::auto::{AutoBlock, AutoWindow};
+use hive_core::usage_guard::auto::{AutoBlock, AutoDecision, AutoWindow};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
@@ -223,53 +223,60 @@ fn subagent(
             return event.pass();
         }
     }
-    let guard = &config.usage_guard;
-    let five_hour_guarded = guard
+    let view = AutoView::from_preferences(&config.usage_guard, tool.as_str(), None, None);
+    match judge_stored(config, tool, stored, &view, now) {
+        Some(decision) => decision.block.map_or_else(
+            || event.pass(),
+            |block| deny(&held_reason(tool, &block, korean)),
+        ),
+        None => unknown_notice(event, korean),
+    }
+}
+
+/// Whether the stored reading is past the user's line in a limit that has not reset yet; its
+/// `block` names the limit. `None` when there is no such limit or it cannot be judged.
+pub(crate) fn judge_stored(
+    config: &UserSetupConfig,
+    tool: SelectedHost,
+    stored: Option<&ToolReading>,
+    view: &AutoView,
+    now: u64,
+) -> Option<AutoDecision> {
+    let five_hour_guarded = config
+        .usage_guard
         .host_windows
         .iter()
         .find_map(|(selected, windows)| (*selected == tool).then_some(windows.five_hour_limit))
         != Some(false);
-    let windows = stored.map_or_else(Vec::new, |stored| {
-        Limit::ALL
-            .into_iter()
-            .filter(|limit| *limit != Limit::FiveHour || five_hour_guarded)
-            .filter_map(|limit| {
-                let value = stored.limit(limit)?;
-                (value.resets_at_unix_seconds > now).then(|| AutoWindow {
-                    name: match limit {
-                        Limit::FiveHour => "session",
-                        Limit::Weekly => "weekly",
-                    }
-                    .to_owned(),
-                    quota_pool: None,
-                    window_minutes: Some(match limit {
-                        Limit::FiveHour => 300,
-                        Limit::Weekly => 10_080,
-                    }),
-                    remaining_percent: value.remaining_percent,
-                    resets_at_unix_seconds: value.resets_at_unix_seconds,
-                })
+    let stored = stored?;
+    let windows = Limit::ALL
+        .into_iter()
+        .filter(|limit| *limit != Limit::FiveHour || five_hour_guarded)
+        .filter_map(|limit| {
+            let value = stored.limit(limit)?;
+            (value.resets_at_unix_seconds > now).then(|| AutoWindow {
+                name: match limit {
+                    Limit::FiveHour => "session",
+                    Limit::Weekly => "weekly",
+                }
+                .to_owned(),
+                quota_pool: None,
+                window_minutes: Some(match limit {
+                    Limit::FiveHour => 300,
+                    Limit::Weekly => 10_080,
+                }),
+                remaining_percent: value.remaining_percent,
+                resets_at_unix_seconds: value.resets_at_unix_seconds,
             })
-            .collect::<Vec<_>>()
-    });
+        })
+        .collect::<Vec<_>>();
     if windows.is_empty() {
-        return unknown_notice(event, korean);
+        return None;
     }
-    let view = AutoView::from_preferences(guard, tool.as_str(), None, None);
-    match view.judge(&windows, &[], now) {
-        Ok(mut decision) => {
-            // A wait for the reset is pacing; here only the user's own line counts.
-            decision.wait = None;
-            decision
-                .hold_at_threshold(&windows, view.five_hour_threshold, None)
-                .block
-                .map_or_else(
-                    || event.pass(),
-                    |block| deny(&held_reason(tool, &block, korean)),
-                )
-        }
-        Err(_) => unknown_notice(event, korean),
-    }
+    let mut decision = view.judge(&windows, &[], now).ok()?;
+    // A wait for the reset is pacing; here only the user's own line counts.
+    decision.wait = None;
+    Some(decision.hold_at_threshold(&windows, view.five_hour_threshold, None))
 }
 
 /// The stored reading with the `rate_limits` of the hook input on top (OV170-240). Hive

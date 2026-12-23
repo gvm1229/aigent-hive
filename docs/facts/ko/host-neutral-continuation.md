@@ -9,7 +9,7 @@ summary: "Host 소유 Goal·task의 전체 차단 전 모든 미통과 criterion
 tags: [hooks, orchestration, v0-10]
 aliases: ["Continuation closure gate"]
 sources:
-  - "repo:crates/hive-cli/src/run.rs#sha256:b054a7e9b7a38abddf19ca04e5bf7f26ebe1a4767ab3cd0c4905e88eb626fc2d"
+  - "repo:crates/hive-cli/src/run.rs#sha256:b123e9fa6c825e74c3153bf3a755cf872c0719ed22ac239782ad0b3b46229c00"
   - "repo:crates/hive-core/src/run.rs#sha256:4e05150d763308cee74f08b96d03502c9a8daf589f7ea4b3bd5d8ec79bf9f133"
   - "repo:harness/project-bases/0.16.1/skills/verified-workflow/SKILL.md#sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6"
   - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:c7236622420bcf27c1c3f58d243da98723a4dffbc1b46fa9dc0c419648bacdba"

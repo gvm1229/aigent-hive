@@ -1,7 +1,7 @@
 //! OV170-240 A5: only an environment that cannot measure says so, once at setup and once at
 //! first use.
-use super::super::auto_mode::tests::{arguments, capture, fixture, Fixture, SESSION};
-use super::super::enforce_captured;
+use super::super::auto_mode::tests::{arguments, capture, capture_aged, fixture, Fixture, SESSION};
+use super::super::{automatic, enforce};
 use super::*;
 use crate::usage_guard_tools::reading::{Limit, ToolReading};
 use std::fs;
@@ -37,14 +37,38 @@ fn stored_reading(fixture: &Fixture, age: u64) {
 
 /// A direct `hive usage enforce` from the shell of `caller`.
 fn enforce_from(fixture: &Fixture, caller: Option<&str>) -> ActionResult {
-    let mut result = enforce_captured(
-        &arguments(fixture),
-        &mut super::super::EnforcementTrace::default(),
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    first_use(Some(fixture.user.path()), SESSION, caller, &mut result);
-    result
+    from_shell(caller.map(terminal), || {
+        enforce(&arguments(fixture)).unwrap()
+    })
+}
+
+fn terminal(session: &str) -> ClaudeShell {
+    ClaudeShell {
+        session: Some(session.to_owned()),
+        desktop: false,
+    }
+}
+
+/// `hive usage authorize` from `shell`.
+fn authorize_from(fixture: &Fixture, shell: Option<ClaudeShell>, kind: &str) -> ActionResult {
+    let words = [
+        "--kind",
+        kind,
+        "--task-id",
+        "work-1",
+        "--host",
+        "claude",
+        "--session-id",
+        SESSION,
+        "--process-id",
+        "1",
+        "--target",
+        fixture.project.path().to_str().unwrap(),
+        "--user-root",
+        fixture.user.path().to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    from_shell(shell, || automatic::run(&words).unwrap())
 }
 
 fn notice(result: &ActionResult) -> Option<&str> {
@@ -128,4 +152,116 @@ fn first_use_stays_quiet_without_proof_that_nothing_measures() {
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
     );
     assert!(notice(&enforce_from(&measured, Some(SESSION))).is_none());
+}
+
+/// OV170-246 (decision D6): where nothing can measure, every kind of automatic work gets a
+/// permit marked as unmeasured, and only the first start carries the notice.
+#[test]
+fn automatic_work_passes_with_one_notice_where_nothing_can_measure() {
+    let fixture = korean_fixture();
+    let mut notices = 0;
+    for kind in automatic::AutomaticKind::ALL {
+        let passed = authorize_from(&fixture, Some(terminal(SESSION)), kind.as_str());
+        assert_eq!(passed.code, automatic::AUTHORIZED, "{}", passed.message);
+        let data = passed.data.as_ref().unwrap();
+        let permit = &data["permit"];
+        assert_eq!(permit["usage_code"], "hive.usage-observation-warning");
+        assert_eq!(permit["measurement_digest"], "absent");
+        assert_eq!(permit["measurement_trust"], "unmeasured");
+        assert_eq!(permit["allowed_slots"], 3, "the usual worker limit");
+        assert_eq!(data["auto"]["allowed_slots"], 3);
+        if let Some(line) = notice(&passed) {
+            notices += 1;
+            assert!(line.starts_with(LINE), "{line}");
+            assert!(!line.contains("자리"), "{line}");
+            assert!(passed.message.ends_with(line), "{}", passed.message);
+        }
+    }
+    assert_eq!(notices, 1);
+    assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
+}
+
+/// Another screen's reading keeps `enforce` quiet, so the first automatic start says it.
+#[test]
+fn a_reading_from_another_screen_moves_the_notice_to_the_first_start() {
+    let fixture = korean_fixture();
+    stored_reading(&fixture, 3_600);
+    assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
+    let shell = Some(terminal(SESSION));
+    assert!(notice(&authorize_from(&fixture, shell.clone(), "slot")).is_some());
+    assert!(notice(&authorize_from(&fixture, shell, "slot")).is_none());
+}
+
+/// Without that evidence the relay is still required: the desktop app, which has `get_usage`
+/// (decision D5), a command outside this session's shell, and an old reading of this session.
+#[test]
+fn automatic_work_still_asks_for_a_measurement_where_one_can_come() {
+    let desktop = ClaudeShell {
+        desktop: true,
+        ..terminal(SESSION)
+    };
+    for shell in [Some(desktop.clone()), Some(terminal("another")), None] {
+        let fixture = korean_fixture();
+        let refused = authorize_from(&fixture, shell.clone(), "slot");
+        assert_eq!(refused.code, "hive.usage-relay-required", "{shell:?}");
+        assert_eq!(refused.exit_code, 3);
+        assert!(notice(&refused).is_none());
+    }
+    // The notice would be untrue there, and requested work goes on without it.
+    let fixture = korean_fixture();
+    let direct = from_shell(Some(desktop), || enforce(&arguments(&fixture)).unwrap());
+    assert_eq!(direct.exit_code, 0);
+    assert!(notice(&direct).is_none());
+
+    let old = korean_fixture();
+    let windows = [("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)];
+    capture_aged(old.project.path(), &windows, 121);
+    let refused = authorize_from(&old, Some(terminal(SESSION)), "slot");
+    assert_eq!(refused.code, "hive.usage-relay-required");
+}
+
+/// A version that does not name the session is judged by the Claude settings.
+#[test]
+fn an_unnamed_session_needs_the_settings_as_evidence() {
+    let unnamed = Some(ClaudeShell::default());
+    let blocked = korean_fixture();
+    settings(&blocked, r#"{"disableAllHooks": true}"#);
+    let passed = authorize_from(&blocked, unnamed.clone(), "slot");
+    assert_eq!(passed.code, automatic::AUTHORIZED, "{}", passed.message);
+    assert!(notice(&passed).unwrap().contains("disableAllHooks"));
+
+    let connected = korean_fixture();
+    settings(
+        &connected,
+        r#"{"statusLine": {"type": "command", "command": "hive usage statusline --host claude"}}"#,
+    );
+    let refused = authorize_from(&connected, unnamed, "slot");
+    assert_eq!(refused.code, "hive.usage-relay-required");
+}
+
+/// UM-2 stays: a measured value at or below the line refuses new automatic work in the same
+/// terminal, also when only another screen's reading shows it, and requested work goes on.
+#[test]
+fn a_measured_value_past_the_line_still_refuses_in_a_terminal() {
+    let measured = korean_fixture();
+    capture(
+        measured.project.path(),
+        &[("session", 300, 80.0, 120), ("weekly", 10_080, 20.0, 120)],
+    );
+    let elsewhere = korean_fixture();
+    let stored = ToolReading::new("claude", "claude-statusline", now() - 3_600).with_limit(
+        Limit::Weekly,
+        3.0,
+        now() + 86_400,
+    );
+    assert!(reading::write(elsewhere.user.path(), &stored).unwrap());
+    for fixture in [&measured, &elsewhere] {
+        for kind in automatic::AutomaticKind::ALL {
+            let refused = authorize_from(fixture, Some(terminal(SESSION)), kind.as_str());
+            assert_eq!(refused.code, "hive.usage-auto-weekly-floor", "{kind:?}");
+        }
+        let direct = enforce_from(fixture, Some(SESSION));
+        assert_eq!(direct.exit_code, 0);
+        assert!(notice(&direct).is_none());
+    }
 }

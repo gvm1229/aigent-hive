@@ -251,6 +251,27 @@ fn oc_2g_a_stale_relay_starts_nothing_under_overclock() {
     assert_eq!(repo.slot_count(), 0);
 }
 
+/// OC-2h (OV170-246): where nothing can measure, overclock keeps the usual worker limit.
+#[test]
+fn oc_2h_an_unmeasurable_terminal_keeps_the_worker_limit_under_overclock() {
+    let repo = ready();
+    forget_local_measurement(&repo);
+    let shell = crate::usage_control::ClaudeShell {
+        session: Some(TEST_SESSION.to_owned()),
+        desktop: false,
+    };
+    crate::usage_control::from_shell(Some(shell), || {
+        let on = turn_on(&repo, &[]);
+        assert_eq!(on["data"]["workers"]["measurement_cap"], 3, "{on}");
+        for task in ["w-1", "w-2", "w-3"] {
+            let claimed = owner_claim(&repo, task);
+            assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        }
+        let refused = owner_claim(&repo, "w-4");
+        assert_eq!(code(&refused), "hive.slot-usage-limit", "{refused}");
+    });
+}
+
 /// Design "유지": overclock lifts only the count limits. While it is on, `auto` still refuses a
 /// large task under `small-only` and defers a hard task while tiers are lowered, and neither
 /// refusal ends overclock.

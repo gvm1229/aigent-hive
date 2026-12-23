@@ -633,6 +633,36 @@ fn an_unmeasured_claim_says_how_to_relay_usage() {
     );
 }
 
+/// OV170-246 (decision D6): a terminal session that nothing can measure reserves its slots with
+/// one notice, and the worker limit still refuses the fourth.
+#[test]
+fn an_unmeasurable_terminal_claims_up_to_the_worker_limit_with_one_notice() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-guard")).unwrap();
+    let shell = crate::usage_control::ClaudeShell {
+        session: Some(TEST_SESSION.to_owned()),
+        desktop: false,
+    };
+    crate::usage_control::from_shell(Some(shell), || {
+        for (index, task) in ["t-1", "t-2", "t-3"].into_iter().enumerate() {
+            let claimed = repo.claim(1, task);
+            assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+            assert_eq!(
+                claimed["data"]["usage_code"],
+                "hive.usage-observation-warning"
+            );
+            let notice = claimed["data"]["unmeasured_notice"].as_str();
+            assert_eq!(notice.is_some(), index == 0, "{claimed}");
+            let message = claimed["message"].as_str().unwrap();
+            assert_eq!(message.contains("cannot be measured"), index == 0);
+        }
+        let refused = repo.claim(1, "t-4");
+        assert_eq!(code(&refused), "hive.slot-full", "{refused}");
+        assert_eq!(repo.slot_count(), 3);
+    });
+}
+
 /// OV170-240: a reservation returned as `never-started` ran nothing, so the task is claimed again
 /// without `--retry` and uses up no run. `done` and `cancelled` tasks still never run again.
 #[test]

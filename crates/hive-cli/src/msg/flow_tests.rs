@@ -611,6 +611,25 @@ fn msg_flow_steps_pass_the_automatic_usage_check() {
         !f.target.join(".hive/mediation/flows").exists(),
         "a refused start writes nothing"
     );
+    // OV170-246: a terminal session that nothing can measure queues the step with one notice.
+    let g = fixture();
+    std::fs::create_dir_all(g.target.join(".hive/config")).unwrap();
+    let project = ".hive/config/harness.toml";
+    std::fs::copy(f.target.join(project), g.target.join(project)).unwrap();
+    std::fs::copy(&setup, g.home.join(".hive/config/user-setup.yml")).unwrap();
+    let shell = crate::usage_control::ClaudeShell {
+        session: Some(session.to_owned()),
+        desktop: false,
+    };
+    let started = crate::usage_control::from_shell(Some(shell), || {
+        g.start(&["--session-id", session, "--process-id", "1"])
+    });
+    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
+    assert!(
+        started["data"]["unmeasured_notice"].is_string(),
+        "{started}"
+    );
+    assert_eq!(g.messages(), 1);
     crate::usage_control::write_test_capture(
         &f.target,
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],

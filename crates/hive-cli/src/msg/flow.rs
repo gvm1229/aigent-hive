@@ -420,8 +420,19 @@ fn usage_gate(
     };
     if let Some(checked) = checked {
         checked.authorization.spend().map_err(usage_refusal)?;
+        if let Some(line) = checked.authorization.unmeasured_notice() {
+            context.unmeasured_notice.replace(Some(line));
+        }
     }
     Ok(())
+}
+
+/// Add the notice [`usage_gate`] kept, if any, to the command's result.
+fn add_unmeasured_notice(context: &Context, result: &mut ActionResult) {
+    if let Some(line) = context.unmeasured_notice.take() {
+        result.message = format!("{}\n{line}", result.message);
+        result.data.get_or_insert_with(|| json!({}))["unmeasured_notice"] = json!(line);
+    }
 }
 
 /// Publish one step attempt: message (idempotent key), then step link, then message link.
@@ -918,6 +929,7 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
             "created_message": created, "waited": false}),
     );
     result.changed_paths = changed;
+    add_unmeasured_notice(&context, &mut result);
     Ok(result)
 }
 
@@ -963,6 +975,7 @@ fn advance_command(arguments: &[String]) -> Result<ActionResult, MsgError> {
             "waited": false}),
     );
     result.changed_paths = changed;
+    add_unmeasured_notice(&context, &mut result);
     Ok(result)
 }
 
@@ -1050,6 +1063,7 @@ fn requeue(arguments: &[String]) -> Result<ActionResult, MsgError> {
             "redispatched": false, "waited": false}),
     );
     result.changed_paths = changed;
+    add_unmeasured_notice(&context, &mut result);
     Ok(result)
 }
 
@@ -1083,6 +1097,7 @@ pub(super) fn after_ack(
             data["flow_error"] = json!({"code": error.code, "message": error.message});
         }
     }
+    add_unmeasured_notice(context, result);
     Ok(())
 }
 
