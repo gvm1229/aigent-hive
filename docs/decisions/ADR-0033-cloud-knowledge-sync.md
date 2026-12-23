@@ -39,10 +39,10 @@
 
 - 종단간 암호화 없음. 클라우드 프로젝트에 접근할 수 있는 사람은 기밀 표시 지식까지 열람 가능. 암호화는 PC마다 열쇠를 옮기는 단계가 필요해 첫 판에서 제외하고 올리기 전 화면에 고지
 - 무료 요금제([공식 요금표](https://supabase.com/pricing), 2026-12-24 확인): 활성 프로젝트 2개, 프로젝트당 DB 500MB, 1주일 동안 사용이 없으면 일시 정지
-- MongoDB: 등록한 IP에서만 접속 가능해 장소를 옮기면 동기화 중단 가능. HTTPS 자료 API 종료로 드라이버 추가 필요. [무료 한도](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/)는 0.5GB, 30일 동안 연결이 없으면 일시 정지. Supabase를 권장으로 표시하는 이유
+- MongoDB: 등록한 IP에서만 접속 가능해 장소를 옮기면 동기화 중단 가능. HTTPS 자료 API 종료로 약 12.5MB의 드라이버가 필요. 고른 사용자만 받는 별도 프로그램으로 제공. [무료 한도](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/)는 0.5GB, 30일 동안 연결이 없으면 일시 정지. 이 제약 때문에 Supabase를 권장으로 표시
 
 ## 근거
 
-[Supabase 실제 시험](../research/supabase-connection-2026-12-24.md) 통과. MongoDB는 문서만 확인, 실제 시험은 OV170-277.
+[Supabase 실제 시험](../research/supabase-connection-2026-12-24.md) 과 [MongoDB 실제 시험](../research/mongodb-atlas-connection-2026-12-24.md) 통과. 비용 원칙은 [ADR-0034](ADR-0034-never-spend-user-money.md).
 
 2026-12-24 확인: [OAuth 연동](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration) · [CLI 로그인](https://supabase.com/docs/reference/cli/supabase-login) · [API key](https://supabase.com/docs/guides/api/api-keys) · [MCP 범위 제한](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration/mcp-scoped-access) · [MongoDB MCP](https://www.mongodb.com/docs/mcp-server/overview/) · [자료 API 종료](https://www.mongodb.com/docs/atlas/app-services/data-api/) · [IP 등록](https://www.mongodb.com/docs/atlas/security/ip-access-list/)

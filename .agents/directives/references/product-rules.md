@@ -13,6 +13,10 @@ work. Rules that a product document or shipped Skill owns live there; this file 
 - Every feature must also work in Codex, with low Codex token use.
 - A secret's environment variable has one fixed name everywhere. Distinct secrets of the same
   kind each get their own purpose-specific name, never one general name.
+- Hive never does an action that costs the user money, even with the user's approval. It gives
+  the reason, the price, a free option and the official payment steps. The user pays and creates
+  the paid resource; then Hive only connects to it. Treat an unknown price as paid
+  ([ADR-0034](../../../docs/decisions/ADR-0034-never-spend-user-money.md)).
 - The project has one primary maintainer; maintainer decisions settle product direction.
 - Desktop app over CLI as the long-term Hive interface is a maintainer preference, tracked in the
   backlog, not a current commitment.
