@@ -5,7 +5,7 @@
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
-> 공개 시험: `0.17.0-test.25`
+> 공개 시험: `0.17.0-test.27`
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정
@@ -38,14 +38,14 @@
 | 정식판 전 수정 | 23 | 3 | 88.5% |
 | 정식판 전 수정 2 | 7 | 5 | 58.3% |
 | 업데이트 경로 감사 결함 | 23 | 2 | 92.0% |
-| 갱신 실패 안내·계획 밖 작업 등록 | 11 | 2 | 84.6% |
+| 갱신 실패 안내·계획 밖 작업 등록 | 11 | 3 | 78.6% |
 | 전역 지식 오염 방지·고정 규칙 전달 | 4 | 0 | 100.0% |
 | 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
 | orchestrator 소스 Skill과 지침 | 6 | 0 | 100.0% |
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 18 | 4 | 81.8% |
 | 서명된 모델 표 | 3 | 2 | 60.0% |
-| 사용량 보호 auto 방식 | 14 | 7 | 66.7% |
-| **현재 범위 합계** | **163** | **35** | **82.3%** |
+| 사용량 보호 auto 방식 | 14 | 10 | 58.3% |
+| **현재 범위 합계** | **163** | **39** | **80.7%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -60,13 +60,13 @@
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–102`, `OV170-195` | 정식판 전 수정 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241` | 업데이트 경로 감사 결함 |
-| [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248` | 갱신 실패 안내·계획 밖 작업 등록 |
+| [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108`, `OV170-242` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197`, `OV170-244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
-| [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246` | 사용량 보호 auto 방식 |
+| [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 보호 auto 방식 |
 
 ## 이전 근거
 
