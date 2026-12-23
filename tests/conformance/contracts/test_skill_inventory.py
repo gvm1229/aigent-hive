@@ -677,7 +677,7 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         self.assertEqual(
             list(json.loads(manifest.read_text(encoding="utf-8"))["hooks"]),
-            ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
+            ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolBatch", "Stop", "SessionEnd"],
         )
 
     def test_usage_guard_hooks_stop_only_from_a_fresh_reading_and_can_be_turned_off(self) -> None:
@@ -697,6 +697,28 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_guard_tools/hook.rs").read_text(encoding="utf-8")
         self.assertIn("HIVE_USAGE_GUARD_HOOK", text)
         for forbidden in ("Command::new(", "updatedInput", "additionalContext", "remember"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+
+    def test_wrap_up_reminder_hook_only_adds_text_and_is_registered_for_claude_only(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-258).
+        plugin = REPOSITORY_ROOT / "harness/plugins/aigent-hive"
+        manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        command = "hive usage monitor remind --host claude --event PostToolBatch --stdin-json 2>/dev/null || true"
+        self.assertEqual(
+            manifest["hooks"]["PostToolBatch"],
+            [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}],
+        )
+        # Codex and Antigravity follow only after the real check of the previous app.
+        for other in (".codex-plugin/plugin.json", "hooks.json"):
+            with self.subTest(other=other):
+                self.assertNotIn("monitor remind", (plugin / other).read_text(encoding="utf-8"))
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_monitor/reminder.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_WRAP_UP_REMINDER", text)
+        for forbidden in (
+            '"decision"', '"permissionDecision', '"block"', '"deny"', '"continue":',
+            "terminationBehavior", "stopReason", "updatedInput", "Command::new(",
+        ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)
 

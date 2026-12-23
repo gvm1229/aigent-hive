@@ -125,6 +125,10 @@ fn monitor_details(data: &Value, language: InterfaceLanguage, out: &mut String) 
     let _ = write!(out, "\n{running}: {}", yes_no(&data["controller_alive"]));
     let _ = write!(out, "\n{verified}: {}", yes_no(&data["monitoring_verified"]));
     let _ = write!(out, "\n{reading}: {health}");
+    let reminder = &data["wrap_up_reminder"]["claude"];
+    if let Some(line) = crate::usage_monitor::reminder::status_line(reminder, ko) {
+        let _ = write!(out, "\nClaude Code {line}");
+    }
 }
 
 fn effective_settings(settings: &Value, language: InterfaceLanguage, out: &mut String) {

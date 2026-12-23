@@ -11,6 +11,17 @@ from unittest import mock
 from scripts import plan_state as policy
 
 
+HOSTS = {
+    "Claude": "supported; evidence: [checked](../../research/claude.md)",
+    "Codex": "unverified; reason: no session was run; fallback: direct command",
+    "Antigravity": "unsupported; reason: no such hook; fallback: manual step",
+}
+
+
+def host_lines(**changes):
+    return "".join(f"> Host {name}: {value}\n" for name, value in {**HOSTS, **changes}.items() if value)
+
+
 class PlanStateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -29,8 +40,10 @@ class PlanStateTests(unittest.TestCase):
         p.write_text(value, encoding="utf-8", newline="\n")
         return p
 
-    def fragment(self, items, *, version="0.11.0", scope="product"):
-        return self.write("docs/plans/active/one.md", f"> Plan version: {version}\n> Scope: {scope}\n\n{items}")
+    def fragment(self, items, *, version="0.11.0", scope="product", hosts=None):
+        hosts = host_lines() if hosts is None else hosts
+        return self.write("docs/plans/active/one.md",
+                          f"> Plan version: {version}\n> Scope: {scope}\n{hosts}\n{items}")
 
     def evidence(self, text="Reviewed evidence\n", name="evidence.md"):
         relative = "docs/research/" + name
@@ -50,6 +63,37 @@ class PlanStateTests(unittest.TestCase):
         self.assertEqual(policy.repository_digest(binary, "docs/guide.pdf"),
                          hashlib.sha256(binary).hexdigest())
         self.assertNotEqual(policy.repository_digest(crlf, "docs/notes.md"), expected)
+
+    def test_product_fragment_requires_all_three_host_states(self):
+        item = "- [ ] [A-001] first\n  - state: agent-owned\n"
+        self.fragment(item)
+        self.assertEqual(set(policy.load_plan(self.root).criteria), {"A-001"})
+        for hosts in ("",
+                      host_lines(Codex="", Antigravity=""),
+                      host_lines(Antigravity=""),
+                      host_lines() + "> Host Codex: " + HOSTS["Codex"] + "\n",
+                      host_lines(Cursor=HOSTS["Codex"]),
+                      host_lines(Codex="supported"),
+                      host_lines(Codex="supported; evidence: Claude has it"),
+                      host_lines(Codex="unverified"),
+                      host_lines(Codex="unverified; reason: not run"),
+                      host_lines(Codex="unsupported; reason: ; fallback: manual"),
+                      host_lines(Codex="probably; reason: guess; fallback: none")):
+            with self.subTest(hosts=hosts):
+                self.fragment(item, hosts=hosts)
+                with self.assertRaisesRegex(policy.PlanError, "Host"): policy.load_plan(self.root)
+
+    def test_host_states_are_optional_only_for_older_or_nonproduct_fragments(self):
+        item = "- [ ] [A-001] first\n  - state: agent-owned\n"
+        self.fragment(item, scope="source", hosts="")
+        policy.load_plan(self.root)
+        with mock.patch.object(policy, "HOSTLESS_FRAGMENTS", {"docs/plans/active/one.md"}):
+            self.fragment(item, hosts="")
+            policy.load_plan(self.root)
+            self.fragment(item, hosts=host_lines(Antigravity=""))
+            with self.assertRaisesRegex(policy.PlanError, "Host"): policy.load_plan(self.root)
+        # The exemption list is closed: it may only shrink.
+        self.assertLessEqual(len(policy.HOSTLESS_FRAGMENTS), 15)
 
     def test_ignores_unregistered_historical_and_backlog_items(self):
         self.write("docs/plans/active/history.md", "- [x] [OLD-001] historical\n")

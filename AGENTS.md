@@ -1,7 +1,7 @@
 # Aigent Hive source
 
-Canonical entrypoint; `CLAUDE.md` and `GEMINI.md` redirect here. Rust CLI and provider-neutral
-local harness. Agent directives are English; human documentation is concise Korean.
+Canonical entrypoint (`CLAUDE.md`, `GEMINI.md` redirect here). Rust CLI and local
+harness for Claude, Codex and Antigravity. Agent directives are English; human docs are concise Korean.
 
 ## Always-on boundaries
 
@@ -11,6 +11,8 @@ local harness. Agent directives are English; human documentation is concise Kore
 - Preserve user/third-party bytes outside declared Hive paths and exact marker blocks.
 - Hosts own subscription-authenticated models/subagents; no provider API calls or credentials.
   Runtime ownership: 02.
+- Cover all three hosts from the first step: research, options, plans, code, acceptance. One
+  catalog proves only its host (`references/product-rules.md#host-coverage`).
 - Canonical Markdown and typed YAML/TOML; SQLite is disposable. Data ownership: 02.
 - Update/install/state/handoff: [upgrade contract](docs/architecture/upgrade-contract.md).
 - `gate/release-approval`: Stable tags, protected main integration, stable publication and stable installation need current
@@ -25,20 +27,18 @@ local harness. Agent directives are English; human documentation is concise Kore
   only in an explicit `orchestrator-cloud` run ([rule](.agents/directives/references/development-workflow.md#where-work-runs)).
 - Weigh every user request: accept it when it makes sense, ask whether a doubtful point is meant
   as written, and ask for context when underspecified. This check wins over no-question workflows. Every question
-  is self-contained: what is decided, why, what each choice does; never only a number, file or
-  earlier message to look up.
+  is self-contained: what is decided, why, what each choice does; never only a reference.
 - Use [PLAN](docs/state/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another. Never invent a later destination.
 - Before each push run `python scripts/dev-check.py quick`.
   Before branch creation/rename run `python scripts/branch-name.py check <name>`.
-  Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
 - A blocked, silent or faulty check stops that step: fix it first or ask; never skip it.
 
 ## Read by phase
 
-First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md) (before edits, delegation or automatic dispatch).
+First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md).
 Then read only matching rows; linked references are conditional.
-Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
+Bare directive filenames mean `.agents/directives/`; other unlinked paths are repo-relative.
 
 | When | Owner |
 | --- | --- |

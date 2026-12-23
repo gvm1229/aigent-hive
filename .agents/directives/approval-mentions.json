@@ -28,10 +28,6 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/)."
-    },
-    {
-      "path": "AGENTS.md",
       "text": "- A blocked, silent or faulty check stops that step: fix it first or ask; never skip it."
     },
     {
@@ -441,6 +437,10 @@
     {
       "path": ".agents/directives/references/planning-contract.md",
       "text": "a new material choice or authority, not for already authorized implementation."
+    },
+    {
+      "path": ".agents/directives/references/product-rules.md",
+      "text": "- Hive never does an action that costs the user money, even with the user's approval. It gives"
     },
     {
       "path": ".agents/directives/references/product-rules.md",

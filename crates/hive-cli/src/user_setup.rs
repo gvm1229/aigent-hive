@@ -33,7 +33,7 @@ mod progress_store;
 mod projection_journal;
 mod setup_engine;
 mod usage_preferences;
-pub(crate) use usage_preferences::UsageGuardPreferences;
+pub(crate) use usage_preferences::{UsageGuardPreferences, WrapUpReminder};
 
 pub(crate) fn run_apply_worker() -> ExitCode {
     setup_engine::run_apply_worker()

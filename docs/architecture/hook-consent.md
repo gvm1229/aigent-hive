@@ -219,6 +219,19 @@ Hook 금지 기능:
 - 근거: 사용자가 말하지 않아도 작업마다 인계하라는 유지관리자 요구([OV170-239](../research/overhaul/OV170-239.md))
 - 계약 시험: 훅 명령 고정, 계속 실행·대화 읽기 코드 0건
 
+명시 예외(0.17.0, OV170-258): Claude 플러그인 선언의 마무리 알림 훅 1개(`PostToolBatch`).
+
+- 동작: `hive usage monitor remind --host claude --event PostToolBatch`. 저장된 사용량 값이 정한 단계에 닿았을 때만 줄이기·마무리·유료 사용 확인을 부탁하는 글을 `additionalContext`로 추가. 같은 단계는 세션당 한 번, 마무리와 유료 사용 단계는 작업이 이어지는 동안 10분마다 다시
+- 성격: 부탁이며 강제 아님. 사용자가 계속하라고 하면 그 말이 우선이고, `hive usage monitor continue --session <id>` 뒤에는 그 세션의 초기화 전까지 같은 알림 0건
+- 읽는 값: 훅 입력의 세션 ID·하위 에이전트 ID·폴더와 저장된 사용량 기록. 요청 글·도구 입력·도구 결과의 저장과 판단 없음
+- 쓰기: 세션마다 `~/.hive/runtime/usage-reminders/`의 기록 1개(단계와 시각, 세션 ID는 지문만). 14일 지난 기록은 자동 삭제
+- 금지 유지: `decision`·`permissionDecision`·`continue`·`terminationBehavior` 출력, 입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
+- 실패: 빈 답 `{}`과 종료 코드 0
+- 동의: 사용량 모니터를 켠 사용자에게 기본 활성. 설정 질문, `HIVE_WRAP_UP_REMINDER=off` 또는 플러그인 비활성화로 끄기
+- Codex·Antigravity: 출력 형식만 준비, 훅 등록 없음
+- 근거: 한도를 다 쓰기 전에 AI 에이전트에게 마무리를 부탁하라는 유지관리자 요구([OV170-258](../research/overhaul/OV170-258.md))
+- 계약 시험: 훅 명령 1개 고정, 도구·요청·턴을 멈추는 출력 0건
+
 명시 예외(0.17.0, OV170-263): Claude 플러그인 선언의 세션 제목 훅 1개(`UserPromptSubmit`).
 
 - 동작: `hive session title-hook`. 사용자 메시지가 `/aigent-hive:orchestrator`나 `/orchestrator`로 시작할 때만 `sessionTitle`로 제목 앞에 `[orchestrator] ` 추가. 이미 붙은 제목은 그대로 유지

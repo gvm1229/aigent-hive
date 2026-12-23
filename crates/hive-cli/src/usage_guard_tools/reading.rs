@@ -70,6 +70,9 @@ pub(crate) struct ToolReading {
     pub(crate) observed_at_unix_seconds: u64,
     /// Keyed by [`Limit::as_str`]. A limit the source does not report is absent.
     pub(crate) limits: BTreeMap<String, LimitReading>,
+    /// Whether paid usage beyond the plan is on, only when this source said so (OV170-258).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) paid_usage_on: Option<bool>,
 }
 
 impl ToolReading {
@@ -80,6 +83,7 @@ impl ToolReading {
             source: source.to_owned(),
             observed_at_unix_seconds: observed_at,
             limits: BTreeMap::new(),
+            paid_usage_on: None,
         }
     }
 
