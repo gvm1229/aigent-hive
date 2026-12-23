@@ -22,6 +22,8 @@ USAGE:
         --outcome done|never-started|failed|cancelled [--pull-request <ref>]
     hive session slot release --target <dir> --host <host>
         --session-id <id> --generation <n> --slot <n>
+    hive session slot watch --target <dir> --host <host>
+        --session-id <id> --generation <n> [--once] [--user-root <home>]
 
 Every form accepts --output json. <host> is codex, claude or antigravity.
 
@@ -38,7 +40,8 @@ lighter --difficulty), and gives a Claude model whose own limit is unknown
 at most 2 slots. The largest generation owns the record.
 takeover makes the next generation (--generation 0 when there is none);
 of two at the same time only one succeeds. Another live owner refuses it
-until --previous-owner-ended says the host session list shows it ended.
+until --previous-owner-ended says the host session list shows it ended, or
+that the user moved command and the owner confirmed it stopped commanding.
 claim runs the automatic-dispatch usage check, spends its permit and
 returns a ticket once. confirm-launch, update and release need the ticket,
 and a ticket from an older generation changes nothing. A worker runs
@@ -48,4 +51,11 @@ recorded worktree or branch remains. Finished tasks stay recorded without
 a time limit, so a late notice for one is ignored and the task never
 runs again; --retry starts a failed task once more, up to 3 runs. A task
 released as never-started ran nothing, so claim takes it again as it is.
+watch looks every 60 seconds, without any model use, for sessions of this
+repository the orchestrator was not told about yet, and ends when it finds
+one: run it in the background, answer what it names, start it again. --once
+looks once. It reads the session files Claude Code and Codex keep under
+--user-root (Codex: active in the last 10 minutes) and new Git worktrees;
+Antigravity sessions show only through a new worktree. It stops when the
+orchestrator's process ends or another generation takes over.
 Exit codes: 0 done, 2 usage error, 3 refused (nothing changed).

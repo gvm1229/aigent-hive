@@ -295,6 +295,16 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 # OV170-262: the commanding session reports progress as a percentage.
                 "After each confirmed merge or finished task, wake-up turns too, report plan progress as "
                 '"63% (24/38)" and the biggest one left.',
+                # OV170-265: the commanding session coordinates every other live session of the project.
+                "When another live session commands, ask the user once whether command moves here; if not, work alone",
+                "it confirmed it stopped commanding; then send its workers their new tickets",
+                "Message each live session of this project outside the record: you coordinate now; ask its task, branch and files",
+                "Agree scopes so no two edit the same files; merges and new tasks go through you",
+                "its user's words win: never stop, archive or edit it",
+                "keep workers off its files and tell the user",
+                # OV170-266: a background command, not the model, looks for new sessions.
+                "keep a background `hive session slot watch` armed: it looks every 60 seconds without model use",
+                "run `--once` each pass",
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()

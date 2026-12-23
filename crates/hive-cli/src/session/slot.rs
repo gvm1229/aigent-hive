@@ -44,6 +44,9 @@ pub(crate) mod context;
 #[path = "slot_dashboard.rs"]
 mod dashboard;
 
+#[path = "slot_watch.rs"]
+mod watch;
+
 /// OV170-235: the record's folder in the Hive source repository, which never gets `.hive/`.
 /// Git ignores `.agents/work/`; the `record` folder keeps the record apart from any notes an
 /// orchestrator kept by hand in `.agents/work/orchestrator/`.
@@ -72,6 +75,7 @@ enum Action {
     Verify,
     Update,
     Release,
+    Watch,
 }
 
 impl Action {
@@ -84,11 +88,13 @@ impl Action {
             Self::Verify => "SlotVerify",
             Self::Update => "SlotUpdate",
             Self::Release => "SlotRelease",
+            Self::Watch => "SlotWatch",
         }
     }
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // each is one command-line flag
 struct Arguments {
     target: PathBuf,
     host: Option<String>,
@@ -111,6 +117,7 @@ struct Arguments {
     retry: bool,
     hard: bool,
     previous_owner_ended: bool,
+    once: bool,
 }
 
 pub(super) fn run(arguments: &[String]) -> ExitCode {
@@ -157,9 +164,10 @@ fn parse_action(value: Option<&str>) -> Result<Action, String> {
         Some("verify") => Action::Verify,
         Some("update") => Action::Update,
         Some("release") => Action::Release,
+        Some("watch") => Action::Watch,
         _ => {
             return Err(
-                "session slot requires status, takeover, claim, confirm-launch, verify, update, or release"
+                "session slot requires status, takeover, claim, confirm-launch, verify, update, release, or watch"
                     .to_owned(),
             )
         }
@@ -220,6 +228,15 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--slot",
             "--output",
         ],
+        Action::Watch => &[
+            "--target",
+            "--host",
+            "--session-id",
+            "--generation",
+            "--user-root",
+            "--once",
+            "--output",
+        ],
     }
 }
 
@@ -262,10 +279,14 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
                 "unknown session slot {option} option for this action"
             ));
         }
-        if matches!(option, "--retry" | "--hard" | "--previous-owner-ended") {
+        if matches!(
+            option,
+            "--retry" | "--hard" | "--previous-owner-ended" | "--once"
+        ) {
             let flag = match option {
                 "--retry" => &mut parsed.retry,
                 "--hard" => &mut parsed.hard,
+                "--once" => &mut parsed.once,
                 _ => &mut parsed.previous_owner_ended,
             };
             if *flag {
@@ -372,6 +393,7 @@ fn require(action: Action, parsed: &Arguments) -> Result<(), String> {
     match action {
         Action::Status => Ok(()),
         Action::Takeover => identity(true),
+        Action::Watch => identity(false),
         Action::Claim => {
             identity(true)?;
             if parsed.task.is_none() {
@@ -1168,7 +1190,7 @@ fn failure(
 }
 
 const SINGLE_AGENT: &str =
-    "work as a single agent and start no worker; take over only after the host session list shows the owner ended";
+    "work as a single agent and start no worker; take over only after the host session list shows the owner ended, or the user moved command here and the owner confirmed it stopped commanding";
 const STOP_WORKER: &str =
     "stop without editing and report: this reservation belongs to an older generation or was released";
 
@@ -1191,6 +1213,10 @@ impl<'a> Record<'a> {
 }
 
 fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionResult, String> {
+    // The watch takes the record lock once per pass, never while it waits.
+    if action == Action::Watch {
+        return watch::run(arguments);
+    }
     let checkout = resolve_checkout(&arguments.target)?;
     let root = match open_record(&checkout) {
         Ok(root) => root,
@@ -1216,7 +1242,7 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
 /// The generation a slot command acts for, which renews overclock's lease (OV170-197).
 fn command_generation(action: Action, arguments: &Arguments) -> Option<u32> {
     match action {
-        Action::Status | Action::Takeover => None,
+        Action::Status | Action::Takeover | Action::Watch => None,
         Action::Claim | Action::Release if arguments.ticket.is_none() => arguments.generation,
         _ => arguments
             .ticket
@@ -1240,6 +1266,7 @@ fn act(
         }
         Action::Release if arguments.slot.is_some() => release_orphan(record, arguments),
         Action::Release => with_ticket(record, action, arguments),
+        Action::Watch => Err("the watch runs without the record lock".to_owned()),
     }
 }
 
