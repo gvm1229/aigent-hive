@@ -2075,6 +2075,10 @@ fn execute_answers(
                         &resolved_skills,
                     ) {
                         Ok(_) => {
+                            super::user_install::pending_host::record_package(
+                                &arguments.root_cap,
+                                host.as_str(),
+                            );
                             let _ = super::user_install::pending_host::clear(
                                 &arguments.user_root,
                                 *host,
@@ -2084,6 +2088,9 @@ fn execute_answers(
                         Err(error)
                             if skippable_unresponsive_host(&arguments.user_root, *host, &error) =>
                         {
+                            // OV170-260: recorded like the other skipped hosts, so the next
+                            // update retries it and the user can still see it later.
+                            skipped.push(*host);
                             unverified_hosts
                                 .push((*host, host_failure_reason(&arguments.user_root, &error)));
                             continue;
@@ -2133,6 +2140,14 @@ fn execute_answers(
                                 skipped.push(*host);
                             } else {
                                 apply_failed = true;
+                                if super::user_install::is_unresponsive_host_probe(&primary)
+                                    && super::user_install::pending_host::was_installed(
+                                        &arguments.user_root,
+                                        *host,
+                                    )
+                                {
+                                    skipped.push(*host);
+                                }
                             }
                             unverified_hosts
                                 .push((*host, host_failure_reason(&arguments.user_root, &primary)));
@@ -2309,10 +2324,9 @@ fn park_skipped_hosts(user_root: &Path, result: &mut ActionResult, skipped: &[Se
             .map_or_else(String::new, |(_, reason)| reason.clone());
         let entry = match super::user_install::pending_host::park(user_root, *host, &reason, &hint)
         {
-            Ok(set_aside) => {
-                json!({"reason":reason,"next":hint,"older_hive_copy_set_aside":set_aside,
-                "marker":".hive/install/pending-host-refresh.json"})
-            }
+            Ok(_) => super::user_install::pending_host::report(user_root)
+                .remove(host.as_str())
+                .unwrap_or_default(),
             Err(error) => json!({"reason":reason,"next":hint,"marker_error":error}),
         };
         pending.insert(host.as_str().to_owned(), entry);
@@ -2345,6 +2359,27 @@ pub(crate) fn refresh_catalog_after_wiki_on(
     true
 }
 
+/// Why an update skipped a host, read back from its recorded reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SkipKind {
+    Unresponsive,
+    Locked,
+    Missing,
+    Other,
+}
+
+pub(crate) fn skip_kind(reason: &str) -> SkipKind {
+    if reason == HOST_UNRESPONSIVE {
+        SkipKind::Unresponsive
+    } else if reason == HOST_FOLDER_LOCKED {
+        SkipKind::Locked
+    } else if super::user_install::is_missing_host_executable(reason) {
+        SkipKind::Missing
+    } else {
+        SkipKind::Other
+    }
+}
+
 /// A host CLI that never answers a read-only probe must not block the other hosts.
 /// Skip it only while it has no open Hive transaction, so nothing of it changed.
 fn skippable_unresponsive_host(user_root: &Path, host: SelectedHost, message: &str) -> bool {
@@ -2375,13 +2410,18 @@ pub(crate) fn retry_pending_hosts(user_root: &Path) {
     let Ok(Some((config, resolved))) = resolved_operational_skills(&root) else {
         return;
     };
-    for (host, _) in pending {
+    for (host, reason) in pending {
         if !config.selected_hosts.contains(&host) {
             let _ = pending_host::restore(user_root, host);
             let _ = pending_host::clear(user_root, host);
             continue;
         }
         if !pending_host::executable_available(host) || pending_host::stage_locked(user_root, host)
+        {
+            continue;
+        }
+        if skip_kind(&reason) == SkipKind::Unresponsive
+            && !pending_host::claim_daily_retry(user_root, host)
         {
             continue;
         }
@@ -2441,7 +2481,7 @@ fn isolate_failed_host_using(
 fn host_failure_reason(user_root: &Path, error: &str) -> String {
     const LIMIT: usize = 240;
     if super::user_install::is_unresponsive_host_probe(error) {
-        return "its read-only state check gave no readable answer in time".to_owned();
+        return HOST_UNRESPONSIVE.to_owned();
     }
     if host_folder_locked(error) {
         return HOST_FOLDER_LOCKED.to_owned();
@@ -2514,6 +2554,8 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
 fn host_folder_locked(error: &str) -> bool {
     error.contains("reason=host-folder-locked") || crate::user_install::file_locked_or_busy(error)
 }
+
+const HOST_UNRESPONSIVE: &str = "its read-only state check gave no readable answer in time";
 
 const HOST_FOLDER_LOCKED: &str =
     "host-folder-locked: the host app held its own files open (Access is denied or in use)";
