@@ -1168,7 +1168,7 @@ fn failure(
 }
 
 const SINGLE_AGENT: &str =
-    "work as a single agent and start no worker; take over only after the host session list shows the owner ended";
+    "work as a single agent and start no worker; take over only after the host session list shows the owner ended, or the user moved command here and the owner confirmed it stopped commanding";
 const STOP_WORKER: &str =
     "stop without editing and report: this reservation belongs to an older generation or was released";
 

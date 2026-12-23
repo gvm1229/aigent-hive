@@ -1,5 +1,6 @@
 //! A selected host Hive could not refresh during `hive update`: its app is gone (no
-//! executable) or it held its own files open (`reason=host-folder-locked`).
+//! executable), it held its own files open (`reason=host-folder-locked`) or it did not answer
+//! the read-only state check in time (OV170-260).
 //!
 //! The update finishes without that host, so Hive's own copy of the host plugin
 //! (`.hive/marketplaces/<host>/plugins/aigent-hive`) would stay at the older release. Hive never
@@ -8,16 +9,23 @@
 //! inside `.hive/install` so no older guidance stays where Hive installs it. The next
 //! `hive update`, or the next ordinary command once the host is usable again, puts the copy back
 //! (its ownership record still names those bytes), refreshes the host and clears the marker.
+//! A host that did not answer can hold a command for the whole probe timeout, so ordinary
+//! commands try it once a day; `hive update` always tries it.
 
 use std::path::{Path, PathBuf};
 
 use cap_std::fs::Dir;
 use serde_json::{json, Value};
 
-use crate::user_setup::SelectedHost;
+use crate::user_setup::{SelectedHost, SkipKind};
 
 const MARKER: &str = ".hive/install/pending-host-refresh.json";
 const PARKED: &str = ".hive/install/pending-host-refresh";
+/// The exact package version (`0.17.0-test.N`) behind each host's ownership record, which
+/// names only the product version. An entry counts only while its record's digest matches.
+const PACKAGES: &str = ".hive/install/host-packages.json";
+const PACKAGE_VERSION: &str = env!("HIVE_PACKAGE_VERSION");
+const RETRY_WAIT_SECONDS: u64 = 24 * 60 * 60;
 const LIMIT: u64 = 64 * 1024;
 
 fn name(host: SelectedHost) -> &'static str {
@@ -66,14 +74,71 @@ fn write_marker(root: &Dir, before: Option<&[u8]>, value: &Value) -> Result<(), 
     super::replace_user_setup_file(root, Path::new(MARKER), before, after.as_deref())
 }
 
+fn ownership_record(root: &Dir, host: &str) -> Result<Option<Vec<u8>>, String> {
+    let path = PathBuf::from(format!(".hive/install/{host}.json"));
+    super::read_user_setup_file(root, &path, 4 * 1024 * 1024)
+}
+
 fn installed_release(root: &Dir, host: SelectedHost) -> Result<Option<String>, String> {
-    let path = PathBuf::from(format!(".hive/install/{}.json", name(host)));
-    let Some(bytes) = super::read_user_setup_file(root, &path, 4 * 1024 * 1024)? else {
+    let Some(bytes) = ownership_record(root, name(host))? else {
         return Ok(None);
     };
     let manifest: Value = serde_json::from_slice(&bytes)
         .map_err(|_| format!("{} ownership record is not valid JSON", name(host)))?;
     Ok(manifest["product_version"].as_str().map(str::to_owned))
+}
+
+fn read_packages(root: &Dir) -> (Option<Vec<u8>>, Value) {
+    let bytes = super::read_user_setup_file(root, Path::new(PACKAGES), LIMIT)
+        .ok()
+        .flatten();
+    let value = bytes
+        .as_deref()
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .filter(|value| value["schema_version"] == 1 && value["hosts"].is_object())
+        .unwrap_or_else(|| json!({"schema_version":1,"hosts":{}}));
+    (bytes, value)
+}
+
+/// This program's files are installed and verified for `host`: note its exact version. The
+/// note is derived state; when it cannot be written the product version is shown instead.
+pub(crate) fn record_package(root: &Dir, host: &str) {
+    let Ok(Some(record)) = ownership_record(root, host) else {
+        return;
+    };
+    let (before, mut packages) = read_packages(root);
+    packages["hosts"][host] = json!({
+        "package_version": PACKAGE_VERSION,
+        "record_digest": super::sha256_digest(&record),
+    });
+    let Ok(mut after) = serde_json::to_vec_pretty(&packages) else {
+        return;
+    };
+    after.push(b'\n');
+    if before.as_deref() != Some(after.as_slice()) {
+        let _ = super::replace_user_setup_file(
+            root,
+            Path::new(PACKAGES),
+            before.as_deref(),
+            Some(&after),
+        );
+    }
+}
+
+/// The exact version of the installed Hive copy, when its note still matches its record.
+fn installed_package(root: &Dir, host: SelectedHost) -> Option<String> {
+    let record = ownership_record(root, name(host)).ok().flatten()?;
+    let (_, packages) = read_packages(root);
+    let entry = &packages["hosts"][name(host)];
+    (entry["record_digest"] == super::sha256_digest(&record))
+        .then(|| entry["package_version"].as_str().map(str::to_owned))
+        .flatten()
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 fn is_dir(root: &Dir, path: &Path) -> bool {
@@ -91,9 +156,16 @@ pub(crate) fn park(
 ) -> Result<bool, String> {
     let root = open(user_root)?;
     let release = installed_release(&root, host)?;
-    let stale = release
-        .as_deref()
-        .is_some_and(|release| release != env!("CARGO_PKG_VERSION"));
+    let package = installed_package(&root, host);
+    // Without an exact version, the same product version is not proven older.
+    let stale = package.as_deref().map_or_else(
+        || {
+            release
+                .as_deref()
+                .is_some_and(|release| release != env!("CARGO_PKG_VERSION"))
+        },
+        |package| package != PACKAGE_VERSION,
+    );
     let mut set_aside = false;
     if stale
         && host == SelectedHost::Antigravity
@@ -113,6 +185,8 @@ pub(crate) fn park(
         "reason": reason,
         "next": hint,
         "installed_release": release,
+        "installed_package": package,
+        "attempted_at": now(),
         "stale_hive_copy": source(host),
         "set_aside": set_aside,
         "set_aside_at": set_aside.then(|| parked(host)),
@@ -147,6 +221,107 @@ pub(crate) fn pending(user_root: &Path) -> Vec<(SelectedHost, String)> {
     .collect()
 }
 
+/// Whether an ordinary command may try a silent host again now, once a day. The try is noted
+/// first, so a command the user interrupts during the long wait does not repeat it.
+pub(crate) fn claim_daily_retry(user_root: &Path, host: SelectedHost) -> bool {
+    claim_daily_retry_at(user_root, host, now())
+}
+
+fn claim_daily_retry_at(user_root: &Path, host: SelectedHost, now: u64) -> bool {
+    let Ok(root) = open(user_root) else {
+        return false;
+    };
+    let Ok((before, mut marker)) = read_marker(&root) else {
+        return false;
+    };
+    let entry = &mut marker["hosts"][name(host)];
+    // A time in the future (the clock was set back) does not postpone the retry.
+    let waiting = entry["attempted_at"]
+        .as_u64()
+        .and_then(|attempted| now.checked_sub(attempted))
+        .is_some_and(|elapsed| elapsed < RETRY_WAIT_SECONDS);
+    if waiting || !entry.is_object() {
+        return false;
+    }
+    entry["attempted_at"] = json!(now);
+    write_marker(&root, before.as_deref(), &marker).is_ok()
+}
+
+/// The skipped hosts for `hive update`, `hive doctor` and session start: reason, next step, the
+/// version of the Hive copy left behind and this program's version. Empty when none is pending.
+pub(crate) fn report(user_root: &Path) -> serde_json::Map<String, Value> {
+    let marker = open(user_root).and_then(|root| read_marker(&root));
+    let Ok((_, marker)) = marker else {
+        return serde_json::Map::new();
+    };
+    let Some(hosts) = marker["hosts"].as_object() else {
+        return serde_json::Map::new();
+    };
+    hosts
+        .iter()
+        .filter(|(_, entry)| entry.is_object())
+        .map(|(host, entry)| {
+            let exact = entry["installed_package"].as_str();
+            let installed = exact.or_else(|| entry["installed_release"].as_str());
+            (
+                host.clone(),
+                json!({
+                    "reason": entry["reason"],
+                    "next": entry["next"],
+                    "older_hive_copy_set_aside": entry["set_aside"],
+                    "installed_version": installed,
+                    "installed_version_exact": exact.is_some(),
+                    "program_version": PACKAGE_VERSION,
+                    "marker": MARKER,
+                }),
+            )
+        })
+        .collect()
+}
+
+/// One line per host of a [`report`], in the display language.
+pub(crate) fn lines(report: &Value, korean: bool) -> Vec<String> {
+    let Some(hosts) = report.as_object() else {
+        return Vec::new();
+    };
+    hosts
+        .iter()
+        .map(|(host, entry)| line(host, entry, korean))
+        .collect()
+}
+
+fn line(host: &str, entry: &Value, korean: bool) -> String {
+    let program = entry["program_version"].as_str().unwrap_or(PACKAGE_VERSION);
+    let exact = entry["installed_version_exact"] == true;
+    let installed = match (entry["installed_version"].as_str(), korean) {
+        (Some(version), _) if exact => version.to_owned(),
+        (Some(version), true) => format!("{version}(시험판 번호 기록 없음)"),
+        (Some(version), false) => format!("{version} (test number not recorded)"),
+        (None, true) => "없음".to_owned(),
+        (None, false) => "none".to_owned(),
+    };
+    let reason = entry["reason"].as_str().unwrap_or_default();
+    let next = match (crate::user_setup::skip_kind(reason), korean) {
+        (SkipKind::Locked, true) => format!("{host} 앱을 닫고 `hive update` 실행"),
+        (SkipKind::Locked, false) => format!("close the {host} app, then run `hive update`"),
+        (SkipKind::Missing, true) => format!("{host}를 다시 설치한 뒤 `hive update` 실행"),
+        (SkipKind::Missing, false) => format!("reinstall {host}, then run `hive update`"),
+        (SkipKind::Unresponsive | SkipKind::Other, true) => "`hive update` 다시 실행".to_owned(),
+        (SkipKind::Unresponsive | SkipKind::Other, false) => "run `hive update` again".to_owned(),
+    };
+    if korean {
+        format!("Aigent Hive: 지난 갱신에서 {host}를 건너뛰었습니다. 남은 Hive 플러그인 판: {installed}, 지금 Hive: {program}. 다음 행동: {next}")
+    } else {
+        format!("Aigent Hive: the last update skipped {host}. Hive plugin left there: {installed}; this Hive: {program}. Next: {next}")
+    }
+}
+
+/// The [`lines`] of every pending host as one text, for a session start.
+pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
+    let lines = lines(&Value::Object(report(user_root)), korean);
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// Put a set-aside copy back where its ownership record expects it, before Hive refreshes the
 /// host. Nothing to do when nothing was set aside.
 pub(crate) fn restore(user_root: &Path, host: SelectedHost) -> Result<(), String> {
@@ -173,6 +348,14 @@ pub(crate) fn clear(user_root: &Path, host: SelectedHost) -> Result<bool, String
         let _ = root.remove_dir(PARKED);
     }
     Ok(had)
+}
+
+/// A direct `hive update --scope user` or install refreshed the host: nothing is pending for it.
+/// An entry whose older copy is still set aside stays for the retry that puts the copy back.
+pub(crate) fn refreshed(user_root: &Path, host: SelectedHost) {
+    if open(user_root).is_ok_and(|root| !is_dir(&root, &parked(host))) {
+        let _ = clear(user_root, host);
+    }
 }
 
 /// Whether Hive was installed for this host before (its ownership record exists).
@@ -299,6 +482,66 @@ mod tests {
         assert!(!base.join(MARKER).exists());
         assert!(!base.join(PARKED).exists());
         assert_eq!(pending(base), Vec::new());
+    }
+
+    fn note_package(base: &Path, host: &str, version: &str) {
+        let record = fs::read(base.join(format!(".hive/install/{host}.json"))).unwrap();
+        let note = json!({"schema_version":1,"hosts":{host:{"package_version":version,
+            "record_digest":super::super::sha256_digest(&record)}}});
+        fs::write(base.join(PACKAGES), note.to_string()).unwrap();
+    }
+
+    #[test]
+    fn an_older_test_build_of_the_same_version_is_named_exactly() {
+        // OV170-260 CP-6: the ownership record names only the product version.
+        let temp = user_root();
+        let base = temp.path();
+        let older = format!("{}-test.1", env!("CARGO_PKG_VERSION"));
+        let record = format!(r#"{{"product_version":"{}"}}"#, env!("CARGO_PKG_VERSION"));
+        for host in ["codex", "antigravity"] {
+            fs::write(base.join(format!(".hive/install/{host}.json")), &record).unwrap();
+        }
+        note_package(base, "codex", &older);
+        park(base, SelectedHost::Codex, "silent", "retry").unwrap();
+        let entry = report(base).remove("codex").unwrap();
+        assert_eq!(entry["installed_version"], older);
+        assert_eq!(entry["program_version"], PACKAGE_VERSION);
+        for korean in [true, false] {
+            let line = notice(base, korean).unwrap();
+            assert!(line.contains("codex") && line.contains(&older), "{line}");
+            assert!(line.contains(PACKAGE_VERSION), "{line}");
+            assert!(line.contains("`hive update`"), "{line}");
+        }
+        // The note belongs to one record: another program's reinstall makes it stale.
+        fs::write(base.join(".hive/install/codex.json"), format!("{record}\n")).unwrap();
+        park(base, SelectedHost::Codex, "silent", "retry").unwrap();
+        let entry = report(base).remove("codex").unwrap();
+        assert_eq!(entry["installed_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(entry["installed_version_exact"], false);
+        assert!(notice(base, false).unwrap().contains("not recorded"));
+        // An older test build of Antigravity's copy is set aside like an older release.
+        note_package(base, "antigravity", &older);
+        assert!(park(base, SelectedHost::Antigravity, "silent", "retry").unwrap());
+        clear(base, SelectedHost::Codex).unwrap();
+        clear(base, SelectedHost::Antigravity).unwrap();
+        assert_eq!(notice(base, true), None);
+    }
+
+    #[test]
+    fn a_silent_host_is_tried_by_ordinary_commands_once_a_day() {
+        let temp = user_root();
+        let base = temp.path();
+        let codex = SelectedHost::Codex;
+        assert!(!claim_daily_retry(base, codex), "nothing is pending");
+        park(base, codex, "silent", "retry").unwrap();
+        let parked_at = now();
+        assert!(!claim_daily_retry(base, codex), "the update just tried it");
+        let next_day = parked_at + RETRY_WAIT_SECONDS;
+        assert!(claim_daily_retry_at(base, codex, next_day));
+        assert!(!claim_daily_retry_at(base, codex, next_day + 1));
+        // A clock set back does not postpone the retry.
+        assert!(claim_daily_retry_at(base, codex, parked_at));
+        assert_eq!(pending(base), vec![(codex, "silent".into())]);
     }
 
     #[test]

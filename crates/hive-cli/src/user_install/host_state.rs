@@ -51,13 +51,40 @@ pub(super) fn probe_codex_state(
     runner: &impl CommandRunner,
 ) -> Result<CodexHostState, InstallError> {
     let marketplace_command = ["plugin", "marketplace", "list", "--json"];
-    let plugin_command = ["plugin", "list", "--json"];
     let marketplaces = run_codex_probe(executable, &marketplace_command, runner)?;
-    let plugins = run_codex_probe(executable, &plugin_command, runner)?;
+    let marketplace = parse_codex_marketplace_state(&marketplaces)?;
+    // Codex lists plugins only from registered marketplaces, so without Hive's marketplace
+    // there is nothing to ask for (a first install).
+    let plugin = if marketplace.is_some() {
+        parse_codex_plugin_state(&list_codex_hive_plugin(executable, runner)?)?
+    } else {
+        None
+    };
     Ok(CodexHostState {
-        marketplace: parse_codex_marketplace_state(&marketplaces)?,
-        plugin: parse_codex_plugin_state(&plugins)?,
+        marketplace,
+        plugin,
     })
+}
+
+/// OV170-260: list only Hive's marketplace. Codex 0.179 can hang when it lists every
+/// marketplace at once, so another marketplace must not decide whether Hive can update.
+/// Only a Codex that rejects the option gets the full listing; a timeout never does.
+fn list_codex_hive_plugin(
+    executable: &QualifiedExecutable,
+    runner: &impl CommandRunner,
+) -> Result<Vec<u8>, InstallError> {
+    let narrow = ["plugin", "list", "--json", "--marketplace", "aigent-hive"];
+    let output = run_codex_probe_output(executable, &narrow, runner)?;
+    if !output.success && rejects_marketplace_option(&output) {
+        return run_codex_probe(executable, &narrow[..3], runner);
+    }
+    codex_probe_stdout(&narrow, output)
+}
+
+/// The argument error of an older Codex: exit code 2 and a message naming the option.
+fn rejects_marketplace_option(output: &CommandOutput) -> bool {
+    output.exit_code == Some(2)
+        && String::from_utf8_lossy(&output.stderr).contains("unexpected argument '--marketplace'")
 }
 
 pub(super) fn run_codex_probe(
@@ -65,14 +92,28 @@ pub(super) fn run_codex_probe(
     command: &[&str],
     runner: &impl CommandRunner,
 ) -> Result<Vec<u8>, InstallError> {
-    let output = runner
+    codex_probe_stdout(
+        command,
+        run_codex_probe_output(executable, command, runner)?,
+    )
+}
+
+fn run_codex_probe_output(
+    executable: &QualifiedExecutable,
+    command: &[&str],
+    runner: &impl CommandRunner,
+) -> Result<CommandOutput, InstallError> {
+    runner
         .run(executable, command, COMMAND_TIMEOUT, COMMAND_OUTPUT_LIMIT)
         .map_err(|error| {
             InstallError::Unsupported(format!(
                 "Codex structured state probe `{}` failed: {error}",
                 command.join(" ")
             ))
-        })?;
+        })
+}
+
+fn codex_probe_stdout(command: &[&str], output: CommandOutput) -> Result<Vec<u8>, InstallError> {
     if !output.success {
         return Err(InstallError::Unsupported(format!(
             "Codex structured state probe exited unsuccessfully: {}",

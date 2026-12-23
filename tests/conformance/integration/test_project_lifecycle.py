@@ -497,7 +497,7 @@ elif host == "antigravity" and command == "plugin list":
         }}]}}))
     else:
         print("No imported plugins.")
-elif command == "plugin list --json":
+elif command in {{"plugin list --json", "plugin list --json --marketplace aigent-hive"}}:
     if host == "codex":
         plugin_root = os.path.join(user_root, ".hive/marketplaces/codex") if user_root else os.path.join(root, "user-codex/.hive/marketplaces/codex")
         entries = [{{
