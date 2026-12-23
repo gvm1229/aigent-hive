@@ -51,14 +51,14 @@
   잔여량 기준    : 20
 
 기능
-  기능 묶음 : 개별 선택 29개
+  기능 묶음 : 개별 선택 30개
               advisor, ai-slop-cleaner, aither, amend-directive, aphrodite,
               apollon, artemis, athena, autonomous-workflow, demeter,
               design-curate, eileithyia, hades, hephaistos, humanize-kor,
               knowledge-capture, knowledge-manage, knowledge-recall,
               orchestrator, orchestrator-cloud, overclock, poseidon,
               product-update, project-refresh, prompt-refine, quick-answer,
-              research-best-practices, ship, usage-guard
+              research-best-practices, ship, usage-guard, wrap-up
   역할      : 없음
   선택 기능 : 없음
   후크      : 없음

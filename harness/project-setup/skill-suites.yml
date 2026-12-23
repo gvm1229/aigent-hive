@@ -1,11 +1,11 @@
 schema_version: 1
 project_skill_suites:
   - id: daily-work
-    skills: [athena, artemis, hephaistos, apollon, eileithyia, poseidon, demeter, aither, hades, aphrodite, advisor, ai-slop-cleaner, amend-directive, autonomous-workflow, design-curate, humanize-kor, knowledge-capture, knowledge-manage, knowledge-recall, orchestrator, orchestrator-cloud, overclock, product-update, project-refresh, prompt-refine, quick-answer, research-best-practices, ship, usage-guard]
+    skills: [athena, artemis, hephaistos, apollon, eileithyia, poseidon, demeter, aither, hades, aphrodite, advisor, ai-slop-cleaner, amend-directive, autonomous-workflow, design-curate, humanize-kor, knowledge-capture, knowledge-manage, knowledge-recall, orchestrator, orchestrator-cloud, overclock, product-update, project-refresh, prompt-refine, quick-answer, research-best-practices, ship, usage-guard, wrap-up]
   - id: web-developer
-    skills: [project-setup, athena, poseidon, ai-slop-cleaner, humanize-kor, autonomous-workflow, orchestrator, orchestrator-cloud, overclock, custom-subagent-create, knowledge-capture, knowledge-manage, prompt-refine, research-best-practices, knowledge-recall, usage-guard, ship, amend-directive, product-update, project-refresh, advisor]
+    skills: [project-setup, athena, poseidon, ai-slop-cleaner, humanize-kor, autonomous-workflow, orchestrator, orchestrator-cloud, overclock, wrap-up, custom-subagent-create, knowledge-capture, knowledge-manage, prompt-refine, research-best-practices, knowledge-recall, usage-guard, ship, amend-directive, product-update, project-refresh, advisor]
   - id: game-developer
-    skills: [project-setup, athena, poseidon, ai-slop-cleaner, humanize-kor, autonomous-workflow, orchestrator, orchestrator-cloud, overclock, custom-subagent-create, knowledge-capture, knowledge-manage, prompt-refine, research-best-practices, knowledge-recall, usage-guard, ship, amend-directive, project-transition, product-update, project-refresh, advisor]
+    skills: [project-setup, athena, poseidon, ai-slop-cleaner, humanize-kor, autonomous-workflow, orchestrator, orchestrator-cloud, overclock, wrap-up, custom-subagent-create, knowledge-capture, knowledge-manage, prompt-refine, research-best-practices, knowledge-recall, usage-guard, ship, amend-directive, project-transition, product-update, project-refresh, advisor]
   - id: non-developer
     skills: [quick-answer, project-setup, humanize-kor, custom-subagent-create, knowledge-capture, knowledge-manage, prompt-refine, research-best-practices, knowledge-recall, usage-guard, ship, amend-directive, product-update, advisor]
 mandatory_skills: []
@@ -30,13 +30,14 @@ skill_dependencies:
   - { skill: orchestrator, requires: [] }
   - { skill: orchestrator-cloud, requires: [orchestrator] }
   - { skill: overclock, requires: [orchestrator] }
+  - { skill: wrap-up, requires: [] }
   - { skill: custom-subagent-create, requires: [] }
   - { skill: athena, requires: [autonomous-workflow] }
   - { skill: artemis, requires: [research-best-practices] }
   - { skill: hephaistos, requires: [ai-slop-cleaner] }
   - { skill: apollon, requires: [knowledge-recall] }
   - { skill: eileithyia, requires: [project-setup] }
-  - { skill: poseidon, requires: [orchestrator, orchestrator-cloud, overclock] }
+  - { skill: poseidon, requires: [orchestrator, orchestrator-cloud, overclock, wrap-up] }
   - { skill: demeter, requires: [humanize-kor] }
   - { skill: aither, requires: [usage-guard] }
   - { skill: hades, requires: [] }

@@ -243,7 +243,7 @@ skills:
 {% if 'poseidon' in selected_project_skills -%}
 - name: poseidon
   source_type: built-in
-  content_digest: sha256:4ed64ba650f92f94e02852509d3f6bf02445789fb0db60d41a6f7bf7e329f34c
+  content_digest: sha256:2782ae9f4191ed92aad5554105cd51ddd9393f1c99ddf6fa138f9df172ce0f6c
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -339,6 +339,18 @@ skills:
 - name: usage-guard
   source_type: built-in
   content_digest: sha256:6a123ab2b8f443e6d2b50b8c70974d34784dc1a1e81bdb2c367354fab077f11b
+  side_effect_class: project-write
+  capabilities:
+  - filesystem-read
+  - filesystem-write
+  - run-state
+  - shell
+  consent_digest: null
+{% endif -%}
+{% if 'wrap-up' in selected_project_skills -%}
+- name: wrap-up
+  source_type: built-in
+  content_digest: sha256:0f897b1158d8cc0386baa3193d2cfffca042893841385b44495983f0ef62a440
   side_effect_class: project-write
   capabilities:
   - filesystem-read

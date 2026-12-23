@@ -716,6 +716,9 @@ fn compiled_cli_adds_the_orchestrator_skill_when_a_016_project_upgrades() {
     assert!(!skill.exists());
     assert!(!overclock.exists());
     assert!(!cloud.exists());
+    // OV170-253: and the wrap-up Skill.
+    let wrap_up = target.join(".agents/skills/wrap-up/SKILL.md");
+    assert!(!wrap_up.exists());
     for mode in ["--apply", "--validate"] {
         require_success(
             &run_hive(&[
@@ -741,6 +744,10 @@ fn compiled_cli_adds_the_orchestrator_skill_when_a_016_project_upgrades() {
     assert_eq!(
         fs::read(&cloud).expect("orchestrator-cloud Skill after upgrade"),
         fs::read(root().join("harness/skills/orchestrator-cloud/SKILL.md")).expect("shipped Skill")
+    );
+    assert_eq!(
+        fs::read(&wrap_up).expect("wrap-up Skill after upgrade"),
+        fs::read(root().join("harness/skills/wrap-up/SKILL.md")).expect("shipped Skill")
     );
 }
 

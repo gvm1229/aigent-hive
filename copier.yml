@@ -75,6 +75,8 @@ _exclude:
   - "{% if 'ship' not in selected_project_skills %}.claude/skills/ship{% endif %}"
   - "{% if 'usage-guard' not in selected_project_skills %}.agents/skills/usage-guard{% endif %}"
   - "{% if 'usage-guard' not in selected_project_skills %}.claude/skills/usage-guard{% endif %}"
+  - "{% if 'wrap-up' not in selected_project_skills %}.agents/skills/wrap-up{% endif %}"
+  - "{% if 'wrap-up' not in selected_project_skills %}.claude/skills/wrap-up{% endif %}"
   # Claude project projection carries Skill bodies only, matching the Rust renderer.
   - ".claude/skills/*/agents"
   # The Discord onboarding guide belongs to the user-level installation.
@@ -335,3 +337,4 @@ selected_project_skills:
     - research-best-practices
     - ship
     - usage-guard
+    - wrap-up
