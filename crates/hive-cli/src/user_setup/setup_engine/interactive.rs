@@ -1333,11 +1333,6 @@ pub(super) fn record(
     if question.id == "user-wiki" && value == json!(false) {
         progress.index_rebuild_scope = None;
     }
-    for key in super::host_windows::settle(&mut progress.answers, question)? {
-        if let Some(records) = progress.answers["preference_decisions"].as_object_mut() {
-            records.remove(&key);
-        }
-    }
     let mut decision = PreferenceDecision::new(
         &value,
         origin,
@@ -1471,18 +1466,6 @@ fn selected_question(
     {
         return false;
     }
-    // The usage protection mode is asked once per install in quick and custom setup alike
-    // (OV170-165, decision 29): at first install, or while a setup made before the modes has
-    // none saved. Later it changes only when the person picks the usage group.
-    let usage_mode = question.id == "usage-mode";
-    if usage_mode
-        && !progress.fresh
-        && progress.answers["usage_guard"]["mode"].is_string()
-        && !progress.answered_questions.contains_key("usage-mode")
-        && progress.selected_section.as_deref() != Some("usage")
-    {
-        return false;
-    }
     if options.resume
         && progress.answered_questions.contains_key(&question.id)
         && !answered(progress, question)
@@ -1495,7 +1478,6 @@ fn selected_question(
         .is_none_or(|section| &question.section == section)
         && (!quick
             || backup
-            || usage_mode
             || matches!(question.id.as_str(), "user-contexts" | "user-hosts")
             || (question.id == "user-context-description"
                 && progress.answers["profile"]["contexts"]
@@ -2015,7 +1997,7 @@ mod tests {
 
     #[test]
     fn an_unverified_monitor_keeps_the_terminal_setup_successful_with_its_retry() {
-        let retry = "hive usage monitor enable --user-root 'u' --confirm d --confirm-session-interruption --output json";
+        let retry = "hive usage monitor enable --user-root 'u' --confirm d --output json";
         let mut applied = result(
             "success",
             0,
@@ -2991,8 +2973,7 @@ mod tests {
             ),
             (
                 &["codex", "claude", "antigravity"],
-                // Codex also gets the opt-in Codex Desktop stop question (default no).
-                "15\n25\nno\n25\n5\n7\n8\n",
+                "15\n25\n25\n5\n7\n8\n",
                 json!({"codex":{"five_hour_remaining_percent":15,"weekly_remaining_percent":25},
                     "claude":{"five_hour_remaining_percent":25,"weekly_remaining_percent":5},
                     "antigravity":{"five_hour_remaining_percent":7,"weekly_remaining_percent":8}}),
@@ -3007,7 +2988,7 @@ mod tests {
             progress.setup_mode = Some("custom".into());
             progress.selected_section = Some("usage".into());
             // Protection on, then defaults for notices, threshold and project thresholds.
-            let input = format!("\n\nyes\n\n\n\n{host_answers}{}", "\n".repeat(20));
+            let input = format!("yes\n\n\n\n{host_answers}{}", "\n".repeat(20));
             let mut terminal = Terminal {
                 reader: Cursor::new(input.into_bytes()),
                 writer: Vec::new(),
@@ -3029,10 +3010,6 @@ mod tests {
                 )
             };
             assert_eq!(screen.matches("· 5시간 잔여량 기준").count(), hosts.len());
-            assert_eq!(
-                screen.matches("· Codex Desktop 작업 중단").count(),
-                usize::from(hosts.contains(&"codex"))
-            );
             for (index, host) in hosts.iter().enumerate() {
                 assert_eq!(screen.matches(&heading(host)).count(), 1);
                 let position = screen.find(&heading(host)).expect("host heading");
@@ -3467,7 +3444,7 @@ mod tests {
         );
         assert!(screen.contains("2. Start over"), "{screen}");
         let after = screen.split("Start over").nth(1).unwrap();
-        assert!(after.contains("[1/5] Setup mode"), "{screen}");
+        assert!(after.contains("[1/4] Setup mode"), "{screen}");
         let store = ProgressStore::open(root.path(), None).unwrap();
         assert_eq!(
             store.load().unwrap().progress.unwrap().operation_id,

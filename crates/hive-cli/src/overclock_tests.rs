@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::session::slot::tests::{
-    code, forget_local_measurement, hive_project, repo, run_at, user_setup, Repo, START,
+    code, forget_local_measurement, hive_project, repo, run_at, Repo, START,
 };
 use crate::usage_control::{write_test_capture, TEST_SESSION};
 use crate::user_setup::InterfaceLanguage;
@@ -299,23 +299,6 @@ fn oc_2c_a_stop_state_refuses_and_ends_overclock() {
 }
 
 #[test]
-fn oc_2d_hard_cap_lifts_its_fixed_three_until_its_stop_line() {
-    let repo = ready();
-    user_setup(&repo, "hard-cap", "");
-    turn_on(&repo, &[]);
-    assert_eq!(claims(&repo, 1, 4), ["hive.slot-claimed"; 4]);
-    // Below `stop_remaining_percent` (20) the hard-cap stop line refuses and ends overclock.
-    write_test_capture(
-        &repo.main,
-        &[("session", 300, 10.0, 60), ("weekly", 10_080, 80.0, 120)],
-    );
-    let refused = repo.claim(1, "w-5");
-    assert_ne!(code(&refused), "hive.slot-claimed", "{refused}");
-    assert_eq!(refused["data"]["overclock"]["ended_reason"], "usage-stop");
-    assert_eq!(ended(&repo), Some(EndReason::UsageStop));
-}
-
-#[test]
 fn oc_3_after_the_time_limit_the_claim_is_refused_and_the_end_recorded() {
     let repo = ready();
     turn_on(&repo, &["--for", "10m"]);
@@ -451,16 +434,24 @@ fn oc_9_and_10_the_disk_floor_and_a_failed_measurement_end_it() {
 
 #[test]
 fn oc_11_every_usage_guard_stop_ends_it() {
-    // The auto stop state (wait-reset) is OC-2c and the hard-cap stop line OC-2d.
-    let repo = ready();
-    turn_on(&repo, &[]);
-    write_test_capture(
-        &repo.main,
-        &[("session", 300, 80.0, 60), ("weekly", 10_080, 3.0, 120)],
-    );
-    let refused = repo.claim(1, "w-1");
-    assert_eq!(code(&refused), "hive.usage-auto-weekly-floor", "{refused}");
-    assert_eq!(ended(&repo), Some(EndReason::UsageStop));
+    // The auto stop state (wait-reset) is OC-2c.
+    for (windows, refusal) in [
+        (
+            [("session", 300, 80.0, 60), ("weekly", 10_080, 3.0, 120)],
+            "hive.usage-auto-weekly-floor",
+        ),
+        (
+            [("session", 300, 20.0, 60), ("weekly", 10_080, 80.0, 120)],
+            "hive.usage-auto-threshold",
+        ),
+    ] {
+        let repo = ready();
+        turn_on(&repo, &[]);
+        write_test_capture(&repo.main, &windows);
+        let refused = repo.claim(1, "w-1");
+        assert_eq!(code(&refused), refusal, "{refused}");
+        assert_eq!(ended(&repo), Some(EndReason::UsageStop));
+    }
 }
 
 #[test]

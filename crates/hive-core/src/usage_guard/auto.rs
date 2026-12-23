@@ -1,8 +1,7 @@
-//! The two usage-guard modes and the `auto` pace decision (OV170-165, decisions 22–31).
+//! The `auto` pace decision for automatic work (OV170-165, decisions 22–31).
 //!
-//! `hard-cap` keeps the fixed remaining-percent stop. `auto`, the new default, answers "how
-//! many automatic tasks of what size may start now" from each limit's remaining share, its
-//! reset time and its real length. It never stops a request the user typed: its states and
+//! `auto` answers "how many automatic tasks of what size may start now" from each limit's
+//! remaining share, its reset time and its real length. It never stops a request the user typed: its states and
 //! the weekly floor govern automatic work only (decision 31). A limit Hive cannot read is
 //! never treated as plentiful (decision 28); the caller reports it as unknown instead.
 //!
@@ -13,40 +12,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fmt;
-
-/// How the usage guard protects a host.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum GuardMode {
-    /// Pace automatic work by remaining usage and reset times (the new default).
-    Auto,
-    /// Stop at a fixed remaining percent (the behavior before 0.17.0).
-    HardCap,
-}
-
-impl GuardMode {
-    /// Stable wire name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::HardCap => "hard-cap",
-        }
-    }
-
-    /// Parse a wire name.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "auto" => Some(Self::Auto),
-            "hard-cap" => Some(Self::HardCap),
-            _ => None,
-        }
-    }
-}
-
-/// The one mode a new install recommends and selects by default.
-pub const DEFAULT_MODE: GuardMode = GuardMode::Auto;
 
 /// A share from 0.00 to 1.00 kept in exact hundredths.
 ///
@@ -277,9 +242,9 @@ impl AutoSettings {
 pub enum FloorSource {
     /// The product default (5%).
     Default,
-    /// `usage_guard.auto.weekly_floor_percent`.
+    /// `usage_guard.auto.weekly_floor_percent`, or the threshold saved for every tool.
     User,
-    /// `usage_guard.tools.<tool>.auto.weekly_floor_percent`.
+    /// `usage_guard.tools.<tool>`: its `auto.weekly_floor_percent` or its weekly threshold.
     Tool,
     /// A project threshold that raises the weekly floor (`hive usage threshold --target`).
     Project,
@@ -452,6 +417,15 @@ pub enum AutoBlock {
         /// Where the floor came from.
         source: FloorSource,
     },
+    /// A 5-hour limit, or a limit of unknown length, is at or below the threshold the user set.
+    Threshold {
+        /// The limit.
+        window: String,
+        /// Its remaining percent.
+        remaining_percent: f64,
+        /// The threshold in force.
+        floor_percent: u8,
+    },
 }
 
 /// When automatic work should resume after `wait-reset`.
@@ -482,6 +456,41 @@ pub struct AutoDecision {
     pub windows: Vec<WindowEvaluation>,
     /// Stable result code.
     pub reason_code: &'static str,
+}
+
+impl AutoDecision {
+    /// Start no automatic work while a limit that is not long is at or below the user's own
+    /// threshold; long limits have the weekly floor. A decision that already starts nothing
+    /// (a block or `wait-reset`) keeps its own reason.
+    #[must_use]
+    pub fn hold_at_threshold(
+        mut self,
+        windows: &[AutoWindow],
+        five_hour: Option<u8>,
+        unknown_length: Option<u8>,
+    ) -> Self {
+        if self.block.is_some() || self.wait.is_some() {
+            return self;
+        }
+        self.block = windows.iter().find_map(|window| {
+            let floor_percent = match cadence(window.window_minutes) {
+                Cadence::Short => five_hour,
+                Cadence::Unknown => unknown_length,
+                Cadence::Long => None,
+            }?;
+            (window.remaining_percent <= f64::from(floor_percent)).then(|| AutoBlock::Threshold {
+                window: window.name.clone(),
+                remaining_percent: window.remaining_percent,
+                floor_percent,
+            })
+        });
+        if self.block.is_some() {
+            self.allowed_slots = 0;
+            self.task_size = "none";
+            self.reason_code = "hive.usage-auto-threshold";
+        }
+        self
+    }
 }
 
 /// Why no `auto` state could be computed. Automatic work then starts nothing.
@@ -748,6 +757,7 @@ pub fn evaluate_auto(
         reason_code: match &block {
             Some(AutoBlock::Exhausted { .. }) => "hive.usage-auto-exhausted",
             Some(AutoBlock::WeeklyFloor { .. }) => "hive.usage-auto-weekly-floor",
+            Some(AutoBlock::Threshold { .. }) => "hive.usage-auto-threshold",
             None => strictest.state.reason_code(),
         },
         block,
@@ -1134,6 +1144,49 @@ mod tests {
         );
     }
 
+    /// The user's own threshold holds automatic work on short limits and on limits of unknown
+    /// length; a long limit has the weekly floor, and an earlier reason is kept.
+    #[test]
+    fn the_users_threshold_starts_no_automatic_work() {
+        let short = [healthy_weekly(), session(20.0, 120)];
+        assert_eq!(decide(&short).state, AutoState::SmallOnly);
+        assert!(decide(&short).allowed_slots > 0);
+        let held = decide(&short).hold_at_threshold(&short, Some(20), None);
+        assert_eq!(held.allowed_slots, 0);
+        assert_eq!(held.task_size, "none");
+        assert_eq!(held.state, AutoState::SmallOnly);
+        assert_eq!(held.reason_code, "hive.usage-auto-threshold");
+        assert_eq!(
+            held.block,
+            Some(AutoBlock::Threshold {
+                window: "session".to_owned(),
+                remaining_percent: 20.0,
+                floor_percent: 20,
+            })
+        );
+        for (five_hour, unknown_length) in [(Some(19), None), (None, None), (None, Some(99))] {
+            let decision = decide(&short).hold_at_threshold(&short, five_hour, unknown_length);
+            assert_eq!(decision, decide(&short));
+        }
+        let mut spend = window("provider", None, 15.0, 1_000);
+        spend.quota_pool = Some("spend-limit".to_owned());
+        let pools = [spend];
+        let held = decide(&pools).hold_at_threshold(&pools, None, Some(20));
+        assert_eq!(held.reason_code, "hive.usage-auto-threshold");
+        // A used-up limit and a wait for the reset keep their own reason.
+        let empty = [healthy_weekly(), session(0.0, 120)];
+        assert_eq!(
+            decide(&empty)
+                .hold_at_threshold(&empty, Some(20), None)
+                .reason_code,
+            "hive.usage-auto-exhausted"
+        );
+        let soon = [healthy_weekly(), session(10.0, 20)];
+        let waiting = decide(&soon).hold_at_threshold(&soon, Some(20), None);
+        assert_eq!(waiting.reason_code, "hive.usage-auto-wait-reset");
+        assert!(waiting.wait.is_some());
+    }
+
     #[test]
     fn test_61_codex_thirty_day_limit_uses_its_real_length() {
         // 21,600 of 43,200 minutes left: time_left 0.50 (not 2.14 of a week).
@@ -1286,13 +1339,5 @@ mod tests {
         assert_eq!(value.to_string(), "0.40");
         assert!(parse_hundredths(1.01).is_none());
         assert!(parse_hundredths(-0.0).is_some());
-    }
-
-    #[test]
-    fn modes_parse_only_their_wire_names() {
-        assert_eq!(GuardMode::parse("auto"), Some(GuardMode::Auto));
-        assert_eq!(GuardMode::parse("hard-cap"), Some(GuardMode::HardCap));
-        assert_eq!(GuardMode::parse("hardcap"), None);
-        assert_eq!(DEFAULT_MODE, GuardMode::Auto);
     }
 }

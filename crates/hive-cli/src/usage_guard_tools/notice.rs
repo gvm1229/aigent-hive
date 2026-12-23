@@ -8,11 +8,9 @@
 //! Only measured values are announced: a missing or old value, or a monitor error, never is.
 //! The claim is written before the send, so two writers never both send.
 use super::reading::{self, Limit, ToolReading};
-use super::{
-    effective_limits, floor_stop_enabled, korean, load_config, Crossing, EffectiveLimits, TOOLS,
-};
+use super::{effective_limits, korean, load_config, Crossing, EffectiveLimits, TOOLS};
 use crate::discord::NotificationOutcome;
-use crate::usage_notice::{self as text, Low, Work};
+use crate::usage_notice::{self as text, Low};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -150,7 +148,6 @@ pub(super) fn messages(
     tool: SelectedHost,
     news: &News,
     value: &ToolReading,
-    blocks: bool,
     now: u64,
     korean: bool,
 ) -> Vec<String> {
@@ -162,7 +159,7 @@ pub(super) fn messages(
             .iter()
             .map(|(limit, left)| (limit.as_str(), Some(*left)))
             .collect::<Vec<_>>();
-        texts.push(text::reset(host, &limits, None, korean));
+        texts.push(text::reset(host, &limits, korean));
     }
     if !news.low.is_empty() {
         let limits = news
@@ -182,26 +179,10 @@ pub(super) fn messages(
             host,
             &limits,
             (value.age(now) > NAME_TIME_AFTER_SECONDS).then_some(value.observed_at_unix_seconds),
-            if blocks {
-                Work::BlockedNext
-            } else {
-                Work::NoticeOnly
-            },
             korean,
         ));
     }
     texts
-}
-
-/// Whether Hive's own hook refuses this tool's next step below the floor. Codex has no such
-/// hook: its running work is stopped only by the monitor, which says so itself.
-fn blocks_next(config: &UserSetupConfig, user_root: &Path, tool: SelectedHost) -> bool {
-    floor_stop_enabled(&config.usage_guard, tool)
-        && match tool {
-            SelectedHost::Codex => false,
-            SelectedHost::Claude => true,
-            SelectedHost::Antigravity => super::antigravity_hook_registered(user_root),
-        }
 }
 
 fn state_path() -> PathBuf {
@@ -323,23 +304,12 @@ where
     if !config.usage_guard.projection_enabled() {
         return None;
     }
-    let news = observe_stored(config, user_root, tool, stored, now)?;
-    let blocks = blocks_next(config, user_root, tool);
-    let texts = messages(tool, &news, stored, blocks, now, korean(config));
-    post(config, user_root, tool, &texts, send)
-}
-
-fn observe_stored(
-    config: &UserSetupConfig,
-    user_root: &Path,
-    tool: SelectedHost,
-    stored: &ToolReading,
-    now: u64,
-) -> Option<News> {
     let floors = effective_limits(&config.usage_guard, tool);
-    claim(user_root, tool, |entry| {
+    let news = claim(user_root, tool, |entry| {
         Some(observe(entry, &floors, stored, now)).filter(|news| !news.is_empty())
-    })
+    })?;
+    let texts = messages(tool, &news, stored, now, korean(config));
+    post(config, user_root, tool, &texts, send)
 }
 
 /// Judge a value that is already stored, without writing it again (OV170-251). It shares the
@@ -397,15 +367,6 @@ where
 pub(crate) fn notify_passed_resets(user_root: &Path, now: u64) {
     if !crate::display_options::quiet() {
         notify_passed_resets_with(user_root, now, production_send);
-    }
-}
-
-/// Store a reading and mark its news as said, because another notice already says it with the
-/// stop Hive asked for.
-pub(crate) fn record_reading_announced(user_root: &Path, stored: &ToolReading) {
-    if let Some((config, tool)) = selected(user_root, &stored.tool) {
-        let _ = reading::write(user_root, stored);
-        let _ = observe_stored(&config, user_root, tool, stored, super::now());
     }
 }
 

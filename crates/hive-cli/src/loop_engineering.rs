@@ -3133,7 +3133,7 @@ mod tests {
     }
 
     #[test]
-    fn master_off_loop_preserves_old_halts_and_reenablement_invalidates_authorization() {
+    fn master_off_loop_preserves_old_runtime_and_reenablement_invalidates_authorization() {
         for reenable in [false, true] {
             let mut fixture = fixture(CapabilitySupportLevel::Supported);
             let user = fixture.root.join("user");
@@ -3154,9 +3154,7 @@ mod tests {
             fs::write(&config_path, &saved).unwrap();
             fixture.user_root = Some(user.clone());
             let runtime = fixture_usage_session_root(&fixture);
-            for file in ["control.json", "halt.json"] {
-                fs::write(runtime.join(file), b"damaged old runtime").unwrap();
-            }
+            fs::write(runtime.join("control.json"), b"damaged old runtime").unwrap();
             let checked = crate::usage_control::authorize_automatic_dispatch(
                 &crate::usage_control::AutomaticRequest {
                     target: &fixture.target,
@@ -3166,7 +3164,7 @@ mod tests {
                     user_root: Some(&user),
                     kind: crate::usage_control::AutomaticKind::LoopIteration,
                     task_id: RUN_ID,
-                    run_id: Some(RUN_ID),
+                    run_id: None,
                     account: None,
                 },
                 |_| panic!("disabled loop requested a sensor"),
@@ -3195,45 +3193,11 @@ mod tests {
                 assert!(replay.next_action.is_none());
                 assert_eq!(fs::read_to_string(&config_path).unwrap(), saved);
             }
-            for file in ["control.json", "halt.json"] {
-                assert_eq!(
-                    fs::read(runtime.join(file)).unwrap(),
-                    b"damaged old runtime"
-                );
-            }
+            assert_eq!(
+                fs::read(runtime.join("control.json")).unwrap(),
+                b"damaged old runtime"
+            );
         }
-    }
-
-    #[test]
-    fn usage_halt_blocks_prepare_without_mutation() {
-        let fixture = fixture(CapabilitySupportLevel::Supported);
-        initialize_fixture(&fixture);
-        let brief_digest = digest("brief-a-1");
-        let current = usage_checkpoint(&fixture, LoopDispatchKind::Node, &brief_digest);
-        fs::write(
-            fixture_usage_session_root(&fixture).join("halt.json"),
-            serde_json_canonicalizer::to_vec(&json!({
-                "schema_version": 1,
-                "host_scope": "antigravity",
-                "session_id_digest": session_scope_digest("antigravity", "loop-session"),
-                "process_id": 4242,
-                "decision": "halted",
-                "selected_window": "session",
-                "threshold_remaining_percent": 60,
-                "measured_at": 1,
-                "evidence_digest": digest("halt-observation"),
-                "revision": 2,
-            }))
-            .expect("halt marker bytes"),
-        )
-        .expect("halt marker");
-        let request = prepare_request(&fixture, &current, &brief_digest);
-        let error = expect_loop_error(prepare((fixture.target.clone(), request)));
-        assert!(matches!(
-            error,
-            LoopCliError::Adapter(AdapterError::OwnerBlocked(_))
-        ));
-        assert!(!fixture_prepared_path(&fixture, &brief_digest).exists());
     }
 
     #[test]

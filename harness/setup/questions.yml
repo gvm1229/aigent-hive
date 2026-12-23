@@ -292,7 +292,7 @@ questions:
     key: "/worker_limit/mode"
     input: "choice"
     prompt: {"ko":"지휘 세션이 동시에 돌리는 작업자(worktree)를 몇 개까지 둘까요?","en":"How many workers (worktrees) may one orchestrator session run at once?"}
-    help: {"ko":"기본 3개. 사용량 보호가 지금 허용하는 수(자동 조절은 그때의 수, 고정 하한은 3)가 더 작으면 그 수까지만 시작. 제한 없음도 그 수까지. Git 없는 폴더는 1개. 실행 중인 작업자는 멈추지 않음.","en":"3 by default. When usage protection allows fewer right now (auto pacing: its current number; hard cap: 3), only that many start, and No limit stops there too. A folder without Git runs one. Running workers are never stopped."}
+    help: {"ko":"기본 3개. 사용량에 따라 지금 허용되는 수가 더 작으면 그 수까지만 시작. 제한 없음도 그 수까지. Git 없는 폴더는 1개. 실행 중인 작업자는 멈추지 않음.","en":"3 by default. When usage allows fewer right now, only that many start, and No limit stops there too. A folder without Git runs one. Running workers are never stopped."}
     default: "default"
     options: [{"value":"default","label":{"ko":"3개(권장)","en":"3 (recommended)"}},{"value":"custom","label":{"ko":"숫자 직접 입력","en":"Enter a number"}},{"value":"unlimited","label":{"ko":"제한 없음","en":"No limit"}}]
   - id: user-worker-limit-count
@@ -316,34 +316,14 @@ questions:
     prompt: {"ko":"하루에 한 번 새 버전 유무를 확인할까요?","en":"Check for a new version once a day?"}
     help: {"ko":"확인만 하며 자동 설치는 하지 않음.","en":"This checks only; it does not install an update."}
     default: false
-  - id: usage-mode
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/mode"
-    input: "choice"
-    prompt: {"ko":"사용량 보호 방식을 골라 주세요.","en":"Choose how Hive protects your usage."}
-    help: {"ko":"자동 조절(권장): 남은 양과 초기화 시각을 보고 자동으로 도는 작업의 수와 크기를 조절하고, 곧 초기화되면 기다린 뒤 다시 시작하며, 주간 한도의 마지막 5%는 자동 작업에 쓰지 않음. 직접 시키는 일은 안내만 하고 진행. 고정 하한: 남은 양이 정한 비율(기본 20%) 아래로 내려가면 직접 시키는 일까지 정지. 사용량을 읽지 못하면 두 방식 모두 자동 작업은 시작하지 않고, 직접 시키는 일은 경고 뒤 진행.","en":"Auto pacing (recommended): sets how many automatic tasks run and how large they are from the usage left and the reset time, waits and resumes when a limit resets soon, and keeps the last 5% of the weekly limit away from automatic work. Work you ask for directly gets a notice and continues. Hard cap: stops everything, including work you ask for, below a fixed share left (20% by default). When usage cannot be read, both modes start no automatic work, and work you ask for continues with a warning."}
-    default: "auto"
-    options: [{"value":"auto","label":{"ko":"자동 조절(권장)","en":"Auto pacing (recommended)"}},{"value":"hard-cap","label":{"ko":"고정 하한","en":"Hard cap"}}]
-  - id: usage-auto-settings
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/auto"
-    input: "structured"
-    prompt: {"ko":"자동 조절의 세부 값을 JSON으로 입력해 주세요. 기본값을 쓰려면 {}.","en":"Enter auto pacing details as JSON, or {} for the defaults."}
-    help: {"ko":"{}는 기본값 사용(권장). 바꿀 키만 적음. pace_margin 0.00–0.50(기본 0.10), large_task_floor 0.05–0.95(기본 0.40), reset_soon_minutes 1–120(기본 30), weekly_floor_percent 0–99(기본 5), unknown_pace_slots 0–3(기본 2), max_slots 1–3(기본 3). 예: {\"weekly_floor_percent\":10}. 범위 밖 값은 저장하지 않음.","en":"{} keeps the defaults (recommended). Give only the keys to change: pace_margin 0.00–0.50 (default 0.10), large_task_floor 0.05–0.95 (default 0.40), reset_soon_minutes 1–120 (default 30), weekly_floor_percent 0–99 (default 5), unknown_pace_slots 0–3 (default 2), max_slots 1–3 (default 3). Example: {\"weekly_floor_percent\":10}. Values out of range are not saved."}
-    default: {}
-    when: [{"key":"/usage_guard/mode","equals":"auto"}]
   - id: usage-enforcement
-    revision: 1
+    revision: 2
     scope: "user"
     section: "usage"
     key: "/usage_guard/enforcement_enabled"
     input: "boolean"
-    prompt: {"ko":"사용량에 따라 작업을 막거나 중단하는 기능을 켤까요?","en":"Enable usage-based blocking and interruption?"}
-    help: {"ko":"끄면 잔여량·초기화·조회 실패 때문에 작업을 막거나 중단하지 않음.","en":"When off, quota, resets, or observation failures do not block or interrupt work."}
+    prompt: {"ko":"사용량 알림과 자동 작업 제한을 켤까요?","en":"Enable usage notices and limits on automatic work?"}
+    help: {"ko":"직접 시키는 일과 진행 중인 작업은 켜도 멈추지 않음. 끄면 기준 도달·초기화 알림과 자동 작업 제한이 모두 없음.","en":"Work you ask for and running work never stop, even when this is on. When off, there are no threshold or reset notices and no limits on automatic work."}
     default: false
   - id: usage-warnings
     revision: 1
@@ -352,7 +332,7 @@ questions:
     key: "/usage_guard/warnings_enabled"
     input: "boolean"
     prompt: {"ko":"이미 확인한 사용량으로 안내를 표시할까요?","en":"Show notices from observations already available?"}
-    help: {"ko":"안내를 위해 추가 조회하거나 작업을 중단하지 않음.","en":"Notices do not poll for usage or interrupt work."}
+    help: {"ko":"안내를 위해 추가 조회하지 않음.","en":"Notices do not poll for usage."}
     default: true
   - id: usage-threshold
     revision: 1
@@ -376,79 +356,48 @@ questions:
     default: {}
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
   - id: usage-host-five-hour-threshold
-    revision: 2
+    revision: 3
     scope: "user"
     section: "usage"
     key: "/usage_guard/tools/{host}/five_hour_remaining_percent"
     input: "integer"
     prompt: {"ko":"{host}의 5시간 한도 잔여량 기준을 0부터 99 사이 정수로 입력해 주세요.","en":"Enter the {host} 5-hour remaining-quota threshold from 0 to 99."}
-    help: {"ko":"선택한 앱마다 한 번씩 질문. 남은 비율이 이 값 이하이면 그 앱을 멈추거나 알림. 5시간 한도가 없는 구독은 이 기준을 쓰지 않음.","en":"Asked once for each selected app. At or below this remaining percentage the app is stopped or you get a notice. A subscription without a 5-hour limit never uses it."}
+    help: {"ko":"선택한 앱마다 한 번씩 질문. 남은 비율이 이 값 이하이면 알리고, 자동 작업 제한을 켰으면 Hive의 자동 작업을 새로 시작하지 않음. 5시간 한도가 없는 구독은 이 기준을 쓰지 않음.","en":"Asked once for each selected app. At or below this remaining percentage you get a notice and, with the automatic work limit on, Hive starts no new automatic work. A subscription without a 5-hour limit never uses it."}
     default: 20
     minimum: 0
     maximum: 99
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
   - id: usage-host-weekly-threshold
-    revision: 2
+    revision: 3
     scope: "user"
     section: "usage"
     key: "/usage_guard/tools/{host}/weekly_remaining_percent"
     input: "integer"
     prompt: {"ko":"{host}의 주간 한도 잔여량 기준을 0부터 99 사이 정수로 입력해 주세요.","en":"Enter the {host} weekly remaining-quota threshold from 0 to 99."}
-    help: {"ko":"남은 비율이 이 값 이하이면 그 앱을 멈추거나 알림.","en":"At or below this remaining percentage the app is stopped or you get a notice."}
+    help: {"ko":"남은 비율이 이 값 이하이면 알리고, 자동 작업 제한을 켰으면 Hive의 자동 작업을 새로 시작하지 않음.","en":"At or below this remaining percentage you get a notice and, with the automatic work limit on, Hive starts no new automatic work."}
     default: 20
     minimum: 0
     maximum: 99
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
-  - id: usage-host-desktop-stop
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/tools/{host}/desktop_stop"
-    input: "boolean"
-    prompt: {"ko":"하한에 도달하면 Codex Desktop 작업도 멈출까요? 비공식: Codex Desktop의 공개되지 않은 로컬 통신 방식을 사용하며, 앱이 갱신될 때마다 작동하지 않을 수 있음","en":"Also stop Codex Desktop work at the floor? unofficial: uses Codex Desktop's private local protocol; may break on any app update"}
-    help: {"ko":"기본은 아니요. 아니요이면 Codex Desktop은 알림만. 나중에 켜기: hive usage-guard set --tool codex --desktop-stop on","en":"Default no. With no, Codex Desktop gets notices only. Turn on later: hive usage-guard set --tool codex --desktop-stop on"}
-    default: false
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
   - id: usage-preflight-threshold
-    revision: 1
+    revision: 2
     scope: "user"
     section: "usage"
     key: "/usage_guard/preflight/threshold_enabled"
     input: "boolean"
-    prompt: {"ko":"시작 전 기준 이하의 잔여량 때문에 작업을 막거나 중단할까요?","en":"Before starting, block or interrupt for quota at or below the threshold?"}
-    help: {"ko":"","en":""}
+    prompt: {"ko":"잔여량이 기준 이하이면 Hive의 자동 작업을 새로 시작하지 않게 할까요?","en":"Start no new Hive automatic work at or below the threshold?"}
+    help: {"ko":"자동 작업은 작업자 자리, 반복 작업, 자동 재개, 하위 에이전트와 새 세션 시작. 직접 시키는 일은 안내만 하고 그대로 진행.","en":"Automatic work means worker slots, loops, automatic resumes, and new subagents and sessions. Work you ask for gets a notice and continues."}
     default: false
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
-  - id: usage-preflight-reset
-    revision: 1
+  - id: usage-auto-settings
+    revision: 2
     scope: "user"
     section: "usage"
-    key: "/usage_guard/preflight/reset_enabled"
-    input: "boolean"
-    prompt: {"ko":"시작 전 사용량 기간 초기화 때문에 작업을 막거나 중단할까요?","en":"Before starting, block or interrupt for a usage-period reset?"}
-    help: {"ko":"","en":""}
-    default: false
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
-  - id: usage-preflight-zero-quota
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/preflight/zero_quota_enabled"
-    input: "boolean"
-    prompt: {"ko":"시작 전 사용량 0% 때문에 작업을 막거나 중단할까요?","en":"Before starting, block or interrupt for zero remaining quota?"}
-    help: {"ko":"","en":""}
-    default: false
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
-  - id: usage-preflight-failure
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/preflight/observation_failure"
-    input: "choice"
-    prompt: {"ko":"시작 전 사용량 조회에 실패하면 어떻게 할까요?","en":"Before starting, what should happen when observation fails?"}
-    help: {"ko":"","en":""}
-    default: "warn"
-    options: [{"value":"warn","label":{"ko":"안내 후 계속","en":"Warn and continue"}},{"value":"block","label":{"ko":"작업 차단","en":"Block"}}]
+    key: "/usage_guard/auto"
+    input: "structured"
+    prompt: {"ko":"자동 조절의 세부 값을 JSON으로 입력해 주세요. 기본값을 쓰려면 {}.","en":"Enter auto pacing details as JSON, or {} for the defaults."}
+    help: {"ko":"{}는 기본값 사용(권장). 바꿀 키만 적음. pace_margin 0.00–0.50(기본 0.10), large_task_floor 0.05–0.95(기본 0.40), reset_soon_minutes 1–120(기본 30), weekly_floor_percent 0–99(기본 5, 주간 잔여량 기준이 더 높으면 그 값), unknown_pace_slots 0–3(기본 2), max_slots 1–3(기본 3). 예: {\"weekly_floor_percent\":10}. 범위 밖 값은 저장하지 않음.","en":"{} keeps the defaults (recommended). Give only the keys to change: pace_margin 0.00–0.50 (default 0.10), large_task_floor 0.05–0.95 (default 0.40), reset_soon_minutes 1–120 (default 30), weekly_floor_percent 0–99 (default 5; a higher weekly threshold applies instead), unknown_pace_slots 0–3 (default 2), max_slots 1–3 (default 3). Example: {\"weekly_floor_percent\":10}. Values out of range are not saved."}
+    default: {}
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
   - id: usage-monitor
     revision: 1
@@ -461,13 +410,13 @@ questions:
     default: false
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true}]
   - id: user-monitor-activation
-    revision: 1
+    revision: 2
     scope: "user"
     section: "usage"
     key: "/operation/monitor_activation"
     input: "boolean"
-    prompt: {"ko":"이 사용자 계정의 Codex 대화 전체를 감시하고 선택한 원인으로 중단할 수 있도록 등록할까요?","en":"Register monitoring for all Codex chats in this user account, with interruption for the selected causes?"}
-    help: {"ko":"로그인 시 감시 실행을 등록하고 사용량을 주기적으로 확인합니다. 아니요는 상시 감시 선택을 비활성으로 변경합니다. 실제 연결과 실행 상태는 적용 중 검증합니다.","en":"Register monitoring at login and observe usage periodically. No disables the midway monitoring choice. Connection and runtime state are verified during application."}
+    prompt: {"ko":"이 사용자 계정에서 사용량을 계속 확인하는 감시를 등록할까요?","en":"Register continuous usage monitoring for this user account?"}
+    help: {"ko":"로그인 시 감시 실행을 등록하고 사용량을 주기적으로 확인합니다. 작업은 멈추지 않습니다. 아니요는 상시 감시 선택을 비활성으로 변경합니다. 실제 연결과 실행 상태는 적용 중 검증합니다.","en":"Register monitoring at login and observe usage periodically. It stops no work. No disables the midway monitoring choice. Connection and runtime state are verified during application."}
     default: false
     when: [{"key":"/usage_guard/enforcement_enabled","equals":true},{"key":"/usage_guard/midway/enabled","equals":true}]
   - id: user-monitor-withdrawal
@@ -480,36 +429,6 @@ questions:
     help: {"ko":"예는 이 사용자 계정의 Hive 감시를 종료하고 나머지 확인한 설정의 적용을 마무리합니다. 아니요는 원래 적용을 재개합니다. 입력 종료는 현재 상태를 보존합니다.","en":"Yes stops this user's owned Hive monitor and finishes the other confirmed settings. No resumes the original application. Ending input preserves the pending state."}
     default: false
     when: [{"key":"/operation/monitor_review","equals":true}]
-  - id: usage-midway-threshold
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/midway/threshold_enabled"
-    input: "boolean"
-    prompt: {"ko":"실행 중 기준 이하의 잔여량 때문에 작업을 막거나 중단할까요?","en":"During execution, block or interrupt for quota at or below the threshold?"}
-    help: {"ko":"","en":""}
-    default: false
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true},{"key":"/usage_guard/midway/enabled","equals":true}]
-  - id: usage-midway-reset
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/midway/reset_enabled"
-    input: "boolean"
-    prompt: {"ko":"실행 중 사용량 기간 초기화 때문에 작업을 막거나 중단할까요?","en":"During execution, block or interrupt for a usage-period reset?"}
-    help: {"ko":"","en":""}
-    default: false
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true},{"key":"/usage_guard/midway/enabled","equals":true}]
-  - id: usage-midway-zero-quota
-    revision: 1
-    scope: "user"
-    section: "usage"
-    key: "/usage_guard/midway/zero_quota_enabled"
-    input: "boolean"
-    prompt: {"ko":"실행 중 사용량 0% 때문에 작업을 막거나 중단할까요?","en":"During execution, block or interrupt for zero remaining quota?"}
-    help: {"ko":"","en":""}
-    default: false
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true},{"key":"/usage_guard/midway/enabled","equals":true}]
   - id: codexbar-fallback
     revision: 1
     scope: "user"
@@ -557,7 +476,7 @@ questions:
     key: "/usage_guard/discord/category_channels/usage-guard"
     input: "text"
     prompt: {"ko":"사용량 보호 알림을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for usage-guard alerts."}
-    help: {"ko":"작업 중단 알림, 사용량 측정 누락 경고, 사용량 감시 알림이 이 채널로 옴. 값을 두지 않으면 기본 채널로 감. 같은 봇이 보냄.","en":"Halt notices, missing-measurement warnings and usage-monitor alerts go here. Leave it unset to use the default channel. The same bot posts them."}
+    help: {"ko":"사용량 기준 도달과 초기화 알림, 기준 때문에 이어가지 않은 실행의 알림이 이 채널로 옴. 값을 두지 않으면 기본 채널로 감. 같은 봇이 보냄.","en":"Reached thresholds, usage resets and runs held back at a threshold go here. Leave it unset to use the default channel. The same bot posts them."}
     minimum: 17
     maximum: 20
     when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
@@ -813,13 +732,3 @@ questions:
     prompt: {"ko":"지식 공유 대상을 지금 선택한 전역 저장소로 바꿀까요?","en":"Change the knowledge sharing destination to the selected user store?"}
     help: {"ko":"기존 문서 이동 없이 앞으로의 공유 대상만 변경.","en":"Changes the destination for future sharing. Existing documents are not moved."}
     default: false
-  - id: monitor-popup
-    revision: 1
-    scope: "user"
-    section: "notifications"
-    key: "/usage_guard/popup_enabled"
-    input: "boolean"
-    prompt: {"ko":"사용량 감시가 작업을 중단할 때 Discord 사용량 보호 알림을 보낼까요?","en":"Send a Discord usage-guard notice when usage monitoring interrupts work?"}
-    help: {"ko":"작업 중단 선택과 별도의 선택. 창은 띄우지 않고 Discord 사용량 알림으로만 전송. Discord 미설정 시 `hive usage monitor status`와 다음 세션 시작 안내에 기록.","en":"This is separate from interruption consent. Hive opens no window; the notice goes to Discord usage notices only. Without Discord it is recorded in `hive usage monitor status` and the next session-start line."}
-    default: false
-    when: [{"key":"/usage_guard/enforcement_enabled","equals":true},{"key":"/usage_guard/midway/enabled","equals":true}]

@@ -5,18 +5,14 @@ topic_slug: zero-quota-safeguard
 language: ko
 counterpart: ../en/zero-quota-safeguard.md
 title: "기존 0% 소진 보호"
-summary: "기존 소진 보호의 이전 보존과 신규0.14.0 v2 기본 비활성"
+summary: "0.17.0에서 소진 중단 제거, 이전 선택은 적용 제외·과거 근거 보존"
 tags: [exhaustion, session, usage, v0-12-0]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:d0dfa7afd90b9cd4dbc87bd0c429d21cad12fbf0c6b228b8a1f61dc63a63ad53"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_zero_quota_enabled#sha256:da8f2c23948e9575327b7acc705f1fa8c16d712a49f17f937693603c0c228ac8"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:2e786a83778de1a87ab0277e8076e220056891e38235f1c55473739431df91e5"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:evaluate_host_decision#sha256:feb1a58dd0580ce33c1dbf8c01e93a2e738ea2c7febc1c4989790a5a602e1984"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:b72336c482fb8493e1f0d2a42fe307924543c76f1bcbd17c31e7c1797ab99864"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:fdf9a1e086ed1bdd0baebfe5645cf72323af8ae90385bac456024c03ef72efe0"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:06da1ef36620f900443e20dd1c71175d9667b1cc8b38f52f1e762243357d8129"
-  - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_all_windows#sha256:d34db66d5e5e9c93493a998f921eb37d75058277fc065d68b3de2cf52b4bd652"
-  - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_zero_quota#sha256:a2887daf36e5d6364397ae14853ce3028e0eaf8e8fc8490397ffa533b26a5416"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:5d6906b407dfb17bab2214734cb0139e9ddd1685080d4fea4790c05cc3a542bf"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:validate_snapshot#sha256:8aa41dc320939f19cfb74491cb323ba1de9803bf790cad2972ef68052631d397"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/usage-defaults-0.14.0.md#sha256:3f64e2281b9184166dc381fb32fd27322bbcfc2dfa6aa093fb070a25a9cbc8dd"
@@ -32,4 +28,4 @@ status: active
 
 # 기존 0% 소진 보호
 
-0.13.2 하한0~99% 지원. 0도 보호 활성: 양수 할당량 실행, 구간·모음 하나의 소진도 크레딧·일반 해제와 무관하게 차단. 누락·만료·손상 차단, 정확한 호스트·대화·프로세스의 별도 동의만 제외. 새 양수 관측의 재검사 허용, 초기화 확인만으로 해제 불가. 실행별 소진 기록과 새 실행 재차단. 소진 뒤 기록·지식·검사·Git·정리·인계 도구 금지. 0.13.2 Windows 합성 관측 실제 중단 통과, 과금 방지·자연 초기화 중단 미검증과 과거 근거 보존. 신규0.14.0 v2 보호 기본 비활성, 기존 선택은 이전 대응으로 보존.
+0.17.0에서 이 보호 제거: 0%에서도 시킨 일은 계속, 새 자동 작업만 거부. 이전 선택은 읽기만 하고 적용 제외. 0.13.2에서는 구간·모음 하나의 소진도 크레딧과 무관하게 차단, 누락·만료·손상도 차단, 정확한 호스트·대화·프로세스의 별도 동의만 제외. 0.13.2 Windows 합성 관측 실제 중단 통과, 과금 방지·자연 초기화 중단 미검증. 0.14.0 v2 보호는 기본 비활성. 과거 근거 보존.
