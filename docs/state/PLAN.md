@@ -31,7 +31,7 @@
 | 범위 | 완료 | 미완료 | 진행률 |
 | --- | ---: | ---: | ---: |
 | 자율 루프와 넘어온 항목 | 33 | 6 | 84.6% |
-| 하위 기능 역할 재배치 | 6 | 0 | 100.0% |
+| 하위 기능 역할 재배치 | 6 | 1 | 85.7% |
 | 자율 진행·정리 Skill·브라우저 | 4 | 1 | 80.0% |
 | 전역 업데이트로 프로젝트 맞추기 | 5 | 2 | 71.4% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
@@ -46,7 +46,7 @@
 | 서명된 모델 표 | 3 | 2 | 60.0% |
 | 사용량 보호 auto 방식 | 14 | 10 | 58.3% |
 | 사용량 모니터 전환 | 0 | 5 | 0.0% |
-| **현재 범위 합계** | **164** | **44** | **78.8%** |
+| **현재 범위 합계** | **164** | **45** | **78.5%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -54,7 +54,7 @@
 | Fragment | Checklist | 범위 |
 | --- | --- | --- |
 | [0.17.0-autonomous-loop.md](../plans/active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027`, `OV170-053` | 자율 루프와 넘어온 항목 |
-| [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019`, `OV170-064` | 하위 기능 역할 재배치 |
+| [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019`, `OV170-064`, `OV170-270` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
 | [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |

@@ -9,11 +9,11 @@ summary: "Discord notifications remain supported; the Notion canonical backend p
 tags: [discord, integration, notion]
 aliases: ["Host integration priority"]
 sources:
-  - "repo:crates/hive-cli/src/discord.rs#sha256:4a0346b026833e7036bba557719f8a1fd796756e96994b6dbaad812e519b4f6b"
+  - "repo:crates/hive-cli/src/discord.rs#sha256:6a7ac0e917ad6ecb4f7cc34f0f6d65fb54170815f9ae0ba9351c7ed985ca1b29"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:halt_notification#sha256:91ff55b9223b6aa88ed66cf817878c5f75c8ae3e333f86bea5f7a919f2f16180"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_installed_config#sha256:417b8d4fa767dd75a196a3105be3183d284ecd633203ad8292aa7d4e10dafb89"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:read_run_notification_context#sha256:b248a79f6a2c57d9a38d66cef2b0a313845e4b8d4412cbf9105a8f49f1f35df8"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:record_discord_notification#sha256:8b308ef210b3196abb10b63ab2f35ec5bd3727bd48a77348aa49a6cdebca416c"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:record_discord_notification#sha256:09b69de638c7f3141628113349ab3277b67a9ed4503f10ae843f1f24a7361171"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:migrate_legacy_discord_webhook#sha256:ecc348916704baed6792cc77303728be9e8e54d2a515c3a9a2b5f7350d3b142e"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:progress_contains_secret#sha256:74e0e5610ac1bfdd2b4d3c89951cb19424fcda0bc04df5861d96d00ede386a66"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_discord_channels#sha256:1852b18df199aba3c4085928a838b9b7b7409dcb41bef4e8abbc1f6b83880733"

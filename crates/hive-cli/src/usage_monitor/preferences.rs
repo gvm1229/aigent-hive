@@ -13,6 +13,8 @@ pub(super) struct Preferences {
     pub alert: super::alert::Settings,
     /// Stop Codex Desktop work over `codex-ipc`: an opt-in, off by default (OV170-053 fix 3).
     pub desktop_stop: bool,
+    /// The user's Codex floors, which the per-tool notice announces.
+    pub floors: crate::usage_guard_tools::EffectiveLimits,
 }
 
 pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
@@ -46,6 +48,10 @@ pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
         },
         hive_core::preferences::UsageProtection::effective_midway,
     );
+    let floors = crate::usage_guard_tools::effective_limits(
+        &config.usage_guard,
+        crate::user_setup::SelectedHost::Codex,
+    );
     let value = Preferences {
         checks,
         popup_enabled: config
@@ -61,11 +67,8 @@ pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
                 .map(str::to_owned),
             korean: config.interface_language == crate::user_setup::InterfaceLanguage::Ko,
         },
-        desktop_stop: crate::usage_guard_tools::effective_limits(
-            &config.usage_guard,
-            crate::user_setup::SelectedHost::Codex,
-        )
-        .desktop_stop,
+        desktop_stop: floors.desktop_stop,
+        floors,
     };
     *cache
         .lock()
@@ -74,10 +77,6 @@ pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
 }
 
 impl Preferences {
-    pub fn stop_on_failure(&self) -> bool {
-        self.checks.enabled && self.checks.observation_failure == MidwayFailure::Stop
-    }
-
     /// Whether an incident sends a usage-guard notice. Delivery is Discord only (OV170-053):
     /// the notice choice or an enabled Discord usage notice asks for it.
     pub fn notify(&self) -> bool {
@@ -104,7 +103,8 @@ impl Preferences {
         let allowed = self.checks.enabled
             && match incident.reason.as_str() {
                 reason if super::state::is_reset_reason(reason) => self.checks.reset_enabled,
-                "sensor-unresponsive" | "monitor-fault" => self.stop_on_failure(),
+                // A missing measurement or a monitor error never stops work or sends a notice,
+                // whatever the saved `observation_failure` says (OV170-251).
                 "usage-threshold" => {
                     incident.threshold_details.retain(|receipt| {
                         if receipt.is_zero_quota() {
@@ -147,6 +147,12 @@ mod tests {
             popup_enabled: false,
             alert: crate::usage_monitor::alert::Settings::default(),
             desktop_stop: false,
+            floors: crate::usage_guard_tools::EffectiveLimits {
+                five_hour: Some(20),
+                weekly: Some(20),
+                desktop_stop: false,
+                origin: "tools",
+            },
         }
     }
 
@@ -228,9 +234,17 @@ mod tests {
             prefs.filter_pending(&mut state);
             assert!(state.incident.as_ref().unwrap().policy_suppressed);
         }
+        // The older strict choice is still read and changes nothing, with or without desktop stop.
         prefs.checks.observation_failure = MidwayFailure::Stop;
-        state.halt("sensor-unresponsive", 400);
-        prefs.filter_pending(&mut state);
-        assert!(!state.incident.as_ref().unwrap().policy_suppressed);
+        for desktop_stop in [true, false] {
+            prefs.desktop_stop = desktop_stop;
+            for reason in ["sensor-unresponsive", "monitor-fault"] {
+                state.halt(reason, 400);
+                prefs.filter_pending(&mut state);
+                let incident = state.incident.as_ref().unwrap();
+                assert!(incident.policy_suppressed);
+                assert_eq!(incident.notification, "suppressed");
+            }
+        }
     }
 }

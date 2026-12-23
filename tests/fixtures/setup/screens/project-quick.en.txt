@@ -75,7 +75,7 @@ Knowledge paths
   Confidential kinds      : None
 
 Change size
-  Changed file count : 129
+  Changed file count : 131
 
 ------------------------------------------------------------------------
 Apply these changes? [yes/no, default: no]

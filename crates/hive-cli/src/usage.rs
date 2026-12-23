@@ -453,7 +453,16 @@ fn resolve_program_in_path(program: &str, search_path: &OsStr) -> Option<PathBuf
                     }
                 }
             }
-            for extension in ["exe", "", "cmd", "bat"] {
+            if program == "claude" {
+                // npm's wrappers in this folder start this file (OV170-252).
+                let native = "node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+                if let Some(executable) = resolve_executable(&directory.join(native)) {
+                    return Some(executable);
+                }
+            }
+            // A name without an extension comes last: npm puts a Unix shell script there, which
+            // Windows cannot start.
+            for extension in ["exe", "cmd", "bat", ""] {
                 let candidate = if extension.is_empty() {
                     directory.join(program)
                 } else {
@@ -2021,6 +2030,31 @@ mod tests {
                     .canonicalize()
                     .expect("native fixture should resolve")
             )
+        );
+    }
+
+    /// OV170-252: an npm installation of Claude Code was always reported as unverified, because
+    /// the Unix shell wrapper next to `claude.cmd` was picked and Windows cannot start it.
+    #[cfg(windows)]
+    #[test]
+    fn resolves_a_startable_claude_behind_the_npm_shims() {
+        let directory = tempfile::tempdir().expect("temporary directory should exist");
+        let search_path = OsString::from(directory.path());
+        let command = directory.path().join("claude.cmd");
+        fs::write(directory.path().join("claude"), b"#!/bin/sh\n").expect("shell shim");
+        fs::write(&command, b"@exit /b 0\r\n").expect("command shim");
+        assert_eq!(
+            resolve_program_in_path("claude", &search_path),
+            Some(command.canonicalize().expect("command shim should resolve"))
+        );
+        let native = directory
+            .path()
+            .join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        fs::create_dir_all(native.parent().expect("native parent")).expect("native folder");
+        fs::write(&native, b"fixture").expect("native executable");
+        assert_eq!(
+            resolve_program_in_path("claude", &search_path),
+            Some(native.canonicalize().expect("native should resolve"))
         );
     }
 

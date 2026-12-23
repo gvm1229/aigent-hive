@@ -373,7 +373,10 @@ fn is_hive_skill_projection_portable(path: &str) -> bool {
     if parts.len() >= 7
         && matches!(parts[0], ".agents" | ".claude")
         && parts[1] == "skills"
-        && matches!(parts[2], "ai-slop-cleaner" | "design-curate")
+        && matches!(
+            parts[2],
+            "ai-slop-cleaner" | "design-curate" | "humanize-kor"
+        )
         && parts[3] == "references"
         && parts[4] == "upstream"
         && parts.len() <= 12
@@ -657,6 +660,7 @@ mod tests {
             ".agents/skills/project-setup/references/structured-choices.md",
             ".agents/skills/ai-slop-cleaner/references/hive-overrides.md",
             ".claude/skills/ai-slop-cleaner/references/upstream/hallmark/scripts/sloplint.mjs",
+            ".agents/skills/humanize-kor/references/upstream/im-not-ai/references/quick-rules.md",
             ".agents/skills/design-curate/references/upstream/impeccable/scripts/impeccable.cmd",
             ".agents/skills/design-curate/references/upstream/hallmark/references/themes/riso.jpg",
         ] {

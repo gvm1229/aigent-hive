@@ -110,7 +110,8 @@ pub(super) fn check(root: &PinnedTarget, consent: &Withdrawal) -> Result<(), Ada
             || current["claims"] != consent.scope["claims"]
         {
             let activation: Option<Value> = load(root, ACTIVATION)?;
-            if !activation.is_some_and(|record| {
+            // Absent: this withdrawal set an unreadable record aside before it was interrupted.
+            if !activation.is_none_or(|record| {
                 record["phase"] == "cancelled"
                     && record["operation_id"] == consent.scope["activation_id"]
             }) || current["files"][WRITE] != "absent"

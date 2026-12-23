@@ -37,6 +37,7 @@ Accepted product decision과 선택 근거의 정본.
 | 사용량 보호 날짜별 승인 | [승인 기록](usage-guard-approvals.md) |
 | 사용량 보호를 사용량 모니터로 변경 | [ADR-0032](ADR-0032-usage-monitor-only.md) |
 | 구독자 main PR 승인 | [2026-11-12 결정](subscriber-approval-via-main-2026-11-12.md) |
+| Actions의 PR 생성·승인 허용은 끈 채 유지 | [2026-12-23 결정](actions-pr-permission-off.md) |
 | main 설정 두 파일 선반영 예외 | [2026-12-18 결정](main-attribution-cherry-pick-2026-12-18.md) |
 
 - [0.14.2 큰 감시 실행 파일 정리](monitor-cleanup-0.14.2.md)
