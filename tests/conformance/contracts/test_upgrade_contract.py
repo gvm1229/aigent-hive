@@ -361,6 +361,7 @@ DAMAGED_AROUND_PROGRESS = {
     f"{claim_folder(PROGRESS)}/claimed.bin": b"orphan claim",
     ".hive/config/setup-progress/writes/" + "a" * 64 + ".json": b"{broken",
     ".hive/config/setup-progress/monitor-handoff.json": b"[]",
+    ".hive/config/setup-progress/monitor-activation.json": b'{"schema_version": 1}',
     ".hive/config/setup-progress/abandoned/" + "c" * 64 + ".yml": b"not: a-draft\n",
     ".hive/history/lifecycle/" + "b" * 64 + ".json": b"not json",
 }
