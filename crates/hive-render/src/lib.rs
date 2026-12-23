@@ -4364,30 +4364,39 @@ fn normalize_project_skill_policy(
         }
     }
     if let Some(preferences) = effective_preferences.as_mut() {
-        // Only an individually chosen list is frozen. Every other project follows the current
-        // Skills minus its exclusions, so a Skill added by an update reaches it (OV170-259).
-        let selection = match answers.skills.as_ref() {
-            Some(skills) if answers.setup_mode == "custom" => Some(skills.clone()),
-            _ => None,
-        }
-        .unwrap_or_else(ProjectSkillSelection::all);
-        if selection.mode != "individual" {
-            let mut current = resolve_project_skill_selection(&selection)?;
-            if !preferences.wiki_enabled {
-                current.retain(|name| !is_project_knowledge_skill(name));
-            }
-            if current != preferences.selected_project_skills {
-                preferences.selected_project_skills = current;
-                if !normalized_fields
-                    .iter()
-                    .any(|field| field == "selected_project_skills")
-                {
-                    normalized_fields.push("selected_project_skills".to_owned());
-                }
-            }
-        }
+        follow_current_project_skills(answers, preferences, normalized_fields)?;
     }
     Ok(skill_merges)
+}
+
+/// Only an individually chosen list is frozen. Every other project follows the current Skills
+/// minus its exclusions, so a Skill added by an update reaches it (OV170-259).
+fn follow_current_project_skills(
+    answers: &SetupAnswers,
+    preferences: &mut EffectiveProjectPreferences,
+    normalized_fields: &mut Vec<String>,
+) -> Result<(), RenderError> {
+    let selection = match answers.skills.as_ref() {
+        Some(skills) if answers.setup_mode == "custom" => skills.clone(),
+        _ => ProjectSkillSelection::all(),
+    };
+    if selection.mode == "individual" {
+        return Ok(());
+    }
+    let mut current = resolve_project_skill_selection(&selection)?;
+    if !preferences.wiki_enabled {
+        current.retain(|name| !is_project_knowledge_skill(name));
+    }
+    if current != preferences.selected_project_skills {
+        preferences.selected_project_skills = current;
+        if !normalized_fields
+            .iter()
+            .any(|field| field == "selected_project_skills")
+        {
+            normalized_fields.push("selected_project_skills".to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn is_project_knowledge_skill(name: &str) -> bool {
