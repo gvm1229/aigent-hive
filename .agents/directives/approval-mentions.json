@@ -440,6 +440,10 @@
     },
     {
       "path": ".agents/directives/references/product-rules.md",
+      "text": "- Hive never does an action that costs the user money, even with the user's approval. It gives"
+    },
+    {
+      "path": ".agents/directives/references/product-rules.md",
       "text": "- Personal information the user explicitly approved in the current action goes only into local"
     },
     {
