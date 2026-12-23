@@ -557,15 +557,9 @@ impl GuardedWindow {
     pub const fn stop_remaining_percent(&self) -> u8 {
         self.stop_threshold_percent
     }
-
-    /// Remaining percentage at or below which this window blocks.
-    #[must_use]
-    pub fn stop_threshold_percent(&self) -> f64 {
-        f64::from(self.stop_threshold_percent)
-    }
 }
 
-/// Keep only the measurements of guarded windows, so that unguarded windows never block.
+/// Keep only the measurements of guarded windows, so that the others are never required.
 ///
 /// Every quota pool must report every guarded window. A pool that reports only a
 /// provider-defined window keeps it, because its cadence is not asserted.
@@ -615,102 +609,13 @@ pub fn select_guarded_snapshots(
         .collect())
 }
 
-/// Evaluate each guarded window against its own threshold.
-///
-/// `snapshots` should come from [`select_guarded_snapshots`]. Unlike [`evaluate_usage`], no
-/// window takes precedence: every guarded window must be valid and above its threshold. A
-/// provider-defined window uses the strictest guarded threshold.
-#[must_use]
-pub fn evaluate_guarded_usage(
-    policy: &UsagePolicy,
-    guarded: &[GuardedWindow],
-    snapshots: &[UsageSnapshot],
-    now_unix_seconds: i64,
-) -> UsageDecision {
-    let selected = match select_guarded_snapshots(guarded, snapshots) {
-        Ok(selected) => selected,
-        Err(reason) => return UsageDecision::Unknown(reason),
-    };
-    let strictest = guarded
-        .iter()
-        .map(GuardedWindow::stop_threshold_percent)
-        .fold(0.0, f64::max);
-    let mut blocked: Option<UsageBlock> = None;
-    for snapshot in &selected {
-        let pool = raw_quota_pool(snapshot);
-        if let Err(reason) = unique_snapshot(&selected, pool, snapshot.quota_window) {
-            return UsageDecision::Unknown(reason);
-        }
-        if snapshot.quota_window != UsageWindow::Provider
-            && selected.iter().any(|other| {
-                raw_quota_pool(other) == pool && other.quota_window == UsageWindow::Provider
-            })
-        {
-            return UsageDecision::Unknown(UsageUnknownReason::ConflictingWindowKinds {
-                quota_pool: pool.to_owned(),
-            });
-        }
-        if let Some(reason) = validate_snapshot(policy, snapshot, now_unix_seconds) {
-            return UsageDecision::Unknown(reason);
-        }
-        let threshold = guarded
-            .iter()
-            .find(|entry| entry.window == snapshot.quota_window)
-            .map_or(strictest, GuardedWindow::stop_threshold_percent);
-        if snapshot.remaining_percent <= threshold
-            && blocked
-                .as_ref()
-                .is_none_or(|block| snapshot.remaining_percent < block.remaining_percent)
-        {
-            blocked = Some(UsageBlock {
-                window: snapshot.quota_window,
-                remaining_percent: snapshot.remaining_percent,
-                threshold_percent: threshold,
-            });
-        }
-    }
-    if let Some(block) = blocked {
-        return UsageDecision::Block(block);
-    }
-    let policy_expiry = now_unix_seconds.saturating_add(policy.permit_deadline_seconds());
-    UsageDecision::Allow(UsagePermit {
-        expires_at_unix_seconds: selected
-            .iter()
-            .map(|snapshot| snapshot.expires_at_unix_seconds)
-            .min()
-            .unwrap_or(policy_expiry)
-            .min(policy_expiry),
-        consumed: false,
-    })
-}
-
-/// Evaluate exhaustion independently of the ordinary threshold; the caller selects this check.
-/// Every supplied quota window is checked, including a weekly window hidden by session precedence.
-#[must_use]
-pub fn evaluate_zero_quota(
-    policy: &UsagePolicy,
-    snapshots: &[UsageSnapshot],
-    now_unix_seconds: i64,
-) -> UsageDecision {
-    evaluate_all_windows(policy, snapshots, now_unix_seconds, true)
-}
-
-/// Validate every observed window without enforcing a quota floor or zero-quota stop.
-/// Used by a separately selected reset check. Actual dispatch still needs its own authority.
+/// Validate every observed window without applying a threshold. The permit it returns only says
+/// that the measurement is current; what may start is the caller's decision.
 #[must_use]
 pub fn evaluate_observation_only(
     policy: &UsagePolicy,
     snapshots: &[UsageSnapshot],
     now_unix_seconds: i64,
-) -> UsageDecision {
-    evaluate_all_windows(policy, snapshots, now_unix_seconds, false)
-}
-
-fn evaluate_all_windows(
-    policy: &UsagePolicy,
-    snapshots: &[UsageSnapshot],
-    now_unix_seconds: i64,
-    stop_at_zero: bool,
 ) -> UsageDecision {
     let mut zero_policy = policy.clone();
     zero_policy.stop_threshold_percent = 0;
@@ -734,16 +639,6 @@ fn evaluate_all_windows(
         {
             return UsageDecision::Unknown(reason);
         }
-    }
-    if let Some(snapshot) = snapshots
-        .iter()
-        .find(|snapshot| stop_at_zero && snapshot.remaining_percent == 0.0)
-    {
-        return UsageDecision::Block(UsageBlock {
-            window: snapshot.quota_window,
-            remaining_percent: 0.0,
-            threshold_percent: 0.0,
-        });
     }
     UsageDecision::Allow(UsagePermit {
         expires_at_unix_seconds: snapshots
@@ -931,10 +826,10 @@ fn validate_monotonicity(
 #[cfg(test)]
 mod tests {
     use super::{
-        detect_usage_reset, evaluate_guarded_usage, evaluate_observation_only, evaluate_usage,
-        evaluate_zero_quota, select_guarded_snapshots, GuardedWindow, RecoverySignal,
-        SourceConfidence, UsageDecision, UsagePermitError, UsagePolicy, UsagePolicyError,
-        UsageSnapshot, UsageUnknownReason, UsageWindow, UNKNOWN_RESET_UNIX_SECONDS,
+        detect_usage_reset, evaluate_observation_only, evaluate_usage, select_guarded_snapshots,
+        GuardedWindow, RecoverySignal, SourceConfidence, UsageDecision, UsagePermitError,
+        UsagePolicy, UsagePolicyError, UsageSnapshot, UsageUnknownReason, UsageWindow,
+        UNKNOWN_RESET_UNIX_SECONDS,
     };
 
     const NOW: i64 = 1_000;
@@ -944,71 +839,28 @@ mod tests {
     }
 
     #[test]
-    fn guarded_windows_ignore_unguarded_exhaustion_and_missing_data() {
+    fn guarded_windows_keep_only_their_own_measurements_and_name_a_missing_one() {
         let weekly = [guard(UsageWindow::Weekly, 10)];
-        // A: the 5-hour window is exhausted but only weekly is guarded.
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &weekly, &pair(0.0, 50.0), NOW),
-            UsageDecision::Allow(_)
-        ));
         let selected = select_guarded_snapshots(&weekly, &pair(0.0, 50.0)).unwrap();
         assert_eq!(selected.len(), 1);
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &selected, NOW),
-            UsageDecision::Allow(_)
-        ));
+        assert_eq!(selected[0].quota_window, UsageWindow::Weekly);
         // A missing unguarded session measurement does not matter.
         let weekly_only = [snapshot(UsageWindow::Weekly, 50.0)];
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &weekly, &weekly_only, NOW),
-            UsageDecision::Allow(_)
-        ));
-        // A guarded weekly window at its threshold blocks.
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &weekly, &pair(90.0, 10.0), NOW),
-            UsageDecision::Block(block) if block.window == UsageWindow::Weekly
-        ));
-    }
-
-    #[test]
-    fn both_windows_use_their_own_thresholds_without_session_precedence() {
-        let both = [
-            guard(UsageWindow::Session, 30),
-            guard(UsageWindow::Weekly, 10),
-        ];
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &both, &pair(31.0, 11.0), NOW),
-            UsageDecision::Allow(_)
-        ));
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &both, &pair(30.0, 90.0), NOW),
-            UsageDecision::Block(block) if block.window == UsageWindow::Session
-                && (block.threshold_percent - 30.0).abs() < f64::EPSILON
-        ));
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &both, &pair(90.0, 10.0), NOW),
-            UsageDecision::Block(block) if block.window == UsageWindow::Weekly
-                && (block.threshold_percent - 10.0).abs() < f64::EPSILON
-        ));
-    }
-
-    #[test]
-    fn a_missing_guarded_window_is_named() {
+        assert_eq!(
+            select_guarded_snapshots(&weekly, &weekly_only)
+                .unwrap()
+                .len(),
+            1
+        );
         let five_hour = [guard(UsageWindow::Session, 20)];
         for snapshots in [vec![], vec![snapshot(UsageWindow::Weekly, 80.0)]] {
-            assert!(matches!(
-                evaluate_guarded_usage(&policy(), &five_hour, &snapshots, NOW),
-                UsageDecision::Unknown(UsageUnknownReason::MissingWindow {
+            assert_eq!(
+                select_guarded_snapshots(&five_hour, &snapshots),
+                Err(UsageUnknownReason::MissingWindow {
                     window: UsageWindow::Session
                 })
-            ));
+            );
         }
-        let mut stale = pair(90.0, 90.0);
-        stale[0].expires_at_unix_seconds = NOW;
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &five_hour, &stale, NOW),
-            UsageDecision::Unknown(UsageUnknownReason::StaleMeasurement { .. })
-        ));
         assert_eq!(
             GuardedWindow::new(UsageWindow::Provider, 10),
             Err(UsagePolicyError::UnguardableWindow)
@@ -1017,7 +869,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_observation_validation_does_not_apply_a_threshold_or_zero_stop() {
+    fn an_observation_check_never_applies_a_threshold_or_stops_at_zero() {
         for remaining in [0.0, 1.0, 20.0, 50.0] {
             assert!(matches!(
                 evaluate_observation_only(&policy(), &pair(remaining, 0.0), NOW),
@@ -1037,63 +889,39 @@ mod tests {
     }
 
     #[test]
-    fn zero_quota_checks_every_window_without_applying_the_ordinary_threshold() {
+    fn an_observation_check_rejects_unknown_or_hidden_invalid_windows() {
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &pair(1.0, 1.0), NOW),
-            UsageDecision::Allow(_)
-        ));
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &pair(90.0, 0.0), NOW),
-            UsageDecision::Block(_)
-        ));
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &pair(0.0, 90.0), NOW),
-            UsageDecision::Block(_)
-        ));
-        let pools = [
-            scoped_snapshot("gemini-weekly", UsageWindow::Provider, 50.0),
-            scoped_snapshot("3p-weekly", UsageWindow::Provider, 0.0),
-        ];
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &pools, NOW),
-            UsageDecision::Block(_)
-        ));
-    }
-
-    #[test]
-    fn zero_quota_rejects_unknown_or_hidden_invalid_windows() {
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &[], NOW),
+            evaluate_observation_only(&policy(), &[], NOW),
             UsageDecision::Unknown(_)
         ));
         for invalid in [f64::NAN, f64::INFINITY, -1.0, 101.0] {
             assert!(matches!(
-                evaluate_zero_quota(&policy(), &pair(90.0, invalid), NOW),
+                evaluate_observation_only(&policy(), &pair(90.0, invalid), NOW),
                 UsageDecision::Unknown(_)
             ));
         }
         let mut windows = pair(90.0, 1.0);
         windows[1].expires_at_unix_seconds = NOW;
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
         windows = pair(90.0, 1.0);
         windows[1].resets_at_unix_seconds = NOW;
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
         windows = pair(90.0, 1.0);
         windows[1].account_scope_digest = "sha256:other".to_owned();
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
         windows = pair(90.0, 1.0);
         windows.push(windows[1].clone());
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
     }
@@ -1654,7 +1482,7 @@ mod tests {
         };
         assert_eq!(permit.expires_at_unix_seconds, NOW + 5);
         assert!(matches!(
-            evaluate_zero_quota(&policy(), std::slice::from_ref(&high), NOW),
+            evaluate_observation_only(&policy(), std::slice::from_ref(&high), NOW),
             UsageDecision::Allow(_)
         ));
 

@@ -29,14 +29,6 @@ const SUPPORTED_PLANS: &[&str] = &[
     "edu",
 ];
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub(crate) struct MonitorThread {
-    pub id: String,
-    pub cwd: Option<std::path::PathBuf>,
-    pub parent_id: Option<String>,
-    pub thread_source: Option<String>,
-}
-
 pub(super) fn read(
     requested_account_digest: Option<&str>,
     now: SystemTime,
@@ -128,7 +120,6 @@ impl MonitorSensor {
         &mut self,
         started: Instant,
         timeout: Duration,
-        output_limit: usize,
     ) -> Result<(), SensorError> {
         if self.connection.is_none() {
             let executable = qualify_program("codex")?;
@@ -148,7 +139,7 @@ impl MonitorSensor {
             let stdin = child.stdin.take().ok_or(SensorError::Failed)?;
             let stdout = child.stdout.take().ok_or(SensorError::Failed)?;
             let stderr = child.stderr.take().ok_or(SensorError::Failed)?;
-            let responses = spawn_jsonl_reader(stdout, output_limit);
+            let responses = spawn_jsonl_reader(stdout, OUTPUT_LIMIT);
             // This connection is retired before its bounded lifetime output budget is exhausted.
             let _stderr = super::spawn_bounded_reader(stderr, OUTPUT_LIMIT);
             self.connection = Some(MonitorConnection {
@@ -176,124 +167,12 @@ impl MonitorSensor {
         Ok(())
     }
 
-    /// Metadata-only discovery. No thread is loaded, resumed, or sent a model request.
-    pub(crate) fn desktop_threads(&mut self) -> Result<Vec<MonitorThread>, SensorError> {
-        if self
-            .connection
-            .as_ref()
-            .is_some_and(|c| c.opened.elapsed() >= Duration::from_secs(15))
-        {
-            self.connection = None;
-        }
-        let result = self.desktop_thread_ids_inner();
-        if result.is_err() {
-            self.connection = None;
-        }
-        result
-    }
-
-    fn desktop_thread_ids_inner(&mut self) -> Result<Vec<MonitorThread>, SensorError> {
-        let started = Instant::now();
-        let timeout = Duration::from_secs(5);
-        self.ensure_connection(started, timeout, 32 * OUTPUT_LIMIT)?;
-        let connection = self.connection.as_mut().ok_or(SensorError::Failed)?;
-        verify_executable_identity(&connection.executable)?;
-        let mut ids = std::collections::BTreeMap::new();
-        for archived in [false, true] {
-            let mut cursor = Value::Null;
-            let mut cursors = std::collections::HashSet::new();
-            loop {
-                let response = monitor_request(
-                    connection,
-                    "thread/list",
-                    &serde_json::json!({
-                        "limit":100,"sortKey":"updated_at","useStateDbOnly":true,"archived":archived,
-                        "sourceKinds":["cli","vscode","exec","appServer","subAgent","subAgentReview","subAgentCompact","subAgentThreadSpawn","subAgentOther","unknown"],
-                        "cursor":cursor
-                    }),
-                    started,
-                    timeout,
-                )?;
-                let page = response
-                    .get("data")
-                    .and_then(Value::as_array)
-                    .ok_or(SensorError::Malformed)?;
-                if page.len() > 100 {
-                    return Err(SensorError::OutputTooLarge);
-                }
-                for thread in page {
-                    let id = thread
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .ok_or(SensorError::Malformed)?;
-                    if id.len() != 36
-                        || !id.bytes().enumerate().all(|(i, b)| {
-                            if [8, 13, 18, 23].contains(&i) {
-                                b == b'-'
-                            } else {
-                                b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
-                            }
-                        })
-                    {
-                        return Err(SensorError::Malformed);
-                    }
-                    let cwd = thread
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .filter(|path| path.len() <= 32768 && !path.chars().any(char::is_control))
-                        .map(std::path::PathBuf::from)
-                        .filter(|path| path.is_absolute());
-                    let parent_id = thread
-                        .get("parentThreadId")
-                        .and_then(Value::as_str)
-                        .or_else(|| {
-                            thread
-                                .pointer("/source/subAgent/thread_spawn/parent_thread_id")
-                                .and_then(Value::as_str)
-                        })
-                        .filter(|value| value.len() == 36)
-                        .map(str::to_owned);
-                    let thread_source = thread
-                        .get("threadSource")
-                        .and_then(Value::as_str)
-                        .filter(|source| source.len() <= 64)
-                        .map(str::to_owned);
-                    ids.insert(
-                        id.to_owned(),
-                        MonitorThread {
-                            id: id.to_owned(),
-                            cwd,
-                            parent_id,
-                            thread_source,
-                        },
-                    );
-                    if ids.len() > 4096 {
-                        return Err(SensorError::OutputTooLarge);
-                    }
-                }
-                cursor = response.get("nextCursor").cloned().unwrap_or(Value::Null);
-                if cursor.is_null() {
-                    break;
-                }
-                let text = cursor
-                    .as_str()
-                    .filter(|s| s.len() <= 4096)
-                    .ok_or(SensorError::Malformed)?;
-                if !cursors.insert(text.to_owned()) {
-                    return Err(SensorError::Malformed);
-                }
-            }
-        }
-        verify_executable_identity(&connection.executable)?;
-        Ok(ids.into_values().collect())
-    }
-
     fn read_inner(
         &mut self,
         started: Instant,
         timeout: Duration,
     ) -> Result<NormalizedSnapshot, SensorError> {
-        self.ensure_connection(started, timeout, OUTPUT_LIMIT)?;
+        self.ensure_connection(started, timeout)?;
         let connection = self.connection.as_mut().ok_or(SensorError::Failed)?;
         verify_executable_identity(&connection.executable)?;
         let account = monitor_request(

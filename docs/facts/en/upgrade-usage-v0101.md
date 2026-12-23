@@ -11,9 +11,8 @@ aliases: ["0.10.1 upgrade repair"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:authenticate_historical_base#sha256:f862afeb71965129d43dce64e232d528ab8182b0e84992675dbaa9bbdd515fa0"
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:prepare_candidate#sha256:fd9c9480eab61d00bb2d68123ee4f26f9ecef79c0a5d0960dc603f3103eb6207"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_policy_digest#sha256:3370b92955471d0e32014a63101b52c242841f56b7c070529454650a9680a3df"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:2e786a83778de1a87ab0277e8076e220056891e38235f1c55473739431df91e5"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:halt_recheck_reason#sha256:99beff787817ad30a5e428bab24f776df34e9797a1ed661d48c02200b61e4781"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_policy_digest#sha256:51c32a276afc7222853f8d97c9061b336b68a3ee473dd5c72b3e4ff71fc401bd"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:fdf9a1e086ed1bdd0baebfe5645cf72323af8ae90385bac456024c03ef72efe0"
   - "repo:crates/hive-cli/src/user_install.rs#fn:historical_user_files#sha256:6086af0fb3452c80a040592acf64be9f555ba5293d411f49ef2f8bf42d1bdbbc"
   - "repo:crates/hive-projection/src/lib.rs#sha256:eaed2b8cf3035bcd229e5c69fee2bd64bdc421be1133a209c341200a3f47e513"
   - "repo:crates/hive-render/src/lib.rs#fn:historical_project_upgrade_candidate_in#sha256:9097888b561211ab262d470a8d437b9e1f22b46ac0c89dabf542c4fc77133323"
@@ -33,6 +32,4 @@ status: active
 - Skill selection: allow declared lifecycle merges; reject duplicates, unknown ids, and tamper.
 - `0.9.5`: `iterative-execution|ralph-loop` becomes one `verified-workflow`.
 - Registry: exact project/user digests and generated published-prerelease overlay chains, including frozen `v0.10.0` release bytes.
-- Usage halt: bind the effective policy digest and recheck a changed threshold in the same session.
-- Recheck: remove the exact old halt on allow; replace it on limited or unknown; no guard disable.
-- The old same-process recovery limit was superseded by 0.10.3 remeasurement; 0.11.0 reset acknowledgement is separate.
+- Usage halt until 0.17.0: bound to the policy digest and rechecked in the same session when a threshold changed; removed in 0.17.0.

@@ -360,17 +360,6 @@ pub(crate) fn after_command(arguments: &[String], succeeded: bool) {
     }
     migrate_after(arguments);
     refresh_monitor(arguments);
-    // OV170-053 fix 3: Codex Desktop stop over codex-ipc is off by default for every install;
-    // the update report says so once, with the command that turns it on. Like the monitor
-    // refresh, only a release build writes its once-only marker in a resolved user folder.
-    if !AUTOMATIC_MONITOR_REFRESH {
-        return;
-    }
-    if let Some(line) = user_root(arguments)
-        .and_then(|root| crate::usage_guard_tools::desktop_stop_update_line(&root))
-    {
-        eprintln!("{line}");
-    }
 }
 
 fn migrate_after(arguments: &[String]) {

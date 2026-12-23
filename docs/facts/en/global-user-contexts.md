@@ -15,7 +15,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_user_profile#sha256:039e372b93170975ee6b9b1afc640597a9d0be341f385c9217d48be80fe576b9"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
   - "repo:harness/user-setup/catalog.yml#sha256:bfb06a8d415fac48b722c5e13cffb062b95879a55920c97a16e652492bec574d"
-  - "repo:schemas/user-setup.schema.json#sha256:98da112b715cc2096666bdb9247fb60607efe11562c3b739e869b60c134159c9"
+  - "repo:schemas/user-setup.schema.json#sha256:31bbef58f50f9e8b2478243af1b2b48dec5cc1b760d67ed1b87449e305c43bfc"
 links: [global-onboarding, language-consistency]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

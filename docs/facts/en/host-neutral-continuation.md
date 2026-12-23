@@ -9,10 +9,10 @@ summary: "Host-owned goals or tasks use a bounded closure gate; a whole block re
 tags: [hooks, orchestration, v0-10]
 aliases: ["Continuation closure gate"]
 sources:
-  - "repo:crates/hive-cli/src/run.rs#sha256:1812d9c46dea6e791338de200384bf9895a7677db3b342cbcbe1ade83e44963d"
+  - "repo:crates/hive-cli/src/run.rs#sha256:b054a7e9b7a38abddf19ca04e5bf7f26ebe1a4767ab3cd0c4905e88eb626fc2d"
   - "repo:crates/hive-core/src/run.rs#sha256:4e05150d763308cee74f08b96d03502c9a8daf589f7ea4b3bd5d8ec79bf9f133"
   - "repo:harness/project-bases/0.16.1/skills/verified-workflow/SKILL.md#sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6"
-  - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:b1dac32046530e7fe5729105bcb446b098928c05378a29f83295d2483d12193f"
+  - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:c7236622420bcf27c1c3f58d243da98723a4dffbc1b46fa9dc0c419648bacdba"
 links: [agent-autonomous-continuation, consumer-session-coordination, v0-10-product-scope]
 reviewed_revision: "git:cd38b4c24b580a8ef800837a91f88e7a0301111c"
 status: active

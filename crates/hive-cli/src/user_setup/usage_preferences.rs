@@ -1,11 +1,12 @@
 //! Read v1 selections without changing their meaning; write the selected policy version.
 
 use super::{DiscordGuardPreferences, SelectedHost};
+use crate::usage_guard_tools::reading::Limit;
 use hive_core::preferences::{
     HostUsageWindows, MidwayPreferences, PreflightPreferences, ToolUsageLimits, UsageProtection,
 };
 use hive_core::usage_guard::auto::{
-    AutoOverrides, AutoSettings, FloorSource, GuardMode, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
+    AutoOverrides, AutoSettings, FloorSource, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -33,35 +34,8 @@ pub(crate) struct UsageGuardPreferences {
     pub(crate) relayed_max_slots: Option<u8>,
     /// Hours a structural-unavailability exception lasts (OV170-173, 1–24). `None` uses 12.
     pub(crate) structural_exception_hours: Option<u8>,
-    /// The protection mode the user chose (OV170-165). `None` means not chosen yet: the
-    /// stored floors keep working as `hard-cap` until the user answers.
-    pub(crate) mode: Option<GuardMode>,
     /// Stored `auto` settings over the product defaults.
     pub(crate) auto: Option<AutoOverrides>,
-    /// Set by `hive update` for a setup made before the modes existed: the mode question is
-    /// still to be asked. Cleared when a mode is saved.
-    pub(crate) mode_question_pending: bool,
-}
-
-/// Where a host's mode comes from, reported as `mode_source`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ModeSource {
-    /// `usage_guard.tools.<tool>.mode`.
-    Tool,
-    /// `usage_guard.mode`.
-    User,
-    /// No mode chosen yet: `hard-cap` with the stored floors until the user answers.
-    PendingQuestion,
-}
-
-impl ModeSource {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Tool => "tool",
-            Self::User => "user",
-            Self::PendingQuestion => "pending-question",
-        }
-    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -96,16 +70,12 @@ struct WirePreferences {
     relayed_max_slots: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     structural_exception_hours: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    mode: Option<GuardMode>,
     #[serde(
         default,
         skip_serializing_if = "AutoOverrides::is_absent",
         deserialize_with = "AutoOverrides::read_layer"
     )]
     auto: Option<AutoOverrides>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    mode_question_pending: bool,
 }
 
 impl<'de> Deserialize<'de> for UsageGuardPreferences {
@@ -169,10 +139,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             tools: wire.tools,
             relayed_max_slots: wire.relayed_max_slots,
             structural_exception_hours: wire.structural_exception_hours,
-            mode: wire.mode,
             auto: wire.auto,
-            // A saved mode answers the question, whichever path saved it.
-            mode_question_pending: wire.mode_question_pending && wire.mode.is_none(),
         })
     }
 }
@@ -201,9 +168,7 @@ impl Serialize for UsageGuardPreferences {
             midway: self.policy.as_ref().map(|policy| policy.midway.clone()),
             relayed_max_slots: self.relayed_max_slots,
             structural_exception_hours: self.structural_exception_hours,
-            mode: self.mode,
             auto: self.auto,
-            mode_question_pending: self.mode_question_pending,
         }
         .serialize(serializer)
     }
@@ -222,20 +187,31 @@ impl UsageGuardPreferences {
         })
     }
 
-    /// One host's protection mode and where it came from (OV170-165).
-    pub(crate) fn effective_mode(&self, host: &str) -> (GuardMode, ModeSource) {
-        if let Some(mode) = self
-            .tools
-            .iter()
-            .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits.mode))
-            .flatten()
-        {
-            return (mode, ModeSource::Tool);
+    /// Whether the saved thresholds limit automatic work: protection and a threshold check are on.
+    pub(crate) fn thresholds_enabled(&self) -> bool {
+        self.projection_enabled()
+            && (self.threshold_enabled()
+                || self
+                    .policy
+                    .as_ref()
+                    .is_some_and(|policy| policy.effective_midway().threshold_enabled))
+    }
+
+    /// One host's saved threshold for a limit, raised by a project threshold. `None` when the
+    /// thresholds are off or the user left this limit out.
+    fn threshold(&self, host: &str, limit: Limit, project_raise: Option<u8>) -> Option<u8> {
+        if !self.thresholds_enabled() {
+            return None;
         }
-        self.mode
-            .map_or((GuardMode::HardCap, ModeSource::PendingQuestion), |mode| {
-                (mode, ModeSource::User)
-            })
+        let tool = crate::usage_guard_tools::parse_tool(host)?;
+        crate::usage_guard_tools::effective_limits(self, tool)
+            .floor(limit)
+            .map(|percent| percent.max(project_raise.unwrap_or(0)))
+    }
+
+    /// The 5-hour threshold at or below which no automatic work starts.
+    pub(crate) fn five_hour_threshold(&self, host: &str, project_raise: Option<u8>) -> Option<u8> {
+        self.threshold(host, Limit::FiveHour, project_raise)
     }
 
     /// One host's `auto` settings: defaults, then `usage_guard.auto`, then the tool's own.
@@ -245,9 +221,8 @@ impl UsageGuardPreferences {
             .map_or(global, |layer| global.with(&layer))
     }
 
-    /// One host's weekly floor with its origin; a project threshold above it raises it.
-    pub(crate) fn weekly_floor(&self, host: &str, project_raise: Option<u8>) -> WeeklyFloor {
-        let settings = self.auto_settings(host);
+    /// One host's `auto` weekly floor with its origin, without the saved threshold.
+    pub(crate) fn auto_weekly_floor(&self, host: &str) -> WeeklyFloor {
         let source = if self
             .tool_auto(host)
             .is_some_and(|layer| layer.weekly_floor_percent.is_some())
@@ -261,16 +236,39 @@ impl UsageGuardPreferences {
         } else {
             FloorSource::Default
         };
-        match project_raise {
-            Some(project) if project > settings.weekly_floor_percent => WeeklyFloor {
-                percent: project,
-                source: FloorSource::Project,
-            },
-            _ => WeeklyFloor {
-                percent: settings.weekly_floor_percent,
-                source,
-            },
+        WeeklyFloor {
+            percent: self.auto_settings(host).weekly_floor_percent,
+            source,
         }
+    }
+
+    /// The weekly floor in force: the strictest of the `auto` floor, the saved weekly threshold
+    /// and a project threshold.
+    pub(crate) fn weekly_floor(&self, host: &str, project_raise: Option<u8>) -> WeeklyFloor {
+        let threshold = self
+            .threshold(host, Limit::Weekly, None)
+            .map(|percent| WeeklyFloor {
+                percent,
+                source: if self.tools.keys().any(|tool| tool.as_str() == host) {
+                    FloorSource::Tool
+                } else {
+                    FloorSource::User
+                },
+            });
+        let project = project_raise.map(|percent| WeeklyFloor {
+            percent,
+            source: FloorSource::Project,
+        });
+        [threshold, project].into_iter().flatten().fold(
+            self.auto_weekly_floor(host),
+            |strictest, floor| {
+                if floor.percent > strictest.percent {
+                    floor
+                } else {
+                    strictest
+                }
+            },
+        )
     }
 
     fn tool_auto(&self, host: &str) -> Option<AutoOverrides> {
@@ -278,14 +276,6 @@ impl UsageGuardPreferences {
             .iter()
             .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits.auto))
             .flatten()
-    }
-
-    pub(crate) fn reset_enabled(&self) -> bool {
-        self.policy
-            .as_ref()
-            .map_or(self.quota_reset_guard_enabled, |policy| {
-                policy.effective_preflight().reset_enabled
-            })
     }
 }
 
@@ -301,7 +291,6 @@ mod tests {
         }))
         .unwrap();
         assert!(!guard.threshold_enabled());
-        assert!(guard.reset_enabled());
         assert_eq!(guard.popup_enabled, None);
         let saved = serde_json::to_value(&guard).unwrap();
         assert_eq!(saved["enabled"], false);
@@ -317,7 +306,6 @@ mod tests {
         value["stop_remaining_percent"] = json!(5);
         let guard: UsageGuardPreferences = serde_json::from_value(value).unwrap();
         assert!(!guard.threshold_enabled());
-        assert!(!guard.reset_enabled());
         assert_eq!(guard.popup_enabled, Some(false));
         let saved = serde_json::to_value(&guard).unwrap();
         assert!(saved.get("enabled").is_none());
@@ -332,52 +320,57 @@ mod tests {
     }
 
     #[test]
-    fn modes_and_auto_settings_round_trip_and_resolve_per_tool() {
+    fn auto_settings_round_trip_and_the_strictest_weekly_floor_applies() {
         let guard: UsageGuardPreferences = serde_json::from_value(json!({
-            "enabled": true, "stop_remaining_percent": 20, "mode": "auto",
+            "enabled": true, "stop_remaining_percent": 10,
             "auto": {"pace_margin": 0.15, "weekly_floor_percent": 7},
             "tools": {"codex": {"five_hour_remaining_percent": 20,
-                "weekly_remaining_percent": 20, "mode": "hard-cap",
-                "auto": {"weekly_floor_percent": 30}},
-                "claude": {"five_hour_remaining_percent": 20,
+                "weekly_remaining_percent": 25, "auto": {"weekly_floor_percent": 30}},
+                "claude": {"five_hour_remaining_percent": 15,
                 "weekly_remaining_percent": 20, "auto": {"weekly_floor_percent": 0}}}
         }))
         .unwrap();
+        let floor = |percent, source| WeeklyFloor { percent, source };
+        assert_eq!(guard.auto_settings("claude").pace_margin.get(), 15);
+        assert_eq!(guard.auto_settings("claude").weekly_floor_percent, 0);
         assert_eq!(
-            guard.effective_mode("claude"),
-            (GuardMode::Auto, ModeSource::User)
+            guard.weekly_floor("codex", None),
+            floor(30, FloorSource::Tool)
+        );
+        // The saved weekly threshold is stricter than this tool's `auto` floor of 0.
+        assert_eq!(
+            guard.weekly_floor("claude", None),
+            floor(20, FloorSource::Tool)
         );
         assert_eq!(
-            guard.effective_mode("codex"),
-            (GuardMode::HardCap, ModeSource::Tool)
+            guard.auto_weekly_floor("claude"),
+            floor(0, FloorSource::Tool)
         );
-        let claude = guard.auto_settings("claude");
-        assert_eq!(claude.pace_margin.get(), 15);
-        assert_eq!(claude.weekly_floor_percent, 0);
-        assert_eq!(guard.weekly_floor("codex", None).percent, 30);
-        assert_eq!(guard.weekly_floor("codex", None).source, FloorSource::Tool);
-        assert_eq!(guard.weekly_floor("antigravity", None).percent, 7);
         assert_eq!(
-            guard.weekly_floor("antigravity", None).source,
-            FloorSource::User
+            guard.weekly_floor("antigravity", None),
+            floor(10, FloorSource::User)
         );
-        // OV170-165 test 36: a project threshold of 40 raises the weekly floor.
+        assert_eq!(guard.five_hour_threshold("claude", None), Some(15));
+        // OV170-165 test 36: a project threshold of 40 raises both.
         assert_eq!(
             guard.weekly_floor("claude", Some(40)),
-            WeeklyFloor {
-                percent: 40,
-                source: FloorSource::Project
-            }
+            floor(40, FloorSource::Project)
         );
+        assert_eq!(guard.five_hour_threshold("claude", Some(40)), Some(40));
         let saved = serde_json::to_value(&guard).unwrap();
-        assert_eq!(saved["mode"], "auto");
         assert_eq!(saved["auto"]["pace_margin"], 0.15);
-        assert_eq!(saved["tools"]["codex"]["mode"], "hard-cap");
-        assert!(saved.get("mode_question_pending").is_none());
         assert_eq!(
             serde_json::from_value::<UsageGuardPreferences>(saved).unwrap(),
             guard
         );
+        // With protection off only the `auto` floor is left.
+        let mut off = guard;
+        off.enabled = false;
+        assert_eq!(
+            off.weekly_floor("antigravity", None),
+            floor(7, FloorSource::User)
+        );
+        assert_eq!(off.five_hour_threshold("claude", None), None);
     }
 
     /// Reviewing the `usage-auto-settings` question keeps its `{}` default; an empty layer,
@@ -385,7 +378,7 @@ mod tests {
     #[test]
     fn an_empty_auto_layer_is_never_written() {
         let guard: UsageGuardPreferences = serde_json::from_value(json!({
-            "enabled": true, "stop_remaining_percent": 20, "mode": "auto", "auto": {},
+            "enabled": true, "stop_remaining_percent": 20, "auto": {},
             "tools": {"codex": {"five_hour_remaining_percent": 20,
                 "weekly_remaining_percent": 20, "auto": {}}}
         }))
@@ -393,36 +386,8 @@ mod tests {
         let saved = serde_json::to_value(&guard).unwrap();
         assert!(saved.get("auto").is_none(), "{saved}");
         assert!(saved["tools"]["codex"].get("auto").is_none(), "{saved}");
-        assert_eq!(saved["mode"], "auto");
         assert_eq!(guard.auto, None);
         assert_eq!(guard.tools[&SelectedHost::Codex].auto, None);
-    }
-
-    #[test]
-    fn a_setup_without_a_mode_keeps_hard_cap_until_the_question_is_answered() {
-        let guard: UsageGuardPreferences = serde_json::from_value(json!({
-            "enabled": true, "stop_remaining_percent": 30, "mode_question_pending": true
-        }))
-        .unwrap();
-        assert_eq!(
-            guard.effective_mode("claude"),
-            (GuardMode::HardCap, ModeSource::PendingQuestion)
-        );
-        assert_eq!(guard.weekly_floor("claude", None).percent, 5);
-        assert_eq!(
-            serde_json::to_value(&guard).unwrap()["mode_question_pending"],
-            true
-        );
-        // A saved answer clears the pending mark on the next write.
-        let answered: UsageGuardPreferences = serde_json::from_value(json!({
-            "stop_remaining_percent": 30, "mode_question_pending": true, "mode": "auto"
-        }))
-        .unwrap();
-        assert!(!answered.mode_question_pending);
-        assert!(serde_json::to_value(&answered)
-            .unwrap()
-            .get("mode_question_pending")
-            .is_none());
     }
 
     /// OV170-165 test 11: a stored value out of range, not a number or an unknown key is an
@@ -437,16 +402,12 @@ mod tests {
         ] {
             assert!(
                 serde_json::from_value::<UsageGuardPreferences>(json!({
-                    "stop_remaining_percent": 20, "mode": "auto", "auto": auto
+                    "stop_remaining_percent": 20, "auto": auto
                 }))
                 .is_err(),
                 "{auto}"
             );
         }
-        assert!(serde_json::from_value::<UsageGuardPreferences>(json!({
-            "stop_remaining_percent": 20, "mode": "fast"
-        }))
-        .is_err());
     }
 
     #[test]

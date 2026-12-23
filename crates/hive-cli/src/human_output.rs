@@ -267,14 +267,18 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
         return Some(choose(
             language,
             &if direction == "used" {
-                format!("{host}: {unit}이 {value}% 이상이면 작업을 중단하도록 설정했습니다.")
+                format!(
+                    "{host}: {unit}이 {value}% 이상이면 알리고 자동 작업을 새로 시작하지 않습니다."
+                )
             } else {
-                format!("{host}: {unit}이 {value}% 이하이면 작업을 중단하도록 설정했습니다.")
+                format!(
+                    "{host}: {unit}이 {value}% 이하이면 알리고 자동 작업을 새로 시작하지 않습니다."
+                )
             },
             &if direction == "used" {
-                format!("Set {host} to stop work at {value}% {english_unit} or more.")
+                format!("Set the {host} threshold to {value}% {english_unit} or more.")
             } else {
-                format!("Set {host} to stop work at {value}% {english_unit} or less.")
+                format!("Set the {host} threshold to {value}% {english_unit} or less.")
             },
         ));
     }
@@ -298,10 +302,8 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
     let claude_stop = 100_u64.saturating_sub(after);
     text.push_str(&choose(
         language,
-        &format!("\nClaude 화면 기준: {claude_stop}% 사용에서 작업 중단"),
-        &format!(
-            "\nThat is {after}% remaining; on Claude's screen, work stops at {claude_stop}% used."
-        ),
+        &format!("\nClaude 화면 기준: {claude_stop}% 사용"),
+        &format!("\nThat is {after}% remaining; on Claude's screen, that is {claude_stop}% used."),
     ));
     if let Some(scope) = data["scope"]
         .as_str()
@@ -348,7 +350,7 @@ mod usage_direction_tests {
         .unwrap();
         assert_eq!(
             message,
-            "claude: 사용한 양이 96% 이상이면 작업을 중단하도록 설정했습니다."
+            "claude: 사용한 양이 96% 이상이면 알리고 자동 작업을 새로 시작하지 않습니다."
         );
         let codex = threshold_message(
             &json!({"host":"codex","native_direction":"remaining","native_threshold":4,
@@ -356,16 +358,13 @@ mod usage_direction_tests {
             InterfaceLanguage::En,
         )
         .unwrap();
-        assert_eq!(codex, "Set codex to stop work at 4% remaining or less.");
+        assert_eq!(codex, "Set the codex threshold to 4% remaining or less.");
     }
 
     #[test]
-    fn usage_stops_never_advise_fixing_the_input() {
+    fn held_back_work_never_advises_fixing_the_input() {
         for code in [
             "hive.usage-limited",
-            "hive.usage-quota-exhausted",
-            "hive.usage-reset",
-            "hive.usage-session-halted",
             "hive.usage-unknown",
             "hive.usage-observation-unavailable",
         ] {
@@ -390,7 +389,7 @@ mod usage_direction_tests {
             message.contains("남은 사용량 기준을 10%에서 4%"),
             "{message}"
         );
-        assert!(message.contains("96% 사용에서 작업 중단"), "{message}");
+        assert!(message.contains("Claude 화면 기준: 96% 사용"), "{message}");
     }
 }
 
@@ -411,24 +410,16 @@ fn sentence(message: &str) -> String {
     text
 }
 
-/// A usage stop is not an input error, so it never advises fixing the input (OV160-024).
+/// Held-back automatic work is not an input error, so it never advises fixing the input (OV160-024).
 fn usage_next_step(code: &str, language: InterfaceLanguage) -> Option<String> {
     let (ko, en) = match code {
-        "hive.usage-limited" | "hive.usage-quota-exhausted" => (
-            "사용량이 초기화되거나 기준 안으로 돌아온 뒤 새 요청을 보내세요.",
-            "Send a new request after usage resets or returns within the threshold.",
-        ),
-        "hive.usage-reset" => (
-            "사용량 초기화를 감지해 멈췄습니다. 계속하려면 새 요청을 보내세요.",
-            "Work stopped after a detected usage reset. Send a new request to continue.",
-        ),
-        "hive.usage-session-halted" => (
-            "새 요청에서 사용량 사전 확인을 다시 실행하세요. 같은 조회를 반복해도 중단은 풀리지 않습니다.",
-            "Run the usage preflight again in a new request. Repeating this check does not clear the stop.",
+        "hive.usage-limited" => (
+            "사용량이 초기화되거나 기준 안으로 돌아온 뒤 자동 작업을 다시 시작하세요.",
+            "Start automatic work again after usage resets or returns within the threshold.",
         ),
         "hive.usage-unknown" | "hive.usage-observation-unavailable" => (
-            "사용량 측정을 먼저 복구하세요. 측정 없이 같은 요청을 반복하면 다시 멈춥니다.",
-            "Restore the usage measurement first. Repeating the request without one stops again.",
+            "자동 작업을 시작하려면 사용량 측정을 먼저 복구하세요.",
+            "Restore the usage measurement first to start automatic work.",
         ),
         _ => return None,
     };
@@ -749,8 +740,6 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "guard_enabled" => ("일반 사용량 보호", "General usage protection"),
         // Distinct from the saved switch: whether protection is actually being applied now.
         "enforcement_enabled" => ("사용량 보호 적용 중", "Usage protection applied now"),
-        "quota_reset_guard_enabled" => ("사용량 초기화 보호", "Usage reset protection"),
-        "zero_quota_guard_enabled" => ("사용량 소진 보호", "Zero-quota protection"),
         "mode" => ("동작", "Mode"),
         "candidates" => ("대상 후보", "Candidates"),
         "removed" => ("제거한 항목", "Removed items"),
@@ -763,8 +752,8 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "remaining_percent" => ("남은 사용량(%)", "Remaining usage (%)"),
         "threshold_remaining_percent" => ("남은 사용량 기준(%)", "Remaining usage threshold (%)"),
         "threshold_used_percent" => (
-            "작업을 멈추는 사용한 양(%)",
-            "Used percentage that stops work (%)",
+            "기준이 되는 사용한 양(%)",
+            "Used percentage at the threshold (%)",
         ),
         "used_percent" => ("사용한 양(%)", "Used (%)"),
         "backup" | "recovery_backup" | "preinstall_backup" => ("백업 위치", "Backup location"),

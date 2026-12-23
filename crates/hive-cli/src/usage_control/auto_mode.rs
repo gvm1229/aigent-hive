@@ -1,44 +1,53 @@
-//! `auto` and `hard-cap` in `hive usage enforce` and `hive usage status` (OV170-165).
+//! The `auto` judgment in `hive usage enforce` and `hive usage status` (OV170-165).
 //!
-//! The mode decides only what automatic work may start. A request the user typed is never
-//! refused by `auto`: it gets a one-line notice and continues (decision 31). Automatic work
-//! (loops, `hive run resume`, lanes) goes through [`automatic_refusal`], which refuses when
-//! `auto` allows no slot or when, after a mode was chosen, the measurement is missing
-//! (decision 32). A setup still waiting for the mode question keeps every old behavior.
+//! It decides only what automatic work may start. A request the user typed is never refused:
+//! it gets a one-line notice and continues (ADR-0032). Automatic work (loops,
+//! `hive run resume`, lanes) goes through [`automatic_refusal`], which refuses when no slot is
+//! allowed or when the measurement is missing (decision 32).
 
 use super::{ActionResult, InstalledUsageConfig};
 use crate::usage;
-use crate::user_setup::ModeSource;
 use hive_core::usage_guard::auto::{
     evaluate_auto, model_family, model_pace, AutoBlock, AutoDecision, AutoSettings, AutoState,
-    AutoUnknown, AutoWindow, GuardMode, ModelPace, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
+    AutoUnknown, AutoWindow, FloorSource, ModelPace, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
 use hive_core::usage_guard::relay::{cap_slots, MeasurementTrust, DEFAULT_RELAYED_MAX_SLOTS};
 use serde_json::{json, Value};
 
-/// One host's mode and `auto` settings, resolved once with the rest of the policy.
+/// One host's `auto` settings and thresholds, resolved once with the rest of the policy.
 #[derive(Clone, Debug)]
-pub(crate) struct ModeView {
-    pub(crate) mode: GuardMode,
-    pub(crate) source: ModeSource,
+pub(crate) struct AutoView {
     pub(crate) settings: AutoSettings,
+    /// Long limits: the stricter of the `auto` weekly floor and the user's weekly threshold.
     pub(crate) floor: WeeklyFloor,
+    /// The `auto` weekly floor alone, before a threshold raised it.
+    pub(crate) auto_floor: WeeklyFloor,
+    /// The user's 5-hour threshold; `None` when it is unguarded or the check is off.
+    pub(crate) five_hour_threshold: Option<u8>,
     /// The user's answer to "does this host's plan have a 5-hour limit", when given.
     pub(crate) five_hour_limit: Option<bool>,
     pub(crate) relayed_max_slots: u8,
 }
 
-impl ModeView {
-    /// A project harness read without the user setup: the stored floor, as before 0.17.0.
-    pub(crate) const fn legacy() -> Self {
+impl AutoView {
+    /// A project harness read without the user setup: its one threshold covers every limit.
+    pub(crate) fn from_threshold(threshold: Option<u8>) -> Self {
+        let percent = DEFAULT_AUTO_SETTINGS.weekly_floor_percent;
+        let auto_floor = WeeklyFloor {
+            percent,
+            source: FloorSource::Default,
+        };
         Self {
-            mode: GuardMode::HardCap,
-            source: ModeSource::PendingQuestion,
             settings: DEFAULT_AUTO_SETTINGS,
-            floor: WeeklyFloor {
-                percent: DEFAULT_AUTO_SETTINGS.weekly_floor_percent,
-                source: hive_core::usage_guard::auto::FloorSource::Default,
+            floor: match threshold {
+                Some(threshold) if threshold > percent => WeeklyFloor {
+                    percent: threshold,
+                    source: FloorSource::Project,
+                },
+                _ => auto_floor,
             },
+            auto_floor,
+            five_hour_threshold: threshold,
             five_hour_limit: None,
             relayed_max_slots: DEFAULT_RELAYED_MAX_SLOTS,
         }
@@ -48,13 +57,13 @@ impl ModeView {
         guard: &crate::user_setup::UsageGuardPreferences,
         host: &str,
         project_raise: Option<u8>,
+        five_hour_raise: Option<u8>,
     ) -> Self {
-        let (mode, source) = guard.effective_mode(host);
         Self {
-            mode,
-            source,
             settings: guard.auto_settings(host),
             floor: guard.weekly_floor(host, project_raise),
+            auto_floor: guard.auto_weekly_floor(host),
+            five_hour_threshold: guard.five_hour_threshold(host, five_hour_raise),
             five_hour_limit: guard.host_windows.iter().find_map(|(selected, windows)| {
                 (selected.as_str() == host).then_some(windows.five_hour_limit)
             }),
@@ -62,26 +71,28 @@ impl ModeView {
         }
     }
 
-    pub(crate) const fn is_auto(&self) -> bool {
-        matches!(self.mode, GuardMode::Auto)
+    /// What the policy digest records.
+    pub(crate) fn digest_value(&self) -> Value {
+        json!({
+            "auto": self.settings,
+            "weekly_floor": self.floor,
+            "five_hour_threshold": self.five_hour_threshold,
+        })
     }
 
-    /// Whether the user has chosen a mode. Only then does a missing measurement stop
-    /// automatic work in both modes (decision 32); before, the old behavior stays.
-    pub(crate) const fn chosen(&self) -> bool {
-        !matches!(self.source, ModeSource::PendingQuestion)
-    }
-
-    /// What the policy digest records; absent while the question is pending, so the
-    /// digest of an unchanged older setup stays the same after the update.
-    pub(crate) fn digest_value(&self) -> Option<Value> {
-        self.chosen().then(|| {
-            json!({
-                "mode": self.mode.as_str(),
-                "mode_source": self.source.as_str(),
-                "auto": self.settings,
-                "weekly_floor": self.floor,
-            })
+    /// Judge measured windows: the `auto` pace first, then the user's own thresholds.
+    pub(crate) fn judge(
+        &self,
+        windows: &[AutoWindow],
+        required: &[&str],
+        now: u64,
+    ) -> Result<AutoDecision, AutoUnknown> {
+        // The stricter threshold covers a limit of unknown length, such as a spend limit.
+        let unknown_length = self
+            .five_hour_threshold
+            .map(|percent| percent.max(self.floor.percent));
+        evaluate_auto(windows, required, now, &self.settings, self.floor).map(|decision| {
+            decision.hold_at_threshold(windows, self.five_hour_threshold, unknown_length)
         })
     }
 }
@@ -109,7 +120,7 @@ fn required_windows(
 
 /// The `auto` decision for one measurement; `Err` names why it is unknown.
 pub(crate) fn decide(
-    view: &ModeView,
+    view: &AutoView,
     host: &str,
     snapshot: &usage::NormalizedSnapshot,
     now: u64,
@@ -126,8 +137,7 @@ pub(crate) fn decide(
         })
         .collect::<Vec<_>>();
     let required = required_windows(host, view.five_hour_limit, snapshot);
-    let judge =
-        |required: &[&str]| evaluate_auto(&windows, required, now, &view.settings, view.floor);
+    let judge = |required: &[&str]| view.judge(&windows, required, now);
     let mut decision = match judge(&required) {
         // A missing window cannot hide a measured one past the line (OV170-240).
         Err(AutoUnknown::MissingWindow(name)) => judge(&[])
@@ -151,13 +161,14 @@ fn relayed(snapshot: &usage::NormalizedSnapshot) -> bool {
     snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str()
 }
 
-fn effective_json(view: &ModeView) -> Value {
+fn effective_json(view: &AutoView) -> Value {
     json!({
         "pace_margin": view.settings.pace_margin,
         "large_task_floor": view.settings.large_task_floor,
         "reset_soon_minutes": view.settings.reset_soon_minutes,
         "weekly_floor_percent": view.floor.percent,
         "weekly_floor_source": view.floor.source,
+        "five_hour_threshold_percent": view.five_hour_threshold,
         "unknown_pace_slots": view.settings.unknown_pace_slots,
         "max_slots": view.settings.max_slots,
     })
@@ -174,7 +185,7 @@ pub(crate) const MODEL_LIMITS_NOT_READABLE: &str = "not-readable-here";
 /// cannot read them (the terminal status line), one `unknown` entry covers every model, so no
 /// model reads as plenty there. The second value says whether this reading could report them.
 fn model_windows(
-    view: &ModeView,
+    view: &AutoView,
     host: &str,
     snapshot: Option<&usage::NormalizedSnapshot>,
     now: u64,
@@ -240,7 +251,7 @@ fn model_windows(
 
 /// The `auto` bundle of a result. `unknown` carries the cause and the missing windows.
 pub(crate) fn bundle(
-    view: &ModeView,
+    view: &AutoView,
     host: &str,
     decision: Result<&AutoDecision, (&str, Vec<String>)>,
     snapshot: Option<&usage::NormalizedSnapshot>,
@@ -325,6 +336,14 @@ pub(crate) fn notice(decision: &AutoDecision, now: u64, korean: bool) -> Option<
                 "Auto pacing: {} has {remaining_percent:.0}% left, at or below the {floor_percent}% floor, so no new automatic work starts. This request continues",
                 window_label(window, minutes_of(window), false)
             ),
+            (AutoBlock::Threshold { window, remaining_percent, floor_percent }, true) => format!(
+                "자동 조절: {} 남은 {remaining_percent:.0}%가 정한 기준 {floor_percent}% 이하라 자동 작업은 새로 시작하지 않음. 직접 시킨 이 작업은 진행",
+                window_label(window, minutes_of(window), true)
+            ),
+            (AutoBlock::Threshold { window, remaining_percent, floor_percent }, false) => format!(
+                "Auto pacing: {} has {remaining_percent:.0}% left, at or below your {floor_percent}% threshold, so no new automatic work starts. This request continues",
+                window_label(window, minutes_of(window), false)
+            ),
             (AutoBlock::Exhausted { window, resets_at_unix_seconds }, true) => format!(
                 "자동 조절: {}를 다 씀({}분 뒤 초기화). 자동 작업은 새로 시작하지 않으며, 이 작업은 제공자가 멈출 수 있음",
                 window_label(window, minutes_of(window), true),
@@ -385,20 +404,10 @@ pub(crate) fn wait_reset_guidance(host: &str, until: u64, korean: bool) -> Strin
     }
 }
 
-/// What a loop needs from the policy for one host (OV170-167).
-#[derive(Clone, Debug)]
-pub(crate) struct LoopUsagePolicy {
-    /// The `auto` view; `None` in `hard-cap` or while the mode question is pending.
-    pub(crate) auto: Option<ModeView>,
-    /// A project threshold above the global one, which raises the `hard-cap` stop threshold
-    /// on every limit.
-    pub(crate) hard_cap_project: Option<u8>,
-}
-
 /// What [`attach`] needs from the policy that produced a result.
 #[derive(Clone, Debug)]
 pub(crate) struct AutoContext {
-    pub(crate) view: ModeView,
+    pub(crate) view: AutoView,
     pub(crate) host: String,
     pub(crate) korean: bool,
 }
@@ -406,14 +415,14 @@ pub(crate) struct AutoContext {
 impl AutoContext {
     pub(super) fn of(config: &InstalledUsageConfig) -> Self {
         Self {
-            view: config.mode_view.clone(),
+            view: config.auto_view.clone(),
             host: config.primary_host.clone(),
             korean: config.interface_language == "ko",
         }
     }
 }
 
-/// Add `mode`, `mode_source` and, in `auto`, the `auto` bundle to a result.
+/// Add the `auto` bundle to a result.
 pub(super) fn attach(
     result: &mut ActionResult,
     context: &AutoContext,
@@ -426,23 +435,14 @@ pub(super) fn attach(
     let Some(data) = result.data.as_mut() else {
         return;
     };
-    data["mode"] = json!(view.mode.as_str());
-    data["mode_source"] = json!(view.source.as_str());
-    if !view.is_auto()
-        || matches!(
-            code,
-            "hive.usage-disabled" | "hive.usage-preflight-disabled" | "hive.usage-session-bypassed"
-        )
-    {
+    if matches!(
+        code,
+        "hive.usage-disabled" | "hive.usage-preflight-disabled" | "hive.usage-session-bypassed"
+    ) {
         return;
     }
     // A result that reports the measurement as unknown never lets a snapshot answer for `auto`.
-    let snapshot = snapshot.filter(|_| {
-        !matches!(
-            code,
-            "hive.usage-observation-warning" | "hive.usage-unknown"
-        )
-    });
+    let snapshot = snapshot.filter(|_| code != "hive.usage-observation-warning");
     let decision: Result<AutoDecision, (String, Vec<String>)> = match snapshot {
         Some(snapshot) => decide(view, &context.host, snapshot, now).map_err(|unknown| {
             (
@@ -495,10 +495,7 @@ pub(super) fn attach(
 /// label a model passes (design "자동 소비와 직접 요청의 구분").
 pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
     let data = result.data.as_ref()?;
-    let chosen = data["mode_source"]
-        .as_str()
-        .is_some_and(|source| source != ModeSource::PendingQuestion.as_str());
-    if chosen && result.code == "hive.usage-observation-warning" {
+    if result.code == "hive.usage-observation-warning" {
         let missing = data["missing_windows"]
             .as_array()
             .map_or_else(String::new, |windows| {
@@ -514,7 +511,7 @@ pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
             data["fix_command"].as_str().unwrap_or("hive setup --scope user --section usage"),
         ));
     }
-    if data["mode"] != "auto" || result.code != "hive.usage-allowed" {
+    if result.code != "hive.usage-allowed" {
         return None;
     }
     let auto = &data["auto"];
@@ -535,6 +532,12 @@ pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
         "hive.usage-auto-weekly-floor" => format!(
             "{code}: {} has {}% left, at or below the {}% floor; automatic work starts nothing",
             auto["block"]["window"].as_str().unwrap_or("weekly"),
+            auto["block"]["remaining_percent"],
+            auto["block"]["floor_percent"]
+        ),
+        "hive.usage-auto-threshold" => format!(
+            "{code}: {} has {}% left, at or below your {}% threshold; automatic work starts nothing",
+            auto["block"]["window"].as_str().unwrap_or("session"),
             auto["block"]["remaining_percent"],
             auto["block"]["floor_percent"]
         ),

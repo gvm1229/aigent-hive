@@ -1,6 +1,5 @@
-//! One named test per approved spec item (OV170-053 fix 3). Temporary folders only; fake
-//! Discord sender and fake Codex app-server; no real host, network or user folder.
-use super::codex::{guard_hive_turns, interrupt_request, CodexAppServer, HiveTurn};
+//! One named test per approved spec item (OV170-053 fix 3) and per ADR-0032 rule (UM-1 to UM-3).
+//! Temporary folders only; fake Discord sender; no real host, network or user folder.
 use super::hook::{decide, Event};
 use super::notice::record_with;
 use super::reading::{self, Limit, ToolReading};
@@ -93,7 +92,6 @@ fn spec2_single_threshold_migrates_losslessly_into_both_limits_of_every_tool() {
         (claude.five_hour, claude.weekly, claude.origin),
         (None, Some(30), "host-windows")
     );
-    assert!(!codex.desktop_stop);
     // A stored entry wins and the older keys are still read and kept.
     let root = root_with(
         &["codex"],
@@ -111,15 +109,8 @@ fn spec2_single_threshold_migrates_losslessly_into_both_limits_of_every_tool() {
 #[test]
 fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
     let root = all_hosts();
-    let update = crate::user_setup::set_tool_guard(
-        root.path(),
-        SelectedHost::Claude,
-        crate::user_setup::ToolGuardChange::Threshold {
-            five_hour: false,
-            percent: 35,
-        },
-    )
-    .unwrap();
+    let update =
+        crate::user_setup::set_tool_guard(root.path(), SelectedHost::Claude, false, 35).unwrap();
     assert_eq!(update.previous.weekly_remaining_percent, 20);
     assert_eq!(update.current.weekly_remaining_percent, 35);
     assert_eq!(update.current.five_hour_remaining_percent, 20);
@@ -134,15 +125,8 @@ fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
     assert_eq!(stored["usage_guard"]["stop_remaining_percent"], 20);
     assert!(stored["usage_guard"]["tools"].get("codex").is_none());
     // The same value again changes nothing.
-    let again = crate::user_setup::set_tool_guard(
-        root.path(),
-        SelectedHost::Claude,
-        crate::user_setup::ToolGuardChange::Threshold {
-            five_hour: false,
-            percent: 35,
-        },
-    )
-    .unwrap();
+    let again =
+        crate::user_setup::set_tool_guard(root.path(), SelectedHost::Claude, false, 35).unwrap();
     assert_eq!(again.changed_paths.len(), 0);
     // The CLI reports tool and limit.
     let result = run_set(&[
@@ -161,16 +145,6 @@ fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
         result.message
     );
     assert!(result.message.contains("Codex") && result.message.contains("5-hour limit"));
-    assert!(run_set(&[
-        "--tool".into(),
-        "claude".into(),
-        "--desktop-stop".into(),
-        "on".into(),
-        "--user-root".into(),
-        root.path().to_string_lossy().into_owned()
-    ])
-    .message
-    .contains("only for --tool codex"));
     // Status names each tool and limit.
     let real = now();
     store(
@@ -181,348 +155,13 @@ fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
     );
     let summary = status_summary(&status_report(root.path()), false);
     assert!(
-        summary.contains(
-            "Claude Code: hard cap (mode question pending), auto-stop (claude-statusline, 2 min old)"
-        ),
+        summary.contains("Claude Code: on (claude-statusline, 2 min old)"),
         "{summary}"
     );
     assert!(
         summary.contains("weekly limit 30% left, floor 35%"),
         "{summary}"
     );
-}
-
-#[test]
-fn spec3_claude_hooks_deny_block_and_end_the_turn_at_the_floor() {
-    let root = all_hosts();
-    store(root.path(), &claude_reading(300, 50.0, 12.0));
-    let denied = decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW);
-    assert_eq!(denied["continue"], false);
-    assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
-    let reason = denied["hookSpecificOutput"]["permissionDecisionReason"]
-        .as_str()
-        .unwrap();
-    assert!(reason.contains("Claude Code") && reason.contains("weekly limit 12% left (floor 20%)"));
-    assert!(reason.contains("5 min old (claude-statusline)"));
-    let blocked = decide(
-        Event::ClaudeUserPromptSubmit,
-        &Value::Null,
-        root.path(),
-        NOW,
-    );
-    assert_eq!(blocked["decision"], "block");
-    assert_eq!(blocked["continue"], false);
-    assert!(blocked["stopReason"]
-        .as_str()
-        .unwrap()
-        .contains("weekly limit"));
-    // Above every floor: nothing changes.
-    store(root.path(), &claude_reading(0, 50.0, 60.0));
-    assert_eq!(
-        decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW),
-        json!({})
-    );
-}
-
-#[test]
-fn ov170_165_auto_mode_never_lets_the_floor_hooks_refuse_a_typed_request() {
-    // A fresh install saves `auto`; a stored 15% reading is under the 20% floor.
-    let root = root_with(&["codex", "claude", "antigravity"], "  mode: auto\n");
-    store(root.path(), &claude_reading(60, 15.0, 15.0));
-    store(
-        root.path(),
-        &ToolReading::new("antigravity", "antigravity-statusline", NOW - 60)
-            .with_limit(Limit::FiveHour, 15.0, NOW + 3600)
-            .with_limit(Limit::Weekly, 15.0, NOW + 86_400),
-    );
-    // A typed request is never refused; with the mode chosen it carries the OV170-172 notice.
-    for event in [Event::ClaudePreToolUse, Event::ClaudeUserPromptSubmit] {
-        let answer = decide(event, &Value::Null, root.path(), NOW);
-        assert!(answer["systemMessage"].is_string(), "{answer}");
-        assert!(answer.get("decision").is_none() && answer.get("continue").is_none());
-    }
-    assert_eq!(
-        decide(
-            Event::AntigravityPreInvocation,
-            &Value::Null,
-            root.path(),
-            NOW
-        ),
-        json!({})
-    );
-    assert_eq!(
-        decide(Event::AntigravityPreToolUse, &Value::Null, root.path(), NOW)["decision"],
-        "ask"
-    );
-    let config = load_config(root.path()).unwrap();
-    let status = tool_status(&config, root.path(), SelectedHost::Claude, NOW);
-    assert_eq!(status["guard_mode"], "auto");
-    assert_eq!(status["mode"], "notice-only");
-    assert_eq!(status["state"], "below-floor");
-    // A tool set to `hard-cap` keeps its floor stop while the others stay in `auto`.
-    let mixed = root_with(
-        &["codex", "claude", "antigravity"],
-        "  mode: auto\n  tools:\n    claude:\n      five_hour_remaining_percent: 20\n      weekly_remaining_percent: 20\n      mode: hard-cap\n",
-    );
-    store(mixed.path(), &claude_reading(60, 15.0, 15.0));
-    let blocked = decide(
-        Event::ClaudeUserPromptSubmit,
-        &Value::Null,
-        mixed.path(),
-        NOW,
-    );
-    assert_eq!(blocked["decision"], "block");
-    assert_eq!(blocked["continue"], false);
-}
-
-#[test]
-fn spec3_claude_stale_or_missing_reading_is_usage_unknown_and_never_blocks() {
-    let root = all_hosts();
-    assert_eq!(
-        decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW),
-        json!({})
-    );
-    // 15 minutes old still counts; one second more is stale.
-    store(root.path(), &claude_reading(15 * 60, 5.0, 5.0));
-    assert_eq!(
-        decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW)["continue"],
-        false
-    );
-    assert_eq!(
-        decide(
-            Event::ClaudeUserPromptSubmit,
-            &Value::Null,
-            root.path(),
-            NOW + 1
-        )["continue"],
-        false,
-        "a measured value past the floor holds until its reset (OV170-240)"
-    );
-    // An old value above the floor counts for nothing.
-    fs::remove_dir_all(root.path().join(".hive/runtime")).unwrap();
-    store(root.path(), &claude_reading(15 * 60, 50.0, 50.0));
-    assert_eq!(
-        decide(
-            Event::ClaudeUserPromptSubmit,
-            &Value::Null,
-            root.path(),
-            NOW + 1
-        ),
-        json!({})
-    );
-    let status = tool_status(
-        &load_config(root.path()).unwrap(),
-        root.path(),
-        SelectedHost::Claude,
-        NOW + 1,
-    );
-    assert_eq!(status["mode"], "usage-unknown");
-    assert_eq!(status["unknown_reason"], "reading-stale");
-    assert_eq!(status["reading_age_seconds"], 15 * 60 + 1);
-}
-
-#[test]
-fn spec3_antigravity_hooks_terminate_and_deny_and_the_ide_stays_notice_only() {
-    let root = all_hosts();
-    let quota: std::collections::BTreeMap<String, Value> = serde_json::from_value(json!({
-        "gemini-weekly": {"remaining_fraction": 0.1, "reset_time": "2033-05-20T03:33:20Z"},
-        "3p-5h": {"remaining_fraction": 0.9, "reset_time": "2033-05-20T03:33:20Z"},
-        "unknown-pool": {"remaining_fraction": 0.0, "reset_time": "2033-05-20T03:33:20Z"},
-    }))
-    .unwrap();
-    let stored = reading::from_antigravity_quota(&quota, NOW).unwrap();
-    assert_eq!(
-        stored
-            .limit(Limit::Weekly)
-            .unwrap()
-            .remaining_percent
-            .round(),
-        10.0
-    );
-    assert_eq!(
-        stored
-            .limit(Limit::FiveHour)
-            .unwrap()
-            .remaining_percent
-            .round(),
-        90.0
-    );
-    store(root.path(), &stored);
-    let terminated = decide(
-        Event::AntigravityPreInvocation,
-        &Value::Null,
-        root.path(),
-        NOW,
-    );
-    assert_eq!(terminated["terminationBehavior"], "terminate");
-    assert!(terminated["injectSteps"][0]["errorMessage"]["userMessage"]
-        .as_str()
-        .unwrap()
-        .contains("Antigravity"));
-    let denied = decide(Event::AntigravityPreToolUse, &Value::Null, root.path(), NOW);
-    assert_eq!(denied["decision"], "deny");
-    // Without the registered CLI hook the status is notice-only, and the IDE note says why.
-    let status = tool_status(
-        &load_config(root.path()).unwrap(),
-        root.path(),
-        SelectedHost::Antigravity,
-        NOW,
-    );
-    assert_eq!(status["mode"], "notice-only");
-    let surfaces = status["surfaces"].to_string();
-    assert!(surfaces.contains(
-        "antigravity-ide-and-app: notice-only until hooks are proven to fire there on a real PC"
-    ));
-    let hooks = root.path().join(".gemini/config");
-    fs::create_dir_all(&hooks).unwrap();
-    fs::write(hooks.join("hooks.json"), r#"{"hive-usage":{"PreInvocation":[{"type":"command","command":"hive usage-guard hook --host antigravity --event PreInvocation --stdin-json"}]}}"#).unwrap();
-    let status = tool_status(
-        &load_config(root.path()).unwrap(),
-        root.path(),
-        SelectedHost::Antigravity,
-        NOW,
-    );
-    assert_eq!(status["mode"], "auto-stop");
-    // Unknown usage: PreToolUse keeps the host's own review, PreInvocation does nothing.
-    let fresh = all_hosts();
-    assert_eq!(
-        decide(
-            Event::AntigravityPreToolUse,
-            &Value::Null,
-            fresh.path(),
-            NOW
-        )["decision"],
-        "ask"
-    );
-    assert_eq!(
-        decide(
-            Event::AntigravityPreInvocation,
-            &Value::Null,
-            fresh.path(),
-            NOW
-        ),
-        json!({})
-    );
-}
-
-struct FakeAppServer {
-    remaining_weekly: Option<f64>,
-    sent: Vec<Value>,
-}
-
-impl CodexAppServer for FakeAppServer {
-    fn read_rate_limits(&mut self, now: u64) -> Result<ToolReading, String> {
-        self.remaining_weekly
-            .map(|weekly| {
-                ToolReading::new("codex", "codex-app-server", now).with_limit(
-                    Limit::Weekly,
-                    weekly,
-                    now + 86_400,
-                )
-            })
-            .ok_or_else(|| "app-server-unavailable".to_owned())
-    }
-
-    fn send(&mut self, request: &Value) -> Result<(), String> {
-        self.sent.push(request.clone());
-        Ok(())
-    }
-}
-
-#[test]
-fn spec3_codex_interrupts_only_hive_started_turns_through_the_app_server() {
-    let root = all_hosts();
-    let hive_turns = [HiveTurn {
-        thread_id: "thread-hive".into(),
-        turn_id: "turn-hive".into(),
-    }];
-    let mut server = FakeAppServer {
-        remaining_weekly: Some(8.0),
-        sent: Vec::new(),
-    };
-    let outcome = guard_hive_turns(&mut server, root.path(), &hive_turns, NOW);
-    assert!(matches!(outcome.verdict, Verdict::Below(_)));
-    assert_eq!(server.sent, [interrupt_request(100, &hive_turns[0])]);
-    assert_eq!(server.sent[0]["method"], "turn/interrupt");
-    assert_eq!(
-        server.sent[0]["params"],
-        json!({"threadId":"thread-hive","turnId":"turn-hive"})
-    );
-    // The reading is stored with its official source.
-    assert_eq!(
-        reading::read(root.path(), "codex").unwrap().source,
-        "codex-app-server"
-    );
-    // No Hive turn: nothing is interrupted, even below the floor.
-    let mut idle = FakeAppServer {
-        remaining_weekly: Some(8.0),
-        sent: Vec::new(),
-    };
-    assert_eq!(
-        guard_hive_turns(&mut idle, root.path(), &[], NOW)
-            .interrupted
-            .len(),
-        0
-    );
-    assert_eq!(idle.sent.len(), 0);
-    // Usage unknown interrupts nothing.
-    let mut unknown = FakeAppServer {
-        remaining_weekly: None,
-        sent: Vec::new(),
-    };
-    let fresh = all_hosts();
-    let outcome = guard_hive_turns(&mut unknown, fresh.path(), &hive_turns, NOW);
-    assert!(matches!(outcome.verdict, Verdict::Unknown(_)));
-    assert_eq!(unknown.sent.len(), 0);
-}
-
-#[test]
-fn spec3_codex_desktop_stop_is_off_by_default_and_the_update_report_says_so_once() {
-    let root = all_hosts();
-    let guard = guard_of(root.path());
-    assert!(!effective_limits(&guard, SelectedHost::Codex).desktop_stop);
-    let status = tool_status(
-        &load_config(root.path()).unwrap(),
-        root.path(),
-        SelectedHost::Codex,
-        NOW,
-    );
-    assert_eq!(status["desktop_stop"], false);
-    assert!(status["surfaces"].to_string().contains(
-        "codex-desktop: notice-only; enable stop with `hive usage-guard set --tool codex --desktop-stop on`"
-    ));
-    let line = desktop_stop_update_line(root.path()).unwrap();
-    assert!(line.contains("off by default") && line.contains(DESKTOP_STOP_ENABLE));
-    assert!(line.contains(DESKTOP_STOP_WARNING_EN));
-    assert!(
-        desktop_stop_update_line(root.path()).is_none(),
-        "shown once"
-    );
-    // Turning it on shows the warning in both languages and stores the opt-in.
-    let result = run_set(&[
-        "--tool".into(),
-        "codex".into(),
-        "--desktop-stop".into(),
-        "on".into(),
-        "--user-root".into(),
-        root.path().to_string_lossy().into_owned(),
-    ]);
-    assert_eq!(
-        result.code, "hive.usage-guard-updated",
-        "{}",
-        result.message
-    );
-    assert!(result.message.contains(DESKTOP_STOP_WARNING_EN));
-    assert_eq!(
-        result.data.as_ref().unwrap()["warning"]["ko"],
-        DESKTOP_STOP_WARNING_KO
-    );
-    assert!(effective_limits(&guard_of(root.path()), SelectedHost::Codex).desktop_stop);
-    // The monitor follows the same saved choice.
-    let fresh = all_hosts();
-    assert!(desktop_stop_update_line(fresh.path()).is_some());
-    let codex_unselected = root_with(&["claude"], "");
-    assert!(desktop_stop_update_line(codex_unselected.path()).is_none());
 }
 
 #[test]
@@ -598,9 +237,8 @@ fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
         "{}",
         sent[0]
     );
-    // This setup's hard cap makes the Claude hook refuse the next step.
     assert!(
-        sent[0].contains("Hive block Claude's next step"),
+        sent[0].ends_with("Notice only. Running work was not stopped."),
         "{}",
         sent[0]
     );
@@ -609,7 +247,6 @@ fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
         "{}",
         sent[1]
     );
-    // Codex Desktop stop is off by default: nothing was stopped and nothing claims it.
     assert!(
         sent[1].ends_with("Notice only. Running work was not stopped."),
         "{}",
@@ -663,7 +300,6 @@ fn a_five_hour_reset_is_said_only_after_its_floor_and_limits_are_independent() {
         weekly[0].contains("model pool with the least left"),
         "{weekly:?}"
     );
-    // No Hive hook is registered for Antigravity here, so nothing claims to block.
     assert!(
         weekly[0].ends_with("Running work was not stopped."),
         "{weekly:?}"
@@ -750,13 +386,13 @@ fn spec6_status_and_doctor_list_each_tools_mode_source_and_age() {
         [
             (
                 "codex".to_owned(),
-                json!("notice-only"),
+                json!("on"),
                 json!("codex-app-server"),
                 json!(30)
             ),
             (
                 "claude".to_owned(),
-                json!("auto-stop"),
+                json!("on"),
                 json!("claude-statusline"),
                 json!(180)
             ),
@@ -778,35 +414,19 @@ fn spec6_status_and_doctor_list_each_tools_mode_source_and_age() {
     );
 }
 
-/// OV170-165 plan tests 2 and 60: `--mode` and `--auto` persist, answer the pending
-/// question, and a refused value leaves the stored file byte for byte.
+/// OV170-165 plan test 60: `--auto` persists, and a refused value or a removed stop option
+/// leaves the stored file byte for byte.
 #[test]
-fn ov170_165_mode_and_auto_settings_persist_and_refusals_keep_the_file() {
+fn auto_settings_persist_and_refusals_keep_the_file() {
     let root = all_hosts();
     let path = root.path().join(".hive/config/user-setup.yml");
     let user = root.path().to_string_lossy().into_owned();
-    assert_eq!(status_report(root.path())["mode_question_pending"], true);
     let set = |arguments: &[&str]| {
         let mut all: Vec<String> = arguments.iter().map(|value| (*value).to_owned()).collect();
         all.push("--user-root".into());
         all.push(user.clone());
         run_set(&all)
     };
-    let result = set(&["--mode", "auto"]);
-    assert_eq!(
-        result.code, "hive.usage-guard-updated",
-        "{}",
-        result.message
-    );
-    let stored: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(stored["usage_guard"]["mode"], "auto");
-    assert!(stored["usage_guard"].get("mode_question_pending").is_none());
-    assert_eq!(
-        guard_of(root.path()).mode,
-        Some(hive_core::usage_guard::auto::GuardMode::Auto)
-    );
-    assert_eq!(set(&["--mode", "auto"]).code, "hive.usage-guard-unchanged");
-
     let result = set(&["--auto", "weekly_floor_percent=10"]);
     assert_eq!(
         result.code, "hive.usage-guard-updated",
@@ -815,30 +435,29 @@ fn ov170_165_mode_and_auto_settings_persist_and_refusals_keep_the_file() {
     );
     let stored: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(stored["usage_guard"]["auto"]["weekly_floor_percent"], 10);
-
-    let result = set(&["--tool", "codex", "--mode", "hard-cap"]);
+    assert_eq!(
+        set(&["--auto", "weekly_floor_percent=10"]).code,
+        "hive.usage-guard-unchanged"
+    );
+    let result = set(&["--tool", "codex", "--auto", "max_slots=1"]);
     assert_eq!(
         result.code, "hive.usage-guard-updated",
         "{}",
         result.message
     );
     let guard = guard_of(root.path());
-    assert_eq!(
-        guard.effective_mode("codex").0,
-        hive_core::usage_guard::auto::GuardMode::HardCap
-    );
-    assert_eq!(
-        guard.effective_mode("claude").0,
-        hive_core::usage_guard::auto::GuardMode::Auto
-    );
+    assert_eq!(guard.auto_settings("codex").max_slots, 1);
+    assert_eq!(guard.auto_settings("claude").max_slots, 3);
 
     let before = fs::read(&path).unwrap();
     for refused in [
         vec!["--auto", "weekly_floor_percent=100"],
         vec!["--auto", "unknown_key=1"],
         vec!["--auto", "max_slots=0"],
-        vec!["--mode", "loose"],
-        vec!["--mode", "auto", "--threshold", "10"],
+        vec!["--auto", "max_slots=2", "--threshold", "10"],
+        vec!["--mode", "auto"],
+        vec!["--mode", "hard-cap"],
+        vec!["--tool", "codex", "--desktop-stop", "on"],
     ] {
         let result = set(&refused);
         assert_ne!(result.exit_code, 0, "{refused:?} was accepted");
@@ -854,58 +473,85 @@ fn tool_call(tool: &str) -> Value {
     json!({"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": "hook-session"})
 }
 
-/// Plan test 52 (OV170-172): in `auto` a direct tool call or prompt below the weekly floor
-/// continues with a notice, while a call that starts a subagent is stopped.
+/// Any answer that would stop a session, a request or a tool call.
+fn stops(answer: &Value) -> bool {
+    answer.get("continue").is_some()
+        || answer.get("stopReason").is_some()
+        || answer.get("terminationBehavior").is_some()
+        || matches!(answer["decision"].as_str(), Some("block" | "deny"))
+        || answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+}
+
+const DIRECT: [(Event, &str); 5] = [
+    (Event::ClaudePreToolUse, "Bash"),
+    (Event::ClaudePreToolUse, "Edit"),
+    (Event::ClaudePreToolUse, "Read"),
+    (Event::ClaudeUserPromptSubmit, ""),
+    (Event::AntigravityPreToolUse, "run_command"),
+];
+
+/// UM-1: whatever is left, 0% included, and whatever stop choice an older setup holds, a typed
+/// request and a direct tool call are never blocked; at or below a floor they get a notice.
 #[test]
-fn fifty_two_auto_hook_notices_direct_calls_and_stops_subagent_starts() {
-    let root = root_with(&["claude", "antigravity"], "  mode: auto\n");
-    store(root.path(), &claude_reading(30, 50.0, 3.0));
-    let direct = decide(
-        Event::ClaudePreToolUse,
-        &tool_call("Bash"),
-        root.path(),
-        NOW,
-    );
-    assert!(direct.get("continue").is_none(), "{direct}");
-    assert!(direct["systemMessage"]
-        .as_str()
-        .is_some_and(|line| line.contains("weekly limit 3%")));
-    let prompt = decide(
-        Event::ClaudeUserPromptSubmit,
-        &Value::Null,
-        root.path(),
-        NOW,
-    );
-    assert!(prompt.get("decision").is_none(), "{prompt}");
-    assert!(prompt["systemMessage"].as_str().is_some());
-    for tool in super::hook::CLAUDE_SUBAGENT_TOOLS {
-        let stopped = decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW);
-        assert_eq!(stopped["continue"], false, "{tool}");
-        assert_eq!(
-            stopped["hookSpecificOutput"]["permissionDecision"], "deny",
-            "{tool}"
-        );
-        assert!(stopped["stopReason"]
-            .as_str()
-            .unwrap()
-            .contains("hive.usage-auto-weekly-floor"));
+fn um_1_direct_requests_and_tool_use_are_never_blocked() {
+    let hard_cap = "  mode: hard-cap\n  tools:\n    claude:\n      five_hour_remaining_percent: 20\n      weekly_remaining_percent: 20\n      mode: hard-cap\n    codex:\n      five_hour_remaining_percent: 20\n      weekly_remaining_percent: 20\n      desktop_stop: true\n";
+    for extra in ["", "  mode: auto\n", hard_cap] {
+        let root = root_with(&["codex", "claude", "antigravity"], extra);
+        for (at, left) in (0..).zip([100.0, 20.0, 12.0, 3.0, 0.0]) {
+            for tool in ["claude", "antigravity"] {
+                store(
+                    root.path(),
+                    &ToolReading::new(tool, "test", NOW - 100 + at)
+                        .with_limit(Limit::FiveHour, left, NOW + 3_600)
+                        .with_limit(Limit::Weekly, left, NOW + 86_400),
+                );
+            }
+            for (event, tool) in DIRECT {
+                let answer = decide(event, &tool_call(tool), root.path(), NOW);
+                assert!(!stops(&answer), "{extra} {left} {event:?}: {answer}");
+                let line = answer["systemMessage"]
+                    .as_str()
+                    .or_else(|| answer["reason"].as_str())
+                    .unwrap_or_default();
+                assert_eq!(
+                    line.contains("auto pacing"),
+                    left <= 20.0,
+                    "{left} {event:?}: {answer}"
+                );
+            }
+        }
     }
-    // Antigravity: a direct tool call keeps its own permission review and gets the notice.
-    let antigravity = ToolReading::new("antigravity", "antigravity-statusline", NOW - 30)
-        .with_limit(Limit::Weekly, 3.0, NOW + 86_400);
-    store(root.path(), &antigravity);
-    let answer = decide(
-        Event::AntigravityPreToolUse,
-        &tool_call("run_command"),
-        root.path(),
-        NOW,
-    );
-    assert_eq!(answer["decision"], "ask");
-    assert!(answer["reason"].as_str().unwrap().contains("auto pacing"));
+}
+
+/// UM-2 at the hook: at or below a floor only a call that starts a subagent or a session is
+/// denied. The denial is for that one call; it never ends the turn.
+#[test]
+fn um_2_the_hook_holds_back_only_new_subagents_and_sessions() {
+    let root = all_hosts();
+    for (five_hour, weekly, code) in [
+        (50.0, 20.0, "hive.usage-auto-weekly-floor"),
+        (50.0, 3.0, "hive.usage-auto-weekly-floor"),
+        (20.0, 50.0, "hive.usage-auto-threshold"),
+        (0.0, 50.0, "hive.usage-auto-exhausted"),
+    ] {
+        fs::remove_dir_all(root.path().join(".hive/runtime")).ok();
+        store(root.path(), &claude_reading(30, five_hour, weekly));
+        for tool in super::hook::CLAUDE_SUBAGENT_TOOLS {
+            let held = decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW);
+            let output = &held["hookSpecificOutput"];
+            assert_eq!(output["permissionDecision"], "deny", "{tool}: {held}");
+            let reason = output["permissionDecisionReason"].as_str().unwrap();
+            assert!(reason.contains(code), "{reason}");
+            assert!(reason.contains("Work you ask for directly continues"));
+            assert!(held.get("continue").is_none(), "{held}");
+        }
+    }
+    fs::remove_dir_all(root.path().join(".hive/runtime")).unwrap();
+    store(root.path(), &claude_reading(0, 50.0, 60.0));
     assert_eq!(
         decide(
-            Event::AntigravityPreInvocation,
-            &Value::Null,
+            Event::ClaudePreToolUse,
+            &tool_call("Agent"),
             root.path(),
             NOW
         ),
@@ -913,12 +559,80 @@ fn fifty_two_auto_hook_notices_direct_calls_and_stops_subagent_starts() {
     );
 }
 
+/// UM-3 at the hook and the notices: without a usable value nothing is blocked and nothing goes
+/// to Discord.
+#[test]
+fn um_3_an_unusable_measurement_blocks_nothing_and_sends_nothing() {
+    let root = all_hosts();
+    let old = claude_reading(15 * 60 + 1, 50.0, 50.0);
+    let past = ToolReading::new("claude", "claude-statusline", NOW - 60)
+        .with_limit(Limit::FiveHour, 0.0, NOW - 1)
+        .with_limit(Limit::Weekly, 0.0, NOW - 1);
+    for stored in [None, Some(old), Some(past)] {
+        fs::remove_dir_all(root.path().join(".hive/runtime")).ok();
+        if let Some(stored) = &stored {
+            let sent = record_with(root.path(), stored, NOW, |_, _, text| {
+                panic!("nothing is announced: {text}")
+            });
+            assert_eq!(sent, None);
+        }
+        for (event, tool) in DIRECT {
+            let answer = decide(event, &tool_call(tool), root.path(), NOW);
+            assert_eq!(answer, event.pass(), "{stored:?} {event:?}");
+        }
+        for tool in super::hook::CLAUDE_SUBAGENT_TOOLS {
+            let answer = decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW);
+            assert!(!stops(&answer), "{stored:?} {tool}: {answer}");
+        }
+    }
+    let status = tool_status(
+        &load_config(root.path()).unwrap(),
+        root.path(),
+        SelectedHost::Claude,
+        NOW,
+    );
+    assert_eq!(status["mode"], "usage-unknown");
+}
+
+/// The status names what Hive can hold back on each host and never promises a stop.
+#[test]
+fn the_status_names_what_each_host_can_hold_back() {
+    let root = all_hosts();
+    let config = load_config(root.path()).unwrap();
+    for tool in TOOLS {
+        let status = tool_status(&config, root.path(), tool, NOW);
+        let text = status["surfaces"].to_string();
+        assert!(text.contains("work-you-ask-for: notice only, never stopped"));
+        assert_eq!(
+            text.contains("held back by the Hive plugin hook"),
+            tool == SelectedHost::Claude
+        );
+        for removed in ["desktop_stop", "stop_path", "guard_mode"] {
+            assert!(status.get(removed).is_none(), "{removed}");
+        }
+    }
+}
+
+/// Antigravity quota pools map to the two limits; unknown pools are left out.
+#[test]
+fn antigravity_quota_pools_become_the_two_limits() {
+    let quota: std::collections::BTreeMap<String, Value> = serde_json::from_value(json!({
+        "gemini-weekly": {"remaining_fraction": 0.1, "reset_time": "2033-05-20T03:33:20Z"},
+        "3p-5h": {"remaining_fraction": 0.9, "reset_time": "2033-05-20T03:33:20Z"},
+        "unknown-pool": {"remaining_fraction": 0.0, "reset_time": "2033-05-20T03:33:20Z"},
+    }))
+    .unwrap();
+    let stored = reading::from_antigravity_quota(&quota, NOW).unwrap();
+    let left = |limit| stored.limit(limit).unwrap().remaining_percent.round();
+    assert_eq!((left(Limit::Weekly), left(Limit::FiveHour)), (10.0, 90.0));
+}
+
 /// OV170-234 (maintainer decision D2): usage unknown never stops automatic work. No reading,
 /// an old reading or a reading whose reset has passed lets a subagent or session start, with a
 /// one-line notice; a direct call stays silent.
 #[test]
 fn ov170_234_unknown_usage_lets_subagent_and_session_starts_pass_with_a_notice() {
-    let root = root_with(&["claude"], "  mode: auto\n");
+    let root = root_with(&["claude"], "");
     for tool in super::hook::CLAUDE_SUBAGENT_TOOLS {
         let answer = decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW);
         assert!(answer.get("continue").is_none(), "{tool}: {answer}");
@@ -966,26 +680,33 @@ fn ov170_234_unknown_usage_lets_subagent_and_session_starts_pass_with_a_notice()
 /// however old the reading is, and the stop names the number and the reset.
 #[test]
 fn ov170_234_only_a_measured_value_past_the_line_before_reset_stops_automatic_work() {
-    let root = root_with(&["claude"], "  mode: auto\n");
+    let root = root_with(&["claude"], "");
     let agent = tool_call("Agent");
     // Past the weekly line, measured an hour ago, reset still ahead: stop.
     store(root.path(), &claude_reading(3_600, 80.0, 3.0));
     let stopped = decide(Event::ClaudePreToolUse, &agent, root.path(), NOW);
-    assert_eq!(stopped["continue"], false, "{stopped}");
-    let reason = stopped["stopReason"].as_str().unwrap();
+    assert!(stops(&stopped), "{stopped}");
+    let reason = stopped["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap();
     assert!(reason.contains("hive.usage-auto-weekly-floor"), "{reason}");
     assert!(reason.contains("3%"), "{reason}");
     // A used-up 5-hour limit before its reset also stops.
     store(root.path(), &claude_reading(40, 0.0, 80.0));
-    assert_eq!(
-        decide(Event::ClaudePreToolUse, &agent, root.path(), NOW)["continue"],
-        false
-    );
-    // Inside the line, including a nearly used 5-hour limit that resets soon.
-    store(root.path(), &claude_reading(31, 5.0, 80.0));
-    assert!(decide(Event::ClaudePreToolUse, &agent, root.path(), NOW)
-        .get("continue")
-        .is_none());
+    assert!(stops(&decide(
+        Event::ClaudePreToolUse,
+        &agent,
+        root.path(),
+        NOW
+    )));
+    // Inside the line: a 5-hour limit that is low but above the user's 20% passes.
+    store(root.path(), &claude_reading(31, 25.0, 80.0));
+    assert!(!stops(&decide(
+        Event::ClaudePreToolUse,
+        &agent,
+        root.path(),
+        NOW
+    )));
     store(root.path(), &claude_reading(30, 80.0, 80.0));
     assert_eq!(
         decide(Event::ClaudePreToolUse, &agent, root.path(), NOW),
@@ -1003,38 +724,37 @@ fn ov170_234_only_a_measured_value_past_the_line_before_reset_stops_automatic_wo
 }
 
 /// OV170-234 defect 3: `hive usage session --action disable` really turns the hook off for
-/// that session, in `auto` and in `hard-cap`; other sessions keep the guard.
+/// that session; other sessions keep the guard.
 #[test]
 fn ov170_234_session_disable_really_turns_the_hook_off_for_that_session() {
-    for extra in ["  mode: auto\n", "  mode: hard-cap\n"] {
-        let root = root_with(&["claude"], extra);
-        let project = tempfile::tempdir().unwrap();
-        crate::usage_control::disable_session_for_test(
-            project.path(),
-            root.path(),
-            "claude",
-            "off-session",
-        );
-        store(root.path(), &claude_reading(30, 0.0, 0.0));
-        let nested = project.path().join("src");
-        fs::create_dir_all(&nested).unwrap();
-        for tool in ["Agent", "Bash"] {
-            let off = json!({"tool_name": tool, "session_id": "off-session",
-                "cwd": nested.to_string_lossy()});
-            assert_eq!(
-                decide(Event::ClaudePreToolUse, &off, root.path(), NOW),
-                json!({}),
-                "{extra} {tool}"
-            );
-        }
-        let other = json!({"tool_name": "Agent", "session_id": "other-session",
-            "cwd": project.path().to_string_lossy()});
+    let root = root_with(&["claude"], "");
+    let project = tempfile::tempdir().unwrap();
+    crate::usage_control::disable_session_for_test(
+        project.path(),
+        root.path(),
+        "claude",
+        "off-session",
+    );
+    store(root.path(), &claude_reading(30, 0.0, 0.0));
+    let nested = project.path().join("src");
+    fs::create_dir_all(&nested).unwrap();
+    for tool in ["Agent", "Bash"] {
+        let off = json!({"tool_name": tool, "session_id": "off-session",
+            "cwd": nested.to_string_lossy()});
         assert_eq!(
-            decide(Event::ClaudePreToolUse, &other, root.path(), NOW)["continue"],
-            false,
-            "{extra}"
+            decide(Event::ClaudePreToolUse, &off, root.path(), NOW),
+            json!({}),
+            "{tool}"
         );
     }
+    let other = json!({"tool_name": "Agent", "session_id": "other-session",
+        "cwd": project.path().to_string_lossy()});
+    assert!(stops(&decide(
+        Event::ClaudePreToolUse,
+        &other,
+        root.path(),
+        NOW
+    )));
 }
 
 /// OV170-240 A1: use inside one Claude limit window only grows, so a value past the floor counts
@@ -1083,16 +803,15 @@ fn rate_limits_in_the_hook_input_are_used_and_their_absence_is_ignored() {
         input["rate_limits"] = limits;
         input
     };
-    let root = root_with(&["claude"], "  mode: hard-cap\n");
-    let answer = |input: &Value| decide(Event::ClaudePreToolUse, input, root.path(), NOW);
+    let root = root_with(&["claude"], "");
+    let line = |input: &Value| {
+        decide(Event::ClaudePreToolUse, input, root.path(), NOW)["systemMessage"]
+            .as_str()
+            .map(str::to_owned)
+    };
     let crossing = with(json!({"seven_day": window(88.0, NOW + 86_400)}));
     // No stored reading: the input alone decides, and nothing is written.
-    let stopped = answer(&crossing);
-    assert_eq!(stopped["continue"], false, "{stopped}");
-    assert!(stopped["stopReason"]
-        .as_str()
-        .unwrap()
-        .contains("claude-hook-input"));
+    assert!(line(&crossing).unwrap().contains("weekly limit 12%"));
     assert!(reading::read(root.path(), "claude").is_none());
     let ignored = [
         tool_call("Bash"),
@@ -1104,56 +823,24 @@ fn rate_limits_in_the_hook_input_are_used_and_their_absence_is_ignored() {
         with(json!({"seven_day": {"used_percentage": 88.0}})),
     ];
     for input in &ignored {
-        assert_eq!(answer(input), json!({}), "{input}");
+        assert_eq!(line(input), None, "{input}");
     }
     // With a stored crossing the same inputs change nothing, and a newer healthy value wins.
     store(root.path(), &claude_reading(60, 50.0, 12.0));
     for input in &ignored {
-        let stopped = answer(input);
-        assert_eq!(stopped["continue"], false, "{input}");
-        assert!(stopped["stopReason"]
-            .as_str()
-            .unwrap()
-            .contains("claude-statusline"));
+        assert!(line(input).unwrap().contains("weekly limit 12%"), "{input}");
     }
     let healthy = with(json!({"seven_day": window(10.0, NOW + 86_400)}));
-    assert_eq!(answer(&healthy), json!({}));
+    assert_eq!(line(&healthy), None);
     // A limit the input leaves out keeps its stored value.
     let other = with(json!({"five_hour": window(10.0, NOW + 3_600)}));
-    assert_eq!(answer(&other)["continue"], false);
-    // Used past 100 percent is an empty limit; `auto` stops only the subagent start.
-    let auto = root_with(&["claude"], "  mode: auto\n");
+    assert!(line(&other).unwrap().contains("weekly limit 12%"));
+    // Used past 100 percent is an empty limit; it holds back only the subagent start.
+    let fresh = root_with(&["claude"], "");
     let mut agent = tool_call("Agent");
     agent["rate_limits"] = json!({"five_hour": window(104.0, NOW + 3_600)});
-    let stopped = decide(Event::ClaudePreToolUse, &agent, auto.path(), NOW);
-    assert!(stopped["stopReason"]
+    let held = decide(Event::ClaudePreToolUse, &agent, fresh.path(), NOW);
+    assert!(held["hookSpecificOutput"]["permissionDecisionReason"]
         .as_str()
         .is_some_and(|reason| reason.contains("hive.usage-auto-exhausted")));
-}
-
-/// `hard-cap` and a setup still waiting for the mode question keep the old hook: a direct call
-/// under the floor stops, and a missing reading never blocks (design 7th round).
-#[test]
-fn hard_cap_and_pending_question_keep_the_old_hook() {
-    for extra in ["  mode: hard-cap\n", ""] {
-        let root = root_with(&["claude"], extra);
-        assert_eq!(
-            decide(
-                Event::ClaudePreToolUse,
-                &tool_call("Agent"),
-                root.path(),
-                NOW
-            ),
-            json!({}),
-            "{extra}"
-        );
-        store(root.path(), &claude_reading(30, 50.0, 3.0));
-        for tool in ["Bash", "Agent"] {
-            assert_eq!(
-                decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW)["continue"],
-                false,
-                "{extra} {tool}"
-            );
-        }
-    }
 }

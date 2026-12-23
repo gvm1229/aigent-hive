@@ -369,7 +369,7 @@ fn unverified_report(root: &Path, digest: &str) -> Value {
     };
     json!({"runtime_verification":"unverified","reason":"inspect-task-timeout",
         "other_steps":"completed","retry_command":format!(
-            "hive usage monitor enable --user-root '{quoted}' --confirm {digest} --confirm-session-interruption --output json")})
+            "hive usage monitor enable --user-root '{quoted}' --confirm {digest} --output json")})
 }
 
 /// Copies an unverified monitor report into the finished setup result.
@@ -550,7 +550,7 @@ mod tests {
             })
             .expect("a timed-out task check never fails setup verification")
             .expect("a timed-out task check is reported");
-            let retry = format!("hive usage monitor enable --user-root 'user-root' --confirm {digest} --confirm-session-interruption --output json");
+            let retry = format!("hive usage monitor enable --user-root 'user-root' --confirm {digest} --output json");
             assert_eq!(report["runtime_verification"], "unverified");
             assert_eq!(report["other_steps"], "completed");
             assert_eq!(report["retry_command"], retry);

@@ -33,9 +33,9 @@ fn relay_raw(fixture: &Fixture, session: &str, process_id: u32, answer: &[u8]) {
     );
 }
 
-/// An `auto` project whose session relayed `not_applicable` (an API-key desktop account).
+/// A project whose session relayed `not_applicable` (an API-key desktop account).
 fn structural() -> Fixture {
-    let fixture = setup(Some("auto"), None);
+    let fixture = setup(None);
     relay_raw(&fixture, SESSION, 1, NOT_APPLICABLE);
     fixture
 }
@@ -142,10 +142,10 @@ fn write_record(fixture: &Fixture, record: &ExceptionRecord) {
     fs::write(path, serde_json::to_vec(record).unwrap()).unwrap();
 }
 
-fn set_mode(fixture: &Fixture, mode: &str) {
+fn change_threshold(fixture: &Fixture) {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["mode"] = json!(mode);
+    config["usage_guard"]["stop_remaining_percent"] = json!(25);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 
@@ -329,7 +329,7 @@ fn fifty_five_every_end_condition_ends_the_exception() {
     // A policy change.
     let fixture = structural();
     grant(&fixture);
-    set_mode(&fixture, "hard-cap");
+    change_threshold(&fixture);
     assert_eq!(
         refusal_code(authorize(&fixture, AutomaticKind::Slot, "slot-a")),
         STRUCTURALLY_UNAVAILABLE
@@ -368,7 +368,7 @@ fn fifty_five_every_end_condition_ends_the_exception() {
 /// Plan test 56: a temporary failure in an environment that measures is never an exception.
 #[test]
 fn fifty_six_temporary_failure_is_not_eligible() {
-    let fixture = setup(Some("auto"), None);
+    let fixture = setup(None);
     relay_raw(&fixture, SESSION, 1, UNAVAILABLE);
     let refused = preview(&fixture);
     assert_eq!(refused.code, NOT_ELIGIBLE, "{}", refused.message);
@@ -379,7 +379,7 @@ fn fifty_six_temporary_failure_is_not_eligible() {
         STRUCTURALLY_UNAVAILABLE
     );
     // An old status-line reading is a temporary failure too.
-    let stale = setup(Some("auto"), None);
+    let stale = setup(None);
     capture_aged(stale.project.path(), HEALTHY, 600);
     assert_eq!(preview(&stale).code, NOT_ELIGIBLE);
     assert!(!stale
@@ -447,8 +447,6 @@ fn fifty_eight_session_bypass_and_exception_are_different() {
         host: Some("claude".into()),
         action: SessionAction::Disable,
         confirm_disable: true,
-        confirm_reset_guard_disable: false,
-        confirm_zero_quota_guard_disable: false,
     })
     .unwrap();
     assert_eq!(disabled.exit_code, 0, "{}", disabled.message);
@@ -485,7 +483,7 @@ fn sixty_eight_not_applicable_is_structural_and_unavailable_is_not() {
     };
     assert!(basis.contains("plan.status=not_applicable"), "{basis}");
 
-    let flaky = setup(Some("auto"), None);
+    let flaky = setup(None);
     relay_raw(&flaky, SESSION, 1, UNAVAILABLE);
     assert!(matches!(
         verdict(&authorize_dispatch_preflight(&flaky, SESSION, 1)),
@@ -497,7 +495,7 @@ fn sixty_eight_not_applicable_is_structural_and_unavailable_is_not() {
 /// gets no exception.
 #[test]
 fn seventy_three_desktop_subscription_account_gets_no_exception() {
-    let fixture = setup(Some("auto"), None);
+    let fixture = setup(None);
     let result = relay::relay_answer_for_test(
         fixture.project.path(),
         fixture.user.path(),
@@ -525,7 +523,6 @@ fn authorize_dispatch_preflight(
         session,
         process_id,
         Some(fixture.user.path()),
-        None,
         None,
         |_| Ok(()),
     )

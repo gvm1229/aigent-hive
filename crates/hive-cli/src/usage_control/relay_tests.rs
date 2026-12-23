@@ -573,8 +573,6 @@ fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
         account_digest: None,
         user_root: Some(workspace.user.path().into()),
         host: Some("claude".into()),
-        run_id: None,
-        automatic: false,
     };
     let fresh = arguments(&workspace, "desktop", 41);
     relay_at(&fresh, &answer(30, 37, now + 3_600), now);
