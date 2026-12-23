@@ -53,6 +53,7 @@
 | 반복 압축 뒤 지침 복구 | [en](en/directive-context-recovery.md) | [ko](ko/directive-context-recovery.md) |
 | Windows 종료 중 관측 경계 | [en](en/windows-process-observation.md) | [ko](ko/windows-process-observation.md) |
 | 프로젝트 전체 정책 검사 설계 | [en](en/project-policy-enforcement.md) | [ko](ko/project-policy-enforcement.md) |
+| Actions의 PR 생성·승인 허용 금지 | [en](en/actions-pr-permission-off.md) | [ko](ko/actions-pr-permission-off.md) |
 | 소스 브랜치 이름 규칙 | [en](en/branch-naming-policy.md) | [ko](ko/branch-naming-policy.md) |
 | `0.11.0` 기반 구조 리팩터링 | [en](en/foundation-refactor.md) | [ko](ko/foundation-refactor.md) |
 | 호스트 훅 검사기 실행 실패 | [en](en/native-hook-launcher-failure.md) | [ko](ko/native-hook-launcher-failure.md) |
