@@ -12,9 +12,9 @@ sources:
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_transfer_import#sha256:4a4b4e799f74136fea7f60cf6f1a7c95ae62976c0367a9ec3065e9b1ab78e362"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_transfer_merge#sha256:2404d2e1cd65fcd86f2fdab0ee526dfdc18274b00030099472a30ca9b6345fbc"
   - "repo:crates/hive-cli/src/knowledge_transfer.rs#sha256:d1a6df6babfbed54b46bb505889921a30fe86fd14fbd4cc0230d51bf7a99de92"
-  - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:906d73dcabdc78963f6633d7767902296f4c39d8118a439a39d7bb243a2ce6a2"
-  - "repo:docs/guides/knowledge-transfer.md#sha256:f0f48767f5fcb83450853ddf95d0c9f3f573b3c2fb3e0b626adb5af5ed742bf1"
-  - "repo:harness/skills/knowledge-manage/references/transfer.md#sha256:67ae49affca4cbd70567fc92eb0f06f105be2ad1d728b1bfad5c783dfc82835f"
+  - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:b8902826fd78f5bc141e3ad0a0550d8a445b3395c3ff042cef58d1b1b4e285b5"
+  - "repo:docs/guides/knowledge-transfer.md#sha256:870be22a5fe090bdf6435ce311588a433c262e5d13d19e629fa7b7c1b19f3a28"
+  - "repo:harness/skills/knowledge-manage/references/transfer.md#sha256:1a8315441461c1ee2c5d84a9a7a46a6d1ca3aa818b4886b78b7061f939953eca"
 links: [global-knowledge-bundle-transfer, knowledge-storage]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
