@@ -32,7 +32,7 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "are authorized nonshipping source Skills;"
+      "text": "are authorized nonshipping source Skills; no separate tracked Skill inventory, and"
     },
     {
       "path": ".agents/directives/00-editing-discipline.md",

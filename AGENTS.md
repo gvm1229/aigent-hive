@@ -11,8 +11,8 @@ harness for Claude, Codex and Antigravity. Agent directives are English; human d
 - Preserve user/third-party bytes outside declared Hive paths and exact marker blocks.
 - Hosts own subscription-authenticated models/subagents; no provider API calls or credentials.
   Runtime ownership: 02.
-- Cover all three hosts from the first step: research, options, plans, code, acceptance. A host's
-  catalog proves only that host ([rule](.agents/directives/references/product-rules.md#host-coverage)).
+- Cover all three hosts from the first step: research, options, plans, code, acceptance. One
+  catalog proves only its host (`references/product-rules.md#host-coverage`).
 - Canonical Markdown and typed YAML/TOML; SQLite is disposable. Data ownership: 02.
 - Update/install/state/handoff: [upgrade contract](docs/architecture/upgrade-contract.md).
 - `gate/release-approval`: Stable tags, protected main integration, stable publication and stable installation need current
@@ -38,7 +38,7 @@ harness for Claude, Codex and Antigravity. Agent directives are English; human d
 
 First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md).
 Then read only matching rows; linked references are conditional.
-Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
+Bare directive filenames mean `.agents/directives/`; other unlinked paths are repo-relative.
 
 | When | Owner |
 | --- | --- |
@@ -66,7 +66,7 @@ Author/revise plans: [handoff contract](.agents/directives/references/planning-c
 `AGENTS.md`, `.agents/`, `docs/` and `tests/fixtures/` never ship to consumers.
 `harness/` owns canonical consumer templates/directives/Skills; `crates/` compiles product artifacts.
 Only `.agents/skills/{update-summary,draft-devlog,autonomous-workflow,orchestrator}/`
-are authorized nonshipping source Skills;
+are authorized nonshipping source Skills; no separate tracked Skill inventory, and
 no `.claude/skills/` copies (they drift).
 All work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) and the
 [development workflow](.agents/directives/references/development-workflow.md).
