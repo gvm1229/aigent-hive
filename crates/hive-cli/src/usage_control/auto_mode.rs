@@ -1,15 +1,17 @@
 //! The `auto` judgment in `hive usage enforce` and `hive usage status` (OV170-165).
 //!
 //! It decides only what automatic work may start. A request the user typed is never refused:
-//! it gets a one-line notice and continues (ADR-0032). Automatic work (loops,
+//! it gets advice from [`super::recommend`] and continues (ADR-0032). Automatic work (loops,
 //! `hive run resume`, lanes) goes through [`automatic_refusal`], which refuses when no slot is
 //! allowed or when the measurement is missing (decision 32).
 
+use super::recommend::recommend;
 use super::{ActionResult, InstalledUsageConfig};
 use crate::usage;
+use crate::usage_guard_tools::reading::STALE_AFTER_SECONDS;
 use hive_core::usage_guard::auto::{
-    evaluate_auto, model_family, model_pace, AutoBlock, AutoDecision, AutoSettings, AutoState,
-    AutoUnknown, AutoWindow, FloorSource, ModelPace, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
+    evaluate_auto, model_family, model_pace, AutoDecision, AutoSettings, AutoUnknown, AutoWindow,
+    FloorSource, ModelPace, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
 use hive_core::usage_guard::relay::{cap_slots, MeasurementTrust, DEFAULT_RELAYED_MAX_SLOTS};
 use serde_json::{json, Value};
@@ -97,24 +99,30 @@ impl AutoView {
     }
 }
 
-/// The measured windows of the main group that `auto` needs for this host.
-fn required_windows(
-    host: &str,
-    five_hour_limit: Option<bool>,
-    snapshot: &usage::NormalizedSnapshot,
-) -> Vec<&'static str> {
-    let unpooled = snapshot
-        .windows
-        .iter()
-        .any(|window| window.quota_pool.is_none());
-    if !unpooled {
-        // A Claude gateway spend limit or Antigravity provider pools: each pool is judged.
-        return Vec::new();
-    }
+/// The measured windows of the main (unpooled) group that `auto` needs for this host.
+pub(super) fn required_windows(host: &str, five_hour_limit: Option<bool>) -> Vec<&'static str> {
     match (host, five_hour_limit) {
         ("claude", Some(false)) | ("codex", None | Some(false)) => vec!["weekly"],
         ("claude" | "codex", _) => vec!["session", "weekly"],
         _ => Vec::new(),
+    }
+}
+
+/// Judge measured windows. A missing window cannot hide a measured one past the line
+/// (OV170-240).
+pub(super) fn judge_measured(
+    view: &AutoView,
+    windows: &[AutoWindow],
+    required: &[&str],
+    now: u64,
+) -> Result<AutoDecision, AutoUnknown> {
+    match view.judge(windows, required, now) {
+        Err(AutoUnknown::MissingWindow(name)) => view
+            .judge(windows, &[], now)
+            .ok()
+            .filter(|decision| decision.block.is_some())
+            .ok_or(AutoUnknown::MissingWindow(name)),
+        answer => answer,
     }
 }
 
@@ -136,16 +144,14 @@ pub(crate) fn decide(
             resets_at_unix_seconds: window.resets_at,
         })
         .collect::<Vec<_>>();
-    let required = required_windows(host, view.five_hour_limit, snapshot);
-    let judge = |required: &[&str]| view.judge(&windows, required, now);
-    let mut decision = match judge(&required) {
-        // A missing window cannot hide a measured one past the line (OV170-240).
-        Err(AutoUnknown::MissingWindow(name)) => judge(&[])
-            .ok()
-            .filter(|decision| decision.block.is_some())
-            .ok_or(AutoUnknown::MissingWindow(name))?,
-        answer => answer?,
+    // Without an unpooled window (a Claude gateway spend limit, Antigravity provider pools) each
+    // pool is judged and none is required.
+    let required = if windows.iter().any(|window| window.quota_pool.is_none()) {
+        required_windows(host, view.five_hour_limit)
+    } else {
+        Vec::new()
     };
+    let mut decision = judge_measured(view, &windows, &required, now)?;
     if relayed(snapshot) {
         // A relayed value cannot be verified, so it never opens as many slots (OV170-175).
         decision.allowed_slots = cap_slots(
@@ -299,89 +305,6 @@ pub(crate) fn bundle(
     }
 }
 
-fn window_label(window: &str, minutes: Option<u32>, korean: bool) -> &'static str {
-    match (window, minutes, korean) {
-        ("session", _, true) => "5시간 한도",
-        ("session", _, false) => "5-hour limit",
-        ("weekly", Some(43_200), true) => "긴 한도(30일)",
-        ("weekly", Some(43_200), false) => "long limit (30 days)",
-        ("weekly", _, true) => "주간 한도",
-        ("weekly", _, false) => "weekly limit",
-        (_, _, true) => "제공자 한도",
-        (_, _, false) => "provider limit",
-    }
-}
-
-fn minutes_until(until: u64, now: u64) -> u64 {
-    until.saturating_sub(now).div_ceil(60)
-}
-
-/// The one-line notice for a request the user typed. `None` when nothing limits automatic
-/// work (`normal`, `large-now`).
-pub(crate) fn notice(decision: &AutoDecision, now: u64, korean: bool) -> Option<String> {
-    let minutes_of = |name: &str| {
-        decision
-            .windows
-            .iter()
-            .find(|window| window.name == name)
-            .and_then(|window| window.window_minutes)
-    };
-    if let Some(block) = &decision.block {
-        return Some(match (block, korean) {
-            (AutoBlock::WeeklyFloor { window, remaining_percent, floor_percent, .. }, true) => format!(
-                "자동 조절: {} 남은 {remaining_percent:.0}%가 하한 {floor_percent}% 이하라 자동 작업은 새로 시작하지 않음. 직접 시킨 이 작업은 진행",
-                window_label(window, minutes_of(window), true)
-            ),
-            (AutoBlock::WeeklyFloor { window, remaining_percent, floor_percent, .. }, false) => format!(
-                "Auto pacing: {} has {remaining_percent:.0}% left, at or below the {floor_percent}% floor, so no new automatic work starts. This request continues",
-                window_label(window, minutes_of(window), false)
-            ),
-            (AutoBlock::Threshold { window, remaining_percent, floor_percent }, true) => format!(
-                "자동 조절: {} 남은 {remaining_percent:.0}%가 정한 기준 {floor_percent}% 이하라 자동 작업은 새로 시작하지 않음. 직접 시킨 이 작업은 진행",
-                window_label(window, minutes_of(window), true)
-            ),
-            (AutoBlock::Threshold { window, remaining_percent, floor_percent }, false) => format!(
-                "Auto pacing: {} has {remaining_percent:.0}% left, at or below your {floor_percent}% threshold, so no new automatic work starts. This request continues",
-                window_label(window, minutes_of(window), false)
-            ),
-            (AutoBlock::Exhausted { window, resets_at_unix_seconds }, true) => format!(
-                "자동 조절: {}를 다 씀({}분 뒤 초기화). 자동 작업은 새로 시작하지 않으며, 이 작업은 제공자가 멈출 수 있음",
-                window_label(window, minutes_of(window), true),
-                minutes_until(*resets_at_unix_seconds, now)
-            ),
-            (AutoBlock::Exhausted { window, resets_at_unix_seconds }, false) => format!(
-                "Auto pacing: the {} is used up (resets in {} min). No new automatic work starts; the provider may stop this request",
-                window_label(window, minutes_of(window), false),
-                minutes_until(*resets_at_unix_seconds, now)
-            ),
-        });
-    }
-    let slots = decision.allowed_slots;
-    match (decision.state, korean) {
-        (AutoState::Normal | AutoState::LargeNow, _) => None,
-        (AutoState::DeferLarge, true) => Some(format!(
-            "자동 조절: 긴 한도가 이 속도면 초기화 전에 바닥나서 자동 작업은 작은 것 {slots}개까지만. 직접 시킨 이 작업은 진행"
-        )),
-        (AutoState::DeferLarge, false) => Some(format!(
-            "Auto pacing: a long limit would run out before its reset at this pace, so automatic work is limited to {slots} small task(s). This request continues"
-        )),
-        (AutoState::WaitReset, true) => Some(format!(
-            "자동 조절: 5시간 한도가 부족하고 {}분 뒤 초기화되므로 자동 작업은 초기화 뒤 시작. 직접 시킨 이 작업은 진행",
-            decision.wait.as_ref().map_or(0, |wait| minutes_until(wait.until_unix_seconds, now))
-        )),
-        (AutoState::WaitReset, false) => Some(format!(
-            "Auto pacing: the 5-hour limit is low and resets in {} min, so automatic work waits for the reset. This request continues",
-            decision.wait.as_ref().map_or(0, |wait| minutes_until(wait.until_unix_seconds, now))
-        )),
-        (AutoState::SmallOnly, true) => Some(format!(
-            "자동 조절: 5시간 한도가 부족해 자동 작업은 작은 것 {slots}개까지만. 직접 시킨 이 작업은 진행"
-        )),
-        (AutoState::SmallOnly, false) => Some(format!(
-            "Auto pacing: the 5-hour limit is low, so automatic work is limited to {slots} small task(s). This request continues"
-        )),
-    }
-}
-
 /// How a session outside an autonomous loop resumes after `wait-reset` (OV170-167, plan
 /// test 22). Only the official paths: Claude continues at the next wake-up of an open `/loop`
 /// or scheduled task, else reports the reset time and ends its turn; Codex and other hosts are
@@ -482,7 +405,13 @@ pub(super) fn attach(
                 korean
             ));
         }
-        if let Some(line) = notice(decision, now, korean) {
+        // A crossing kept until its reset (OV170-240) may be old: it holds automatic work back,
+        // but advice needs a current value.
+        let current = snapshot.is_some_and(|snapshot| {
+            now.saturating_sub(snapshot.measured_at) <= STALE_AFTER_SECONDS
+        });
+        if let Some(advice) = recommend(decision, now, korean).filter(|_| current) {
+            let line = advice.line();
             data["auto_notice"] = json!(line);
             if code == "hive.usage-allowed" {
                 result.message = line;

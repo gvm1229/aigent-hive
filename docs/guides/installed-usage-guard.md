@@ -238,7 +238,7 @@ hive usage monitor disable --user-root <user-root>
     "measurement": {"trust": "local", "measured_at": 1765000000},
     "reason_code": "hive.usage-auto-small-only"
   },
-  "auto_notice": "Auto pacing: the 5-hour limit is low, so automatic work is limited to 2 small task(s). This request continues"
+  "auto_notice": "The 5-hour limit has only 30% left, so start with small work. It resets in about 1 hour, and work you asked for goes on as it is."
 }
 ```
 
@@ -248,6 +248,23 @@ hive usage monitor disable --user-root <user-root>
 - 되돌리기: 0.17.0 전 판으로 내리기 전에 `usage_guard`의 `mode`·`auto`·`mode_question_pending`(도구별 `mode`·`auto` 포함) 키 삭제. 옛 판은 모르는 키가 있는 설정 거부
 - 측정 분류 근거: 측정이 없을 때 `status`·경고 결과에 `measurement_class`(`no-measurement-target`·`invalid`·`temporary-failure`)와 근거 문장 `basis`. Codex API 키·Bedrock·GCP 계정과 Claude의 `not_applicable` 전달은 `no-measurement-target`
 - 미확인: 실제 PC의 다섯 상태 관측(이 PC는 측정 없음 상태만 관측, 나머지는 고정 자료 시험으로 증명, [OV170-165 기록](../research/overhaul/OV170-165.md))
+
+### 지금 할 일의 추천(OV170-257)
+
+다섯 판정을 사용자가 할 일로 바꾼 한두 문장. 순서는 남은 양, 지금 할 만한 작업 크기, 초기화 시각, 시키신 일은 그대로 진행. 추천은 안내일 뿐이며 직접 시킨 일의 차단 0건.
+
+| 판정 | 추천 |
+| --- | --- |
+| `large-now` | 지금 큰 작업 진행 |
+| `normal` | 평소대로 진행 |
+| `small-only` | 작은 작업부터 |
+| `defer-large` | 큰 작업은 미루고 작은 작업만 |
+| `wait-reset` | 급하지 않은 작업은 초기화 뒤에 |
+
+- 정한 기준이나 하한에 닿은 한도: 속도 판정과 관계없이 큰 작업 추천 제외. 주간 한도는 `defer-large`, 5시간 한도는 `small-only`, 다 쓴 한도는 `wait-reset`의 추천 사용
+- 보이는 곳: `hive usage-guard status`(`tools[].recommendation`), `hive usage status`·`hive usage enforce`(`data.auto_notice`), 세션 시작 안내, Discord 하한 알림의 마지막 줄
+- 세션 시작 안내의 반복: 도구마다 판정이 바뀐 때만 다시 표시. 기록 `.hive/runtime/usage-guard/tools/recommendations.json`
+- 추천 없음: 측정값 없음, 15분이 지난 값, 초기화 시각 미상 또는 경과, 있어야 할 한도의 값 누락
 
 ### 모델별 한도의 판정(OV170-168)
 

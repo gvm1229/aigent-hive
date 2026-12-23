@@ -23,6 +23,8 @@ mod held;
 mod manual;
 mod notices;
 mod observation_warning;
+mod recommend;
+pub(crate) use recommend::recommend_reading;
 mod relay;
 pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
@@ -5628,7 +5630,7 @@ usage_guard:
         let low = enforce(&source_enforce(source.path(), user.path(), "direction")).unwrap();
         assert_eq!((low.code, low.exit_code), ("hive.usage-allowed", 0));
         assert!(low.message.contains("3% left"), "{}", low.message);
-        assert!(low.message.contains("This request continues"));
+        assert!(low.message.contains("work you asked for goes on as it is"));
         let notice = crate::discord::held_content(&crate::discord::HeldRunNotification {
             project_name: "project",
             host_scope: "claude",
