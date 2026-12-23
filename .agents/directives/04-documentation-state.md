@@ -1,8 +1,6 @@
 # 04. Plans, knowledge and closure
 
-`docs/state/` holds the four at-a-glance files, names in capitals (maintainer, 2026-12-23): `CURRENT.md`
-(status), `PLAN.md` (plan), `HANDOFF.md` (next session), `BACKLOG.md` (the only list of postponed work).
-
+`docs/state/` holds `CURRENT.md`, `PLAN.md`, `HANDOFF.md` and `BACKLOG.md` (the only postponed-work list).
 Canonical active plans: docs/state/PLAN.md (goals, completion index, links/order; no checkboxes),
 concern-owned fragments (unique criterion IDs), docs/state/CURRENT.md (evidence, blockers, unrun
 checks, next work). Plan fragments stay below 32KiB; root `PLAN.md` and `CURRENT.md` stay below
@@ -26,7 +24,7 @@ orchestrator decides shared `PLAN.md`/`CURRENT.md` updates and the documentation
 | Close a bound Hive run | [Closure](references/run-closure.md) |
 | Stable readiness | [Stable gate](references/stable-plan-gate.md) |
 
-Load only the applicable procedure. Runtime scratch, chat and summaries never replace canonical state.
+Runtime scratch, chat, issue drafts, SQLite and summaries never replace canonical state.
 Continuation/status semantics: 01; release execution: 03; human document style: 08.
 
 At closure reconcile request, criteria, worktree, evidence and required task-branch push/PR (03). Record
@@ -34,6 +32,6 @@ remaining work/owner/reason in the manifest and material handoffs in CURRENT. Co
 do not close unfinished parents. Without a Hive run binding, use this plan/session procedure;
 never create consumer state here or claim verified runtime activation.
 
-Milestones (maintainer, 2026-12-15): at each milestone (a plan stage finished, a version
-released, a handoff written) end the session and continue in a fresh one from the repository
-handoff, to avoid context overload. The next step of the same task is not a milestone.
+Milestones (maintainer, 2026-12-15): when a plan stage finishes, a version is released or a handoff
+is written, continue in a fresh session from the repository handoff. The next step of the same task
+is not a milestone.

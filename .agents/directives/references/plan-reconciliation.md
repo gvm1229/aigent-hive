@@ -13,6 +13,4 @@ never override the active plan.
 After each release (tests too), move each fully complete fragment no open item needs to
 `docs/archive/plans/`, indexed, so `PLAN.md` stays under 8 KiB; later test intents omit its IDs.
 
-A change that postpones work adds one row to `docs/state/BACKLOG.md` in the same PR (a worker names it
-in the PR body for the orchestrator). At each stable release compare every row with the code, delete
-finished rows and update the check date.
+Postponing work adds a `docs/state/BACKLOG.md` row in the same PR; each stable release rechecks every row.
