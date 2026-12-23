@@ -9,6 +9,7 @@
 use crate::bundle_io::{
     encode_and_publish_bundle, load_bundle, BundleIoError, BundlePublishMode, BundlePublishOutcome,
 };
+use crate::bundle_lifetime_merge::merge_lifetime;
 use crate::collection::{
     folded_alias, CollectionKind, CollectionRecord, CollectionRegistry, CollectionResolution,
     CollectionState, CollectionVisibility, COLLECTION_SCHEMA_VERSION, USER_ROOT_COLLECTION_ID,
@@ -18,8 +19,8 @@ use crate::portable::{
     BundleSourceIdentity, BundleSourceKind, PortableEntryClassification, ValidatedBundlePlan,
 };
 use crate::rag::{
-    build_rag_index, parse_claim_markdown, GenerationManifest, RagVisibility,
-    MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
+    build_rag_index, parse_claim_markdown, render_claim_markdown, GenerationManifest,
+    RagVisibility, MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
 };
 use crate::shared::SHARED_INDEX_RELATIVE;
 use crate::store::{
@@ -206,6 +207,10 @@ pub struct BundleImportResult {
     pub added_count: usize,
     /// Entries already present identically.
     pub unchanged_count: usize,
+    /// Claims present with the same content whose lifetime metadata the bundle updates.
+    pub lifetime_updated_count: usize,
+    /// Canonical logical paths of those claims.
+    pub lifetime_updated_paths: Vec<String>,
     /// Canonical logical paths excluded because destination bytes or claim identity conflicted.
     pub conflict_paths: Vec<String>,
     /// Digest of the destination bindings and canonical bytes observed during planning.
@@ -729,6 +734,7 @@ struct ImportPlan {
     entry_count: usize,
     added_count: usize,
     unchanged_count: usize,
+    lifetime_updated_paths: Vec<String>,
     conflict_paths: Vec<String>,
     target_state_digest: String,
     detached_collection_ids: Vec<String>,
@@ -997,7 +1003,7 @@ fn import_bundle_checked(
 
     let mut result = BundleImportResult {
         mode: BundleImportMode::DryRun,
-        disposition: if plan.added_count == 0 {
+        disposition: if plan.writes.is_empty() {
             BundleImportDisposition::Noop
         } else {
             BundleImportDisposition::Planned
@@ -1009,6 +1015,8 @@ fn import_bundle_checked(
         entry_count: plan.entry_count,
         added_count: plan.added_count,
         unchanged_count: plan.unchanged_count,
+        lifetime_updated_count: plan.lifetime_updated_paths.len(),
+        lifetime_updated_paths: plan.lifetime_updated_paths.clone(),
         conflict_paths: plan.conflict_paths.clone(),
         target_state_digest: plan.target_state_digest.clone(),
         detached_collection_ids: plan.detached_collection_ids.clone(),
@@ -1031,7 +1039,7 @@ fn import_bundle_checked(
     if !plan.conflict_paths.is_empty() && mode == BundleImportMode::Apply {
         return Err(WikiError::Conflict("bundle import has conflicting canonical entries; review them and use the explicit exclude-conflicts transfer option or cancel".to_owned()));
     }
-    if mode != BundleImportMode::DryRun && plan.added_count > 0 {
+    if mode != BundleImportMode::DryRun && !plan.writes.is_empty() {
         result.changed_paths = activate_import(&root_path, &mut plan, rebuild_index)?;
         result.disposition = BundleImportDisposition::Applied;
         result.canonical_mutation = true;
@@ -2165,6 +2173,7 @@ fn build_import_plan(
     let mut writes = Vec::new();
     let mut added_count = usize::from(registry_changed);
     let mut unchanged_count = usize::from(!registry_changed);
+    let mut lifetime_updated_paths = Vec::new();
     let mut conflict_paths = Vec::new();
     let mut observed = BTreeMap::from([(
         COLLECTION_REGISTRY_RELATIVE.to_owned(),
@@ -2244,7 +2253,26 @@ fn build_import_plan(
         } else {
             payload.bytes.clone()
         };
-        if existing.as_deref() == Some(desired.as_slice()) {
+        let merged_claim = match (&payload.kind, existing.as_deref()) {
+            (IncomingKind::Claim { .. }, Some(existing)) if existing != desired.as_slice() => {
+                merge_claim_lifetime(&logical_locator, existing, &desired)?
+            }
+            _ => None,
+        };
+        if let Some(merged) = merged_claim {
+            if existing.as_deref() == Some(merged.as_slice()) {
+                unchanged_count += 1;
+            } else {
+                lifetime_updated_paths.push(logical_locator.clone());
+                writes.push(PlannedWrite {
+                    root_index,
+                    relative,
+                    logical_locator,
+                    expected_bytes: existing,
+                    bytes: merged,
+                });
+            }
+        } else if existing.as_deref() == Some(desired.as_slice()) {
             unchanged_count += 1;
         } else if existing.is_some() && !matches!(payload.kind, IncomingKind::Suppression) {
             conflict_paths.push(logical_locator);
@@ -2270,10 +2298,13 @@ fn build_import_plan(
         ));
     }
     validate_planned_suppressions(&roots, &writes)?;
+    lifetime_updated_paths.sort();
     conflict_paths.sort();
     conflict_paths.dedup();
     let entry_count = incoming.payloads.len() + 1;
-    if added_count + unchanged_count + conflict_paths.len() != entry_count {
+    if added_count + unchanged_count + lifetime_updated_paths.len() + conflict_paths.len()
+        != entry_count
+    {
         return Err(WikiError::Io(
             "bundle import accounting lost a payload entry".to_owned(),
         ));
@@ -2284,6 +2315,7 @@ fn build_import_plan(
         entry_count,
         added_count,
         unchanged_count,
+        lifetime_updated_paths,
         conflict_paths,
         target_state_digest: sha256_digest(
             &serde_json::to_vec(&(root_path, &merged, &existing_claims, &observed))
@@ -2291,6 +2323,28 @@ fn build_import_plan(
         ),
         detached_collection_ids: detached,
     })
+}
+
+/// Bytes to store when two versions of one claim differ only in lifetime metadata: the
+/// destination bytes themselves when the bundle adds nothing. `None` is a real conflict.
+fn merge_claim_lifetime(
+    locator: &str,
+    existing_bytes: &[u8],
+    incoming_bytes: &[u8],
+) -> Result<Option<Vec<u8>>, WikiError> {
+    let parse = |bytes: &[u8]| {
+        let markdown = std::str::from_utf8(bytes)
+            .map_err(|error| WikiError::Verification(format!("claim is not UTF-8: {error}")))?;
+        parse_claim_markdown(locator, markdown).map_err(rag_error)
+    };
+    let existing = parse(existing_bytes)?;
+    match merge_lifetime(&existing, &parse(incoming_bytes)?) {
+        None => Ok(None),
+        Some(merged) if merged == existing => Ok(Some(existing_bytes.to_vec())),
+        Some(merged) => render_claim_markdown(&merged)
+            .map(|markdown| Some(markdown.into_bytes()))
+            .map_err(rag_error),
+    }
 }
 
 fn payload_destination(
