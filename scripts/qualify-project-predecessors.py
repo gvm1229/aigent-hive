@@ -94,7 +94,7 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
         for key, value in preferences.items():
             if key == "selected_project_skills":
                 # Only an individually chosen list stays as chosen; every other project follows
-                # all current Skills, whatever the older release had installed (OV170-254).
+                # all current Skills, whatever the older release had installed (OV170-258).
                 answers = yaml.safe_load((target / ".hive/setup-answers.yml").read_text(encoding="utf-8"))
                 if (answers.get("skills") or {}).get("mode") != "individual":
                     groups = yaml.safe_load((ROOT / "harness/project-setup/skill-suites.yml").read_text(encoding="utf-8"))

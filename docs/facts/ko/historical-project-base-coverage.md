@@ -19,7 +19,7 @@ sources:
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
   - "repo:scripts/check-project-base-coverage.py#sha256:8a7367a4eb3fefaa7ddea3089c890855a86ff919e71674b8ca66bafcf20bdc4e"
-  - "repo:scripts/qualify-project-predecessors.py#sha256:2b34790e84e0559823971ce47265430c23776e9b3d372429f7c530f4eadec053"
+  - "repo:scripts/qualify-project-predecessors.py#sha256:f368c9de924689ab593ab0641ee3794ac62035e62b6326712a1d07161154c053"
 links: [projection-upgrade-purge, update-transaction, version-policy]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

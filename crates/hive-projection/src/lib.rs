@@ -1243,7 +1243,7 @@ fn skill_metadata_path(host: Host, name: &str) -> String {
 /// Skills a project keeps explicit-only. Overclock turns on a risky mode, so only the user's
 /// explicit request may start it (OV170-197); the project copy keeps the user plugin's policy.
 /// Orchestrator-cloud starts cloud workers, which only the user's call allows (OV170-236).
-/// Custom-subagent-create and project-transition are on in every project by default (OV170-254);
+/// Custom-subagent-create and project-transition are on in every project by default (OV170-258);
 /// being on is no request to create an agent or migrate a project.
 pub const EXPLICIT_ONLY_SKILLS: &[&str] = &[
     "custom-subagent-create",

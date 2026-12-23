@@ -6386,7 +6386,7 @@ mod tests {
         assert!(fs::read_to_string(&harness).unwrap().contains(&line));
     }
 
-    /// OV170-254: a quick-setup project made by an earlier test build has no Skill added since.
+    /// OV170-258: a quick-setup project made by an earlier test build has no Skill added since.
     /// Sync brings the new Skill without a version step or a question.
     #[test]
     fn earlier_test_package_projects_gain_the_skills_added_since() {

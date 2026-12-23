@@ -9,7 +9,7 @@ summary: "Project Skill Defaults"
 tags: [directive, project, skill]
 aliases: []
 sources:
-  - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:ccdc413382760abc393f9357b7d80177407ece665a8f4347951b50ca40a13f59"
+  - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:4fce84fca9477178b39b20db314fd28f94c51c84fb015a471d91ab29a726f189"
   - "repo:crates/hive-render/src/lib.rs#fn:resolve_effective_project_preferences#sha256:03f145520f26c7d71dcc013a8b4989dc9f74390bfa78280fc8a6d2e121f90807"
   - "repo:crates/hive-render/src/lib.rs#fn:resolve_project_skill_selection#sha256:90835f9e22480276ea61861ea68f4863f2dfe4f15fb6fae8d6feff9c94663824"
   - "repo:harness/project-setup/skill-suites.yml#sha256:2591f9318ec49465caac1bb9b9e2903484376ae1d960f1b1d214ba2cedfec343"
