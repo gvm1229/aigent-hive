@@ -19,12 +19,14 @@
 
 ## 결정
 
-- 위치 유지: `docs/plans/backlog/README.md`를 유일한 후속 목록으로 재작성. 이유: 지침·시험·사실 문서의 기존 약속 유지, 새 폴더로 인한 중복 방지
+- 위치(유지관리자 2026-12-23): 유일한 후속 목록은 `docs/state/BACKLOG.md`. `HANDOFF.md`와 같은 폴더, 파일 이름은 대문자. 이유: 상태·계획·인계·후속 목록을 한 폴더에서 관리하고 프로젝트 상태를 한눈에 확인
+- 같은 이유로 `docs/plans/PLAN.md`를 `docs/state/PLAN.md`로 이동. 결과: `docs/state/`에 `CURRENT.md`(상태)·`PLAN.md`(계획)·`HANDOFF.md`(인계)·`BACKLOG.md`(후속 목록). 활성 계획 조각은 `docs/plans/active/`에 유지
+- `docs/plans/backlog/README.md`는 `BACKLOG.md`로 대체하고 제거. `docs/plans/backlog/`에는 목록이 연결하는 상세 문서만 유지
 - 목록과 상세 계획 분리: 표에는 한 줄만, 상세는 연결된 문서. `docs/plans/` 바로 아래의 상세 계획은 이동 없이 연결
 - `docs/plans/README.md`에는 후속 목록 연결만 유지. 개별 후속 작업의 중복 줄 제거
 - 완료·폐기 문서는 삭제 대신 `docs/archive/plans/backlog/`로 이동, `MANIFEST.md`에 이전 경로·지문·대체 정본 기록
 - 과거 증거 불변: `tests/results/legacy/`의 영수증과 이미 보관된 문서는 수정 제외
-- 버전 번호 임의 배정 금지. 제품 코드 변경 0건
+- 버전 번호 임의 배정 금지. 제품 동작 변경 0건. 계획 검사 스크립트의 경로 수정만 포함
 
 ## 항목별 처리
 
@@ -80,7 +82,7 @@
 
 ## 새 목록 형식
 
-`backlog/README.md`의 구성: 검토일, 사용 규칙 세 줄, 아래 표 하나, 보관 안내 한 줄.
+`docs/state/BACKLOG.md`의 구성: 검토일, 사용 규칙 세 줄, 아래 표 하나, 보관 안내 한 줄.
 
 | 칸 | 규칙 |
 | --- | --- |
@@ -115,14 +117,16 @@
 ### BLR-003 새 목록 작성
 
 - 선행: BLR-002
-- 변경: `docs/plans/backlog/README.md` 재작성, 유지 문서 갱신, `docs/plans/README.md`의 중복 줄 정리, `docs/00-home.md`와 `docs/01-index.md`의 연결 확인
+- 변경: `docs/state/BACKLOG.md` 작성과 `docs/plans/backlog/README.md` 제거, 유지 문서 갱신, `docs/plans/README.md`의 중복 줄 정리, `docs/00-home.md`와 `docs/01-index.md`의 연결 확인
 - 끝난 CI 계획 3개(`ci-fast-prepush-check.md`, `ci-speed-up.md`, `ci-update-matrix-nightly.md`)는 병합 PR과 완료 조건 대조 뒤 `docs/archive/plans/`로 이동. 미완료 조건은 목록에 등록
-- 완료: 모든 항목에 다섯 칸 값과 유효한 출처 존재
+- `PLAN.md` 이동: `scripts/plan_state.py`, 관련 시험, `AGENTS.md`, 지침, `docs/00-home.md`, `docs/01-index.md`, `docs/guides/plan-state.md`, `CURRENT.md`, `HANDOFF.md`의 경로와 `PLAN.md` 안의 상대 연결 수정. 제품의 `.hive/runs/<run>/PLAN.md`는 다른 파일이므로 변경 제외
+- `docs/state/README.md`: 네 파일의 역할을 한 줄씩 안내
+- 완료: 모든 항목에 다섯 칸 값과 유효한 출처 존재, 현재 문서와 스크립트의 옛 `docs/plans/PLAN.md` 경로 0건
 
 ### BLR-004 다시 낡지 않게 하는 규칙
 
 - 선행: BLR-003
-- 변경: `.agents/directives/references/plan-reconciliation.md`의 기존 출시 뒤 보관 규칙에 두 문장 추가
+- 변경: `.agents/directives/references/plan-reconciliation.md`의 기존 출시 뒤 보관 규칙에 두 문장 추가, `.agents/directives/04-documentation-state.md`에 네 상태 문서의 위치 기록
   - 정식판마다 후속 목록 전체 대조와 완료 항목 보관
   - 작업을 뒤로 미루는 변경은 같은 PR에서 후속 목록에 한 줄 등록
 - 작업자 PR은 후보를 PR 본문에 적고, 공유 문서를 맡은 조정자가 등록. 기존 병렬 작업 규칙 유지
@@ -131,7 +135,7 @@
 
 ## 검증과 순서
 
-BLR-001 → 002 → 003 → 004. 문서 PR 1개, 되돌리기는 그 PR의 되돌림 커밋.
+BLR-001 → 002 → 003 → 004. PR 1개, 되돌리기는 그 PR의 되돌림 커밋.
 
 ```bash
 python scripts/check-plan-state.py
@@ -144,7 +148,8 @@ python scripts/dev-check.py quick
 
 - 추가 확인: Source Wiki 색인 재생성 뒤 검사, 보관 파일 지문 일치, `git diff --check`
 - 증명 범위: 문서 구조와 연결. 외부 대기 항목의 실제 호스트 동작 증명 아님
-- 착수 직전 최신 `develop` 재확인. 같은 공유 문서를 고치는 PR이 있으면 그 병합 뒤 진행
+- 계획 검사 스크립트가 바뀌므로 문서 전용 병합 규칙 대신 PR CI 통과 뒤 병합
+- 병합은 시험판 27번 게시 뒤. 착수 직전 최신 `develop` 재확인. 같은 공유 문서를 고치는 PR이 있으면 그 병합 뒤 진행
 
 ## 남은 결정
 
