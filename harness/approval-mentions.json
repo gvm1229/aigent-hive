@@ -608,7 +608,7 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [orchestrator](../orchestrator/SKILL.md), [orchestrator-cloud](../orchestrator-cloud/SKILL.md), [overclock](../overclock/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [orchestrator](../orchestrator/SKILL.md), [orchestrator-cloud](../orchestrator-cloud/SKILL.md), [overclock](../overclock/SKILL.md), [wrap-up](../wrap-up/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
@@ -620,11 +620,15 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "6. Record a role handoff only through `hive role handoff`, following the handoff reference of the athena Skill. Preserve exact run, authority, receipt and cancellation bindings."
+      "text": "6. Use wrap-up when the user asks to end or hand off this session: running work finishes, results are saved and the handoff is written; it starts nothing new."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "8. Before a mediated worker, retry or reviewer starts, run `hive usage authorize --kind lane|retry|advisor` for this session and spend the permit with `consume` right before the launch; any other code starts nothing and is reported."
+      "text": "7. Record a role handoff only through `hive role handoff`, following the handoff reference of the athena Skill. Preserve exact run, authority, receipt and cancellation bindings."
+    },
+    {
+      "path": "harness/skills/poseidon/SKILL.md",
+      "text": "9. Before a mediated worker, retry or reviewer starts, run `hive usage authorize --kind lane|retry|advisor` for this session and spend the permit with `consume` right before the launch; any other code starts nothing and is reported."
     },
     {
       "path": "harness/skills/product-update/SKILL.md",
@@ -945,6 +949,30 @@
     {
       "path": "harness/skills/user-setup/SKILL.md",
       "text": "or push. Return control to the remaining authorized outer task after verified setup."
+    },
+    {
+      "path": "harness/skills/wrap-up/SKILL.md",
+      "text": "description: \"(wrap-up) Close this session safely: start nothing new, let work that is already running finish, keep every result, and write a handoff another AI session can continue from. Use when the user asks to wrap up, close or hand off this session. Not for finishing all remaining work, a commit alone, or an ordinary final answer.\""
+    },
+    {
+      "path": "harness/skills/wrap-up/SKILL.md",
+      "text": "Calling this Skill grants no new authority: approval-required actions stay approval-required. A"
+    },
+    {
+      "path": "harness/skills/wrap-up/SKILL.md",
+      "text": "as the project rules and the user's authority allow, through the `ship` Skill when it is"
+    },
+    {
+      "path": "harness/skills/wrap-up/SKILL.md",
+      "text": "7. Questions and approvals waiting for the user."
+    },
+    {
+      "path": "harness/skills/wrap-up/SKILL.md",
+      "text": "asks for one."
+    },
+    {
+      "path": "harness/skills/wrap-up/SKILL.md",
+      "text": "unless the user asks. After the verdict, start nothing else."
     },
     {
       "path": "harness/skills/amend-directive/references/rule-writing.md",

@@ -39,6 +39,7 @@ const ORCHESTRATOR: &[u8] = include_bytes!("../../../harness/skills/orchestrator
 const ORCHESTRATOR_CLOUD: &[u8] =
     include_bytes!("../../../harness/skills/orchestrator-cloud/SKILL.md");
 const OVERCLOCK: &[u8] = include_bytes!("../../../harness/skills/overclock/SKILL.md");
+const WRAP_UP: &[u8] = include_bytes!("../../../harness/skills/wrap-up/SKILL.md");
 const CUSTOM_SUBAGENT_CREATE: &[u8] =
     include_bytes!("../../../harness/skills/custom-subagent-create/SKILL.md");
 const AI_SLOP_CLEANER: &[u8] = include_bytes!("../../../harness/skills/ai-slop-cleaner/SKILL.md");
@@ -1670,6 +1671,12 @@ fn localized_skill_text(
             "작업자 상한 잠시 해제",
             "사용자가 요청하면 지휘 세션의 작업자 상한을 잠시 해제합니다.",
         ),
+        "wrap-up" => (
+            "Wrap up session",
+            "Let running work finish, keep every result, and write a handoff for the next session.",
+            "세션 마무리",
+            "돌고 있는 작업을 끝까지 마치고 결과를 보존한 뒤 다음 세션이 이어받을 인계 글을 남깁니다.",
+        ),
         "custom-subagent-create" => (
             "Create custom agent",
             "Recommend and create one consented Hive custom agent.",
@@ -1929,6 +1936,9 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
         "overclock" => Some(include_bytes!(
             "../../../harness/skills/overclock/agents/openai.yaml"
         )),
+        "wrap-up" => Some(include_bytes!(
+            "../../../harness/skills/wrap-up/agents/openai.yaml"
+        )),
         "custom-subagent-create" => Some(include_bytes!(
             "../../../harness/skills/custom-subagent-create/agents/openai.yaml"
         )),
@@ -1984,7 +1994,7 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
     }
 }
 
-fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 33] {
+fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 34] {
     [
         ("user-setup", SETUP_HIVE),
         ("project-setup", SETUP_HARNESS),
@@ -2002,6 +2012,7 @@ fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 33] {
         ("orchestrator", ORCHESTRATOR),
         ("orchestrator-cloud", ORCHESTRATOR_CLOUD),
         ("overclock", OVERCLOCK),
+        ("wrap-up", WRAP_UP),
         ("custom-subagent-create", CUSTOM_SUBAGENT_CREATE),
         ("ai-slop-cleaner", AI_SLOP_CLEANER),
         ("design-curate", DESIGN_CURATE),
@@ -2682,6 +2693,7 @@ fn action_for_skill(skill: &str) -> Option<LogicalAction> {
         | "orchestrator"
         | "orchestrator-cloud"
         | "overclock"
+        | "wrap-up"
         | "usage-guard"
         | "ship"
         | "amend-directive" => Some(LogicalAction::RunWork),
@@ -3478,13 +3490,13 @@ description: Inspect one local file without changing it.
             let first = compile_projection(host, &[]).expect("projection");
             let second = compile_projection(host, &[]).expect("projection");
             assert_eq!(first, second);
-            assert_eq!(first.active_skills.skills.len(), 29);
+            assert_eq!(first.active_skills.skills.len(), 30);
             // Vendored upstream files ride along with the Skills that use them.
             let upstream = upstream_resources::UPSTREAM_RESOURCES
                 .iter()
                 .filter(|(skill, _, _)| first.active_skills.skills.iter().any(|s| s.name == *skill))
                 .count();
-            let expected_file_count = upstream + if host == Host::Claude { 52 } else { 81 };
+            let expected_file_count = upstream + if host == Host::Claude { 53 } else { 83 };
             assert_eq!(first.files.len(), expected_file_count);
             for skill in [
                 "ai-slop-cleaner",
@@ -4117,7 +4129,7 @@ description: Inspect one local file without changing it.
     #[test]
     fn daily_work_excludes_setup_and_specialized_skills_but_allows_explicit_selection() {
         let default = super::project_default_skills().unwrap();
-        assert_eq!(default.len(), 29);
+        assert_eq!(default.len(), 30);
         let excluded = [
             "user-setup",
             "project-setup",

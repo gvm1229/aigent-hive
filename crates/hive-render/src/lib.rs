@@ -9166,6 +9166,7 @@ mod tests {
             "orchestrator",
             "orchestrator-cloud",
             "overclock",
+            "wrap-up",
         ];
         let mut expected = new_body_skills
             .iter()
@@ -11325,10 +11326,10 @@ mod tests {
 
         // Vendored upstream files and ai-slop-cleaner references belong to the Claude projection.
         // The count includes amend-directive's rule-writing.md reference (OV170-077 S14), the
-        // orchestrator (OV170-158), overclock (OV170-197) and orchestrator-cloud (OV170-236)
-        // Skills, without the three Skills OV170-238 retired.
+        // orchestrator (OV170-158), overclock (OV170-197), orchestrator-cloud (OV170-236) and
+        // wrap-up (OV170-253) Skills, without the three Skills OV170-238 retired.
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
-        assert_eq!(deletions.len(), 51 + upstream);
+        assert_eq!(deletions.len(), 52 + upstream);
         assert!(deletions
             .iter()
             .all(|path| path.starts_with(".claude/skills")));

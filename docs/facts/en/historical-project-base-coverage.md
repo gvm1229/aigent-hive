@@ -12,14 +12,14 @@ sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:authenticate_full_historical_base#sha256:5c1f667a4bdd8e09f3c1723448356ff2223ad525c934fff7d1baf5736ee06046"
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:authenticate_historical_base#sha256:f862afeb71965129d43dce64e232d528ab8182b0e84992675dbaa9bbdd515fa0"
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:render_override_ledger#sha256:174a52fcec6ce9c1427219913d93acada22a950b2c1fe8bf567bd1b1c17fe715"
-  - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:d26fbcac430144a2b49a9dc823ab8ed9fa26764446baba20af4592df9e897d88"
+  - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:a97c9d28b29d919a0b486ca57b9a3b3354e7fe8087d753f825b894200fcfa39e"
   - "repo:crates/hive-render/src/lib.rs#fn:frozen_project_base_0_8_or_0_9#sha256:0dfccaef44af4735f73343fcedc64efc15ebc951d7f075f0c41d66f93100491a"
   - "repo:crates/hive-render/src/lib.rs#fn:historical_project_upgrade_candidate_in#sha256:9097888b561211ab262d470a8d437b9e1f22b46ac0c89dabf542c4fc77133323"
   - "repo:crates/hive-render/src/lib.rs#fn:requires_full_historical_project_base#sha256:cf5ea83a2a4e060cbc21da4aa7615940a0828e9c588511f157bff8921777a278"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
   - "repo:scripts/check-project-base-coverage.py#sha256:8a7367a4eb3fefaa7ddea3089c890855a86ff919e71674b8ca66bafcf20bdc4e"
-  - "repo:scripts/qualify-project-predecessors.py#sha256:df5be492c56c1b932e9f9e4507bac97bd4583150e048b1d4004e5170472aac9f"
+  - "repo:scripts/qualify-project-predecessors.py#sha256:b8053d6f4a4c96884d7311ad8b3cc8cd404b584973aae4be6faa89fcee1d7953"
 links: [projection-upgrade-purge, update-transaction, version-policy]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

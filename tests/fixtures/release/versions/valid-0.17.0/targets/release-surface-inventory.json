@@ -113,7 +113,8 @@
     ".agents/skills/usage-guard/references/control.md",
     ".agents/skills/usage-guard/references/sensors.md",
     ".agents/skills/user-setup/SKILL.md",
-    ".agents/skills/verified-workflow/SKILL.md"
+    ".agents/skills/verified-workflow/SKILL.md",
+    ".agents/skills/wrap-up/SKILL.md"
   ],
   "schema_version": 1,
   "schemas": [
@@ -241,7 +242,8 @@
     "team-execution",
     "usage-guard",
     "user-setup",
-    "verified-workflow"
+    "verified-workflow",
+    "wrap-up"
   ],
   "templates": [
     ".hive/config/harness.toml"
