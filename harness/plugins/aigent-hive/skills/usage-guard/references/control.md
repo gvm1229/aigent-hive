@@ -68,7 +68,8 @@ value with `hive usage-guard set [--tool <tool>] --auto <key>=<value>`; never ed
   `reason_code` say what automatic work may start; `0` slots means start nothing and report the
   reason (`hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`,
   `hive.usage-auto-exhausted`, `hive.usage-unknown-automatic`). A request the user typed is
-  never refused by `auto`: show `data.auto_notice` once and continue.
+  never refused by `auto`: show `data.auto_notice`, the advice for the person, once, again only
+  when `data.auto.state` changes, and continue.
 - After a mode is chosen, a missing measurement stops automatic work
   (`hive.usage-unknown-automatic`) while a typed request continues with the warning. With
   `mode_source=pending-question` the older behavior stays.

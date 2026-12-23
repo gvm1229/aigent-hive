@@ -238,7 +238,7 @@ fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
         sent[0]
     );
     assert!(
-        sent[0].ends_with("Notice only. Running work was not stopped."),
+        sent[0].ends_with("\nThe weekly limit has only 15% left, so put off large work and do only small work. Work you asked for goes on as it is."),
         "{}",
         sent[0]
     );
@@ -248,7 +248,7 @@ fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
         sent[1]
     );
     assert!(
-        sent[1].ends_with("Notice only. Running work was not stopped."),
+        sent[1].ends_with("\nThe 5-hour limit has only 3% left, so start with small work. Work you asked for goes on as it is."),
         "{}",
         sent[1]
     );
@@ -301,7 +301,7 @@ fn a_five_hour_reset_is_said_only_after_its_floor_and_limits_are_independent() {
         "{weekly:?}"
     );
     assert!(
-        weekly[0].ends_with("Running work was not stopped."),
+        weekly[0].ends_with("Work you asked for goes on as it is."),
         "{weekly:?}"
     );
     let five = observe(10.0, NOW + 21_600, 19.0, NOW + 3_900);
@@ -843,4 +843,196 @@ fn rate_limits_in_the_hook_input_are_used_and_their_absence_is_ignored() {
     assert!(held["hookSpecificOutput"]["permissionDecisionReason"]
         .as_str()
         .is_some_and(|reason| reason.contains("hive.usage-auto-exhausted")));
+}
+
+/// UM-10: the status, the session start and the last line of the Discord notice give the same
+/// advice in the user's language; a session start repeats it only when the judgment changed.
+#[test]
+fn um_10_every_surface_shows_the_advice_and_a_session_start_only_a_change() {
+    let root = all_hosts();
+    let path = root.path().join(".hive/config/user-setup.yml");
+    let english = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        english.replace("interface_language: en", "interface_language: ko"),
+    )
+    .unwrap();
+    let config = load_config(root.path()).unwrap();
+    let start = |at: u64| session_start_line(root.path(), SelectedHost::Claude, at);
+    let advice = "5시간 한도가 30%만 남았으니 작은 작업부터 하시는 것이 좋습니다. 초기화는 약 1시간 뒤이고, 시키신 일은 그대로 진행합니다.";
+
+    store(root.path(), &claude_reading(60, 30.0, 80.0));
+    let status = tool_status(&config, root.path(), SelectedHost::Claude, NOW);
+    assert_eq!(
+        status["recommendation"],
+        json!({"state": "small-only", "line": advice})
+    );
+    let summary = status_summary(&json!({"tools": [status]}), true);
+    assert!(summary.ends_with(&format!("\n  {advice}")), "{summary}");
+    assert_eq!(
+        start(NOW).unwrap(),
+        format!("Aigent Hive 사용량 모니터 · Claude Code: {advice}")
+    );
+    // The same judgment with another amount is not said again; a changed one is, once.
+    store(root.path(), &claude_reading(50, 28.0, 80.0));
+    assert_eq!(start(NOW), None);
+    store(root.path(), &claude_reading(40, 90.0, 80.0));
+    assert!(start(NOW)
+        .unwrap()
+        .contains("지금 큰 작업을 하시기 좋습니다"));
+    assert_eq!(start(NOW), None);
+    // Each tool keeps its own record.
+    store(
+        root.path(),
+        &ToolReading::new("codex", "codex-app-server", NOW).with_limit(
+            Limit::Weekly,
+            90.0,
+            NOW + 86_400,
+        ),
+    );
+    let codex = session_start_line(root.path(), SelectedHost::Codex, NOW).unwrap();
+    assert!(
+        codex.contains("Codex: 주간 한도가 90% 남았으니 평소대로"),
+        "{codex}"
+    );
+
+    let mut sent = Vec::new();
+    record_with(
+        root.path(),
+        &claude_reading(0, 15.0, 80.0),
+        NOW,
+        |_, _, text| {
+            sent.push(text.to_owned());
+            NotificationOutcome::Sent
+        },
+    );
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].lines().last(),
+        Some("5시간 한도가 15%만 남았으니 작은 작업부터 하시는 것이 좋습니다. 시키신 일은 그대로 진행합니다.")
+    );
+    assert!(sent[0].lines().count() <= 5, "{}", sent[0]);
+}
+
+/// UM-11: whatever the advice is, a direct request and a direct tool call are never blocked.
+#[test]
+fn um_11_no_recommendation_blocks_direct_work() {
+    let root = all_hosts();
+    let mut seen = std::collections::BTreeSet::new();
+    let reading = |five_hour: Option<(f64, u64)>, weekly: (f64, u64)| {
+        let value = ToolReading::new("claude", "test", NOW);
+        five_hour
+            .into_iter()
+            .fold(value, |value, (left, reset)| {
+                value.with_limit(Limit::FiveHour, left, NOW + reset)
+            })
+            .with_limit(Limit::Weekly, weekly.0, NOW + weekly.1)
+    };
+    let week = (80.0, 86_400);
+    let guard = guard_of(root.path());
+    for (stored, no_five_hour) in [
+        (reading(Some((90.0, 3_600)), week), false),
+        (reading(None, week), true),
+        (reading(Some((30.0, 7_200)), week), false),
+        (reading(Some((90.0, 3_600)), (30.0, 500_000)), false),
+        (reading(Some((10.0, 1_200)), week), false),
+        (reading(Some((90.0, 3_600)), (3.0, 3_600)), false),
+        (reading(Some((0.0, 7_200)), (0.0, 86_400)), false),
+    ] {
+        // Without a 5-hour limit in the plan the weekly limit alone decides.
+        let tool = if no_five_hour {
+            SelectedHost::Codex
+        } else {
+            SelectedHost::Claude
+        };
+
+        let advice =
+            crate::usage_control::recommend_reading(&guard, tool, Some(&stored), NOW, false)
+                .unwrap();
+        seen.insert(advice.state.as_str());
+        fs::remove_dir_all(root.path().join(".hive/runtime")).ok();
+        store(root.path(), &stored);
+        for (event, name) in DIRECT {
+            let answer = decide(event, &tool_call(name), root.path(), NOW);
+            assert!(!stops(&answer), "{} {event:?}: {answer}", advice.line());
+        }
+    }
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [
+            "defer-large",
+            "large-now",
+            "normal",
+            "small-only",
+            "wait-reset"
+        ]
+    );
+}
+
+/// UM-12: a missing, old or incomplete value gives no advice anywhere, and says nothing at a
+/// session start.
+#[test]
+fn um_12_without_a_current_value_there_is_no_recommendation() {
+    let root = all_hosts();
+    let config = load_config(root.path()).unwrap();
+    let claude = || ToolReading::new("claude", "test", NOW);
+    for stored in [
+        None,
+        // Older than 15 minutes, above and below the floor.
+        Some(claude_reading(15 * 60 + 1, 50.0, 80.0)),
+        Some(claude_reading(15 * 60 + 1, 3.0, 3.0)),
+        // A reset time that passed or is not known.
+        Some(
+            claude()
+                .with_limit(Limit::FiveHour, 50.0, NOW - 1)
+                .with_limit(Limit::Weekly, 80.0, NOW + 86_400),
+        ),
+        Some(claude_reading(0, 50.0, 80.0).with_limit(Limit::Weekly, 3.0, 0)),
+        // A limit that the plan has but the reading does not.
+        Some(claude().with_limit(Limit::Weekly, 80.0, NOW + 86_400)),
+    ] {
+        fs::remove_dir_all(root.path().join(".hive/runtime")).ok();
+        if let Some(stored) = &stored {
+            store(root.path(), stored);
+        }
+        let status = tool_status(&config, root.path(), SelectedHost::Claude, NOW);
+        assert_eq!(status["recommendation"], Value::Null, "{stored:?}");
+        assert_eq!(
+            session_start_line(root.path(), SelectedHost::Claude, NOW),
+            None,
+            "{stored:?}"
+        );
+    }
+    // A floor notice whose advice cannot be judged keeps its plain last line.
+    let mut sent = Vec::new();
+    record_with(
+        root.path(),
+        &claude().with_limit(Limit::Weekly, 3.0, 0),
+        NOW,
+        |_, _, text| {
+            sent.push(text.to_owned());
+            NotificationOutcome::Sent
+        },
+    );
+    assert_eq!(
+        sent[0].lines().last(),
+        Some("Notice only. Running work was not stopped.")
+    );
+}
+
+/// A Codex limit whose reset is more than a week away is the 30-day limit, not the weekly one.
+#[test]
+fn a_far_reset_is_named_as_the_30_day_limit() {
+    let root = all_hosts();
+    let stored =
+        ToolReading::new("codex", "test", NOW).with_limit(Limit::Weekly, 70.0, NOW + 20 * 86_400);
+    let advice = crate::usage_control::recommend_reading(
+        &guard_of(root.path()),
+        SelectedHost::Codex,
+        Some(&stored),
+        NOW,
+        false,
+    )
+    .unwrap();
+    assert!(advice.line().starts_with("The 30-day limit has 70% left"));
 }
