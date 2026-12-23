@@ -25,14 +25,18 @@
 ## 2. 지난 세션에서 끝난 것
 
 - 시험판 28번 공개와 Windows PC 설치(#571, 백업 `F:\hive-backups\2026-12-23-0.17.0-test.28`). 꺼져 있던 감시기가 저절로 시작. OV170-249·250·252 완료([기록](../research/overhaul/OV170-251.md))
+- 병합 순서를 한 세션이 조율: #572·#571·#578·#580·#579·#581 병합. 이어서 #570(`wrap-up` Skill)과 #575(프로젝트 기능 전부 켜기) 병합. 이 파일을 담은 #582가 마지막
+- 28번 검토: 측정 실패의 작업 중단 0회와 오류 Discord 알림 0건, 새 알림 문구를 #571 코드에서 확인. 실제 Discord 모양은 미확인(4.2)
 - 시험판 27번 공개와 Windows PC 설치(백업 `F:\hive-backups\2026-12-23-0.17.0-test.27`). Claude 플러그인이 새 사본으로 바뀐 것 확인
 - 병합: #539·#559·#545·#561·#530, 후속 목록 정비 #563, 맥 검사의 맥 로컬 이전 #564
 - 결정: 상태 문서 네 개를 `docs/state/`에 모음. 로컬 작업은 `local-windows`·`local-mac` 이슈로 구분. 맥에서 자동 시작 없음. 배포용 애플 실리콘 파일은 GitHub의 인텔 맥에서 제작(#568)
 
 ## 3. 시작 순서
 
-1. 최신 `develop`을 받고 4.1의 24시간 측정 결과 확인
-2. OV170-254부터 진행(4.3). 여러 작업자로 나눌 때는 저장소 폴더에서 `hive session slot status`를 보고 `takeover`
+1. 최신 `develop`을 받고 `wrap-up`에 새 세션용 프롬프트를 더하는 OV170-261의 병합 여부 확인. 담당은 #570·#575를 만든 세션
+2. `develop` 최신 커밋의 전체 CI 결과 확인. 2026-12-23에는 병합이 이어져 중간 실행이 취소됐고, 마지막 통과 확인은 `c882452d4`(#568)
+3. 4.1의 24시간 측정 결과 확인
+4. OV170-254부터 진행(4.3). 여러 작업자로 나눌 때는 저장소 폴더에서 `hive session slot status`를 보고 `takeover`
 
 ## 4. 할 일(순서대로)
 
@@ -60,6 +64,7 @@ hive usage-guard set --mode auto --tool claude
 | OV170-246 | 잴 수 없는 환경의 자동 작업자 통과(D6) |
 | OV170-247 | 자리 예약 없이 시작한 작업자까지 세고 제한 |
 | OV170-248 | 호스트 프로그램 버전 안내와 자동 갱신 제안 |
+| OV170-260 | Codex 목록 명령이 멈춰 28번 갱신이 Codex를 건너뛴 문제 |
 | OV170-231 | 다른 컴퓨터에서 폐기한 지식의 가져오기 충돌 |
 | OV170-232 | macOS·Linux 사용량 감시기. 완료 표시는 OV170-230 뒤 |
 
@@ -84,6 +89,10 @@ hive usage-guard set --mode auto --tool claude
 
 ## 6. 알아둘 함정
 
+- 여러 세션이 같은 번호를 골라 두 번 충돌. 새 번호를 쓰기 전에 열린 PR의 브랜치까지 검색. 다음 빈 번호는 계획 `OV170-262`(261·270은 사용 중), 출시 노트 `SCOPE-71`·`COMPAT-19`
+- 시험판 공개가 끝날 때까지 제품 파일을 바꾸는 PR 병합 금지. 시험 의도에 기록한 제품 지문이 달라져 공개 검사에서 거부
+- `CURRENT.md`·`PLAN.md`를 고치는 PR은 하나씩 병합. 집계가 매번 충돌하며 합친 뒤 다시 생성
+- 저장소 기본 폴더는 병합이 끝난 `feature/natural-korean-upstream`에 있음. 여러 세션이 함께 쓰므로 작업은 새 작업 폴더에서 진행. `.claude/worktrees/persistent-mode-plan`에는 커밋하지 않은 옛 계획 초안 3개가 있어 삭제 전 확인 필요
 - 지침 파일을 고치면 `python3 scripts/check-agent-directives.py` 필수. 문서만 바꾼 PR의 CI는 이 검사를 건너뛰어 병합 뒤 `develop`에서야 실패(#557에서 발생). 이제 `dev-check.py quick`에 포함
 - 지침의 사실 문서 지문은 `python3 scripts/repin-fact-sources.py`, 계획 상태는 `python3 scripts/check-plan-state.py --write`로 갱신
 - `hive-cli`는 실행 파일 전용이라 시험은 `cargo test -p hive-cli --bins`. 이 Mac에서는 Claude Code 샌드박스 밖에서 실행
