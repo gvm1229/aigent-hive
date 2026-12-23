@@ -4,6 +4,8 @@
 
 ## 장소
 
+- 2026-12-23 유지관리자: `local`은 반드시 `local-windows`나 `local-mac`으로 구분. 아래의 `local`은 별도 표시가 없으면 `local-windows`. `local-task` 꼬리표는 두 꼬리표로 대체. 맥 작업은 유지관리자가 직접 연 맥 세션에서만 실행([규칙](../../../.agents/directives/references/local-ci.md))
+
 - `cloud`: 코드·문서·계획 작성, 가짜 실행기 시험, Rust·Python 적합성 시험, CI, PR, develop 병합
 - `local`: 이 Windows PC 전용. 실제 로그인 호스트의 설치·갱신·플러그인·Skill 표시, 구독 모델 왕복, Codex 위임, 데스크톱 앱, 실제 `~/.hive`, npm·Discord 자격 증명
 - `split`: cloud 부분 뒤 local 부분. local 부분은 괄호로 표기

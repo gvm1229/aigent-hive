@@ -407,6 +407,10 @@
       "text": "replacement. Use Git history for normal recovery. History erasure requires exceptional authority."
     },
     {
+      "path": ".agents/directives/references/local-ci.md",
+      "text": "maintainer opens a Claude session there; that request approves the listed `local-mac` checks."
+    },
+    {
       "path": ".agents/directives/references/planning-contract.md",
       "text": "they need not reload this authoring guide on each step."
     },

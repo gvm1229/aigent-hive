@@ -6,7 +6,7 @@
   consent, execution, or closure require affected behavioral and packaging checks even when all
   files are Markdown. Prose-only work uses documentation integration and starts no
   Rust, cross-platform, native package, runtime qualification, or candidate. Product work runs its
-  affected lane, Linux conformance, and the smallest relevant macOS/Windows smoke; full platforms
+  affected lane, Linux conformance, and the smallest relevant Windows smoke (macOS: `local-ci.md`); full platforms
   remain nightly or candidate evidence.
 - CI for a superseded PR or branch commit must cancel when a newer commit for that same PR or ref
   starts. Never apply cancellation to release publication, accepted public tests, or protected
@@ -24,5 +24,5 @@
   skipped product job directly.
 
 - Require green CI for the exact candidate SHA. Check all failed jobs and OS-gated forms.
-  Record changed retry inputs; investigate the family after its second failure.
-  Diagnose 15-minute stalls; no unchanged retry.
+  Never retry unchanged; investigate the family after its second failure.
+  Diagnose 15-minute stalls.
