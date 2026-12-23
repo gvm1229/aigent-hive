@@ -45,7 +45,8 @@ Windows 열은 유지관리자가 지목한 세션 "0.17.0 release status and up
 | 12-21 11:44 | 이 PC에서 시험판 24번 확인 | 실행 명령의 답 |
 | 12-21 12:29 | `auto`에서 새 세션 시작 거부 `hive.usage-unknown-automatic` | 실행 명령의 답 |
 | 12-21 12:37 | Claude 사용량 보호를 `auto`에서 `hard-cap`으로 변경, `hive.usage-guard-updated` | 실행 명령의 답 |
-| 12-23 | 시험판 24번 유지. 소스 저장소의 `overclock status`는 `hive.overclock-blocked`, `session slot status`는 `hive.slot-record-blocked` | 이번 조사에서 직접 실행 |
+| 12-23 01:05 무렵 | 시험판 24번. 소스 저장소의 `overclock status`는 `hive.overclock-blocked`, `session slot status`는 `hive.slot-record-blocked` | 이번 조사에서 직접 실행 |
+| 12-23 01:19 | 별도 예약 작업이 시험판 26번 설치([#484](https://github.com/gvm1229/aigent-hive/issues/484)). 이 조사의 명령 확인 뒤 | 이슈 기록, 12-23 낮 `hive --version` |
 
 - 지목된 세션은 overclock 코드 병합 약 25시간 전에 활동 종료. 그 세션에서 `hive overclock` 실행은 불가능
 - 의뢰서의 병합 시각 12-21 02:34는 Git 이력과 불일치. 실제 병합 커밋은 02:06:59
@@ -75,7 +76,7 @@ Windows 열은 유지관리자가 지목한 세션 "0.17.0 release status and up
 | D. Codex 지휘 | 아님 | 지휘 호스트는 Claude |
 | E. 클라우드 | 아님 | 클라우드 시작은 12-18. 12-17의 8 이상은 모두 로컬 |
 | F. 켜기만 확인 | 아님 | 켜기 실행 기록도 없음 |
-| G. 수정된 판 | 아님 | 이 PC에서 확인된 가장 새로운 판은 시험판 24번 |
+| G. 수정된 판 | 아님 | 시험판 26번 설치는 12-23 01:19로 기억 속 실행보다 나중 |
 | H. 운영체제 차이 | 증거 없음 | Windows에서 같은 조건의 실행 기록 없음 |
 
 ## 4. 고칠 것
@@ -90,4 +91,5 @@ Windows 열은 유지관리자가 지목한 세션 "0.17.0 release status and up
 - Windows의 시험판 25번에서 세 번째·네 번째 예약 결과. 의뢰서 5.1의 조건(기록만으로 후보 결정)에 해당해 5.2 재현을 생략. 후보 H를 확실히 지우려면 실험 1 필요
 - 유지관리자가 터미널에 직접 입력한 명령. 셸 입력 기록은 미열람. 다만 이를 가리키는 장부나 끝 기록은 없음
 - 이미 삭제된 기록과 클라우드 세션 내부의 작업
+- 시험판 26번의 Windows 자동 측정. 12-23 낮 확인 때 Claude가 쓰는 Hive 플러그인 사본은 2026-11-28 것이고 측정 파일 `hooks/usage.ts` 없음. 새 사본 설치 수정(#539) 병합과 다음 시험판 설치 뒤 확인 가능
 - 정확한 최대 동시 작업자 수. 세션 기록의 시간 구간으로 계산한 값이며 장부로 확인한 값 아님
