@@ -143,13 +143,14 @@ fn passed(entry: &mut ToolNoticeState, now: u64) -> Vec<&'static str> {
     done
 }
 
-/// The messages for `news`: a reset first, then a reached floor.
+/// The messages for `news`: a reset first, then a reached floor that ends with `advice`.
 pub(super) fn messages(
     tool: SelectedHost,
     news: &News,
     value: &ToolReading,
     now: u64,
     korean: bool,
+    advice: Option<&str>,
 ) -> Vec<String> {
     let host = tool.as_str();
     let mut texts = Vec::new();
@@ -180,6 +181,7 @@ pub(super) fn messages(
             &limits,
             (value.age(now) > NAME_TIME_AFTER_SECONDS).then_some(value.observed_at_unix_seconds),
             korean,
+            advice,
         ));
     }
     texts
@@ -308,7 +310,16 @@ where
     let news = claim(user_root, tool, |entry| {
         Some(observe(entry, &floors, stored, now)).filter(|news| !news.is_empty())
     })?;
-    let texts = messages(tool, &news, stored, now, korean(config));
+    let korean = korean(config);
+    let advice = crate::usage_control::recommend_reading(
+        &config.usage_guard,
+        tool,
+        Some(stored),
+        now,
+        korean,
+    )
+    .map(|advice| advice.without_reset());
+    let texts = messages(tool, &news, stored, now, korean, advice.as_deref());
     post(config, user_root, tool, &texts, send)
 }
 
