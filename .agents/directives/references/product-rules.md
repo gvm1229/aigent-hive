@@ -10,12 +10,34 @@ work. Rules that a product document or shipped Skill owns live there; this file 
 - Hive is a helpful tool, never a proctor: skip a deleted, moved or broken item (for example a
   manually deleted project folder) gracefully. It must not block unrelated Hive work or need a
   Hive-specific removal step.
-- Every feature must also work in Codex, with low Codex token use.
+- Every feature covers Claude, Codex and Antigravity ([host coverage](#host-coverage)).
 - A secret's environment variable has one fixed name everywhere. Distinct secrets of the same
   kind each get their own purpose-specific name, never one general name.
 - The project has one primary maintainer; maintainer decisions settle product direction.
 - Desktop app over CLI as the long-term Hive interface is a maintainer preference, tracked in the
   backlog, not a current commitment.
+
+## Host coverage
+
+Maintainer, 2026-12-24. This rule covers every Hive feature from the first research step, not only
+the finished feature.
+
+- Check Claude, Codex and Antigravity before you narrow, reject or recommend an option. A catalog,
+  connector list or document of one host is evidence for that host only. Reason: an option that
+  fits one host can fail in the other two. Example: database providers were first filtered by
+  Claude's connector directory alone; the Codex plugin catalog and the Antigravity MCP Store were
+  checked only after a correction.
+- Give each host one state: `supported` with evidence, or `unverified` or `unsupported` with the
+  reason and the fallback. Never assume support or claim equal support. Reason: a guessed state
+  hides a gap until acceptance.
+- A product plan fragment records the three states in its header
+  ([format](../../../docs/guides/plan-state.md)); `scripts/check-plan-state.py` rejects a new
+  fragment without them.
+- A question or recommendation to the user names the hosts checked and the hosts not checked.
+- Implement and accept the feature on each `supported` host. Report a host where it did not run as
+  unverified, never as passed.
+- Keep Codex token use low. The [Antigravity limits](development-workflow.md#antigravity--gemini)
+  stay: this rule never permits an automatic Antigravity launch.
 
 ## Sub-function notices and ownership
 

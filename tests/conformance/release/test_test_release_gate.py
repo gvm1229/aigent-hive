@@ -57,7 +57,9 @@ class AutomaticTestReleaseGate(unittest.TestCase):
             "| Fragment | Checklist | 범위 |\n| --- | --- | --- |\n"
             "| [work](../plans/active/work.md) | APP10-* | Product |\n", encoding="utf-8")
         (self.root / "docs/plans/active/work.md").write_text(
-            f"> Plan version: {version}\n> Scope: {scope}\n\n"
+            f"> Plan version: {version}\n> Scope: {scope}\n"
+            + "".join(f"> Host {host}: supported; evidence: [record](../../evidence.md)\n"
+                      for host in ("Claude", "Codex", "Antigravity")) + "\n"
             "- [x] [APP10-001] done\n"
             f"  - state: complete; evidence: repo:docs/evidence.md#sha256:{digest}\n", encoding="utf-8")
 

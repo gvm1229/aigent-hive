@@ -13,6 +13,8 @@ below must be concrete. Length and step count are not quality measures.
 
 - State the requested outcome, observable acceptance criteria, exclusions, active version,
   authority already granted, and actions needing separate approval.
+- State the support of Claude, Codex and Antigravity in the fragment header before you choose the
+  approach ([host coverage](product-rules.md#host-coverage)).
 - Inspect current code before naming files, symbols, commands, interfaces or dependencies.
   Label an unverified assumption; never invent an API or silently treat a guess as fact.
 - Choose the approach and give its decisive reason. Record constraints and rejected alternatives

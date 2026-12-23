@@ -28,10 +28,6 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/)."
-    },
-    {
-      "path": "AGENTS.md",
       "text": "- A blocked, silent or faulty check stops that step: fix it first or ask; never skip it."
     },
     {

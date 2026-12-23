@@ -12,6 +12,9 @@
 ```markdown
 > Plan version: 0.11.0
 > Scope: product
+> Host Claude: supported; evidence: [확인 기록](../../research/example.md)
+> Host Codex: unverified; reason: 실제 세션 미실행; fallback: 명령줄 직접 실행
+> Host Antigravity: unsupported; reason: 해당 훅 없음; fallback: 수동 실행 안내
 
 - [ ] [EXAMPLE-001] 구현 기준
   - state: agent-owned
@@ -19,6 +22,11 @@
 
 - `Plan version`: 상위 계획의 `Product version`과 동일
 - `Scope`: `product`, `source`, `release`. 공개 시험의 구현 근거는 `product` 완료 항목만 허용
+- `Host Claude`·`Host Codex`·`Host Antigravity`: 계획에 필요한 기능의 호스트별 지원 상태. `product` 조각에 세 줄 모두 필수
+  - `supported`: 근거 링크가 든 `evidence` 필수. 한 호스트의 목록·문서는 그 호스트의 근거로만 사용
+  - `unverified`·`unsupported`: 이유 `reason`과 대안 `fallback` 필수
+  - 예외: 규칙 도입(2026-12-24) 전에 등록된 조각 15개(`scripts/plan_state.py`의 `HOSTLESS_FRAGMENTS`). 목록 추가 금지, 상태를 적으면 똑같이 검사
+  - 한계: 형식과 링크 유무만 검사. 근거의 사실 여부와 충분성은 검토자 책임
 - ID: 대문자로 시작하는 영문·숫자 접두사와 하이픈·숫자 세 자리
 - 체크박스 바로 아래 메타데이터 한 줄 필수, 필드 구분은 `; `
 - 필수 필드: `state`. 선택 필드: `depends`, `evidence`, `owner`, `reason`

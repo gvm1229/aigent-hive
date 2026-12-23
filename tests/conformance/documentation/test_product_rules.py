@@ -9,7 +9,11 @@ REQUIRED = {
     RULES: (
         "never gods (신)",
         "never a proctor",
-        "must also work in Codex",
+        "Every feature covers Claude, Codex and Antigravity",
+        "before you narrow, reject or recommend an option",
+        "evidence for that host only",
+        "Keep Codex token use low",
+        "never permits an automatic Antigravity launch",
         "one fixed name everywhere",
         "stable beta",
         "Moving only the npm dist-tag is not a promotion",
@@ -23,6 +27,8 @@ REQUIRED = {
         "keeps knowledge and saved preferences",
         "falls back to user-root and\n  shared knowledge",
     ),
+    ROOT / "AGENTS.md": ("Cover all three hosts from the first step", "#host-coverage"),
+    ROOT / ".agents/directives/references/planning-contract.md": ("#host-coverage",),
     ROOT / ".agents/directives/02-architecture.md": ("(references/product-rules.md)",),
     ROOT / "docs/architecture/subfunction-ownership.md": (
         "## 하위 기능 알림",
