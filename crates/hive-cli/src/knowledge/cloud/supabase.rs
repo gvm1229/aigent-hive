@@ -26,7 +26,7 @@ const MAX_KEY_LENGTH: usize = 512;
 pub(crate) struct Supabase {
     base: String,
     key: Secret,
-    device_id: String,
+    computer_id: String,
     agent: ureq::Agent,
 }
 
@@ -38,7 +38,7 @@ struct PushItem<'a> {
     sha256: &'a str,
     base_version: u64,
     deleted: bool,
-    device_id: &'a str,
+    computer_id: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -68,23 +68,23 @@ struct PullAnswer {
 }
 
 impl Supabase {
-    /// `device_id` is the random identifier of this computer, never its name.
+    /// `computer_id` is the random identifier of this computer, never its name.
     pub(crate) fn new(
         project_ref: &str,
         key: Secret,
-        device_id: String,
+        computer_id: String,
     ) -> Result<Self, CloudError> {
         if !valid_project_ref(project_ref) {
             return Err(CloudError::InvalidTarget);
         }
         let base = format!("https://{project_ref}.supabase.co");
-        Self::with_base(base, key, device_id, true, TIMEOUT)
+        Self::with_base(base, key, computer_id, true, TIMEOUT)
     }
 
     fn with_base(
         base: String,
         key: Secret,
-        device_id: String,
+        computer_id: String,
         https_only: bool,
         timeout: Duration,
     ) -> Result<Self, CloudError> {
@@ -103,7 +103,7 @@ impl Supabase {
         Ok(Self {
             base,
             key,
-            device_id,
+            computer_id,
             agent,
         })
     }
@@ -181,7 +181,7 @@ impl CloudStore for Supabase {
                 sha256: &item.sha256,
                 base_version: item.base_version,
                 deleted: item.deleted,
-                device_id: &self.device_id,
+                computer_id: &self.computer_id,
             })
             .collect();
         let answers: Vec<PushAnswer> =

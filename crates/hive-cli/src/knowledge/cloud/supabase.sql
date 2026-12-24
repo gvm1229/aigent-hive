@@ -29,7 +29,7 @@ create table if not exists public.hive_items (
   sha256 text not null,
   version bigint not null,
   deleted boolean not null default false,
-  device_id text not null
+  computer_id text not null
 );
 create unique index if not exists hive_items_version on public.hive_items (version);
 
@@ -68,12 +68,12 @@ begin
     else
       next_version := next_version + 1;
       insert into public.hive_items
-        (path, collection_id, content, sha256, version, deleted, device_id)
+        (path, collection_id, content, sha256, version, deleted, computer_id)
       values (item->>'path', item->>'collection_id', item->>'content', item->>'sha256',
-        next_version, (item->>'deleted')::boolean, item->>'device_id')
+        next_version, (item->>'deleted')::boolean, item->>'computer_id')
       on conflict (path) do update set collection_id = excluded.collection_id,
         content = excluded.content, sha256 = excluded.sha256, version = excluded.version,
-        deleted = excluded.deleted, device_id = excluded.device_id;
+        deleted = excluded.deleted, computer_id = excluded.computer_id;
       result := result || jsonb_build_object(
         'path', item->>'path', 'status', 'stored', 'version', next_version);
     end if;

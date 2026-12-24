@@ -43,7 +43,7 @@ def quoted(value: object) -> str:
 
 def change(path: str, base: int = 0, content: str = "x", deleted: bool = False) -> dict:
     return {"path": path, "collection_id": "user-root", "content": content, "sha256": "sha256:x",
-            "base_version": base, "deleted": deleted, "device_id": "device-1"}
+            "base_version": base, "deleted": deleted, "computer_id": "computer-1"}
 
 
 @unittest.skipUnless(PROGRAMS or MUST_RUN, "no Postgres server programs; set HIVE_TEST_POSTGRES_BIN")
@@ -117,7 +117,7 @@ class CloudDatabaseConformance(unittest.TestCase):
         self.push(change("a", 1, "", deleted=True))
         self.assertEqual([(row["path"], row["version"], row["deleted"]) for row in self.pull(2)],
                          [("b", 3, False), ("a", 4, True)])
-        self.assertNotIn("device_id", self.pull()[0])
+        self.assertNotIn("computer_id", self.pull()[0])
         probe = self.probe()
         self.assertEqual((probe["schema_version"], probe["min_client_schema"], probe["last_version"]), (1, 1, 4))
         self.assertGreater(probe["database_bytes"], 0)

@@ -60,7 +60,7 @@ fn client(base: &str, timeout: Duration) -> Supabase {
     Supabase::with_base(
         base.to_owned(),
         Secret::new(KEY.into()),
-        "device-1".into(),
+        "computer-1".into(),
         false,
         timeout,
     )
@@ -165,7 +165,7 @@ fn a_redirect_is_refused_and_the_other_address_receives_nothing() {
 #[test]
 fn only_the_project_address_and_a_current_secret_key_are_accepted() {
     let build = |target: &str, key: &str| {
-        Supabase::new(target, Secret::new(key.into()), "device-1".into()).map(|store| store.base)
+        Supabase::new(target, Secret::new(key.into()), "computer-1".into()).map(|store| store.base)
     };
     assert_eq!(
         build(REF, KEY).unwrap(),
@@ -190,13 +190,13 @@ fn only_the_project_address_and_a_current_secret_key_are_accepted() {
     ] {
         assert_eq!(build(REF, key).unwrap_err(), CloudError::Unauthorized);
     }
-    let store = Supabase::new(REF, Secret::new(KEY.into()), "device-1".into()).unwrap();
+    let store = Supabase::new(REF, Secret::new(KEY.into()), "computer-1".into()).unwrap();
     assert!(!format!("{store:?}").contains(KEY));
     // The product client never speaks plain HTTP.
     let mut plain = Supabase::with_base(
         "http://127.0.0.1:9".into(),
         Secret::new(KEY.into()),
-        "device-1".into(),
+        "computer-1".into(),
         true,
         Duration::from_secs(1),
     )
@@ -236,7 +236,7 @@ fn sending_and_reading_use_the_agreed_form() {
     let body: serde_json::Value =
         serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(body["items"][0]["base_version"], 3);
-    assert_eq!(body["items"][0]["device_id"], "device-1");
+    assert_eq!(body["items"][0]["computer_id"], "computer-1");
     assert_eq!(body["items"][0]["content"], "한글 내용\n");
 }
 
