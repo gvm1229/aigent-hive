@@ -138,6 +138,7 @@ USAGE:
     hive report preview|collect|export --help
     hive project register [--target <dir>] [--id <name>] [--alias <name>]... [--user-root <dir>] [--output json]
     hive project list [--user-root <dir>] [--output json]
+    hive project repair --target <dir> [--finish <decisions.json>] [--user-root <dir>] [--output json]
     hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--approve-protected <digest>] [--output json]
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]

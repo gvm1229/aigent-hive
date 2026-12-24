@@ -540,7 +540,7 @@ pub(crate) fn registered_projects(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn today() -> String {
+pub(crate) fn today() -> String {
     let days = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() / 86_400);

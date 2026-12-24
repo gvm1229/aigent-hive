@@ -9,7 +9,14 @@ import subprocess
 from pathlib import Path
 from zipfile import ZipFile
 
-from tests.conformance.support.harness import Phase1CliTestCase, REPOSITORY_ROOT
+from jsonschema import Draft202012Validator, FormatChecker
+
+from tests.conformance.support.harness import (
+    ACTION_RESULT_SCHEMA,
+    Phase1CliTestCase,
+    REPOSITORY_ROOT,
+    snapshot_tree,
+)
 
 PREDECESSOR = REPOSITORY_ROOT / "tests/fixtures/project-predecessors/0.16.1/public-stable"
 JOURNAL = ".hive/runtime/project-upgrade-journal.json"
@@ -92,3 +99,112 @@ class StalledProjectFixtures(StalledProjects):
         result = self.recover(self.journal_removed())
         self.assertNotEqual(result["exit"], 0, result)
         self.assertIn("no project upgrade journal", result["message"])
+
+
+class ProjectRepairConformance(StalledProjects):
+    def repair(self, target: Path, *arguments: str) -> dict:
+        process = self.hive("project", "repair", "--target", str(target),
+                            "--user-root", str(self.work_root / "home"), *arguments)
+        result = json.loads(process.stdout)
+        Draft202012Validator(ACTION_RESULT_SCHEMA, format_checker=FormatChecker()).validate(result)
+        self.assertEqual(process.returncode, result["exit_code"], process.stderr)
+        return result
+
+    def finish(self, target: Path, repair_id: str, files: list[dict]) -> dict:
+        path = self.work_root / "decisions.json"
+        path.write_text(json.dumps({"repair_id": repair_id, "files": files}), encoding="utf-8")
+        return self.repair(target, "--finish", str(path))
+
+    def material(self, target: Path, entry: dict, name: str) -> bytes:
+        found = (target / entry[name]["file"]).read_bytes()
+        self.assertEqual("sha256:" + hashlib.sha256(found).hexdigest(), entry[name]["digest"])
+        return found
+
+    def project_files(self, target: Path) -> dict:
+        """The project without the material folder, which the first command writes."""
+        return {path: entry for path, entry in snapshot_tree(target).items()
+                if "project-repair" not in str(path)}
+
+    def merge_all(self, target: Path, data: dict) -> list[dict]:
+        """What the agent does: this Hive's text plus the line the user wrote."""
+        files = []
+        for entry in data["files"]:
+            current = self.material(target, entry, "current")
+            self.assertEqual(current, (target / entry["path"]).read_bytes())
+            if entry["hive_markers"] or not current.endswith(USER_LINE):
+                files.append({"path": entry["path"], "take": "incoming"})
+                continue
+            merged = self.material(target, entry, "incoming") + USER_LINE
+            files.append({"path": entry["path"], "take": "merged",
+                          "content": merged.decode("utf-8")})
+        return files
+
+    def assert_repaired(self, target: Path, result: dict) -> None:
+        self.assertEqual((result["exit_code"], result["code"]), (0, "hive.project-repaired"), result)
+        self.assertTrue((target / ".hive/project.toml").is_file())
+        self.assertTrue((target / ".hive/project.lock").is_file())
+        self.assertFalse((target / JOURNAL).exists())
+        self.assertFalse((target / ".hive/runtime/project-repair").exists())
+        self.assertFalse([path for path in target.rglob(".hive-project-claim-*")])
+        self.assertTrue((target / "AGENTS.md").read_bytes().endswith(USER_LINE))
+        checked = json.loads(self.hive("project", "sync", "--check", "--target", str(target)).stdout)
+        self.assertEqual((checked["exit_code"], checked["changed_paths"]), (0, []), checked)
+        self.assertEqual(checked["code"], "hive.project-sync-checked", checked)
+
+    def test_user_edit_is_merged_and_a_second_finish_changes_nothing(self) -> None:
+        target, edited = self.user_edited()
+        original = (target / edited).read_bytes()
+        needed = self.repair(target)
+        self.assertEqual((needed["exit_code"], needed["code"]), (3, "hive.project-repair-needed"))
+        data = needed["data"]
+        self.assertEqual(data["reasons"], ["user-edited"])
+        self.assertEqual([entry["path"] for entry in data["files"]], [edited])
+        self.assertIsNotNone(data["files"][0]["before"])
+        good = self.merge_all(target, data)
+        done = self.finish(target, data["repair_id"], good)
+        self.assert_repaired(target, done)
+        self.assertEqual((target / edited).read_text(encoding="utf-8"), good[0]["content"])
+        self.assertEqual((Path(done["data"]["backup"]) / edited).read_bytes(), original)
+        again = self.finish(target, data["repair_id"], good)
+        self.assertEqual((again["exit_code"], again["code"]), (0, "hive.project-repair-none"))
+
+    def test_refused_decisions_name_every_problem_and_change_nothing(self) -> None:
+        target, edited = self.user_edited("refused")
+        before = self.project_files(target)
+        data = self.repair(target)["data"]
+        self.assertEqual(self.project_files(target), before)
+        wrong = [
+            ([{"path": "README.md", "take": "current"}], {"not-asked", "missing"}),
+            ([{"path": edited, "take": "merged"}, {"path": edited, "take": "current"}],
+             {"content-missing", "duplicate"}),
+            ([{"path": edited, "take": "merged",
+               "content": "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n"}],
+             {"conflict-markers"}),
+        ]
+        for files, problems in wrong:
+            refused = self.finish(target, data["repair_id"], files)
+            self.assertEqual((refused["exit_code"], refused["code"]),
+                             (3, "hive.project-repair-refused"), refused)
+            self.assertEqual({entry["problem"] for entry in refused["data"]["problems"]}, problems)
+        stale = self.finish(target, "sha256:" + "0" * 64, [])
+        self.assertEqual(stale["data"]["problems"][0]["problem"], "stale-repair-id")
+        self.assertEqual(self.project_files(target), before)
+
+    def test_damaged_record_is_repaired_from_the_files(self) -> None:
+        target = self.journal_damaged()
+        edited = next(path for path in sorted((target / ".agents/skills").rglob("SKILL.md")))
+        edited.write_bytes(edited.read_bytes() + USER_LINE)
+        edited_path = edited.relative_to(target).as_posix()
+        data = self.repair(target)["data"]
+        self.assertEqual(data["reasons"], ["journal-damaged"])
+        # Only what a person changed is asked, not every file the upgrade had written.
+        self.assertEqual([entry["path"] for entry in data["files"]], [edited_path], data)
+        done = self.finish(target, data["repair_id"], self.merge_all(target, data))
+        self.assert_repaired(target, done)
+        self.assertTrue(edited.read_bytes().endswith(USER_LINE))
+
+    def test_removed_record_of_an_older_release_converts_without_a_repair(self) -> None:
+        target = self.journal_removed()
+        none = self.repair(target)
+        self.assertEqual((none["exit_code"], none["code"]), (0, "hive.project-repair-none"), none)
+

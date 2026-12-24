@@ -3,20 +3,31 @@
 //! [`project_stall`] is the one judgement of that state. `hive project repair`, `hive doctor`,
 //! the session-start line and the first-run report all ask it, so they never disagree. It only
 //! reads. An interrupted upgrade that `--recover` or the first run finishes is not a stall.
+//!
+//! `hive project repair` writes the material an AI agent needs (each file before the upgrade,
+//! as this Hive writes it, and now) into an ignored folder. `--finish <decisions>` takes one
+//! decision per file, backs the project up, and completes the conversion or puts every byte
+//! back. `repair_id` only rejects decisions made for an older state; it approves nothing.
 use super::{
-    canonical_json, capability_parent, claim_quarantine_name, ensure_prior_package_unedited,
-    io_error, is_prior_package, open_target_capability, read_base_ledger, read_bounded_optional,
-    read_full_optional, validate_journal, UpgradeJournal, JOURNAL_PATH, MAX_LEDGER_BYTES,
+    canonical_json, capability_parent, claim_directory_path, claim_quarantine_name,
+    ensure_prior_package_unedited, extract_marker, io_error, is_prior_package, is_shared,
+    keep_local_line_ends, lf_line_ends, open_target_capability, package_relation, protection,
+    read_base_ledger, read_bounded_optional, read_full_optional, replace_marker, sync,
+    validate_journal, BaseLedger, PackageRelation, ProjectEvidence, ProjectResult, UpgradeJournal,
+    BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES,
 };
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
-use hive_core::sha256_digest;
+use hive_core::project_store::{Home, ANSWERS_PATH, LOCK_PATH, SETTINGS_PATH, STORED};
+use hive_core::{ensure_consumer_target, sha256_digest};
 use hive_update::UpdateError;
-use serde::Serialize;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 /// Result code of a project that needs the repair.
-#[allow(dead_code)] // Used by the repair command and the notices built on this judgement.
 pub(crate) const NEEDED: &str = "hive.project-repair-needed";
 
 /// Why Hive cannot finish the upgrade alone.
@@ -159,4 +170,996 @@ fn journal_stall(dir: &Dir, journal: &UpgradeJournal) -> Option<ProjectStall> {
         (StallReason::JournalDamaged, unrestorable)
     };
     (!files.is_empty()).then_some(ProjectStall { reason, files })
+}
+
+/// [`current_bytes`] of the setup answers, for the fresh render.
+pub(super) fn claimed_answers(target: &Path) -> Option<Vec<u8>> {
+    let dir = open_target_capability(target).ok()?;
+    claimed_bytes(&dir, Path::new(ANSWERS_PATH)).ok().flatten()
+}
+
+const ACTION: &str = "RepairProjectUpgrade";
+const NONE: &str = "hive.project-repair-none";
+const REFUSED: &str = "hive.project-repair-refused";
+const FAILED: &str = "hive.project-repair-failed";
+const DONE: &str = "hive.project-repaired";
+/// Derived material, removed when the repair finishes.
+const MATERIALS: &str = ".hive/runtime/project-repair";
+const BACKUPS: &str = ".hive/backups/project-upgrade";
+const USAGE: &str = "\
+Finish a project upgrade that stopped part-way and that Hive cannot finish alone.
+
+USAGE:
+    hive project repair --target <folder> [--finish <decisions.json>] [--user-root <home>] [--output json]
+
+Without --finish no project file changes: the result names why the upgrade stopped and, per file,
+where to read its content before the upgrade, from this Hive and now. The decisions file is
+{\"repair_id\": \"...\", \"files\": [{\"path\": \"...\", \"take\": \"current|incoming|merged\",
+\"content\": \"...\"}]}, with content only for merged. --finish backs the project up first and either
+completes the upgrade or puts every file back.
+";
+
+/// One file that needs a decision.
+struct Item {
+    path: String,
+    before: Option<Vec<u8>>,
+    incoming: Option<Vec<u8>>,
+    current: Option<Vec<u8>>,
+}
+
+/// Everything one repair knows about the project, read before any change.
+struct Inspection {
+    stall: ProjectStall,
+    journal: Option<UpgradeJournal>,
+    items: Vec<Item>,
+    /// Settings files with the user's own changes; their bytes stay.
+    kept: Vec<String>,
+    /// Hive files nobody changed; the finish brings them to this Hive's version.
+    hive: BTreeSet<String>,
+    fresh: BTreeMap<String, Vec<u8>>,
+    /// Every path that can have a claim folder.
+    known: BTreeSet<String>,
+    repair_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decisions {
+    repair_id: String,
+    files: Vec<Decision>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    path: String,
+    take: Take,
+    #[serde(default)]
+    content: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum Take {
+    Current,
+    Incoming,
+    Merged,
+}
+
+/// The accepted final bytes of one file (`None`: the file is removed).
+struct Decided {
+    take: Take,
+    bytes: Option<Vec<u8>>,
+}
+
+fn is_record(path: &str) -> bool {
+    STORED
+        .iter()
+        .any(|entry| entry.path == path && entry.home == Home::Lock)
+}
+
+/// A base ledger whose own digest holds; the running inventory is not asked.
+fn ledger_in(bytes: &[u8]) -> Option<BaseLedger> {
+    let ledger: BaseLedger = serde_json::from_slice(bytes).ok()?;
+    let mut value = serde_json::to_value(&ledger).ok()?;
+    value.as_object_mut()?.remove("ledger_digest");
+    let canonical = serde_json_canonicalizer::to_vec(&value).ok()?;
+    (ledger.ledger_digest == sha256_digest(&canonical)
+        && ledger.files.iter().all(|file| {
+            super::validate_merge_path(Path::new(&file.path)).is_ok()
+                && file.content_digest == sha256_digest(file.content.as_bytes())
+        }))
+    .then_some(ledger)
+}
+
+/// Installed records found in the project, the one from before the upgrade first: the backup of
+/// the newest stopped upgrade, then the record in place.
+fn ledgers(target: &Path, dir: &Dir) -> Vec<BaseLedger> {
+    let mut found = Vec::new();
+    let mut backups: Vec<PathBuf> = std::fs::read_dir(target.join(BACKUPS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    let modified = |path: &PathBuf| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    backups.sort_by_key(|path| std::cmp::Reverse(modified(path)));
+    if let Some(newest) = backups.first() {
+        for entry in std::fs::read_dir(newest.join("files"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if entry
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_LEDGER_BYTES)
+            {
+                found.extend(
+                    std::fs::read(entry.path())
+                        .ok()
+                        .and_then(|bytes| ledger_in(&bytes)),
+                );
+            }
+        }
+    }
+    let relative = Path::new(BASE_PATH);
+    for bytes in [
+        read_bounded_optional(dir, relative, MAX_LEDGER_BYTES),
+        claimed_bytes(dir, relative),
+    ] {
+        found.extend(
+            bytes
+                .ok()
+                .flatten()
+                .and_then(|bytes| ledger_in(&lf_line_ends(bytes))),
+        );
+    }
+    found
+}
+
+fn marker_of(path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    extract_marker(path, &lf_line_ends(bytes.to_vec())).ok()
+}
+
+/// The file as this Hive writes it: for a file with Hive markers, the text around them stays.
+fn incoming_for(path: &str, current: Option<&[u8]>, fresh: Option<&Vec<u8>>) -> Option<Vec<u8>> {
+    let fresh = fresh?;
+    if !is_shared(path) {
+        return Some(fresh.clone());
+    }
+    let marker = marker_of(path, fresh)?;
+    let current = lf_line_ends(current.unwrap_or_default().to_vec());
+    Some(replace_marker(path, &current, &marker).unwrap_or(marker))
+}
+
+/// The text outside the Hive markers, with LF line ends; `None` when the markers are not one
+/// well-formed pair. A file without any marker is all outside text.
+fn outside(path: &str, bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let bytes = lf_line_ends(bytes.to_vec());
+    let marker = extract_marker(path, &bytes).ok()?;
+    let marker = marker.strip_suffix(b"\n")?;
+    let start = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)?;
+    Some((
+        bytes[..start].to_vec(),
+        bytes[start + marker.len()..].to_vec(),
+    ))
+}
+
+fn backup_bytes(dir: &Dir, journal: &UpgradeJournal, path: &str) -> Option<Vec<u8>> {
+    let change = journal.changes.iter().find(|change| change.path == path)?;
+    let relative = Path::new(&journal.backup_root).join(change.backup_path.as_ref()?);
+    read_bounded_optional(dir, &relative, MAX_LEDGER_BYTES)
+        .ok()
+        .flatten()
+        .filter(|bytes| Some(sha256_digest(bytes)) == change.before_digest)
+}
+
+fn inspect(target: &Path, dir: &Dir, user_root: &Path) -> Result<Option<Inspection>, UpdateError> {
+    let Some(stall) = project_stall(target) else {
+        return Ok(None);
+    };
+    let ledgers = ledgers(target, dir);
+    if let Some(newer) = ledgers.iter().find(|ledger| {
+        package_relation(ledger, env!("HIVE_PACKAGE_VERSION")) == PackageRelation::Newer
+            || sync::version(&ledger.product_version) > sync::version(env!("CARGO_PKG_VERSION"))
+    }) {
+        return Err(UpdateError::Unsupported(format!(
+            "the stopped upgrade was started by Hive {}, newer than this Hive; update Hive first",
+            super::ledger_package(newer)
+        )));
+    }
+    let (_stage, stage) = sync::render_fresh(target, user_root).map_err(UpdateError::Internal)?;
+    let mut fresh = BTreeMap::new();
+    for relative in sync::relative_files(&stage) {
+        let bytes = std::fs::read(stage.join(&relative)).map_err(io_error)?;
+        fresh.insert(relative.to_string_lossy().replace('\\', "/"), bytes);
+    }
+    let journal = match journal(dir) {
+        JournalState::Valid(journal) => Some(journal),
+        _ => None,
+    };
+    let fresh_ledger = fresh.get(BASE_PATH).and_then(|bytes| ledger_in(bytes));
+    let managed: BTreeSet<String> = ledgers
+        .iter()
+        .chain(&fresh_ledger)
+        .flat_map(|ledger| ledger.files.iter().map(|file| file.path.clone()))
+        .collect();
+    let mut known: BTreeSet<String> = fresh.keys().chain(&managed).cloned().collect();
+    known.extend(STORED.iter().map(|entry| entry.path.to_owned()));
+    known.extend([ANSWERS_PATH, JOURNAL_PATH].map(str::to_owned));
+    if let Some(journal) = &journal {
+        known.extend(journal.changes.iter().map(|change| change.path.clone()));
+    }
+
+    let mut inspection = Inspection {
+        stall,
+        journal,
+        items: Vec::new(),
+        kept: Vec::new(),
+        hive: BTreeSet::new(),
+        fresh,
+        known,
+        repair_id: String::new(),
+    };
+    if inspection.stall.reason == StallReason::UserEdited {
+        for path in inspection.stall.files.clone() {
+            let current = current_bytes(dir, &path)?;
+            if path.starts_with(".hive/") {
+                // Hive's own records are rebuilt; settings belong to the user.
+                if !is_record(&path) {
+                    inspection.kept.push(path);
+                }
+                continue;
+            }
+            inspection.items.push(Item {
+                before: inspection
+                    .journal
+                    .as_ref()
+                    .and_then(|journal| backup_bytes(dir, journal, &path)),
+                incoming: incoming_for(&path, current.as_deref(), inspection.fresh.get(&path)),
+                current,
+                path,
+            });
+        }
+    } else {
+        classify(
+            dir,
+            &mut inspection,
+            &managed,
+            &ledgers,
+            fresh_ledger.as_ref(),
+        )?;
+    }
+    inspection.repair_id = repair_id(dir, &inspection)?;
+    Ok(Some(inspection))
+}
+
+/// Without a usable journal, bytes decide: a file equal to a record found in the project or to
+/// this Hive's own render is Hive's; what the stopped upgrade itself merged stays; every other
+/// existing file needs a decision.
+fn classify(
+    dir: &Dir,
+    inspection: &mut Inspection,
+    managed: &BTreeSet<String>,
+    ledgers: &[BaseLedger],
+    fresh_ledger: Option<&BaseLedger>,
+) -> Result<(), UpdateError> {
+    let recorded = |ledger: &BaseLedger, path: &str| {
+        ledger
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.content.clone().into_bytes())
+    };
+    for path in managed {
+        let Some(current) = current_bytes(dir, path)? else {
+            continue;
+        };
+        let compared = if is_shared(path) {
+            marker_of(path, &current)
+        } else {
+            Some(lf_line_ends(current.clone()))
+        };
+        let from_hive = compared.is_some_and(|bytes| {
+            ledgers
+                .iter()
+                .chain(fresh_ledger)
+                .any(|ledger| recorded(ledger, path).as_deref() == Some(bytes.as_slice()))
+        });
+        let merged_by_upgrade = inspection.journal.as_ref().is_some_and(|journal| {
+            journal.changes.iter().any(|change| {
+                change.path == *path && change.after_digest == Some(sha256_digest(&current))
+            })
+        });
+        if from_hive {
+            inspection.hive.insert(path.clone());
+        } else if !merged_by_upgrade {
+            inspection.items.push(Item {
+                path: path.clone(),
+                before: ledgers.first().and_then(|ledger| recorded(ledger, path)),
+                incoming: incoming_for(path, Some(&current), inspection.fresh.get(path)),
+                current: Some(current),
+            });
+        }
+    }
+    for path in STORED.iter().map(|entry| entry.path).chain([ANSWERS_PATH]) {
+        if protection::protection_for(path).needs_approval()
+            && read_full_optional(dir, Path::new(path))?.is_some()
+        {
+            inspection.kept.push(path.to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// The state a decision was made for: this package, the journal and every file involved.
+fn repair_id(dir: &Dir, inspection: &Inspection) -> Result<String, UpdateError> {
+    let mut files = Vec::new();
+    for path in &inspection.known {
+        let current = current_bytes(dir, path)?.map(|bytes| sha256_digest(&bytes));
+        // Rendered settings under `.hive/` carry the render time, so they never match twice.
+        let incoming = inspection
+            .fresh
+            .get(path)
+            .filter(|_| !path.starts_with(".hive/"))
+            .map(|bytes| sha256_digest(bytes));
+        files.push(json!([path, current, incoming]));
+    }
+    let state = canonical_json(&json!({
+        "package": env!("HIVE_PACKAGE_VERSION"), "reason": inspection.stall.reason,
+        "files": files}))?;
+    Ok(sha256_digest(&state))
+}
+
+fn result(
+    (status, exit_code, code): (&'static str, u8, &'static str),
+    message: String,
+    next_action: Option<String>,
+    data: Value,
+) -> ProjectResult {
+    ProjectResult {
+        schema_version: 1,
+        action: ACTION,
+        status,
+        exit_code,
+        code,
+        message,
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action,
+        data: Some(data),
+    }
+}
+
+fn folder_name(repair_id: &str) -> &str {
+    &repair_id["sha256:".len()..][..16]
+}
+
+/// Write the material folder and describe it. The folder ignores itself in Git, because it
+/// holds copies of the user's files.
+fn materials(target: &Path, inspection: &Inspection) -> Result<ProjectResult, UpdateError> {
+    remove_materials(target)?;
+    let folder = format!("{MATERIALS}/{}", folder_name(&inspection.repair_id));
+    let root = target.join(&folder);
+    std::fs::create_dir_all(&root).map_err(io_error)?;
+    std::fs::write(target.join(MATERIALS).join(".gitignore"), "*\n").map_err(io_error)?;
+    let mut files = Vec::new();
+    for (index, item) in inspection.items.iter().enumerate() {
+        let extension = Path::new(&item.path)
+            .extension()
+            .map_or("txt".into(), |extension| extension.to_string_lossy());
+        let write = |name: &str, bytes: Option<&Vec<u8>>| -> Result<Value, UpdateError> {
+            let Some(bytes) = bytes else {
+                return Ok(Value::Null);
+            };
+            let file = format!("{index:04}-{name}.{extension}");
+            std::fs::write(root.join(&file), bytes).map_err(io_error)?;
+            Ok(json!({"file": format!("{folder}/{file}"), "digest": sha256_digest(bytes)}))
+        };
+        files.push(json!({
+            "path": item.path,
+            "reason": inspection.stall.reason,
+            "hive_markers": is_shared(&item.path),
+            "before": write("before", item.before.as_ref())?,
+            "incoming": write("incoming", item.incoming.as_ref())?,
+            "current": write("current", item.current.as_ref())?,
+        }));
+    }
+    let count = files.len();
+    Ok(result(
+        ("blocked", 3, NEEDED),
+        format!("a stopped Hive upgrade needs a decision for {count} file(s); no project file changed"),
+        Some(format!(
+            "open an AI agent session in this project; it reads the files, writes the decisions and runs hive project repair --target {} --finish <decisions.json>",
+            target.display()
+        )),
+        json!({"reasons": [inspection.stall.reason], "repair_id": inspection.repair_id,
+            "materials": folder, "files": files, "kept_as_is": inspection.kept}),
+    ))
+}
+
+fn remove_materials(target: &Path) -> Result<(), UpdateError> {
+    match std::fs::remove_dir_all(target.join(MATERIALS)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_error(error)),
+    }
+}
+
+fn load_decisions(path: &Path) -> Result<Decisions, UpdateError> {
+    let limit = 4 * MAX_LEDGER_BYTES;
+    let meta = std::fs::symlink_metadata(path).map_err(|error| {
+        UpdateError::Input(format!("the decisions file cannot be read: {error}"))
+    })?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(UpdateError::Input(
+            "the decisions file must be a regular file within the size limit".to_owned(),
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|error| {
+        UpdateError::Input(format!("the decisions file cannot be read: {error}"))
+    })?;
+    // The parser's position is safe to show; the content is not repeated.
+    serde_json::from_slice(&bytes).map_err(|error| {
+        UpdateError::Input(format!(
+            "the decisions file has the wrong shape at line {}, column {}; expected {{\"repair_id\", \"files\": [{{\"path\", \"take\", \"content\"}}]}}",
+            error.line(),
+            error.column()
+        ))
+    })
+}
+
+/// Every decision checked at once, so one correction can fix them all.
+fn check(
+    inspection: &Inspection,
+    decisions: Decisions,
+) -> Result<BTreeMap<String, Decided>, Vec<Value>> {
+    let mut problems = Vec::new();
+    let mut accepted = BTreeMap::new();
+    let mut problem = |path: Option<&str>, problem: &str, fix: &str| {
+        problems.push(json!({"path": path, "problem": problem, "fix": fix}));
+    };
+    if decisions.repair_id != inspection.repair_id {
+        problem(
+            None,
+            "stale-repair-id",
+            "the project changed since the decisions were made: run hive project repair again, read the files it names and use its repair_id",
+        );
+        return Err(problems);
+    }
+    let mut seen = BTreeSet::new();
+    for decision in decisions.files {
+        let path = decision.path.as_str();
+        if !seen.insert(path.to_owned()) {
+            problem(Some(path), "duplicate", "keep one decision for this path");
+            continue;
+        }
+        let Some(item) = inspection.items.iter().find(|item| item.path == path) else {
+            problem(
+                Some(path),
+                "not-asked",
+                "remove this entry; Hive handles or keeps this file by itself",
+            );
+            continue;
+        };
+        let bytes = match (decision.take, decision.content) {
+            (Take::Merged, Some(content)) => Some(content.into_bytes()),
+            (Take::Merged, None) => {
+                problem(
+                    Some(path),
+                    "content-missing",
+                    "add the merged text as content",
+                );
+                continue;
+            }
+            (_, Some(_)) => {
+                problem(
+                    Some(path),
+                    "content-unexpected",
+                    "use take merged, or remove content",
+                );
+                continue;
+            }
+            (Take::Current, None) => item.current.clone(),
+            (Take::Incoming, None) => item.incoming.clone(),
+        };
+        if let Some((name, fix)) = content_problem(item, decision.take, bytes.as_deref()) {
+            problem(Some(path), name, fix);
+            continue;
+        }
+        let bytes = if decision.take == Take::Current {
+            bytes
+        } else {
+            keep_local_line_ends(item.current.as_deref(), bytes)
+        };
+        let take = decision.take;
+        accepted.insert(decision.path, Decided { take, bytes });
+    }
+    for item in &inspection.items {
+        if !seen.contains(&item.path) {
+            problem(Some(&item.path), "missing", "add a decision for this path");
+        }
+    }
+    if problems.is_empty() {
+        Ok(accepted)
+    } else {
+        Err(problems)
+    }
+}
+
+fn content_problem(
+    item: &Item,
+    take: Take,
+    bytes: Option<&[u8]>,
+) -> Option<(&'static str, &'static str)> {
+    let bytes = bytes?;
+    if take == Take::Merged && std::str::from_utf8(bytes).is_ok_and(sync::has_conflict_markers) {
+        return Some((
+            "conflict-markers",
+            "resolve the conflict markers in content and remove them",
+        ));
+    }
+    if is_shared(&item.path) {
+        let Some(merged) = outside(&item.path, bytes) else {
+            return Some((
+                "markers-malformed",
+                "use take merged with exactly one pair of Hive markers around the Hive text from incoming",
+            ));
+        };
+        // Without one well-formed pair now, nothing says which part was outside.
+        let current = item
+            .current
+            .as_deref()
+            .and_then(|bytes| outside(&item.path, bytes));
+        if current.is_some_and(|current| current != merged) {
+            return Some((
+                "outside-markers-changed",
+                "copy the text before and after the Hive markers from current without any change",
+            ));
+        }
+    }
+    if take == Take::Merged && item.path.ends_with("/SKILL.md") {
+        if let Some(incoming) = &item.incoming {
+            if super::skill_merge::skill_name(bytes) != super::skill_merge::skill_name(incoming) {
+                return Some((
+                    "skill-name-changed",
+                    "keep the name line in the header as incoming has it",
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn refused(target: &Path, problems: &[Value]) -> ProjectResult {
+    let named = problems
+        .iter()
+        .take(5)
+        .map(|problem| {
+            format!(
+                "{}: {}",
+                problem["path"].as_str().unwrap_or("repair_id"),
+                problem["problem"].as_str().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    result(
+        ("blocked", 3, REFUSED),
+        format!("the decisions were not accepted and nothing changed: {named}"),
+        Some(format!(
+            "fix each entry of data.problems and run hive project repair --target {} --finish <decisions.json> again",
+            target.display()
+        )),
+        json!({"problems": problems}),
+    )
+}
+
+fn write(target: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+    let file = target.join(path);
+    let done = match bytes {
+        Some(bytes) => file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file, bytes)),
+        None => match std::fs::remove_file(&file) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            done => done,
+        },
+    };
+    done.map_err(|error| format!("{path}: {error}"))
+}
+
+/// Existing claim folders of the paths this repair knows, relative to the project.
+fn claims(target: &Path, inspection: &Inspection) -> Vec<(String, String)> {
+    inspection
+        .known
+        .iter()
+        .filter_map(|path| {
+            let folder = claim_directory_path(Path::new(path)).ok()?;
+            std::fs::symlink_metadata(target.join(&folder))
+                .is_ok_and(|meta| meta.is_dir())
+                .then(|| (path.clone(), folder.to_string_lossy().replace('\\', "/")))
+        })
+        .collect()
+}
+
+/// Put files caught in a claim back in place and drop the claims (all already backed up).
+fn settle_claims(target: &Path, inspection: &Inspection) -> Result<(), String> {
+    for (path, folder) in claims(target, inspection) {
+        let claimed = target.join(&folder).join("claimed.bin");
+        if std::fs::symlink_metadata(target.join(&path)).is_err() && claimed.is_file() {
+            let bytes = std::fs::read(&claimed).map_err(|error| format!("{path}: {error}"))?;
+            write(target, &path, Some(&bytes))?;
+        }
+        std::fs::remove_dir_all(target.join(&folder))
+            .map_err(|error| format!("{folder}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn back_up(
+    target: &Path,
+    user_root: &Path,
+    inspection: &Inspection,
+) -> Result<PathBuf, UpdateError> {
+    let failed =
+        |error: String| UpdateError::Internal(format!("backup failed, nothing changed: {error}"));
+    let folder = crate::user_install::backup::location::load_path(user_root)
+        .and_then(|location| location.prepare(user_root))
+        .map_err(failed)?
+        .join(crate::upgrade::first_run::today())
+        .join(format!(
+            "project-repair-{}",
+            folder_name(&inspection.repair_id)
+        ));
+    let mut paths: Vec<String> = inspection
+        .known
+        .iter()
+        .filter(|path| !path.starts_with(".hive/"))
+        .cloned()
+        .collect();
+    paths.extend(
+        claims(target, inspection)
+            .into_iter()
+            .map(|(_, folder)| folder),
+    );
+    let backup = sync::back_up_project(target, &paths, &folder)
+        .map_err(|error| failed(error.to_string()))?;
+    // `.hive/runtime` is left out of a project copy; the upgrade record in it is needed.
+    let journal = target.join(JOURNAL_PATH);
+    if journal.is_file() {
+        let copy = backup.join(JOURNAL_PATH);
+        std::fs::create_dir_all(copy.parent().unwrap_or(&backup))
+            .and_then(|()| std::fs::copy(&journal, &copy))
+            .map_err(|error| failed(error.to_string()))?;
+    }
+    for item in &inspection.items {
+        let source = std::fs::read(target.join(&item.path)).ok();
+        if std::fs::read(backup.join(&item.path)).ok() != source {
+            return Err(failed(format!("the copy of {} does not match", item.path)));
+        }
+    }
+    Ok(backup)
+}
+
+/// Go back to the state before the stopped upgrade, then put the decided files in place.
+fn undo_upgrade(
+    target: &Path,
+    dir: &Dir,
+    inspection: &Inspection,
+    decided: &BTreeMap<String, Decided>,
+) -> Result<(), String> {
+    let journal = inspection
+        .journal
+        .as_ref()
+        .ok_or("the upgrade record is missing")?;
+    let mut kept = Vec::new();
+    for path in &inspection.stall.files {
+        if inspection.kept.contains(path) {
+            kept.push((
+                path,
+                current_bytes(dir, path).map_err(|error| error.to_string())?,
+            ));
+        }
+        let folder = claim_directory_path(Path::new(path)).map_err(|error| error.to_string())?;
+        match std::fs::remove_dir_all(target.join(folder)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{path}: {error}"))
+            }
+            _ => {}
+        }
+        let before = backup_bytes(dir, journal, path);
+        let existed = journal
+            .changes
+            .iter()
+            .any(|change| change.path == *path && change.before_digest.is_some());
+        if existed && before.is_none() {
+            return Err(format!(
+                "{path}: the backup of the stopped upgrade is missing"
+            ));
+        }
+        write(target, path, before.as_deref())?;
+    }
+    super::recover(dir).map_err(|error| error.to_string())?;
+    for (path, bytes) in kept {
+        write(target, path, bytes.as_deref())?;
+    }
+    write_decided(target, decided)
+}
+
+fn write_decided(target: &Path, decided: &BTreeMap<String, Decided>) -> Result<(), String> {
+    decided
+        .iter()
+        .try_for_each(|(path, decided)| write(target, path, decided.bytes.as_deref()))
+}
+
+/// Bring Hive's own files to this version, keep every other file, and leave a base the sync
+/// treats as unproven, so it never overwrites a file that differs from it.
+fn rebuild(
+    target: &Path,
+    dir: &Dir,
+    inspection: &Inspection,
+    decided: &BTreeMap<String, Decided>,
+) -> Result<(), String> {
+    write(target, JOURNAL_PATH, None)?;
+    settle_claims(target, inspection)?;
+    super::store::unfold(dir).map_err(|error| error.to_string())?;
+    for path in &inspection.hive {
+        let current = std::fs::read(target.join(path)).ok();
+        let fresh = inspection.fresh.get(path);
+        let bytes = if is_shared(path) {
+            // Text around the markers is the user's; an unused marker block is left to the sync.
+            match incoming_for(path, current.as_deref(), fresh) {
+                Some(bytes) => Some(bytes),
+                None => continue,
+            }
+        } else {
+            fresh.cloned()
+        };
+        let bytes = keep_local_line_ends(current.as_deref(), bytes);
+        write(target, path, bytes.as_deref())?;
+    }
+    write_decided(target, decided)?;
+    for (path, bytes) in &inspection.fresh {
+        if path == BASE_PATH {
+            let base = sync::untrusted_base(bytes)?;
+            write(target, path, Some(&base))?;
+        } else if !decided.contains_key(path)
+            && std::fs::symlink_metadata(target.join(path)).is_err()
+        {
+            write(target, path, Some(bytes))?;
+        }
+    }
+    // The lock is derived; the sync writes it again from the base above.
+    write(target, LOCK_PATH, None)
+}
+
+fn convert(target: &Path) -> Result<(), String> {
+    let version = sync::version(env!("CARGO_PKG_VERSION")).ok_or("product version is invalid")?;
+    let synced = sync::sync_with(
+        target,
+        env!("HIVE_PACKAGE_VERSION"),
+        Some(sync::Range::of(version)),
+        true,
+    )
+    .map_err(|error| error.to_string())?;
+    if matches!(
+        synced.code,
+        "hive.project-synced" | "hive.project-sync-current" | "hive.project-sync-recorded"
+    ) {
+        Ok(())
+    } else {
+        Err(format!("{}: {}", synced.code, synced.message))
+    }
+}
+
+/// Convert, and prove that each merged or kept file holds exactly the decided text.
+fn convert_and_check(target: &Path, decided: &BTreeMap<String, Decided>) -> Result<(), String> {
+    convert(target)?;
+    let differs = |(path, decided): &(&String, &Decided)| {
+        let Some(wanted) = decided
+            .bytes
+            .as_deref()
+            .filter(|_| decided.take != Take::Incoming)
+        else {
+            return false;
+        };
+        let now = std::fs::read(target.join(path)).unwrap_or_default();
+        if is_shared(path) {
+            outside(path, &now) != outside(path, wanted)
+        } else {
+            now != wanted
+        }
+    };
+    let changed: Vec<_> = decided.iter().filter(differs).collect();
+    if !changed.is_empty() {
+        for (path, decided) in changed {
+            write(target, path, decided.bytes.as_deref())?;
+        }
+        convert(target)?;
+        if let Some((path, _)) = decided.iter().find(differs) {
+            return Err(format!("{path} did not keep the decided text"));
+        }
+    }
+    #[cfg(test)]
+    if sync::FAIL_AFTER_CONVERSION.with(std::cell::Cell::get) {
+        return Err("injected failure after the conversion wrote its files".to_owned());
+    }
+    if project_stall(target).is_some() || super::needs_first_run(target) {
+        return Err("the project is still not in this Hive's structure".to_owned());
+    }
+    Ok(())
+}
+
+fn finish(
+    target: &Path,
+    dir: &Dir,
+    user_root: &Path,
+    inspection: &Inspection,
+    decided: &BTreeMap<String, Decided>,
+) -> Result<ProjectResult, UpdateError> {
+    let backup = back_up(target, user_root, inspection)?;
+    let reading = |error: std::io::Error| {
+        UpdateError::Internal(format!(
+            "reading the project failed, nothing changed: {error}"
+        ))
+    };
+    let mut paths: Vec<String> = inspection.known.iter().cloned().collect();
+    paths.extend(
+        claims(target, inspection)
+            .into_iter()
+            .map(|(_, folder)| folder),
+    );
+    let mut rollback = sync::Rollback::take(target, &paths).map_err(reading)?;
+    rollback.hold(JOURNAL_PATH).map_err(reading)?;
+    for (path, folder) in claims(target, inspection) {
+        if path == JOURNAL_PATH {
+            rollback
+                .hold(&format!("{folder}/claimed.bin"))
+                .map_err(reading)?;
+            rollback
+                .hold(&format!("{folder}/replacement.bin"))
+                .map_err(reading)?;
+        }
+    }
+    let rebuilt = || {
+        rebuild(target, dir, inspection, decided).and_then(|()| convert_and_check(target, decided))
+    };
+    let outcome = if inspection.stall.reason == StallReason::UserEdited {
+        // The record is intact: undo the stopped upgrade and run it again with the decisions.
+        undo_upgrade(target, dir, inspection, decided)
+            .and_then(|()| convert_and_check(target, decided))
+            .or_else(|first| {
+                // An earlier test package is no merge base once a file differs from it.
+                rollback.restore().map_err(|error| {
+                    format!("{first}; putting the project back failed: {error}")
+                })?;
+                undo_upgrade(target, dir, inspection, decided)?;
+                rebuilt().map_err(|second| format!("{second}; first attempt: {first}"))
+            })
+    } else {
+        rebuilt()
+    };
+    if let Err(reason) = outcome {
+        let back = rollback.restore();
+        let state = back.map_or_else(
+            |error| format!("putting the project back failed: {error}; the backup has every file"),
+            |()| "every file is back as it was".to_owned(),
+        );
+        return Ok(result(
+            ("error", 4, FAILED),
+            format!("the repair did not finish: {reason}; {state}"),
+            Some(format!(
+                "correct the file or decision the message names, then run hive project repair --target {} again",
+                target.display()
+            )),
+            json!({"reason": reason, "backup": backup.display().to_string()}),
+        ));
+    }
+    remove_materials(target)?;
+    let mut done = result(
+        ("success", 0, DONE),
+        "the stopped Hive upgrade is finished; your text was kept as decided".to_owned(),
+        None,
+        json!({"backup": backup.display().to_string(), "repair_id": inspection.repair_id,
+            "kept_as_is": inspection.kept, "settings": SETTINGS_PATH}),
+    );
+    done.changed_paths = decided.keys().cloned().collect();
+    if let Ok(lock) = std::fs::read(target.join(LOCK_PATH)) {
+        done.evidence.push(ProjectEvidence {
+            kind: "file",
+            locator: LOCK_PATH.to_owned(),
+            digest: sha256_digest(&lock),
+        });
+    }
+    Ok(done)
+}
+
+pub(super) fn execute(
+    target: &Path,
+    decisions: Option<&Path>,
+    user_root: Option<PathBuf>,
+) -> Result<ProjectResult, UpdateError> {
+    ensure_consumer_target(target).map_err(|error| UpdateError::Input(error.to_string()))?;
+    let dir = open_target_capability(target)?;
+    super::ensure_pinned_consumer_target(&dir)?;
+    let user_root = match user_root {
+        Some(root) => root,
+        None => crate::user_install::resolve_user_root_path().map_err(UpdateError::Input)?,
+    };
+    let Some(inspection) = inspect(target, &dir, &user_root)? else {
+        // A second run of the same finish lands here too.
+        remove_materials(target)?;
+        return Ok(result(
+            ("success", 0, NONE),
+            "no stopped Hive upgrade needs a repair here; no files changed".to_owned(),
+            None,
+            json!({}),
+        ));
+    };
+    let Some(decisions) = decisions else {
+        return materials(target, &inspection);
+    };
+    let decisions = load_decisions(decisions)?;
+    if sync::merge_in_progress(target) {
+        return Ok(refused(
+            target,
+            &[json!({"path": null, "problem": "merge-in-progress",
+                "fix": "finish the Git merge, rebase or cherry-pick first"})],
+        ));
+    }
+    match check(&inspection, decisions) {
+        Ok(decided) => finish(target, &dir, &user_root, &inspection, &decided),
+        Err(problems) => Ok(refused(target, &problems)),
+    }
+}
+
+pub(super) fn run(arguments: &[String]) -> ExitCode {
+    if arguments
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let parsed = (|| {
+        let mut values: BTreeMap<&str, &String> = BTreeMap::new();
+        for pair in arguments.chunks(2) {
+            let option = pair[0].as_str();
+            if !matches!(option, "--target" | "--finish" | "--user-root" | "--output") {
+                return Err(format!("unknown project repair option: {option}"));
+            }
+            let value = pair
+                .get(1)
+                .ok_or_else(|| format!("missing value for {option}"))?;
+            if values.insert(option, value).is_some() {
+                return Err(format!("duplicate project repair option: {option}"));
+            }
+        }
+        if values.get("--output").is_some_and(|value| *value != "json") {
+            return Err("project repair requires --output json".to_owned());
+        }
+        let target = values.get("--target").ok_or("missing --target")?;
+        let path = |name: &str| values.get(name).map(PathBuf::from);
+        Ok((PathBuf::from(target), path("--finish"), path("--user-root")))
+    })();
+    let done = parsed
+        .map_err(UpdateError::Input)
+        .and_then(|(target, decisions, user_root)| {
+            execute(&target, decisions.as_deref(), user_root)
+        })
+        .unwrap_or_else(|error| {
+            let mut failed = super::failure(&error);
+            failed.action = ACTION;
+            failed
+        });
+    super::emit(&done);
+    ExitCode::from(done.exit_code)
 }

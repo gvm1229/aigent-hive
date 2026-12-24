@@ -233,6 +233,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "registry") {
         return registry::run(&arguments[1..]);
     }
+    if arguments.first().is_some_and(|action| action == "repair") {
+        return repair::run(&arguments[1..]);
+    }
     if let Some(action @ ("register" | "list")) = arguments.first().map(String::as_str) {
         return crate::project_catalog::run(action, &arguments[1..]);
     }
@@ -4650,6 +4653,91 @@ mod tests {
         );
         fs::write(root.join(first), b"recorded\n").unwrap();
         assert_eq!(project_stall(root), None);
+    }
+
+    /// OV170-307: a project an earlier test package set up, half of it already this Hive's bytes
+    /// and no upgrade record. Only the person's edits are asked; text outside the Hive markers
+    /// is never lost, and a repair that fails puts every byte back.
+    #[test]
+    fn a_half_applied_test_package_is_repaired_or_left_byte_equal() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("half-applied");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let ledger = read_base_ledger(&target_dir(&project), None)
+            .unwrap()
+            .unwrap();
+        let directives: Vec<_> = ledger
+            .files
+            .iter()
+            .filter(|file| file.kind == "directive")
+            .map(|file| file.path.clone())
+            .collect();
+        let (untouched, edited) = (directives[0].clone(), directives[1].clone());
+        // The earlier package wrote other text; one file still has it, the rest moved on.
+        let mut files = ledger.files.clone();
+        for file in files.iter_mut().filter(|file| file.kind == "directive") {
+            file.content.push_str("\nOlder sentence.\n");
+            file.content_digest = sha256_digest(file.content.as_bytes());
+        }
+        let older = files
+            .iter()
+            .find(|file| file.path == untouched)
+            .unwrap()
+            .content
+            .clone();
+        fs::write(project.join(&untouched), &older).unwrap();
+        write_test_package_ledger(&project, files);
+        let mine = format!(
+            "{}\nMy own rule.\n",
+            fs::read_to_string(project.join(&edited)).unwrap()
+        );
+        fs::write(project.join(&edited), &mine).unwrap();
+        let agents = fs::read_to_string(project.join("AGENTS.md")).unwrap();
+        fs::write(
+            project.join("AGENTS.md"),
+            format!("# Mine\n\n{agents}\nAfter.\n"),
+        )
+        .unwrap();
+
+        let needed = repair::execute(&project, None, Some(home.clone())).unwrap();
+        assert_eq!(needed.code, repair::NEEDED);
+        let data = needed.data.unwrap();
+        assert_eq!(data["reasons"], json!(["half-applied"]));
+        let asked: Vec<_> = data["files"].as_array().unwrap().iter().collect();
+        assert_eq!(asked.len(), 1, "{data}");
+        assert_eq!(asked[0]["path"], json!(edited));
+        let decisions = root.join("decisions.json");
+        let decide = |content: &str| {
+            let value = json!({"repair_id": data["repair_id"],
+                "files": [{"path": edited, "take": "merged", "content": content}]});
+            fs::write(&decisions, value.to_string()).unwrap();
+        };
+        decide(&mine);
+
+        let before = snapshot(&project);
+        sync::FAIL_AFTER_CONVERSION.with(|fail| fail.set(true));
+        let failed = repair::execute(&project, Some(&decisions), Some(home.clone())).unwrap();
+        sync::FAIL_AFTER_CONVERSION.with(|fail| fail.set(false));
+        assert_eq!(
+            failed.code, "hive.project-repair-failed",
+            "{}",
+            failed.message
+        );
+        assert!(failed.message.contains("every file is back as it was"));
+        assert_eq!(snapshot(&project), before);
+
+        let done = repair::execute(&project, Some(&decisions), Some(home.clone())).unwrap();
+        assert_eq!(done.code, "hive.project-repaired", "{}", done.message);
+        assert_eq!(fs::read_to_string(project.join(&edited)).unwrap(), mine);
+        assert_ne!(fs::read_to_string(project.join(&untouched)).unwrap(), older);
+        let agents = fs::read_to_string(project.join("AGENTS.md")).unwrap();
+        assert!(agents.starts_with("# Mine\n\n") && agents.ends_with("\nAfter.\n"));
+        assert!(!needs_first_run(&project));
+        assert_eq!(repair::project_stall(&project), None);
     }
 
     /// The installed record an earlier test package of this product leaves in the old layout.
