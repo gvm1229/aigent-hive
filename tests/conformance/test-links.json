@@ -222,6 +222,10 @@
    "tests/fixtures/setup/scaffold-expected/reviewer-role.md",
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
+  "tests.conformance.contracts.test_cloud_database": [
+   "crates/hive-cli/src/knowledge/cloud/supabase.sql",
+   "tests/conformance/contracts/test_cloud_database.py"
+  ],
   "tests.conformance.contracts.test_dev_install_recovery": [
    "scripts/recover-dev-install.py",
    "tests/conformance/contracts/test_dev_install_recovery.py"
