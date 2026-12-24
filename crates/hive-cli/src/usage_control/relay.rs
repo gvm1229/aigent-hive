@@ -578,10 +578,12 @@ fn relay_bytes(
         if let Some(user_root) = arguments.user_root.as_deref() {
             // OV170-234: the host hook reads only the per-tool reading of the user root. A
             // failed write leaves the hook at "unknown", which never stops work.
-            let _ = crate::usage_tools::reading::write(
-                user_root,
-                &hook_reading(&record, validated.paid_usage_on),
-            );
+            let mut reading = hook_reading(&record, validated.paid_usage_on);
+            if let Some(config) = crate::usage_tools::load_config(user_root) {
+                reading =
+                    crate::usage_tools::with_omitted_crossings(&config, user_root, &reading, now);
+            }
+            let _ = crate::usage_tools::reading::write(user_root, &reading);
         }
     }
     let mut result = recorded_result(&record, &located.relative, changed, &desired);

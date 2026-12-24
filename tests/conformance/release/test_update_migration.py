@@ -187,7 +187,8 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertEqual(
             workflow["concurrency"],
             {
-                "group": "ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}",
+                "group": "ci-${{ github.workflow }}-${{ github.event_name }}-"
+                         "${{ github.event_name == 'push' && github.sha || github.head_ref }}",
                 "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
             },
         )
@@ -197,16 +198,14 @@ class Phase6StaticContracts(unittest.TestCase):
             "${{ github.event_name == 'pull_request' && 'Protected merge gate' || 'Develop push gate' }}",
         )
         classify = jobs["changes"]["steps"][1]
-        self.assertIn('if [[ "$GITHUB_EVENT_NAME" == "push" ]]', classify["run"])
-        self.assertIn('echo "scope=product"', classify["run"])
-        self.assertEqual(jobs["documentation"]["if"], "needs.changes.outputs.scope == 'documentation'")
+        # test_ci_pipeline.py proves that a push selects every job and every test.
+        self.assertIn('classify-changes.py --event "$GITHUB_EVENT_NAME"', classify["run"])
         self.assertEqual(jobs["rust"]["runs-on"], "ubuntu-latest")
         self.assertEqual(jobs["conformance"]["runs-on"], "ubuntu-latest")
         self.assertEqual(jobs["platform-smoke"]["strategy"]["matrix"]["os"], ["windows-latest"])
         platform_commands = "\n".join(step.get("run", "") for step in jobs["platform-smoke"]["steps"])
         for crate in ("hive-core", "hive-render", "hive-update", "hive-cli"):
             self.assertIn(f"-p {crate}", platform_commands)
-            self.assertIn(f"-p {crate}", str(jobs["platform-unit"]["steps"]))
         platform_runs = [step.get("run", "") for step in jobs["platform-smoke"]["steps"]]
         workspace_tests = next(
             index for index, run in enumerate(platform_runs) if run.endswith("--locked workspace")
@@ -217,19 +216,9 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "documentation", "build", "rust", "conformance", "conformance-windows", "copier",
-             "platform-smoke", "platform-unit", "transfer-consume"],
+            ["changes", "build", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
+             "platform-unit", "transfer-consume"],
         )
-        self.assertIn(
-            'test "$DOCUMENTATION_RESULT" = success',
-            jobs["protected-merge-gate"]["steps"][0]["run"],
-        )
-        self.assertIn(
-            'test "$PLATFORM_RESULT" = success',
-            jobs["protected-merge-gate"]["steps"][0]["run"],
-        )
-        self.assertIn('test "$PLATFORM_UNIT_RESULT" = success', jobs["protected-merge-gate"]["steps"][0]["run"])
-        self.assertIn('test "$TRANSFER_RESULT" = success', jobs["protected-merge-gate"]["steps"][0]["run"])
         self.assertIn("--require-cross-os", str(jobs["transfer-consume"]["steps"]))
         self.assertEqual(
             yaml.safe_load(

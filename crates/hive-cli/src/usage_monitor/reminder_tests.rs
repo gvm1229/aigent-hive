@@ -68,6 +68,42 @@ fn say_to(home: &Path, session: &str, agent: Option<&str>, now: u64) -> Option<S
     )
 }
 
+/// OV170-240 A2: the reminder reads `rate_limits` of its hook input like the other hooks. A
+/// field that is absent or has an unknown shape changes nothing.
+#[test]
+fn rate_limits_in_the_hook_input_come_before_the_stored_reading() {
+    let answer = |home: &Path, event: Event, limits: Value| {
+        let mut given = input(SESSION, None);
+        given.rate_limits = limits;
+        decide(event, &given, home, NOW).map(|answer| answer.to_string())
+    };
+    let window = |used: f64| json!({"used_percentage": used, "resets_at": WEEKLY_RESET});
+    let claude = Event::ClaudePostToolBatch;
+    let low = json!({"seven_day": window(98.0)});
+    let empty = every_app("en");
+    for ignored in [Value::Null, json!("unknown shape"), json!({"seven_day": 3})] {
+        assert_eq!(answer(empty.path(), claude, ignored), None);
+    }
+    assert_eq!(
+        answer(empty.path(), Event::CodexPostToolUse, low.clone()),
+        None
+    );
+    let said = answer(empty.path(), claude, low).unwrap();
+    assert!(said.contains("weekly limit has 2% left"), "{said}");
+    // A newer healthy value wins over the stored one; a limit left out keeps the stored value.
+    let stored = every_app("en");
+    store(stored.path(), "claude", NOW - 60, 60.0, 2.0);
+    let healthy = json!({"seven_day": window(10.0)});
+    assert_eq!(answer(stored.path(), claude, healthy), None);
+    let other = json!({"five_hour": {"used_percentage": 10.0, "resets_at": FIVE_HOUR_RESET}});
+    let said = answer(stored.path(), claude, other).unwrap();
+    assert!(said.contains("weekly limit has 2% left"), "{said}");
+    // The same input as the host would send it.
+    let parsed: HookInput =
+        serde_json::from_str(r#"{"session_id": "s", "rate_limits": {"seven_day": null}}"#).unwrap();
+    assert!(parsed.rate_limits.is_object());
+}
+
 #[test]
 fn ui_1_stage_boundaries() {
     let settings = WrapUpReminder::default();

@@ -45,6 +45,12 @@ core-foundation = "=0.10.1"
 libproc = "=0.14.11"
 security-framework = "=3.7.0"
 
+# Windows Credential Manager for the cloud sync key (OV170-273); macOS uses the
+# security-framework above and Linux the system's own secret-tool.
+[target.'cfg(windows)'.dependencies]
+keyring-core = "=1.1.0"
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
+
 [dev-dependencies]
 ed25519-dalek.workspace = true
 sha2.workspace = true

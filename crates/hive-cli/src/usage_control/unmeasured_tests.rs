@@ -23,7 +23,7 @@ fn settings(fixture: &Fixture, text: &str) {
 }
 
 fn setup(fixture: &Fixture) -> Option<String> {
-    setup_notice(fixture.user.path())
+    from_shell(None, || setup_notice(fixture.user.path()))
 }
 
 const BLOCKED: &str = r#"{"disableAllHooks": true}"#;
@@ -85,6 +85,23 @@ fn setup_says_it_once_only_where_nothing_can_measure() {
     assert_eq!(setup(&blocked), None, "only once");
 }
 
+/// The desktop app still asks for a relay before a new worker, so it never says that automatic
+/// work is not stopped.
+#[test]
+fn setup_in_the_desktop_app_says_what_happens_there() {
+    let blocked = korean_fixture();
+    settings(&blocked, BLOCKED);
+    let shell = ClaudeShell {
+        session: Some(SESSION.to_owned()),
+        desktop: true,
+    };
+    let line = from_shell(Some(shell), || setup_notice(blocked.user.path())).unwrap();
+    assert!(!line.contains("멈추지 않음"), "{line}");
+    assert!(line.contains("새 작업자를 시작할 때만"), "{line}");
+    assert!(line.contains("disableAllHooks"), "{line}");
+    assert_eq!(setup(&blocked), None, "only once");
+}
+
 /// OV170-248: an old Claude Code is still evidence that nothing measures, but only the host
 /// version notice says so.
 #[test]
@@ -93,8 +110,8 @@ fn an_old_version_opens_the_slots_and_leaves_the_notice_to_the_version_table() {
     let cause = |version: &str| setup_cause(old.user.path(), || Some(version.to_owned()));
     assert_eq!(cause("2.1.286"), Some(Cause::OldVersion));
     assert_eq!(cause("2.1.287"), None);
-    assert_eq!(text(Cause::OldVersion, true), None);
-    assert_eq!(text(Cause::OldVersion, false), None);
+    assert_eq!(text(Cause::OldVersion, true, false), None);
+    assert_eq!(text(Cause::OldVersion, false, true), None);
     assert_eq!(setup(&old), None);
 }
 
