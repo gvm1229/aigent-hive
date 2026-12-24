@@ -1,8 +1,8 @@
 # 인계: 0.17.0 마무리
 
-> 작성: 2026-12-24 새벽, Windows PC 지휘 세션
-> 대상: 이 파일만 받고 시작하는 새 세션
-> 기준: `develop` `0009dab8a`(#583)과 시험판 28번. Windows PC 설치판 `0.17.0-test.28`, 맥 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
+> 작성: 2026-12-24 오후, Windows PC 문서 작업자 세션
+> 대상: 이 파일만 받고 시작하는 새 지휘 세션
+> 기준: `develop` `ce60e0a63`(#607)과 시험판 28번. Windows PC 설치판 `0.17.0-test.28`, 맥 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
 
 이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](PLAN.md)이 정본.
 
@@ -12,92 +12,130 @@
 
 | 결정 | 내용 |
 | --- | --- |
-| 작업 방식 | 지휘 세션이 로컬 작업자 세션에 나눠 맡김. 클라우드 세션 시작 금지(`orchestrator-cloud`를 유지관리자가 부를 때만). 질문 없이 진행하고 진짜 질문은 끝에 한 번 |
-| 보고 | 병합을 확인할 때마다 진행률(%) 보고. 모든 답은 한국어, 쉬운 말 |
-| 작업자 수 | 평소 3명. overclock은 유지관리자가 새로 요청할 때만 켬(지금 꺼짐). 작업자 모델 `claude-opus-5-6`, 노력 `medium` |
+| 작업 방식 | 지휘 세션이 로컬 작업자 세션에 나눠 맡김. 클라우드 작업자는 유지관리자가 `orchestrator-cloud`를 부른 때만. 질문 없이 진행하고 진짜 질문은 끝에 한 번 |
+| 보고 | 매 차례 끝에 진행률(%) 보고. 알림으로 깨어난 차례와 병합 없는 차례 포함(#599). 모든 답은 한국어, 쉬운 말 |
+| 작업자 모델(2026-12-24) | 작업자는 모델 표의 tier 2, 노력 `medium`. 지휘 세션은 tier 1. 사용량 때문에 낮은 tier만 가능하면 낮추지 않고 연기 |
+| 작업자 수 | 평소 3명. overclock은 **2026-12-25 13:56 KST**까지 사용 상태. 그 뒤는 유지관리자가 새로 요청할 때만 |
+| 클라우드 작업(2026-12-24) | OV170-232, 088–090, 288·289, 292에 사용. 클라우드 세션 제목은 `[cloud]`로 시작 |
 | 문서 PR | 문서만 바꾸는 PR은 로컬 검사 통과 뒤 CI를 기다리지 않고 바로 병합(2026-12-23) |
 | 구조 변경 | 0.17.0에 큰 변경 허용(2026-12-21). 사용자가 바뀐 모습을 한 번만 겪게 하려는 목적 |
 | 로컬 작업 | `local-windows`와 `local-mac`으로 구분. 맥 검사는 GitHub 대신 유지관리자가 연 맥 세션에서 `scripts/mac-local-checks.py`로 실행([규칙](../../.agents/directives/references/local-ci.md)) |
 | 사용량 D4 | Claude 구독 로그인 토큰을 Anthropic 앱 밖에서 쓰는 모든 것 금지 |
-| 사용량 D6(2026-12-23) | 사용량을 잴 수 없는 환경에서도 자동 작업자 시작 통과, 한 번 알림. 구현 전(OV170-246) |
-| 사용량 모니터(2026-12-23) | 세션과 직접 시킨 일의 중단 기능 전부 제거, 이름을 "사용량 모니터"로 변경. 자동 작업의 새 시작 제한과 작업 추천은 유지. 시험판 29번([ADR-0032](../decisions/ADR-0032-usage-monitor-only.md), [계획](../plans/active/0.17.0-usage-monitor.md)) |
+| 사용량 모니터(2026-12-23) | 세션과 직접 시킨 일의 중단 없음. 알림, 추천, 자동 작업의 새 시작 제한만 유지([ADR-0032](../decisions/ADR-0032-usage-monitor-only.md)) |
+| CI 속도(2026-12-24) | 시험 삭제 없이 단축. PR은 관련 시험만, 전체 시험은 병합 뒤 `develop`과 시험판 게시 전([계획](../plans/active/0.17.0-ci-speed.md)) |
+| HCT112-002(2026-12-24) | 지휘 세션이 종료 결정. 검증할 기능이 0.17.0에서 사라짐([상세](../plans/backlog/0.12.0-deferred-host-acceptance.md)) |
 
-## 2. 지난 세션에서 끝난 것
+## 2. 지난 갱신 뒤 병합된 것(2026-12-24)
 
-- 시험판 28번 공개와 Windows PC 설치(#571, 백업 `F:\hive-backups\2026-12-23-0.17.0-test.28`). 꺼져 있던 감시기가 저절로 시작. OV170-249·250·252 완료([기록](../research/overhaul/OV170-251.md))
-- 병합 순서를 한 세션이 조율: #572·#571·#578·#580·#579·#581 병합. 이어서 #570(`wrap-up` Skill)과 #575(프로젝트 기능 전부 켜기) 병합. 이 파일을 담은 #582가 마지막
-- 28번 검토: 측정 실패의 작업 중단 0회와 오류 Discord 알림 0건, 새 알림 문구를 #571 코드에서 확인. 실제 Discord 모양은 미확인(4.2)
-- 시험판 27번 공개와 Windows PC 설치(백업 `F:\hive-backups\2026-12-23-0.17.0-test.27`). Claude 플러그인이 새 사본으로 바뀐 것 확인
-- 병합: #539·#559·#545·#561·#530, 후속 목록 정비 #563, 맥 검사의 맥 로컬 이전 #564
-- 결정: 상태 문서 네 개를 `docs/state/`에 모음. 로컬 작업은 `local-windows`·`local-mac` 이슈로 구분. 맥에서 자동 시작 없음. 배포용 애플 실리콘 파일은 GitHub의 인텔 맥에서 제작(#568)
-- 2026-12-24 새벽: #570·#575·#582·#583 병합 확인. `develop` `1597c5ab5`(#582)까지 전체 CI 통과, `0009dab8a`(#583)는 미확인. OV170-254를 작업자에게 맡겨 PR #584 열림
-- 세션 이름 확인(Windows, Claude 데스크톱 앱): `UserPromptSubmit` 훅의 `sessionTitle`은 Claude Code 기록에는 적히나 앱이 자기 이름으로 덮어씀. 앱의 세션 이름 변경 도구는 작동. 사용자가 직접 연 세션은 미확인. 유지관리자 결정: 데스크톱 앱은 앱 도구, CLI는 훅(OV170-263)
-- 유지관리자 결정(2026-12-24): 작업자는 모델 표의 tier 2만 사용, 지휘 세션은 tier 1. 사용량 때문에 낮은 tier만 가능하면 낮춰 돌리지 않고 미룸
+"29번 확인"은 코드가 병합됐고 시험판 29번을 설치한 뒤의 실제 확인만 남았다는 표시. 확인 내용은 계획 항목의 `reason`.
 
-## 3. 시작 순서
+| PR | 항목 | 내용 | 상태 |
+| --- | --- | --- | --- |
+| #584 | OV170-254 | 세션과 직접 시킨 일을 멈추는 코드 제거 | 29번 확인 |
+| #588 | OV170-257 | 지금 할 일과 미룰 일 추천 | 29번 확인 |
+| #595 | OV170-258 | 한도 소진 전 마무리 알림 | 29번 확인. 통과 뒤 Codex·Antigravity 훅 등록 구현 |
+| #602 | OV170-255 | 사용량 모니터로 이름 변경, 설정 이전 | 29번 확인 |
+| #604 | OV170-256 | 없앤 기능의 문서 정리 | 29번 설치 뒤 지침 07 변경 |
+| #589 | OV170-260 | Codex 플러그인 목록 멈춤 | 29번 확인 |
+| #594 | OV170-246 | 사용량을 잴 수 없는 환경의 자동 작업 통과 | 29번 확인 |
+| #601 | OV170-248 | 호스트 버전 안내와 갱신 질문 | 29번 확인 |
+| #597 | OV170-263 | 세션 제목의 `[orchestrator]` 표시 | 29번 확인 |
+| #592 | OV170-231 | 폐기한 지식 가져오기 | 맥에서 29번 확인 |
+| #598 | OV170-272 | 클라우드 동기화의 합치기 판정 | OV170-231 완료 뒤 완료 처리 |
+| #600 | OV170-241 | 낡은 Claude Skill 복사본. 기록만 추가 | 다른 PC의 확인 |
+| #607 | OV170-103 | 갱신 실패 안내의 기록과 작은 수정 | 29번 갱신 행렬과 실제 세션 확인 |
+| #591 | OV170-265 | 다른 활성 세션 조율 | 완료 |
+| #593 | OV170-266 | `hive session slot watch` | 완료 |
+| #603 | OV170-286 | CI 작업 분할. 35–41분에서 14–19분 | 완료 |
+| #605 | OV170-290 | `autonomous-workflow`의 결정·질문 규칙 | 완료 |
+| #587, #599 | OV170-262 | 매 차례 진행률 보고 | 완료 |
+| #586 | OV170-271–285 | 클라우드 지식 동기화 계획 | 구현 중 |
+| #590 | - | 조사부터 세 호스트를 확인하는 규칙 | 완료 |
+| #596 | OV170-267 | `wrap-up`의 PC 종료 안내 계획 | PR #610 |
 
-1. 최신 `develop`을 받고 PR #584(OV170-254)의 CI와 작업자 최종 보고 확인. 작업 폴더 `.claude/worktrees/busy-archimedes-ba90aa`, 브랜치 `feature/usage-monitor-remove-stops`
-2. #584 검토: 지시 범위 밖 변경 여부(계획 문서는 기록 연결 한 줄만 허용), UM-1–UM-4 근거, 이 PC 전체 묶음에서 시간 초과한 `test_setup_console_interrupt`가 CI의 Windows 검사에서 통과하는지. 통과하면 병합하고 진행률 보고
-3. 자리 기록 넘겨받기: 저장소 폴더에서 `hive session slot status` 뒤 `takeover --previous-owner-ended`(앞 지휘 세션이 끝난 것을 세션 목록에서 확인한 뒤). 1세대 자리 1번이 OV170-254(`pr-open`)를 잡고 있음. 병합·작업 폴더 삭제·브랜치 삭제·작업자 세션 보관 뒤 `release`
-4. 병합 뒤 문서 작업자 하나로 `CURRENT.md`·`PLAN.md` 갱신, 이어서 OV170-257·255·256을 나눠 진행하고 257 뒤 258
-5. 4.1의 24시간 측정 결과 확인
+## 3. 진행 중(2026-12-24 15:15 KST)
+
+시작할 때 `gh pr list`로 다시 확인. 병합은 한 번에 하나씩.
+
+| PR | 항목 | 내용 | 상태 |
+| --- | --- | --- | --- |
+| #606 | OV170-287 | PR에서는 관련 시험만 실행 | `develop`과 충돌 |
+| #608 | OV170-292 | `orchestrator-cloud`가 `orchestrator` 규칙만 인용 | 열림. #618보다 먼저 병합 |
+| #618 | OV170-293 | 작업자 질문을 지휘 세션에 모음 | 열림. #608의 변경 포함 |
+| #620 | OV170-294 | 시작할 수 있는 작업을 바로 배정하는 규칙 | 열림. 출시 노트 번호가 #619와 겹침 |
+| #610 | OV170-267 | `wrap-up` 마지막의 PC 종료 안내 | 열림 |
+| #612 | OV170-273 | Supabase 통신과 접속 key 보관 | 열림 |
+| #613 | OV170-240 | 선을 넘은 사용량을 초기화까지 유지 | 열림 |
+| #615 | OV170-247 | 자리 예약 없는 작업자 시작 거부 | 열림 |
+| #617 | OV170-291 | 제거 전 중복 확인 삭제, Windows 화면 시험 | 열림 |
+| #611 | OV170-088·089·090 | 업그레이드 계약의 남은 일 | 초안, `develop`과 충돌 |
+| #616 | OV170-288·289 | 느린 시험 개선과 빌드 공유 측정 | 초안 |
+| #619 | OV170-232 | macOS·Linux 사용량 모니터 | 초안 |
+| #609 | OV170-287 | CI 시간 측정용 임시 PR | 병합 금지. 측정 뒤 닫기 |
+
+- PR 없이 진행 중: OV170-295(`feature/plan-ready-command`, 완료 때만 필요한 선행 항목의 표기), OV170-279(클라우드 요금제와 비용 차단)
+- 규칙 변경 중: `autonomous-workflow`와 `orchestrator`. OV170-290은 병합, 292–295는 진행 중. OV170-295가 끝나면 새 표기에 맞춰 계획 항목 재확인
 
 ## 4. 할 일(순서대로)
 
-### 4.1 24시간 측정 (기한 있음)
+### 4.1 24시간 측정과 29번 설치(기한 있음)
 
-- Windows PC에서 2026-12-23 22:33 KST 시작. 2026-12-24 22:33 KST 이후 `hive usage monitor status`로 끊김 확인 뒤 [#484](https://github.com/gvm1229/aigent-hive/issues/484)에 기록하고 OV170-230 완료 처리. 전체 기한 2026-12-27 15:00 KST
-- 측정 중에는 PC와 Codex 앱을 켜 두고, 이 PC에 새 시험판 설치 금지. 끊기면 늦어도 **2026-12-26 15:00 KST** 전에 다시 시작
+- 측정 프로세스는 2026-12-23 22:33 KST에 시작한 뒤 재시작 없음. 상태 파일의 끊김 없는 관측은 23:25:16 KST부터
+- 따라서 이 PC의 새 시험판 설치는 **2026-12-24 23:25 KST** 뒤. 그전까지 PC와 Codex 앱을 켜 두고 측정 프로세스 유지
+- 그 뒤 `hive usage monitor status --output json`의 `resumed_at` 변화와 새 사고 기록을 확인하고 [#484](https://github.com/gvm1229/aigent-hive/issues/484)에 기록. 끊겼으면 늦어도 **2026-12-26 15:00 KST** 전에 다시 시작. 전체 기한 2026-12-27 15:00 KST
+- `monitoring_verified`는 28번에서 항상 `false`. 29번 설치 뒤 `true` 확인까지가 OV170-230의 완료 조건
 
-### 4.2 함께 확인할 것
+### 4.2 시험판 29번
 
-- OV170-251의 남은 확인: 28번 설치 뒤 새로 연 Claude Code 세션의 값, 실제 Discord 채널에서 세 도구 알림의 모양
-- Codex CLI 0.179.0의 `codex plugin list --json`이 60초 안에 답하지 않아 Codex가 `unverified`. 답이 돌아오면 `hive update`를 한 번 더 실행
+1. 열린 PR 병합 뒤 후보 제작과 공개. 공개가 끝날 때까지 제품 파일을 바꾸는 PR 병합 금지
+2. 백업 뒤 `hive update`로 설치. 설정 이름 이전과 측정 지속 확인
+3. 2절의 "29번 확인" 항목 실행. 새 Claude Code 세션과 새 Codex 세션 필요
+4. 지침 07의 이름과 명령(`hive usage check`)을 바꾸고 문서 시험의 예외 삭제(OV170-256)
+5. OV170-251의 남은 확인: 새로 연 Claude Code 세션의 값, 실제 Discord 채널에서 세 도구 알림의 모양
 
-### 4.3 다음 구현
+### 4.3 맥에서 할 일
 
-| 항목 | 일 |
-| --- | --- |
-| OV170-254 → 257 → 258 → 255 → 256 | 사용량 모니터 전환([계획](../plans/active/0.17.0-usage-monitor.md)). 시험판 29번, 가장 먼저 진행. 254는 PR #584 검토 대기 |
-| OV170-263 | Claude Code 세션 이름에 `[orchestrator]` 표시. 계획과 설계는 `feature/orchestrator-progress-report` 브랜치의 PR이 `develop`에 들어온 뒤 시작. 사용량 코드와 겹치지 않아 254 뒤 항목과 함께 진행 가능 |
-| OV170-246 | 잴 수 없는 환경의 자동 작업자 통과(D6) |
-| OV170-247 | 자리 예약 없이 시작한 작업자까지 세고 제한 |
-| OV170-248 | 호스트 프로그램 버전 안내와 자동 갱신 제안 |
-| OV170-260 | Codex 목록 명령이 멈춰 28번 갱신이 Codex를 건너뛴 문제 |
-| OV170-231 | 다른 컴퓨터에서 폐기한 지식의 가져오기 충돌 |
-| OV170-232 | macOS·Linux 사용량 감시기. 완료 표시는 OV170-230 뒤 |
+유지관리자가 맥에서 세션을 연 때만 실행. [#565](https://github.com/gvm1229/aigent-hive/issues/565)와 다른 `local-mac` 이슈, OV170-231의 가져오기 재확인(충돌 0개), #613 병합 뒤 OV170-240 확인.
 
-### 4.4 맥에서 할 일
-
-유지관리자가 맥에서 세션을 연 때만 실행. [#565](https://github.com/gvm1229/aigent-hive/issues/565)와 다른 `local-mac` 이슈. 28번 후보(run 51335115236)의 `--candidate-run` 확인 요청은 #565에 등록 완료.
-
-### 4.5 나머지와 정식판 준비
+### 4.4 나머지와 정식판 준비
 
 - OV170-201: 새 신뢰 파일 3개가 `develop`에 있음. 계획의 확인 단계를 실행해 완료 처리
 - 남은 항목은 [CURRENT](CURRENT.md) 목록대로. Windows PC 확인은 `local-windows` 이슈에 정리
 - [업데이트 경로 감사](../plans/active/0.17.0-update-path-audit.md)의 정식판 전 필수 결함
+- 갱신 행렬 밤 실행 실패 [#614](https://github.com/gvm1229/aigent-hive/issues/614) 확인
 - `release-publish.yml`의 npm 대기 6분이 짧았던 문제
 - 정식판 전: 맥 검사 두 가지와 `macos-hosted-checks.yml` 통과([규칙](../../.agents/directives/references/local-ci.md))
 - `main` 병합 뒤: 모델 표 동기화 workflow 1회 실행과 `hive roster models --refresh` 확인(OV170-243), 실행기 부족 자동 재시도(`ci-runner-retry.yml`) 작동 확인
 
 ## 5. 유지관리자에게 할 질문(답을 기다리지 않고 진행)
 
-1. overclock을 켤지
-2. Codex에도 요청마다 응답 언어를 알리는 훅을 넣을지
-3. [재작성 계획](../plans/active/solid-rewrite.md) 전체를 0.17.0 정식판 앞으로 옮길지. 결정 전 시작 금지
+지휘 세션이 자율 단계 끝에 한 번에 질문. 괄호는 답이 없을 때 유지하는 지금 동작.
+
+1. 사용량을 잴 수 없을 때 자동 재개와 반복 작업을 계속 실행할지(경고 뒤 계속)
+2. 저장된 남은 사용량 기준을 새 자동 작업의 하한으로도 쓸지(함께 사용)
+3. 사용량 모니터 훅이 반복하는 옛 하한 안내를, 판정이 바뀔 때만 나오는 새 추천으로 교체할지(옛 문구 반복)
+4. Codex와 Antigravity도 사용량을 잴 수 없을 때 새 자동 작업을 통과시킬지(Claude만 통과)
+5. 20%와 3% 알림에서 답한 "계속"을 유료 사용 허락으로도 볼지(유료 사용은 따로 질문)
+6. 설정 `stop_remaining_percent`와 옵션 `--stop-used-percent`의 이름을 바꿀지. 이름은 "stop"이지만 멈추는 기능 없음(이름 유지)
+7. Hive가 빈 MongoDB Atlas 프로젝트를 직접 만들어도 되는지(금지. 무료 요금제인지 확인 불가)
+8. 로그인이 만료돼 요금제를 다시 읽지 못할 때 동기화를 얼마나 계속할지(90일)
+9. Codex에도 요청마다 응답 언어를 알리는 훅을 넣을지(없음)
+10. [재작성 계획](../plans/active/solid-rewrite.md) 전체를 0.17.0 정식판 앞으로 옮길지(시작 금지)
 
 ## 6. 알아둘 함정
 
-- 여러 세션이 같은 번호를 골라 두 번 충돌. 새 번호를 쓰기 전에 열린 PR의 브랜치까지 검색. 다음 빈 번호는 계획 `OV170-264`(261–263·270은 사용 중), 출시 노트 `SCOPE-73`(71은 OV170-262, 72는 #584)·`COMPAT-19`
-- 시험판 공개가 끝날 때까지 제품 파일을 바꾸는 PR 병합 금지. 시험 의도에 기록한 제품 지문이 달라져 공개 검사에서 거부
+- 여러 세션이 같은 번호를 골라 충돌한 적이 있음. 새 번호를 쓰기 전에 열린 PR의 브랜치까지 검색. 2026-12-24 15:15 KST 기준 다음 빈 번호는 계획 `OV170-297`, 출시 노트 `SCOPE-88`·`COMPAT-23`. `SCOPE-87`은 #619와 #620이 함께 사용하므로 나중에 병합하는 쪽의 번호 변경 필요
 - `CURRENT.md`·`PLAN.md`를 고치는 PR은 하나씩 병합. 집계가 매번 충돌하며 합친 뒤 다시 생성
-- 저장소 기본 폴더는 병합이 끝난 `feature/natural-korean-upstream`에 있음. 여러 세션이 함께 쓰므로 작업은 새 작업 폴더에서 진행. `.claude/worktrees/persistent-mode-plan`에는 커밋하지 않은 옛 계획 초안 3개가 있어 삭제 전 확인 필요
-- 지침 파일을 고치면 `python3 scripts/check-agent-directives.py` 필수. 문서만 바꾼 PR의 CI는 이 검사를 건너뛰어 병합 뒤 `develop`에서야 실패(#557에서 발생). 이제 `dev-check.py quick`에 포함
+- 완료 표시는 선행 항목이 모두 완료여야 가능. OV170-254는 251을, 272는 231을 기다림
+- 저장소 기본 폴더는 여러 세션이 함께 사용. 작업은 새 작업 폴더에서 진행. `.claude/worktrees/persistent-mode-plan`에는 커밋하지 않은 옛 계획 초안 3개가 있어 삭제 전 확인 필요
+- Windows PC에서 PR과 무관하게 실패하는 계약 시험: `test_update_interaction`의 넘김 뒤 설정 재개 시험(`hive uninstall --confirm` 30초 초과). 수정은 #617. `test_setup_console_interrupt`의 시간 초과는 #604로 해결된 것을 #617에서 확인
+- 계획 조각의 크기 상한은 32KiB. `0.17.0-orchestrator-skill.md`·`0.17.0-usage-auto.md`·`0.17.0-autonomous-loop.md`는 남은 자리가 수백 바이트뿐이라 새 항목 추가 전 정리 필요
+- 지침 파일을 고치면 `python3 scripts/check-agent-directives.py` 필수. `dev-check.py quick`에 포함
 - 지침의 사실 문서 지문은 `python3 scripts/repin-fact-sources.py`, 계획 상태는 `python3 scripts/check-plan-state.py --write`로 갱신
-- `hive-cli`는 실행 파일 전용이라 시험은 `cargo test -p hive-cli --bins`. 이 Mac에서는 Claude Code 샌드박스 밖에서 실행
-- 이 Mac에만 있는 시험 문제: `test_static_contracts`는 PIL 필요, `test_korean_language_core`는 `HIVE_BIN` 필요, `test_agents_symlink_is_rejected_before_external_fifo_read`는 컴퓨터가 바쁘면 시간 초과, `test_comparison_argument_contract_keeps_readonly_help_and_exact_user_scope`는 macOS에서 실패
+- `hive-cli`는 실행 파일 전용이라 시험은 `cargo test -p hive-cli --bins`. 유지관리자 맥에서는 Claude Code 샌드박스 밖에서 실행
+- 유지관리자 맥에만 있는 시험 문제: `test_static_contracts`는 PIL 필요, `test_korean_language_core`는 `HIVE_BIN` 필요, `test_comparison_argument_contract_keeps_readonly_help_and_exact_user_scope`는 실패
 - 고친 지침이나 `.github` 설정을 읽는 시험이 여러 묶음에 흩어져 있음. PR 전에 문서·출시 묶음 전체와 `test_hive_skills`·`test_static_contracts` 실행(#564에서 두 번 실패)
 - GitHub의 애플 실리콘 맥은 배정까지 몇 시간씩 걸림. 일상 검사에 맥 작업 재추가 금지
-- 시험판 26번에서는 이 결함으로 전달한 사용량이 무시될 가능성: 오래된 직접 측정값이 있는 세션. 수정은 #555
+- 맥에 설치된 시험판 26번은 오래된 직접 측정값이 있는 세션에서 전달한 사용량을 무시할 가능성. 수정은 #555
 - `~/.agents/skills/`에 남은 `team-execution`·`multi-goal` 사본은 0.17.0 시험판이 쓴 것으로, 갱신해도 자동 정리되지 않음(#553의 알려진 한계)
-- 커밋 메시지·PR 본문에 AI 작성 표시 금지. 사용자 자료를 바꾸기 전 백업(이 Mac `~/hive-backups/`, Windows PC `F:\hive-backups\`)
+- 커밋 메시지·PR 본문에 AI 작성 표시 금지. 사용자 자료를 바꾸기 전 백업(맥 `~/hive-backups/`, Windows PC `F:\hive-backups\`)
