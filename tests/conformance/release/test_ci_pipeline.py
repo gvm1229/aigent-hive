@@ -542,6 +542,45 @@ class CargoShards(unittest.TestCase):
                 self.run_shard(shard, "a: test\n")
 
 
+class SharedHive(unittest.TestCase):
+    shared = load("shared-hive.py")
+
+    def test_only_the_binary_of_this_commit_and_system_with_the_described_bytes_is_installed(self) -> None:
+        shared = self.shared
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            built = root / "target" / "debug" / shared.NAME
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b"binary one")
+            folder = root / "target" / "shared-hive"
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}):
+                record = shared.pack(folder, root=root)
+                self.assertEqual(record["commit"], "a" * 40)
+                built.unlink()
+                self.assertEqual(shared.install(folder, root=root).read_bytes(), b"binary one")
+                (folder / shared.NAME).write_bytes(b"binary two")
+                with self.assertRaisesRegex(shared.SharedHiveError, "SHA-256"):
+                    shared.install(folder, root=root)
+                (folder / shared.NAME).write_bytes(b"binary one")
+                for key, value in (("system", "Other"), ("schema_version", 2), ("file", "other"), ("commit", "")):
+                    with self.subTest(key=key):
+                        (folder / shared.RECORD).write_text(json.dumps({**record, key: value}), encoding="utf-8")
+                        with self.assertRaisesRegex(shared.SharedHiveError, key):
+                            shared.install(folder, root=root)
+                (folder / shared.RECORD).write_text(json.dumps(record), encoding="utf-8")
+                shared.install(folder, root=root)
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "b" * 40}), \
+                    self.assertRaisesRegex(shared.SharedHiveError, "commit"):
+                shared.install(folder, root=root)
+            environment = {key: value for key, value in os.environ.items() if key != "GITHUB_SHA"}
+            with mock.patch.dict(os.environ, environment, clear=True), \
+                    self.assertRaisesRegex(shared.SharedHiveError, "GITHUB_SHA"):
+                shared.install(folder, root=root)
+            (folder / shared.RECORD).unlink()
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}), self.assertRaises(shared.SharedHiveError):
+                shared.install(folder, root=root)
+
+
 class NextestFreeWorkflow(unittest.TestCase):
     """Target of the shard command-line test: exactly two quick tests."""
 
@@ -631,6 +670,29 @@ class WorkflowShape(unittest.TestCase):
         # One Windows job keeps the default folder on drive C, with its short path name.
         self.assertNotIn("hive-tests", str(self.workflow["jobs"]["platform-smoke"]))
 
+    def test_conformance_jobs_test_the_one_binary_the_build_job_made(self) -> None:
+        jobs = self.workflow["jobs"]
+        build = str(jobs["build"]["steps"])
+        self.assertIn("cargo build --bin hive --all-features --locked", build)
+        self.assertIn("scripts/ci/shared-hive.py pack", build)
+        self.assertEqual((jobs["build"]["runs-on"], jobs["conformance"]["runs-on"]), ("ubuntu-latest",) * 2)
+        self.assertEqual(jobs["build"]["if"], jobs["conformance"]["if"])
+        self.assertEqual(jobs["conformance"]["needs"], ["changes", "build"])
+        self.assertNotIn("cargo build", str(jobs["conformance"]["steps"]))
+        # Exactly the rows that start the CLI download and check the shared binary.
+        shared = [step for step in jobs["conformance"]["steps"]
+                  if "download-artifact" in str(step.get("uses")) or "shared-hive.py install" in str(step.get("run"))]
+        self.assertEqual([step["if"] for step in shared], ["matrix.build"] * 2)
+        # Windows builds in each job: the wait for a shared build costs more than it saves.
+        self.assertIn("cargo build --bin hive --all-features --locked", str(jobs["conformance-windows"]["steps"]))
+
+    def test_the_rust_cache_generation_changes_with_the_cargo_profiles(self) -> None:
+        # The cache key of Swatinem/rust-cache does not include Cargo.toml profile settings. After
+        # a profile change, give RUST_CACHE_GENERATION in ci.yml a new value and record both here.
+        profiles = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]
+        digest = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual((self.workflow["env"]["RUST_CACHE_GENERATION"], digest), ("2", "366ce9a564d0fbca"))
+
     def test_the_gate_waits_for_every_other_job(self) -> None:
         jobs = self.workflow["jobs"]
         # transfer-consume needs transfer-produce, so its result covers both. The report runs after the gate.
@@ -650,7 +712,7 @@ class WorkflowShape(unittest.TestCase):
 
     def test_gate_accepts_a_job_left_out_and_refuses_a_failed_one(self) -> None:
         names = [name for name in self.workflow["jobs"]["protected-merge-gate"]["env"] if name != "CHANGES"]
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 9)
         self.assertEqual(self.gate(), 0)
         self.assertEqual(self.gate(**dict.fromkeys(names, "false skipped")), 0)
         for name in names:
