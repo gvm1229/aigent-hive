@@ -188,8 +188,8 @@ class Phase6StaticContracts(unittest.TestCase):
             workflow["concurrency"],
             {
                 "group": "ci-${{ github.workflow }}-${{ github.event_name }}-"
-                         "${{ github.event_name == 'push' && github.sha || github.head_ref }}",
-                "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+                         "${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}",
+                "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
             },
         )
         jobs = workflow["jobs"]
