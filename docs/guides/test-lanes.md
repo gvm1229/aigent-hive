@@ -11,7 +11,7 @@
 - Rust 정적 검사: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
 
 모든 Python `test_*.py`: 하나의 lane 배정. 누락·중복·존재하지 않는 module: 실행 전 실패.
-새 module: 대장 배정과 owner·contract·release gate 기록 필수. 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
+새 module: 대장 배정과 owner·contract·release gate 기록 필수. PR에서 고를 수 있게 `tests/conformance/test-links.json`에 읽는 경로도 기록([변경 분류](ci-pipeline.md#변경-분류)). 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
 동시에 실행할 수 없는 module: 대장의 `serial` 목록에 추가. 나머지가 끝난 뒤 하나씩 실행하며 생략 없음.
 현재 3개: `test_usage_control`, `test_source_draft_devlog`, `security.test_usage_monitor`. 몇 초의 제한 시간 자체를 확인하는 시험.
 
