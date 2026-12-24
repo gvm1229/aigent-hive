@@ -400,6 +400,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "If the app can rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "
                 '"self"`), put `[orchestrator] ` before your own title once; leave it if already there',
                 "Codex and Antigravity titles stay unchanged",
+                # OV170-247: the Claude hook refuses a worker start without a ticket; claim and retry.
+                "A worker's brief must carry its ticket; one that writes nothing, the line `hive-slot: read-only`",
+                "refuses a start with neither (`hive.slot-ticket-required`): claim, add the ticket, start again",
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
@@ -491,7 +494,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         """OV170-292: the check itself fails on a copied orchestrator sentence."""
         orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
         cloud = flat_skill(SKILL_ROOT, "orchestrator-cloud")
-        copied = cloud + " Refill a freed slot at once, the documentation worker first after a merge."
+        copied = cloud + " Refill at once, the documentation worker first after a merge."
         self.assertEqual(restated_runs(cloud, orchestrator), [])
         self.assertNotEqual(restated_runs(copied, orchestrator), [])
 
@@ -561,11 +564,11 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             slots = text.split("## 5. Slots and ledger", 1)[1].split("## 6.", 1)[0]
             for section, rule in (
                 # C: every open item is sorted from the plan files, with one exact meaning of "ready".
-                (slots, "at start and every wake sort all open items of the plan files, never from memory: ready, "
-                        "blocked, the user's, waiting only for outside evidence (as a check after install), running or "
-                        "finished in the ledger."),
-                (slots, "Ready: all start prerequisites complete, no other group fits."),
-                (slots, "Prefer a command for this set if the project or Hive has one."),
+                (slots, "at start and every wake sort all open items of the plan files, not memory: ready, "
+                        "blocked, the user's, awaiting only outside evidence (as a check after install), running or "
+                        "done in the ledger."),
+                (slots, "Ready: all start prerequisites done, no other group fits."),
+                (slots, "Prefer a command for it."),
                 (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
                 (slots, "Tasks that unblock others go first."),
                 # C: the closed list of reasons; a possible file conflict is not on it.

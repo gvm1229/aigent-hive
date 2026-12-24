@@ -44,6 +44,9 @@ pub(crate) mod context;
 #[path = "slot_dashboard.rs"]
 mod dashboard;
 
+#[path = "slot_start.rs"]
+pub(crate) mod start;
+
 #[path = "slot_watch.rs"]
 mod watch;
 
@@ -1339,6 +1342,10 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         .collect();
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let capacity = record.checkout.capacity(&limit);
+    let unticketed = start::unticketed_starts(
+        record.root,
+        current.as_ref().and_then(|current| current.owner.as_ref()),
+    );
     let mut data = json!({
         "ledger": record.checkout.ledger(),
         "shared_from_main_checkout": record.checkout.main != record.checkout.target,
@@ -1352,6 +1359,7 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         "slots": slots,
         "done_full_records": record.done_records()?.len(),
         "done_trimmed_records": record.trimmed()?.len(),
+        "unticketed_starts": unticketed,
     });
     let mut message = format!(
         "generation {generation} ({generation_state}); {} of {capacity} slots held",

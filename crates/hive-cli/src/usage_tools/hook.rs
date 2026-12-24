@@ -5,13 +5,16 @@
 //! session (automatic work) is judged (OV170-234, decision D2): a permit from
 //! `hive usage authorize --kind subagent` for this session lets it start, and otherwise that one
 //! call is denied only when a measured value is past the user's line before that limit resets.
-//! The denial never ends the turn. Usage unknown lets it start with a one-line notice. Spending
-//! a permit is the one write the hook makes; it never senses or sends anything. A Claude hook
+//! The denial never ends the turn. Usage unknown lets it start with a one-line notice. Before
+//! that, a worker start goes through the slot check (OV170-247, `session/slot_start.rs`). The
+//! hook writes only a spent permit and that check's start count; it never senses or sends
+//! anything. A Claude hook
 //! input that carries `rate_limits` is read as it is; without the field the stored reading
 //! answers (OV170-240). A session whose check `hive usage session --action disable` turned off
 //! always passes.
 use super::reading::{self, Limit, ToolReading};
 use super::{effective_limits, evaluate, korean, load_config, tool_name, Verdict};
+use crate::session::StartGate;
 use crate::usage_control::AutoView;
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use hive_core::usage_policy::auto::{AutoBlock, AutoDecision, AutoWindow};
@@ -279,21 +282,20 @@ pub(crate) fn judge_stored(
     Some(decision.hold_at_threshold(&windows, view.five_hour_threshold, None))
 }
 
-/// The stored reading with the `rate_limits` of the hook input on top (OV170-240). Hive
-/// found no official description of that field for hooks, so an absent, unknown or already reset value is
-/// ignored. The hook only uses it for this answer; it stores nothing.
-fn with_hook_limits(
-    event: Event,
-    input: &Value,
-    stored: Option<ToolReading>,
+/// The `rate_limits` of a Claude hook input as a reading (OV170-240). The official hook
+/// reference does not list that field (read 2026-12-24), so an absent, unknown or already reset
+/// value is ignored.
+pub(crate) fn hook_limits(
+    tool: SelectedHost,
+    rate_limits: &Value,
     now: u64,
 ) -> Option<ToolReading> {
-    if event.tool() != SelectedHost::Claude {
-        return stored;
+    if tool != SelectedHost::Claude {
+        return None;
     }
-    let mut given = ToolReading::new(event.tool().as_str(), "claude-hook-input", now);
+    let mut given = ToolReading::new(tool.as_str(), "claude-hook-input", now);
     for (limit, name) in [(Limit::FiveHour, "five_hour"), (Limit::Weekly, "seven_day")] {
-        let window = &input["rate_limits"][name];
+        let window = &rate_limits[name];
         let (Some(used), Some(resets_at)) = (
             window["used_percentage"].as_f64(),
             window["resets_at"].as_u64().filter(|reset| *reset > now),
@@ -302,9 +304,20 @@ fn with_hook_limits(
         };
         given = given.with_limit(limit, (100.0 - used).max(0.0), resets_at);
     }
-    if given.limits.is_empty() {
+    (!given.limits.is_empty()).then_some(given)
+}
+
+/// The stored reading with the `rate_limits` of the hook input on top. The hook only uses it for
+/// this answer; it stores nothing.
+fn with_hook_limits(
+    event: Event,
+    input: &Value,
+    stored: Option<ToolReading>,
+    now: u64,
+) -> Option<ToolReading> {
+    let Some(mut given) = hook_limits(event.tool(), &input["rate_limits"], now) else {
         return stored;
-    }
+    };
     // A limit the input leaves out keeps its stored value while that value can still count.
     if let Some(stored) = stored {
         let fresh = !stored.stale(now);
@@ -317,9 +330,40 @@ fn with_hook_limits(
     Some(given)
 }
 
-/// Decide one hook answer from the saved setup, the hook input and the stored reading.
+/// Decide one hook answer: first the slot check of a worker start (OV170-247), which holds
+/// whatever the usage settings are, then the usage judgment.
 pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) -> Value {
-    let Some(config) = load_config(user_root) else {
+    let config = load_config(user_root);
+    let gate = if event.starts_subagent(input) {
+        let korean = config.as_ref().is_some_and(korean);
+        crate::session::judge_start(event.tool().as_str(), input, user_root, korean, now)
+    } else {
+        StartGate::Pass
+    };
+    match gate {
+        StartGate::Pass => usage(event, config, input, user_root, now),
+        StartGate::Refuse(reason) => deny(&reason),
+        StartGate::Notice(line) => {
+            let mut answer = usage(event, config, input, user_root, now);
+            let line = match answer["systemMessage"].as_str() {
+                Some(usage) => format!("{line} · {usage}"),
+                None => line,
+            };
+            answer["systemMessage"] = json!(line);
+            answer
+        }
+    }
+}
+
+/// The usage judgment from the saved setup, the hook input and the stored reading.
+fn usage(
+    event: Event,
+    config: Option<UserSetupConfig>,
+    input: &Value,
+    user_root: &Path,
+    now: u64,
+) -> Value {
+    let Some(config) = config else {
         return event.pass();
     };
     let tool = event.tool();
@@ -365,7 +409,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         _ => (None, None),
     };
     // Drain stdin so the host never blocks on a full pipe. Only the tool name, session ID,
-    // folder and `rate_limits` are read from it.
+    // folder, `rate_limits` and, for a worker start, its brief are read from it; the brief is
+    // searched for a slot ticket and never stored.
     let mut sink = Vec::new();
     let _ = std::io::stdin()
         .take(MAX_INPUT_BYTES)

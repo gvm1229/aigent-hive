@@ -3,11 +3,14 @@
 //! Use inside one Claude limit window only grows, so an old reading at or below the line still
 //! says the line is crossed. An old reading above the line says nothing about now. This is read
 //! only when there is no usable current measurement; a newer reading always wins.
-use super::{auto_mode, read_claude_capture, relay, InstalledUsageConfig, SessionBinding};
+use super::{
+    auto_mode, read_claude_capture, relay, ClaudeCapture, ClaudeCaptureWindow,
+    InstalledUsageConfig, SessionBinding,
+};
 use crate::run::PinnedTarget;
 use crate::usage::{self, NormalizedSnapshot, SensorError};
 use hive_core::usage_policy::UsageSnapshot;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The windows of this session's last readings that crossed the user's line and have not reset
 /// yet, or `None`.
@@ -42,14 +45,7 @@ pub(super) fn crossing(
                 continue;
             }
             seen.push(window.name);
-            let single = NormalizedSnapshot {
-                expires_at: window.resets_at,
-                windows: vec![window.clone()],
-                ..reading.clone()
-            };
-            if auto_mode::decide(&config.auto_view, "claude", &single, now)
-                .is_ok_and(|decision| decision.block.is_some())
-            {
+            if past_line(&config.auto_view, &reading, window, now) {
                 windows.push(window.clone());
             }
         }
@@ -63,6 +59,58 @@ pub(super) fn crossing(
         model_windows_read: false,
         ..newest
     })
+}
+
+/// Whether this one window of `reading` is past the user's line.
+fn past_line(
+    view: &auto_mode::AutoView,
+    reading: &NormalizedSnapshot,
+    window: &usage::NormalizedWindow,
+    now: u64,
+) -> bool {
+    let single = NormalizedSnapshot {
+        expires_at: window.resets_at,
+        windows: vec![window.clone()],
+        ..reading.clone()
+    };
+    auto_mode::decide(view, "claude", &single, now).is_ok_and(|decision| decision.block.is_some())
+}
+
+/// Claude Code may leave out one limit of a new capture on its own. A window of this session's
+/// previous capture that is past the user's line and has not reset stays in the new one.
+pub(super) fn keep_omitted(
+    target: &PinnedTarget,
+    binding: &SessionBinding,
+    capture: &mut ClaudeCapture,
+    view: impl FnOnce() -> Option<auto_mode::AutoView>,
+) {
+    let now = capture.received_at_unix_seconds;
+    let Ok(previous) =
+        read_claude_capture(target, binding, UNIX_EPOCH + Duration::from_secs(now), true)
+    else {
+        return;
+    };
+    let omitted = previous
+        .windows
+        .iter()
+        .filter(|window| capture.windows.iter().all(|new| new.name != window.name))
+        .collect::<Vec<_>>();
+    if omitted.is_empty() {
+        return;
+    }
+    let Some(view) = view() else {
+        return;
+    };
+    for window in omitted {
+        if past_line(&view, &previous, window, now) {
+            capture.windows.push(ClaudeCaptureWindow {
+                name: window.name.to_owned(),
+                window_minutes: window.window_minutes,
+                remaining_percent: window.remaining_percent,
+                resets_at_unix_seconds: window.resets_at,
+            });
+        }
+    }
 }
 
 /// The same values with the expiry a reading of their age has.

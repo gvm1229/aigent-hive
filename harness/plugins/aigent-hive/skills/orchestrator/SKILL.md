@@ -75,10 +75,9 @@ the project's token-budget and isolation rules: own worktree, branch and build o
 - Writing slots: `claim` applies the user's cap (default 3), cut by project and usage monitor. Up to
   2 read-only helpers are extra. Never run `hive overclock on`; only the overclock Skill does, at
   the user's explicit request. While it is on, renew the lease as the overclock Skill says.
-- Ready set: at start and every wake sort all open items of the plan files, never from memory:
-  ready, blocked, the user's, waiting only for outside evidence (as a check after install), running
-  or finished in the ledger. Ready: all start prerequisites complete, no other group fits. Prefer a
-  command for this set if the project or Hive has one.
+- Ready set: at start and every wake sort all open items of the plan files, not memory: ready,
+  blocked, the user's, awaiting only outside evidence (as a check after install), running or done in
+  the ledger. Ready: all start prerequisites done, no other group fits. Prefer a command for it.
 - Fill every free slot up to the cap with ready tasks at once, overclock on or off: empty slots
   delay the plan. Tasks that unblock others go first. While a slot is free, a ready task waits only
   for these reasons, stated each time: a running task heavily rewrites the same core logic; another
@@ -89,22 +88,23 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   nothing, say why (`hive.disk-floor`, `hive.disk-unmeasured`). The Claude plugin measures usage:
   just `claim`. On `hive.usage-relay-required`, do its `next_action`, reclaim in 120s.
 - Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a ticket;
-  size is the brief's scope, `--hard` a hard or tier-raised task. Launch with the ticket in the
-  brief, record the worktree, then `confirm-launch`. `update` moves the state: `running`, `pr-open`,
-  `merging`, `cleanup`, or `uncertain` when unconfirmed. A claimed slot stays held. Workers run
-  `verify` before their first edit and before the PR, and stop without edits when it fails.
+  size is the brief's scope, `--hard` a hard or tier-raised task. A worker's brief must carry its
+  ticket; one that writes nothing, the line `hive-slot: read-only`. The Claude hook refuses a start
+  with neither (`hive.slot-ticket-required`): claim, add the ticket, start again. Then record the
+  worktree and `confirm-launch`. `update` moves the state (`uncertain` when unconfirmed). Workers
+  run `verify` before their first edit and before the PR; on failure they stop without edits.
 - Usage `auto` decides through `claim`: `hive.slot-usage-limit` (fewer slots now; running workers
   keep theirs), `hive.slot-task-too-large` (split into small tasks that merge alone, else defer),
   `hive.slot-task-deferred` (hard task while tiers are lowered: defer, never run it lower),
   `hive.slot-model-limit` (other tier, or wait). Report each refusal or lowered tier and next reset.
-- Free a slot (`release`) after merge (or a checked result), archived worker session, removed
-  worktree and deleted branch. Read the worker's latest report and saved handoff first (`hive run
-  auto-handoff show --target <checkout> --all`), and pass what matters to the next slot's brief: a
-  failed, skipped or unverified item keeps it unarchived until it passes or an open issue or PR
-  tracks it. Never relaunch a finished task; its late notices get no tool calls. Refill a freed slot
-  at once, the documentation worker first after a merge. In the Claude desktop app a turn started by
-  an automated event (worker notice) cannot start a session, and Remote Control hides the fallback
-  card. So in user-started turns start every ready task up to the cap; leave no slot for later.
+- A claimed slot stays held. Free it (`release`) after merge (or a checked result), archived worker
+  session, removed worktree and deleted branch. First read the worker's latest report and handoff
+  (`hive run auto-handoff show --target <checkout> --all`); pass on what matters: a failed, skipped
+  or unverified item keeps it unarchived until it passes or an open issue or PR tracks it. Never
+  relaunch a finished task; its late notices get no tool calls. Refill at once, the documentation
+  worker first after a merge. In the Claude desktop app a turn started by an automated event (worker
+  notice) cannot start a session, and Remote Control hides the fallback card. So in user-started
+  turns start every ready task up to the cap; leave no slot for later.
 
 ## 6. Retries and documents
 Depth 1. Environment failure (start failure, timeout, stop): one retry at the same tier. Quality
