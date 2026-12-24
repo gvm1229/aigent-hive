@@ -426,6 +426,7 @@ hive project upgrade: 프로젝트 Hive 지침 갱신
   --approve-skill-merge <digest>
                                확인한 병합 승인
   --approve-protected <digest> 답변·승인 파일 변경 승인
+  --finish <json>              repair: 파일별 결정으로 멈춘 갱신 마무리
   --id <이름>                  register: git 기록 없는 폴더의 이름
   --alias <별칭>               register: 프로젝트 별칭 (최대 5개)
   --output json                기계용 JSON 출력
@@ -434,6 +435,7 @@ hive project upgrade: 프로젝트 Hive 지침 갱신
   hive project upgrade --target . --scan
   hive project upgrade --target . --dry-run
   hive project upgrade --target . --apply
+  hive project repair --target .
   hive project register --target . --alias my-app
   hive project list
 
@@ -441,6 +443,8 @@ hive project upgrade: 프로젝트 Hive 지침 갱신
     hive project register [--target <dir>] [--id <name>] [--alias <name>]...
         [--user-root <dir>] [--output json]
     hive project list [--user-root <dir>] [--output json]
+    hive project repair --target <dir> [--finish <decisions.json>] [--user-root
+        <dir>] [--output json]
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
         <skill>|--skill-merges <json> --approve-skill-merge <digest>]
@@ -874,6 +878,7 @@ Optional
   --approve-skill-merge <digest>
                                Approve the reviewed merge
   --approve-protected <digest> Approve changes to answer and approval files
+  --finish <json>              repair: finish with per-file decisions
   --id <이름>                  register: name for a folder without git
   --alias <별칭>               register: project alias (up to 5)
   --output json                Machine-readable JSON output
@@ -882,6 +887,7 @@ Examples
   hive project upgrade --target . --scan
   hive project upgrade --target . --dry-run
   hive project upgrade --target . --apply
+  hive project repair --target .
   hive project register --target . --alias my-app
   hive project list
 
@@ -889,6 +895,8 @@ Full syntax
     hive project register [--target <dir>] [--id <name>] [--alias <name>]...
         [--user-root <dir>] [--output json]
     hive project list [--user-root <dir>] [--output json]
+    hive project repair --target <dir> [--finish <decisions.json>] [--user-root
+        <dir>] [--output json]
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
         <skill>|--skill-merges <json> --approve-skill-merge <digest>]

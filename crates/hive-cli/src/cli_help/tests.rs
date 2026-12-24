@@ -162,7 +162,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "update_help.rs", "update_help"],
      &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction", "--protocol"]),
     (&["usage_control.rs", "usage_control", "usage_install.rs", "usage_monitor.rs", "usage_monitor"],
-     &["usage"], &["--cask", "--confirm-session-interruption", "--headless", "--incident", "--unknown"]),
+     // `--now` and `--user` are arguments of `systemctl` (usage_monitor/os/systemd.rs).
+     &["usage"], &["--cask", "--confirm-session-interruption", "--headless", "--incident", "--now",
+                   "--unknown", "--user"]),
     (&["usage_tools.rs", "usage_tools", "usage_notice.rs"], &["usage"],
      &["--desktop-stop", "--mode"]),
     (&["knowledge.rs", "knowledge", "knowledge_transfer.rs", "knowledge_scan.rs", "vector.rs",
