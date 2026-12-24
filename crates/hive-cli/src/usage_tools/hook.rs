@@ -279,21 +279,20 @@ pub(crate) fn judge_stored(
     Some(decision.hold_at_threshold(&windows, view.five_hour_threshold, None))
 }
 
-/// The stored reading with the `rate_limits` of the hook input on top (OV170-240). Hive
-/// found no official description of that field for hooks, so an absent, unknown or already reset value is
-/// ignored. The hook only uses it for this answer; it stores nothing.
-fn with_hook_limits(
-    event: Event,
-    input: &Value,
-    stored: Option<ToolReading>,
+/// The `rate_limits` of a Claude hook input as a reading (OV170-240). The official hook
+/// reference does not list that field (read 2026-12-24), so an absent, unknown or already reset
+/// value is ignored.
+pub(crate) fn hook_limits(
+    tool: SelectedHost,
+    rate_limits: &Value,
     now: u64,
 ) -> Option<ToolReading> {
-    if event.tool() != SelectedHost::Claude {
-        return stored;
+    if tool != SelectedHost::Claude {
+        return None;
     }
-    let mut given = ToolReading::new(event.tool().as_str(), "claude-hook-input", now);
+    let mut given = ToolReading::new(tool.as_str(), "claude-hook-input", now);
     for (limit, name) in [(Limit::FiveHour, "five_hour"), (Limit::Weekly, "seven_day")] {
-        let window = &input["rate_limits"][name];
+        let window = &rate_limits[name];
         let (Some(used), Some(resets_at)) = (
             window["used_percentage"].as_f64(),
             window["resets_at"].as_u64().filter(|reset| *reset > now),
@@ -302,9 +301,20 @@ fn with_hook_limits(
         };
         given = given.with_limit(limit, (100.0 - used).max(0.0), resets_at);
     }
-    if given.limits.is_empty() {
+    (!given.limits.is_empty()).then_some(given)
+}
+
+/// The stored reading with the `rate_limits` of the hook input on top. The hook only uses it for
+/// this answer; it stores nothing.
+fn with_hook_limits(
+    event: Event,
+    input: &Value,
+    stored: Option<ToolReading>,
+    now: u64,
+) -> Option<ToolReading> {
+    let Some(mut given) = hook_limits(event.tool(), &input["rate_limits"], now) else {
         return stored;
-    }
+    };
     // A limit the input leaves out keeps its stored value while that value can still count.
     if let Some(stored) = stored {
         let fresh = !stored.stale(now);

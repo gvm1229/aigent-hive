@@ -259,7 +259,8 @@ where
     S: FnMut(bool, Option<&str>, &str) -> NotificationOutcome,
 {
     let (config, tool) = selected(user_root, &stored.tool)?;
-    let _ = reading::write(user_root, stored);
+    let kept = super::with_omitted_crossings(&config, user_root, stored, now);
+    let _ = reading::write(user_root, &kept);
     notify_from_config(&config, user_root, tool, stored, now, send)
 }
 

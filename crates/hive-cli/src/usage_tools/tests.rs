@@ -793,6 +793,51 @@ fn a_crossing_counts_until_its_reset_and_an_old_healthy_value_never_does() {
     }
 }
 
+/// OV170-240 A1: Claude Code may leave out one limit on its own. That gap does not undo a
+/// crossing measured before, and an omitted value above the line is not kept as if it were new.
+#[test]
+fn a_reading_that_leaves_out_a_limit_keeps_only_its_crossing() {
+    let root = all_hosts();
+    let send = |_: bool, _: Option<&str>, _: &str| NotificationOutcome::Sent;
+    let partial = |tool: &str, at: u64| {
+        ToolReading::new(tool, "test", at).with_limit(Limit::FiveHour, 60.0, NOW + 7_200)
+    };
+    let weekly = |tool: &str| {
+        reading::read(root.path(), tool)
+            .unwrap()
+            .limit(Limit::Weekly)
+            .map(|value| value.remaining_percent)
+    };
+    store(root.path(), &claude_reading(60, 50.0, 12.0));
+    record_with(root.path(), &partial("claude", NOW), NOW, send);
+    assert_eq!(weekly("claude"), Some(12.0));
+    // A subagent start is still held back for the measured weekly value.
+    let held = decide(
+        Event::ClaudePreToolUse,
+        &tool_call("Agent"),
+        root.path(),
+        NOW,
+    );
+    assert!(held["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .is_some_and(|reason| reason.contains("hive.usage-auto-weekly-floor")));
+    // After the weekly reset nothing is kept.
+    let reset = NOW + 86_400;
+    record_with(root.path(), &partial("claude", reset), reset, send);
+    assert_eq!(weekly("claude"), None);
+    // A healthy value and other tools are not kept.
+    let healthy = root_with(&["claude"], "");
+    store(healthy.path(), &claude_reading(60, 50.0, 70.0));
+    record_with(healthy.path(), &partial("claude", NOW), NOW, send);
+    let kept = reading::read(healthy.path(), "claude").unwrap();
+    assert!(kept.limit(Limit::Weekly).is_none());
+    let codex =
+        ToolReading::new("codex", "test", NOW - 60).with_limit(Limit::Weekly, 12.0, NOW + 86_400);
+    store(root.path(), &codex);
+    record_with(root.path(), &partial("codex", NOW), NOW, send);
+    assert_eq!(weekly("codex"), None);
+}
+
 /// OV170-240 A2: `rate_limits` in the hook input is read as it is. Without it, or with a shape
 /// Hive does not know, the hook answers from the stored reading as before.
 #[test]
