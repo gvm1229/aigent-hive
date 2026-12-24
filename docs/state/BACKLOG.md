@@ -36,7 +36,7 @@
 | `knowledge_lock`의 Windows 간헐 실패 재확인([근거](../research/overhaul/OV142-005.md)) | 결함 | 조사 필요 | Windows 부하 반복 시험. 실패 0건이면 삭제 | 2026-12-23 |
 | 실제 Windows 작업 스케줄러에서 감시기 갱신 복구 확인([상세](../plans/backlog/monitor-upgrade-recovery.md)) | 외부 확인 | 조사 필요 | 감시기 갱신 실패 재발 또는 격리 Windows 사용 | 2026-12-23 |
 | 0.16.1 검토의 소유자 제안 묶음([근거](../research/overhaul/OV161-review.md)) | 정리 | 조사 필요 | 제안마다 현재 코드와 대조 | 2026-12-23 |
-| 0.12.0에서 넘어온 실제 호스트 확인 9개([상세](../plans/backlog/0.12.0-deferred-host-acceptance.md)) | 외부 확인 | 외부 대기 | 호스트의 실제 연결·모델·사건 증거 | 2026-12-23 |
+| 0.12.0에서 넘어온 실제 호스트 확인 8개([상세](../plans/backlog/0.12.0-deferred-host-acceptance.md)) | 외부 확인 | 외부 대기 | 호스트의 실제 연결·모델·사건 증거 | 2026-12-23 |
 | Claude Code의 허용·거부·시간 초과·취소·재개 실제 확인([상세](../plans/backlog/claude-host-acceptance.md)) | 외부 확인 | 외부 대기 | 버전 계획 편입과 실제 세션 실행 | 2026-12-23 |
 | 게시자 서명([상세](../plans/backlog/platform-signing.md)) | 외부 확인 | 외부 대기 | 승인된 인증서와 안전한 CI 서명 환경 | 2026-12-23 |
 | 윈도우 로컬·맥 로컬 이슈의 실제 확인([상세](../plans/backlog/deferred-os-checks.md)) | 외부 확인 | 외부 대기 | 해당 운영체제 컴퓨터 사용 | 2026-12-23 |
