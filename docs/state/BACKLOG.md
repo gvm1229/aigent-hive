@@ -43,3 +43,4 @@
 | 밤 갱신 행렬과 CI 실행기 재시도의 실제 동작 확인([행렬](../architecture/update-matrix.md), [CI](../guides/ci-pipeline.md)) | 외부 확인 | 외부 대기 | 0.17.0의 `main` 병합 | 2026-12-23 |
 
 끝난 후보의 기록: [보관 명세](../archive/MANIFEST.md).
+
