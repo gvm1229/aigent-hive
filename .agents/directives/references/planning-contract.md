@@ -54,6 +54,9 @@ Format: [plan state](../../../docs/guides/plan-state.md).
   that need only the merged code, the commander moves its ID from `depends:` to `completes-after:`.
 - `python scripts/plan-ready.py` shows which items can start now and what the others wait for.
 
+- The plan files store no counts. `python scripts/check-plan-state.py --summary` prints them; never
+  write them into `PLAN.md` or `CURRENT.md`.
+
 ## Unknowns and execution discipline
 
 - Resolve material unknowns before handing off dependent implementation. If investigation is

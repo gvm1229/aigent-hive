@@ -31,7 +31,7 @@
       "threshold_enabled": false,
       "zero_quota_enabled": false
     },
-    "stop_remaining_percent": 20,
+    "threshold_remaining_percent": 20,
     "warnings_enabled": true
   },
   "wiki": {

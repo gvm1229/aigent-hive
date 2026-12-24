@@ -5,6 +5,7 @@
 - Python module 대장: `tests/conformance/lanes.toml`
 - 실행기: `python scripts/test-lanes.py --list|--lane <name>|--all`
 - 나눠 실행: `--shard K/N`은 모듈마다 한 조각에만 배정, `--jobs N`은 동시 실행 수(값이 없으면 CPU 수). 두 옵션이 없으면 모듈을 차례대로 실행
+- 관련 시험만: `--related --base origin/develop`. 바뀐 파일과 연결된 모듈과 바뀐 crate의 Rust 시험([작업자의 관련 시험](ci-pipeline.md#작업자의-관련-시험))
 - 분할 증명: `python scripts/test-lanes.py --check-shards 12`. 조각의 합이 전체와 다르거나 중복이면 실패
 - 시험별 시간: `--shard`나 `--jobs`로 실행하면 묶음마다 가장 느린 시험 30개를 출력 끝과 실행 기록의 `slowest_tests`에 기록
 - 모듈별 시간: `tests/conformance/lane-times.json`. 조각의 균형에만 사용, 오래된 값이어도 실행할 시험은 동일. 실행 기록의 `modules` 값으로 갱신
@@ -12,7 +13,7 @@
 - Rust 정적 검사: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
 
 모든 Python `test_*.py`: 하나의 lane 배정. 누락·중복·존재하지 않는 module: 실행 전 실패.
-새 module: 대장 배정과 owner·contract·release gate 기록 필수. PR에서 고를 수 있게 `tests/conformance/test-links.json`에 읽는 경로도 기록([변경 분류](ci-pipeline.md#변경-분류)). 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
+새 module: 대장 배정과 owner·contract·release gate 기록 필수. `--related`로 고를 수 있게 `tests/conformance/test-links.json`에 읽는 경로도 기록([연결 표](ci-pipeline.md#연결-표)). 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
 동시에 실행할 수 없는 module: 대장의 `serial` 목록에 추가. 나머지가 끝난 뒤 하나씩 실행하며 생략 없음.
 현재 3개: `test_usage_control`, `test_source_draft_devlog`, `security.test_usage_monitor`. 몇 초의 제한 시간 자체를 확인하는 시험.
 

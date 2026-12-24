@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path, process::Command};
 
-const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: en\nprofile:\n  id: non-developer\npersona:\n  id: strict\nselected_hosts:\n  - codex\nskills:\n  mode: individual\n  selected:\n    - setup-hive\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: false\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n";
+const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: en\nprofile:\n  id: non-developer\npersona:\n  id: strict\nselected_hosts:\n  - codex\nskills:\n  mode: individual\n  selected:\n    - setup-hive\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n";
 
 fn home_with_setup() -> tempfile::TempDir {
     let root = fs::canonicalize(std::env::temp_dir()).expect("canonical temporary root");

@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import math
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -29,6 +31,8 @@ PIECE_SECONDS = 20.0
 UNITTEST_SHARD = ROOT / "scripts" / "ci" / "unittest-shard.py"
 # The run report keeps this many of the slowest tests of each lane (OV170-288).
 SLOWEST_TESTS = 30
+CLASSIFIER = ROOT / "scripts" / "ci" / "classify-changes.py"
+RELATED_JOBS = 4
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from scripts.test_artifacts import ArtifactError, Run
@@ -311,15 +315,78 @@ def lanes_for_paths(paths: Sequence[str], available: Sequence[str]) -> list[str]
     return [name for name in all_lanes if name in selected] or all_lanes
 
 
+def git(*arguments: str) -> str:
+    done = subprocess.run(["git", "-c", "core.quotePath=off", *arguments], cwd=ROOT, check=False,
+                          capture_output=True, encoding="utf-8")
+    if done.returncode:
+        raise LaneError(done.stderr.strip() or f"git {arguments[0]} failed")
+    return done.stdout
+
+
+def related_tests(base: str) -> dict[str, Any]:
+    """Select the tests of the change since `base`, uncommitted and new files included."""
+    spec = importlib.util.spec_from_file_location("classify_changes", CLASSIFIER)
+    classifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(classifier)
+    start = git("merge-base", base, "HEAD").strip()
+    changed = git("diff", "--name-only", "--no-renames", start, "--") + git("ls-files", "--others", "--exclude-standard")
+    paths = sorted(set(changed.splitlines()))
+    if not paths:
+        raise LaneError(f"no changed paths since {base}")
+    chosen = classifier.select(paths, classifier.read_tables(start), classifier.read_inventory())
+    touched = {path.split("/")[1] for path in paths if path.startswith("crates/")}
+    decision = classifier.classify("pull_request", paths, classifier.compiled_markdown())
+    return {**chosen, "paths": paths, "crates": [name for name in chosen["packages"] if name in touched],
+            "windows": decision["platform"] == "full"}
+
+
+def prepare_related(chosen: dict[str, Any]) -> list[str]:
+    """Build the CLI for the modules that start it, then test the changed crates. Return the failures."""
+    if chosen["cli"]:
+        build = ["cargo", "build", "--bin", "hive", "--all-features", "--locked"]
+        print("+ " + " ".join(build), flush=True)
+        if subprocess.run(build, cwd=ROOT, check=False).returncode:
+            raise LaneError("the build of hive failed, so no related test ran")
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        os.environ["HIVE_BIN"] = str((ROOT / target / "debug" / ("hive.exe" if os.name == "nt" else "hive")).resolve())
+    if not chosen["crates"]:
+        return []
+    packages = [part for name in chosen["crates"] for part in ("-p", name)]
+    command = ["cargo", "test", *packages, "--all-targets", "--all-features", "--locked", "--no-fail-fast"]
+    print("+ " + " ".join(command), flush=True)
+    code = subprocess.run(command, cwd=ROOT, check=False, stdin=subprocess.DEVNULL).returncode
+    return ["Rust tests of " + ", ".join(chosen["crates"])] if code else []
+
+
+def related_summary(chosen: dict[str, Any], failures: Sequence[str]) -> str:
+    """The lines that a worker copies into its report."""
+    left = [f"Rust package {name}: uses a changed file or crate" for name in chosen["packages"]
+            if name not in chosen["crates"]]
+    left += [f"CI job {name}: runs only on GitHub" for name in chosen["jobs"]]
+    if chosen["windows"] and os.name != "nt":
+        left.append("Windows: the change can behave differently there")
+    if chosen["everything"]:
+        left.append(f"every other test: `{chosen['everything']}` can change them; add the label full-ci to the pull request")
+    return "\n".join([
+        f"related: {'FAIL' if failures else 'PASS'} on {platform.system()} {platform.release()}",
+        f"  ran: {len(chosen['modules'])} Python modules; Rust tests of {', '.join(chosen['crates']) or 'no crate'}",
+        *(f"  failed: {failure}" for failure in failures),
+        *(f"  not run: {line}" for line in left),
+        "  Every test that did not run here is unverified until the full run of develop."])
+
+
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(description=__doc__)
     group = command.add_mutually_exclusive_group(required=True)
     group.add_argument("--all", action="store_true", help="run every conformance lane")
     group.add_argument("--lane", choices=(), help="run one named conformance lane")
     group.add_argument("--modules", nargs="+", metavar="MODULE", help="run only these modules of the inventory")
+    group.add_argument("--related", action="store_true",
+                       help="run the tests related to the change since --base, and the Rust tests of changed crates")
     group.add_argument("--check-shards", type=int, metavar="N",
                        help="prove that 1 to N shards of each lane hold every module exactly once")
     group.add_argument("--list", action="store_true", help="list the validated lane inventory")
+    command.add_argument("--base", default="origin/develop", help="with --related, the Git ref to compare with")
     command.add_argument("--changed-from", help="with --all, run only lanes affected since this Git ref")
     command.add_argument("--shard", type=parse_shard, metavar="K/N",
                          help="run shard K of N; each module is in exactly one shard")
@@ -342,6 +409,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     report_run: Run | None = None
     reports: list[dict[str, Any]] = []
     exit_code = 2
+    related: dict[str, Any] | None = None
+    failures: list[str] = []
     try:
         validate_manifest(lanes)
         if parsed.list:
@@ -356,6 +425,19 @@ def main(arguments: Sequence[str] | None = None) -> int:
             return 0
         if parsed.jobs is not None and parsed.jobs < 0:
             raise LaneError("--jobs needs a positive number")
+        if parsed.related:
+            if parsed.shard:
+                raise LaneError("--related runs all related tests; drop --shard")
+            related = related_tests(parsed.base)
+            print(f"+ related: {len(related['paths'])} changed paths, {len(related['modules'])} modules, "
+                  f"crates: {', '.join(related['crates']) or 'none'}", flush=True)
+            failures = ["the preparation did not finish"]
+            failures = prepare_related(related)
+            if not related["modules"]:
+                exit_code = 2 if failures else 0
+                return exit_code
+            parsed.modules = related["modules"]
+            parsed.jobs = RELATED_JOBS if parsed.jobs is None else parsed.jobs
         if parsed.modules:
             unknown = sorted(set(parsed.modules) - expected_modules())
             if unknown or len(set(parsed.modules)) != len(parsed.modules):
@@ -399,8 +481,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 report_run.archive_json(parsed.timing_json, name="lane-timings.json")
             else:
                 report_run.data["timing_record_limit"] = "external timing file remains outside source evidence"
-        exit_code = 0
+        exit_code = 2 if failures else 0
     except (ArtifactError, LaneError) as error:
+        failures.append(str(error))
         print(f"test-lanes: {error}", file=sys.stderr)
     except KeyboardInterrupt:
         exit_code = 130
@@ -411,6 +494,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 exit_code,
                 status="cancelled" if exit_code == 130 else None,
             )
+        if related is not None:
+            print(related_summary(related, failures or (["cancelled"] if exit_code else [])), flush=True)
     return exit_code
 
 

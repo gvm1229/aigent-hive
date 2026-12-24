@@ -114,7 +114,7 @@ shutil.copyfile("/usr/bin/env", shim / "env")
 import json,os,shutil,sys,time
 from pathlib import Path
 root=Path('/tmp/hive-first-update/user');args=sys.argv[1:]
-if args==['--version']:print('1.1.7');raise SystemExit(0)
+if args==['--version']:print('1.1.18');raise SystemExit(0)
 stage=root/'.gemini/config/plugins/aigent-hive'
 if args[:2]==['plugin','install']:
     if os.environ.get('HIVE_TEST_SLOW_ONCE')=='1' and not (root/'slow-once').exists():
@@ -137,7 +137,7 @@ root=Path('/tmp/hive-first-update/user');args=sys.argv[1:];path=root/'fake-codex
 state=json.loads(path.read_text()) if path.exists() else {'marketplace':False,'plugin':False}
 with (root/'fake-codex-calls.jsonl').open('a') as log:log.write(json.dumps(args)+'\\n')
 market=str(root/'.hive/marketplaces/codex')
-if args==['--version']:print('codex-cli 0.145.0');raise SystemExit(0)
+if args==['--version']:print('codex-cli 0.147.0');raise SystemExit(0)
 if args==['plugin','marketplace','list','--json']:
     print(json.dumps({'marketplaces':[{'name':'aigent-hive','root':market}] if state['marketplace'] else []}));raise SystemExit(0)
 if args in (['plugin','list','--json'],['plugin','list','--json','--marketplace','aigent-hive']):
@@ -409,7 +409,7 @@ else:
         guard = data["stored"]["usage_monitor"]
         assert guard["preflight"] == {"threshold_enabled": False, "reset_enabled": False,
             "zero_quota_enabled": True, "observation_failure": "block"}, guard
-        assert not guard["midway"]["enabled"] and guard["stop_remaining_percent"] == 5
+        assert not guard["midway"]["enabled"] and guard["threshold_remaining_percent"] == 5
         assert data["pending_questions"] == ["usage-monitor-enabled", "usage-warnings"], data
     elif mode == "monitor-decline":
         shown=subprocess.run([str(binary),"setup","--scope","user","--show","--user-root",str(user),"--output","json"],env=environment,capture_output=True,text=True,timeout=30)

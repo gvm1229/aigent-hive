@@ -369,7 +369,7 @@ pub(super) mod tests {
             ..Default::default()
         };
         let mut prefs = serde_json::to_value(policy).unwrap();
-        prefs["stop_remaining_percent"] = json!(20);
+        prefs["threshold_remaining_percent"] = json!(20);
         prefs["popup_enabled"] = json!(false);
         let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"enabled":false,"language":"en"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],

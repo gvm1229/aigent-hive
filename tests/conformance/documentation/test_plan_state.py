@@ -1,4 +1,4 @@
-"""Plan state is scoped, evidence-bound, deterministic, and read-only by default."""
+"""Plan state is scoped, evidence-bound, deterministic, and its counts are never stored."""
 
 import hashlib
 from pathlib import Path
@@ -29,9 +29,8 @@ class PlanFixture(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.write("docs/state/PLAN.md", "> Product version: `0.11.0`\n\n## Active fragments\n\n"
                    "| Fragment | Checklist | 범위 |\n| --- | --- | --- |\n"
-                   "| [one](../plans/active/one.md) | A-* | 예제 |\n\n## Summary\n"
-                   + policy.START + "\nold\n" + policy.END + "\nTAIL\n")
-        self.write("docs/state/CURRENT.md", "USER PREFIX\n" + policy.START + "\nold\n" + policy.END + "\nUSER SUFFIX\n")
+                   "| [one](../plans/active/one.md) | A-* | 예제 |\n")
+        self.write("docs/state/CURRENT.md", "# Current\n")
         self.fragment("- [ ] [A-001] first\n  - state: agent-owned\n")
 
     def write(self, path, value):
@@ -239,50 +238,33 @@ class PlanStateTests(PlanFixture):
                 self.fragment(items)
                 with self.assertRaisesRegex(policy.PlanError, message): policy.load_plan(self.root)
 
-    def test_check_is_read_only_and_generation_preserves_outside_bytes(self):
+    def command(self, *arguments):
+        return subprocess.run(
+            [sys.executable, str(Path(__file__).resolve().parents[3] / "scripts/check-plan-state.py"),
+             "--root", str(self.root), *arguments], capture_output=True, encoding="utf-8", check=False)
+
+    def test_summary_is_printed_and_no_command_changes_a_file(self):
+        self.fragment(f"- [x] [A-001] done\n  - state: complete; evidence: {self.evidence()}\n"
+                      "- [ ] [A-002] open\n  - state: agent-owned\n")
         before = {p: p.read_bytes() for p in self.root.rglob("*.md")}
-        self.assertEqual(len(policy.render(policy.load_plan(self.root))), 2)
+        checked, printed = self.command(), self.command("--summary")
+        self.assertEqual((checked.returncode, printed.returncode), (0, 0), checked.stdout + printed.stderr)
+        self.assertIn("| 예제 | 1 | 1 | 50.0% |", printed.stdout)
+        self.assertIn("- `agent-owned`: `A-002`\n", printed.stdout)
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*.md")})
-        self.assertEqual(len(policy.render(policy.load_plan(self.root), write=True)), 2)
-        for path in (self.root / "docs/state/PLAN.md", self.root / "docs/state/CURRENT.md"):
-            prior, after = before[path], path.read_bytes()
-            self.assertEqual(prior.split(policy.START.encode())[0], after.split(policy.START.encode())[0])
-            self.assertEqual(prior.split(policy.END.encode())[1], after.split(policy.END.encode())[1])
-        self.assertEqual(policy.render(policy.load_plan(self.root), write=True), [])
 
-    def test_crlf_and_generation_preflight(self):
-        p = self.root / "docs/state/CURRENT.md"
-        p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
-        policy.render(policy.load_plan(self.root), write=True)
-        self.assertNotIn(b"\n", p.read_bytes().replace(b"\r\n", b""))
-        before = (self.root / "docs/state/PLAN.md").read_bytes()
-        p.write_bytes(b"missing markers")
-        with self.assertRaises(policy.PlanError): policy.render(policy.load_plan(self.root), write=True)
-        self.assertEqual(before, (self.root / "docs/state/PLAN.md").read_bytes())
-
-    def test_changed_inputs_are_not_overwritten(self):
-        plan = policy.load_plan(self.root)
-        p = self.root / "docs/state/PLAN.md"
-        p.write_bytes(p.read_bytes() + b"concurrent edit\n")
-        with self.assertRaisesRegex(policy.PlanError, "changed"): policy.render(plan, write=True)
-        self.assertTrue(p.read_bytes().endswith(b"concurrent edit\n"))
-
-    def test_partial_write_failure_is_reported_and_next_generation_converges(self):
-        replace = policy.os.replace
-        calls = 0
-
-        def fail_second(source, destination):
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise OSError("injected second publication failure")
-            return replace(source, destination)
-
-        with mock.patch.object(policy.os, "replace", side_effect=fail_second):
-            with self.assertRaises(OSError): policy.render(policy.load_plan(self.root), write=True)
-        self.assertEqual(policy.render(policy.load_plan(self.root), write=True), ['docs/state/CURRENT.md'])
-        self.assertEqual(policy.render(policy.load_plan(self.root)), [])
-        self.assertFalse(list(self.root.rglob('.hive-plan-*')))
+    def test_a_stored_summary_is_refused_in_both_state_files(self):
+        policy.check_no_stored_summary(self.root)
+        for name in policy.STATE_VIEWS:
+            with self.subTest(name=name):
+                path = self.root / name
+                original = path.read_text(encoding="utf-8")
+                self.write(name, original + policy.START + "\n1/2\n" + policy.END + "\n")
+                for arguments in ((), ("--summary",), ("--release",)):
+                    result = self.command(*arguments)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("stores a computed plan block", result.stdout)
+                self.write(name, original)
 
     def test_rejects_escaping_or_unlinked_registration(self):
         p = self.root / "docs/state/PLAN.md"
@@ -293,10 +275,10 @@ class PlanStateTests(PlanFixture):
 
 
 class RepositoryPlanTests(unittest.TestCase):
-    def test_registered_plan_and_generated_views_are_current(self):
+    def test_registered_plan_is_valid_and_its_counts_are_not_stored(self):
         root = Path(__file__).resolve().parents[3]
-        plan = policy.load_plan(root)
-        self.assertFalse(policy.render(plan), "run scripts/check-plan-state.py --write")
+        policy.load_plan(root)
+        policy.check_no_stored_summary(root)
 
 
 if __name__ == "__main__":

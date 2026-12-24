@@ -4,7 +4,7 @@
 > 대상: 이 파일만 받고 시작하는 새 지휘 세션
 > 기준: `develop` `ce60e0a63`(#607)과 시험판 28번. Windows PC 설치판 `0.17.0-test.28`, 맥 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
 
-이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](PLAN.md)이 정본.
+이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 `python scripts/check-plan-state.py --summary`, 항목별 내용은 [활성 계획](PLAN.md)이 정본.
 
 ## 1. 목표와 유지관리자 결정
 
@@ -80,9 +80,8 @@
 
 ### 4.1 24시간 측정과 29번 설치(기한 있음)
 
-- 측정 프로세스는 2026-12-23 22:33 KST에 시작한 뒤 재시작 없음. 상태 파일의 끊김 없는 관측은 23:25:16 KST부터
-- 따라서 이 PC의 새 시험판 설치는 **2026-12-24 23:25 KST** 뒤. 그전까지 PC와 Codex 앱을 켜 두고 측정 프로세스 유지
-- 그 뒤 `hive usage monitor status --output json`의 `resumed_at` 변화와 새 사고 기록을 확인하고 [#484](https://github.com/gvm1229/aigent-hive/issues/484)에 기록. 끊겼으면 늦어도 **2026-12-26 15:00 KST** 전에 다시 시작. 전체 기한 2026-12-27 15:00 KST
+- 24시간 측정 종료(유지관리자 결정 2026-12-24). 24시간을 채우지 않고 28번의 약 21.5시간 측정을 통과로 처리. 근거와 한계: [#484](https://github.com/gvm1229/aigent-hive/issues/484)
+- 이 PC에 29번을 공개되는 대로 설치. 전체 기한 2026-12-27 15:00 KST
 - `monitoring_verified`는 28번에서 항상 `false`. 29번 설치 뒤 `true` 확인까지가 OV170-230의 완료 조건
 
 ### 4.2 시험판 29번
@@ -125,13 +124,13 @@
 ## 6. 알아둘 함정
 
 - 여러 세션이 같은 번호를 골라 충돌한 적이 있음. 새 번호를 쓰기 전에 열린 PR의 브랜치까지 검색. 2026-12-24 15:15 KST 기준 다음 빈 번호는 계획 `OV170-297`, 출시 노트 `SCOPE-88`·`COMPAT-23`. `SCOPE-87`은 #619와 #620이 함께 사용하므로 나중에 병합하는 쪽의 번호 변경 필요
-- `CURRENT.md`·`PLAN.md`를 고치는 PR은 하나씩 병합. 집계가 매번 충돌하며 합친 뒤 다시 생성
+- 계획 집계는 파일에 저장하지 않고, `docs/facts` 지문은 출시 준비 PR에서만 전체 갱신(OV170-297)
 - 완료 표시는 선행 항목이 모두 완료여야 가능. OV170-254는 251을, 272는 231을 기다림
 - 저장소 기본 폴더는 여러 세션이 함께 사용. 작업은 새 작업 폴더에서 진행. `.claude/worktrees/persistent-mode-plan`에는 커밋하지 않은 옛 계획 초안 3개가 있어 삭제 전 확인 필요
 - Windows PC에서 PR과 무관하게 실패하는 계약 시험: `test_update_interaction`의 넘김 뒤 설정 재개 시험(`hive uninstall --confirm` 30초 초과). 수정은 #617. `test_setup_console_interrupt`의 시간 초과는 #604로 해결된 것을 #617에서 확인
 - 계획 조각의 크기 상한은 32KiB. `0.17.0-orchestrator-skill.md`·`0.17.0-usage-auto.md`·`0.17.0-autonomous-loop.md`는 남은 자리가 수백 바이트뿐이라 새 항목 추가 전 정리 필요
 - 지침 파일을 고치면 `python3 scripts/check-agent-directives.py` 필수. `dev-check.py quick`에 포함
-- 지침의 사실 문서 지문은 `python3 scripts/repin-fact-sources.py`, 계획 상태는 `python3 scripts/check-plan-state.py --write`로 갱신
+- 옛 방식으로 계산값을 커밋한 PR은 `git merge origin/develop` 뒤 `python scripts/computed_state.py settle`로 정리
 - `hive-cli`는 실행 파일 전용이라 시험은 `cargo test -p hive-cli --bins`. 유지관리자 맥에서는 Claude Code 샌드박스 밖에서 실행
 - 유지관리자 맥에만 있는 시험 문제: `test_static_contracts`는 PIL 필요, `test_korean_language_core`는 `HIVE_BIN` 필요, `test_comparison_argument_contract_keeps_readonly_help_and_exact_user_scope`는 실패
 - 고친 지침이나 `.github` 설정을 읽는 시험이 여러 묶음에 흩어져 있음. PR 전에 문서·출시 묶음 전체와 `test_hive_skills`·`test_static_contracts` 실행(#564에서 두 번 실패)

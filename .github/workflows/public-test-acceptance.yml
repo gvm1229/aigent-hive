@@ -209,7 +209,7 @@ jobs:
           import pathlib, sys
           binary = pathlib.Path(sys.argv[1]).read_bytes()
           for text in (
-              "so a five-year-old can follow it",
+              "so a five-year-old can follow them",
               "Keep core technical terms and define them on first use",
               "다섯 살 아이도 배경지식 없이 이해할 쉬운 말",
               "증거 한계·안전 및 승인 경계 보존",
