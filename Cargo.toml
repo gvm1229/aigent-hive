@@ -57,3 +57,10 @@ pedantic = "warn"
 # edit is as fast as before; the dependency build is cached in CI (OV170-288).
 [profile.dev.package."*"]
 opt-level = 3
+
+# Debug data stays in separate files beside the build output, as on macOS and Windows; Cargo
+# applies the setting only where the platform supports it. On Linux the `hive` and test
+# binaries become less than half as large (455 MB to 194 MB), and the tests read, copy and
+# hash those files many times (OV170-288).
+[profile.dev]
+split-debuginfo = "unpacked"
