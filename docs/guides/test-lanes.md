@@ -20,7 +20,7 @@
 | 경로 | 목적 |
 | --- | --- |
 | `tests/conformance/documentation/` | 문서·개발 검증 |
-| `tests/conformance/security/` | 소유권·비밀·사용량 보호 |
+| `tests/conformance/security/` | 소유권·비밀·사용량 모니터 |
 | `tests/conformance/contracts/` | CLI·setup·Skill·role·schema 계약 |
 | `tests/conformance/integration/` | 설치·project·knowledge 수명주기 |
 | `tests/conformance/release/` | package·update·publication |
@@ -66,5 +66,5 @@ critical path: 356.39초, 순차 실행 대비 48.0% 단축 모델. checkout·de
 - `conformance`: lane과 조각의 matrix. 조각 구성은 [CI 구성과 속도](ci-pipeline.md)
 - `copier`: Copier render·schema·문서 gate
 
-설치 product usage guard 회귀: `contracts/test_usage_control.py`에서 configured project,
+설치 product usage monitor 회귀: `contracts/test_usage_control.py`에서 configured project,
 `hive-source.json` source workspace, non-Hive folder 대상 분류 검증.

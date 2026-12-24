@@ -24,7 +24,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_config_semantics#sha256:d538601d70737f9e78cb0a4977b945870980826835dfe6d8ece7d1950ddc3b8b"
   - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
   - "repo:docs/decisions/ADR-0010-native-first-usage-sensors.md#sha256:4e753ff25c9c2c604b59b60d27cace205a8e5f7cf377538db6dd6156835f0408"
-  - "repo:docs/research/usage-guard-0.13.1.md#sha256:c6709d2c456ea3dd2032cad1de35452b425bf155fe2874f9d6477965be59c338"
+  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:54f5bb0b0acc2caa1c2e2b9c752b26be2e2ba8a4d225912512fc34fb194e0ff8"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
   - "repo:tests/results/usage-current-app-0.13.1.json#sha256:107a03e8a27f3c3a64de9c34a9b74de7d83f8ced835b318a547d04914c9476c9"
   - "repo:tests/results/usage-sensor-soak-0.13.1.json#sha256:0765e3e50a78ec7b1d58be1fc030a0641ea82413ec1c43b46ddb335fe7079df7"
@@ -36,6 +36,6 @@ status: active
 # 사용량 조회 정책
 
 - 검증된 기본 조회 우선. CodexBar는 허용된 미지원·연결 불가에 별도 동의, 하한 우회 금지
-- 요청 계정 부재 시 완전한 인증 계정 하나에 지문 없이1회 재조회. 보호 활성 시 누락·복수·손상·만료·하한 차단
-- 0.14.0 이전 빠른 설정20%·기본 조회 실패 후 보조 동의. 새 v2 보호 기본 비활성, 수동 조회는 관측만 수행
+- 요청 계정 부재 시 완전한 인증 계정 하나에 지문 없이1회 재조회. 누락·복수·손상·만료·하한은 새 자동 작업만 보류
+- 0.14.0 이전 빠른 설정20%·기본 조회 실패 후 보조 동의. 새 v2 설정은 기본 비활성, 수동 조회는 관측만 수행
 - 0.13.1 보조 조회: 새 기본 프로세스·경로별5초·같은 제공자. Windows 고정 조회1,810초·115/115 정상·연결8개·보조1회·허위60초0건, 추론·AI 하위 작업·도구·직접 재개 통과

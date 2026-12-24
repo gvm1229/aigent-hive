@@ -52,12 +52,6 @@
 ### 4.2 함께 확인할 것
 
 - OV170-251의 남은 확인: 28번 설치 뒤 새로 연 Claude Code 세션의 값, 실제 Discord 채널에서 세 도구 알림의 모양
-- 임시 설정 되돌리기: 하위 에이전트 시작을 확인한 뒤 실행
-
-```bash
-hive usage-guard set --mode auto --tool claude
-```
-
 - Codex CLI 0.179.0의 `codex plugin list --json`이 60초 안에 답하지 않아 Codex가 `unverified`. 답이 돌아오면 `hive update`를 한 번 더 실행
 
 ### 4.3 다음 구현

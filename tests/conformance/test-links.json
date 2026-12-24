@@ -2568,6 +2568,9 @@
    "scripts/check-public-stable-docs.py",
    "tests/conformance/documentation/test_public_stable_docs.py"
   ],
+  "tests.conformance.documentation.test_removed_features": [
+   "*"
+  ],
   "tests.conformance.documentation.test_rescue_command": [
    "*"
   ],
@@ -4721,6 +4724,7 @@
   "crates/hive-update/src/migration[._/]*",
   "crates/hive-update/src/release[._/]*",
   "crates/hive-wiki/src/bundle_lifetime_merge[._/]*",
+  "crates/hive-wiki/src/cloud_sync[._/]*",
   "crates/hive-wiki/src/graphify[._/]*",
   "crates/hive-wiki/src/notion[._/]*",
   "crates/hive-wiki/src/rule_check[._/]*",

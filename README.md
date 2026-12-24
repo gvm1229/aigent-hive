@@ -130,25 +130,29 @@ hive knowledge import --user-root $env:USERPROFILE --bundle "$env:USERPROFILE\Do
 hive knowledge import --user-root $env:USERPROFILE --bundle "$env:USERPROFILE\Downloads\hive.hivekb" --apply
 ```
 
-## Automatic dispatch safeguard
+## Usage monitor
 
-Automatic worker execution is off, and this release has no way to turn it on. When usage
-protection is enabled, this preflight runs before any new automatic dispatch; it never
-authorizes dispatch by itself. Ordinary answers and manual work do not run it:
+Hive measures how much of your plan is used, tells you when a threshold or a reset is reached, and
+suggests whether to start large or small work now. It never stops a running session or work you ask
+for, even at 0% left. Only new automatic work of Hive's own is held back:
 
-```console
-hive usage enforce --target <project> --session-id <id> --process-id <pid> --output json
-```
-
-Usage protection has two modes. `auto`, the default for new installs, decides how many
-automatic tasks may start and how large they are from the usage left and the reset time, waits
-for a reset that is close, and keeps the last 5% of the weekly limit away from automatic work.
-Work you ask for directly gets a one-line notice and continues. `hard-cap` stops at a fixed
-share left (20% by default). Setups made before 0.17.0 keep `hard-cap` until you choose:
+- at the share left that you set (20% by default),
+- in the last 5% of the weekly limit, and
+- shortly before a reset.
 
 ```console
-hive usage-guard set --mode auto
+hive usage monitor status
+hive usage monitor set --tool claude --limit weekly --threshold 20
 ```
+
+Automatic worker execution is off, and this release has no way to turn it on. This check reports
+usage before new automatic work; it never authorizes the work by itself:
+
+```console
+hive usage check --target <project> --session-id <id> --process-id <pid> --output json
+```
+
+To be sure that no paid usage is spent, turn off paid usage in the account of each AI app.
 
 ## Gemini Antigravity support
 

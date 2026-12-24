@@ -3,6 +3,7 @@
 pub mod bundle_io;
 mod bundle_lifetime_merge;
 pub mod bundle_store;
+pub mod cloud_sync;
 pub mod collection;
 pub mod graph;
 mod knowledge_lock;
