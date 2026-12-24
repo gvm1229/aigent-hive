@@ -42,7 +42,7 @@ count above zero goes first, bold, with reasons. If nothing needs the user, send
   or `trivial`. Run `hive roster models --host <host> --role <role> --difficulty <level> --target
   <project> --user-root <home> --output json`; pass its model and effort at launch. Never name a
   model in a brief or pick one missing from the answer or host list. A refusal launches nothing for
-  that role. If `claim` answers a lighter `difficulty` (usage protection), rerun with it and `update
+  that role. If `claim` answers a lighter `difficulty` (usage monitor), rerun with it and `update
   --model`. No command or model parameter: inherit the session model only if `--session-model`
   passes; report "no model table". Another provider needs a user-declared, Hive-checked bridge.
 
