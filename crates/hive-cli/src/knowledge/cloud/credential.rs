@@ -186,7 +186,6 @@ impl CredentialStore for SystemStore {
 }
 
 #[cfg(target_os = "linux")]
-#[cfg_attr(not(test), allow(unused_imports))] // OV170-274 asks for consent and uses it.
 pub(crate) use linux::OwnerFileStore;
 
 #[cfg(target_os = "linux")]
