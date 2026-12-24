@@ -119,13 +119,20 @@ def parse_json(text: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def answers(path: Path, hosts: list[str]) -> Path:
+# Answer-file names of the usage settings group and its percentage, newest first. Releases before
+# 0.17.0-test.29 know only the old names (OV170-255, OV170-302) and refuse the new ones as
+# `hive.invalid-input`.
+USAGE_NAMES = (("usage_monitor", "threshold_remaining_percent"), ("usage_guard", "stop_remaining_percent"))
+
+
+def answers(path: Path, hosts: list[str], names: tuple[str, str] = USAGE_NAMES[0]) -> Path:
+    group, threshold = names
     selected = "\n".join(f"  - {host}" for host in hosts)
     path.write_text(
         "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: en\n"
         "  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\n"
         f"selected_hosts:\n{selected}\nskills:\n  mode: all\nupdate_check:\n  enabled: false\n"
-        "usage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n"
+        f"{group}:\n  enabled: true\n  {threshold}: 20\n"
         "  codexbar_fallback_enabled: false\n  discord:\n    enabled: false\n"
         "    request_privacy: summary\n    message_fields:\n      - remaining-usage\n"
         "      - project\n      - request\n      - progress\n      - host\n      - resume\n"
@@ -154,6 +161,20 @@ def hive_step(hive: Path, arguments: list[str], root: Path, clean: Sanitizer) ->
         if diagnostic:
             step["diagnostic"] = clean(str(diagnostic))
     return step
+
+
+def seed_previous(previous: Path, work: Path, hosts: list[str], label: str,
+                  clean: Sanitizer) -> tuple[Path, dict[str, Any]]:
+    """Set up a new throwaway root with the previous release, in answer names it knows."""
+    for names in USAGE_NAMES:
+        root = work / f"update-{label}-{names[0]}"
+        root.mkdir()
+        step = hive_step(previous, ["setup", "--scope", "user", "--quick-answers",
+                                    str(answers(work / f"{root.name}.yml", hosts, names)), "--apply"],
+                         root, clean)
+        if step["code"] != "hive.invalid-input":
+            break
+    return root, step
 
 
 def host_version(host: str, executable: str | None, clean: Sanitizer) -> str | None:
@@ -249,23 +270,19 @@ def previous_binary(args: argparse.Namespace, work: Path) -> Path | None:
 
 
 def monitor_step(hive: Path, root: Path, clean: Sanitizer) -> dict[str, Any]:
-    environment = scoped_environment(root)
+    """Read the monitor of the throwaway root only.
+
+    Never point the candidate at the real user folder, not even for `status`: its first command
+    there moves the saved settings to its own format, which the installed release cannot read.
+    """
     outcome = run([str(hive), "usage", "monitor", "status", "--user-root", str(root), "--output", "json"],
-                  environment, root, HOST_TIMEOUT)
+                  scoped_environment(root), root, HOST_TIMEOUT)
     data = (parse_json(outcome["stdout"]) or {}).get("data") or {}
     if data.get("controller_alive") is True:
         return {"result": "pass", "scope": "throwaway-root", "state": "running",
                 "version": data.get("running_monitor_version")}
-    # A throwaway root has no approved monitor. Read the real installation's status only.
-    real = run([str(hive), "usage", "monitor", "status", "--user-root", str(Path.home()), "--output", "json"],
-               os.environ.copy(), ROOT, HOST_TIMEOUT)
-    status = (parse_json(real["stdout"]) or {}).get("data") or {}
-    if status.get("controller_alive") is True:
-        return {"result": "pass", "scope": "real-installation-read-only", "state": "running",
-                "version": status.get("running_monitor_version")}
-    return {"result": "unverified", "scope": "real-installation-read-only",
-            "state": "not-running", "reason": clean(str(status.get("error") or real["stderr"]
-                                                         or "no running usage monitor was found"))}
+    return {"result": "unverified", "scope": "throwaway-root", "state": "not-running",
+            "reason": clean(str(data.get("error") or "a throwaway user folder has no approved usage monitor"))}
 
 
 def product_digest() -> str:
@@ -409,20 +426,14 @@ def main() -> int:
         # Seed the way a real user got there: the previous release working with the hosts it
         # supports. When it cannot activate a host (for example a host CLI that changed after it
         # shipped), seed again without that host so the update starts from saved settings.
-        def seed(hosts: list[str], label: str) -> tuple[Path, dict[str, Any]]:
-            root = work / f"update-{label}"
-            root.mkdir()
-            return root, hive_step(previous, ["setup", "--scope", "user", "--quick-answers",
-                                              str(answers(work / f"update-answers-{label}.yml", hosts)),
-                                              "--apply"], root, clean)
-
         seed_hosts = list(available)
-        update_root, seeded = seed(seed_hosts, "all")
+        update_root, seeded = seed_previous(previous, work, seed_hosts, "all", clean)
         if seeded["result"] != "pass" and len(available) > 1:
             # Find the hosts the previous release can still activate, one at a time.
-            seed_hosts = [host for host in available if seed([host], f"only-{host}")[1]["result"] == "pass"]
+            seed_hosts = [host for host in available
+                          if seed_previous(previous, work, [host], f"only-{host}", clean)[1]["result"] == "pass"]
             if seed_hosts and seed_hosts != available:
-                update_root, seeded = seed(seed_hosts, "supported")
+                update_root, seeded = seed_previous(previous, work, seed_hosts, "supported", clean)
         seeded["hosts"] = seed_hosts
         # A previous release that failed part-way leaves the same half-applied state a real user
         # has, so the candidate must still update from it instead of the check stopping here.

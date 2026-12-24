@@ -327,7 +327,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(USER_CONFIG_PATH);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let bytes = br#"{"schema_version":2,"interface_language":"ko","wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"monitor_enabled":false,"warnings_enabled":true,"stop_remaining_percent":20,"codexbar_fallback_enabled":true,"preflight":{"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"},"midway":{"enabled":false,"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"}}}"#.to_vec();
+        let bytes = br#"{"schema_version":2,"interface_language":"ko","wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"monitor_enabled":false,"warnings_enabled":true,"threshold_remaining_percent":20,"codexbar_fallback_enabled":true,"preflight":{"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"},"midway":{"enabled":false,"threshold_enabled":false,"reset_enabled":false,"zero_quota_enabled":false,"observation_failure":"warn"}}}"#.to_vec();
         std::fs::write(path, &bytes).unwrap();
         let options = Options {
             root: root.path().into(),

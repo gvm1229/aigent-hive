@@ -344,8 +344,9 @@ probe-native, capture, relay, summarize-tokens, fallback-install
   --host <호스트>              codex, claude, antigravity 중 하나
   --window <five-hour|weekly|all>
                                호스트별로 확인할 한도
-  --stop-used-percent <1..100> 사용한 비율 기준 (호스트별)
-  --stop-remaining-percent <0..99>
+  --threshold-used-percent <1..100>
+                               사용한 비율 기준 (호스트별)
+  --threshold-remaining-percent <0..99>
                                남은 비율 기준 (호스트별)
   --confirm                    사용한 비율 50 미만 확인
   --remaining-percent <0..99>  확인하는 모든 한도의 남은 양 기준 % (threshold)
@@ -354,7 +355,7 @@ probe-native, capture, relay, summarize-tokens, fallback-install
 예시
   hive usage threshold --user-root <home> --remaining-percent 20
   hive usage threshold --user-root <home> --host claude --window weekly
-      --stop-used-percent 80
+      --threshold-used-percent 80
   hive usage monitor status --user-root <home>
 
 전체 형식
@@ -779,8 +780,9 @@ Optional
   --host <호스트>              One of codex, claude, antigravity
   --window <five-hour|weekly|all>
                                Limit to check, per host
-  --stop-used-percent <1..100> Used-percent threshold (per host)
-  --stop-remaining-percent <0..99>
+  --threshold-used-percent <1..100>
+                               Used-percent threshold (per host)
+  --threshold-remaining-percent <0..99>
                                Remaining-percent threshold (per host)
   --confirm                    Confirm a used value below 50
   --remaining-percent <0..99>  Threshold %, all checked limits (threshold)
@@ -789,7 +791,7 @@ Optional
 Examples
   hive usage threshold --user-root <home> --remaining-percent 20
   hive usage threshold --user-root <home> --host claude --window weekly
-      --stop-used-percent 80
+      --threshold-used-percent 80
   hive usage monitor status --user-root <home>
 
 Full syntax

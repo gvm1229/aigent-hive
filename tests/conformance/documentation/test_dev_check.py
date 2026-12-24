@@ -292,6 +292,8 @@ class QuickModeTest(unittest.TestCase):
             "plan state",
             "Agent directives",
             "Markdown links",
+            "public stable documents",
+            "release notes",
             "state registry",
             "built-in Skill digests",
             "computed values",

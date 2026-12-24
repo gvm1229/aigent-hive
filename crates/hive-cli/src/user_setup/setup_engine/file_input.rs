@@ -391,7 +391,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut old = input();
         old["schema_version"] = json!(1);
-        old["usage_monitor"] = json!({"enabled":false,"stop_remaining_percent":5});
+        old["usage_monitor"] = json!({"enabled":false,"threshold_remaining_percent":5});
         let current = parse(&old);
         let baseline = user_setup::migration::inspect(root.path(), &current)
             .unwrap()

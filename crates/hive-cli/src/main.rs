@@ -771,7 +771,7 @@ fn check_usage(arguments: &UsageArguments) -> ActionResult {
         &snapshot.provider,
         &snapshot.account_digest,
     )
-    .with_stop_remaining_percent(arguments.threshold) else {
+    .with_threshold_remaining_percent(arguments.threshold) else {
         return usage_unknown_result("usage threshold policy is invalid", None);
     };
     match evaluate_usage(&policy, &snapshot.core_snapshots(), &[], now_unix_seconds) {

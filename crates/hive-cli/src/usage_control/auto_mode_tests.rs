@@ -459,8 +459,8 @@ fn a_gateway_spend_limit_alone_is_judged_as_its_own_pool_in_auto() {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
     config["usage_monitor"]["host_windows"] = json!({"claude": {"five_hour_limit": true,
-        "windows": "both", "five_hour_stop_remaining_percent": 20,
-        "weekly_stop_remaining_percent": 20}});
+        "windows": "both", "five_hour_threshold_remaining_percent": 20,
+        "weekly_threshold_remaining_percent": 20}});
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     let received = now();
     capture_windows(
