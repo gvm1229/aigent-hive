@@ -173,12 +173,19 @@ public static class SetupConsoleFixture {
         Send(input,"Connection loss fixture\r\r\ryes\r");
         return Finish(child,progress,args);
     }
+    // An update from before 0.17.0 asks once where backups go (OV170-189), before any progress file
+    // exists, so only the screen shows it. Enter keeps the default.
+    static bool AsksBackupLocation() {
+        string screen=OwnConsoleTail();
+        return screen.Contains("Where should Hive keep the backups") && screen.TrimEnd().EndsWith(">");
+    }
     static int ReviewAll(Process child, SafeFileHandle input, string[] args, bool resumeUpdate=false, string quickLanguage=null, bool publicUpdate=false) {
         string path=Path.Combine(args[1],".hive/config/setup-progress/user.yml");
-        string last=""; bool confirmed=false; int answered=0;
+        string last=""; bool confirmed=false, backup=false; int answered=0;
         var deadline=Stopwatch.StartNew(); var watch=new Watch(child,path);
         if(publicUpdate) Send(input,"yes\r");
         while(!child.HasExited && (publicUpdate ? deadline.ElapsedMilliseconds<600000 : watch.Working())) {
+            if(publicUpdate && !backup && AsksBackupLocation()) { Send(input,"\r"); backup=true; }
             try {
                 string state=ReadShared(path);
                 if(state.Contains("phase: previewed") && !confirmed) { Send(input,"yes\r"); confirmed=true; }
@@ -210,7 +217,7 @@ public static class SetupConsoleFixture {
         long firstQuestion=-1;
         var deadline=Stopwatch.StartNew();
         // The two frozen 0.13.1 bootstrap questions precede the new question engine.
-        Send(input,publicUpdate ? "yes\r" : "yes\rantigravity\r");
+        Send(input,publicUpdate ? "yes\r" : "yes\rantigravity\r"); bool backup=false;
         try {
             while(deadline.ElapsedMilliseconds<(publicUpdate?600000:late?580000:hold?470000:150000)) {
                 if(helper==null) foreach(var candidate in Process.GetProcessesByName("hive-direct-update-helper")) {
@@ -222,6 +229,7 @@ public static class SetupConsoleFixture {
                         } else candidate.Dispose();
                     } catch(System.ComponentModel.Win32Exception) { candidate.Dispose(); }
                 }
+                if(publicUpdate && !backup && AsksBackupLocation()) { Send(input,"\r"); backup=true; }
                 try {
                     string state=ReadShared(progress);
                     if(currentStart<0 && late && state.Contains("phase: awaiting-answers")) {
