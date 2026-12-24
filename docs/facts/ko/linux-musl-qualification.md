@@ -10,7 +10,7 @@ tags: [linux, release, test]
 aliases: ["P7-043"]
 sources:
   - "repo:.github/workflows/release-runtime.yml#sha256:398fa5b776385221e2e98762895c46ff92d1a5b17b8cd8f414347b40e9c5303f"
-  - "repo:docs/archive/plans/foundations/phases/07-public-qualification.md#sha256:4340322bc0dfdc4029e7d5366ad40bfd0c4bd53f33b9b8ebc1e82f1a524cbf06"
+  - "repo:docs/archive/plans/foundations/phases/07-public-qualification.md#sha256:281059bd42276af800e196e734076fc963e26d705b5e2dbdc804c8d01a9bc9e5"
 links: [test-distribution]
 reviewed_revision: "git:e37de7ff99fb235f673a4d3273deb54d6284999e"
 status: active

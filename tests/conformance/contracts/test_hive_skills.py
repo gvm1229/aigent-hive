@@ -227,7 +227,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "Never guess a percentage",
             "Never install a fallback without explicit current-action acceptance",
             "never raw prompts or credentials",
-            "cannot clear an exhaustion halt",
+            "never stops a session or refuses work the user asked for",
         ):
             self.assertIn(rule, " ".join(core.split()))
 
@@ -507,7 +507,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "Finish what is already running; never cut it off",
             "Calling this Skill grants no new authority",
-            "A usage halt outranks it",
+            "Observed quota exhaustion outranks it",
             "Start no new plan item, worker, loop pass or scheduled task",
             "Never stop, kill or time out a running task to close sooner",
             "only the user may choose to cut it off",

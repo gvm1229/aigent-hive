@@ -17,6 +17,6 @@ status: active
 
 # Automatic Dispatch Guard
 
-`hive usage enforce` is a session-bound preflight immediately before a new automatic
+`hive usage check` is a session-bound preflight immediately before a new automatic
 dispatch. Exit success does not authorize dispatch; a separate durable-run resume must
 issue and consume one exact authorization for one brief.

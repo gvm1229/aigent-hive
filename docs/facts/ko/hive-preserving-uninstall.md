@@ -14,8 +14,8 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:uninstall_projection_paths#sha256:3179d36c50f020837f7da3f0c49a6b485af42dac0542c9df2802d374af781d9e"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:verified_uninstall_projection_paths#sha256:c7254539b7d2c0a6963aca0ebd162c154b7454777d2fbf102a77f6a29734a6ac"
   - "repo:docs/archive/plans/cli-uninstall-0.14.0.md#sha256:2aff21e4cbebc76df071534d81e4567bfb78b6d22787ce987a119419d48bddd1"
-  - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:2253508f42511c793d5e96739eb3316d149e8112736926e6c04199232cf7326a"
-  - "repo:docs/archive/plans/foundations/windows-global-setup-hardening.md#sha256:422649ef3ca475aca9e3a86a2ddd2bbbb3895221d7bc39fe4417010664dee47f"
+  - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:38b61ed35a07f2b2eb3d48bd4ea3e81375b70eb0687d020c1289506b17061895"
+  - "repo:docs/archive/plans/foundations/windows-global-setup-hardening.md#sha256:c0bef8122a52745038e9f3ee77139afa94c7083ae49e6f6eb2287ae1cfe80513"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
 links: [global-onboarding, knowledge-preservation, release-verification]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

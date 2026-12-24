@@ -285,7 +285,14 @@ mod tests {
         success.exit_code = 0;
         success.code = "hive.user-update-complete";
         complete(root.path(), None, Some("0.16.1"), &saved, &mut success).unwrap();
-        let mut rows = vec![success];
+        // Only optional questions are left: still a success for the parent.
+        let mut waiting =
+            super::super::interactive::pending(user_setup::InterfaceLanguage::En, "test");
+        waiting.status = "success";
+        waiting.exit_code = 0;
+        waiting.code = "hive.user-update-complete-pending-input";
+        complete(root.path(), None, Some("0.16.1"), &saved, &mut waiting).unwrap();
+        let mut rows = vec![success, waiting];
         for (status, exit_code, code) in [
             ("needs-input", 2, "hive.update-input-pending"),
             ("conflict", 3, "hive.setup-resume-required"),
