@@ -880,6 +880,10 @@
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
+      "text": "1. In any folder, the user decides last. They say to go ahead past a held start, or asked for it: obey with *The user's go-ahead*. Suggestions or the limit off (“사용량 제안"
+    },
+    {
+      "path": "harness/skills/usage-monitor/SKILL.md",
       "text": "*Windows midway monitor*. If the request could mean either control, ask which one."
     },
     {
@@ -893,10 +897,6 @@
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
       "text": "Other automatic starts: `hive usage authorize` (*One automatic check*)."
-    },
-    {
-      "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "Accept `evaluated=true` with `outcome=authorized`; `outcome=disabled`, `evaluated=false`,"
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",

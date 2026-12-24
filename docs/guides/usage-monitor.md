@@ -44,7 +44,40 @@ hive usage check --target <폴더> --host <앱> --session-id <세션 ID> --proce
 - Claude 화면은 사용한 비율을 표시. 남은 20%는 Claude 화면의 80% 사용. Codex와 Antigravity는 남은 비율 그대로
 - 이전 설정: `tools` 항목이 없는 도구는 저장된 `host_windows` 값, 그것도 없으면 `stop_remaining_percent`를 두 한도에 적용. 옛 키 읽기 유지
 
+## 막혔을 때 진행하기
+
+기준에 닿으면 Hive는 새 하위 에이전트와 세션의 시작을 한 번 보류. 그래도 진행하려면 에이전트에게 "진행해"라고 말하면 됨. 처음부터 직접 시킨 시작이면 에이전트가 되묻지 않고 허락을 기록한 뒤 다시 시작.
+
+```text
+hive usage monitor continue --session <세션 ID> [--host claude|codex|antigravity] [--paid-ok]
+```
+
+- 범위: 그 세션만, 모든 폴더에서 사용 가능. 걸린 한도는 그 초기화까지, 나머지는 5시간 한도의 초기화까지(시각을 모르면 5시간)
+- 효과: 하위 에이전트·세션 시작 훅과 `hive usage authorize` 통과(`hive.usage-user-go-ahead`), 하한 안내와 마무리 알림 중단
+- 다 쓴 한도: 유료 사용이 될 수 있어 한 번 더 확인. 사용자가 그래도 진행하라고 하면 `--paid-ok`
+- 통과하지 않는 것: 디스크 여유 공간 확인, 다른 프로세스의 전달 값, 지휘 세션의 자리 예약
+
+## 제안과 제한 끄기
+
+"사용량 제안 꺼 줘"처럼 말하거나 `usage-monitor` Skill 호출. 직접 실행하는 명령:
+
+```text
+hive usage monitor set --advice off --automatic-limit off
+```
+
+| 옵션 | 끄면 |
+| --- | --- |
+| `--advice off` | 추천, 세션 안의 하한 안내, 마무리 알림 중단 |
+| `--automatic-limit off` | 남은 0%에서도 새 자동 작업의 보류 없음 |
+
+- 따로 또는 함께 사용. 다시 켜기는 `on`
+- `--session <세션 ID>`를 붙이면 그 세션만, 없으면 모든 세션. 세션의 선택이 전체 설정보다 우선
+- 측정과 Discord의 하한·초기화 알림은 유지. 자율 루프에 따로 정한 예산 하한도 유지
+- 저장 위치: `usage_monitor.advice_enabled`, `usage_monitor.automatic_limit_enabled`
+
 ## 이 세션만 끄기
+
+Hive 프로젝트에서 이 세션의 사용량 확인 전체를 끄는 방법.
 
 ```text
 hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --process-id <프로세스 번호> --user-root <사용자 폴더> --action disable --confirm-session-disable
@@ -57,7 +90,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 남은 양과 초기화까지 남은 시간을 비교해 자동으로 도는 작업의 수(0–3)와 크기를 결정. 직접 시킨 일에는 추천 한 줄만 표시.
 
 - 다섯 상태: `defer-large`(주간 한도가 시간보다 빨리 줄어듦, 1자리·작은 일만), `large-now`(5시간 한도 넉넉, 3자리), `wait-reset`(5시간 한도가 적고 30분 안에 초기화, 0자리·초기화 뒤 재개), `small-only`(5시간 한도 부족, 1–2자리), `normal`(긴 한도만 있음, 3자리)
-- 새 자동 작업의 시작이 0건인 때: 정한 기준 도달(`hive.usage-auto-threshold`), 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하(`hive.usage-auto-weekly-floor`), 소진(`hive.usage-auto-exhausted`), 곧 초기화(`hive.usage-auto-wait-reset`). 크레딧이나 추가 요금으로 하한 이동 0건
+- 새 자동 작업의 시작이 0건인 때: 정한 기준 도달(`hive.usage-auto-threshold`), 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하(`hive.usage-auto-weekly-floor`, 주간 기준을 5%보다 낮게 정했으면 그 기준), 소진(`hive.usage-auto-exhausted`), 곧 초기화(`hive.usage-auto-wait-reset`). 크레딧이나 추가 요금으로 하한 이동 0건
 - 측정 없음: 새 작업자 자리, `msg` 흐름 단계, 하위 에이전트 허가는 시작 0건(`hive.usage-unknown-automatic`). `hive run resume`과 자율 루프는 경고 뒤 계속
 - 프로젝트 기준이 전역보다 높으면 그 값이 그 프로젝트의 주간 하한(`weekly_floor_source: project`)
 

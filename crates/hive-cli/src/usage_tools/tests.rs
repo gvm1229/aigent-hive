@@ -1234,6 +1234,7 @@ fn ug_4_a_lower_weekly_threshold_beats_the_default_floor() {
     crate::user_setup::set_usage_auto(root.path(), None, "weekly_floor_percent", &json!(6))
         .unwrap();
     assert!(held());
+}
 
 /// ST-1 and ST-9 (OV170-247): the orchestrator's start without a ticket is refused whatever the
 /// usage settings are, by a denial that leaves the turn running.

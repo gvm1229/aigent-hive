@@ -672,53 +672,18 @@ fn run_set_switches(options: &Options) -> ActionResult {
         "automatic_limit": automatic_limit,
     });
     match changed {
-        Ok(paths) => {
-            let word = |on: bool| match (on, korean) {
-                (true, true) => "켬",
-                (false, true) => "끔",
-                (true, false) => "on",
-                (false, false) => "off",
-            };
-            let parts = [
-                advice.map(|on| {
-                    let name = if korean {
-                        "사용량 제안"
-                    } else {
-                        "usage advice"
-                    };
-                    format!("{name} {}", word(on))
-                }),
-                automatic_limit.map(|on| {
-                    let name = if korean {
-                        "자동 작업 제한"
-                    } else {
-                        "automatic work limit"
-                    };
-                    format!("{name} {}", word(on))
-                }),
-            ];
-            let scope = match (options.session.is_some(), korean) {
-                (true, true) => "이 세션",
-                (false, true) => "모든 세션",
-                (true, false) => "This session",
-                (false, false) => "Every session",
-            };
-            result(
-                if paths.is_empty() {
-                    "hive.usage-monitor-unchanged"
-                } else {
-                    "hive.usage-monitor-updated"
-                },
-                format!(
-                    "{scope}: {}",
-                    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
-                ),
-                0,
-                data,
-                paths,
-                None,
-            )
-        }
+        Ok(paths) => result(
+            if paths.is_empty() {
+                "hive.usage-monitor-unchanged"
+            } else {
+                "hive.usage-monitor-updated"
+            },
+            switch_message(change, options.session.is_some(), korean),
+            0,
+            data,
+            paths,
+            None,
+        ),
         Err(message) => result(
             "hive.usage-monitor-set-failed",
             message,
@@ -728,6 +693,26 @@ fn run_set_switches(options: &Options) -> ActionResult {
             None,
         ),
     }
+}
+
+fn switch_message(change: Switches, one_session: bool, korean: bool) -> String {
+    let word = |on: bool| match (on, korean) {
+        (true, true) => "켬",
+        (false, true) => "끔",
+        (true, false) => "on",
+        (false, false) => "off",
+    };
+    let (advice, limit, scope) = match (korean, one_session) {
+        (true, true) => ("사용량 제안", "자동 작업 제한", "이 세션"),
+        (true, false) => ("사용량 제안", "자동 작업 제한", "모든 세션"),
+        (false, true) => ("usage advice", "automatic work limit", "This session"),
+        (false, false) => ("usage advice", "automatic work limit", "Every session"),
+    };
+    let parts = [(advice, change.advice), (limit, change.automatic_limit)]
+        .into_iter()
+        .filter_map(|(name, on)| on.map(|on| format!("{name} {}", word(on))))
+        .collect::<Vec<_>>();
+    format!("{scope}: {}", parts.join(", "))
 }
 
 /// `hive usage monitor set --auto` (OV170-165).

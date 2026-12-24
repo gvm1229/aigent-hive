@@ -10,7 +10,7 @@ tags: [project, setup, usage]
 aliases: ["Project usage threshold", "Usage notice threshold"]
 sources:
   - "repo:docs/decisions/ADR-0012-global-onboarding-shared-index.md#sha256:dea6123b7b193eb760a37b198566f9318d868fd7035491ac10756de0d4315530"
-  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:54f5bb0b0acc2caa1c2e2b9c752b26be2e2ba8a4d225912512fc34fb194e0ff8"
+  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:fdf44ace3306a42b60b387711432f3e85791a5272ad7181c45fd7667636a3aa2"
 links: [global-onboarding, usage-monitor-targets, usage-sensor-policy]
 reviewed_revision: "git:ced55f4d0b18b259c9b43e0f9622b6d617a65737"
 status: active

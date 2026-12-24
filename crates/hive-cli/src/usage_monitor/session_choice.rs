@@ -132,6 +132,7 @@ pub(crate) struct Switches {
 }
 
 impl Switches {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // serde calls it by reference
     pub(super) const fn is_empty(&self) -> bool {
         self.advice.is_none() && self.automatic_limit.is_none()
     }
