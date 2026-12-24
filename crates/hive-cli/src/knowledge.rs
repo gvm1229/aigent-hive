@@ -2,6 +2,7 @@ pub(crate) mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
+pub(crate) mod cloud;
 mod host_memory;
 mod lifetime;
 mod named_project;
