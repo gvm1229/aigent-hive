@@ -212,7 +212,7 @@ def main():
                             for relative in ["System32", "System32/WindowsPowerShell/v1.0"]]
         env["PATH"] = os.pathsep.join(dict.fromkeys([str(fake_bin), str(node.parent), str(npm.parent), *system_paths]))
         stub = ROOT / "tests/fixtures/native-orchestration/agy-stub.py"
-        wrapper = r"""import os,runpy,shutil
+        wrapper = r"""import os,runpy,shutil,sys
 from pathlib import Path
 def normalized(path):
     resolved=Path(path).resolve()
@@ -227,6 +227,10 @@ def safe_remove(path,*args,**kwargs):
 def safe_copy(source,target,*args,**kwargs):
     confined(source);confined(target);return copy(source,target,*args,**kwargs)
 shutil.rmtree,shutil.copytree=safe_remove,safe_copy
+# The shared stand-in is older than Hive asks for, and this terminal answers no update question.
+if sys.argv[1:]==['--version']:
+    print('1.1.18')
+    raise SystemExit(0)
 runpy.run_path(STUB,run_name='__main__')
 """.replace("STUB", repr(str(stub)))
         (fake_bin / "agy.py").write_text(wrapper, encoding="utf-8")

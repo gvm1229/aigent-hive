@@ -22,6 +22,8 @@ SHARED_STAND_INS = {
     "ProjectLifecycleConformance": "tests/conformance/integration/test_project_lifecycle.py",
     "ConnectedSetupLifecycleConformance": "tests/conformance/integration/test_connected_setup_lifecycle.py",
 }
+# A stand-in program that other files run by its file name. A file may give its own newer version.
+RUN_BY_NAME = {"agy-stub.py": ("antigravity", "tests/fixtures/native-orchestration/agy-stub.py")}
 # Files that answer the host update question, with the code that does it.
 ANSWERS_THE_QUESTION = {
     # Every question gets Enter, which means "later".
@@ -57,6 +59,11 @@ def old_stand_ins(text: str) -> list[str]:
             if host in hosts:
                 found += [f"{host} {version}" for version in STAND_IN[host].findall(source)
                           if tuple(map(int, version.split("."))) < minimum]
+    for name, (host, path) in RUN_BY_NAME.items():
+        if name in text and not STAND_IN[host].search(text):
+            found += [f"{host} {version}" for version in
+                      STAND_IN[host].findall((REPOSITORY_ROOT / path).read_text(encoding="utf-8"))
+                      if tuple(map(int, version.split("."))) < asked_minimums()[host]]
     return sorted(set(found))
 
 
@@ -90,6 +97,8 @@ class TerminalStandInTests(unittest.TestCase):
             (shared + 'body.replace("codex-cli 0.145.0", "codex-cli 0.147.0")', []),
             ("pty.fork()\nprint('codex-cli 0.147.0')", []),
             ("print('codex-cli 0.145.0')", []),
+            ("CREATE_NEW_CONSOLE\nstub = 'agy-stub.py'", ["antigravity 1.1.7"]),
+            ("CREATE_NEW_CONSOLE\nstub = 'agy-stub.py'\nprint('1.1.18')", []),
         ):
             self.assertEqual(old_stand_ins(text), expected, text)
 
