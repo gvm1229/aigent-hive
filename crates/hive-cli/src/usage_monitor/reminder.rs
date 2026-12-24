@@ -11,7 +11,7 @@
 
 use super::AdapterError;
 use crate::usage_tools::reading::{self, Limit, ToolReading};
-use crate::usage_tools::{korean, load_config, now, tool_name};
+use crate::usage_tools::{hook_limits, korean, load_config, now, tool_name};
 use crate::user_setup::{SelectedHost, UserSetupConfig, WrapUpReminder};
 use crate::{emit_action_result, ActionResult};
 use hive_core::sha256_digest;
@@ -93,6 +93,7 @@ impl Event {
 
 /// The only hook input fields that are kept; prompts, tool inputs and results are skipped.
 #[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct HookInput {
     session_id: Option<String>,
     /// Claude Code names the subagent here; the session id stays the parent's.
@@ -102,6 +103,8 @@ struct HookInput {
     conversation_id: Option<String>,
     #[serde(rename = "rootConversationId")]
     root_conversation_id: Option<String>,
+    /// Read when Claude Code sends it (OV170-240); see [`hook_limits`].
+    rate_limits: Value,
 }
 
 impl HookInput {
@@ -146,6 +149,13 @@ impl Due {
     fn until(&self) -> u64 {
         self.resets_at.unwrap_or(u64::MAX)
     }
+
+    /// The later stage first, then the limit with less left.
+    fn urgency(&self, other: &Self) -> std::cmp::Ordering {
+        self.stage
+            .cmp(&other.stage)
+            .then(other.remaining_percent.total_cmp(&self.remaining_percent))
+    }
 }
 
 /// The stage of one tool now. Only a value measured within 15 minutes counts, or a used-up one
@@ -182,11 +192,25 @@ fn due(
                 paid: reading.paid_usage_on,
             })
         })
-        .max_by(|one, other| {
-            one.stage
-                .cmp(&other.stage)
-                .then(other.remaining_percent.total_cmp(&one.remaining_percent))
-        })
+        .max_by(Due::urgency)
+}
+
+/// The values to judge: the limits the hook input carries, and the stored reading for the rest.
+fn readings(
+    tool: SelectedHost,
+    input: &HookInput,
+    stored: Option<ToolReading>,
+    now: u64,
+) -> Vec<ToolReading> {
+    let mut given = hook_limits(tool, &input.rate_limits, now);
+    let mut stored = stored;
+    if let (Some(given), Some(stored)) = (&mut given, &mut stored) {
+        given.paid_usage_on = stored.paid_usage_on;
+        stored
+            .limits
+            .retain(|limit, _| !given.limits.contains_key(limit));
+    }
+    given.into_iter().chain(stored).collect()
 }
 
 fn stage(settings: &WrapUpReminder, remaining: f64, paid: Option<bool>) -> Option<Stage> {
@@ -375,12 +399,10 @@ fn prune(user_root: &Path) {
 fn decide(event: Event, input: &HookInput, user_root: &Path, now: u64) -> Option<Value> {
     let tool = event.tool();
     let config = load_config(user_root)?;
-    let due = due(
-        &config,
-        tool,
-        &reading::read(user_root, tool.as_str())?,
-        now,
-    )?;
+    let due = readings(tool, input, reading::read(user_root, tool.as_str()), now)
+        .iter()
+        .filter_map(|reading| due(&config, tool, reading, now))
+        .max_by(Due::urgency)?;
     let session = input.session()?;
     if input.cwd.as_deref().is_some_and(|cwd| {
         crate::usage_control::hook_session_disabled(
