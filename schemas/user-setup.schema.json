@@ -408,6 +408,14 @@
         "wrap_up_reminder": {
           "$ref": "#/$defs/usage_wrap_up_reminder"
         },
+        "advice_enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "automatic_limit_enabled": {
+          "type": "boolean",
+          "default": true
+        },
         "quota_reset_enabled": {
           "type": "boolean",
           "default": true
@@ -888,6 +896,14 @@
         },
         "wrap_up_reminder": {
           "$ref": "#/$defs/usage_wrap_up_reminder"
+        },
+        "advice_enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "automatic_limit_enabled": {
+          "type": "boolean",
+          "default": true
         },
         "project_overrides": {
           "type": "object",
