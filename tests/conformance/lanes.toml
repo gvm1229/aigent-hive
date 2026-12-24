@@ -96,6 +96,7 @@ modules = [
   "tests.conformance.contracts.test_roster_subfunctions",
   "tests.conformance.contracts.test_host_reference",
   "tests.conformance.contracts.test_host_capabilities",
+  "tests.conformance.contracts.test_host_requirements",
   "tests.conformance.contracts.test_knowledge_schemas",
   "tests.conformance.contracts.test_knowledge_graph_contracts",
   "tests.conformance.contracts.test_knowledge_rot_benchmark",

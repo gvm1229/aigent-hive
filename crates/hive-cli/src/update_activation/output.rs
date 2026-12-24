@@ -233,6 +233,15 @@ fn cleanup_guidance(data: &Value, ko: bool) -> Option<String> {
     )
 }
 
+fn host_version_lines(data: &Value) -> impl Iterator<Item = String> + '_ {
+    data["host_version_notice"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+}
+
 pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
     let Some(data) = &result.data else {
         return Vec::new();
@@ -240,6 +249,8 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
     let ko = data["interface_language"] == "ko";
     // OV170-260: first, a skipped host, the Hive version left in it and what to do.
     let mut lines = crate::user_install::pending_host::lines(&data["pending_host_refresh"], ko);
+    // OV170-248: a host too old for a Hive feature, or what its update did.
+    lines.extend(host_version_lines(data));
     if let Some(line) = cleanup_guidance(data, ko) {
         lines.push(line);
     }

@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:parse_and_validate_config_inner#sha256:00d30b38c676765c9b45f1d195dae77a83785fae55e6e50feb4206785afd54c7"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:set_operational_usage_threshold#sha256:9d7fc35755450cdfab289f423dc19e8ca6ea3eb99a150dc2795b92865421565d"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:adc3011d646b49d7bea956a3d5be720cf10ffbaad9feb7024fa16acf062556d7"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
   - "repo:docs/research/usage-threshold-provenance-0.14.0/reproduce.py#sha256:5460ffb967d9381497534988fd6b20f2f89b9faff8c6fa5f2f220df8fd5128c5"
 links: [usage-guard-thresholds]
 reviewed_revision: "git:dd581c30013516a6649e74e3c0d80bf7d46cb278"

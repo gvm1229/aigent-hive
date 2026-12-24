@@ -15,6 +15,7 @@ use cap_primitives::fs::PermissionsExt as CapPermissionsExt;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use hive_core::file_ops::publish_exclusive;
+use hive_core::host_requirements::{ceiling, install_range, minimum, Host, HostFeature, Surface};
 use hive_core::sha256_digest;
 use hive_projection::{
     compile_user_projection_localized, DescriptorLanguage, Host as ProjectionHost,
@@ -407,10 +408,9 @@ impl UserHost {
 
     const fn version_range(self) -> &'static str {
         match self {
-            Self::Codex => ">=0.145.0 <1.0.0",
-            Self::Claude => ">=2.1.0 <3.0.0",
-            // agy 1.x and 2.x keep the `plugin` subcommands and `plugin list` JSON schema.
-            Self::Antigravity => ">=1.1.7 <3.0.0",
+            Self::Codex => install_range(Host::Codex),
+            Self::Claude => install_range(Host::Claude),
+            Self::Antigravity => install_range(Host::Antigravity),
         }
     }
 
@@ -8247,18 +8247,14 @@ fn qualify_host(
     })
 }
 
-fn probe_supported_host_version(
+fn probe_host_version(
     host: UserHost,
     executable: &QualifiedExecutable,
     runner: &impl CommandRunner,
+    timeout: Duration,
 ) -> Result<String, InstallError> {
     let output = runner
-        .run(
-            executable,
-            &["--version"],
-            COMMAND_TIMEOUT,
-            COMMAND_OUTPUT_LIMIT,
-        )
+        .run(executable, &["--version"], timeout, COMMAND_OUTPUT_LIMIT)
         .map_err(|error| {
             InstallError::Unsupported(format!(
                 "{} fixed-argv version probe failed: {error}",
@@ -8287,20 +8283,43 @@ fn probe_supported_host_version(
             host.as_str()
         ))
     })?;
-    let parsed = parse_three_part_version(version)?;
-    let (minimum, maximum) = match host {
-        UserHost::Codex => ((0, 145, 0), (1, 0, 0)),
-        UserHost::Claude => ((2, 1, 0), (3, 0, 0)),
-        UserHost::Antigravity => ((1, 1, 7), (3, 0, 0)),
-    };
-    if parsed < minimum || parsed >= maximum {
+    Ok(version.to_owned())
+}
+
+fn probe_supported_host_version(
+    host: UserHost,
+    executable: &QualifiedExecutable,
+    runner: &impl CommandRunner,
+) -> Result<String, InstallError> {
+    let version = probe_host_version(host, executable, runner, COMMAND_TIMEOUT)?;
+    let parsed = parse_three_part_version(&version)?;
+    let selected = selected_host(host);
+    let table = crate::host_update::core_host(selected);
+    if parsed < minimum(table, Surface::Terminal, HostFeature::Install) || parsed >= ceiling(table)
+    {
         return Err(InstallError::Unsupported(format!(
-            "{} version {version} is outside supported range {}",
+            "{} version {version} is outside supported range {}; {}",
             host.as_str(),
-            host.version_range()
+            host.version_range(),
+            crate::host_update::unsupported_hint(selected, parsed)
         )));
     }
-    Ok(version.to_owned())
+    Ok(version)
+}
+
+/// The version the host's terminal program reports, whether Hive supports it or not.
+pub(crate) fn installed_host_version(
+    host: crate::user_setup::SelectedHost,
+    timeout: Duration,
+) -> Option<String> {
+    let (host, program) = match host {
+        crate::user_setup::SelectedHost::Codex => (UserHost::Codex, "codex"),
+        crate::user_setup::SelectedHost::Claude => (UserHost::Claude, "claude"),
+        crate::user_setup::SelectedHost::Antigravity => (UserHost::Antigravity, "agy"),
+    };
+    let runner = SystemCommandRunner;
+    let executable = runner.qualify(program).ok()?;
+    probe_host_version(host, &executable, &runner, timeout).ok()
 }
 
 pub(crate) fn parse_three_part_version(value: &str) -> Result<(u64, u64, u64), InstallError> {
@@ -12354,6 +12373,7 @@ mod tests {
             backup: crate::user_setup::BackupPreferences::default(),
             available_providers: None,
             worker_limit: crate::user_setup::WorkerLimitPreferences::default(),
+            host_updates: crate::user_setup::HostUpdatePreferences::default(),
             usage_monitor: UsageMonitorPreferences {
                 enabled: false,
                 stop_remaining_percent: 20,
