@@ -467,3 +467,47 @@ fn overclock_keeps_only_the_measurement_trust_limits() {
     assert_eq!(kept_cap(Some(1), Some(&known)), Some(1));
     assert_eq!(kept_cap(Some(1), Some(&unknown)), Some(1));
 }
+
+/// OV170-298 UG-5: the automatic check obeys the user's go-ahead and the switched-off limit for every
+/// kind, also without a measurement, with real slots; another session stays refused.
+#[test]
+fn ug_5_every_kind_passes_on_the_users_word() {
+    let past: &[(&str, u32, f64, u64)] =
+        &[("session", 300, 15.0, 120), ("weekly", 10_080, 80.0, 120)];
+    for windows in [Some(past), None] {
+        let fixture = fixture(None);
+        let user = fixture.user.path().to_path_buf();
+        if let Some(windows) = windows {
+            capture(fixture.project.path(), windows);
+        }
+        let refused = authorize(&fixture, AutomaticKind::Slot, "work-1")
+            .err()
+            .unwrap();
+        assert!(
+            refused.message().contains("hive usage monitor continue"),
+            "{}",
+            refused.message()
+        );
+        crate::usage_monitor::reminder::continue_for_test(&user, "other", false, now());
+        assert!(authorize(&fixture, AutomaticKind::Slot, "work-1").is_err());
+        crate::usage_monitor::reminder::continue_for_test(&user, SESSION, false, now());
+        for kind in AutomaticKind::ALL {
+            let permit = authorize(&fixture, kind, "work-1").unwrap().permit.unwrap();
+            if windows.is_some() || !kind.goes_on_unmeasured() {
+                assert_eq!(permit.usage_code, USER_GO_AHEAD, "{kind:?}");
+                assert_eq!(permit.allowed_slots, Some(3), "{kind:?}");
+            }
+        }
+    }
+    let fixture = fixture(None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 0.0, 120), ("weekly", 10_080, 80.0, 120)],
+    );
+    assert_eq!(
+        refusal_code(authorize(&fixture, AutomaticKind::Slot, "work-1")),
+        "hive.usage-auto-exhausted"
+    );
+    crate::user_setup::set_usage_switches(fixture.user.path(), None, Some(false)).unwrap();
+    assert!(authorize(&fixture, AutomaticKind::Slot, "work-1").is_ok());
+}

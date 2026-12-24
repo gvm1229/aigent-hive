@@ -222,7 +222,7 @@ Hook 금지 기능:
 명시 예외(0.17.0, OV170-258): Claude 플러그인 선언의 마무리 알림 훅 1개(`PostToolBatch`).
 
 - 동작: `hive usage monitor remind --host claude --event PostToolBatch`. 저장된 사용량 값이 정한 단계에 닿았을 때만 줄이기·마무리·유료 사용 확인을 부탁하는 글을 `additionalContext`로 추가. 같은 단계는 세션당 한 번, 마무리와 유료 사용 단계는 작업이 이어지는 동안 10분마다 다시
-- 성격: 부탁이며 강제 아님. 사용자가 계속하라고 하면 그 말이 우선이고, `hive usage monitor continue --session <id>` 뒤에는 그 세션의 초기화 전까지 같은 알림 0건
+- 성격: 부탁이며 강제 아님. 사용자가 계속하라고 하면 그 말이 우선이고, `hive usage monitor continue --session <id>` 뒤에는 그 세션의 초기화 전까지 같은 알림 0건. 같은 명령이 사용량 훅의 새 세션·하위 에이전트 보류도 해제(OV170-298)
 - 읽는 값: 훅 입력의 세션 ID·하위 에이전트 ID·폴더와 저장된 사용량 기록. 요청 글·도구 입력·도구 결과의 저장과 판단 없음
 - 쓰기: 세션마다 `~/.hive/runtime/usage-reminders/`의 기록 1개(단계와 시각, 세션 ID는 지문만). 14일 지난 기록은 자동 삭제
 - 금지 유지: `decision`·`permissionDecision`·`continue`·`terminationBehavior` 출력, 입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
