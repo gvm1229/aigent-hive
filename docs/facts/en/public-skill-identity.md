@@ -11,7 +11,7 @@ aliases: ["Skill naming"]
 sources:
   - "repo:crates/hive-projection/src/lib.rs#sha256:a59d0861302d8e22f0a14e4f4681174cc9935f199ee93a456da9cf2f67b2fbba"
   - "repo:docs/archive/plans/foundations/knowledge-skill-display-names-next-release.md#sha256:517f1f10a17537698d1e4e1a30b59bda9fd2488e3062576d01b4cf641dea0e76"
-  - "repo:docs/skills.md#sha256:81743a643cdd2ab31ef322c660304bfb7cef800b3b367874518699f53dcc470c"
+  - "repo:docs/skills.md#sha256:3acb603ad688a4267f2eecccc5ed2d89f3bb46e9208e0209a163e9e6d1c5edc0"
   - "repo:harness/skills/catalog.yml#sha256:8b9f2c7a2728834eae2118d330a5120b644e5190524b1184f0f6dadb183cfe1d"
 links: [global-onboarding, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
