@@ -503,9 +503,11 @@ pub(crate) fn sync_decision(
         (PlanVerdict::Paid, _) => SyncDecision::Stopped(SyncStop::PlanNotSupported),
         (PlanVerdict::Unknown, _) => match last_allowed_on {
             None => SyncDecision::Stopped(SyncStop::PlanNotChecked),
-            Some(day) if is_recent(day, today, PLAN_CHECK_MAX_AGE_DAYS) => SyncDecision::AllowedByEarlierCheck {
-                checked_on: day.to_owned(),
-            },
+            Some(day) if is_recent(day, today, PLAN_CHECK_MAX_AGE_DAYS) => {
+                SyncDecision::AllowedByEarlierCheck {
+                    checked_on: day.to_owned(),
+                }
+            }
             Some(_) => SyncDecision::Stopped(SyncStop::CheckTooOld),
         },
     }
