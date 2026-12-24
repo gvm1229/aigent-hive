@@ -96,9 +96,8 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   with neither (`hive.slot-ticket-required`): claim, add the ticket, start again. Then record the
   worktree and `confirm-launch`. `update` moves the state (`uncertain` when unconfirmed). Workers
   run `verify` before their first edit and before the PR; on failure they stop without edits.
-- `claim` applies usage `auto`: refusal or lighter `difficulty`:
-  [answers](references/worker-sessions.md#usage-answers). Report each refusal, lowered tier and next
-  reset.
+- `claim` applies usage `auto`; for a refusal or lighter `difficulty` see
+  [answers](references/worker-sessions.md#usage-answers). Report each, and the next reset.
 - Free a slot (`release`) only after merge or checked result, archived session, removed worktree and
   branch. First read its report and `hive run auto-handoff show --target <checkout> --all`; pass on
   what matters: a failed, skipped or unverified item keeps it unarchived until it passes or an open
