@@ -648,7 +648,7 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud.\""
+      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. orchestrator and orchestrator-cloud differ in one thing only: orchestrator gives every task to a local worker; orchestrator-cloud gives each task that can run in the cloud to a cloud worker.\""
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",

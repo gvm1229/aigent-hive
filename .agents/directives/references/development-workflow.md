@@ -41,6 +41,12 @@ Owner of `gate/delegation` (maintainer, 2026-12-21). It replaces the cloud-first
   [`orchestrator-cloud`](../../../harness/skills/orchestrator-cloud/SKILL.md) or asks for cloud
   workers in the current message, and only for that run. Then the [cloud rules](#cloud-rules)
   apply as well.
+- The two Skills differ in one thing only (maintainer, 2026-12-24): `orchestrator` gives every
+  task to a local worker; `orchestrator-cloud` gives each task that can run in the cloud to a cloud
+  worker, and a task that needs this computer to a local worker in the same run. Every other rule
+  is `orchestrator`'s: `orchestrator-cloud` cites its sections and restates none of them, and
+  `tests/conformance/contracts/test_hive_skills.py` fails when it does. Reason: restated rules
+  fell behind four `orchestrator` changes in one day.
 - An OS-specific test runs now only when it can be automated without a real machine of that OS
   (mocked platform behavior, or a Windows or Linux CI runner). Otherwise open a `local-windows` or
   `local-mac` issue with its item ID ([Local checks](local-ci.md)), and
@@ -55,8 +61,9 @@ These rules apply only during an `orchestrator-cloud` run (maintainer, 2026-12-1
 
 - "Cloud" means Claude cloud sessions and GitHub Actions. Work that can run in either runs there,
   never on the maintainer PC.
-- The run first splits its work into cloud tasks and local tasks. Cloud tasks go first; local
-  tasks wait until the PC is on.
+- The run first splits its work into cloud tasks and local tasks. Cloud tasks go to cloud
+  workers first. Local tasks go to local workers in the same run when the commanding session runs
+  on that PC; under a cloud coordinator they wait until the PC is on (maintainer, 2026-12-24).
 - A local task needs that specific PC: installing a test release on it, its real user settings
   (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.hive`), backups to its `F:` drive, real host app
   sessions (Claude desktop, Codex, Antigravity), the Whale browser, or offline signing keys.
@@ -164,7 +171,7 @@ The split into two session roles is permanent.
   yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
   drive, goes to the user. Ask an approval-gated step as a choice question when no work is left that
   you can do alone, or at once if it blocks all later work, then run it; never park it in a plan or
-  notes; under `orchestrator-cloud` a PC-only task alone waits as its
+  notes; under a cloud coordinator a PC-only task alone waits as its
   local issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
   merge. A step a safety check refused is no exception: never bypass the check; name the cause and
   ask once how to fix it for good. If permissions or the command changed since, try again before

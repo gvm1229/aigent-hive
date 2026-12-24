@@ -14,7 +14,7 @@ At entry, announce in the user-selected response language: English `Calling upon
 1. Read the project's AGENTS.md and preserve its scope, authority and usage boundaries.
 2. Open only the relevant owned Skill: [orchestrator](../orchestrator/SKILL.md), [orchestrator-cloud](../orchestrator-cloud/SKILL.md), [overclock](../overclock/SKILL.md), [wrap-up](../wrap-up/SKILL.md). Follow its procedure; this entry grants no additional authority.
 3. Use orchestrator to split independent tasks across local worker sessions the host launches on this computer, within the shared slot record; it never starts cloud sessions.
-4. Use orchestrator-cloud only when the user explicitly calls it or asks for cloud workers; it gives tasks to cloud sessions or task issues under the same slot, usage and merge rules.
+4. Use orchestrator-cloud only when the user explicitly calls it or asks for cloud workers; it follows orchestrator and gives each task that can run in the cloud to a cloud worker; a task that needs this computer stays with a local worker.
 5. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the automatic work limit or the disk floor.
 6. Use wrap-up when the user asks to end or hand off this session: running work finishes, results are saved and the handoff is written; it starts nothing new.
 7. Record a role handoff only through `hive role handoff`, following the handoff reference of the athena Skill. Preserve exact run, authority, receipt and cancellation bindings.

@@ -1,6 +1,6 @@
 interface:
   display_name: "Orchestrate cloud workers"
-  short_description: "(orchestrator-cloud) Give independent tasks to cloud worker sessions when the user asks, under the orchestrator rules."
-  default_prompt: "Use $aigent-hive:orchestrator-cloud: give each independent task to a cloud worker session within the worker cap, the usage monitor and the model table, and review and merge their PRs."
+  short_description: "(orchestrator-cloud) Follow orchestrator with cloud workers first when the user asks; tasks that need this computer stay local."
+  default_prompt: "Use $aigent-hive:orchestrator-cloud: follow orchestrator, give each task that can run in the cloud to a cloud worker session and each task that needs this computer to a local worker."
 policy:
   allow_implicit_invocation: false

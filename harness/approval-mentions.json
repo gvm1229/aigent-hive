@@ -580,7 +580,7 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud.\""
+      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. orchestrator and orchestrator-cloud differ in one thing only: orchestrator gives every task to a local worker; orchestrator-cloud gives each task that can run in the cloud to a cloud worker.\""
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
@@ -608,23 +608,23 @@
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
-      "text": "description: \"(orchestrator-cloud) Command worker sessions that run in the cloud: give each independent task to a cloud session or a task issue a cloud agent picks up, under the same worker cap, slot record, model table, usage monitor and merge review as orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog.\""
+      "text": "description: \"(orchestrator-cloud) The orchestrator Skill with one difference: a task that can run in the cloud goes to a cloud worker session, and only a task that needs this computer goes to a local worker. Every other rule is read from orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog.\""
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
-      "text": "1. Start only when the user explicitly called `orchestrator-cloud` or asked for cloud workers in the"
+      "text": "- Start only when the user explicitly called `orchestrator-cloud` or asked for cloud workers in the"
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
-      "text": "- A cloud scheduled task only when the user asked for a scheduled run; the brief names its schedule"
+      "text": "- Ask of each task: does it need this computer? It does when it needs a build installed here, the"
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
-      "text": "and ask whether to run the same tasks locally with `orchestrator`. Never fall back silently."
+      "text": "exist and none is named, ask which."
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
-      "text": "- No provider API calls or credentials. Approval-gated steps stay gated."
+      "text": "- Cloud scheduled task: only when the user asked for a scheduled run. The brief names the schedule"
     },
     {
       "path": "harness/skills/overclock/SKILL.md",
@@ -644,7 +644,7 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "4. Use orchestrator-cloud only when the user explicitly calls it or asks for cloud workers; it gives tasks to cloud sessions or task issues under the same slot, usage and merge rules."
+      "text": "4. Use orchestrator-cloud only when the user explicitly calls it or asks for cloud workers; it follows orchestrator and gives each task that can run in the cloud to a cloud worker; a task that needs this computer stays with a local worker."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
