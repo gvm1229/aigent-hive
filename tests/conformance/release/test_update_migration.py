@@ -216,7 +216,7 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
+            ["changes", "quick", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
              "platform-unit", "transfer-consume"],
         )
         self.assertIn("--require-cross-os", str(jobs["transfer-consume"]["steps"]))
