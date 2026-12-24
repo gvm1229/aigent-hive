@@ -13,6 +13,10 @@ permissions:
 # Tests must not depend on the default browser of the runner (OV170-022).
 env:
   HIVE_BROWSER_DETECT: "off"
+  # Swatinem/rust-cache keys include variables like this one, but not the profile settings of
+  # Cargo.toml. Change the value with such a setting; otherwise every job keeps restoring
+  # dependencies that the old settings built, and builds all of them again (OV170-288).
+  RUST_CACHE_GENERATION: "2"
 
 # Pull requests and branch pushes get separate groups: a develop-to-main PR must not
 # cancel the develop push run that feeds the Develop push gate. Only superseded PR

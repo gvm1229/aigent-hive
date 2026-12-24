@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -346,6 +347,13 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("cargo build --bin hive --all-features --locked", str(jobs["conformance-windows"]["steps"]))
         gate = jobs["protected-merge-gate"]["steps"][0]["run"]
         self.assertIn('test "$BUILD_RESULT" = success', gate[:gate.index("full)")])
+
+    def test_the_rust_cache_generation_changes_with_the_cargo_profiles(self) -> None:
+        # The cache key of Swatinem/rust-cache does not include Cargo.toml profile settings. After
+        # a profile change, give RUST_CACHE_GENERATION in ci.yml a new value and record both here.
+        profiles = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]
+        digest = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual((self.workflow["env"]["RUST_CACHE_GENERATION"], digest), ("2", "366ce9a564d0fbca"))
 
     def test_the_gate_waits_for_every_other_job(self) -> None:
         jobs = self.workflow["jobs"]
