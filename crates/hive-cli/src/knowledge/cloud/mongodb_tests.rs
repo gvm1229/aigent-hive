@@ -46,7 +46,7 @@ fn fake_program() -> &'static [u8] {
         std::fs::write(&source, FAKE).unwrap();
         let program = home.path().join("fake.exe");
         let built = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .args(["--edition", "2021", "-o"])
+            .arg("-o")
             .args([&program, &source])
             .status()
             .unwrap();
