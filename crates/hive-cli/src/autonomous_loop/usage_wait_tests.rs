@@ -26,6 +26,8 @@ fn auto_policy(project_floor: Option<u8>) -> AutoView {
         five_hour_threshold: None,
         five_hour_limit: None,
         relayed_max_slots: 2,
+        advice: true,
+        automatic_limit: true,
     }
 }
 

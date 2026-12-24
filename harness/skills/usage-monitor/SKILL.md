@@ -1,6 +1,6 @@
 ---
 name: usage-monitor
-description: (usage-monitor) Control the installed Hive usage monitor and run its automatic-dispatch preflight; infer only explicit threshold or session control intent. Never infer bypass from urgency or a bare continue or resume request.
+description: (usage-monitor) Control the installed Hive usage monitor and run its automatic-dispatch preflight; also use it when the user wants usage suggestions or the automatic work limit off, another threshold, or to go ahead past a held start.
 ---
 
 # Hive Usage Monitor
@@ -31,8 +31,12 @@ Check or control only the installed Hive usage policy and the current host sessi
    fabricate an observation or turn on a check.
 6. If native sensing is unavailable or unsupported, read [sensor fallback](references/sensors.md).
    Never install a fallback without explicit current-action acceptance.
+   The user decides last: when they say to go ahead after a held start, or asked for that start
+   themselves, read *The user's go-ahead* and obey. “사용량 제안 꺼 줘” or a similar request: read
+   *Switching suggestions and the limit off*.
 7. Before any explicitly requested threshold or session control, read the control sections. Never
-   guess a percentage or infer bypass from a bare continue, resume, finish, urgency, or an active run.
+   guess a percentage. Without a held start, a bare continue, resume, finish, urgency, or an active run
+   switches nothing off.
 8. To read `data.auto`, use *Automatic work limits*.
 9. `status` is inspection only. Treat `session_override=absent` or `stale` as enabled.
 10. Report saved thresholds, window, session state, changed path, and exact CLI code.
@@ -44,6 +48,7 @@ Check or control only the installed Hive usage policy and the current host sessi
   or persist the raw session identifier.
 - Never install a fallback hook, rewrite a prompt, activate another Skill, start a watcher, spawn a
   subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
-- It never stops a session or refuses work the user asked for; only new automatic work is held back.
+- It never stops a session or refuses work the user asked for; only new automatic work is held
+  back, until the user says to go ahead.
   Paid credits never replace quota; never claim it prevents spending.
 - Also: *Setup and manual inspection* and *Boundaries detail*.

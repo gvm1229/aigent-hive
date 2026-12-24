@@ -9,10 +9,12 @@
 //! a permit is the one write the hook makes; it never senses or sends anything. A Claude hook
 //! input that carries `rate_limits` is read as it is; without the field the stored reading
 //! answers (OV170-240). A session whose check `hive usage session --action disable` turned off
-//! always passes.
+//! always passes. So does a start the user told to go ahead (`hive usage monitor continue`), and
+//! every start while the automatic limit is off (OV170-298).
 use super::reading::{self, Limit, ToolReading};
 use super::{effective_limits, evaluate, korean, load_config, tool_name, Verdict};
 use crate::usage_control::AutoView;
+use crate::usage_monitor::session_choice::{self, Choices};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use hive_core::usage_policy::auto::{AutoBlock, AutoDecision, AutoWindow};
 use serde_json::{json, Value};
@@ -133,6 +135,22 @@ fn unknown_notice(event: Event, korean: bool) -> Value {
     })
 }
 
+/// The limit a block names and whether it is used up.
+pub(crate) fn held_limit(block: &AutoBlock) -> (Option<Limit>, bool) {
+    match block {
+        AutoBlock::WeeklyFloor { .. } => (Some(Limit::Weekly), false),
+        AutoBlock::Threshold { .. } => (Some(Limit::FiveHour), false),
+        AutoBlock::Exhausted { window, .. } => (
+            Some(if window == "session" {
+                Limit::FiveHour
+            } else {
+                Limit::Weekly
+            }),
+            true,
+        ),
+    }
+}
+
 /// Why a subagent or session start is held back: the number, the reset time and one command to
 /// go on.
 fn held_reason(tool: SelectedHost, block: &AutoBlock, korean: bool) -> String {
@@ -169,9 +187,9 @@ fn held_reason(tool: SelectedHost, block: &AutoBlock, korean: bool) -> String {
         } => {
             let at = crate::discord::utc_time(*resets_at_unix_seconds);
             if korean {
-                format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음(hive.usage-auto-exhausted): {name} {window} 한도 0% 남음, 초기화 {at}. 직접 시킨 작업은 그대로 할 수 있음. 초기화 뒤 다시 시도")
+                format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음(hive.usage-auto-exhausted): {name} {window} 한도 0% 남음, 초기화 {at}. 직접 시킨 작업은 그대로 할 수 있음")
             } else {
-                format!("Hive starts no new subagent or session (hive.usage-auto-exhausted): {name} {window} limit has 0% left and resets at {at}. Work you ask for directly continues. Retry after the reset")
+                format!("Hive starts no new subagent or session (hive.usage-auto-exhausted): {name} {window} limit has 0% left and resets at {at}. Work you ask for directly continues")
             }
         }
     }
@@ -208,6 +226,7 @@ fn subagent(
     input: &Value,
     user_root: &Path,
     stored: Option<&ToolReading>,
+    choices: &Choices,
     now: u64,
 ) -> Value {
     let tool = event.tool();
@@ -225,10 +244,22 @@ fn subagent(
     }
     let view = AutoView::from_preferences(&config.usage_monitor, tool.as_str(), None, None);
     match judge_stored(config, tool, stored, &view, now) {
-        Some(decision) => decision.block.map_or_else(
-            || event.pass(),
-            |block| deny(&held_reason(tool, &block, korean)),
-        ),
+        Some(decision) => decision
+            .block
+            .filter(|block| {
+                let (limit, used_up) = held_limit(block);
+                !choices.lets_start(limit, used_up, now)
+            })
+            .map_or_else(
+                || event.pass(),
+                |block| {
+                    let next = input["session_id"].as_str().map_or_else(String::new, |id| {
+                        session_choice::next_step(tool.as_str(), id, held_limit(&block).1, korean)
+                    });
+                    deny(format!("{}. {next}", held_reason(tool, &block, korean)).trim())
+                },
+            ),
+        None if !choices.advice => event.pass(),
         None => unknown_notice(event, korean),
     }
 }
@@ -348,11 +379,34 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
         }
     }
     let stored = with_hook_limits(event, input, reading::read(user_root, tool.as_str()), now);
+    let choices = Choices::read(&config, user_root, input["session_id"].as_str(), now);
     if event.starts_subagent(input) {
-        return subagent(event, &config, input, user_root, stored.as_ref(), now);
+        if !choices.automatic_limit {
+            return event.pass();
+        }
+        return subagent(
+            event,
+            &config,
+            input,
+            user_root,
+            stored.as_ref(),
+            &choices,
+            now,
+        );
+    }
+    if !choices.advice {
+        return event.pass();
     }
     let limits = effective_limits(&config.usage_monitor, tool);
     match evaluate(&limits, stored.as_ref(), now) {
+        // The user already knows and said to go ahead.
+        Verdict::Below(crossings)
+            if crossings.iter().all(|crossing| {
+                choices.lets_start(Some(crossing.limit), crossing.remaining_percent <= 0.0, now)
+            }) =>
+        {
+            event.pass()
+        }
         Verdict::Below(crossings) => event.notice(&auto_notice(tool, &crossings, korean(&config))),
         Verdict::Above | Verdict::Unknown(_) => event.pass(),
     }

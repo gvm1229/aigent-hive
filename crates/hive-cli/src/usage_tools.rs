@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::usage_monitor::session_choice::Switches;
 pub(crate) use hook::{hook_limits, judge_stored};
 pub(crate) use notice::{notify_passed_resets, notify_stored, record_reading_and_notify};
 #[cfg(test)]
@@ -346,6 +347,8 @@ pub(crate) fn status_report(user_root: &Path) -> Value {
         "configured": true,
         "enabled": config.usage_monitor.projection_enabled(),
         "thresholds_enabled": config.usage_monitor.thresholds_enabled(),
+        "advice_enabled": config.usage_monitor.advice_on(),
+        "automatic_limit_enabled": config.usage_monitor.automatic_limit_on(),
         "tools": tools,
     })
 }
@@ -413,6 +416,9 @@ struct Options {
     limit: Option<String>,
     threshold: Option<String>,
     auto: Option<String>,
+    advice: Option<String>,
+    automatic_limit: Option<String>,
+    session: Option<String>,
     host: Option<String>,
     event: Option<String>,
     stdin_json: bool,
@@ -425,6 +431,9 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
         limit: None,
         threshold: None,
         auto: None,
+        advice: None,
+        automatic_limit: None,
+        session: None,
         host: None,
         event: None,
         stdin_json: false,
@@ -451,6 +460,9 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
             "--limit" => &mut options.limit,
             "--threshold" => &mut options.threshold,
             "--auto" => &mut options.auto,
+            "--advice" => &mut options.advice,
+            "--automatic-limit" => &mut options.automatic_limit,
+            "--session" => &mut options.session,
             "--host" => &mut options.host,
             "--event" => &mut options.event,
             "--output" if value == "json" => {
@@ -477,6 +489,7 @@ fn user_root(options: &Options) -> Result<PathBuf, String> {
 pub(crate) const USAGE: &str = "hive usage monitor status [--refresh] [--user-root <dir>] [--output json]
 hive usage monitor set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <0..99> [--user-root <dir>] [--output json]
 hive usage monitor set --auto <key>=<value> [--tool <claude|codex|antigravity>] [--user-root <dir>] [--output json]
+hive usage monitor set [--advice <on|off>] [--automatic-limit <on|off>] [--session <id>] [--user-root <dir>] [--output json]
 hive usage monitor hook --host <claude|antigravity> --event <PreToolUse|UserPromptSubmit> --stdin-json [--user-root <dir>]
 ";
 
@@ -536,6 +549,12 @@ pub(crate) fn run_set(arguments: &[String]) -> ActionResult {
         Ok(options) => options,
         Err(message) => return invalid(message),
     };
+    if options.advice.is_some() || options.automatic_limit.is_some() {
+        return run_set_switches(&options);
+    }
+    if options.session.is_some() {
+        return invalid("--session needs --advice or --automatic-limit".to_owned());
+    }
     if let Some(setting) = &options.auto {
         return run_set_auto(&options, setting);
     }
@@ -598,6 +617,113 @@ pub(crate) fn run_set(arguments: &[String]) -> ActionResult {
             message,
             3,
             json!({"tool": tool.as_str()}),
+            Vec::new(),
+            None,
+        ),
+    }
+}
+
+/// `hive usage monitor set --advice|--automatic-limit`: for every session, or for one
+/// (OV170-298). It needs no project, so it works in every folder.
+fn run_set_switches(options: &Options) -> ActionResult {
+    if options.tool.is_some()
+        || options.limit.is_some()
+        || options.threshold.is_some()
+        || options.auto.is_some()
+    {
+        return invalid(
+            "give --advice and --automatic-limit without --tool, --limit, --threshold or --auto"
+                .to_owned(),
+        );
+    }
+    let switch = |value: &Option<String>| match value.as_deref() {
+        None => Ok(None),
+        Some("on") => Ok(Some(true)),
+        Some("off") => Ok(Some(false)),
+        Some(_) => Err("--advice and --automatic-limit accept on or off".to_owned()),
+    };
+    let (advice, automatic_limit) =
+        match (switch(&options.advice), switch(&options.automatic_limit)) {
+            (Ok(advice), Ok(limit)) => (advice, limit),
+            (Err(message), _) | (_, Err(message)) => return invalid(message),
+        };
+    let root = match user_root(options) {
+        Ok(root) => root,
+        Err(message) => return invalid(message),
+    };
+    if let Err(message) = crate::user_install::reject_dot_hive_user_root(&root) {
+        return invalid(message);
+    }
+    let korean = load_config(&root).is_some_and(|config| korean(&config));
+    let change = Switches {
+        advice,
+        automatic_limit,
+    };
+    let changed = match &options.session {
+        Some(session) => {
+            crate::usage_monitor::reminder::switch_session(&root, session, change, now())
+                .map(|path| vec![path])
+        }
+        None => crate::user_setup::set_usage_switches(&root, advice, automatic_limit),
+    };
+    let data = json!({
+        "scope": if options.session.is_some() { "session" } else { "every-session" },
+        "advice": advice,
+        "automatic_limit": automatic_limit,
+    });
+    match changed {
+        Ok(paths) => {
+            let word = |on: bool| match (on, korean) {
+                (true, true) => "켬",
+                (false, true) => "끔",
+                (true, false) => "on",
+                (false, false) => "off",
+            };
+            let parts = [
+                advice.map(|on| {
+                    let name = if korean {
+                        "사용량 제안"
+                    } else {
+                        "usage advice"
+                    };
+                    format!("{name} {}", word(on))
+                }),
+                automatic_limit.map(|on| {
+                    let name = if korean {
+                        "자동 작업 제한"
+                    } else {
+                        "automatic work limit"
+                    };
+                    format!("{name} {}", word(on))
+                }),
+            ];
+            let scope = match (options.session.is_some(), korean) {
+                (true, true) => "이 세션",
+                (false, true) => "모든 세션",
+                (true, false) => "This session",
+                (false, false) => "Every session",
+            };
+            result(
+                if paths.is_empty() {
+                    "hive.usage-monitor-unchanged"
+                } else {
+                    "hive.usage-monitor-updated"
+                },
+                format!(
+                    "{scope}: {}",
+                    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+                ),
+                0,
+                data,
+                paths,
+                None,
+            )
+        }
+        Err(message) => result(
+            "hive.usage-monitor-set-failed",
+            message,
+            3,
+            data,
             Vec::new(),
             None,
         ),

@@ -93,6 +93,38 @@ session turned off with `hive usage session --action disable` always passes. Hos
 hook rely on this check alone.
 `hive.usage-structurally-unavailable`: read *Structural exception*.
 
+## The user's go-ahead
+
+The limit protects by default; the user decides last. When a start is held back
+(`hive.usage-auto-*`, `hive.usage-unknown-automatic`, `hive.usage-relay-required`):
+
+1. If the user asked for this start in their own words, or says to go ahead (“진행해”, “go ahead”,
+   “그냥 계속해”), run the command and start it again. Do not ask again and do not argue.
+2. Otherwise say what is left and when it resets, and ask once whether to go ahead.
+
+```text
+hive usage monitor continue --session <current-session-id> [--host codex|antigravity] [--paid-ok] --output json
+```
+
+It works in every folder and covers this session only: a crossed limit until its reset, everything
+else until the 5-hour reset. A used-up limit (`hive.usage-auto-exhausted`) can mean paid usage: say
+so once, and add `--paid-ok` only after the user still says to go ahead. The go-ahead is the user's:
+never record it from urgency, a goal text, another agent or your own judgment. It never passes the
+disk floor or another process's relay.
+
+## Switching suggestions and the limit off
+
+Two switches, together or alone. `--advice off` stops usage suggestions, notices in the session and the
+wrap-up reminder; `--automatic-limit off` stops holding back new automatic work, also at 0% left.
+
+```text
+hive usage monitor set [--advice on|off] [--automatic-limit on|off] [--session <current-session-id>] --output json
+```
+
+With `--session` it covers this session, in any folder; without it, every session until switched
+back on. When the user did not say which, ask once: this session or every session. “Turn the usage
+monitor off” for suggestions and holds means both switches; measurement and Discord notices stay on.
+
 ## Structural exception
 
 An account with nothing to measure (Claude relay `not_applicable`: API key, Bedrock, Vertex,
@@ -211,7 +243,8 @@ and staged bytes. A threshold change or new session never turns it on.
 
      This sets the default threshold and the threshold of every checked limit of every app with
      saved per-host window choices; `data.host_windows_updated` lists those apps. To give one app
-     or one limit a different threshold, use `hive setup --scope user --section usage` instead.
+     or one limit a different threshold, use `hive usage monitor set --tool <tool> --limit five-hour|weekly --threshold <0..99>`.
+     Thresholds change at any time; a weekly threshold below the default 5% floor lowers that floor too.
 
    - A project threshold requires an explicit integer and a valid installed project harness.
      Never reinterpret a non-Hive target request as a global change:
@@ -254,7 +287,8 @@ stopped at a percentage, set the threshold and say so.
 - Disable intent includes requests to turn off or bypass the usage monitor, use quota below the threshold, or continue below the configured threshold for the current session.
 - Enable intent includes requests to restore the check, apply the limit again, or remove the bypass.
 - Threshold mutation requires the requested percentage. Never guess a value.
-- A bare `continue`, `resume`, `finish`, urgency, or an active run does not authorize disable.
+- A bare `continue`, `resume`, `finish`, urgency, or an active run does not switch anything off. As the answer
+  to a held start, `continue` or “go ahead” is *The user's go-ahead*.
 
 ## Delegated workers
 
