@@ -988,7 +988,7 @@
     },
     {
       "path": "harness/skills/wrap-up/SKILL.md",
-      "text": "description: \"(wrap-up) Close this session safely: start nothing new, let work that is already running finish, keep every result, and write a handoff another AI session can continue from, with a prompt to start it. Use when the user asks to wrap up, close or hand off this session. Not for finishing all remaining work, a commit alone, or an ordinary final answer.\""
+      "text": "description: \"(wrap-up) Close this session safely: start nothing new, let work that is already running finish, keep every result, and write a handoff another AI session can continue from, with a prompt to start it, and say whether the computer can be turned off. Use when the user asks to wrap up, close or hand off this session. Not for finishing all remaining work, a commit alone, or an ordinary final answer.\""
     },
     {
       "path": "harness/skills/wrap-up/SKILL.md",
@@ -1008,7 +1008,7 @@
     },
     {
       "path": "harness/skills/wrap-up/SKILL.md",
-      "text": "unless the user asks. After the verdict, start no other work; only the prompt below follows."
+      "text": "unless the user asks. After the verdict, start no other work; only the prompt and the"
     },
     {
       "path": "harness/skills/wrap-up/SKILL.md",
