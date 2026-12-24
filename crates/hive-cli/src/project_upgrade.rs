@@ -44,6 +44,7 @@ mod protection;
 mod reconfiguration;
 mod registry;
 pub(crate) mod repair;
+pub(crate) mod repair_notice;
 mod skill_merge;
 mod store;
 mod sync;

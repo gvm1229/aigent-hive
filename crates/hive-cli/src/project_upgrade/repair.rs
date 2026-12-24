@@ -16,7 +16,6 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Result code of a project that needs the repair.
-#[allow(dead_code)] // Used by the repair command and the notices built on this judgement.
 pub(crate) const NEEDED: &str = "hive.project-repair-needed";
 
 /// Why Hive cannot finish the upgrade alone.

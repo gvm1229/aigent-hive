@@ -2152,7 +2152,9 @@ fn usage_advice_line(hook: Hook) -> Option<String> {
 
 fn hook_line(target: &Path, result: &ProjectResult, hook: Hook) -> Option<String> {
     let lines = [
-        session_line(target, result),
+        // A stopped upgrade is named every time until an agent repairs it (OV170-306); the
+        // sync's own refusal would only repeat it with another command.
+        super::repair_notice::session_text(target).or_else(|| session_line(target, result)),
         usage_monitor_line(),
         usage_advice_line(hook),
         skipped_host_line(),
