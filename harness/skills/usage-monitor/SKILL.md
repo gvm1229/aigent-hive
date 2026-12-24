@@ -9,12 +9,12 @@ Check or control only the installed Hive usage policy and the current host sessi
 
 ## Workflow
 
-1. An explicit global Windows midway-monitor request, such as “중간 중단 감시를 꺼 줘”,
+1. An explicit global request about the background measurement, such as “백그라운드 측정을 꺼 줘”,
    means the monitor's `disable`, not the session's. Read
    *Windows midway monitor*. If the request could mean either control, ask which one.
 2. Otherwise classify the target first: installed project harness, Hive source workspace, or
    non-Hive folder. In a non-Hive folder do not invoke threshold, session, status, or check,
-   and create no halt or runtime state. Read *Target and policy*.
+   and create no runtime state. Read *Target and policy*.
 3. Run `hive usage check --help`. If unavailable, report the release unsupported; never
    reconstruct the control format. Take the exact current session ID and process ID
    from the host context. Never invent, reuse, persist, or transfer a binding.
@@ -33,9 +33,9 @@ Check or control only the installed Hive usage policy and the current host sessi
    Never install a fallback without explicit current-action acceptance.
 7. Before any explicitly requested threshold or session control, read the control sections. Never
    guess a percentage or infer bypass from a bare continue, resume, finish, urgency, or an active run.
-8. If `data.mode=auto`, read *Automatic work modes*.
+8. To read `data.auto`, use *Automatic work limits*.
 9. `status` is inspection only. Treat `session_override=absent` or `stale` as enabled.
-10. Report saved mode, thresholds, window, session state, changed path, and exact CLI code.
+10. Report saved thresholds, window, session state, changed path, and exact CLI code.
     Discord receives only run title and checklist count, never raw prompts or credentials.
 
 ## Boundaries
@@ -44,6 +44,6 @@ Check or control only the installed Hive usage policy and the current host sessi
   or persist the raw session identifier.
 - Never install a fallback hook, rewrite a prompt, activate another Skill, start a watcher, spawn a
   subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
-- A bare continuation or reset acknowledgement cannot clear an exhaustion halt. Paid credits never
-  replace subscription quota. Never claim it prevents all credit consumption.
-- Other rules: *Setup and manual inspection* and *Boundaries detail*.
+- It never stops a session or refuses work the user asked for; only new automatic work is held back.
+  Paid credits never replace quota; never claim it prevents spending.
+- Also: *Setup and manual inspection* and *Boundaries detail*.

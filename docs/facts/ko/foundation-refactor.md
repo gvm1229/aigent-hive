@@ -10,7 +10,7 @@ tags: [architecture, refactor, version]
 aliases: []
 sources:
   - "repo:docs/architecture/policy-rule-inventory.md#sha256:2fcad8b9e250d376c4b9d650b6e436cc25d666e0bd7e95db2a59205510401b30"
-  - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:e1ab2f3e6ffce10fb23e19fab95ecaff83d3737aa0dae4258647ec4d6e95cce6"
+  - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:7c963c287b9ec92d29f66e789ea03bb64c92e2dc469a805a7515d605ff8bd214"
 links: [artifact-boundaries, knowledge-source-freshness, orchestration-ownership]
 reviewed_revision: "git:dd4e2773e98d7acb13fa0dc77ad11167faaf23fb"
 status: active

@@ -117,7 +117,7 @@ class NpmPackagingContract(unittest.TestCase):
             self.assertNotIn("scripts", umbrella)
             umbrella_readme = (output / "aigent-hive/README.md").read_text("utf-8")
             self.assertIn("## Install the current stable release", umbrella_readme)
-            self.assertIn("## Automatic dispatch safeguard", umbrella_readme)
+            self.assertIn("## Usage monitor", umbrella_readme)
             self.assertIn("## License", umbrella_readme)
             self.assertNotIn("## QA Contributors", umbrella_readme)
             self.assertIn(

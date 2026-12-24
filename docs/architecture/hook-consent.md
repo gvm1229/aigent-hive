@@ -198,14 +198,14 @@ Hook 금지 기능:
 - 근거: 규칙 부패 대책의 결정 시점 상기([OV170-076](../research/overhaul/OV170-076.md) 결정 18)
 - 계약 시험: 훅 명령과 대상 고정, `PreToolUse` 첫 항목은 작업 폴더 훅
 
-명시 예외(0.17.0, OV170-053 수정 3): Claude 플러그인 선언의 사용량 보호 훅 2개(`UserPromptSubmit`, `PreToolUse` 대상 `*`).
+명시 예외(0.17.0, OV170-053 수정 3): Claude 플러그인 선언의 사용량 모니터 훅 2개(`UserPromptSubmit`, `PreToolUse` 대상 `*`).
 
-- 동작: `hive usage-guard hook --host claude --event <이벤트>`. 상태 줄이 남긴 Claude 사용량 기록이 15분 안이고 고른 한도의 잔여량이 하한 이하일 때만 도구 실행 거부(`permissionDecision: deny`)·요청 차단(`decision: block`)·`continue: false`로 턴 종료. 이유에 도구·한도·잔여량·기록 나이와 출처 표시
-- 막지 않는 경우: 기록 없음·15분 초과(사용량 미확인), 사용량 보호 비활성, Claude 미선택, 하한 위
+- 동작: `hive usage monitor hook --host claude --event <이벤트>`. 사용자가 시킨 요청과 도구 실행은 하한 아래에서도 그대로 진행하고 안내 한 줄만 표시. 하위 에이전트나 새 세션을 시작하는 호출만 판정하며, 잰 값이 하한 이하이고 그 한도가 초기화 전일 때 그 호출 하나만 거부
+- 통과: 기록 없음, 사용량 모니터 비활성, 이 세션의 확인 해제, Claude 미선택, 하한 위
 - 읽기 대상: 사용자 루트 사용량 기록 1개뿐. 요청 글·도구 입력 미저장, 자격 증명·토큰 읽기 없음
 - 금지 유지: 요청 분류·문장 변경·입력 변경·Skill 실행·다른 에이전트 CLI 호출
-- 동의: 차단 대상은 사용량 보호를 켠 사용자뿐. `HIVE_USAGE_GUARD_HOOK=off` 또는 플러그인 비활성화로 끄기
-- 근거: 고른 모든 도구를 사용량 하한에서 멈추라는 승인된 요구([OV170-053 수정 3](../research/overhaul/OV170-053-fix3.md))
+- 동의: 대상은 사용량 모니터를 켠 사용자뿐. `HIVE_USAGE_MONITOR_HOOK=off` 또는 플러그인 비활성화로 끄기
+- 근거: [ADR-0032](../decisions/ADR-0032-usage-monitor-only.md)
 - 계약 시험: 훅 명령과 대상 고정, 끄기 스위치 존재, 외부 프로세스 실행·입력 변경 코드 0건
 
 명시 예외(0.17.0, OV170-239): Claude·Codex·Antigravity 플러그인 선언의 자동 인계 훅 각 2개(`SessionStart`, `Stop`).
@@ -249,8 +249,8 @@ Hook 금지 기능:
 명시 예외(Antigravity 호환성): Antigravity 플러그인 루트 `hooks.json`의 비재호출 훅(`SessionStart`, `PreInvocation`, `PreToolUse`, 기록 전용 `Stop`).
 
 - `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, `hive knowledge rule-reminder --host antigravity --stdin-json`, 위 자동 인계 훅
-- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (`invocationNum == 0`에만 조회), `hive usage-guard hook --host antigravity --event PreInvocation --stdin-json`
-- `PreToolUse`: `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command` 대상 `hive workspace hook pre-tool --host antigravity --stdin-json`, `ask_question` 대상 `hive knowledge rule-reminder --host antigravity --stdin-json`, `*` 대상 `hive usage-guard hook --host antigravity --event PreToolUse --stdin-json`
+- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (`invocationNum == 0`에만 조회)
+- `PreToolUse`: `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command` 대상 `hive workspace hook pre-tool --host antigravity --stdin-json`, `ask_question` 대상 `hive knowledge rule-reminder --host antigravity --stdin-json`, `*` 대상 `hive usage monitor hook --host antigravity --event PreToolUse --stdin-json`
 - `OV170-028` 준수: Antigravity용 `Stop` 재호출·계속 훅과 제3자 자동 실행 훅 추가 금지. 모든 `PreToolUse` 파일·실행 검사는 통과 시에도 `"allow"` 대신 `"ask"`를 반환해 호스트 기본 권한 확인을 유지(`ask_question` 규칙 상기만 `"allow"` 반환)
 
 Wiki-enabled turn의 agent-reviewed memory gate: hook capability가 아닌 final response 전

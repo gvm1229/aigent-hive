@@ -6,7 +6,7 @@ language: en
 counterpart: ../ko/windows-monitor-module-deadline.md
 title: "Windows monitor module deadline"
 summary: "Fixed module paths keep cold monitor requests within their deadline."
-tags: [isolation, powershell, usage-guard, windows]
+tags: [isolation, powershell, usage-monitor, windows]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_monitor/windows.ps1#sha256:e421a229352931e52af64b38fe75a498d8a8d62f2bd75e847789a49ad136f516"
