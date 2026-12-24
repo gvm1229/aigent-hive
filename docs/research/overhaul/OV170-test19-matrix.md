@@ -39,7 +39,7 @@
 ## 3. 이 PC 추가 칸(Windows 11, 격리 사용자 폴더, 실제 옛 실행 파일)
 
 - 방법: `scripts/update-matrix/run_cell.py`의 준비·판정을 그대로 쓰는 로컬 실행기(작업 세션 임시 폴더). HOME·APPDATA·npm 접두 경로를 모두 격리 폴더로 돌림. 실제 사용자 설정 변경 없음
-- 0.13.1 대화형 넘김(`--confirm` 없음, ConPTY 실제 콘솔): **실패**. 승인 질문에 `y`, 그 뒤 자식이 사용량 보호 질문을 콘솔에 띄우고 곧 "binary update completed, but the authenticated user projection refresh failed"로 종료 2. 남은 미완료 표시: `hive.setup-input-pending`/`resume`
+- 0.13.1 대화형 넘김(`--confirm` 없음, ConPTY 실제 콘솔): **실패**. 승인 질문에 `y`, 그 뒤 자식이 사용량 모니터 질문을 콘솔에 띄우고 곧 "binary update completed, but the authenticated user projection refresh failed"로 종료 2. 남은 미완료 표시: `hive.setup-input-pending`/`resume`
 - 0.11.0 미등록 부모(`--confirm`, 입력 닫음): **실패**. 종료 2, 사용자 보고와 같은 문구. 미완료 표시 `hive.update-input-pending`/`resume`. 같은 사용자 폴더에서 자식을 0.11.0과 같은 인자로 다시 부르면 `conflict`/`hive.user-install-conflict`("unsupported native registration shape")
 - 둘 다 정상 갱신 시험이라 "성공"만 합격
 

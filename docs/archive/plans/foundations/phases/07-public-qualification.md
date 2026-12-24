@@ -5,7 +5,7 @@
 
 ### Phase 7. Public qualification — target `0.8.0`; `1.0.0`은 explicit major approval 전 금지
 
-- [x] [P7-001] Shipping `hive-usage-guard` Skill과 typed `hive usage enforce|status|threshold|session` command 구현
+- [x] [P7-001] Shipping `hive-usage-monitor` Skill과 typed `hive usage check|status|threshold|session` command 구현
 - [x] [P7-002] Installed threshold 변경의 ownership·atomic update·same-major migration conformance
 - [x] [P7-003] Explicit current-session disable/enable/toggle, 새 session default-enable와 stale override hostile test
 - [x] [P7-004] Installed·pinned host binding, current halt 우선, exit `3` automatic dispatch 차단, exit `0` preflight-only와 별도 one-brief authorization conformance
@@ -96,7 +96,7 @@
 - [x] [P7-029] fallback hook이 routing, prompt rewrite, orchestration과 Stop continuation을 수행 금지
 - [x] [P7-030] persistent role/run fresh-session recovery
 - [x] [P7-031] host-native 또는 external orchestration truthful support 표시
-- [x] [P7-032] usage guard의 freshness와 fail-closed 증거
+- [x] [P7-032] usage monitor의 freshness와 fail-closed 증거
 - [x] [P7-033] hostile judge context isolation과 authenticated provenance-bound quorum
 - [x] [P7-034] Karpathy Raw/Wiki/Schema와 SQLite rebuild
 - [x] [P7-035] same-major compatibility

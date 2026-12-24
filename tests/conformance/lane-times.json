@@ -66,6 +66,7 @@
     "tests.conformance.documentation.test_plan_state": 0.2,
     "tests.conformance.documentation.test_product_rules": 0.0,
     "tests.conformance.documentation.test_public_stable_docs": 0.6,
+    "tests.conformance.documentation.test_removed_features": 2.0,
     "tests.conformance.documentation.test_rescue_command": 0.1,
     "tests.conformance.documentation.test_test_lanes": 1.4,
     "tests.conformance.integration.test_connected_setup_lifecycle": 47.1,

@@ -14,7 +14,7 @@ Aigent Hive: 사용자가 이미 로그인한 Codex, Claude Code, Gemini Antigra
 8. prompt 작성·개선 요청은 `hive-prompt-refine`가 의도를 보존한 copy-ready prompt로 정제
 9. 일반 작업은 bounded knowledge retrieval 뒤 승인된 최소 Hive Skill 선택
 10. Hive가 durable role/run/event 상태·logical scheduling·cancel·team·goal 판단 소유, host가 exact envelope의 model·subagent 실행 담당
-11. Source 개발에서는 매 turn과 action 경계에서 session-wide usage guard를 검사하고,
+11. Source 개발에서는 매 turn과 action 경계에서 session-wide usage monitor를 검사하고,
     consumer harness에서는 각 새 automatic dispatch 전에 local subscription usage
     guard 검사
 12. deterministic verification 후 필요 시 독립 hostile judge quorum 실행

@@ -24,7 +24,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_config_semantics#sha256:d538601d70737f9e78cb0a4977b945870980826835dfe6d8ece7d1950ddc3b8b"
   - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
   - "repo:docs/decisions/ADR-0010-native-first-usage-sensors.md#sha256:4e753ff25c9c2c604b59b60d27cace205a8e5f7cf377538db6dd6156835f0408"
-  - "repo:docs/research/usage-guard-0.13.1.md#sha256:c6709d2c456ea3dd2032cad1de35452b425bf155fe2874f9d6477965be59c338"
+  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:54f5bb0b0acc2caa1c2e2b9c752b26be2e2ba8a4d225912512fc34fb194e0ff8"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
   - "repo:tests/results/usage-current-app-0.13.1.json#sha256:107a03e8a27f3c3a64de9c34a9b74de7d83f8ced835b318a547d04914c9476c9"
   - "repo:tests/results/usage-sensor-soak-0.13.1.json#sha256:0765e3e50a78ec7b1d58be1fc030a0641ea82413ec1c43b46ddb335fe7079df7"
@@ -35,4 +35,4 @@ status: active
 
 # Usage Sensor Policy
 
-Qualified native reads come first. CodexBar needs consent and allowlisted unavailable/unsupported results, never limited usage. A missing requested account permits one digest-free retry only for one complete authenticated account. Since 0.17.0 missing, duplicate, malformed, stale or limited data never stops requested work; it can only hold back new automatic work. Before 0.14.0, quick setup used 20% and setup probed before offering fallback. New v2 protection defaults off; manual usage show only observes. The 0.13.1 monitor uses a fresh native backup, 5s per path, same provider. Windows frozen-reader proof: 1,810s, 115/115 valid, eight connections, one fallback, zero false 60s gaps; reasoning, AI-child, tool and direct-resume checks passed.
+Qualified native reads come first. CodexBar needs consent and allowlisted unavailable/unsupported results, never limited usage. A missing requested account permits one digest-free retry only for one complete authenticated account. Missing, duplicate, malformed, stale or limited data can only hold back new automatic work. Before 0.14.0, quick setup used 20% and setup probed before offering fallback. New v2 settings default off; manual usage show only observes. The 0.13.1 monitor uses a fresh native backup, 5s per path, same provider. Windows frozen-reader proof: 1,810s, 115/115 valid, eight connections, one fallback, zero false 60s gaps; reasoning, AI-child, tool and direct-resume checks passed.

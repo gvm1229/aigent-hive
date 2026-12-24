@@ -10,7 +10,7 @@ tags: [development, toolchain]
 aliases: ["Development dependencies"]
 sources:
   - "repo:docs/guides/development.md#sha256:dcaa380514a616bcc71b20829d8e15e96e79157af9d01f285642d32fd896acba"
-links: [crate-ownership, installed-usage-guard]
+links: [crate-ownership, usage-monitor-targets]
 reviewed_revision: "git:3dd17aa264523dabaaf4e39ac0836451aa7e9edc"
 status: active
 ---
