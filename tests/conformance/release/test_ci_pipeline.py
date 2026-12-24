@@ -336,14 +336,14 @@ class WorkflowShape(unittest.TestCase):
         build = str(jobs["build"]["steps"])
         self.assertIn("cargo build --bin hive --all-features --locked", build)
         self.assertIn("scripts/ci/shared-hive.py pack", build)
-        self.assertIn("'[\"ubuntu-latest\", \"windows-latest\"]'", jobs["build"]["strategy"]["matrix"]["os"])
+        self.assertEqual((jobs["build"]["runs-on"], jobs["conformance"]["runs-on"]), ("ubuntu-latest",) * 2)
         self.assertEqual(jobs["build"]["if"], "needs.changes.outputs.scope == 'product'")
-        for job_id in ("conformance", "conformance-windows"):
-            with self.subTest(job=job_id):
-                steps = str(jobs[job_id]["steps"])
-                self.assertEqual(jobs[job_id]["needs"], ["changes", "build"])
-                self.assertIn("scripts/ci/shared-hive.py install", steps)
-                self.assertNotIn("cargo build", steps)
+        steps = str(jobs["conformance"]["steps"])
+        self.assertEqual(jobs["conformance"]["needs"], ["changes", "build"])
+        self.assertIn("scripts/ci/shared-hive.py install", steps)
+        self.assertNotIn("cargo build", steps)
+        # Windows builds in each job: the wait for a shared build costs more than it saves.
+        self.assertIn("cargo build --bin hive --all-features --locked", str(jobs["conformance-windows"]["steps"]))
         gate = jobs["protected-merge-gate"]["steps"][0]["run"]
         self.assertIn('test "$BUILD_RESULT" = success', gate[:gate.index("full)")])
 

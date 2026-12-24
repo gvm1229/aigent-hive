@@ -217,8 +217,8 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "documentation", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
-             "platform-unit", "transfer-consume"],
+            ["changes", "documentation", "build", "rust", "conformance", "conformance-windows", "copier",
+             "platform-smoke", "platform-unit", "transfer-consume"],
         )
         self.assertIn(
             'test "$DOCUMENTATION_RESULT" = success',

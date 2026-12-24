@@ -66,17 +66,14 @@ jobs:
       - run: python scripts/test-artifacts.py run --purpose 'CI 문서 lane' --path target/debug --command python scripts/test-lanes.py --lane documentation
 
   build:
-    # One build of the conformance `hive` for each operating system. The conformance jobs
-    # download it; scripts/ci/shared-hive.py refuses a file of another commit or system, and
-    # a file whose SHA-256 differs (OV170-289).
-    name: Build hive (${{ matrix.os }})
+    # One build of the conformance `hive` for the nine Linux conformance jobs. They download
+    # it; scripts/ci/shared-hive.py refuses a file of another commit or system, and a file
+    # whose SHA-256 differs. The two Windows conformance jobs build their own: a shared
+    # build saves less there than the wait for it costs (OV170-289).
+    name: Build hive (Linux)
     needs: changes
     if: needs.changes.outputs.scope == 'product'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.platform == 'full' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
@@ -93,7 +90,7 @@ jobs:
       - run: python scripts/ci/shared-hive.py pack
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: shared-hive-${{ runner.os }}
+          name: shared-hive
           path: target/shared-hive/
           retention-days: 1
           if-no-files-found: error
@@ -165,7 +162,7 @@ jobs:
           -r requirements-conformance.txt
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: shared-hive-${{ runner.os }}
+          name: shared-hive
           path: target/shared-hive
       - name: Install the shared conformance CLI
         run: python scripts/ci/shared-hive.py install
@@ -208,7 +205,7 @@ jobs:
     # (OV170-091), with the upgrade contract (U1-U9) and static contracts (OV170-224 item 7).
     # scripts/test-lanes.py gives each module to one shard and runs it in parallel processes.
     name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }}/${{ matrix.total }})
-    needs: [changes, build]
+    needs: changes
     if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
     runs-on: windows-latest
     strategy:
@@ -223,6 +220,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ (github.event_name == 'push' || github.head_ref == 'feature/ci-slow-tests') && matrix.shard == 1 }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
@@ -232,12 +235,8 @@ jobs:
         run: >-
           python -m pip install --disable-pip-version-check
           -r requirements-conformance.txt
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: shared-hive-${{ runner.os }}
-          path: target/shared-hive
-      - name: Install the shared conformance CLI
-        run: python scripts/ci/shared-hive.py install
+      - name: Build conformance CLI
+        run: cargo build --bin hive --all-features --locked
       - name: Select Windows CLI path
         shell: bash
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive.exe" >> "$GITHUB_ENV"
