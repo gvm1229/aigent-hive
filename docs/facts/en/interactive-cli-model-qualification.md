@@ -16,7 +16,7 @@ aliases: []
 sources:
 - repo:docs/research/cli-model-validation-0.14.0.md#sha256:2cf75902dc6d38aa292f53ee5707c874b073b60bd80179abb21304de5770ec6c
 - repo:tests/conformance/contracts/test_setup_summary.py#sha256:66192be9bf91c8239ad15df8f7b952336d75537e8f0b601d0561d842f0b3a5f9
-- repo:tests/fixtures/interactive-cli/model-fixed-choices.json#sha256:89b5913b061ecb20908a1ea47c0fe7cd61206c3f49c6fb7e4077735f52cc8f38
+- repo:tests/fixtures/interactive-cli/model-fixed-choices.json#sha256:365d43641ab30b6e2d82003fb21f6490be8b27384f035bb6f6de24139f748276
 - repo:tests/fixtures/interactive-cli/model-project-receipt.py#sha256:2a3c75ff8e8b01df54958cd5718def0ab6786e2b483ad057362eb7456370dee3
 links:
 - consumer-session-coordination
