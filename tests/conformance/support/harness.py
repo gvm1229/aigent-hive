@@ -385,6 +385,11 @@ def unregistered_state(user_root: Path) -> list[str]:
     return found
 
 
+# Limit for a command that must not block, such as one that must refuse to read a FIFO. A blocked
+# read never ends, so a long limit gives the same verdict and stays safe on a busy machine.
+BLOCKED_SECONDS = 30.0
+
+
 class Phase1CliTestCase(unittest.TestCase):
     """Build once and execute Hive only inside disposable consumer projects."""
 

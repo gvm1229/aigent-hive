@@ -66,10 +66,16 @@ jobs:
       - run: python scripts/test-artifacts.py run --purpose 'CI 문서 lane' --path target/debug --command python scripts/test-lanes.py --lane documentation
 
   rust:
-    name: Rust (Linux full)
+    # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
+    name: Rust (Linux full · ${{ matrix.shard }}/${{ matrix.total }})
     needs: changes
     if: needs.changes.outputs.scope == 'product'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+        total: [2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,25 +86,37 @@ jobs:
           components: clippy,rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' }}
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: python scripts/test-artifacts.py run --purpose 'CI Rust 전체 단위 시험' --path target/debug --command cargo test --workspace --all-targets --all-features --locked
+          save-if: ${{ github.event_name == 'push' && matrix.shard == 1 }}
+      - if: matrix.shard == 1
+        run: cargo fmt --all --check
+      - if: matrix.shard == 1
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - env:
+          HIVE_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
+        run: python scripts/test-artifacts.py run --purpose 'CI Rust 전체 단위 시험' --path target/debug --command cargo test --workspace --all-targets --all-features --locked
 
   conformance:
-    name: Conformance (Linux · ${{ matrix.lane }})
+    # Each module runs in exactly one shard of its lane, and in parallel processes inside the
+    # job. test_ci_pipeline.py proves that the shards below cover every lane completely. A
+    # product run starts 20 jobs at once, the limit of a free GitHub account.
+    name: Conformance (Linux · ${{ matrix.lane }} · ${{ matrix.shard }}/${{ matrix.total }})
     needs: changes
     if: needs.changes.outputs.scope == 'product'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        lane:
-          - documentation
-          - security
-          - contract
-          - integration
-          - release
+        include:
+          - { lane: documentation, shard: 1, total: 1, jobs: 1 }
+          - { lane: security, shard: 1, total: 1, jobs: 4 }
+          - { lane: contract, shard: 1, total: 4, jobs: 4 }
+          - { lane: contract, shard: 2, total: 4, jobs: 4 }
+          - { lane: contract, shard: 3, total: 4, jobs: 4 }
+          - { lane: contract, shard: 4, total: 4, jobs: 4 }
+          - { lane: integration, shard: 1, total: 2, jobs: 4 }
+          - { lane: integration, shard: 2, total: 2, jobs: 4 }
+          - { lane: release, shard: 1, total: 1, jobs: 1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,7 +126,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' && matrix.lane == 'contract' }}
+          save-if: ${{ github.event_name == 'push' && matrix.lane == 'contract' && matrix.shard == 1 }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
@@ -122,18 +140,18 @@ jobs:
         run: cargo build --bin hive --all-features --locked
       - name: Select Linux CLI path
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive" >> "$GITHUB_ENV"
-      - if: matrix.lane == 'integration'
+      - if: matrix.lane == 'integration' && matrix.shard == 1
         run: python tests/fixtures/interactive-cli/native-core-removal.py
-      - if: matrix.lane == 'integration'
+      - if: matrix.lane == 'integration' && matrix.shard == 1
         run: python tests/fixtures/interactive-cli/native-core-removal.py npm
-      - if: matrix.lane == 'integration'
+      - if: matrix.lane == 'integration' && matrix.shard == 1
         name: Check the actually published frozen-updater target
         id: legacy-target
         run: python tests/fixtures/interactive-cli/legacy-target-check.py
-      - if: matrix.lane == 'integration' && steps.legacy-target.outputs.ready == 'true'
+      - if: matrix.lane == 'integration' && matrix.shard == 1 && steps.legacy-target.outputs.ready == 'true'
         run: python tests/fixtures/interactive-cli/posix-legacy-ci.py --legacy-version 0.13.2-test.1 direct
       - name: Qualify actual setup terminals and noninteractive entrypoints
-        if: matrix.lane == 'integration'
+        if: matrix.lane == 'integration' && matrix.shard == 1
         shell: python
         run: |
           from pathlib import Path
@@ -145,11 +163,11 @@ jobs:
                   "--language", language, "--user-root", str(fixture / "user"),
                   "--result", str(fixture / "results.json")], check=True)
       - name: Run complete named conformance inventory
-        run: python scripts/test-artifacts.py run --purpose "CI conformance ${{ matrix.lane }} lane" --path target/debug --command python scripts/test-lanes.py --lane ${{ matrix.lane }}
+        run: python scripts/test-artifacts.py run --purpose "CI conformance ${{ matrix.lane }} lane ${{ matrix.shard }}/${{ matrix.total }}" --path target/debug --command python scripts/test-lanes.py --lane ${{ matrix.lane }} --shard ${{ matrix.shard }}/${{ matrix.total }} --jobs ${{ matrix.jobs }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: test-results-${{ matrix.lane }}
+          name: test-results-${{ matrix.lane }}-${{ matrix.shard }}
           path: tests/results/runs/*.md
           if-no-files-found: warn
 
@@ -157,7 +175,7 @@ jobs:
     # Windows writes CRLF text and resolves `python` differently, so the upgrade, sync and
     # setup validation conformance also runs here on every platform-relevant product PR
     # (OV170-091), with the upgrade contract (U1-U9) and static contracts (OV170-224 item 7).
-    # The tests are split round-robin over two shards by scripts/ci/unittest-shard.py.
+    # scripts/test-lanes.py gives each module to one shard and runs it in parallel processes.
     name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }}/${{ matrix.total }})
     needs: changes
     if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
@@ -197,7 +215,7 @@ jobs:
       - name: Run upgrade, sync and setup validation conformance
         run: >-
           python scripts/test-artifacts.py run --purpose "CI Windows 갱신·맞추기·설정 검증 적합성 ${{ matrix.shard }}/${{ matrix.total }}"
-          --path target/debug --command python scripts/ci/unittest-shard.py --shard ${{ matrix.shard }}/${{ matrix.total }}
+          --path target/debug --command python scripts/test-lanes.py --shard ${{ matrix.shard }}/${{ matrix.total }} --jobs 4 --modules
           tests.conformance.integration.test_project_sync
           tests.conformance.integration.test_project_lifecycle
           tests.conformance.release.test_historical_project_bases
@@ -302,8 +320,8 @@ jobs:
       - name: Install pinned terminal qualification dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
       # Platform-only branches of the folder rules (OV170-046) compile only here. Run them before
-      # the long smoke scripts, so a flaky later step cannot skip them. Same package set as the
-      # final unit test step, so that step reuses this build.
+      # the long smoke scripts, so a flaky later step cannot skip them. The complete unit tests
+      # run in platform-unit.
       - run: python scripts/test-artifacts.py run --purpose '플랫폼 폴더 판별·작업 폴더 단위 시험' --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked workspace
       - run: python scripts/test-artifacts.py run --purpose '격리 OS 실제 명령 시험용 CLI 빌드' --path target/debug --command cargo build -p hive-cli --locked
       - name: Qualify actual setup terminals and noninteractive entrypoints
@@ -344,11 +362,44 @@ jobs:
             tests/work/windows-direct-replace-*/**/install-receipt*.json
             tests/work/windows-direct-replace-*/**/replacement-pending.json
           retention-days: 7
-      - run: python scripts/test-artifacts.py run --purpose '플랫폼 파일 처리·설치·갱신 단위 시험' --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: native-core-removal-${{ runner.os }}
+          path: tests/results/runs/*.md
+          retention-days: 7
+
+  platform-unit:
+    # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
+    name: Platform unit tests (${{ matrix.os }} · ${{ matrix.shard }}/${{ matrix.total }})
+    needs: changes
+    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        shard: [1, 2, 3]
+        total: [3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && matrix.shard == 1 }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - env:
+          HIVE_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
+        run: python scripts/test-artifacts.py run --purpose "플랫폼 파일 처리·설치·갱신 단위 시험 ${{ matrix.shard }}/${{ matrix.total }}" --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: platform-unit-${{ runner.os }}-${{ matrix.shard }}
           path: tests/results/runs/*.md
           retention-days: 7
 
@@ -434,6 +485,7 @@ jobs:
       - conformance-windows
       - copier
       - platform-smoke
+      - platform-unit
       - transfer-consume
     runs-on: ubuntu-latest
     env:
@@ -445,6 +497,7 @@ jobs:
       CONFORMANCE_WINDOWS_RESULT: ${{ needs.conformance-windows.result }}
       COPIER_RESULT: ${{ needs.copier.result }}
       PLATFORM_RESULT: ${{ needs.platform-smoke.result }}
+      PLATFORM_UNIT_RESULT: ${{ needs.platform-unit.result }}
       TRANSFER_RESULT: ${{ needs.transfer-consume.result }}
     steps:
       - name: Require the risk-matched verification result
@@ -464,12 +517,14 @@ jobs:
                 full)
                   test "$CONFORMANCE_WINDOWS_RESULT" = success
                   test "$PLATFORM_RESULT" = success
+                  test "$PLATFORM_UNIT_RESULT" = success
                   test "$TRANSFER_RESULT" = success
                   ;;
                 skip)
                   # Not required for this change set: the jobs must not have run at all.
                   test "$CONFORMANCE_WINDOWS_RESULT" = skipped
                   test "$PLATFORM_RESULT" = skipped
+                  test "$PLATFORM_UNIT_RESULT" = skipped
                   test "$TRANSFER_RESULT" = skipped
                   ;;
                 *)
