@@ -592,11 +592,7 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "work alone and say why: a hidden fallback skips usage and permission checks. Codex commands only"
-    },
-    {
-      "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "Read the plan, split tasks, write briefs, review each PR lightly, run the merge queue, clean up, ask"
+      "text": "Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",

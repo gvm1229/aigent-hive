@@ -332,7 +332,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "In the Claude desktop app a turn started by an automated event (worker notice) cannot start a session, "
             "and Remote Control hides the fallback card",
-            "in user-started turns start unblocked workers up to the cap; leave no slot for later",
+            "in user-started turns start every ready task up to the cap; leave no slot for later",
             "If nothing needs the user, send only that line.",
             "an approval-required step goes in its report as a choice question",
             "Workers report choices and postponed questions; show both once at the end",
@@ -552,6 +552,57 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                               "comments, and goes on with a safe choice meanwhile.", limits)
                 self.assertIn("At every wake read the PR, its checks and comments yourself, never wait for a "
                               'notice, and answer in a PR comment by "2. What you do yourself".', limits)
+
+    def test_orchestrator_fills_every_free_slot_from_a_computed_ready_set(self) -> None:
+        """OV170-294 (rules C, E, F): the ready set is computed, slots never stay empty on a guess, and it shows."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            text = flat_skill(root, "orchestrator")
+            duties = text.split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            slots = text.split("## 5. Slots and ledger", 1)[1].split("## 6.", 1)[0]
+            for section, rule in (
+                # C: every open item is sorted from the plan files, with one exact meaning of "ready".
+                (slots, "at start and every wake sort all open items of the plan files, never from memory: ready, "
+                        "blocked, the user's, waiting only for outside evidence (as a check after install), running or "
+                        "finished in the ledger."),
+                (slots, "Ready: all start prerequisites complete, no other group fits."),
+                (slots, "Prefer a Hive command for this set if `--help` lists one."),
+                (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
+                (slots, "Tasks that unblock others go first."),
+                # C: the closed list of reasons; a possible file conflict is not on it.
+                (slots, "While a slot is free, a ready task waits only for these reasons, stated each time: a running "
+                        "task heavily rewrites the same core logic; another live session keeps its files; a measured "
+                        "disk or usage limit or spent run budget; the host cannot start a session in this turn."),
+                (slots, '"Files might conflict" is no reason: settle at merge or stack PRs.'),
+                # E: a measured worker folder, never an estimate; the floor and the unmeasured stop stay.
+                (slots, "Measure, never estimate: keep at least 10% of the drive free by the real size of a built "
+                        "worker folder."),
+                (slots, "If unmeasurable, say so and add workers one by one."),
+                (slots, "Free space or usage unmeasured: start nothing, say why (`hive.disk-floor`, "
+                        "`hive.disk-unmeasured`)."),
+                # F: the every-turn line carries the counts, and waiting work stands out.
+                (duties, 'Add section 5 counts: "running 3, ready but waiting 2, blocked 7".'),
+                (duties, "A waiting count above zero goes first, bold, with reasons."),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, section)
+
+    def test_overclock_gives_every_ready_task_a_worker_right_after_on(self) -> None:
+        """OV170-294 (rule D): turning overclock on is followed by filling, held back only by measured limits."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            text = flat_skill(root, "overclock")
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                for rule in (
+                    "Right after `on`, in the same turn, give every ready task a worker.",
+                    '"Ready" and the launch steps are in section 5 of the orchestrator Skill.',
+                    "Only measured limits (usage, disk, model) and the reasons listed there hold a task back; never a "
+                    "guess about usage or disk, and never a worker count of your own.",
+                    "Report each ready task you did not start with its reason.",
+                ):
+                    self.assertIn(rule, text)
+                # The step follows the one that turns overclock on and comes before renewing it.
+                order = [text.index(step) for step in ("run `hive overclock on --user-root", "Right after `on`",
+                                                       "run `hive overclock renew`")]
+                self.assertEqual(order, sorted(order))
 
     def test_wrap_up_finishes_running_work_and_ends_with_one_verdict(self) -> None:
         """OV170-253: one wrap-up body everywhere; it never cuts running work off or claims new authority."""
