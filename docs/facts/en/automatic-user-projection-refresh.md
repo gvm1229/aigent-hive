@@ -15,7 +15,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:projection_base_files#sha256:d8088a371352cd817eaba15ca19abdfc0cdb7c0f2dc277b0dd9f3f86a976bd31"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_user_projection#sha256:dac9fd2973e0999c54207ebb61207591b3334110b2412faf41e8b0718592a5b8"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"
-  - "repo:scripts/accept-public-hive.py#sha256:3dee15eea5f5f82f69de233c8190a7da747204ae762e27d4e8f3c6ef1d48f42d"
+  - "repo:scripts/accept-public-hive.py#sha256:e18504a11f5be9c91c427cd05c825d89ccbf8a035b050373753385a75a7e3985"
 links: [interactive-binary-update, multi-host-user-install, projection-upgrade-purge]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

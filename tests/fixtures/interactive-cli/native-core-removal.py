@@ -59,7 +59,7 @@ else:
 settings = {"schema_version": 1, "interface_language": "en",
     "wiki": {"enabled": True, "language": "both"}, "profile": {"contexts": ["web-developer"]},
     "persona": {"id": "balanced"}, "selected_hosts": ["antigravity"], "skills": {"mode": "all"},
-    "usage_monitor": {"enabled": False, "stop_remaining_percent": 20, "codexbar_fallback_enabled": False,
+    "usage_monitor": {"enabled": False, "threshold_remaining_percent": 20, "codexbar_fallback_enabled": False,
                     "discord": {"enabled": False}}}
 preserved = {
     user / ".hive/config/user-setup.yml": json.dumps(settings).encode(),

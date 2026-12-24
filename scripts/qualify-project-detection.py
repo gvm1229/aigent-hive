@@ -49,7 +49,7 @@ def main() -> None:
     fixed = json.loads((ROOT / 'docs/research/overhaul/OVX-002-inputs.json').read_text(encoding='utf-8'))
     user = work / 'retrieval-user'
     (user / '.hive/config').mkdir(parents=True)
-    config = {'schema_version': 1, 'interface_language': 'en', 'wiki': {'enabled': True, 'language': 'both'}, 'profile': {'contexts': ['web-developer']}, 'persona': {'id': 'balanced'}, 'selected_hosts': ['codex'], 'skills': {'mode': 'all'}, 'usage_monitor': {'enabled': False, 'stop_remaining_percent': 20, 'codexbar_fallback_enabled': False, 'discord': {'enabled': False}}}
+    config = {'schema_version': 1, 'interface_language': 'en', 'wiki': {'enabled': True, 'language': 'both'}, 'profile': {'contexts': ['web-developer']}, 'persona': {'id': 'balanced'}, 'selected_hosts': ['codex'], 'skills': {'mode': 'all'}, 'usage_monitor': {'enabled': False, 'threshold_remaining_percent': 20, 'codexbar_fallback_enabled': False, 'discord': {'enabled': False}}}
     (user / '.hive/config/user-setup.yml').write_text(json.dumps(config), encoding='utf-8')
     for entry in fixed['facts'] + fixed['distractors']:
         run('knowledge', 'remember', '--user-root', user, '--scope', 'global', '--user-statement', entry[1], '--claim-key', 'ovx-' + entry[0], '--kind', 'preference')

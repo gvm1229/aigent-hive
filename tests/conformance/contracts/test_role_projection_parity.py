@@ -297,7 +297,7 @@ class Phase1CopierParity(Phase1CliTestCase):
         self.assertIsNotNone(copier, "Copier is required for the zero-floor parity gate")
         config_path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = read_yaml(config_path)
-        config["usage_monitor"]["stop_remaining_percent"] = 0
+        config["usage_monitor"]["threshold_remaining_percent"] = 0
         write_yaml(config_path, config)
         answers = read_yaml(FIXTURE_ROOT / "answers-no-role-no-hook.yml")
         answers["usage_stop_remaining_percent"] = 0

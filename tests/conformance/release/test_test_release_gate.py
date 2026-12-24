@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SOURCE_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = SOURCE_ROOT / "scripts/check-test-release-gate.py"
@@ -395,6 +396,49 @@ class WindowsCandidateCheckScript(unittest.TestCase):
         self.assertEqual(previous("0.17.0", versions), "0.17.0-test.24")
         self.assertEqual(previous("0.17.0-test.1", ["0.16.1"]), "0.16.1")
         self.assertIsNone(previous("0.10.0", versions))
+
+    def test_the_candidate_never_runs_against_the_real_user_folder(self) -> None:
+        calls: list[tuple[list[str], dict[str, str]]] = []
+
+        def run(command, environment, _cwd, _timeout):
+            calls.append((command, environment))
+            return {"code": 0, "stdout": '{"data": {"controller_alive": false}}', "stderr": ""}
+
+        step = self.module["monitor_step"]
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(step.__globals__, {"run": run}):
+            result = step(Path("hive"), Path(directory), str)
+            self.assertEqual([command[command.index("--user-root") + 1] for command, _ in calls], [directory])
+            self.assertIn(directory, (calls[0][1].get("USERPROFILE"), calls[0][1].get("HOME")))
+        self.assertEqual((result["result"], result["scope"]), ("unverified", "throwaway-root"))
+        self.assertTrue(result["reason"])
+
+    def seed_with(self, known: str, other_code: str = "hive.invalid-input") -> tuple[str, dict, list[str]]:
+        """Seed with a release that accepts only the usage settings name `known`."""
+        tried: list[str] = []
+
+        def hive_step(_hive, arguments, _root, _clean):
+            text = Path(arguments[4]).read_text(encoding="utf-8")
+            names = (("usage_monitor", "threshold_remaining_percent"), ("usage_guard", "stop_remaining_percent"))
+            tried.append(next(group for group, percent in names
+                              if f"\n{group}:\n  enabled: true\n  {percent}: 20\n" in text))
+            passed = tried[-1] == known
+            return {"result": "pass" if passed else "fail", "code": "ok" if passed else other_code}
+
+        seed = self.module["seed_previous"]
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(seed.__globals__, {"hive_step": hive_step}):
+            root, step = seed(Path("hive"), Path(directory), ["claude"], "all", str)
+        return root.name, step, tried
+
+    def test_a_previous_release_gets_the_usage_settings_name_it_knows(self) -> None:
+        root, step, tried = self.seed_with("usage_guard")
+        self.assertEqual((step["result"], tried), ("pass", ["usage_monitor", "usage_guard"]))
+        self.assertEqual(root, "update-all-usage_guard")  # the refused try left nothing in it
+        self.assertEqual(self.seed_with("usage_monitor")[2], ["usage_monitor"])
+
+    def test_another_failure_of_the_previous_release_is_not_hidden_by_a_second_try(self) -> None:
+        _, step, tried = self.seed_with("usage_guard", "hive.host-failed")
+        self.assertEqual((step["code"], tried), ("hive.host-failed", ["usage_monitor"]))
 
     def test_reasons_never_carry_a_user_folder_the_gate_refuses(self) -> None:
         clean = self.module["Sanitizer"](Path("/nonexistent/work"))

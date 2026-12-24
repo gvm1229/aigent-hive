@@ -88,7 +88,7 @@ public static class FixtureInstaller {
 from pathlib import Path
 user=Path(os.environ['HIVE_TEST_USER_ROOT']).resolve();stage=user/'.gemini/config/plugins/aigent-hive';args=sys.argv[1:]
 assert stage.resolve().is_relative_to(user)
-if args==['--version']:print('1.1.7');raise SystemExit(0)
+if args==['--version']:print('1.1.18');raise SystemExit(0)
 if args[:2]==['plugin','install']:
  source=Path(args[2]).resolve();expected=user/'.hive/marketplaces/antigravity/plugins/aigent-hive'
  assert expected.resolve().is_relative_to(user) and source.samefile(expected)

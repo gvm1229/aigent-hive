@@ -70,7 +70,7 @@ pub(super) fn catalog() -> Result<QuestionCatalog, SetupError> {
 pub(in crate::user_setup) fn default_answers(language: Option<InterfaceLanguage>) -> Value {
     let mut prefs = serde_json::to_value(hive_core::preferences::UsageMonitorPolicy::default())
         .expect("typed usage policy");
-    prefs["stop_remaining_percent"] = json!(super::EXPEDITED_DEFAULT_USAGE_THRESHOLD);
+    prefs["threshold_remaining_percent"] = json!(super::EXPEDITED_DEFAULT_USAGE_THRESHOLD);
     prefs["codexbar_fallback_enabled"] = json!(false);
     prefs["popup_enabled"] = json!(false);
     prefs["discord"] =

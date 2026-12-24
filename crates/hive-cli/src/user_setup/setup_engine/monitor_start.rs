@@ -517,7 +517,7 @@ mod tests {
             |_| { Ok(json!({"enabled":true,"activation":"awaiting-first-observation"})) }
         )
         .is_err());
-        progress.answers["usage_monitor"]["stop_remaining_percent"] = json!(35);
+        progress.answers["usage_monitor"]["threshold_remaining_percent"] = json!(35);
         assert!(finish_using(
             Path::new("user-root"),
             &serde_json::to_vec(&progress.answers).unwrap(),

@@ -859,7 +859,7 @@ mod tests {
     fn existing() -> UserSetupConfig {
         user_setup::parse_and_validate_installed_config(&serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"enabled":false,"stop_remaining_percent":5}})).unwrap()).unwrap()
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"enabled":false,"threshold_remaining_percent":5}})).unwrap()).unwrap()
     }
 
     /// OV170-189 (d): a setup made before 0.17.0 has no backup answer. A terminal update asks
@@ -1755,7 +1755,7 @@ mod tests {
     }
 
     // #407 결함 12 재현: `preserve_draft` hands the saved v1 bytes to the strict parser, so a
-    // `skills.mode: all` setup without `usage_monitor.stop_remaining_percent` (0.8.0) fails.
+    // `skills.mode: all` setup without `usage_monitor.threshold_remaining_percent` (0.8.0) fails.
     #[test]
     fn issue_407_defect_12_preserve_draft_accepts_an_installed_v1_setup() {
         let root = tempfile::tempdir().unwrap();

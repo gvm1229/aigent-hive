@@ -1054,7 +1054,7 @@ mod tests {
         let root = crate::test_tempdir();
         let prior = serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"enabled":true,"stop_remaining_percent":5}})).unwrap();
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"enabled":true,"threshold_remaining_percent":5}})).unwrap();
         let path = root.path().join(USER_SETUP_RELATIVE);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, &prior).unwrap();

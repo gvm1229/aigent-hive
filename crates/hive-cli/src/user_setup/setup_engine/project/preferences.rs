@@ -16,7 +16,7 @@ const INHERITED: [(&str, &str); 5] = [
     ("/skills", "/project_defaults/skills"),
     (
         "/usage_stop_remaining_percent",
-        "/usage_monitor/stop_remaining_percent",
+        "/usage_monitor/threshold_remaining_percent",
     ),
 ];
 

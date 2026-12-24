@@ -40,7 +40,7 @@ for both. Antigravity reports provider quota pools (5-hour and weekly pools such
 `3p-5h`, `gemini-weekly`, `3p-weekly`): ask whether the plan has a 5-hour limit and check the
 selected windows just like other hosts (older weekly-only `five_hour_limit: false`, `windows: weekly`
 configs remain valid and apply one threshold to every pool). Name the app in each question. The keys are
-`/usage_monitor/host_windows/<host>/{five_hour_limit,windows,five_hour_stop_remaining_percent,weekly_stop_remaining_percent}`
+`/usage_monitor/host_windows/<host>/{five_hour_limit,windows,five_hour_threshold_remaining_percent,weekly_threshold_remaining_percent}`
 and the concrete question IDs end with `-<host>`. Never answer for another app or reuse one app's
 answer for another.
 

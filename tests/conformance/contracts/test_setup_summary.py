@@ -225,7 +225,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
     def test_minimal_new_project_patch_applies_shared_defaults_without_invented_choices(self):
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         global_settings = read_yaml(config)
-        global_settings["usage_monitor"]["stop_remaining_percent"] = 37
+        global_settings["usage_monitor"]["threshold_remaining_percent"] = 37
         write_yaml(config, global_settings)
         global_before = config.read_bytes()
         for channel in ("agent", "answers-file"):

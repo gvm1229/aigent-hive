@@ -1400,7 +1400,8 @@ fn describe_result() -> Result<ActionResult, SetupError> {
         .collect();
     let expedited_defaults = setup_engine::default_answers(Some(InterfaceLanguage::En));
     let mut example = expedited_defaults.clone();
-    example["usage_monitor"]["stop_remaining_percent"] = json!("<user-chosen-integer-0-to-99>");
+    example["usage_monitor"]["threshold_remaining_percent"] =
+        json!("<user-chosen-integer-0-to-99>");
     Ok(ActionResult {
         schema_version: 1,
         action: "DescribeHiveUserSetup",
@@ -1921,7 +1922,7 @@ fn execute_answers(
     }
     // Answers that are the installed setup itself bring nothing new: they are read the way an
     // installed setup is, so an older valid setup (for example 0.8.0 `skills.mode: all` without
-    // `usage_monitor.stop_remaining_percent`) is never refused for its own bytes (#407 defect 12).
+    // `usage_monitor.threshold_remaining_percent`) is never refused for its own bytes (#407 defect 12).
     let installed_answers = existing.as_deref() == Some(answer_bytes);
     let config = if installed_answers {
         parse_and_validate_installed_config(answer_bytes)?
@@ -3039,7 +3040,7 @@ fn migrate_legacy_missing_usage_threshold(value: &mut JsonValue) {
         return;
     };
     usage_monitor
-        .entry("stop_remaining_percent".to_owned())
+        .entry("threshold_remaining_percent".to_owned())
         .or_insert_with(|| JsonValue::from(LEGACY_080_USAGE_THRESHOLD));
     if let Some(legacy) = usage_monitor.remove("reset_booster_enabled") {
         usage_monitor
@@ -3389,9 +3390,9 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
-    if !(0..=99).contains(&config.usage_monitor.stop_remaining_percent) {
+    if !(0..=99).contains(&config.usage_monitor.threshold_remaining_percent) {
         return Err(SetupError::Input(
-            "usage monitor stop_remaining_percent must be between 0 and 99".to_owned(),
+            "usage monitor threshold_remaining_percent must be between 0 and 99".to_owned(),
         ));
     }
     for (project_identity, threshold) in &config.usage_monitor.project_overrides {
@@ -3410,7 +3411,7 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
                 "usage monitor project override must be between 0 and 99".to_owned(),
             ));
         }
-        if *threshold < config.usage_monitor.stop_remaining_percent {
+        if *threshold < config.usage_monitor.threshold_remaining_percent {
             return Err(SetupError::Input(
                 "usage monitor project override cannot be lower than the global threshold"
                     .to_owned(),
@@ -4858,7 +4859,7 @@ pub(crate) fn set_operational_usage_threshold(
     })?;
     let mut config = parse_and_validate_installed_config(&prior_bytes)
         .map_err(|error| error.message().to_owned())?;
-    let previous = config.usage_monitor.stop_remaining_percent;
+    let previous = config.usage_monitor.threshold_remaining_percent;
     let host_windows_updated: Vec<String> = config
         .usage_monitor
         .host_windows
@@ -4870,8 +4871,8 @@ pub(crate) fn set_operational_usage_threshold(
         .collect();
     let windows_match = config.usage_monitor.host_windows.values().all(|windows| {
         [
-            windows.five_hour_stop_remaining_percent,
-            windows.weekly_stop_remaining_percent,
+            windows.five_hour_threshold_remaining_percent,
+            windows.weekly_threshold_remaining_percent,
         ]
         .into_iter()
         .flatten()
@@ -4899,7 +4900,7 @@ pub(crate) fn set_operational_usage_threshold(
             "global threshold {remaining_percent} would exceed the saved project override for {project} ({threshold})"
         ));
     }
-    config.usage_monitor.stop_remaining_percent = remaining_percent;
+    config.usage_monitor.threshold_remaining_percent = remaining_percent;
     // Per-tool floors (OV170-053 fix 3) follow the same global change for both limits.
     for limits in config.usage_monitor.tools.values_mut() {
         limits.five_hour_remaining_percent = remaining_percent;
@@ -4907,8 +4908,8 @@ pub(crate) fn set_operational_usage_threshold(
     }
     for windows in config.usage_monitor.host_windows.values_mut() {
         for threshold in [
-            &mut windows.five_hour_stop_remaining_percent,
-            &mut windows.weekly_stop_remaining_percent,
+            &mut windows.five_hour_threshold_remaining_percent,
+            &mut windows.weekly_threshold_remaining_percent,
         ] {
             if threshold.is_some() {
                 *threshold = Some(remaining_percent);
@@ -5460,7 +5461,7 @@ pub(crate) fn set_operational_host_usage_threshold(
         "antigravity" => SelectedHost::Antigravity,
         _ => return Err("unknown usage host".to_owned()),
     };
-    let legacy_threshold = config.usage_monitor.stop_remaining_percent;
+    let legacy_threshold = config.usage_monitor.threshold_remaining_percent;
     let windows = config.usage_monitor.host_windows.get_mut(&selected).ok_or_else(|| {
         format!("no per-window usage settings exist for {host}; run hive setup --scope user --section usage first")
     })?;
@@ -5469,14 +5470,14 @@ pub(crate) fn set_operational_host_usage_threshold(
     let mut targets = Vec::new();
     if window == "all" || window == "five-hour" {
         if five_hour_checked {
-            targets.push(&mut windows.five_hour_stop_remaining_percent);
+            targets.push(&mut windows.five_hour_threshold_remaining_percent);
         } else if window == "five-hour" {
             return Err(format!("{host} has no checked five-hour window; run hive setup --scope user --section usage"));
         }
     }
     if window == "all" || window == "weekly" {
         if weekly_checked {
-            targets.push(&mut windows.weekly_stop_remaining_percent);
+            targets.push(&mut windows.weekly_threshold_remaining_percent);
         } else if window == "weekly" {
             return Err(format!(
                 "{host} has no checked weekly window; run hive setup --scope user --section usage"
@@ -5631,7 +5632,7 @@ pub(crate) fn project_preferences(user_root: &Path) -> Result<GlobalProjectPrefe
             .map(DiscordMessageField::as_str)
             .map(str::to_owned)
             .collect(),
-        usage_stop_remaining_percent: config.usage_monitor.stop_remaining_percent,
+        usage_stop_remaining_percent: config.usage_monitor.threshold_remaining_percent,
     })
 }
 
@@ -6061,7 +6062,7 @@ skills:
     - user-setup
 usage_monitor:
   enabled: false
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: false
 ",
         )
@@ -6373,7 +6374,7 @@ usage_monitor:
         };
         let mut value = v2_config_value();
         let decision = PreferenceDecision::new(
-            &value["usage_monitor"]["stop_remaining_percent"],
+            &value["usage_monitor"]["threshold_remaining_percent"],
             DecisionOrigin::Explicit,
             PreferenceInput::Terminal,
             PreferenceScope::User,
@@ -6381,12 +6382,13 @@ usage_monitor:
             Some(100),
         )
         .unwrap();
-        value["preference_decisions"] = json!({"/usage_monitor/stop_remaining_percent": decision});
-        value["usage_monitor"]["stop_remaining_percent"] = json!(45);
+        value["preference_decisions"] =
+            json!({"/usage_monitor/threshold_remaining_percent": decision});
+        value["usage_monitor"]["threshold_remaining_percent"] = json!(45);
         let bytes = serde_json::to_vec(&value).unwrap();
         let config = parse_and_validate_installed_config(&bytes).unwrap();
-        assert_eq!(config.usage_monitor.stop_remaining_percent, 45);
-        let record = &config.preference_decisions["/usage_monitor/stop_remaining_percent"];
+        assert_eq!(config.usage_monitor.threshold_remaining_percent, 45);
+        let record = &config.preference_decisions["/usage_monitor/threshold_remaining_percent"];
         assert_eq!(record.origin, DecisionOrigin::ExternalChange);
         assert_eq!(record.decided_at, None);
         assert!(record.matches_declaration(&json!(45)).unwrap());
@@ -6423,7 +6425,7 @@ usage_monitor:
         };
         let choice = |threshold: u8, origin| {
             let mut value = v2_config_value();
-            value["usage_monitor"]["stop_remaining_percent"] = json!(threshold);
+            value["usage_monitor"]["threshold_remaining_percent"] = json!(threshold);
             let decision = PreferenceDecision::new(
                 &json!(threshold),
                 origin,
@@ -6434,7 +6436,7 @@ usage_monitor:
             )
             .unwrap();
             value["preference_decisions"] =
-                json!({"/usage_monitor/stop_remaining_percent":decision});
+                json!({"/usage_monitor/threshold_remaining_percent":decision});
             let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
             canonical_config(&config).unwrap()
         };
@@ -6466,8 +6468,8 @@ usage_monitor:
                 .unwrap();
         assert_eq!(stored, winner);
         let config = parse_and_validate_installed_config(&stored).unwrap();
-        assert_eq!(config.usage_monitor.stop_remaining_percent, 35);
-        let decision = &config.preference_decisions["/usage_monitor/stop_remaining_percent"];
+        assert_eq!(config.usage_monitor.threshold_remaining_percent, 35);
+        let decision = &config.preference_decisions["/usage_monitor/threshold_remaining_percent"];
         assert_eq!(decision.origin, DecisionOrigin::AcceptedDefault);
         assert!(decision.matches_declaration(&json!(35)).unwrap());
     }
@@ -6487,13 +6489,14 @@ usage_monitor:
             None,
         )
         .unwrap();
-        value["preference_decisions"] = json!({"/usage_monitor/stop_remaining_percent":decision});
-        value["preference_decisions"]["/usage_monitor/stop_remaining_percent"]["scope"] =
+        value["preference_decisions"] =
+            json!({"/usage_monitor/threshold_remaining_percent":decision});
+        value["preference_decisions"]["/usage_monitor/threshold_remaining_percent"]["scope"] =
             json!("project");
         assert!(parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).is_err());
-        value["preference_decisions"]["/usage_monitor/stop_remaining_percent"]["scope"] =
+        value["preference_decisions"]["/usage_monitor/threshold_remaining_percent"]["scope"] =
             json!("user");
-        value["preference_decisions"]["/usage_monitor/stop_remaining_percent"]["decided_at"] =
+        value["preference_decisions"]["/usage_monitor/threshold_remaining_percent"]["decided_at"] =
             json!(100);
         assert!(parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).is_err());
     }
@@ -7523,7 +7526,7 @@ skills:
   mode: recommended
   recommended_suite: web-developer
 usage_monitor:
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
 ";
         let error = parse_and_validate_config(legacy).expect_err("new quick-answer rejects suite");
         assert!(error.message().contains("no longer accepted"));
@@ -7566,7 +7569,7 @@ skills:
     - hive-knowledge-capture
     - ai-slop-cleaner
 usage_monitor:
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
 ";
         let config = parse_and_validate_config(legacy).expect("legacy individual selection");
 
@@ -7600,7 +7603,7 @@ skills:
   selected:
     - user-setup
 usage_monitor:
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
 "
             .as_bytes(),
         )
@@ -7640,7 +7643,7 @@ skills:
   selected:
     - quick-answer
 usage_monitor:
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
 "
             .as_bytes(),
         )
@@ -7672,14 +7675,14 @@ skills:
   selected:
     - user-setup
 usage_monitor:
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
 ",
         )
         .expect("defaults");
 
         assert!(config.wiki.enabled);
         assert!(!config.usage_monitor.enabled);
-        assert_eq!(config.usage_monitor.stop_remaining_percent, 20);
+        assert_eq!(config.usage_monitor.threshold_remaining_percent, 20);
         assert!(!config.usage_monitor.codexbar_fallback_enabled);
         assert!(config.usage_monitor.quota_reset_enabled);
         assert!(!config.usage_monitor.discord.enabled);
@@ -7718,7 +7721,7 @@ usage_monitor: {}
         )
         .expect_err("new setup rejects an omitted threshold");
 
-        assert!(error.message().contains("stop_remaining_percent"));
+        assert!(error.message().contains("threshold_remaining_percent"));
     }
 
     #[test]
@@ -7727,7 +7730,7 @@ usage_monitor: {}
         let answers = user_root.path().join("answers.yml");
         std::fs::write(
             &answers,
-            "interface_language: ko\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 37\n",
+            "interface_language: ko\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 37\n",
         )
         .expect("write answers");
         let save = parse_progress(&[
@@ -7919,7 +7922,7 @@ skills:
   selected:
     - user-setup
 usage_monitor:
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
 ",
         )
         .expect_err("v0.9 must not accept a Notion user setup");
@@ -7948,7 +7951,7 @@ skills:
     - knowledge-manage
 usage_monitor:
   enabled: true
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
 ",
         )
         .expect("config");
@@ -8397,7 +8400,7 @@ usage_monitor:
         let temporary = tempfile::tempdir().expect("temporary user root");
         let mut config = valid_config();
         config.usage_monitor.enabled = true;
-        config.usage_monitor.stop_remaining_percent = 20;
+        config.usage_monitor.threshold_remaining_percent = 20;
         let bytes = canonical_config(&config).expect("config bytes");
         let config_path = temporary.path().join(USER_SETUP_RELATIVE);
         fs::create_dir_all(config_path.parent().expect("config parent")).expect("config directory");
@@ -8420,7 +8423,7 @@ usage_monitor:
         let installed = load_operational_config(&root)
             .expect("load updated config")
             .expect("updated config");
-        assert_eq!(installed.usage_monitor.stop_remaining_percent, 5);
+        assert_eq!(installed.usage_monitor.threshold_remaining_percent, 5);
         validate_user_projection(&root, &installed, &skills, &update.config_bytes)
             .expect("updated projection binding");
     }
@@ -8434,7 +8437,7 @@ usage_monitor:
             let temporary = tempfile::tempdir().expect("temporary user root");
             let mut config = valid_config();
             config.usage_monitor.enabled = true;
-            config.usage_monitor.stop_remaining_percent = 20;
+            config.usage_monitor.threshold_remaining_percent = 20;
             let decided_at = (origin == DecisionOrigin::Explicit).then_some(100);
             let threshold = PreferenceDecision::new(
                 &json!(20),
@@ -8455,7 +8458,7 @@ usage_monitor:
             )
             .expect("unrelated decision");
             config.preference_decisions.insert(
-                "/usage_monitor/stop_remaining_percent".to_owned(),
+                "/usage_monitor/threshold_remaining_percent".to_owned(),
                 threshold,
             );
             config
@@ -8483,9 +8486,9 @@ usage_monitor:
                 let installed = load_operational_config(&root)
                     .expect("load updated config")
                     .expect("updated config");
-                assert_eq!(installed.usage_monitor.stop_remaining_percent, target);
+                assert_eq!(installed.usage_monitor.threshold_remaining_percent, target);
                 let record =
-                    &installed.preference_decisions["/usage_monitor/stop_remaining_percent"];
+                    &installed.preference_decisions["/usage_monitor/threshold_remaining_percent"];
                 assert_eq!(record.origin, DecisionOrigin::ExternalChange);
                 assert_eq!(record.decided_at, None);
                 assert!(record.matches_declaration(&json!(target)).expect("digest"));

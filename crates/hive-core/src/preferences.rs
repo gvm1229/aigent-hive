@@ -208,10 +208,10 @@ pub struct HostUsageWindows {
     pub windows: CheckedWindows,
     /// Remaining-percent floor for the 5-hour window, present only when it is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub five_hour_stop_remaining_percent: Option<u8>,
+    pub five_hour_threshold_remaining_percent: Option<u8>,
     /// Remaining-percent floor for the weekly window, present only when it is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub weekly_stop_remaining_percent: Option<u8>,
+    pub weekly_threshold_remaining_percent: Option<u8>,
 }
 
 impl HostUsageWindows {
@@ -243,9 +243,11 @@ impl HostUsageWindows {
         };
         if !matches(
             self.five_hour_checked(),
-            self.five_hour_stop_remaining_percent,
-        ) || !matches(self.weekly_checked(), self.weekly_stop_remaining_percent)
-        {
+            self.five_hour_threshold_remaining_percent,
+        ) || !matches(
+            self.weekly_checked(),
+            self.weekly_threshold_remaining_percent,
+        ) {
             return Err(
                 "each checked usage window needs one threshold from 0 to 99, and only checked windows have one"
                     .into(),
@@ -549,16 +551,16 @@ mod tests {
     #[test]
     fn host_windows_accept_only_question_shaped_selections() {
         let both: HostUsageWindows = serde_json::from_value(json!({"five_hour_limit":true,
-            "windows":"both","five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10}))
+            "windows":"both","five_hour_threshold_remaining_percent":30,"weekly_threshold_remaining_percent":10}))
         .unwrap();
         assert!(both.validate().is_ok());
         assert!(both.five_hour_checked() && both.weekly_checked());
         for invalid in [
-            json!({"five_hour_limit":false,"windows":"five-hour","five_hour_stop_remaining_percent":5}),
-            json!({"five_hour_limit":true,"windows":"both","weekly_stop_remaining_percent":5}),
-            json!({"five_hour_limit":true,"windows":"weekly","weekly_stop_remaining_percent":5,
-                "five_hour_stop_remaining_percent":5}),
-            json!({"five_hour_limit":false,"windows":"weekly","weekly_stop_remaining_percent":100}),
+            json!({"five_hour_limit":false,"windows":"five-hour","five_hour_threshold_remaining_percent":5}),
+            json!({"five_hour_limit":true,"windows":"both","weekly_threshold_remaining_percent":5}),
+            json!({"five_hour_limit":true,"windows":"weekly","weekly_threshold_remaining_percent":5,
+                "five_hour_threshold_remaining_percent":5}),
+            json!({"five_hour_limit":false,"windows":"weekly","weekly_threshold_remaining_percent":100}),
         ] {
             let windows: HostUsageWindows = serde_json::from_value(invalid).unwrap();
             assert!(windows.validate().is_err());
@@ -751,7 +753,7 @@ mod tests {
     #[test]
     fn project_pointer_can_inherit_a_differently_named_parent_setting() {
         let decision = PreferenceDecision::new(
-            &inheritance_declaration("/usage_monitor/stop_remaining_percent").unwrap(),
+            &inheritance_declaration("/usage_monitor/threshold_remaining_percent").unwrap(),
             DecisionOrigin::Inherited,
             PreferenceInput::Terminal,
             PreferenceScope::Project,
@@ -769,7 +771,7 @@ mod tests {
         let encoded = serde_json::to_value(&records).unwrap();
         assert_eq!(
             encoded["/usage_stop_remaining_percent"]["inherited_from"]["key"],
-            "/usage_monitor/stop_remaining_percent"
+            "/usage_monitor/threshold_remaining_percent"
         );
         records
             .get_mut("/usage_stop_remaining_percent")
