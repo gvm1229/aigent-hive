@@ -367,8 +367,10 @@ probe-native, capture, relay, summarize-tokens, fallback-install
     hive usage monitor set --auto <key>=<value> [--tool
         claude|codex|antigravity] [--user-root <dir>] [--output json]
     hive usage monitor preview|enable|disable --user-root <dir> [--output json]
-    hive usage monitor continue --session <id> [--user-root <dir>] [--output
-        json]
+    hive usage monitor set [--advice on|off] [--automatic-limit on|off]
+        [--session <id>] [--user-root <dir>] [--output json]
+    hive usage monitor continue --session <id> [--host claude|codex|antigravity]
+        [--paid-ok] [--user-root <dir>] [--output json]
     hive usage monitor remind --host claude|codex|antigravity --event <event>
         --stdin-json [--user-root <dir>]
     hive usage check --target <dir> --session-id <id> --process-id
@@ -800,8 +802,10 @@ Full syntax
     hive usage monitor set --auto <key>=<value> [--tool
         claude|codex|antigravity] [--user-root <dir>] [--output json]
     hive usage monitor preview|enable|disable --user-root <dir> [--output json]
-    hive usage monitor continue --session <id> [--user-root <dir>] [--output
-        json]
+    hive usage monitor set [--advice on|off] [--automatic-limit on|off]
+        [--session <id>] [--user-root <dir>] [--output json]
+    hive usage monitor continue --session <id> [--host claude|codex|antigravity]
+        [--paid-ok] [--user-root <dir>] [--output json]
     hive usage monitor remind --host claude|codex|antigravity --event <event>
         --stdin-json [--user-root <dir>]
     hive usage check --target <dir> --session-id <id> --process-id
