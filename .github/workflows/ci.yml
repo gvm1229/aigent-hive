@@ -54,6 +54,17 @@ jobs:
           fi
           python3 scripts/ci/classify-changes.py --event "$GITHUB_EVENT_NAME" --base "$BASE_SHA" \
             --base-ref "$BASE_REF" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+      # Values computed from the whole repository made unrelated pull requests conflict
+      # (OV170-297). HEAD^1 is the tip of the base branch in the merge commit of a pull request.
+      - name: Refuse computed values that a pull request must not change
+        if: github.event_name == 'pull_request'
+        env:
+          MODE: ${{ github.base_ref == 'main' && '--release' || '--base=HEAD^1' }}
+        run: python3 scripts/computed_state.py check "$MODE"
+      - name: Show the plan counts of this commit
+        if: github.event_name == 'push'
+        continue-on-error: true
+        run: python3 scripts/check-plan-state.py --summary >> "$GITHUB_STEP_SUMMARY"
 
   rust:
     # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).

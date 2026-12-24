@@ -2356,8 +2356,12 @@
    "tests/conformance/documentation/test_branch_policy.py"
   ],
   "tests.conformance.documentation.test_dev_check": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/release.yml",
    "harness/skills/*",
    "harness/template/.hive/config/active-skills.yml.jinja",
+   "scripts/check-plan-state.py",
+   "scripts/computed_state.py",
    "scripts/dev-check.py",
    "scripts/plan_state.py",
    "scripts/source_section.py",

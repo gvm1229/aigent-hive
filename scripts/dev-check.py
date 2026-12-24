@@ -21,7 +21,7 @@ REQUIREMENTS = ROOT / "requirements-conformance.txt"
 TEST_LANES = ROOT / "scripts" / "test-lanes.py"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts.source_section import PIN as FACT_SOURCE, SectionError, pin_digest
+from scripts import computed_state
 from scripts.test_artifacts import ArtifactError, Run
 
 QUICK_BASE = "origin/develop"
@@ -164,38 +164,6 @@ def run_python(arguments: Sequence[str], *, keep_evidence: bool = False) -> None
         run(lane_command, environment=environment, keep_evidence=keep_evidence)
 
 
-def head_blobs(paths: Sequence[str], *, root: Path = ROOT) -> dict[str, bytes | None]:
-    """Read committed HEAD bytes; a path missing from HEAD maps to None."""
-    request = "".join(f"HEAD:{path}\n" for path in paths).encode("utf-8")
-    completed = subprocess.run(
-        ["git", "cat-file", "--batch"], cwd=root, input=request, capture_output=True, check=False
-    )
-    if completed.returncode:
-        raise DevCheckError("cannot read HEAD blobs: " + completed.stderr.decode("utf-8", "replace").strip())
-    output, offset, result = completed.stdout, 0, {}
-    for path in paths:
-        end = output.index(b"\n", offset)
-        header = output[offset:end].split()
-        offset = end + 1
-        if header[-1] == b"missing" or len(header) != 3:
-            result[path] = None
-            continue
-        size = int(header[2])
-        result[path] = output[offset:offset + size] if header[1] == b"blob" else None
-        offset += size + 1
-    return result
-
-
-def head_listing(prefix: str, *, root: Path = ROOT) -> list[str]:
-    completed = subprocess.run(
-        ["git", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", prefix],
-        cwd=root, capture_output=True, check=False,
-    )
-    if completed.returncode:
-        raise DevCheckError("cannot list HEAD tree: " + completed.stderr.decode("utf-8", "replace").strip())
-    return sorted(value.decode("utf-8") for value in completed.stdout.split(b"\0") if value)
-
-
 def skill_ledger_entries(text: str) -> list[tuple[str, str]]:
     """Return (name, sha256 hex) for each `- name:` entry and its `content_digest:` line."""
     entries: list[tuple[str, str]] = []
@@ -217,13 +185,13 @@ def check_skill_digests(*, root: Path = ROOT) -> list[str]:
 
     Same rule as tests/validate_scaffold.py: sha256 of harness/skills/<name>/SKILL.md.
     """
-    ledger = head_blobs([SKILL_LEDGER], root=root)[SKILL_LEDGER]
+    ledger = computed_state.blobs([SKILL_LEDGER], root=root)[SKILL_LEDGER]
     if ledger is None:
         return [f"{SKILL_LEDGER}: missing from HEAD"]
     entries = skill_ledger_entries(ledger.decode("utf-8"))
     if not entries:
         return [f"{SKILL_LEDGER}: no built-in Skill digests found"]
-    sources = head_blobs([f"harness/skills/{name}/SKILL.md" for name, _ in entries], root=root)
+    sources = computed_state.blobs([f"harness/skills/{name}/SKILL.md" for name, _ in entries], root=root)
     failures = []
     for name, expected in entries:
         payload = sources[f"harness/skills/{name}/SKILL.md"]
@@ -236,32 +204,11 @@ def check_skill_digests(*, root: Path = ROOT) -> list[str]:
     return failures
 
 
-def check_fact_pins(*, root: Path = ROOT) -> list[str]:
-    """Compare docs/facts `repo:<path>[#<section>]#sha256:` source pins with committed HEAD blobs."""
-    pages = [path for path in head_listing("docs/facts", root=root)
-             if re.fullmatch(r"docs/facts/(?:en|ko)/[^/]+\.md", path)]
-    texts = head_blobs(pages, root=root)
-    pins: list[tuple[str, str, str | None, str]] = []
-    for page in pages:
-        text = (texts[page] or b"").decode("utf-8")
-        if text.startswith("---\n") and "\n---\n" in text[4:]:
-            frontmatter = text[4:].split("\n---\n", 1)[0]
-            pins.extend((page, match[1], match[2], match[3]) for match in FACT_SOURCE.finditer(frontmatter))
-    sources = head_blobs(sorted({path for _, path, _, _ in pins}), root=root)
-    failures = []
-    for page, path, selector, expected in pins:
-        payload = sources[path]
-        cited = f"{path}#{selector}" if selector else path
-        if payload is None:
-            failures.append(f"{page}: pinned source {path} is missing from HEAD")
-            continue
-        try:
-            actual = pin_digest(payload, path, selector)
-        except SectionError as error:
-            failures.append(f"{page}: {cited}: {error}")
-            continue
-        if actual != expected:
-            failures.append(f"{page}: stale pin for {cited} (pinned {expected[:12]}, HEAD {actual[:12]})")
+def check_computed_state(base: str, *, root: Path = ROOT) -> list[str]:
+    """Check that HEAD stores no computed change that belongs to a release (scripts/computed_state.py)."""
+    failures, notes = computed_state.check(root, base)
+    for note in notes:
+        print("  " + note, flush=True)
     return failures
 
 
@@ -301,7 +248,10 @@ def quick_steps(base: str) -> list[tuple[str, Callable[[], None]]]:
 
     def in_process(check: Callable[[], list[str]]) -> Callable[[], None]:
         def step() -> None:
-            failures = check()
+            try:
+                failures = check()
+            except computed_state.StateError as error:
+                raise DevCheckError(str(error)) from error
             for failure in failures:
                 print("  " + failure, flush=True)
             if failures:
@@ -340,7 +290,7 @@ def quick_steps(base: str) -> list[tuple[str, Callable[[], None]]]:
         ("Markdown links", command(str(ROOT / "scripts/check-markdown-links.py"), "--output", "json")),
         ("state registry", command(str(ROOT / "scripts/check-state-registry.py"))),
         ("built-in Skill digests", in_process(check_skill_digests)),
-        ("docs/facts source pins", in_process(check_fact_pins)),
+        ("computed values", in_process(lambda: check_computed_state(base))),
         ("human documentation style (changed files)", style),
     ]
 
@@ -357,7 +307,7 @@ def run_quick(arguments: Sequence[str]) -> None:
     ).stdout.strip()
     if dirty:
         print(
-            "dev-check quick: uncommitted changes; Skill digests and docs/facts pins read HEAD, "
+            "dev-check quick: uncommitted changes; Skill digests and computed values read HEAD, "
             "the other checks read the working tree",
             file=sys.stderr,
             flush=True,

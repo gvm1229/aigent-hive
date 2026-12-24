@@ -9,7 +9,7 @@
 | `develop`으로 가는 PR | 바뀐 파일과 관련된 시험만 |
 | `main`으로 가는 PR | 전체 |
 | `develop`·`main` push | 전체. 커밋마다 따로 실행 |
-| 번호 시험판 제작(`release.yml`) | 같은 커밋의 `develop` 전체 실행 통과 확인 뒤 시작 |
+| 번호 시험판 제작(`release.yml`) | 같은 커밋의 `develop` 전체 실행 통과와 사실 문서 지문의 일치 확인 뒤 시작 |
 
 ## 변경 분류
 

@@ -17,6 +17,19 @@
 - Related fact는 body 병합 대신 link
 - Raw transcript·tool output·runtime state 수집 금지
 
+## 지문 갱신
+
+| 상황 | 할 일 |
+| --- | --- |
+| 보통 PR에서 인용된 원본 변경 | 지문 유지. `dev-check.py quick`이 알려 주는 사실 본문만 확인 |
+| 인용된 파일·함수·제목의 이동이나 삭제 | 같은 PR에서 해당 페이지의 원본 위치 수정. 없는 원본은 PR 검사에서 실패 |
+| 새 페이지 추가, 본문 수정 | 해당 페이지만 `python scripts/repin-fact-sources.py <페이지...>` |
+| 출시 준비 PR(`docs/test-release-intent.json` 변경) 또는 `docs/facts`만 바꾸는 PR | 지휘 세션이 `python scripts/repin-fact-sources.py`로 전체 갱신 |
+
+- 검사: `scripts/computed_state.py`. 본문 변경 없이 지문만 바꾼 보통 PR은 실패
+- 출시: `release.yml`이 후보 빌드 전에 모든 지문의 일치를 확인. 하나라도 다르면 출시 중단
+- 출시 사이의 `develop`: 지문이 원본보다 오래될 수 있음. `hive source-wiki lint`의 `source-digest-mismatch` 경고는 정상이며 검색은 계속 동작
+
 ## Fact catalog
 
 | Fact | English | 한국어 |

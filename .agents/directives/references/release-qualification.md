@@ -18,6 +18,8 @@
   version and channel tag plus the exact GitHub prerelease tag. Verify that `latest` remains
   unchanged for a test-channel publication. Report a failed candidate as unpublished, even when a
   dispatch used a numbered test version.
+- The PR that prepares a release (it changes `docs/test-release-intent.json`) also runs
+  `python scripts/repin-fact-sources.py` for all fact pages, last. `release.yml` refuses stale digests.
 - Never publish or install a stable version as exploratory, regression, acceptance, performance,
   or final release testing. Stable publication is a terminal distribution action, not a test lane.
 - Before a protected `main` stable candidate: reconcile active plans to zero incomplete in-scope
