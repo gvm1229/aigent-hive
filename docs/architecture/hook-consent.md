@@ -244,6 +244,19 @@ Hook 금지 기능:
 - 근거: 지휘 세션을 목록에서 바로 구분하려는 유지관리자 요구([OV170-263](../research/overhaul/OV170-263.md))
 - 계약 시험: 훅 명령 1개 고정, 다른 호스트의 제목 항목 0건
 
+명시 예외(0.17.0, OV170-247): 위 Claude `PreToolUse` 사용량 훅 안의 작업자 자리 확인. 새 훅 등록 없음.
+
+- 대상: `mcp__ccd_session__start_session`(클라우드 제외), `mcp__ccd_session__hand_off_to_session`, `isolation`이 `worktree`·`remote`인 `Agent`·`Task`
+- 동작: 지휘 등록한 세션이 `launching` 상태의 번호표나 `hive-slot: read-only` 줄 없이 시작하면 그 호출만 `permissionDecision: deny`로 거부. `continue: false` 없음, 턴 유지
+- 등록하지 않은 세션: 거부 0건. 네 번째 시작부터 `systemMessage` 한 줄
+- 읽는 값: 훅 입력의 폴더·세션 ID, 작업자 시작 호출의 작업 안내. 작업 안내는 번호표와 읽기 전용 줄을 찾는 데만 쓰고 저장하지 않음
+- 쓰기: 자리 기록 폴더의 `starts/`에 세션별 시작 횟수(세션 ID는 지문만). 7일 지난 파일은 다음 쓰기 때 삭제. `.hive/`가 없는 일반 폴더의 쓰기 0건
+- 금지 유지: 작업자 시작·예약의 대행, 입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
+- 실패: 기록을 읽거나 쓰지 못하면 통과와 한 줄 알림
+- 동의: 기본 활성, 사용량 모니터 설정과 무관. `HIVE_USAGE_MONITOR_HOOK=off` 또는 플러그인 비활성화로 끄기
+- Codex 미지원: `PreToolUse`가 `spawn_agent`에도 실행되지만 작업 안내(`message`)가 암호화되어 번호표 확인 불가. Antigravity 미지원: 훅 문서에 새 세션을 여는 도구가 없고, 지휘 Skill이 작업자를 열지 않음
+- 근거: 자리 예약 없이 시작한 작업자에 상한과 기록이 없던 빈틈([OV170-247](../research/overhaul/OV170-247.md))
+
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
 
 명시 예외(Antigravity 호환성): Antigravity 플러그인 루트 `hooks.json`의 비재호출 훅(`SessionStart`, `PreInvocation`, `PreToolUse`, 기록 전용 `Stop`).

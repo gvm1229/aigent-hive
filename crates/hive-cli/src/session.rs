@@ -84,6 +84,8 @@ mod title_hook;
 #[path = "overclock.rs"]
 mod overclock;
 
+pub(crate) use slot::start::{judge_start, StartGate};
+
 pub(crate) use overclock::{human as overclock_human, slot_notice as overclock_slot_notice};
 pub(crate) use overclock::{run as run_overclock, USAGE as OVERCLOCK_USAGE};
 pub(crate) use slot::context as slot_context;

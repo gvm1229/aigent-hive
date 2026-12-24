@@ -51,6 +51,13 @@ recorded worktree or branch remains. Finished tasks stay recorded without
 a time limit, so a late notice for one is ignored and the task never
 runs again; --retry starts a failed task once more, up to 3 runs. A task
 released as never-started ran nothing, so claim takes it again as it is.
+The Claude plugin hook refuses a worker session the orchestrator starts
+without the ticket of a claimed slot in its brief: claim, add the ticket and
+start again. A session that writes nothing carries the line
+"hive-slot: read-only" instead. A session that took no command is never
+refused; from its fourth start on it gets a one-line notice. status shows as
+unticketed_starts how many workers the orchestrator started from a proposal,
+whose ticket the hook cannot see. Codex and Antigravity have no such check.
 watch looks every 60 seconds, without any model use, for sessions of this
 repository the orchestrator was not told about yet, and ends when it finds
 one: run it in the background, answer what it names, start it again. --once

@@ -183,6 +183,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.disk-unmeasured", "디스크 여유 공간을 측정하지 못해 새 자동 작업을 보류했습니다.", "Free disk space could not be measured, so new automatic work waits."),
     ("hive.slot-full", "작업자 자리가 모두 차 있어 예약하지 않았습니다.", "Every worker slot is taken, so nothing was reserved."),
     ("hive.slot-ticket-stale", "예약표가 지난 세대의 것이거나 반환된 자리의 것이라 아무것도 바꾸지 않았습니다. 수정하지 말고 보고하세요.", "The ticket is from an older generation or a released slot, so nothing changed. Stop without editing and report."),
+    ("hive.slot-ticket-required", "작업 안내에 쓸 수 있는 예약표가 없어 작업자 시작을 거부했습니다. 자리를 예약하고 예약표를 넣어 다시 시작하세요.", "The brief has no usable slot ticket, so the worker did not start. Claim a slot, add its ticket and start again."),
     ("hive.slot-ticket-current", "예약이 유효합니다. 작업을 이어가도 됩니다.", "The reservation is current; the work may go on."),
     ("hive.slot-released", "작업자 자리를 반환하고 끝난 작업으로 기록했습니다.", "The worker slot is free and the task is recorded as finished."),
     ("hive.slot-record-unavailable", "작업자 자리 기록을 둘 폴더가 없거나 열리지 않아 아무것도 바꾸지 않았습니다. 일반 프로젝트는 .hive 폴더에, Hive 소스 저장소는 .agents/work/orchestrator/record에 기록합니다.", "There is no folder for the slot record, or it cannot be opened, so nothing changed. A Hive project keeps it in its .hive folder; the Hive source repository keeps it in .agents/work/orchestrator/record."),

@@ -42,6 +42,20 @@ The hook comes with the plugin; it does not change `~/.claude/settings.json`. It
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
 It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses.
 
+## Worker slot check (Claude Code)
+
+The usage monitor hook below first checks new worker sessions, whatever the usage settings are.
+A session registered as the orchestrator (`hive session slot takeover`) starts a worker only with
+the ticket of a claimed slot in its brief; otherwise that one start is refused with the claim
+command, and the turn goes on. A session that writes nothing carries the line
+`hive-slot: read-only` instead. Any other session is never refused; from its fourth start on you
+see a one-line notice. Cloud sessions, plain subagents and proposals you have not accepted do not
+count. Hive stores only the number of starts per session, in the project's slot record, and never
+the brief. A record it cannot read lets the start go on with a notice.
+`HIVE_USAGE_MONITOR_HOOK=off` turns this check off together with the usage hook. Codex encrypts a
+subagent's brief before hooks see it, and Antigravity documents no tool that opens a session, so
+neither has this check.
+
 ## Session title mark (Claude Code)
 
 The Claude Code manifest registers `hive session title-hook --stdin-json` for `UserPromptSubmit`.
