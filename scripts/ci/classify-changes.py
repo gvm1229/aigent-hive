@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
-"""Choose the CI jobs and tests of a change set for .github/workflows/ci.yml.
+"""Choose the CI jobs of a change set for .github/workflows/ci.yml, and its related tests.
 
-A pull request runs only the tests related to its files; every push and every pull request
-into `main` runs everything. The workflow uses these outputs and decides nothing itself:
+A pull request runs only the fast checks. Every push, every pull request into `main` and a
+pull request with the label `full-ci` run everything (OV170-301). The workflow uses these
+outputs and decides nothing itself:
 
 - scope: "documentation" when every changed path is human documentation that no build
   reads; otherwise "product".
 - platform: "full" when a product path can change what the Windows jobs build or run;
   "skip" only when every product path is on the Linux-only list.
-- selection: "all" or "related".
+- selection: "all" or "quick".
+- quick: "true" when the fast checks replace the complete run. compile: "true" when they
+  also compile the Rust workspace.
 - conformance, windows, rust, unit: the job matrix of each test job, [] when it is left out.
 - rust_packages, unit_packages: the Cargo package arguments of the two Rust jobs.
 - copier, smoke, transfer: "true" or "false".
 
-tests/conformance/test-links.json links each test module, Rust package and special job to the
-paths it reads. When in doubt this script runs more: a path that the table does not know, a
-shared test helper, a runner, a workflow file or an error in this decision runs everything.
-The table of the base commit counts too, so a pull request cannot drop a link and skip the
-test in one step. A test module without a link entry always runs.
+An error in this decision runs everything.
+
+The worker of a task runs the related tests itself: `scripts/test-lanes.py --related` uses
+select(). tests/conformance/test-links.json links each test module, Rust package and special
+job to the paths it reads. The table of the base commit counts too, so a change cannot drop a
+link and skip the test in one step. A test module without a link entry always runs.
 """
 from __future__ import annotations
 
 import argparse
 import fnmatch
 import json
-import math
 import re
 import subprocess
 import sys
@@ -33,6 +36,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LINKS = "tests/conformance/test-links.json"
 TIMES = "tests/conformance/lane-times.json"
+
+# The Rust workspace compiles these paths, besides compiled_markdown().
+COMPILE_INPUTS = ("crates/*", "harness/*", "schemas/*", "tests/fixtures/*", "vendor/*", "Cargo.toml", "Cargo.lock",
+                  "rust-toolchain.toml", ".cargo/*",
+                  "docs/research/overhaul/OVX-002-inputs.json")
 
 # Markdown under these roots is compiled into the binary or read by builds and tests.
 PRODUCT_MARKDOWN_ROOTS = ("harness/", "crates/", "vendor/", "tests/fixtures/", "schemas/", "packaging/")
@@ -108,7 +116,7 @@ LINUX_ONLY_PREFIXES = (".agents/", "docs/", "website/", "LICENSES/")
 LINUX_ONLY_FILES = frozenset({"REUSE.toml", "LICENSE", ".gitignore", "tests/validate_scaffold.py",
                               "tests/conformance/lanes.toml", TIMES, LINKS})
 
-# These paths decide how every test runs, so a change to one of them runs everything.
+# These paths decide how every test runs, so related tests alone do not prove a change to one of them.
 RUN_EVERYTHING = (
     ".github/*", "scripts/ci/*", "scripts/test-lanes.py", "scripts/test-artifacts.py",
     "scripts/test_artifacts.py", "scripts/test_artifacts_checks.py", "scripts/__init__.py",
@@ -150,11 +158,7 @@ UNIT_PACKAGES = ("hive-core", "hive-render", "hive-update", "hive-cli")
 WHOLE = re.compile(r"\*(?:\.md)?|(?:crates|crates/[\w-]+(?:/src)?|harness|schemas|scripts|tests|tests/conformance"
                    r"|tests/conformance/\w+|tests/fixtures)/\*")
 SPECIAL_JOBS = ("terminals", "copier", "smoke", "transfer")
-# Module seconds that one job of a related run takes.
-JOB_SECONDS = 450
-MAX_JOBS = 7
 WINDOWS_SHARDS = 2
-UNLISTED_SECONDS = 5.0
 
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+\.md)"\s*\)')
 
@@ -223,9 +227,9 @@ def shards(total: int) -> list[str]:
 
 
 def full_plan() -> dict:
-    """Every job with every test."""
+    """Every job with every test. These jobs contain the fast checks."""
     return {
-        "selection": "all",
+        "selection": "all", "quick": False, "compile": False,
         "conformance": FULL_CONFORMANCE,
         "windows": [{"shard": shard, "modules": " ".join(WINDOWS_MODULES)} for shard in shards(WINDOWS_SHARDS)],
         "rust": shards(2), "rust_packages": "--workspace",
@@ -234,8 +238,14 @@ def full_plan() -> dict:
     }
 
 
-def without_platform(plan: dict) -> dict:
-    return {**plan, "windows": [], "unit": [], "smoke": False, "transfer": False}
+def quick_plan(paths: list[str], compiled: frozenset[str]) -> dict:
+    """Only the fast checks; the full run after the merge runs the tests."""
+    return {
+        "selection": "quick", "quick": True,
+        "compile": any(matches(path, COMPILE_INPUTS) or path in compiled for path in paths),
+        "conformance": [], "windows": [], "rust": [], "rust_packages": "", "unit": [], "unit_packages": "",
+        "copier": False, "smoke": False, "transfer": False,
+    }
 
 
 def cargo_packages(names) -> str:
@@ -254,11 +264,11 @@ def module_name(path: str) -> str | None:
 
 
 def related(paths: list[str], table: dict) -> tuple[dict[str, set], str | None]:
-    """Return the modules, packages and jobs related to the paths, and a path that runs everything."""
+    """Return the modules, packages and jobs related to the paths, and the first path that can
+    change more tests than the table knows."""
     found: dict[str, set] = {"modules": set(), "packages": set(), "jobs": set()}
+    unproven = None
     for path in paths:
-        if matches(path, RUN_EVERYTHING):
-            return found, path
         known = matches(path, table["no_linked_module"])
         own = module_name(path)
         if own:
@@ -271,55 +281,31 @@ def related(paths: list[str], table: dict) -> tuple[dict[str, set], str | None]:
                     # A link to every path, or to a whole package, does not prove that the table
                     # knows which other tests use a new file.
                     known = known or matches(path, [each for each in patterns if not WHOLE.fullmatch(each)])
-        if not known:
-            return found, path
-    return found, None
+        if not known or matches(path, RUN_EVERYTHING):
+            unproven = unproven or path
+    return found, unproven
 
 
-def plan_for(paths: list[str], decision: dict, tables: list[dict], inventory: list[str],
-             times: dict[str, float]) -> dict:
-    """Return the job plan of a pull request into `develop`."""
+def select(paths: list[str], tables: list[dict], inventory: list[str]) -> dict:
+    """Return the tests related to the paths. `everything` names a path that needs a full run."""
     chosen: dict[str, set] = {"modules": set(), "packages": set(), "jobs": set()}
+    everything = None
     for table in tables:
-        found, everything = related(paths, table)
-        if everything:
-            return {**full_plan(), "scope": "product", "platform": "full", "why": f"`{everything}` runs everything"}
+        found, unproven = related(paths, table)
+        everything = everything or unproven
         for kind in chosen:
             chosen[kind] |= found[kind]
     current = tables[0]
     chosen["modules"] |= set(inventory) - set(current["modules"])
     modules = [name for name in inventory if name in chosen["modules"]]
-    packages = [name for name in current["packages"] if name in chosen["packages"]]
-    # A module that no table knows yet may start the CLI: build it.
-    build = [name for name in modules if name in current["cli_modules"] or name not in current["modules"]]
-    quick = [name for name in modules if name not in build]
-    terminals = "terminals" in chosen["jobs"]
-    rows = []
-    if quick:
-        rows.append({"name": "related, no CLI", "select": "--modules " + " ".join(quick), "shard": "1/1",
-                     "jobs": 4, "build": False, "terminals": False})
-    seconds = sum(times.get(name, UNLISTED_SECONDS) for name in build)
-    total = min(MAX_JOBS, len(build), math.ceil(seconds / JOB_SECONDS))
-    rows += [{"name": f"related · {shard}", "select": "--modules " + " ".join(build), "shard": shard,
-              "jobs": 4, "build": True, "terminals": terminals and shard.startswith("1/")}
-             for shard in shards(total)]
-    if terminals and not build:
-        rows.append({"name": "terminals", "select": "", "shard": "1/1", "jobs": 4, "build": True, "terminals": True})
-    windows = [name for name in WINDOWS_MODULES if name in modules]
-    unit = [name for name in UNIT_PACKAGES if name in packages]
-    plan = {
-        "selection": "related",
-        "conformance": rows,
-        "windows": [{"shard": shard, "modules": " ".join(windows)}
-                    for shard in shards(min(WINDOWS_SHARDS, len(windows)))],
-        "rust": shards(2 if "hive-cli" in packages else 1) if packages else [],
-        "rust_packages": cargo_packages(packages),
-        "unit": shards(3 if "hive-cli" in unit else 1) if unit else [],
-        "unit_packages": cargo_packages(unit),
-        **{name: name in chosen["jobs"] for name in ("copier", "smoke", "transfer")},
-        "why": f"{len(modules)} of {len(inventory)} modules, {len(packages)} of {len(current['packages'])} packages",
+    return {
+        "modules": modules,
+        # A module that no table knows yet may start the CLI: build it.
+        "cli": [name for name in modules if name in current["cli_modules"] or name not in current["modules"]],
+        "packages": [name for name in current["packages"] if name in chosen["packages"]],
+        "jobs": [name for name in SPECIAL_JOBS if name in chosen["jobs"]],
+        "everything": everything,
     }
-    return plan if decision["platform"] == "full" else without_platform(plan)
 
 
 def read_inventory() -> list[str]:
@@ -338,16 +324,16 @@ def read_tables(base: str) -> list[dict]:
     return tables
 
 
-def decide(event: str, base: str, base_ref: str, paths: list[str]) -> dict:
+def decide(event: str, base_ref: str, paths: list[str], full: bool = False) -> dict:
     """Return every output of the classification."""
-    decision = classify(event, paths, compiled_markdown())
+    compiled = compiled_markdown()
+    decision = classify(event, paths, compiled)
     if event != "pull_request" or not paths:
         return {**decision, **full_plan(), "why": decision["reason"]}
-    if base_ref == "main":
-        return {**decision, "scope": "product", "platform": "full", **full_plan(),
-                "why": "a pull request into `main` runs everything"}
-    times = json.loads((ROOT / TIMES).read_text(encoding="utf-8"))["linux"]
-    return {**decision, **plan_for(paths, decision, read_tables(base), read_inventory(), times)}
+    if base_ref == "main" or full:
+        why = "a pull request into `main` runs everything" if base_ref == "main" else "the label `full-ci` asks for it"
+        return {**decision, "scope": "product", "platform": "full", **full_plan(), "why": why}
+    return {**decision, **quick_plan(paths, compiled), "why": "fast checks only; the worker runs the related tests"}
 
 
 def changed_paths(base: str, head: str) -> list[str]:
@@ -356,7 +342,7 @@ def changed_paths(base: str, head: str) -> list[str]:
     return [line for line in output.splitlines() if line]
 
 
-OUTPUTS = ("scope", "platform", "selection", "conformance", "windows", "rust", "rust_packages",
+OUTPUTS = ("scope", "platform", "selection", "quick", "compile", "conformance", "windows", "rust", "rust_packages",
            "unit", "unit_packages", "copier", "smoke", "transfer")
 
 
@@ -369,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--event", required=True)
     parser.add_argument("--base", default="")
     parser.add_argument("--base-ref", default="", help="branch that the pull request merges into")
+    parser.add_argument("--full", choices=("true", "false"), default="false",
+                        help="true when the pull request has the label that asks for a full run")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--paths-from", type=Path, help="read changed paths from a file instead of git")
     parser.add_argument("--github-output", type=Path)
@@ -382,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
             paths = changed_paths(args.base, args.head)
         else:
             paths = []
-        result = decide(args.event, args.base, args.base_ref, paths)
+        result = decide(args.event, args.base_ref, paths, args.full == "true")
     except Exception as error:  # noqa: BLE001 - any error in the decision runs everything
         reason = f"the classification failed, so everything runs: {type(error).__name__}: {error}"
         print(f"::warning::{reason}".replace("\n", " "))
