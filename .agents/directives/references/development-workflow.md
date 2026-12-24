@@ -116,15 +116,16 @@ The split into two session roles is permanent.
   ([06](../06-session-coordination.md) rule 7). Parallel tasks may touch the same files
   ([Parallel work and conflicts](#parallel-work-and-conflicts)).
 - One worker session per delegated task (maintainer, 2026-12-18): each task worth delegating
-  ([Where work runs](#where-work-runs)) is handled by one separate worker session, which the maintainer can see, answer and run in parallel in the Claude
-  app. Reason: the maintainer follows and answers each task in its own session. By default it is a
+  ([Where work runs](#where-work-runs)) is handled by one separate worker session, which the maintainer can see and run in parallel in the Claude
+  app. Reason: the maintainer can follow each task apart from the others. By default it is a
   local session on this computer ([Where work runs](#where-work-runs)); only an
   `orchestrator-cloud` run uses cloud sessions and task issues ([Cloud rules](#cloud-rules)).
   - The brief stands alone: goal, exact steps, files or area, done criteria, checks, branch name,
     and which shared document the worker may edit (normally none).
-  - A worker, local or cloud, changes only its task's files, asks its questions in its own
-    session, posts important answers to the Decision inbox, and opens a non-draft PR into
-    `develop`. The orchestrator merges it.
+  - A worker, local or cloud, changes only its task's files, sends its questions to the
+    commanding session, never to the user, and opens a non-draft PR into `develop`. The
+    orchestrator posts important answers to the Decision inbox and merges the PR. Who answers:
+    [`orchestrator`](../../skills/orchestrator/SKILL.md) section 2 (maintainer, 2026-12-24).
   - The orchestrator starts no worker session in any other way. Agent tool subagents serve only
     small helper work.
 - Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker

@@ -260,10 +260,6 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "- A worker, local or cloud, changes only its task's files, asks its questions in its own"
-    },
-    {
-      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Start worker sessions, worktrees and subagents for unblocked plan items without asking the"
     },
     {
@@ -592,6 +588,10 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "sends a serious blocker there at once and never asks the user itself."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
       "text": "5. **Ask only through the host's question tool.** Every question, at any moment, goes through Claude"
     },
     {
@@ -652,11 +652,11 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "breaks the slot cap and the single merge queue. When another live session commands, ask the user"
+      "text": "breaks the slot cap and merge queue. When another live session commands, ask the user once whether"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "fallback: it skips usage and permission checks. Codex commands only when the host reports subagent"
+      "text": "work alone and say why: a hidden fallback skips usage and permission checks. Codex commands only"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
@@ -664,7 +664,11 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "action or GUI it cannot drive, go to the user; an approval-required step goes in its report as a"
+      "text": "- Every brief also carries the question rule: never ask the user or open a question tool in the"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "approval-required step goes in its report as a choice question; post-merge steps are yours."
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",

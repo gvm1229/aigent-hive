@@ -335,7 +335,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "in user-started turns start unblocked workers up to the cap; leave no slot for later",
             "If nothing needs the user, send only that line.",
             "an approval-required step goes in its report as a choice question",
-            "workers report choices and postponed questions; show both once at the end",
+            "Workers report choices and postponed questions; show both once at the end",
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, orchestrator)
@@ -494,6 +494,64 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         copied = cloud + " Refill a freed slot at once, the documentation worker first after a merge."
         self.assertEqual(restated_runs(cloud, orchestrator), [])
         self.assertNotEqual(restated_runs(copied, orchestrator), [])
+
+    def test_orchestrator_collects_worker_questions_and_decides_only_under_autonomous_workflow(self) -> None:
+        """OV170-293: the user answers in the commanding session; the commander answers only in autonomous mode."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            text = flat_skill(root, "orchestrator")
+            duties = text.split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            brief = text.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+            for rule in (
+                # Watching: every wake looks at questions and stopped workers, not only progress.
+                "At every wake check each worker for open questions and for a stop waiting for input, not only progress.",
+                "Answer pure fact lookups (a file's place, a PR's state) yourself: they are not decisions.",
+                "If the host cannot message a worker, answer in its next brief.",
+                # Default mode: the user decides, in one place, through the question tool.
+                "Default, manual control: never decide for the user, who manages only this session.",
+                "Make each question stand alone, name its worker and task, and batch all workers' questions in one "
+                "question tool call (`AskUserQuestion`, `request_user_input`, `ask_question`; else numbered options)",
+                "at once if a worker can do nothing without the answer, else when the user next speaks. Relay answers.",
+                # Autonomous mode: only together with autonomous-workflow, with every answer logged.
+                "Only while `autonomous-workflow` is also active, answer them yourself by its three classes; "
+                "otherwise the default applies.",
+                "What it keeps for the user waits for the end of the stage unless it blocks all later work.",
+                "Log each answer: worker and task, question, options, choice, reason.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, duties)
+            for rule in (
+                "Every brief also carries the question rule: never ask the user or open a question tool in the "
+                "worker session; it blocks where nobody looks.",
+                "Send the question, options and own pick to the commander (message, else report) and continue on a "
+                "safe provisional path.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, brief)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            self.assertIn(
+                "A worker session puts both in its report to the commanding session instead. It sends a serious "
+                "blocker there at once and never asks the user itself.",
+                flat_skill(root, "autonomous-workflow"),
+            )
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("sends its questions to the commanding session, never to the user", workflow)
+        self.assertNotIn("asks its questions in its own session", workflow)
+
+    def test_orchestrator_cloud_titles_sessions_and_takes_questions_from_pull_request_comments(self) -> None:
+        """OV170-293: a cloud session is recognizable by its title and is answered on its PR."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            text = flat_skill(root, "orchestrator-cloud")
+            launch = text.split("## Cloud launch", 1)[1].split("## What a cloud worker cannot do", 1)[0]
+            limits = text.split("## What a cloud worker cannot do", 1)[1].split("## No cloud route", 1)[0]
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                self.assertIn("always a title that begins with `[cloud] `", launch)
+                self.assertIn("You cannot message it, and its report may never arrive.", limits)
+                self.assertIn("It posts each question, with options and its own pick, and its full report as PR "
+                              "comments, and goes on with a safe choice meanwhile.", limits)
+                self.assertIn("At every wake read the PR, its checks and comments yourself, never wait for a "
+                              'notice, and answer in a PR comment by "2. What you do yourself".', limits)
 
     def test_wrap_up_finishes_running_work_and_ends_with_one_verdict(self) -> None:
         """OV170-253: one wrap-up body everywhere; it never cuts running work off or claims new authority."""

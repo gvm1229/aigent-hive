@@ -38,17 +38,15 @@ each task that can run in the cloud to a cloud worker.
 ## Cloud launch
 
 - Claude Code desktop: the host's new-session tool with a cloud target (`start_session` with
-  `target: "cloud"`). Pass the cloud environment the user or the project names; when several
-  exist and none is named, ask which.
-- A cloud session starts from a pushed branch or from the repository's default branch, never from
-  work that exists only here. Push what the task needs first. The brief names the branch to start
-  from and the base branch of the PR.
+  `target: "cloud"`) and always a title that begins with `[cloud] `, so the user sees in the session
+  list which work runs in the cloud. Pass the cloud environment the user or the project names; when
+  several exist and none is named, ask which.
+- A cloud session starts from a pushed branch or the repository's default branch, never from work
+  that exists only here. Push what the task needs first. The brief names start branch and PR base.
 - Task issue that a cloud agent picks up: only when the project gives that route. The issue body
   is the whole brief.
-- Cloud scheduled task: only when the user asked for a scheduled run. The brief names the schedule
-  and when it stops.
-- Codex: a cloud task only when the host reports a cloud task tool; without it Codex has no cloud
-  route. Antigravity has no cloud route: it starts no worker at all.
+- Cloud scheduled task: only when the user asked for one. The brief names the schedule and its end.
+- Codex: a cloud task only when the host reports a cloud task tool. Antigravity: no cloud worker.
 
 ## What a cloud worker cannot do
 
@@ -58,8 +56,10 @@ Write these into the brief of "4. Brief" for each cloud worker:
   only; it skips every `hive` step, and you do those steps for it: check its slot before the start
   and before the merge, and move its slot state yourself.
 - It cannot reach this computer, so it leaves any step that needs it to you and names that step.
-- Its report may never arrive. It also posts the full report as a PR comment, and you read the PR,
-  its checks and its comments yourself; never wait for a notice.
+- You cannot message it, and its report may never arrive. It posts each question, with options and
+  its own pick, and its full report as PR comments, and goes on with a safe choice meanwhile. At
+  every wake read the PR, its checks and comments yourself, never wait for a notice, and answer in a
+  PR comment by "2. What you do yourself".
 - It has no worktree here, so there is none to remove when its slot is freed.
 
 ## No cloud route

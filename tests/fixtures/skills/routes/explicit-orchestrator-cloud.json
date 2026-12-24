@@ -12,7 +12,7 @@
     {
       "name": "orchestrator-cloud",
       "source_type": "built-in",
-      "content_digest": "sha256:43c914e1d13324dcb77c0e6f64ff408fddf852d24cc1c1e95d2fbb563a0814e6",
+      "content_digest": "sha256:c8a10edcd6768ac0fc3ce2908d1de6701e2b2041224f6e03ec99c9228feb253d",
       "side_effect_class": "project-write",
       "capabilities": ["filesystem-read", "filesystem-write", "run-state", "shell", "subagents"],
       "consent_digest": null,
