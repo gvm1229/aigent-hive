@@ -290,6 +290,12 @@ fn update_command(target: &super::update_activation::CheckTarget) -> &'static st
     }
 }
 
+/// The same update for an AI agent, after the user said yes: it never waits for an answer
+/// (OV170-304). `--confirm` alone still asks setup questions in a terminal, also an agent's own.
+fn agent_update_command(command: &str) -> String {
+    format!("{command} --non-interactive --confirm")
+}
+
 /// The installed package compared with the registry target, said plainly (OV170-202).
 fn compared(
     code: &'static str,
@@ -331,6 +337,18 @@ fn compared(
     )
 }
 
+/// JSON output is read by an agent, so it gets the command that cannot hang.
+fn next_action(command: &str, machine: bool) -> String {
+    if machine {
+        format!(
+            "after the user approves this update, run `{}`; in their own terminal the user runs `{command}`",
+            agent_update_command(command)
+        )
+    } else {
+        format!("run {command}")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn outcome(
     code: &'static str,
@@ -351,12 +369,18 @@ fn outcome(
         message: message.to_owned(),
         changed_paths,
         evidence,
-        next_action: update_available.then(|| format!("run {}", command.unwrap_or("hive update"))),
+        next_action: update_available.then(|| {
+            next_action(
+                command.unwrap_or("hive update"),
+                crate::human_output::machine(),
+            )
+        }),
         data: Some(json!({
             "current_version": current,
             "latest_version": latest,
             "update_available": update_available,
             "update_command": command,
+            "agent_update_command": command.map(agent_update_command),
             "installed": false
         })),
     }
@@ -462,7 +486,7 @@ mod tests {
         assert_eq!(first.changed_paths.len(), 0);
         assert_eq!(second.code, "hive.update-available");
         assert_eq!(second.changed_paths, [UPDATE_CHECK_STATE_RELATIVE]);
-        assert_eq!(second.next_action.as_deref(), Some("run hive update"));
+        assert_eq!(second.next_action.as_deref(), Some("after the user approves this update, run `hive update --non-interactive --confirm`; in their own terminal the user runs `hive update`"));
     }
 
     #[test]
@@ -500,9 +524,20 @@ mod tests {
         assert_eq!(data["latest_version"], "0.17.0-test.22");
         assert_eq!(data["update_available"], true);
         assert_eq!(data["update_command"], "hive update --channel test");
+        // OV170-304: the agent's command cannot stop at a question.
+        assert_eq!(
+            data["agent_update_command"],
+            "hive update --channel test --non-interactive --confirm"
+        );
+        let agent = next_action("hive update --channel test", true);
+        assert!(
+            agent.contains("`hive update --channel test --non-interactive --confirm`"),
+            "{agent}"
+        );
+        assert!(agent.starts_with("after the user approves"), "{agent}");
         assert_eq!(
             result.next_action.as_deref(),
-            Some("run hive update --channel test")
+            Some("after the user approves this update, run `hive update --channel test --non-interactive --confirm`; in their own terminal the user runs `hive update --channel test`")
         );
         assert!(
             result.message.contains(
@@ -584,7 +619,7 @@ mod tests {
             result.data.as_ref().expect("data")["latest_version"],
             "0.17.0"
         );
-        assert_eq!(result.next_action.as_deref(), Some("run hive update"));
+        assert_eq!(result.next_action.as_deref(), Some("after the user approves this update, run `hive update --non-interactive --confirm`; in their own terminal the user runs `hive update`"));
     }
 
     #[test]

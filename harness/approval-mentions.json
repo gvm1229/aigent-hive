@@ -668,7 +668,23 @@
     },
     {
       "path": "harness/skills/product-update/SKILL.md",
-      "text": "4. Stop and ask the user at every approval point: the `hive update` confirmation,"
+      "text": "the new version, and ask the user whether to update. The user asking"
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
+      "text": "you to update Hive is that approval; an update notice alone is not."
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
+      "text": "- You run it, only after that approval: `hive update --non-interactive --confirm --output json`."
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
+      "text": "Always give both options. `--confirm` alone still asks setup questions in a terminal,"
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
+      "text": "4. Stop and ask the user at every approval point: the approval of the update itself,"
     },
     {
       "path": "harness/skills/product-update/SKILL.md",
