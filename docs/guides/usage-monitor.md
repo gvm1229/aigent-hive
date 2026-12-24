@@ -90,7 +90,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 남은 양과 초기화까지 남은 시간을 비교해 자동으로 도는 작업의 수(0–3)와 크기를 결정. 직접 시킨 일에는 추천 한 줄만 표시.
 
 - 다섯 상태: `defer-large`(주간 한도가 시간보다 빨리 줄어듦, 1자리·작은 일만), `large-now`(5시간 한도 넉넉, 3자리), `wait-reset`(5시간 한도가 적고 30분 안에 초기화, 0자리·초기화 뒤 재개), `small-only`(5시간 한도 부족, 1–2자리), `normal`(긴 한도만 있음, 3자리)
-- 새 자동 작업의 시작이 0건인 때: 정한 기준 도달(`hive.usage-auto-threshold`), 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하(`hive.usage-auto-weekly-floor`, 5%보다 낮은 주간 기준을 정했으면 그 기준 적용), 소진(`hive.usage-auto-exhausted`), 곧 초기화(`hive.usage-auto-wait-reset`). 크레딧이나 추가 요금으로 하한 이동 0건
+- 새 자동 작업의 시작이 0건인 때: 정한 기준 도달(`hive.usage-auto-threshold`), 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하(`hive.usage-auto-weekly-floor`, 5% 미만의 주간 기준을 정했으면 그 기준 적용), 소진(`hive.usage-auto-exhausted`), 곧 초기화(`hive.usage-auto-wait-reset`). 크레딧이나 추가 요금으로 하한 이동 0건
 - 측정 없음: 새 작업자 자리, `msg` 흐름 단계, 하위 에이전트 허가는 시작 0건(`hive.usage-unknown-automatic`). `hive run resume`과 자율 루프는 경고 뒤 계속
 - 프로젝트 기준이 전역보다 높으면 그 값이 그 프로젝트의 주간 하한(`weekly_floor_source: project`)
 
