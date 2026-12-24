@@ -24,10 +24,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            select: --workspace --all-targets --all-features
-            asset: x86_64-unknown-linux-gnu.tar.gz
-            sha256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
           - os: windows-latest
             select: -p hive-core -p hive-render -p hive-update -p hive-cli
             asset: x86_64-pc-windows-msvc.zip
@@ -49,7 +45,7 @@ jobs:
           echo "${{ matrix.sha256 }}  nextest-archive" | sha256sum --check
           mkdir -p "$HOME/.cargo/bin"
           case "${{ matrix.asset }}" in
-            *.zip) unzip -o nextest-archive -d "$HOME/.cargo/bin" ;;
+            *.zip) 7z x -y nextest-archive -o"$HOME/.cargo/bin" ;;
             *) tar -xzf nextest-archive -C "$HOME/.cargo/bin" ;;
           esac
           cargo nextest --version
@@ -66,55 +62,3 @@ jobs:
         if: always()
         shell: bash
         run: time cargo test ${{ matrix.select }} --locked --no-fail-fast
-      - name: Run with nextest again
-        if: always()
-        shell: bash
-        run: time cargo nextest run ${{ matrix.select }} --locked --no-fail-fast --final-status-level slow
-
-  build-hive:
-    name: Build hive once (${{ matrix.os }})
-    if: github.head_ref == 'feature/ci-slow-tests'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
-      - shell: bash
-        run: time cargo build --bin hive --all-features --locked
-      - shell: bash
-        run: |
-          mkdir shared
-          cp target/debug/hive${{ runner.os == 'Windows' && '.exe' || '' }} shared/
-          cd shared && sha256sum hive* > hive.sha256 && ls -la && cat hive.sha256
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: experiment-hive-${{ runner.os }}
-          path: shared/
-          retention-days: 1
-          if-no-files-found: error
-
-  fetch-hive:
-    name: Fetch the shared hive (${{ matrix.os }})
-    needs: build-hive
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: experiment-hive-${{ runner.os }}
-          path: shared
-      - shell: bash
-        run: |
-          cd shared && sha256sum --check hive.sha256
-          chmod +x hive* && ./hive${{ runner.os == 'Windows' && '.exe' || '' }} --version
