@@ -608,7 +608,7 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "Approval-gated steps stay gated. Before calling a source or capability missing, check host tools"
+      "text": "exactly-once claim. Approval-gated steps stay gated. Before calling a source or capability missing,"
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",

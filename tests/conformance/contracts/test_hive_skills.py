@@ -494,7 +494,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         """OV170-292: the check itself fails on a copied orchestrator sentence."""
         orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
         cloud = flat_skill(SKILL_ROOT, "orchestrator-cloud")
-        copied = cloud + " Refill at once, the documentation worker first after a merge."
+        copied = cloud + " After a merge the documentation worker goes first."
         self.assertEqual(restated_runs(cloud, orchestrator), [])
         self.assertNotEqual(restated_runs(copied, orchestrator), [])
 
@@ -550,7 +550,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             limits = text.split("## What a cloud worker cannot do", 1)[1].split("## No cloud route", 1)[0]
             with self.subTest(root=root.relative_to(ROOT).as_posix()):
                 self.assertIn("always a title that begins with `[cloud] `", launch)
-                self.assertIn("You cannot message it, and its report may never arrive.", limits)
+                self.assertIn("A message may not reach it, and its report may never arrive.", limits)
                 self.assertIn("It posts each question, with options and its own pick, and its full report as PR "
                               "comments, and goes on with a safe choice meanwhile.", limits)
                 self.assertIn("At every wake read the PR, its checks and comments yourself, never wait for a "
@@ -588,6 +588,19 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             ):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
                     self.assertIn(rule, section)
+
+    def test_orchestrator_revives_the_session_that_has_the_task_before_starting_a_new_one(self) -> None:
+        """OV170-294 (maintainer, 2026-12-24): one task keeps one session; a new one needs a confirmed reason."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            retries = flat_skill(root, "orchestrator").split("## 6. Retries and documents", 1)[1].split("## 7.", 1)[0]
+            for rule in (
+                "A task stays with its session: revive that worker first, even stopped, archived or at a usage limit "
+                "(after the reset): message or unarchive it; cloud: session message.",
+                "It has the context, and fewer sessions are better.",
+                "Start a new one only once you confirm it cannot be reached or revived; say why.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, retries)
 
     def test_overclock_gives_every_ready_task_a_worker_right_after_on(self) -> None:
         """OV170-294 (rule D): turning overclock on is followed by filling, held back only by measured limits."""

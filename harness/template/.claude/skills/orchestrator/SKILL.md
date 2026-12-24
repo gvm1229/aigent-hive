@@ -8,13 +8,12 @@ You command; workers write. Hive only keeps the slot record, model table and usa
 ## 1. Role check and when this applies
 Work alone when your session record or brief says you are a worker: a worker that launches workers
 breaks the slot cap and merge queue. When another live session commands, ask the user once whether
-command moves here; if not, work alone. Default for two or more independent tasks where host policy
-allows workers; one task stays one agent. With no launch tool or a policy block, work alone and say
-why: a hidden fallback skips the checks. Codex commands only when the host reports subagent support.
-Antigravity works alone and reports `terms-unverified` until that is checked. Workers run as local
-sessions on this computer (Claude Code desktop `start_session` with a local target, Codex
-subagents): never a cloud session, cloud scheduled task or cloud-agent issue; the user calls
-`orchestrator-cloud` for those. If the app can rename sessions
+command moves here; if not, work alone. One task stays one agent. With no launch tool or a policy
+block, work alone and say why: a hidden fallback skips the checks. Codex commands only with host
+subagent support. Antigravity works alone and reports `terms-unverified` until that is checked.
+Workers run as local sessions on this computer (Claude Code desktop `start_session` with a local
+target, Codex subagents): never a cloud session, cloud scheduled task or cloud-agent issue; the user
+calls `orchestrator-cloud` for those. If the app can rename sessions
 (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "self"`), put `[orchestrator] ` before
 your own title once; leave it if already there. Codex and Antigravity titles stay unchanged.
 
@@ -97,24 +96,25 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   keep theirs), `hive.slot-task-too-large` (split into small tasks that merge alone, else defer),
   `hive.slot-task-deferred` (hard task while tiers are lowered: defer, never run it lower),
   `hive.slot-model-limit` (other tier, or wait). Report each refusal or lowered tier and next reset.
-- A claimed slot stays held. Free it (`release`) after merge (or a checked result), archived worker
-  session, removed worktree and deleted branch. First read the worker's latest report and handoff
-  (`hive run auto-handoff show --target <checkout> --all`); pass on what matters: a failed, skipped
-  or unverified item keeps it unarchived until it passes or an open issue or PR tracks it. Never
-  relaunch a finished task; its late notices get no tool calls. Refill at once, the documentation
-  worker first after a merge. In the Claude desktop app a turn started by an automated event (worker
-  notice) cannot start a session, and Remote Control hides the fallback card. So in user-started
-  turns start every ready task up to the cap; leave no slot for later.
+- Free a slot (`release`) only after merge or checked result, archived session, removed worktree and
+  branch. First read its report and `hive run auto-handoff show --target <checkout> --all`; pass on
+  what matters: a failed, skipped or unverified item keeps it unarchived until it passes or an open
+  issue or PR tracks it. Never relaunch a finished task; late notices get no tool calls. After a
+  merge the documentation worker goes first. In the Claude desktop app a turn started by an
+  automated event (worker notice) cannot start a session, and Remote Control hides the fallback
+  card. So in user-started turns start every ready task up to the cap; leave no slot for later.
 
 ## 6. Retries and documents
-Depth 1. Environment failure (start failure, timeout, stop): one retry at the same tier. Quality
-failure (failed check, unmet criteria): one retry a tier up with `--hard`. At most 2 extra runs per
-task (`claim --retry`), then record it blocked. You decide shared document edits (plans, state,
-facts); one documentation worker writes them, PR by PR. Feature PRs write only own record files.
+A task stays with its session: revive that worker first, even stopped, archived or at a usage limit
+(after the reset): message or unarchive it; cloud: session message. It has the context, and fewer
+sessions are better. Start a new one only once you confirm it cannot be reached or revived; say why.
+Environment failure (start failure, timeout, stop): one retry at the same tier. Quality failure
+(failed check, unmet criteria): one retry a tier up with `--hard`. At most 2 extra runs per task
+(`claim --retry`), then record it blocked. You decide shared document edits (plans, state, facts);
+one documentation worker writes them, PR by PR. Feature PRs write only own record files.
 
 ## 7. Other Skills, loops and boundaries
-- `hive loop`: one pass is one slot batch; the smaller budget wins.
-- `hive msg flow` (`poseidon` mediation): a flow owns its workers and steps; open no slot for them.
-- No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
-  Approval-gated steps stay gated. Before calling a source or capability missing, check host tools
-  (deferred too), CLI help, hook and status-line fields and docs; name them.
+`hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers
+and steps: open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or
+exactly-once claim. Approval-gated steps stay gated. Before calling a source or capability missing,
+check host tools (deferred too), CLI help, hook and status-line fields and docs; name them.

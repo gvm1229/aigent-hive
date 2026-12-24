@@ -672,7 +672,7 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "Approval-gated steps stay gated. Before calling a source or capability missing, check host tools"
+      "text": "exactly-once claim. Approval-gated steps stay gated. Before calling a source or capability missing,"
     },
     {
       "path": ".agents/skills/update-summary/SKILL.md",
