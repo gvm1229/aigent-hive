@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "product_version": "0.17.0",
-  "package_version": "0.17.0-test.28",
+  "package_version": "0.17.0-test.29",
   "plan_ids": [
     "OV170-001",
     "OV170-002",
@@ -159,7 +159,21 @@
     "OV170-224",
     "OV170-238",
     "OV170-239",
-    "OV170-245"
+    "OV170-245",
+    "OV170-249",
+    "OV170-250",
+    "OV170-252",
+    "OV170-253",
+    "OV170-259",
+    "OV170-261",
+    "OV170-262",
+    "OV170-265",
+    "OV170-266",
+    "OV170-271",
+    "OV170-277",
+    "OV170-280",
+    "OV170-290",
+    "OV170-292"
   ],
-  "product_tree_sha256": "sha256:a876bf49cf1a97f8c5f692c89a261bfb5a0400bca42ea42480bd51d31e33ea78"
+  "product_tree_sha256": "sha256:5c263b727c09758ebe701425eb6849029f3655f65ff0fe130e02035b90fa0376"
 }
