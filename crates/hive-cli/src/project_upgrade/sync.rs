@@ -2169,24 +2169,8 @@ fn usage_advice_line(hook: Hook) -> Option<String> {
 }
 
 fn hook_line(target: &Path, result: &ProjectResult, hook: Hook) -> Option<String> {
-    // A stopped upgrade is named at every session start until it is repaired (OV170-307), also
-    // when the sync itself only waited for uncommitted Hive files.
-    let settled = matches!(
-        result.code,
-        "hive.project-synced" | "hive.project-sync-current" | "hive.project-sync-recorded"
-    );
-    let stall = (!settled)
-        .then(|| super::repair::project_stall(target))
-        .flatten();
-    let project = match stall {
-        Some(stall) => {
-            let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-            Some(super::repair::session_notice(target, &stall, ko))
-        }
-        None => session_line(target, result),
-    };
     let lines = [
-        project,
+        session_line(target, result),
         usage_monitor_line(),
         usage_advice_line(hook),
         skipped_host_line(),

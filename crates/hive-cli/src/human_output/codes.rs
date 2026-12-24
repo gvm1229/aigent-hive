@@ -20,7 +20,6 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     // Project sync. The skip reason itself follows on its own line.
     ("hive.project-sync-skipped", "프로젝트 Hive 맞추기를 다음 세션으로 미뤘습니다. 파일은 바꾸지 않았습니다.", "Project sync waits for a later session. No files were changed."),
     // Project repair. Refused and failed results keep their own message: it names the file.
-    ("hive.project-repair-needed", "이 프로젝트의 Hive 갱신이 중간에 멈춰 있습니다. 이 프로젝트에서 AI 에이전트 세션을 열면 자동으로 고쳐집니다.", "This project's Hive upgrade stopped part-way. Open an AI agent session in this project and it repairs the upgrade."),
     ("hive.project-repair-none", "고칠 멈춘 갱신이 없습니다. 파일은 바꾸지 않았습니다.", "No stopped upgrade needs a repair. No files were changed."),
     ("hive.project-repaired", "멈춘 Hive 갱신을 끝냈습니다. 직접 쓴 내용은 결정한 대로 남겼습니다.", "The stopped Hive upgrade is finished. Your own text was kept as decided."),
     // Usage monitor.

@@ -72,6 +72,7 @@
     "tests.conformance.integration.test_connected_setup_lifecycle": 47.1,
     "tests.conformance.integration.test_mediation_reference_handler": 0.0,
     "tests.conformance.integration.test_project_lifecycle": 280.8,
+    "tests.conformance.integration.test_project_repair": 60.0,
     "tests.conformance.integration.test_project_sync": 26.5,
     "tests.conformance.integration.test_real_old_install": 20.3,
     "tests.conformance.integration.test_root_knowledge_promotion": 91.6,
@@ -112,6 +113,7 @@
     "tests.conformance.contracts.test_upgrade_contract": 523.0,
     "tests.conformance.contracts.test_windows_update_console": 1.0,
     "tests.conformance.integration.test_project_lifecycle": 420.7,
+    "tests.conformance.integration.test_project_repair": 120.0,
     "tests.conformance.integration.test_project_sync": 55.0,
     "tests.conformance.release.test_historical_project_bases": 3.7
   }

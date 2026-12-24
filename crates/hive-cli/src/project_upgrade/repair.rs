@@ -117,16 +117,6 @@ pub(crate) fn report_line(target: &Path, stall: &ProjectStall, ko: bool) -> Stri
     }
 }
 
-/// The session-start line: the agent that reads it does the repair in this session.
-pub(super) fn session_notice(target: &Path, stall: &ProjectStall, ko: bool) -> String {
-    let (why, command) = (stall.reason.words(ko), command(target));
-    if ko {
-        format!("Eileithyia 호출 · 이 프로젝트의 Hive 갱신이 중간에 멈춤({why}). 이 세션의 AI 에이전트가 지금 고칠 일: project-refresh Skill의 \"Stopped upgrade repair\" 순서대로 `{command} --output json`부터 실행")
-    } else {
-        format!("Eileithyia called · this project's Hive upgrade stopped part-way ({why}). The AI agent of this session repairs it now: follow \"Stopped upgrade repair\" in the project-refresh Skill, starting with `{command} --output json`")
-    }
-}
-
 /// A failed project command names the repair when that is what the project needs.
 pub(super) fn point_to_repair(target: &Path, result: &mut ProjectResult) {
     if result.exit_code != 0 && project_stall(target).is_some() {

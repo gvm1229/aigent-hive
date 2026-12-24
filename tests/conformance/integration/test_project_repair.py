@@ -154,11 +154,6 @@ class ProjectRepairConformance(StalledProjects):
     def test_user_edit_is_merged_and_a_second_finish_changes_nothing(self) -> None:
         target, edited = self.user_edited()
         original = (target / edited).read_bytes()
-        # The session that opens the project is told every time, with the command to start.
-        for _ in range(2):
-            hook = self.hive("project", "sync", "--target", str(target), "--hook", "claude")
-            line = json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"]
-            self.assertIn(f"hive project repair --target {target}", line)
         recover = json.loads(
             self.hive("project", "upgrade", "--target", str(target), "--recover").stdout)
         self.assertIn("hive project repair", recover["next_action"])
