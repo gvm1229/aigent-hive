@@ -118,6 +118,7 @@ modules = [
   "tests.conformance.integration.test_wiki_lifecycle",
   "tests.conformance.integration.test_project_lifecycle",
   "tests.conformance.integration.test_project_sync",
+  "tests.conformance.integration.test_project_repair",
   "tests.conformance.integration.test_real_old_install",
   "tests.conformance.integration.test_root_knowledge_promotion",
   "tests.conformance.integration.test_shared_knowledge_index",

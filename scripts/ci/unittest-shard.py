@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     if not chosen:
         print("unittest-shard: this shard selected no test", file=sys.stderr)
         return 1
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(chosen))
+    result = unittest.TextTestRunner(verbosity=2, durations=0).run(unittest.TestSuite(chosen))
     return 0 if result.wasSuccessful() else 1
 
 
