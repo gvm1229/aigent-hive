@@ -302,6 +302,20 @@ jobs:
       - name: Enforce source version and build locked native binary
         run: |
           scripts/check-release-version.sh "$PRODUCT_VERSION"
+          # Hive carries the digest of its optional MongoDB program, so that program comes first
+          # and nothing may change it afterwards.
+          cargo build --release --locked --target "$TARGET" \
+            --manifest-path crates/hive-cloud-mongodb/Cargo.toml --target-dir target
+          mongodb="aigent-hive-cloud-mongodb-$PLATFORM_PACKAGE-$PACKAGE_VERSION"
+          cp "target/$TARGET/release/hive-cloud-mongodb" "$mongodb"
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --force --sign - "$mongodb"
+            codesign --verify --strict --verbose=2 "$mongodb"
+          else
+            file "$mongodb" | grep -E "statically linked|static-pie linked"
+          fi
+          AIGENT_HIVE_CLOUD_MONGODB_SHA256=$(openssl dgst -sha256 -r "$mongodb" | cut -d' ' -f1)
+          export AIGENT_HIVE_CLOUD_MONGODB_SHA256
           AIGENT_HIVE_PACKAGE_VERSION="$PACKAGE_VERSION" \
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
             cargo build --release --locked --target "$TARGET" --bin hive
@@ -410,6 +424,7 @@ jobs:
           subject-path: |
             aigent-hive-${{ env.PRODUCT_VERSION }}-${{ matrix.target }}.tar.gz
             aigent-hive-${{ matrix.platform_package }}-${{ env.PACKAGE_VERSION }}.tgz
+            aigent-hive-cloud-mongodb-${{ matrix.platform_package }}-${{ env.PACKAGE_VERSION }}
       - name: Preserve candidate attestation bundle
         run: |
           cp "${{ steps.attestation.outputs.bundle-path }}" \
@@ -421,6 +436,7 @@ jobs:
             aigent-hive-${{ env.PRODUCT_VERSION }}-${{ matrix.target }}.tar.gz
             aigent-hive-${{ env.PRODUCT_VERSION }}-${{ matrix.target }}.tar.gz.sha256
             aigent-hive-${{ matrix.platform_package }}-${{ env.PACKAGE_VERSION }}.tgz
+            aigent-hive-cloud-mongodb-${{ matrix.platform_package }}-${{ env.PACKAGE_VERSION }}
             aigent-hive-${{ env.PRODUCT_VERSION }}-${{ matrix.target }}.attestation.jsonl
             source-graph-${{ matrix.target }}.json
             project-predecessors-${{ matrix.target }}.json
@@ -486,8 +502,18 @@ jobs:
           node-version: "24"
       - name: Enforce source version and build locked native binary
         shell: bash
+        env:
+          # The runner has no NASM; the library ships its assembled files.
+          AWS_LC_SYS_PREBUILT_NASM: "1"
         run: |
           scripts/check-release-version.sh "$PRODUCT_VERSION"
+          # Hive carries the digest of its optional MongoDB program, so that program comes first.
+          cargo build --release --locked --target "$TARGET" \
+            --manifest-path crates/hive-cloud-mongodb/Cargo.toml --target-dir target
+          mongodb="aigent-hive-cloud-mongodb-win32-x64-$PACKAGE_VERSION.exe"
+          cp "target/$TARGET/release/hive-cloud-mongodb.exe" "$mongodb"
+          AIGENT_HIVE_CLOUD_MONGODB_SHA256=$(openssl dgst -sha256 -r "$mongodb" | cut -d' ' -f1)
+          export AIGENT_HIVE_CLOUD_MONGODB_SHA256
           AIGENT_HIVE_PACKAGE_VERSION="$PACKAGE_VERSION" \
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
             cargo build --release --locked --target "$TARGET" --bin hive
@@ -567,6 +593,7 @@ jobs:
           subject-path: |
             aigent-hive-${{ env.PRODUCT_VERSION }}-x86_64-pc-windows-msvc.zip
             aigent-hive-win32-x64-${{ env.PACKAGE_VERSION }}.tgz
+            aigent-hive-cloud-mongodb-win32-x64-${{ env.PACKAGE_VERSION }}.exe
       - name: Preserve candidate attestation bundle
         shell: pwsh
         run: >-
@@ -579,6 +606,7 @@ jobs:
             aigent-hive-${{ env.PRODUCT_VERSION }}-x86_64-pc-windows-msvc.zip
             aigent-hive-${{ env.PRODUCT_VERSION }}-x86_64-pc-windows-msvc.zip.sha256
             aigent-hive-win32-x64-${{ env.PACKAGE_VERSION }}.tgz
+            aigent-hive-cloud-mongodb-win32-x64-${{ env.PACKAGE_VERSION }}.exe
             aigent-hive-${{ env.PRODUCT_VERSION }}-x86_64-pc-windows-msvc.attestation.jsonl
             source-graph-x86_64-pc-windows-msvc.json
             project-predecessors-x86_64-pc-windows-msvc.json
