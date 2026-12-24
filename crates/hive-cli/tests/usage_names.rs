@@ -38,7 +38,7 @@ fn an_old_command_does_not_run_and_names_the_current_one() {
         &["usage-guard", "hook", "--host", "claude", "--stdin-json"],
     );
     assert_eq!(hook.status.code(), Some(1));
-    assert!(hook.stdout.is_empty());
+    assert_eq!(hook.stdout, b"");
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
@@ -102,7 +102,7 @@ fn the_first_command_moves_released_settings_once() {
     let count = std::fs::read_dir(&backups).unwrap().count();
     let second = hive(&root, &command);
     assert!(second.status.success());
-    assert!(second.stderr.is_empty(), "{second:?}");
+    assert_eq!(String::from_utf8(second.stderr).unwrap(), "");
     assert_eq!(std::fs::read(&settings).unwrap(), after);
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), count);
 }

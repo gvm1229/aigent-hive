@@ -4258,7 +4258,7 @@ mod tests {
             json!(["claude"])
         );
         assert!(updated.message.contains("claude"));
-        // Enforce, status, `setup --show` and the stored file now read the same floors.
+        // Check, status, `setup --show` and the stored file now read the same floors.
         let both = json!([{"window":"session","threshold_remaining_percent":15},
             {"window":"weekly","threshold_remaining_percent":15}]);
         let allowed = check(&args).unwrap();
