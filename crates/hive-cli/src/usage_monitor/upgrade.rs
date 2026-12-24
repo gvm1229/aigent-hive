@@ -186,13 +186,28 @@ fn stage_bytes(
     let before = root.snapshot_bounded(&relative, 128 * 1024 * 1024)?;
     if let Some(installed) = before.bytes() {
         if installed == bytes {
-            return Ok(());
+            return mark_executable(root, &relative);
         }
         return Err(error(
             "existing version-bound monitor binary differs; no overwrite",
         ));
     }
     root.publish_runtime(&relative, &before, bytes)?;
+    mark_executable(root, &relative)
+}
+
+/// launchd and systemd start the staged copy directly, so it needs its run permission.
+#[cfg(unix)]
+fn mark_executable(root: &PinnedTarget, relative: &Path) -> Result<(), AdapterError> {
+    use cap_std::fs::PermissionsExt;
+    root.target_dir()
+        .set_permissions(relative, cap_std::fs::Permissions::from_mode(0o700))
+        .map_err(|_| error("cannot mark the staged monitor executable as runnable"))
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn mark_executable(_: &PinnedTarget, _: &Path) -> Result<(), AdapterError> {
     Ok(())
 }
 
@@ -740,7 +755,7 @@ fn upgrade_with_choice(
 /// A host this update parked (`pending-host-refresh.json`: its app was locked or missing) keeps
 /// its older record until the next `hive update`; when every older record belongs to a parked
 /// host, the update itself reached this version and the monitor follows it (#407 defect 4).
-fn require_matching_installation(root: &PinnedTarget) -> Result<(), AdapterError> {
+pub(super) fn require_matching_installation(root: &PinnedTarget) -> Result<(), AdapterError> {
     let parked: std::collections::BTreeSet<String> = root
         .read_optional(Path::new(".hive/install/pending-host-refresh.json"), 65536)?
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())

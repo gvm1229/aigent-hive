@@ -478,6 +478,22 @@ Other notes:
   `git checkout -- .hive/roster.toml` restores it, and `HIVE_PROJECT_SYNC=off` stops the next
   automatic sync from renaming it again. This Hive reads `[gods]` too.
 
+### 4.10 Repair an upgrade that stopped part-way (OV170-307)
+
+An upgrade can stop when the computer turns off or the program is closed. Hive finishes most of
+these by itself. When a file changed since, the record is damaged, or only some files moved on,
+the agent session repairs it without a separate go-ahead:
+
+1. `hive project repair --target <project-root> --output json`. It changes no project file and
+   names, per file, the content before the upgrade, from this Hive and now.
+2. Decide each file: this Hive's text between the Hive markers, the user's text everywhere else.
+   Ask the user only where both changed the same line and the meaning differs.
+3. `hive project repair --target <project-root> --finish <decisions.json> --output json`. It backs
+   the project up under the backup folder, then finishes or puts every byte back.
+4. Verify with 4.7 and tell the user what was merged and where the backup is.
+
+The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
+
 ## Refusal codes
 
 | Code | Meaning | Remedy |
@@ -489,6 +505,9 @@ Other notes:
 | `hive.project-sync-no-base` | The project has no Hive base ledger | The project needs one project setup (`hive setup --target .`), which the user starts. |
 | `hive.update-conflict` | Two different copies, a deleted `project.toml`, or a lock conflict with equal versions | Follow the message and the table in 4.5. |
 | `hive.update-recovery-required` | An interrupted project upgrade left a journal | `hive project upgrade --target . --recover` |
+| `hive.project-repair-needed` | An upgrade stopped part-way and needs a decision per file | Follow 4.10. |
+| `hive.project-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
+| `hive.project-repair-failed` | The repair could not finish; every byte is back | Correct what the message names, then start 4.10 again. |
 | `hive.update-invalid-input` | For example an invalid `project.toml`, a missing `schema_version`, or a `schema_version` from a newer Hive | Fix the named line (a missing `schema_version = 1` may be added). For a newer `schema_version`, update the global Hive. Then run `hive project sync --target .`. |
 | `hive.update-release-verification-failed` | `--check` found a difference, or a verification failed | See 4.7. |
 | `hive.update-migration-unsupported` | No route from the source version | Stop and tell the user. |
@@ -513,7 +532,8 @@ Other notes:
   move runs or after a crash. It holds `project.toml`, `project.lock` and the old files. Prefer
   Git: `git checkout -- .hive/` returns the last committed state; ask the user before you
   discard anything.
-- An interrupted project upgrade: `hive project upgrade --target . --recover`.
+- An interrupted project upgrade: `hive project upgrade --target . --recover`. If that fails,
+  follow 4.10.
 - The first-run migration keeps failing on one machine and blocks other work: set
   `HIVE_FIRST_RUN_MIGRATION=off` for that one command to run it without the migration, then
   report the migration line (it names the backup under `~/hive-backups/<date>/first-run-0.17.0/`).

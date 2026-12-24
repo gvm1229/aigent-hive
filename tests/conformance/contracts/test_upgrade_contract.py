@@ -1005,7 +1005,9 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("HIVE_")}
         environment.update({
             "PATH": str(self.fake_bin) + os.pathsep + environment.get("PATH", ""),
-            "HIVE_TEST_HOST_LOG": str(self.host_log), "HIVE_TEST_USER_ROOT": str(user_root),
+            # The fake hosts keep their state beside the log: one log for each user root, so
+            # that forms can run side by side.
+            "HIVE_TEST_HOST_LOG": f"{self.host_log}.{user_root.name}", "HIVE_TEST_USER_ROOT": str(user_root),
             "USERPROFILE" if os.name == "nt" else "HOME": str(user_root),
         })
         return environment
@@ -1072,26 +1074,37 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
         return process.returncode, json.loads(stdout)
 
     def test_every_historical_handoff_form_runs_to_its_expected_result(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
         ran = 0
-        for path in sorted((REPOSITORY_ROOT / "tests/fixtures/handoff-forms").glob("*.json")):
-            for index, form in enumerate(json.loads(path.read_text(encoding="utf-8"))["forms"]):
-                arguments = form["arguments"]
-                terminal = arguments[arguments.index("--interaction") + 1] == "terminal" \
-                    if "--interaction" in arguments else False
-                expected = form["expected"]
-                with self.subTest(form=f"{path.stem}[{index}]"):
-                    if terminal:
-                        # Without a terminal the same form gives the contracted unfinished row.
-                        code, result = self.run_form(arguments, self.installed_root(f"{path.stem}-{index}-no-tty"),
-                                                     terminal=False)
+        # Each run has its own user root, and almost all the time is spent in `hive` processes:
+        # the runs start side by side, one per processor, and each form is checked in order.
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            def start(arguments: list[str], name: str, terminal: bool):
+                return pool.submit(lambda: self.run_form(arguments, self.installed_root(name), terminal=terminal))
+
+            rows = []
+            for path in sorted((REPOSITORY_ROOT / "tests/fixtures/handoff-forms").glob("*.json")):
+                for index, form in enumerate(json.loads(path.read_text(encoding="utf-8"))["forms"]):
+                    arguments = form["arguments"]
+                    terminal = arguments[arguments.index("--interaction") + 1] == "terminal" \
+                        if "--interaction" in arguments else False
+                    name = f"{path.stem}-{index}"
+                    # Without a terminal the same form gives the contracted unfinished row.
+                    no_terminal = start(arguments, name + "-no-tty", False) if terminal else None
+                    # No pseudo-terminal on Windows: the terminal row runs on Linux and macOS.
+                    complete = None if terminal and os.name == "nt" else start(arguments, name, terminal)
+                    rows.append((f"{path.stem}[{index}]", form["expected"], no_terminal, complete))
+            for label, expected, no_terminal, complete in rows:
+                with self.subTest(form=label):
+                    if no_terminal is not None:
+                        code, result = no_terminal.result()
                         self.assertEqual((code, result["action"], result["status"], result["code"]),
                                          (2, expected["action"], "needs-input", "hive.update-input-pending"))
-                        if os.name == "nt":
-                            # No pseudo-terminal on Windows: the terminal row runs on Linux and macOS.
+                        if complete is None:
                             ran += 1
                             continue
-                    code, result = self.run_form(arguments, self.installed_root(f"{path.stem}-{index}"),
-                                                 terminal=terminal)
+                    code, result = complete.result()
                     self.assertEqual(code, result["exit_code"], result)
                     self.assertEqual(
                         {"action": result["action"], "status": result["status"], "exit_code": code},

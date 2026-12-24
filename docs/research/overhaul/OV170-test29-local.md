@@ -1,7 +1,7 @@
 # OV170 test.29 게시와 이 PC 설치
 
 - 기준일: 2026-12-24, 실행 장소: local(Windows 11, Claude Code)과 GitHub Actions, 대상: `0.17.0-test.29`
-- 결과: 공개 완료, 이 PC 설치 완료. 열린 확인은 [macOS 항목](#열린-확인)
+- 결과: 공개 완료, 이 PC 설치 완료, macOS 확인 통과
 - 정식판 관련 작업(안정 태그, `main` 병합, `latest` 게시) 없음
 
 ## 게시
@@ -18,26 +18,27 @@
 
 ## 공개 수용
 
-- 실행 [51599839632](https://github.com/gvm1229/aigent-hive/actions/runs/51599839632): Windows x64·Linux x64 전 단계 통과. macOS arm64는 실행기 미배정으로 취소, 다시 실행 중
+- 실행 [51599839632](https://github.com/gvm1229/aigent-hive/actions/runs/51599839632): Windows x64·Linux x64·macOS arm64 전 단계 통과. macOS는 실행기 미배정으로 두 번 취소된 뒤 3차에 통과
 - 앞선 실패 원인 두 가지, 모두 시험이 옛 내용 기준. 수정은 PR #646
   - 0.17.0 전 판에서 터미널로 갱신할 때 한 번 나오는 백업 폴더 질문(OV170-189)에 답하지 않음(51594915866, 10분 시간 초과)
   - 쉬운 설명 지침의 바뀐 영어 문구를 옛 문구로 검사(51599015253)
 
 ## 갱신 행렬
 
-실행 [51597086383](https://github.com/gvm1229/aigent-hive/actions/runs/51597086383), 범위 `test-release`, 첫 시도. PR #611의 판정 수정 `9540f0677`을 요청 브랜치에 포함
+실행 [51597086383](https://github.com/gvm1229/aigent-hive/actions/runs/51597086383), 범위 `test-release`, 6차 시도까지의 결과(2026-12-25). PR #611의 판정 수정 `9540f0677`을 요청 브랜치에 포함
 
 | 시작 버전 | Linux | Windows | macOS |
 | --- | --- | --- | --- |
 | 0.10.1 | 통과 | 통과 | 통과 |
 | 0.11.0 | 통과 | 통과 | 통과 |
-| 0.13.1 | 통과 | 1칸 실패 | 실행기 미배정으로 취소 |
-| 0.16.1 | 통과 | 통과 | 실행기 미배정으로 취소 |
+| 0.13.1 | 통과 | 1차 1칸 실패, 2차 통과 | 6차 통과 |
+| 0.16.1 | 통과 | 통과 | 2차 통과 |
 | 0.17.0-test.28 | 1칸 실패 | 1칸 실패 | 1칸 실패 |
 
-- Windows 0.13.1의 `old-update.direct.crash-leftovers`: 28번 행렬과 같은 칸. 공개된 옛 갱신기의 동작으로 이미 분류(PR #611)
+- 옛 정식판 12작업(4개 버전 × 세 운영체제) 모두 통과. 전체 판정은 28번 칸 때문에 실패
+- macOS 0.13.1: 25실행 중 통과 19, 해당 없음 6. 앞선 취소는 모두 실행기 미배정
+- Windows 0.13.1의 1차 실패 칸 `old-update.direct.crash-leftovers`: 28번 행렬과 같은 칸. 공개된 옛 갱신기의 동작으로 이미 분류(PR #611)
 - 28번의 `npm-first-run.npm.clean`: 이미 알려진 OV170-299. `hive update`와 `npx` 경로는 통과
-- 실패하거나 취소된 작업은 2차 시도 진행 중
 
 ## 갱신 중 질문의 동작
 
@@ -94,7 +95,6 @@
 
 ## 열린 확인
 
-- 공개 수용의 macOS arm64, 행렬의 macOS 0.13.1·0.16.1
-- 격리 macOS 확인 [51602904022](https://github.com/gvm1229/aigent-hive/actions/runs/51602904022)(`v0.17.0-test.29`)
-- 새 Claude·Codex·Antigravity 세션의 화면과 Discord 전송: 이번 범위 밖
+- 격리 macOS 확인(설치·옛 판 갱신·제거) [51602904022](https://github.com/gvm1229/aigent-hive/actions/runs/51602904022): `v0.17.0-test.29` 커밋에서 통과
+- 새 Claude·Codex·Antigravity 세션의 화면과 Discord 전송: [설치 뒤 실제 확인](OV170-test29-session-checks.md)
 - 후속 후보: 두 측정 폴더가 함께 있을 때 새 값이 버려지는 동작, 터미널에서 `--confirm`에도 남는 질문
