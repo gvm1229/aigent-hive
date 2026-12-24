@@ -1102,6 +1102,32 @@ enum PackageRelation {
     Newer,
 }
 
+/// Whether `installed` is an earlier package than `running`. A `-dev` build only counts as newer
+/// or older by its product version, because a developer build has no place among the tests.
+pub(crate) fn is_older_package(installed: &str, running: &str) -> bool {
+    let product = |package: &str| {
+        crate::user_install::parse_three_part_version(package.split('-').next().unwrap_or(package))
+            .ok()
+    };
+    let (Some(old), Some(new)) = (product(installed), product(running)) else {
+        return false;
+    };
+    if old != new {
+        return old < new;
+    }
+    if [installed, running]
+        .iter()
+        .any(|package| package.ends_with("-dev"))
+    {
+        return false;
+    }
+    let base = running.split('-').next().unwrap_or(running);
+    match (package_rank(base, installed), package_rank(base, running)) {
+        (Some(installed), Some(running)) => installed < running,
+        _ => false,
+    }
+}
+
 fn package_relation(ledger: &BaseLedger, running: &str) -> PackageRelation {
     let product = env!("CARGO_PKG_VERSION");
     let recorded = ledger_package(ledger);

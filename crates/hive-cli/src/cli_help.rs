@@ -1219,13 +1219,14 @@ const UPDATE_HELP: Detailed = Detailed {
         ("--channel stable|test", "갱신 채널 (기본 stable)", "Update channel (default stable)"),
         ("--confirm", "소프트웨어 갱신만 승인", "Accept only the software update"),
         ("", "설정 질문에는 답하지 않음", "Does not answer setup questions"),
+        ("", "AI 에이전트는 --non-interactive와 함께", "AI agents add --non-interactive"),
         ("--interactive", "터미널에서 질문 (JSON과 함께 불가)", "Ask in the terminal (not with JSON)"),
         ("--non-interactive", "입력을 기다리지 않음", "Never wait for input"),
         ("--check", "설치 없이 새 버전만 확인", "Only check for a newer version"),
         ("--user-root <폴더>", "사용자 폴더 (--check에는 필수)", "User folder (required with --check)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
-    examples: &["hive update", "hive update --channel test --confirm",
+    examples: &["hive update", "hive update --non-interactive --confirm",
                 "hive update --check"],
 };
 

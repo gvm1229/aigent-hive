@@ -23,7 +23,7 @@ Obey these rules in every step.
    - supply `--approve-protected <digest>` to `hive project upgrade`;
    - supply `--confirm <digest>` to a preview that changes host settings, the project registry,
      the message archive or the home folder;
-   - answer the confirmation prompt of `hive update`;
+   - approve the update itself (an agent then passes `--non-interactive --confirm`);
    - answer a session workspace folder question.
    Show the preview, give the exact command, and wait for the user.
 5. Never run `claude -p`, never call a model provider API, and never ask for or store provider
@@ -55,8 +55,13 @@ Obey these rules in every step.
 
 ## Step 2. Update the program
 
-1. Ask the user to run `hive update` in their own interactive terminal. The CLI shows the exact
-   operation and asks for confirmation. Do not answer the prompt for the user.
+1. Show the user the new version and ask whether to update. After a yes, either
+   - run `hive update --non-interactive --confirm` yourself (add `--channel test` for a test
+     release). It never waits for an answer. Do not use `--confirm` alone: in a terminal, also a
+     pseudo terminal, it still asks setup questions and waits; or
+   - let the user run `hive update` in their own terminal, where they see every question.
+
+   If an earlier update stopped at a question, the same command finishes it.
 2. Read the result:
    - `hive.update-complete`: continue.
    - `hive.update-complete-pending-input` or `hive.update-input-pending`: optional questions
