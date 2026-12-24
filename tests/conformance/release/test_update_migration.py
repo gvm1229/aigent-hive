@@ -206,6 +206,7 @@ class Phase6StaticContracts(unittest.TestCase):
         platform_commands = "\n".join(step.get("run", "") for step in jobs["platform-smoke"]["steps"])
         for crate in ("hive-core", "hive-render", "hive-update", "hive-cli"):
             self.assertIn(f"-p {crate}", platform_commands)
+            self.assertIn(f"-p {crate}", str(jobs["platform-unit"]["steps"]))
         platform_runs = [step.get("run", "") for step in jobs["platform-smoke"]["steps"]]
         workspace_tests = next(
             index for index, run in enumerate(platform_runs) if run.endswith("--locked workspace")
@@ -216,7 +217,8 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "documentation", "rust", "conformance", "conformance-windows", "copier", "platform-smoke", "transfer-consume"],
+            ["changes", "documentation", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
+             "platform-unit", "transfer-consume"],
         )
         self.assertIn(
             'test "$DOCUMENTATION_RESULT" = success',
@@ -226,6 +228,7 @@ class Phase6StaticContracts(unittest.TestCase):
             'test "$PLATFORM_RESULT" = success',
             jobs["protected-merge-gate"]["steps"][0]["run"],
         )
+        self.assertIn('test "$PLATFORM_UNIT_RESULT" = success', jobs["protected-merge-gate"]["steps"][0]["run"])
         self.assertIn('test "$TRANSFER_RESULT" = success', jobs["protected-merge-gate"]["steps"][0]["run"])
         self.assertIn("--require-cross-os", str(jobs["transfer-consume"]["steps"]))
         self.assertEqual(

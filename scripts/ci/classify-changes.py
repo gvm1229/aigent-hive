@@ -49,6 +49,7 @@ PLATFORM_SCRIPTS = frozenset({
     "scripts/qualify-project-predecessors.py",
     "scripts/sync-upstream.py",
     "scripts/test-artifacts.py",
+    "scripts/test-lanes.py",
     "scripts/test_artifacts.py",
     "scripts/test_artifacts_checks.py",
     # Run by test_upgrade_contract in the Windows and macOS jobs (OV170-224 item 7).
@@ -86,13 +87,12 @@ LINUX_ONLY_SCRIPT_PATTERNS = (
     "scripts/qualify-*.py",
     "scripts/sync-notice.py",
     "scripts/sync-role-models.py",
-    "scripts/test-lanes.py",
     "scripts/update-matrix/*",
 )
 
 LINUX_ONLY_PREFIXES = (".agents/", "docs/", "website/", "LICENSES/")
 LINUX_ONLY_FILES = frozenset({"REUSE.toml", "LICENSE", ".gitignore", "tests/validate_scaffold.py",
-                              "tests/conformance/lanes.toml"})
+                              "tests/conformance/lanes.toml", "tests/conformance/lane-times.json"})
 
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+\.md)"\s*\)')
 
