@@ -78,7 +78,7 @@ the project's token-budget and isolation rules: own worktree, branch and build o
 - Ready set: at start and every wake sort all open items of the plan files, never from memory:
   ready, blocked, the user's, waiting only for outside evidence (as a check after install), running
   or finished in the ledger. Ready: all start prerequisites complete, no other group fits. Prefer a
-  Hive command for this set if `--help` lists one.
+  command for this set if the project or Hive has one.
 - Fill every free slot up to the cap with ready tasks at once, overclock on or off: empty slots
   delay the plan. Tasks that unblock others go first. While a slot is free, a ready task waits only
   for these reasons, stated each time: a running task heavily rewrites the same core logic; another

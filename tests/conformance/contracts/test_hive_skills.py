@@ -565,7 +565,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                         "blocked, the user's, waiting only for outside evidence (as a check after install), running or "
                         "finished in the ledger."),
                 (slots, "Ready: all start prerequisites complete, no other group fits."),
-                (slots, "Prefer a Hive command for this set if `--help` lists one."),
+                (slots, "Prefer a command for this set if the project or Hive has one."),
                 (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
                 (slots, "Tasks that unblock others go first."),
                 # C: the closed list of reasons; a possible file conflict is not on it.

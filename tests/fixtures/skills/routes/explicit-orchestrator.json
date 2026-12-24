@@ -12,7 +12,7 @@
     {
       "name": "orchestrator",
       "source_type": "built-in",
-      "content_digest": "sha256:b1433d81372ecb59a39835c0086ab3232948fa571bdc51d2ca895667eab5175e",
+      "content_digest": "sha256:c1bc71f1f523e66a85e70f4bf639cf2e6d5c151531d02a9f4449c299743945da",
       "side_effect_class": "project-write",
       "capabilities": ["filesystem-read", "filesystem-write", "run-state", "shell", "subagents"],
       "consent_digest": null,
