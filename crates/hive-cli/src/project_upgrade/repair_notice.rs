@@ -34,9 +34,10 @@ pub(crate) fn stalled_projects(folder: &Path, user_root: Option<&Path>) -> Vec<S
         .collect()
 }
 
+/// JSON output lists the files to decide; the human output does not.
 fn command(project: &StalledProject) -> String {
     format!(
-        "`hive project repair --target \"{}\"`",
+        "`hive project repair --target \"{}\" --output json`",
         project.root.display()
     )
 }
@@ -55,9 +56,9 @@ pub(crate) fn person_line(project: &StalledProject, korean: bool) -> String {
 pub(crate) fn agent_line(project: &StalledProject, korean: bool) -> String {
     let command = command(project);
     if korean {
-        format!("에이전트가 할 일: 다른 Hive 작업 전에 {command}를 직접 실행하고 결과의 안내를 끝까지 따르세요. 사용자에게 실행을 부탁하지 마세요. 사용자가 고친 파일은 지우지 마세요.")
+        format!("에이전트가 할 일: 다른 Hive 작업 전에 {command}를 직접 실행하고 `project-refresh` Skill의 \"Stopped upgrade repair\" 순서를 끝까지 따르세요. 사용자에게 실행을 부탁하지 마세요. 사용자가 고친 파일은 지우지 마세요.")
     } else {
-        format!("For the agent: before other Hive work, run {command} yourself and follow its result to the end. Do not ask the user to run it. Never delete a file the user changed.")
+        format!("For the agent: before other Hive work, run {command} yourself and follow \"Stopped upgrade repair\" in the `project-refresh` Skill to the end. Do not ask the user to run it. Never delete a file the user changed.")
     }
 }
 
@@ -133,10 +134,11 @@ mod tests {
             assert!(!person.contains('\n'), "{person}");
             let agent = agent_line(&project, korean);
             let command = format!(
-                "`hive project repair --target \"{}\"`",
+                "`hive project repair --target \"{}\" --output json`",
                 work.path().display()
             );
             assert!(agent.contains(&command), "{agent}");
+            assert!(agent.contains("Stopped upgrade repair"), "{agent}");
         }
         assert!(agent_line(&project, true).contains("사용자에게 실행을 부탁하지 마세요"));
         let session = session_text(work.path()).unwrap();

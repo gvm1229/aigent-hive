@@ -220,3 +220,40 @@ class ProjectRepairConformance(StalledProjects):
         checked = json.loads(self.hive("project", "sync", "--check", "--target", str(target)).stdout)
         self.assertEqual(checked["code"], "hive.project-sync-checked", checked)
 
+
+    def test_the_notice_names_the_repair_until_it_is_done(self) -> None:
+        """OV170-306: doctor and a session start tell the agent the command, then stop."""
+        target, edited = self.user_edited("noticed")
+        home = self.work_root / "home"
+        home.mkdir(exist_ok=True)
+        environment = {**os.environ, "HOME": str(home), "USERPROFILE": str(home),
+                       "HIVE_FIRST_RUN_MIGRATION": "off"}
+
+        def run(*arguments: str) -> str:
+            process = subprocess.run([str(self.hive_binary), *arguments], cwd=target, check=False,
+                                     capture_output=True, encoding="utf-8", timeout=60, env=environment,
+                                     input=json.dumps({"cwd": str(target)}))
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            return process.stdout
+
+        def session_start() -> str:
+            shown = run("project", "sync", "--hook", "claude", "--stdin-json")
+            return json.loads(shown)["hookSpecificOutput"]["additionalContext"] if shown.strip() else ""
+
+        for _ in range(2):
+            notice = session_start()
+            self.assertIn("hive project repair --target", notice)
+            self.assertIn("--output json", notice)
+        found = json.loads(run("doctor", "--output", "json"))
+        self.assertEqual(found["code"], "hive.project-repair-needed")
+        [stalled] = found["data"]["stalled_projects"]
+        self.assertEqual(stalled["reason"], "user-edited")
+        self.assertIn(edited, stalled["files"])
+        self.assertNotIn("hive project repair", run("doctor"), "a person gets no command")
+
+        needed = self.repair(target)
+        done = self.finish(target, needed["data"]["repair_id"], self.merge_all(target, needed["data"]))
+        self.assertEqual(done["code"], "hive.project-repaired", done)
+        self.assertNotIn("hive project repair", session_start())
+        after = json.loads(run("doctor", "--output", "json"))
+        self.assertEqual(after["data"]["stalled_projects"], [])
