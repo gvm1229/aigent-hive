@@ -5,19 +5,19 @@
 pub(super) fn monitor_down_session_line(
     since: Option<u64>,
     error: Option<&str>,
-    task: &str,
+    restart: &str,
     korean: bool,
 ) -> String {
     let since = since.map(crate::discord::utc_time);
     if korean {
         format!(
-            "Aigent Hive 사용량 모니터 · 백그라운드 측정이 {}실행 중이 아니라 사용량 하한·초기화 알림이 동작하지 않음{}. 다시 시작: `schtasks /Run /TN \"{task}\"`, 상태: `hive usage monitor status`",
+            "Aigent Hive 사용량 모니터 · 백그라운드 측정이 {}실행 중이 아니라 사용량 하한·초기화 알림이 동작하지 않음{}. 다시 시작: `{restart}`, 상태: `hive usage monitor status`",
             since.map_or_else(String::new, |at| format!("{at}부터 ")),
             error.map_or_else(String::new, |error| format!("(마지막 오류: {error})")),
         )
     } else {
         format!(
-            "Aigent Hive usage monitor · the background measurement is not running{}, so usage-floor and reset notices do not work{}. Restart: `schtasks /Run /TN \"{task}\"`; status: `hive usage monitor status`",
+            "Aigent Hive usage monitor · the background measurement is not running{}, so usage-floor and reset notices do not work{}. Restart: `{restart}`; status: `hive usage monitor status`",
             since.map_or_else(String::new, |at| format!(" since {at}")),
             error.map_or_else(String::new, |error| format!(" (last error: {error})")),
         )
