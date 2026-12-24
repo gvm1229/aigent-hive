@@ -29,6 +29,10 @@ modules = [
 owner = "platform-safety"
 contract = "installed usage monitor and hostile ownership boundaries"
 release_gate = true
+# Short time limits are part of these tests: they run alone after the parallel modules.
+serial = [
+  "tests.conformance.security.test_usage_monitor",
+]
 modules = [
   "tests.conformance.security.test_ownership_hostile",
   "tests.conformance.security.test_setup_security",
@@ -39,6 +43,11 @@ modules = [
 owner = "harness-core"
 contract = "CLI capabilities, setup schema, Skills, projections, roles, scheduling, and result contracts"
 release_gate = true
+# Short time limits are part of these tests: they run alone after the parallel modules.
+serial = [
+  "tests.conformance.contracts.test_usage_control",
+  "tests.conformance.contracts.test_source_draft_devlog",
+]
 modules = [
   "tests.conformance.contracts.test_qualify_local_hosts",
   "tests.conformance.contracts.test_acceptance_workflow_has_no_version_pins",

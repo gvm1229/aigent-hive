@@ -4,11 +4,16 @@
 
 - Python module 대장: `tests/conformance/lanes.toml`
 - 실행기: `python scripts/test-lanes.py --list|--lane <name>|--all`
+- 나눠 실행: `--shard K/N`은 모듈마다 한 조각에만 배정, `--jobs N`은 동시 실행 수(값이 없으면 CPU 수). 두 옵션이 없으면 모듈을 차례대로 실행
+- 분할 증명: `python scripts/test-lanes.py --check-shards 12`. 조각의 합이 전체와 다르거나 중복이면 실패
+- 모듈별 시간: `tests/conformance/lane-times.json`. 조각의 균형에만 사용, 오래된 값이어도 실행할 시험은 동일. 실행 기록의 `modules` 값으로 갱신
 - Rust 단위 시험: `cargo test --workspace --all-targets --all-features --locked`
 - Rust 정적 검사: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
 
 모든 Python `test_*.py`: 하나의 lane 배정. 누락·중복·존재하지 않는 module: 실행 전 실패.
 새 module: 대장 배정과 owner·contract·release gate 기록 필수. 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
+동시에 실행할 수 없는 module: 대장의 `serial` 목록에 추가. 나머지가 끝난 뒤 하나씩 실행하며 생략 없음.
+현재 3개: `test_usage_control`, `test_source_draft_devlog`, `security.test_usage_monitor`. 몇 초의 제한 시간 자체를 확인하는 시험.
 
 ## 목적별 위치
 
@@ -58,7 +63,7 @@ critical path: 356.39초, 순차 실행 대비 48.0% 단축 모델. checkout·de
 ## CI
 
 - `rust`: format·Clippy·workspace Rust unit
-- `conformance`: `os × lane` matrix, selected lane만 실행
+- `conformance`: lane과 조각의 matrix. 조각 구성은 [CI 구성과 속도](ci-pipeline.md)
 - `copier`: Copier render·schema·문서 gate
 
 설치 product usage monitor 회귀: `contracts/test_usage_control.py`에서 configured project,

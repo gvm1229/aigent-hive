@@ -93,7 +93,8 @@ class Phase1CopierParity(Phase1CliTestCase):
                 names: list[str],
             ) -> set[str]:
                 directory_path = Path(directory)
-                ignored = {name for name in names if name == "node_modules"}
+                # Parallel test processes write __pycache__ while this copy runs.
+                ignored = {name for name in names if name in ("node_modules", "__pycache__")}
                 if directory_path == REPOSITORY_ROOT:
                     ignored.update({".claude", ".git", "target"})
                 elif directory_path == REPOSITORY_ROOT / ".agents":
