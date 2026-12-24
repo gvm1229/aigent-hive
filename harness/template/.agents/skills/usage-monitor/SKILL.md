@@ -12,11 +12,10 @@ Check or control only the installed Hive usage policy and the current host sessi
 1. In any folder, the user decides last. Told to go ahead past a held start, obey with *The user's go-ahead*. Suggestions or the limit off (`사용량 제안 꺼 줘`):
    *Switching suggestions and the limit off*. A request about the background measurement, such as “백그라운드 측정을 꺼 줘”,
    means the monitor's `disable`: *Windows midway monitor*. If unclear, ask.
-2. Otherwise classify the target first: installed project harness, Hive source workspace, or
+2. Otherwise classify the target: installed project harness, Hive source workspace, or
    non-Hive folder. In a non-Hive folder do not invoke threshold, session, status, or check,
    and create no runtime state. Read *Target and policy*.
-3. Run `hive usage check --help`. If unavailable, report the release unsupported; never
-   reconstruct the control format. Take the exact current session ID and process ID
+3. Run `hive usage check --help`. If unavailable, report unsupported; never reconstruct it. Take the exact current session ID and process ID
    from the host context. Never invent, reuse, persist, or transfer a binding.
 4. Run `hive usage check` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, ordinary read-only audits, other non-dispatch manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified
    local sensor. Read *Automatic-dispatch preflight*.
@@ -24,7 +23,8 @@ Check or control only the installed Hive usage policy and the current host sessi
    `hive run resume --dispatch-intent automatic` result with
    `data.usage_monitor.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief.
    Other automatic starts: `hive usage authorize` (*One automatic check*).
-   Accepted outcomes: *Automatic-dispatch preflight*. Report cause and fix; never
+   Accept only `outcome=authorized` (`evaluated=true`), `outcome=disabled` (`monitor_enabled=false`,
+   `observation_required=false`) or `outcome=observation-unavailable`. Report cause and fix; never
    fabricate an observation or turn on a check.
 6. If native sensing is unavailable or unsupported, read [sensor fallback](references/sensors.md).
    Never install a fallback without explicit current-action acceptance.

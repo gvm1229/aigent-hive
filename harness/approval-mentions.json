@@ -896,6 +896,10 @@
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
+      "text": "Accept only `outcome=authorized` (`evaluated=true`), `outcome=disabled` (`monitor_enabled=false`,"
+    },
+    {
+      "path": "harness/skills/usage-monitor/SKILL.md",
       "text": "- It never stops a session or refuses work the user asked for; only new automatic work is held back."
     },
     {

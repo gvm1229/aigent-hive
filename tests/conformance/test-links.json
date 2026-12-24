@@ -2536,6 +2536,13 @@
    "scripts/check-markdown-links.py",
    "tests/conformance/documentation/test_markdown_links.py"
   ],
+  "tests.conformance.documentation.test_plan_ready": [
+   "scripts/check-plan-state.py",
+   "scripts/plan-ready.py",
+   "scripts/plan_state.py",
+   "tests/conformance/documentation/test_plan_ready.py",
+   "tests/conformance/documentation/test_plan_state.py"
+  ],
   "tests.conformance.documentation.test_plan_state": [
    "docs/plans/*",
    "docs/research/*",
