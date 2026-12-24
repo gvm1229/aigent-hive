@@ -654,6 +654,22 @@ class WorkflowShape(unittest.TestCase):
                 self.assertEqual(step["env"]["HIVE_TEST_SHARD"], "${{ matrix.shard }}")
                 self.assertIn("cargo-shard-runner.py", step["env"][f"CARGO_TARGET_{triple}_RUNNER"])
 
+    def test_windows_tests_use_a_work_drive_folder_that_is_always_deleted(self) -> None:
+        folder = "${{ runner.temp }}\\hive-tests"
+        for job_id, command in (("conformance-windows", "test-lanes.py"), ("platform-unit", "cargo test")):
+            with self.subTest(job=job_id):
+                steps = self.workflow["jobs"][job_id]["steps"]
+                test = next(index for index, step in enumerate(steps) if command in str(step.get("run")))
+                self.assertEqual((steps[test]["env"]["TEMP"], steps[test]["env"]["TMP"]), (folder, folder))
+                self.assertIn("New-Item -ItemType Directory", steps[test - 1]["run"])
+                self.assertIn("'hive-tests'", steps[test - 1]["run"])
+                clean = steps[test + 1]
+                self.assertEqual(clean["if"], "always()")
+                self.assertIn("Remove-Item -LiteralPath $folder -Recurse -Force", clean["run"])
+                self.assertIn("throw", clean["run"])
+        # One Windows job keeps the default folder on drive C, with its short path name.
+        self.assertNotIn("hive-tests", str(self.workflow["jobs"]["platform-smoke"]))
+
     def test_conformance_jobs_test_the_one_binary_the_build_job_made(self) -> None:
         jobs = self.workflow["jobs"]
         build = str(jobs["build"]["steps"])
