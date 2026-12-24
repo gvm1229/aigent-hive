@@ -692,7 +692,7 @@ fn inherited_fingerprints_follow_the_declaration_and_show_the_current_parent() {
     let parent_path = root.path().join(user_setup::USER_SETUP_RELATIVE);
     let mut parent: Value = serde_json::from_slice(&std::fs::read(&parent_path).unwrap()).unwrap();
     parent["interface_language"] = json!("en");
-    parent["usage_monitor"]["stop_remaining_percent"] = json!(45);
+    parent["usage_monitor"]["threshold_remaining_percent"] = json!(45);
     std::fs::write(&parent_path, serde_json::to_vec(&parent).unwrap()).unwrap();
     let second = preferences::inspect(&options, &store, Some(&bytes), InterfaceLanguage::En)
         .unwrap()

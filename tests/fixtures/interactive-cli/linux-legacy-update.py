@@ -409,7 +409,7 @@ else:
         guard = data["stored"]["usage_monitor"]
         assert guard["preflight"] == {"threshold_enabled": False, "reset_enabled": False,
             "zero_quota_enabled": True, "observation_failure": "block"}, guard
-        assert not guard["midway"]["enabled"] and guard["stop_remaining_percent"] == 5
+        assert not guard["midway"]["enabled"] and guard["threshold_remaining_percent"] == 5
         assert data["pending_questions"] == ["usage-monitor-enabled", "usage-warnings"], data
     elif mode == "monitor-decline":
         shown=subprocess.run([str(binary),"setup","--scope","user","--show","--user-root",str(user),"--output","json"],env=environment,capture_output=True,text=True,timeout=30)

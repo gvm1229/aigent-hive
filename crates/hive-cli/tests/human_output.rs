@@ -212,7 +212,7 @@ skills:
   - user-setup
 usage_monitor:
   enabled: false
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: false
 "
             ),
@@ -252,7 +252,7 @@ fn configured_home(language: &str) -> tempfile::TempDir {
             "schema_version: 1\ninterface_language: {language}\nwiki:\n  enabled: true\n  language: both\n\
              profile:\n  contexts:\n  - web-developer\npersona:\n  id: balanced\nselected_hosts:\n- codex\n\
              skills:\n  mode: individual\n  selected:\n  - user-setup\nusage_monitor:\n  enabled: false\n  \
-             stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"
+             threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"
         ),
     )
     .unwrap();

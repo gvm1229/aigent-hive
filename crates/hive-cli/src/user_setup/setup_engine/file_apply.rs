@@ -281,7 +281,7 @@ mod tests {
         progress.answers["preference_decisions"]["/usage_monitor/monitor_enabled"] = json!(record);
         assert!(require_same_intent(&progress, &config, None).is_ok());
         let mut changed = config;
-        changed.usage_monitor.stop_remaining_percent = 3;
+        changed.usage_monitor.threshold_remaining_percent = 3;
         assert!(require_same_intent(&progress, &changed, None).is_err());
         assert!(!root.path().join(".hive").exists());
     }

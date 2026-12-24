@@ -70,7 +70,7 @@ class VectorCli(unittest.TestCase):
         preferences = {"schema_version":1,"interface_language":"en","wiki":{"enabled":True,"language":"both"},
             "profile":{"id":"web-developer"},"persona":{"id":"balanced"},"selected_hosts":["codex"],
             "skills":{"mode":"individual","selected":["setup-hive"]},
-            "usage_monitor":{"enabled":False,"stop_remaining_percent":20,"codexbar_fallback_enabled":False}}
+            "usage_monitor":{"enabled":False,"threshold_remaining_percent":20,"codexbar_fallback_enabled":False}}
         (user / ".hive/config/user-setup.yml").write_text(json.dumps(preferences),encoding="utf-8")
         return user
 
