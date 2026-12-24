@@ -1,7 +1,8 @@
 //! Plan checks and the cost block for cloud sync (OV170-279, ADR-0034).
 //!
 //! Hive never spends the user's money. Only [`creation_command`] can build a command that
-//! creates something, and only from a [`PlanJudgement`] that says the plan is free. A
+//! creates something billable, and only from a [`PlanJudgement`] that says the plan is free.
+//! [`atlas_project_command`] creates an empty Atlas project, which costs nothing itself. A
 //! judgement comes from the service's own answer (or, for Supabase, from what the user read
 //! on the official page); no argument, flag or environment variable can replace it. The
 //! user's consent is needed on top and never changes a refusal.
@@ -70,7 +71,7 @@ const READ_COMMANDS: &[(CloudProvider, &[&str])] = &[
     ),
 ];
 
-/// The one creating command per service. Tier, size and add-ons are fixed here on purpose:
+/// The one command per service that creates a database. Tier, size and add-ons are fixed here on purpose:
 /// Atlas creates a paid Flex cluster when `--tier` is missing.
 const fn creation_arguments(provider: CloudProvider) -> &'static [&'static str] {
     match provider {
@@ -115,6 +116,18 @@ const fn creation_arguments(provider: CloudProvider) -> &'static [&'static str] 
         ],
     }
 }
+
+/// Creates an empty Atlas project. It holds nothing billable: Atlas bills clusters and
+/// services, and the only cluster command above fixes `M0`.
+const ATLAS_PROJECT_ARGUMENTS: &[&str] = &[
+    "projects",
+    "create",
+    PROJECT_NAME,
+    "--orgId",
+    ID,
+    "--output",
+    "json",
+];
 
 /// A supported cloud service.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -458,6 +471,31 @@ pub(crate) fn creation_command(
     })
 }
 
+/// Build the command that creates the empty Atlas project for Hive.
+///
+/// An Atlas organization has no plan to check, so this takes no judgement (ADR-0034). The
+/// new project goes through [`judge_atlas_project`] before [`creation_command`] adds the
+/// cluster.
+pub(crate) fn atlas_project_command(
+    org_id: &str,
+    user_confirmed: bool,
+) -> Result<CloudCommand, CommandRefusal> {
+    if !user_confirmed {
+        return Err(CommandRefusal::NotConfirmed);
+    }
+    if !plain_value(org_id) {
+        return Err(CommandRefusal::InvalidValue);
+    }
+    let arguments = ATLAS_PROJECT_ARGUMENTS
+        .iter()
+        .map(|argument| if *argument == ID { org_id } else { argument }.to_owned())
+        .collect();
+    Ok(CloudCommand {
+        program: CloudProvider::Mongodb.program(),
+        arguments,
+    })
+}
+
 /// Why sync stops.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SyncStop {
@@ -663,8 +701,8 @@ fn free_way(provider: CloudProvider, language: InterfaceLanguage) -> &'static st
         ),
         CloudProvider::Mongodb => pick(
             language,
-            "Atlas에서 빈 프로젝트를 따로 만든 뒤 그 프로젝트로 다시 연결합니다. Hive는 무료 M0만 만듭니다.",
-            "Create a separate empty Atlas project, then connect with it. Hive creates only the free M0 tier.",
+            "빈 Atlas 프로젝트를 새로 만들어 연결합니다. 확인을 받으면 Hive가 직접 만들고, cluster는 무료 M0만 사용합니다.",
+            "Connect with a new, empty Atlas project. Hive can create it after you confirm, and creates only a free M0 cluster in it.",
         ),
         CloudProvider::Supabase => pick(
             language,

@@ -210,6 +210,28 @@ fn sb25_only_listed_commands_pass() {
     for provider in [Neon, Mongodb, Supabase] {
         assert!(read_command(provider, creation_arguments(provider)).is_err());
     }
+    assert!(read_command(Mongodb, ATLAS_PROJECT_ARGUMENTS).is_err());
+}
+
+#[test]
+fn sb25_an_empty_atlas_project_needs_consent_and_has_fixed_arguments() {
+    assert_eq!(
+        atlas_project_command("o1", false),
+        Err(CommandRefusal::NotConfirmed)
+    );
+    for org_id in ["", "--projectOwnerId", "o 1", "o1;x"] {
+        assert_eq!(
+            atlas_project_command(org_id, true),
+            Err(CommandRefusal::InvalidValue),
+            "{org_id}"
+        );
+    }
+    let command = atlas_project_command("o1", true).expect("confirmed");
+    assert_eq!(command.program(), "atlas");
+    assert_eq!(
+        command.arguments().join(" "),
+        "projects create hive-knowledge --orgId o1 --output json"
+    );
 }
 
 #[test]
