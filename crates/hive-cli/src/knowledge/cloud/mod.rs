@@ -7,6 +7,7 @@
 //! No command reaches this module yet. The connect command (OV170-274) calls it.
 #![cfg_attr(not(test), allow(dead_code))]
 
+mod cost;
 mod credential;
 mod store;
 mod supabase;
