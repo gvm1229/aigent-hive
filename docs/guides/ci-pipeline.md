@@ -55,7 +55,7 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 | `Rust (Linux full)` | 2 | `scripts/ci/cargo-shard-runner.py`, 시험 단위 |
 | `Platform unit tests (windows-latest)` | 3 | 위와 동일 |
 
-- 긴 모듈: 약 45초 길이의 조각으로 나눠 같은 작업 안에서 동시에 실행(`scripts/ci/unittest-shard.py`). 조각의 시험 수 합이 모듈 전체와 다르면 실패
+- 긴 모듈: 약 20초 길이의 조각으로 나눠 같은 작업 안에서 동시에 실행(`scripts/ci/unittest-shard.py`). 조각의 시험 수 합이 모듈 전체와 다르면 실패
 - 누락 방지: `tests/conformance/release/test_ci_pipeline.py`가 `ci.yml`의 조각 합과 대장 전체를 비교하고, 병합 관문이 모든 작업을 기다리는지 확인
 - 동시 작업 수: 제품 변경의 첫 작업 20개. GitHub 무료 계정의 동시 실행 한도와 같은 값. 조각을 늘리면 대기가 생기므로 다른 조각을 줄여 합계 유지
 

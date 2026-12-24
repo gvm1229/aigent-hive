@@ -12,7 +12,8 @@
 
 모든 Python `test_*.py`: 하나의 lane 배정. 누락·중복·존재하지 않는 module: 실행 전 실패.
 새 module: 대장 배정과 owner·contract·release gate 기록 필수. 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
-동시에 실행할 수 없는 module: 대장의 `serial` 목록에 추가. 나머지가 끝난 뒤 하나씩 실행하며 생략 없음. 현재 0개.
+동시에 실행할 수 없는 module: 대장의 `serial` 목록에 추가. 나머지가 끝난 뒤 하나씩 실행하며 생략 없음.
+현재 3개: `test_usage_control`, `test_source_draft_devlog`, `security.test_usage_monitor`. 몇 초의 제한 시간 자체를 확인하는 시험.
 
 ## 목적별 위치
 
