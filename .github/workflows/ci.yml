@@ -196,11 +196,26 @@ jobs:
       - name: Select Windows CLI path
         shell: bash
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive.exe" >> "$GITHUB_ENV"
+      # Tests on this drive run faster than in the default temporary folder on drive C (OV170-288).
+      # The folder is deleted after the tests, also when they fail. Platform smoke keeps the default.
+      - name: Create the temporary test folder on the work drive
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'hive-tests') | Out-Null
       - name: Run upgrade, sync and setup validation conformance
+        env:
+          TEMP: ${{ runner.temp }}\hive-tests
+          TMP: ${{ runner.temp }}\hive-tests
         run: >-
           python scripts/test-artifacts.py run --purpose "CI Windows 갱신·맞추기·설정 검증 적합성 ${{ matrix.shard }}"
           --path target/debug --command python scripts/test-lanes.py --shard ${{ matrix.shard }} --jobs 4 --modules
           ${{ matrix.modules }}
+      - name: Delete the temporary test folder
+        if: always()
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'hive-tests'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          if (Test-Path -LiteralPath $folder) { throw "the temporary test folder remains: $folder" }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -369,10 +384,24 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
+      # Tests on this drive run faster than in the default temporary folder on drive C (OV170-288).
+      # The folder is deleted after the tests, also when they fail. Platform smoke keeps the default.
+      - name: Create the temporary test folder on the work drive
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'hive-tests') | Out-Null
       - env:
           HIVE_TEST_SHARD: ${{ matrix.shard }}
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
+          TEMP: ${{ runner.temp }}\hive-tests
+          TMP: ${{ runner.temp }}\hive-tests
         run: python scripts/test-artifacts.py run --purpose "플랫폼 파일 처리·설치·갱신 단위 시험 ${{ matrix.shard }}" --path target/debug --command cargo test ${{ needs.changes.outputs.unit_packages }} --locked
+      - name: Delete the temporary test folder
+        if: always()
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'hive-tests'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          if (Test-Path -LiteralPath $folder) { throw "the temporary test folder remains: $folder" }
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

@@ -73,6 +73,7 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 - 시험 빌드의 `sha2`: `Cargo.toml`의 `[profile.dev.package.sha2] opt-level = 3`. 시험이 400MB가 넘는 디버그 시험 바이너리 전체를 여러 번 해시하므로 최적화 없는 SHA-256에서 시험 하나에 최대 15분. 출시 빌드(release profile) 영향 없음
 - Rust 캐시: `Swatinem/rust-cache`. 의존성만 저장, 작업 공간 crate는 매번 빌드. main·develop push만 저장, PR은 읽기만 해서 PR 캐시의 공용 캐시 밀어내기 방지
 - 작업 분할: 시험을 여러 작업에 나누고, 작업 안에서도 4개 프로세스로 동시 실행
+- Windows 시험의 임시 폴더: `Conformance (Windows …)`와 `Platform unit tests`는 작업 드라이브의 `hive-tests` 폴더(`TEMP`·`TMP`) 사용. 기본 위치(C 드라이브)에서 같은 모듈 46초·61초, 작업 드라이브 30초(실행 51539100754). 시험이 끝나면 실패 때도 폴더를 지우고, 지워지지 않으면 작업 실패. `Platform smoke`는 짧은 경로 이름(`RUNNER~1`)을 쓰는 기본 위치 유지
 
 전체 실행의 조각. 관련 시험만 실행할 때는 선택된 모듈의 시간 합에 맞춰 분류기가 조각 수를 결정.
 
