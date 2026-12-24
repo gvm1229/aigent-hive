@@ -9,8 +9,8 @@ summary: "0.17.0에서 소진 중단 제거, 이전 선택은 적용 제외·과
 tags: [exhaustion, session, usage, v0-12-0]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:9af93dff68b1b41efa104557d5ed2a9340941f1d052f859e3f93f2d55d145b21"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:check_captured_inner#sha256:ddc723efa57e2f294d052ccbb5190aca3e4d5a4e9f541d1f4bf2d966c914a5ed"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:9af93dff68b1b41efa104557d5ed2a9340941f1d052f859e3f93f2d55d145b21"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7bd0efbea07743e3ff31f6afe74d133045397a6be2a81730cb0003fd053e35b5"
   - "repo:crates/hive-core/src/preferences.rs#sha256:adc3011d646b49d7bea956a3d5be720cf10ffbaad9feb7024fa16acf062556d7"
   - "repo:crates/hive-core/src/usage_policy.rs#fn:validate_snapshot#sha256:8aa41dc320939f19cfb74491cb323ba1de9803bf790cad2972ef68052631d397"
