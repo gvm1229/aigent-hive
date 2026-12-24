@@ -42,7 +42,7 @@ hive usage check --target <폴더> --host <앱> --session-id <세션 ID> --proce
 - 모든 도구의 기준을 한 번에 변경: `hive usage threshold --user-root <사용자 폴더> --remaining-percent <0..99>`
 - 프로젝트 기준: `hive usage threshold --target <프로젝트> --remaining-percent <0..99>`. 전역보다 높일 수만 있음. 예: 전역 20%, 프로젝트 40%이면 40% 적용
 - Claude 화면은 사용한 비율을 표시. 남은 20%는 Claude 화면의 80% 사용. Codex와 Antigravity는 남은 비율 그대로
-- 이전 설정: `tools` 항목이 없는 도구는 저장된 `host_windows` 값, 그것도 없으면 `stop_remaining_percent`를 두 한도에 적용. 옛 키 읽기 유지
+- 이전 설정: `tools` 항목이 없는 도구는 저장된 `host_windows` 값, 그것도 없으면 `threshold_remaining_percent`를 두 한도에 적용. 0.16.1까지의 이름 `stop_remaining_percent`로 저장된 값은 갱신 때 백업 뒤 새 이름으로 이전(OV170-302)
 
 ## 막혔을 때 진행하기
 

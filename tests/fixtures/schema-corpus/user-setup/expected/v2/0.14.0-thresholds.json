@@ -269,7 +269,7 @@
       "scope": "user",
       "value_digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
     },
-    "/usage_monitor/stop_remaining_percent": {
+    "/usage_monitor/threshold_remaining_percent": {
       "changed_in_version": "0.14.0",
       "decided_at": 1798068679,
       "input_channel": "answers-file",
@@ -371,7 +371,7 @@
       "zero_quota_enabled": true
     },
     "project_overrides": {},
-    "stop_remaining_percent": 17,
+    "threshold_remaining_percent": 17,
     "warnings_enabled": true
   },
   "wiki": {

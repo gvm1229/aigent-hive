@@ -94,7 +94,7 @@ def consumer_fixture(target: Path) -> list[Path]:
         "wiki": {"enabled": True, "language": "both"},
         "profile": {"id": "web-developer"}, "persona": {"id": "balanced"},
         "selected_hosts": ["codex"], "skills": {"mode": "individual", "selected": ["setup-hive"]},
-        "usage_monitor": {"enabled": False, "stop_remaining_percent": 20, "codexbar_fallback_enabled": False},
+        "usage_monitor": {"enabled": False, "threshold_remaining_percent": 20, "codexbar_fallback_enabled": False},
     })
     write_json(target / ".hive/knowledge/suppression.yml", {"schema_version": 1, "entries": []})
     raw = target / ".hive/knowledge/Raw"

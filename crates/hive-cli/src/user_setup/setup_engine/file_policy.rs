@@ -163,7 +163,7 @@ mod tests {
         let mut value = super::super::default_answers(Some(InterfaceLanguage::En));
         value["schema_version"] = json!(1);
         value["usage_monitor"] =
-            json!({"enabled":true,"quota_reset_enabled":true,"stop_remaining_percent":17});
+            json!({"enabled":true,"quota_reset_enabled":true,"threshold_remaining_percent":17});
         let config =
             user_setup::parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
         (config, value)
@@ -194,7 +194,7 @@ mod tests {
                 policy.preflight.observation_failure,
                 hive_core::preferences::PreflightFailure::Warn
             );
-            assert_eq!(config.usage_monitor.stop_remaining_percent, 17);
+            assert_eq!(config.usage_monitor.threshold_remaining_percent, 17);
         }
         assert!(!root.path().join(".hive").exists());
     }

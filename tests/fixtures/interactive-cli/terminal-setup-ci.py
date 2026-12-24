@@ -14,6 +14,7 @@ import time
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+BACKUP_QUESTION = b"Where should Hive keep the backups"
 sys.path.insert(0, str(ROOT))
 from scripts.test_artifacts import Run
 from tests.conformance.support.harness import write_operational_user_setup
@@ -92,7 +93,7 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
     steps = []
     status = None
     replied = set()
-    software_answered = False
+    software_answered = backup_answered = False
     observed_images = set()
     began = time.monotonic()
     try:
@@ -156,6 +157,12 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
                 os.write(descriptor, b"yes\n")
                 software_answered = True
                 steps.append({"phase": "software-confirmation", "step": "legacy-update-approval"})
+            # An update from before 0.17.0 asks once where backups go (OV170-189). The question comes
+            # before the setup journal exists, so only the screen shows it. Enter keeps the default.
+            if preserve_legacy and not backup_answered and BACKUP_QUESTION in output and output.rstrip().endswith(b">"):
+                os.write(descriptor, b"\n")
+                backup_answered = True
+                steps.append({"phase": "backup-location", "step": "backup-location"})
             state = journal(user, project)
             phase, step = state.get("phase"), state.get("step")
             key = (phase, step)
@@ -175,7 +182,7 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
             if ended:
                 status = os.waitstatus_to_exitcode(raw)
                 break
-        assert status is not None, "private terminal timed out"
+        assert status is not None, ("private terminal timed out", steps, output[-2000:].decode(errors="replace"))
         assert (status != 0 if cancel else status == 0), (status, output[-2000:].decode(errors="replace"))
     finally:
         if status is None:

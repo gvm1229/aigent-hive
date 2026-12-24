@@ -5,7 +5,7 @@
 - `docs/state/PLAN.md`: 목표 버전과 `Active fragments` 표의 등록 문서만 현재 범위
 - 상세 계획: 항목 ID·상태·의존성·완료 근거의 유일한 소유 위치
 - 과거 완료 문서·보관 자료·미등록 파일: 현재 집계와 출시 허가에서 제외
-- 파서: `scripts/plan_state.py`, 검사·생성 명령: `scripts/check-plan-state.py`, 시작 가능한 항목 계산: `scripts/plan-ready.py`
+- 파서: `scripts/plan_state.py`, 검사·집계 명령: `scripts/check-plan-state.py`, 시작 가능한 항목 계산: `scripts/plan-ready.py`
 
 ## 상세 계획 형식
 
@@ -40,18 +40,16 @@
 - PR 병합 뒤 실제 확인만 남은 항목: 지휘 세션이 `awaiting-external-evidence`로 변경하고 `reason`에 남은 확인을 한 줄로 기록. 병합된 코드만 필요한 다른 항목에서는 그 ID를 `depends`에서 `completes-after`로 이동
 - 시험 기록은 `status: passed`와 `exit_code: 0` 확인. 근거의 의미와 충분성은 별도 검토 책임
 
-## 검사와 생성
+## 검사와 집계
 
 ```sh
 python scripts/check-plan-state.py
-python scripts/check-plan-state.py --write
+python scripts/check-plan-state.py --summary
 ```
 
-- 기본 검사: 파일 변경 없음, 잘못된 상태·오래된 생성 결과에 실패 종료
-- `--write`: `PLAN.md`·`CURRENT.md`의 `HIVE:PLAN-STATE` 생성 구간만 갱신
-- 같은 입력의 두 번째 생성은 변경 0건. 생성 구간 밖 바이트·줄바꿈 보존
-- 모든 입력·출력을 검증한 뒤 파일별 교체, 도중 변경은 거부. 여러 파일의 단일 원자성 주장 제외
-- 부분 적용 오류는 실패로 보고, 재실행으로 정합화. 별도 영구 상태 파일 생성 없음
+- 두 명령 모두 파일 변경 없음. 잘못된 상태에는 실패 종료
+- `--summary`: 범위별 완료·미완료와 열린 항목을 Markdown으로 출력. `develop` push마다 CI 실행의 요약 화면에도 표시
+- 집계의 파일 저장 금지(OV170-297). `PLAN.md`·`CURRENT.md`에 `HIVE:PLAN-STATE` 구간이 다시 생기면 검사 실패. 이유: 저장한 숫자는 서로 무관한 PR끼리 충돌하는 원인
 - 심볼릭 링크·경로 탈출·누락 파일·8KiB 이상 계획 문서 거부
 
 ## 지금 시작할 수 있는 항목

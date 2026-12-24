@@ -2166,7 +2166,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assert_success(process,payload)
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         original = yaml.safe_load(config.read_text(encoding="utf-8"))
-        original["usage_monitor"]["stop_remaining_percent"] = 60
+        original["usage_monitor"]["threshold_remaining_percent"] = 60
         config.write_text(yaml.safe_dump(original),encoding="utf-8")
         before = config.read_bytes()
         process,payload = self.resume(target,CAPABILITIES["codex-omx"],dispatch_intent="automatic",

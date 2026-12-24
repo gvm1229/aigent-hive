@@ -11,6 +11,9 @@ from pathlib import Path
 from unittest import mock
 
 
+from scripts import computed_state, plan_state
+
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/dev-check.py"
 SPEC = importlib.util.spec_from_file_location("dev_check", SCRIPT)
@@ -289,9 +292,11 @@ class QuickModeTest(unittest.TestCase):
             "plan state",
             "Agent directives",
             "Markdown links",
+            "public stable documents",
+            "release notes",
             "state registry",
             "built-in Skill digests",
-            "docs/facts source pins",
+            "computed values",
             "human documentation style (changed files)",
         ])
         with (
@@ -324,7 +329,7 @@ class QuickModeTest(unittest.TestCase):
 
 
 class QuickDigestChecksTest(unittest.TestCase):
-    """Skill digests and docs/facts pins are compared with committed HEAD bytes."""
+    """Skill digests and computed values are compared with committed HEAD bytes."""
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -379,6 +384,10 @@ class QuickDigestChecksTest(unittest.TestCase):
         self.write("harness/skills/alpha/SKILL.md", body.replace(b"\n", b"\r\n"))
         self.assertEqual(MODULE.check_skill_digests(root=self.root), [])
 
+    def pin_failures(self) -> list[str]:
+        """What a release refuses: every digest must be current."""
+        return computed_state.check(self.root, None)[0]
+
     def fact(self, *sources: str) -> bytes:
         listed = "".join(f"- {source}\n" for source in sources)
         return f"---\ntopic_slug: x\nsources:\n{listed}---\n\n# X\n".encode("utf-8")
@@ -394,18 +403,18 @@ class QuickDigestChecksTest(unittest.TestCase):
         self.write("docs/facts/ko/x.md", self.fact(*pins))
         self.write("docs/facts/README.md", b"repo:scripts/none.py#sha256:" + b"0" * 64 + b"\n")
         self.commit()
-        self.assertEqual(MODULE.check_fact_pins(root=self.root), [])
+        self.assertEqual(self.pin_failures(), [])
 
         self.write("scripts/tool.py", b"print('v2')\n")
-        self.assertEqual(MODULE.check_fact_pins(root=self.root), [], "uncommitted bytes are not pushed")
+        self.assertEqual(self.pin_failures(), [], "uncommitted bytes are not pushed")
         self.commit()
-        failures = MODULE.check_fact_pins(root=self.root)
+        failures = self.pin_failures()
         self.assertEqual(len(failures), 2)
         self.assertTrue(all("stale pin for scripts/tool.py" in item for item in failures))
 
         subprocess.run(["git", "rm", "-q", "scripts/tool.py"], cwd=self.root, check=True)
         self.commit()
-        self.assertTrue(all("missing from HEAD" in item for item in MODULE.check_fact_pins(root=self.root)))
+        self.assertTrue(all("missing from HEAD" in item for item in self.pin_failures()))
 
     def test_section_pins_ignore_unrelated_edits_and_catch_cited_ones(self) -> None:
         """OV170-229: a `fn:` or `heading:` pin binds only the cited section of a large file."""
@@ -424,24 +433,24 @@ class QuickDigestChecksTest(unittest.TestCase):
         self.write("docs/facts/en/x.md", self.fact(*pins))
         self.write("docs/facts/ko/x.md", self.fact(*pins))
         self.commit()
-        self.assertEqual(MODULE.check_fact_pins(root=self.root), [])
+        self.assertEqual(self.pin_failures(), [])
 
         self.write("crates/x/src/lib.rs", rust.replace(b"    1;", b"    2;"))
         self.write("docs/guide.md", guide.replace(b"more", b"changed"))
         self.commit()
-        self.assertEqual(MODULE.check_fact_pins(root=self.root), [], "unrelated sections changed")
+        self.assertEqual(self.pin_failures(), [], "unrelated sections changed")
 
         self.write("crates/x/src/lib.rs", rust.replace(b"    value", b"    value + 1"))
         self.write("docs/guide.md", guide.replace(b"text", b"edited"))
         self.commit()
-        failures = MODULE.check_fact_pins(root=self.root)
+        failures = self.pin_failures()
         self.assertEqual(len(failures), 4)
         self.assertEqual(sum("stale pin for crates/x/src/lib.rs#fn:cited" in item for item in failures), 2)
         self.assertEqual(sum("stale pin for docs/guide.md#heading:Cited" in item for item in failures), 2)
 
         self.write("crates/x/src/lib.rs", rust + b"\nfn cited() {\n}\n")
         self.commit()
-        self.assertTrue(any("matches 2 functions" in item for item in MODULE.check_fact_pins(root=self.root)))
+        self.assertTrue(any("matches 2 functions" in item for item in self.pin_failures()))
 
     def test_section_selectors_reject_unknown_forms(self) -> None:
         from scripts.source_section import SectionError, section
@@ -452,6 +461,211 @@ class QuickDigestChecksTest(unittest.TestCase):
         with self.assertRaises(SectionError):
             section(b"fn a() {\n", "fn:a")
         self.assertEqual(section(b"    fn a() {}\nfn b() {\n}\n", "fn:a"), b"    fn a() {}\n")
+
+
+class ComputedStateMergeTest(unittest.TestCase):
+    """OV170-297: unrelated branches do not conflict on values computed from the whole repository."""
+
+    FACT = "docs/facts/{}/{}.md"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.git("init", "-q", "-b", "develop")
+        for name, value in (("user.name", "Fixture"), ("user.email", "fixture@example.invalid"),
+                            ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            self.git("config", name, value)
+        self.write("docs/state/PLAN.md", "> Product version: `1.0.0`\n\n## Active fragments\n\n"
+                   "| Fragment | Checklist | Scope |\n| --- | --- | --- |\n"
+                   "| [one](../plans/active/one.md) | A-* | One |\n| [two](../plans/active/two.md) | B-* | Two |\n")
+        self.write("docs/state/CURRENT.md", "# Current\n\nfirst line\n\nmiddle\n\nlast line\n")
+        for name, ident in (("one", "A-001"), ("two", "B-001")):
+            self.write(f"docs/plans/active/{name}.md", "> Plan version: 1.0.0\n> Scope: source\n\n"
+                       f"- [ ] [{ident}] item\n  - state: agent-owned\n")
+        self.write("scripts/tool.py", "".join(f"line {number}\n" for number in range(20)))
+        self.write("scripts/other.py", "other\n")
+        for language in ("en", "ko"):
+            self.write(self.FACT.format(language, "x"), "---\ntopic_slug: x\nsources:\n"
+                       f"- repo:scripts/other.py#sha256:{'0' * 64}\n- repo:scripts/tool.py#sha256:{'0' * 64}\n"
+                       "---\n\n# X\n\nfact text\n")
+        self.repin()
+        self.commit()
+
+    def git(self, *arguments: str, code: int = 0) -> str:
+        done = subprocess.run(["git", *arguments], cwd=self.root, capture_output=True, encoding="utf-8", check=False)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return done.stdout
+
+    def write(self, relative: str, text: str) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    def edit(self, relative: str, old: str, new: str) -> None:
+        text = (self.root / relative).read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        self.write(relative, text.replace(old, new))
+
+    def commit(self) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixture")
+
+    def script(self, name: str, *arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / name), "--root", str(self.root), *arguments],
+                              capture_output=True, encoding="utf-8", check=False)
+
+    def repin(self) -> None:
+        done = self.script("repin-fact-sources.py")
+        self.assertEqual(done.returncode, 0, done.stdout)
+
+    def tick(self, name: str, ident: str) -> None:
+        self.write(f"docs/research/{ident}.md", f"evidence {ident}\n")
+        digest = hashlib.sha256((self.root / f"docs/research/{ident}.md").read_bytes()).hexdigest()
+        self.edit(f"docs/plans/active/{name}.md", f"- [ ] [{ident}] item\n  - state: agent-owned",
+                  f"- [x] [{ident}] item\n  - state: complete; evidence: repo:docs/research/{ident}.md#sha256:{digest}")
+
+    def branch(self, name: str, plan: str, ident: str, line: str) -> None:
+        self.git("switch", "-q", "-c", name, "develop")
+        self.tick(plan, ident)
+        self.edit("scripts/tool.py", f"{line}\n", f"{line} from {name}\n")
+
+    def old_values(self, count: str) -> None:
+        """What the old rules stored in a state file."""
+        self.edit("docs/state/CURRENT.md", "middle\n", f"middle\n{plan_state.START}\n{count}\n{plan_state.END}\n")
+
+    def failures(self, base: str | None = "develop") -> list[str]:
+        return computed_state.check(self.root, base)[0]
+
+    def test_two_branches_merge_in_both_orders_and_the_release_needs_a_refresh(self) -> None:
+        self.branch("one", "one", "A-001", "line 2")
+        self.commit()
+        self.branch("two", "two", "B-001", "line 17")
+        self.commit()
+        trees = set()
+        for order in (("one", "two"), ("two", "one")):
+            with self.subTest(order=order):
+                self.git("switch", "-q", "-C", "merged", "develop")
+                for name in order:
+                    self.git("switch", "-q", name)
+                    failures, notes = computed_state.check(self.root, "develop")
+                    self.assertEqual(failures, [])
+                    self.assertEqual(notes, ["review the fact text, leave its digest: "
+                                             "scripts/tool.py is cited by docs/facts/en/x.md"])
+                    self.git("switch", "-q", "merged")
+                    self.git("merge", "-q", "--no-ff", "-m", "merge", name)
+                trees.add(self.git("rev-parse", "HEAD^{tree}"))
+                summary = plan_state.summary(plan_state.load_plan(self.root))
+                self.assertIn("| One | 1 | 0 | 100.0% |", summary)
+                self.assertIn("**2** | **0** | **100.0%**", summary)
+                stale = self.script("computed_state.py", "check", "--release")
+                self.assertEqual(stale.returncode, 1, "a release must refuse stale digests")
+                self.assertEqual(stale.stdout.count("stale pin for scripts/tool.py"), 2)
+                self.git("switch", "-q", "-C", "refresh")
+                self.repin()
+                self.commit()
+                self.assertEqual(self.failures("merged"), [])
+                self.assertEqual(self.script("computed_state.py", "check", "--release").returncode, 0)
+        self.assertEqual(len(trees), 1, "the merge order must not change the result")
+
+    def test_the_old_way_conflicts_and_settle_repairs_the_branch(self) -> None:
+        self.old_values("0/2")
+        self.commit()
+        for name, plan, ident, line in (("one", "one", "A-001", "line 2"), ("two", "two", "B-001", "line 17")):
+            self.git("switch", "-q", "-c", name, "develop")
+            self.tick(plan, ident)
+            self.edit("scripts/tool.py", f"{line}\n", f"{line} from {name}\n")
+            self.repin()
+            self.edit("docs/state/CURRENT.md", "0/2", f"1/2 {name}")
+            self.edit("docs/state/CURRENT.md", "first line" if name == "one" else "last line", f"text of {name}")
+            self.commit()
+        # `develop` takes the first branch and stops storing the counts.
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "one")
+        text = (self.root / "docs/state/CURRENT.md").read_text(encoding="utf-8")
+        self.write("docs/state/CURRENT.md", computed_state.BLOCK.sub("", text))
+        self.commit()
+        self.git("switch", "-q", "two")
+        self.assertTrue(any("stores a computed plan block" in item for item in self.failures()))
+        self.assertTrue(any("only its source digests changed" in item for item in self.failures()))
+        self.git("merge", "develop", code=1)
+        self.assertEqual(self.git("diff", "--name-only", "--diff-filter=U").split(),
+                         ["docs/facts/en/x.md", "docs/facts/ko/x.md", "docs/state/CURRENT.md"])
+        done = self.script("computed_state.py", "settle", "--ref", "develop")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.git("commit", "-qm", "merge")
+        self.assertEqual(self.failures(), [])
+        self.assertEqual((self.root / "docs/state/CURRENT.md").read_text(encoding="utf-8"),
+                         "# Current\n\ntext of one\n\nmiddle\n\ntext of two\n")
+        self.assertEqual(self.git("diff", "develop", "--", "docs/facts"), "")
+        self.assertIn("line 2 from one", (self.root / "scripts/tool.py").read_text(encoding="utf-8"))
+        self.assertIn("line 17 from two", (self.root / "scripts/tool.py").read_text(encoding="utf-8"))
+
+    def test_settle_keeps_written_changes_and_leaves_real_conflicts(self) -> None:
+        self.branch("two", "two", "B-001", "line 17")
+        self.repin()
+        for language in ("en", "ko"):
+            self.edit(self.FACT.format(language, "x"), "fact text", "text of the branch")
+        self.commit()
+        # Without a merge in progress: the branch holds all of develop already.
+        self.assertEqual(self.script("computed_state.py", "settle", "--ref", "develop").returncode, 0)
+        self.commit()
+        page = (self.root / self.FACT.format("en", "x")).read_text(encoding="utf-8")
+        self.assertIn("text of the branch", page)
+        self.assertEqual(self.failures(), [])
+        self.git("switch", "-q", "develop")
+        self.edit(self.FACT.format("en", "x"), "fact text", "text of develop")
+        self.commit()
+        self.git("switch", "-q", "two")
+        refused = self.script("computed_state.py", "settle", "--ref", "develop")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("first", refused.stderr)
+        self.git("merge", "develop", code=1)
+        done = self.script("computed_state.py", "settle", "--ref", "develop")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("CONFLICT docs/facts/en/x.md", done.stdout)
+        page = (self.root / self.FACT.format("en", "x")).read_text(encoding="utf-8")
+        self.assertIn("text of the branch", page)
+        self.assertIn("text of develop", page)
+
+    def test_a_pull_request_may_not_touch_digests_alone_or_refresh_half(self) -> None:
+        self.git("switch", "-q", "-c", "work")
+        self.edit("scripts/tool.py", "line 2\n", "changed\n")
+        self.repin()
+        self.commit()
+        failures = self.failures()
+        self.assertEqual(len(failures), 2)
+        self.assertTrue(all("only its source digests changed" in item for item in failures))
+        # The pull request that prepares a release may do it, and must do all of it.
+        self.write(computed_state.RELEASE_INTENT, "{}\n")
+        self.commit()
+        self.assertEqual(self.failures(), [])
+        self.edit("scripts/other.py", "other", "changed")
+        self.commit()
+        self.assertEqual(len([item for item in self.failures() if "stale pin for scripts/other.py" in item]), 2)
+        # A cited source that is gone fails in every pull request.
+        self.git("rm", "-q", "scripts/other.py", computed_state.RELEASE_INTENT)
+        self.commit()
+        self.assertTrue(any("scripts/other.py is missing" in item for item in self.failures()))
+        # A revised page may carry its own new digests.
+        self.git("switch", "-q", "-C", "work", "develop")
+        self.edit("scripts/tool.py", "line 2\n", "changed\n")
+        for language in ("en", "ko"):
+            self.edit(self.FACT.format(language, "x"), "fact text", "revised text")
+        self.repin()
+        self.commit()
+        self.assertEqual(self.failures(), [])
+
+    def test_workflows_run_the_check_for_pull_requests_and_before_a_release_build(self) -> None:
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn('run: python3 scripts/computed_state.py check "$MODE"', ci)
+        self.assertIn("github.base_ref == 'main' && '--release' || '--base=HEAD^1'", ci)
+        self.assertLess(ci.index("scripts/computed_state.py check"), ci.index("\n  rust:"))
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        first = release[release.index("  public-stable-docs:"):release.index("  test-release-gate:")]
+        step = first[first.index("Require current fact source digests"):]
+        self.assertRegex(step, r"^[^\n]*\n        run: python3 scripts/computed_state\.py check --release\n")
+        self.assertIn("needs: public-stable-docs", release)
 
 
 if __name__ == "__main__":

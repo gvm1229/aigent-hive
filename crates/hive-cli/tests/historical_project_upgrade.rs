@@ -67,7 +67,7 @@ fn seed_historical_project(target: &Path, version: &str) {
     fs::create_dir_all(&user_config).expect("user root");
     fs::write(
         user_config.join("user-setup.yml"),
-        "schema_version: 1\ninterface_language: ko\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n  - web-developer\npersona:\n  id: balanced\nselected_hosts:\n- codex\nskills:\n  mode: individual\n  selected:\n  - user-setup\nusage_monitor:\n  enabled: false\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+        "schema_version: 1\ninterface_language: ko\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n  - web-developer\npersona:\n  id: balanced\nselected_hosts:\n- codex\nskills:\n  mode: individual\n  selected:\n  - user-setup\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
     )
     .expect("global setup config");
     require_success(

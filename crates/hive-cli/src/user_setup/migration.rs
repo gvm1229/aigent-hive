@@ -198,7 +198,7 @@ mod tests {
             "schema_version":1,"interface_language":"en","wiki":{"language":"both"},
             "profile":{"contexts":["web-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],
             "skills":{"mode":"all"},"usage_monitor":{"enabled":threshold,"quota_reset_enabled":reset,
-            "stop_remaining_percent":5,"project_overrides":{"kept-project":40}}
+            "threshold_remaining_percent":5,"project_overrides":{"kept-project":40}}
         })).unwrap()).unwrap()
     }
 
@@ -231,7 +231,7 @@ mod tests {
             assert_eq!(policy.midway.threshold_enabled, monitor && threshold);
             assert_eq!(policy.midway.reset_enabled, monitor);
             assert_eq!(policy.midway.zero_quota_enabled, monitor);
-            assert_eq!(next.usage_monitor.stop_remaining_percent, 5);
+            assert_eq!(next.usage_monitor.threshold_remaining_percent, 5);
             assert_eq!(
                 next.usage_monitor.project_overrides,
                 old.usage_monitor.project_overrides

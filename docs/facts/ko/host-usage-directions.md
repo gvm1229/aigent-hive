@@ -10,11 +10,11 @@ tags: [guard, sensor, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:native_usage_direction#sha256:06f829d626d1c7f580afda93a1f4dfeacfe7ca409b701c950c32a58c56bef3ac"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_host_threshold#sha256:924ec42b09792e4988ce28614f336052d7729cd279575d35da8f32244448748b"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_host_threshold#sha256:59d8f026e964173f1923e8ded6e8ed563a624ac01128c9f9dac37815995219b4"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:set_host_threshold#sha256:1917914bf14c7a3b540f99f901be842cb753c56189b49f2e3b29dfd672e84e33"
   - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:b179a0ba33a40d885264761a9d8eb74aff7ee6d468d5cd05cebc8f3c720771d5"
-  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:e0cd4130523eeea029d873ac19772ce685d1bb12484fb4a670eeeac8ffa845d3"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
+  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:49eb9af81a8d853678bc58dd0de89790c5deb26212d945a6f8ead4963b1b8dee"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:2d1fea50fb62354572463b22618bbb6b568fe94b0eadb5d5e8d411b68a7d3894"
 links: [usage-sensor-policy, usage-thresholds]
 reviewed_revision: "git:9c19940d54e90822e384a95b9482071620324e98"
 status: active

@@ -3149,7 +3149,7 @@ mod tests {
                 "selected_hosts": ["antigravity"], "skills": {"mode": "all"},
                 "update_check": {"enabled": false}, "usage_monitor": policy,
             });
-            config["usage_monitor"]["stop_remaining_percent"] = json!(20);
+            config["usage_monitor"]["threshold_remaining_percent"] = json!(20);
             config["usage_monitor"]["codexbar_fallback_enabled"] = json!(false);
             let saved = serde_yaml::to_string(&config).unwrap();
             fs::write(&config_path, &saved).unwrap();

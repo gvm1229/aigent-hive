@@ -100,6 +100,7 @@ modules = [
   "tests.conformance.contracts.test_host_reference",
   "tests.conformance.contracts.test_host_capabilities",
   "tests.conformance.contracts.test_host_requirements",
+  "tests.conformance.contracts.test_terminal_stand_ins",
   "tests.conformance.contracts.test_knowledge_schemas",
   "tests.conformance.contracts.test_knowledge_graph_contracts",
   "tests.conformance.contracts.test_knowledge_rot_benchmark",

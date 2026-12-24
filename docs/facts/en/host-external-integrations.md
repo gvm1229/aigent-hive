@@ -9,7 +9,7 @@ summary: "Discord notifications remain supported; the Notion canonical backend p
 tags: [discord, integration, notion]
 aliases: ["Host integration priority"]
 sources:
-  - "repo:crates/hive-cli/src/discord.rs#sha256:267a3929f97cdff01ed2aa1b2bd9ec7a9c43b9281e9d8883ae379f5dc6eeef6f"
+  - "repo:crates/hive-cli/src/discord.rs#sha256:0ce56c5fee53526b4819f5660004adb5f3a5131172e5c5d6fecd359c7429229d"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:notify_held_run#sha256:259b95b34dcc3c50725c454ebeb5b2c4eb5f43a9b599cfd1fd6be05ae332eb46"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_installed_config#sha256:9d53adbeb49f86bf67574b0cb3ef69571b9ed1ef9aa2dd31abc4ab610d295d49"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:read_run_notification_context#sha256:98570ad8899bd713a5e1956b9bbd393f158c298960c5144eaac182866de40667"
@@ -21,7 +21,7 @@ sources:
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:6603786fd896bbcf38f0310f2ee655ffb19d20b8fbe637b6cd9f6db3f86c273d"
   - "repo:docs/research/discord-notion-host-integrations.md#sha256:7594a5942151639c937e3f311b39f67f7b73737df80aa9a5badc581a3662f85a"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
-  - "repo:schemas/user-setup.schema.json#sha256:e6ae2933e86bb89a75c07067731298d8085313cda5275f37e721f3d1e6d09769"
+  - "repo:schemas/user-setup.schema.json#sha256:16ac5ff75412bb0ed7a851ac1a4ee8f7de0e21919ae5e459d301bed558147285"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
