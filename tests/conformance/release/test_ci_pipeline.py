@@ -302,7 +302,7 @@ class DevelopFullRun(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(FULL_RUN.main(["require", "--repository", self.repository, "--sha", self.sha]), 1)
 
-    def report(self, passed: bool, open_issues: list[int], head: str | None = None) -> tuple[str, list]:
+    def report(self, passed: bool, open_issues: list[int], newer: str = "", body: str | None = None) -> tuple[str, list]:
         calls = []
 
         def api(path, method="GET", payload=None):
@@ -310,18 +310,27 @@ class DevelopFullRun(unittest.TestCase):
                 calls.append((method, path.removeprefix(f"repos/{self.repository}/"), payload))
                 return {"number": 9}
             if "/issues?" in path:
-                return [{"number": number} for number in open_issues] + [{"number": 1, "pull_request": {}}]
+                text = FULL_RUN.body("b" * 40, "https://example.test/4", 4, []) if body is None else body
+                return [{"number": number, "body": text} for number in open_issues] + [{"number": 1, "pull_request": {}}]
+            if "/comments?" in path:
+                return [{"body": "읽었음"}] * 100 if path.endswith("page=1") else [{"body": f"새 실패: `{'c' * 40}` x"}]
+            if "/compare/" in path:
+                older, _, this = path.rpartition("/")[2].partition("...")
+                self.assertEqual(this, self.sha)
+                return {"status": "behind" if older == newer else "ahead"}
             if "/jobs?" in path:
                 return {"jobs": [job(1, "Rust (Linux · 1/2)", "failure"), job(2, "Passed job", "success"),
                                  job(3, FULL_RUN.GATE, "failure")]}
-            return {"sha": head or self.sha}
+            raise AssertionError(path)
 
         return FULL_RUN.report(self.repository, self.sha, 5, "https://example.test/5", passed, api), calls
 
     def test_a_failure_creates_one_issue_and_then_updates_it(self) -> None:
         message, calls = self.report(False, [])
         self.assertEqual(message, "created issue 9")
-        method, path, payload = calls[-1]
+        self.assertEqual(calls[-1][:2], ("POST", "issues/9/comments"))
+        self.assertEqual(FULL_RUN.FAILED_COMMIT.findall(calls[-1][2]["body"]), [self.sha])
+        method, path, payload = calls[-2]
         self.assertEqual((method, path, payload["labels"]), ("POST", "issues", [FULL_RUN.LABEL]))
         self.assertIn("Rust (Linux · 1/2)", payload["body"])
         self.assertIn(self.sha, payload["body"])
@@ -331,9 +340,11 @@ class DevelopFullRun(unittest.TestCase):
         self.assertEqual([(method, path) for method, path, _ in calls],
                          [("PATCH", "issues/7"), ("POST", "issues/7/comments")])
 
-    def test_only_a_pass_of_the_newest_commit_closes_the_issue(self) -> None:
+    def test_only_a_pass_that_contains_every_failing_commit_closes_the_issue(self) -> None:
         self.assertEqual(self.report(True, [])[1], [])
-        self.assertEqual(self.report(True, [7], head="b" * 40)[1], [])
+        # One failure is named in the issue text, the other in a comment on its second page.
+        self.assertEqual(self.report(True, [7], newer="b" * 40)[1], [])
+        self.assertEqual(self.report(True, [7], newer="c" * 40)[1], [])
         _, calls = self.report(True, [7])
         self.assertEqual(calls[-1], ("PATCH", "issues/7", {"state": "closed", "state_reason": "completed"}))
 

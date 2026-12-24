@@ -51,7 +51,7 @@
 ## `develop` 전체 실행의 실패 알림
 
 - `Report the develop full run` 작업이 `develop-full-run` 표시가 붙은 이슈 하나를 생성하거나 갱신. 내용은 커밋, 실행 주소, 실패한 작업
-- 최신 `develop` 커밋의 전체 실행 통과 때 자동 종료
+- 이슈에 적힌 실패 커밋을 모두 포함하는 `develop` 커밋의 전체 실행 통과 때 자동 종료
 - 이슈가 열린 동안 시험판 게시 금지. `release.yml`은 해당 커밋의 전체 통과가 없거나 실행 중이면 중단(`scripts/ci/develop-full-run.py require`)
 
 ## macOS 검사

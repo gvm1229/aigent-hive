@@ -7,13 +7,14 @@ is the proof that everything passes.
 - require: exit 0 only when the full run of exactly this commit passed. release.yml calls
   it before it builds a numbered test.
 - report: keep one GitHub issue open while the full run fails. A failure creates or updates
-  it; a pass of the newest `develop` commit closes it.
+  it; a pass of a commit that contains every reported failing commit closes it.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -23,6 +24,8 @@ GATE = "Develop push gate"
 LABEL = "develop-full-run"
 TITLE = "develop 전체 시험 실패: 고치기 전 시험판 게시 금지"
 MAX_JOBS = 40
+# The two line forms that this script writes for a failing commit.
+FAILED_COMMIT = re.compile(r"^(?:- 커밋|새 실패): `([0-9a-f]{40})`", re.MULTILINE)
 
 
 class ApiError(RuntimeError):
@@ -88,14 +91,33 @@ def body(sha: str, run_url: str, run_id: int, failed: list[dict]) -> str:
         "", "이 글이 열린 동안 시험판 게시 금지. `release.yml`도 해당 커밋의 전체 통과를 확인", ""])
 
 
+def failed_commits(api, repository: str, issue: dict) -> set[str]:
+    texts, page = [issue.get("body") or ""], 1
+    while True:
+        batch = api(f"repos/{repository}/issues/{issue['number']}/comments?per_page=100&page={page}")
+        texts += [comment.get("body") or "" for comment in batch]
+        if len(batch) < 100:
+            return set(FAILED_COMMIT.findall("\n".join(texts)))
+        page += 1
+
+
+def contains(api, repository: str, sha: str, older: str) -> bool:
+    return api(f"repos/{repository}/compare/{older}...{sha}")["status"] in ("ahead", "identical")
+
+
 def report(repository: str, sha: str, run_id: int, run_url: str, passed: bool, api=gh) -> str:
     found = api(f"repos/{repository}/issues?labels={LABEL}&state=open&per_page=100")
-    numbers = sorted(issue["number"] for issue in found if "pull_request" not in issue)
+    issues = sorted((issue for issue in found if "pull_request" not in issue), key=lambda issue: issue["number"])
+    numbers = [issue["number"] for issue in issues]
     if passed:
         if not numbers:
             return "the full run passed and no issue is open"
-        if api(f"repos/{repository}/commits/{BRANCH}")["sha"] != sha:
-            return f"the full run passed, but a newer {BRANCH} commit decides about the open issue"
+        # Waiting for the newest commit would keep the issue open for as long as merges continue.
+        failures = set().union(*(failed_commits(api, repository, issue) for issue in issues))
+        if not failures:
+            return "the full run passed, but the open issue names no failing commit"
+        if not all(contains(api, repository, sha, older) for older in sorted(failures)):
+            return "the full run passed, but this commit does not contain every reported failing commit"
         for number in numbers:
             api(f"repos/{repository}/issues/{number}/comments", "POST", {"body": f"전체 통과: `{sha}` {run_url}"})
             api(f"repos/{repository}/issues/{number}", "PATCH", {"state": "closed", "state_reason": "completed"})
@@ -103,9 +125,11 @@ def report(repository: str, sha: str, run_id: int, run_url: str, passed: bool, a
     failed = [job for job in jobs_of(api, repository, run_id)
               if job.get("conclusion") not in ("success", "skipped", "neutral", None) and job.get("name") != GATE]
     text = body(sha, run_url, run_id, failed)
+    # The next failure replaces the issue text, so a comment keeps each failing commit.
+    record = {"body": f"새 실패: `{sha}` {run_url}"}
     if numbers:
         api(f"repos/{repository}/issues/{numbers[0]}", "PATCH", {"body": text})
-        api(f"repos/{repository}/issues/{numbers[0]}/comments", "POST", {"body": f"새 실패: `{sha}` {run_url}"})
+        api(f"repos/{repository}/issues/{numbers[0]}/comments", "POST", record)
         return f"updated issue {numbers[0]}"
     try:
         api(f"repos/{repository}/labels", "POST", {"name": LABEL, "color": "d73a4a",
@@ -113,6 +137,7 @@ def report(repository: str, sha: str, run_id: int, run_url: str, passed: bool, a
     except ApiError:
         pass  # The label exists already. A label that is really missing fails the next call.
     created = api(f"repos/{repository}/issues", "POST", {"title": TITLE, "body": text, "labels": [LABEL]})
+    api(f"repos/{repository}/issues/{created['number']}/comments", "POST", record)
     return f"created issue {created['number']}"
 
 
