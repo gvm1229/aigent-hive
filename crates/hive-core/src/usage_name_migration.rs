@@ -83,7 +83,11 @@ pub fn question_id(id: &str) -> &str {
 /// The current form of a stored settings pointer.
 #[must_use]
 pub fn settings_pointer(key: &str) -> String {
-    let Some(rest) = key.strip_prefix(&format!("/{}", GROUP.0)) else {
+    // Test builds could store the current group with the older field names.
+    let Some(rest) = [GROUP.0, GROUP.1]
+        .iter()
+        .find_map(|group| key.strip_prefix(&format!("/{group}")))
+    else {
         return key.to_owned();
     };
     if !(rest.is_empty() || rest.starts_with('/')) {
@@ -458,6 +462,10 @@ mod tests {
         assert_eq!(
             settings_pointer("/usage_guard/host_windows/codex/weekly_stop_remaining_percent"),
             "/usage_monitor/host_windows/codex/weekly_threshold_remaining_percent"
+        );
+        assert_eq!(
+            settings_pointer("/usage_monitor/stop_remaining_percent"),
+            "/usage_monitor/threshold_remaining_percent"
         );
     }
 
