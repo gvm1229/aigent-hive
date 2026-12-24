@@ -1673,9 +1673,9 @@ fn localized_skill_text(
         ),
         "orchestrator-cloud" => (
             "Orchestrate cloud workers",
-            "Give independent tasks to cloud worker sessions when the user asks, under the orchestrator rules.",
+            "Follow orchestrator with cloud workers first when the user asks; tasks that need this computer stay local.",
             "클라우드 작업자 지휘",
-            "사용자가 부를 때만 독립 작업을 클라우드 작업자 세션에 나눠 주고 PR을 검토·병합합니다.",
+            "사용자가 부를 때만 orchestrator 규칙대로 지휘하며 클라우드에서 돌릴 수 있는 작업은 클라우드 작업자에게, 이 컴퓨터가 필요한 작업은 로컬 작업자에게 맡깁니다.",
         ),
         "overclock" => (
             "Overclock workers",
