@@ -240,7 +240,7 @@ fn ui_3_continue_silences_the_session_until_its_reset() {
     let home = home.path();
     store(home, "claude", NOW, 3.0, 90.0);
     assert!(say(home, NOW).is_some());
-    let result = continue_session(home, SESSION, NOW + 10).unwrap();
+    let result = continue_session(home, SESSION, "claude", false, NOW + 10).unwrap();
     assert_eq!(result.exit_code, 0);
     assert_eq!(
         result.data.unwrap()["until_unix_seconds"],
@@ -269,10 +269,10 @@ fn ui_3_the_paid_question_needs_its_own_answer() {
     let home = home.path();
     store(home, "claude", NOW, 3.0, 90.0);
     assert!(say(home, NOW).is_some());
-    continue_session(home, SESSION, NOW).unwrap();
+    continue_session(home, SESSION, "claude", false, NOW).unwrap();
     store(home, "claude", NOW + 60, 0.0, 90.0);
     assert!(say(home, NOW + 60).unwrap().contains("paid credits"));
-    continue_session(home, SESSION, NOW + 61).unwrap();
+    continue_session(home, SESSION, "claude", false, NOW + 61).unwrap();
     assert_eq!(say(home, NOW + 3600), None);
 }
 
@@ -280,7 +280,7 @@ fn ui_3_the_paid_question_needs_its_own_answer() {
 fn ui_3_continue_before_any_reminder_lasts_until_the_first_reset() {
     let home = every_app("en");
     let home = home.path();
-    let result = continue_session(home, SESSION, NOW).unwrap();
+    let result = continue_session(home, SESSION, "claude", false, NOW).unwrap();
     assert_eq!(result.data.unwrap()["until_unix_seconds"], Value::Null);
     store(home, "claude", NOW, 10.0, 90.0);
     assert_eq!(say(home, NOW), None);
@@ -293,7 +293,7 @@ fn ui_3_continue_before_any_reminder_lasts_until_the_first_reset() {
     assert!(say(home, FIVE_HOUR_RESET + 60).is_some());
     // Without a global setup nothing is written.
     let empty = tempfile::tempdir().unwrap();
-    assert!(continue_session(empty.path(), SESSION, NOW).is_err());
+    assert!(continue_session(empty.path(), SESSION, "claude", false, NOW).is_err());
     assert!(!empty.path().join(".hive").exists());
 }
 

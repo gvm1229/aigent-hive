@@ -281,3 +281,92 @@ fn a_measured_value_past_the_line_still_refuses_in_a_terminal() {
         assert!(notice(&direct).is_none());
     }
 }
+
+/// A warning result as `hive usage check` builds it for `host`, before [`open_slots`].
+fn unmeasured_result(host: &str, cause: &str) -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "CheckUsage",
+        status: "success",
+        exit_code: 0,
+        code: "hive.usage-observation-warning",
+        message: String::new(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(json!({
+            "host_scope": host,
+            "threshold_enabled": true,
+            "observation_cause": cause,
+            "auto": {"allowed_slots": 0, "block": null, "effective": {"max_slots": 3}},
+        })),
+    }
+}
+
+fn select_every_host(fixture: &Fixture) {
+    let path = fixture.user.path().join(".hive/config/user-setup.yml");
+    let mut config: serde_json::Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["selected_hosts"] = json!(["codex", "claude", "antigravity"]);
+    fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
+}
+
+/// OV170-298 UG-6: Codex and Antigravity start automatic work without a measurement as Claude does,
+/// say so once each, and keep refusing damaged values, accounts without a limit and a current
+/// value past the line.
+#[test]
+fn ug_6_codex_and_antigravity_start_without_a_measurement() {
+    let fixture = korean_fixture();
+    select_every_host(&fixture);
+    let user = fixture.user.path();
+    let view = AutoView::from_threshold(Some(20));
+    let open = |host: &str, cause: &str| {
+        let mut result = unmeasured_result(host, cause);
+        open_slots(Some(user), SESSION, &view, &mut result);
+        result
+    };
+    for host in ["codex", "antigravity"] {
+        for cause in [
+            "no-measurement",
+            "sensor-unavailable",
+            "fallback-required",
+            "measurement-stale",
+            "window-missing",
+        ] {
+            let opened = open(host, cause);
+            assert!(unmeasurable(&opened), "{host} {cause}");
+            let auto = &opened.data.as_ref().unwrap()["auto"];
+            assert_eq!(auto["allowed_slots"], 3, "{host} {cause}");
+        }
+        for cause in [
+            "measurement-invalid",
+            "no-measurement-target",
+            "capture-failed",
+        ] {
+            assert!(!unmeasurable(&open(host, cause)), "{host} {cause}");
+        }
+        let line = start_notice(Some(user), &open(host, "no-measurement")).unwrap();
+        assert!(line.starts_with(LINE), "{line}");
+        assert_eq!(
+            start_notice(Some(user), &open(host, "no-measurement")),
+            None,
+            "{host}: only once"
+        );
+        let store = |age: u64| {
+            let stored = ToolReading::new(host, "test", now() - age)
+                .with_limit(Limit::FiveHour, 80.0, now() + 3_600)
+                .with_limit(Limit::Weekly, 3.0, now() + 86_400);
+            assert!(reading::write(user, &stored).unwrap());
+        };
+        store(3_600);
+        assert!(unmeasurable(&open(host, "no-measurement")), "{host}: old");
+        store(10);
+        let held = open(host, "no-measurement");
+        assert!(!unmeasurable(&held), "{host}: current");
+        assert!(held.data.as_ref().unwrap()["auto"]["block"].is_object());
+    }
+    // Claude still asks for a relay without evidence from its own shell.
+    assert!(!unmeasurable(&from_shell(None, || open(
+        "claude",
+        "no-measurement"
+    ))));
+}

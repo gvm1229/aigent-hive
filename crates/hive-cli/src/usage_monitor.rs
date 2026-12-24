@@ -6,6 +6,7 @@ mod preferences;
 pub(crate) mod reminder;
 pub(crate) mod review;
 mod sensor;
+pub(crate) mod session_choice;
 mod session_lines;
 mod state;
 mod status;

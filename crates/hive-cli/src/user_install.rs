@@ -12388,6 +12388,8 @@ mod tests {
                 relayed_max_slots: None,
                 structural_exception_hours: None,
                 wrap_up_reminder: None,
+                advice_enabled: None,
+                automatic_limit_enabled: None,
                 auto: None,
             },
             preference_decisions: BTreeMap::new(),

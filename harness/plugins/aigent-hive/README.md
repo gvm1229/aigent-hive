@@ -96,7 +96,9 @@ that the plugin's mod or the status line wrote, and `rate_limits` in the hook in
 Claude Code sends it. At or below a threshold, prompts and tools go on with a one-line notice.
 Only a call that starts a subagent or another session is judged: when a measured limit is at or
 below its threshold, that one call is refused until the limit resets, and the turn goes on. A
-missing reading lets it start. The hook stores no prompt or tool input and
+missing reading lets it start. You decide last: tell the agent to go ahead, and
+`hive usage monitor continue --session <id>` lets this session start more until the reset.
+`hive usage monitor set --automatic-limit off` ends the refusals, `--advice off` the notices. The hook stores no prompt or tool input and
 reads no credential. To stop it, set `HIVE_USAGE_MONITOR_HOOK=off` or disable the plugin.
 
 ## Wrap-up reminder (Claude Code)

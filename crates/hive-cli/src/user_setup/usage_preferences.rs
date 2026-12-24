@@ -38,6 +38,10 @@ pub(crate) struct UsageMonitorPreferences {
     pub(crate) auto: Option<AutoOverrides>,
     /// The wrap-up reminder's choices (OV170-258). `None` uses the defaults.
     pub(crate) wrap_up_reminder: Option<WrapUpReminder>,
+    /// Advice, notices to the session and the wrap-up reminder (OV170-298). `None` is on.
+    pub(crate) advice_enabled: Option<bool>,
+    /// Whether a crossed line holds back new automatic work. `None` is on.
+    pub(crate) automatic_limit_enabled: Option<bool>,
 }
 
 /// When Hive asks the AI agent to slow down, wrap up or ask about paid usage.
@@ -107,6 +111,10 @@ struct WirePreferences {
     auto: Option<AutoOverrides>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wrap_up_reminder: Option<WrapUpReminder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advice_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    automatic_limit_enabled: Option<bool>,
 }
 
 impl<'de> Deserialize<'de> for UsageMonitorPreferences {
@@ -184,6 +192,8 @@ impl<'de> Deserialize<'de> for UsageMonitorPreferences {
             structural_exception_hours: wire.structural_exception_hours,
             auto: wire.auto,
             wrap_up_reminder: wire.wrap_up_reminder,
+            advice_enabled: wire.advice_enabled,
+            automatic_limit_enabled: wire.automatic_limit_enabled,
         })
     }
 }
@@ -208,6 +218,8 @@ impl Serialize for UsageMonitorPreferences {
             structural_exception_hours: self.structural_exception_hours,
             auto: self.auto,
             wrap_up_reminder: self.wrap_up_reminder.clone(),
+            advice_enabled: self.advice_enabled,
+            automatic_limit_enabled: self.automatic_limit_enabled,
         }
         .serialize(serializer)
     }
@@ -228,6 +240,14 @@ impl UsageMonitorPreferences {
 
     pub(crate) fn wrap_up_reminder(&self) -> WrapUpReminder {
         self.wrap_up_reminder.clone().unwrap_or_default()
+    }
+
+    pub(crate) fn advice_on(&self) -> bool {
+        self.advice_enabled.unwrap_or(true)
+    }
+
+    pub(crate) fn automatic_limit_on(&self) -> bool {
+        self.automatic_limit_enabled.unwrap_or(true)
     }
 
     /// Whether the saved thresholds limit automatic work: the monitor and a threshold check are on.
@@ -286,7 +306,8 @@ impl UsageMonitorPreferences {
     }
 
     /// The weekly floor in force: the strictest of the `auto` floor, the saved weekly threshold
-    /// and a project threshold.
+    /// and a project threshold. The product's default floor never raises a threshold the user
+    /// set lower (OV170-298).
     pub(crate) fn weekly_floor(&self, host: &str, project_raise: Option<u8>) -> WeeklyFloor {
         let threshold = self
             .threshold(host, Limit::Weekly, None)
@@ -302,16 +323,21 @@ impl UsageMonitorPreferences {
             percent,
             source: FloorSource::Project,
         });
-        [threshold, project].into_iter().flatten().fold(
-            self.auto_weekly_floor(host),
-            |strictest, floor| {
+        let auto = self.auto_weekly_floor(host);
+        let start = match threshold {
+            Some(threshold) if auto.source == FloorSource::Default => threshold,
+            _ => auto,
+        };
+        [threshold, project]
+            .into_iter()
+            .flatten()
+            .fold(start, |strictest, floor| {
                 if floor.percent > strictest.percent {
                     floor
                 } else {
                     strictest
                 }
-            },
-        )
+            })
     }
 
     fn tool_auto(&self, host: &str) -> Option<AutoOverrides> {
