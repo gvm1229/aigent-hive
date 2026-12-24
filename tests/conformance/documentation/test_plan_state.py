@@ -22,7 +22,7 @@ def host_lines(**changes):
     return "".join(f"> Host {name}: {value}\n" for name, value in {**HOSTS, **changes}.items() if value)
 
 
-class PlanStateTests(unittest.TestCase):
+class PlanFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -50,6 +50,8 @@ class PlanStateTests(unittest.TestCase):
         p = self.write(relative, text)
         return "repo:" + relative + "#sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
 
+
+class PlanStateTests(PlanFixture):
     def test_crlf_and_lf_checkouts_give_one_digest(self):
         # `*.ps1 eol=crlf`: Windows checks out CRLF, Git stores LF; one commit, one digest.
         lf = b"Write-Host 'a'\nWrite-Host 'b'\n"
@@ -215,6 +217,27 @@ class PlanStateTests(unittest.TestCase):
         ):
             self.fragment(items)
             with self.assertRaises(policy.PlanError): policy.load_plan(self.root)
+
+    def test_completion_only_prerequisites_are_parsed_and_checked(self):
+        first = "- [ ] [A-001] first\n  - state: agent-owned\n"
+        self.fragment(first + "- [ ] [A-002] second\n  - state: agent-owned; completes-after: A-001\n"
+                      "- [ ] [A-003] third\n  - state: agent-owned; depends: A-001; completes-after: A-002\n")
+        criteria = policy.load_plan(self.root).criteria
+        self.assertEqual((criteria["A-002"].dependencies, criteria["A-002"].completes_after), ((), ("A-001",)))
+        self.assertEqual((criteria["A-003"].dependencies, criteria["A-003"].completes_after),
+                         (("A-001",), ("A-002",)))
+        for items, message in (
+            (first + "- [ ] [A-002] second\n  - state: agent-owned; depends: A-001; completes-after: A-001\n",
+             "invalid dependencies"),
+            ("- [ ] [A-001] first\n  - state: agent-owned; completes-after: A-009\n", "unknown dependency"),
+            ("- [ ] [A-001] first\n  - state: agent-owned; completes-after: A-002\n"
+             "- [ ] [A-002] second\n  - state: agent-owned; depends: A-001\n", "dependency cycle"),
+            (first + f"- [x] [A-002] second\n  - state: complete; completes-after: A-001; evidence: {self.evidence()}\n",
+             "incomplete dependency"),
+        ):
+            with self.subTest(message=message):
+                self.fragment(items)
+                with self.assertRaisesRegex(policy.PlanError, message): policy.load_plan(self.root)
 
     def test_check_is_read_only_and_generation_preserves_outside_bytes(self):
         before = {p: p.read_bytes() for p in self.root.rglob("*.md")}

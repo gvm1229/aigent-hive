@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) use hook::judge_stored;
+pub(crate) use hook::{hook_limits, judge_stored};
 pub(crate) use notice::{notify_passed_resets, notify_stored, record_reading_and_notify};
 #[cfg(test)]
 pub(crate) use notice::{
@@ -201,6 +201,49 @@ pub(crate) fn evaluate(
     } else {
         Verdict::Unknown("no-checked-limit-reported")
     }
+}
+
+/// `newer` with every limit it leaves out whose stored value is past the user's line and has not
+/// reset (OV170-240). Claude Code may leave out one limit on its own, and use inside a limit only
+/// grows, so the gap does not undo the crossing. An omitted value above the line is not kept.
+pub(crate) fn with_omitted_crossings(
+    config: &UserSetupConfig,
+    user_root: &Path,
+    newer: &ToolReading,
+    now: u64,
+) -> ToolReading {
+    let mut merged = newer.clone();
+    let tool = SelectedHost::Claude;
+    if newer.tool != tool.as_str() || Limit::ALL.iter().all(|limit| newer.limit(*limit).is_some()) {
+        return merged;
+    }
+    let Some(stored) = reading::read(user_root, tool.as_str()) else {
+        return merged;
+    };
+    let floors = effective_limits(&config.usage_monitor, tool);
+    let view = crate::usage_control::AutoView::from_preferences(
+        &config.usage_monitor,
+        "claude",
+        None,
+        None,
+    );
+    for limit in Limit::ALL {
+        let Some(value) = stored
+            .limit(limit)
+            .filter(|value| newer.limit(limit).is_none() && value.resets_at_unix_seconds > now)
+        else {
+            continue;
+        };
+        let mut alone = stored.clone();
+        alone.limits.retain(|name, _| name == limit.as_str());
+        if matches!(evaluate(&floors, Some(&alone), now), Verdict::Below(_))
+            || judge_stored(config, tool, Some(&alone), &view, now)
+                .is_some_and(|decision| decision.block.is_some())
+        {
+            merged.limits.insert(limit.as_str().to_owned(), *value);
+        }
+    }
+    merged
 }
 
 /// Read the authenticated global setup; `None` when there is none.

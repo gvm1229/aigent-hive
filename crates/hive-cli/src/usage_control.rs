@@ -926,7 +926,7 @@ fn capture_claude_folder(
     // OV170-180: the context reading is recorded before the usage windows are checked, because
     // a session without plan limits still has a context window. It never changes the capture.
     let session_context = statusline_context(target_path, parsed, now.as_secs());
-    let capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    let mut capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
     let binding = bind_runtime_session(
         &ParsedBinding {
             session_id: parsed.session_id.clone(),
@@ -937,6 +937,11 @@ fn capture_claude_folder(
         global_runtime,
         Some(&runtime),
     )?;
+    held::keep_omitted(&runtime, &binding, &mut capture, || {
+        read_effective_config(&inspected, user_root, Some("claude"))
+            .ok()
+            .map(|config| config.auto_view)
+    });
     let relative = claude_capture_path_for(&binding)?;
     let desired = serde_json::to_vec(&capture)
         .map_err(|error| AdapterError::Internal(format!("cannot encode capture: {error}")))?
@@ -5585,6 +5590,37 @@ usage_monitor:
             account_digest: None,
             user_root: Some(user.into()),
             host: Some("claude".into()),
+        }
+    }
+
+    /// OV170-240 A1: a capture that leaves out the weekly limit keeps the session's measured
+    /// crossing, and does not carry a value above the line.
+    #[test]
+    fn a_capture_that_leaves_out_a_limit_keeps_only_its_crossing() {
+        let user = claude_user_root();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        for (session, weekly_used, kept) in [("low", 97.0, true), ("healthy", 30.0, false)] {
+            let full = status_line_input(session, source.path(), Some((10.0, weekly_used)));
+            capture_from(user.path(), &full).unwrap();
+            let mut partial: Value = serde_json::from_slice(&full).unwrap();
+            partial["rate_limits"]
+                .as_object_mut()
+                .unwrap()
+                .remove("seven_day");
+            let recorded =
+                capture_from(user.path(), &serde_json::to_vec(&partial).unwrap()).unwrap();
+            let windows = &recorded.data.as_ref().unwrap()["windows"];
+            let expected = if kept {
+                json!(["session", "weekly"])
+            } else {
+                json!(["session"])
+            };
+            assert_eq!(*windows, expected, "{session}");
+            let checked = check(&source_check(source.path(), user.path(), session)).unwrap();
+            let block = &checked.data.as_ref().unwrap()["auto"]["block"];
+            assert_eq!(block.is_object(), kept, "{:?}", checked.data);
+            assert_eq!(checked.exit_code, 0);
         }
     }
 
