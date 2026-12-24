@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:docs/guides/directive-context-recovery.md#sha256:945cab54172231c66a27bcf4fdd3c124307df6010238648c5b24e5a8ba219514"
   - "repo:docs/research/0.11.0-test9-qualification.md#sha256:4c05f52a6dd64ad669afaece59e3d0e639400d7f4976cb62fcc6f70a9ddb27b6"
-  - "repo:docs/research/directive-context-host-acceptance-2026-09-27.md#sha256:670bb8023a7f655cfcc97ef67f01bf561e1b56e6a48436f760415513348f51d8"
+  - "repo:docs/research/directive-context-host-acceptance-2026-09-27.md#sha256:58d39b1926a59a53388273f754b2fae0fbbe370d3ad6191a69dddaf3cf27bf9a"
   - "repo:docs/research/directive-context-implementation-0.11.0.md#sha256:02c4b554a1692c34491a1ce1c17b53ebe52881184422df4c944cf357f7e5bd5d"
   - "repo:docs/research/directive-context-instrumented-tests-2026-09-26.md#sha256:08116eae0696735baab034f95bd39481ff91cd024bfd994c8995da46dcf28d19"
 links: [project-policy-enforcement]
@@ -26,4 +26,4 @@ status: active
 - Windows Codex·gpt-6-astra: 세 조건 각 5개 기준, 재개 3회·하위 작업 3개 확인
 - 추가 안내 입력 2,239→526토큰(76.5% 감소), 명령 p95 증가 0.10%
 - 예산 초과 실행의 실패 기록 유지, 관측된 제품 결과는 독립 오프라인 판정. 보편적 준수·과금 절감 보장 제외
-- 유지관리자 결정: 이 시험 예산 초과는 0.11.0 출시 차단 사유에서 제외, 측정 차이는 실제 사용에서 추가 관찰. 사용량 보호·향후 시험 예산의 면제 제외
+- 유지관리자 결정: 이 시험 예산 초과는 0.11.0 출시 차단 사유에서 제외, 측정 차이는 실제 사용에서 관찰. 사용량 모니터·향후 시험 예산의 면제 제외

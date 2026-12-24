@@ -36,7 +36,7 @@ harness for Claude, Codex and Antigravity. Agent directives are English; human d
 
 ## Read by phase
 
-First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md).
+First source action: [installed usage monitor](.agents/directives/07-installed-usage-guard.md).
 Then read only matching rows; linked references are conditional.
 Bare directive filenames mean `.agents/directives/`; other unlinked paths are repo-relative.
 

@@ -10,6 +10,7 @@ modules = [
   "tests.conformance.documentation.test_branch_name",
   "tests.conformance.documentation.test_branch_policy",
   "tests.conformance.documentation.test_plan_state",
+  "tests.conformance.documentation.test_plan_ready",
   "tests.conformance.documentation.test_dev_check",
   "tests.conformance.documentation.test_dev_install_script",
   "tests.conformance.documentation.test_docs_wiki",
@@ -20,6 +21,7 @@ modules = [
   "tests.conformance.documentation.test_markdown_links",
   "tests.conformance.documentation.test_public_stable_docs",
   "tests.conformance.documentation.test_product_rules",
+  "tests.conformance.documentation.test_removed_features",
   "tests.conformance.documentation.test_test_lanes",
   "tests.conformance.documentation.test_test_artifacts",
 ]
@@ -50,6 +52,7 @@ serial = [
 modules = [
   "tests.conformance.contracts.test_qualify_local_hosts",
   "tests.conformance.contracts.test_acceptance_workflow_has_no_version_pins",
+  "tests.conformance.contracts.test_cloud_database",
   "tests.conformance.contracts.test_legacy_bridge_transport",
   "tests.conformance.contracts.test_legacy_bridge_posix",
   "tests.conformance.contracts.test_setup_connection_loss",

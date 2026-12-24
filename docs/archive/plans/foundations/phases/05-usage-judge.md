@@ -1,4 +1,4 @@
-# Phase 5. Usage guard와 judge quorum — target `0.6.0`
+# Phase 5. Usage monitor와 judge quorum — target `0.6.0`
 
 > 상태: 완료 기록; 일반 goal 실행에서 load 제외
 

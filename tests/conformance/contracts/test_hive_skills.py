@@ -196,7 +196,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "Never guess a percentage",
             "Never install a fallback without explicit current-action acceptance",
             "never raw prompts or credentials",
-            "cannot clear an exhaustion halt",
+            "never stops a session or refuses work the user asked for",
         ):
             self.assertIn(rule, " ".join(core.split()))
 
@@ -369,6 +369,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "If the app can rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "
                 '"self"`), put `[orchestrator] ` before your own title once; leave it if already there',
                 "Codex and Antigravity titles stay unchanged",
+                # OV170-247: the Claude hook refuses a worker start without a ticket; claim and retry.
+                "A worker's brief must carry its ticket; one that writes nothing, the line `hive-slot: read-only`",
+                "refuses a start with neither (`hive.slot-ticket-required`): claim, add the ticket, start again",
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
@@ -409,7 +412,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "Finish what is already running; never cut it off",
             "Calling this Skill grants no new authority",
-            "A usage halt outranks it",
+            "Observed quota exhaustion outranks it",
             "Start no new plan item, worker, loop pass or scheduled task",
             "Never stop, kill or time out a running task to close sooner",
             "only the user may choose to cut it off",

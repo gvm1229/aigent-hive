@@ -7,7 +7,7 @@
 ## 범위
 
 - 기능 기준: `2cec0377748874748d126b6b55e59975a3f20a02`
-- 포함: 공개 `v0.9.1` 뒤 완료된 설치 product usage guard 단일 정본 전환과 CI 보정
+- 포함: 공개 `v0.9.1` 뒤 완료된 설치 product usage monitor 단일 정본 전환과 CI 보정
 - 추가 허용: version·release note·historical base·package metadata·시험·게시 계약
 - 필수 문서: root·번역 README, 설치 안내, 공개 HTML, npm README, plugin metadata,
   문서 색인·명령·version 예시

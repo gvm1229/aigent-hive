@@ -53,8 +53,10 @@ impl Cause {
     }
 }
 
-/// Names only what the evidence showed; `None` where another notice already says it.
-fn text(cause: Cause, korean: bool) -> Option<String> {
+/// Names only what the evidence showed; `None` where another notice already says it. In the
+/// desktop app a new worker still waits for the app's own usage answer, so the line says that
+/// there.
+fn text(cause: Cause, korean: bool, desktop: bool) -> Option<String> {
     let (reason, line) = if korean {
         (
             match cause {
@@ -62,7 +64,11 @@ fn text(cause: Cause, korean: bool) -> Option<String> {
                 Cause::OldVersion => return None,
                 Cause::NothingArrived => "이 세션에는 플러그인도 상태 줄도 사용량을 보내지 않음",
             },
-            "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음",
+            if desktop {
+                "Hive가 스스로 사용량을 잴 수 없음. 직접 시킨 일은 그대로 진행하고, 새 작업자를 시작할 때만 에이전트가 앱의 사용량 답을 Hive에 전달"
+            } else {
+                "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음"
+            },
         )
     } else {
         (
@@ -71,7 +77,11 @@ fn text(cause: Cause, korean: bool) -> Option<String> {
                 Cause::OldVersion => return None,
                 Cause::NothingArrived => "neither the plugin nor the status line sent usage for this session",
             },
-            "Usage cannot be measured on this screen, so automatic work is not stopped",
+            if desktop {
+                "Hive cannot measure usage by itself. Work you ask for goes on; only for a new worker does the agent hand Hive the app's usage answer"
+            } else {
+                "Usage cannot be measured on this screen, so automatic work is not stopped"
+            },
         )
     };
     Some(format!("{line} ({reason})."))
@@ -135,7 +145,8 @@ fn setup_notice(user_root: &Path) -> Option<String> {
         return None;
     }
     let config = relevant(user_root)?;
-    let line = text(setup_cause(user_root, || None)?, korean(&config))?;
+    let desktop = calling_shell().is_some_and(|shell| shell.desktop);
+    let line = text(setup_cause(user_root, || None)?, korean(&config), desktop)?;
     claim(user_root, "setup").then_some(line)
 }
 
@@ -262,7 +273,7 @@ pub(super) fn start_notice(user_root: Option<&Path>, result: &ActionResult) -> O
     if shown(&user_root, "first-use") {
         return None;
     }
-    let line = text(cause, korean(&load_config(&user_root)?))?;
+    let line = text(cause, korean(&load_config(&user_root)?), false)?;
     claim(&user_root, "first-use").then_some(line)
 }
 

@@ -42,6 +42,20 @@ The hook comes with the plugin; it does not change `~/.claude/settings.json`. It
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
 It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses.
 
+## Worker slot check (Claude Code)
+
+The usage monitor hook below first checks new worker sessions, whatever the usage settings are.
+A session registered as the orchestrator (`hive session slot takeover`) starts a worker only with
+the ticket of a claimed slot in its brief; otherwise that one start is refused with the claim
+command, and the turn goes on. A session that writes nothing carries the line
+`hive-slot: read-only` instead. Any other session is never refused; from its fourth start on you
+see a one-line notice. Cloud sessions, plain subagents and proposals you have not accepted do not
+count. Hive stores only the number of starts per session, in the project's slot record, and never
+the brief. A record it cannot read lets the start go on with a notice.
+`HIVE_USAGE_MONITOR_HOOK=off` turns this check off together with the usage hook. Codex encrypts a
+subagent's brief before hooks see it, and Antigravity documents no tool that opens a session, so
+neither has this check.
+
 ## Session title mark (Claude Code)
 
 The Claude Code manifest registers `hive session title-hook --stdin-json` for `UserPromptSubmit`.
@@ -79,11 +93,10 @@ plugin. Read a record with `hive run auto-handoff show --target <project> [--all
 The Claude Code manifest also registers `hive usage monitor hook --host claude` for
 `UserPromptSubmit` and for every tool (`PreToolUse`). It reads one stored usage reading
 that the plugin's mod or the status line wrote, and `rate_limits` in the hook input when
-Claude Code sends it. With the hard cap, when a checked limit is at or below its floor, the
-hook denies the tool, blocks the prompt and ends the turn, naming the tool, the limit, the
-reading's age and its source. Such a value counts until that limit resets, because use inside
-one window only grows. A missing reading, or one above the floor and older than 15 minutes,
-means "usage unknown" and never blocks. It stores no prompt or tool input and
+Claude Code sends it. At or below a threshold, prompts and tools go on with a one-line notice.
+Only a call that starts a subagent or another session is judged: when a measured limit is at or
+below its threshold, that one call is refused until the limit resets, and the turn goes on. A
+missing reading lets it start. The hook stores no prompt or tool input and
 reads no credential. To stop it, set `HIVE_USAGE_MONITOR_HOOK=off` or disable the plugin.
 
 ## Wrap-up reminder (Claude Code)

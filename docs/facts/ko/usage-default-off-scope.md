@@ -4,22 +4,22 @@ pair_id: usage-default-off-scope
 topic_slug: usage-default-off-scope
 language: ko
 counterpart: ../en/usage-default-off-scope.md
-title: "사용량 보호·대화형 CLI 범위"
+title: "사용량 모니터·대화형 CLI 범위"
 summary: "0.14.0 CLI 구현의 제한된 근거와 전체 운영체제·모델·공개 파일 수용 구분"
 tags: [guard, planning, usage]
 aliases: []
 sources:
   - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
   - "repo:docs/decisions/interactive-cli-0.14.0.md#sha256:40e381b151d7da2535c5c2c0a956202e26edb23567a081f4782b6c420939baf7"
-  - "repo:docs/plans/0.14.0-implementation.md#sha256:6156945bf5ddefbe7269030560097b261f3324ee77ae54b36df1940c80fb2160"
+  - "repo:docs/plans/0.14.0-implementation.md#sha256:383aebe4185a7df8757c43d571d0c3dae56dadda3117d2432ba602d7d7ee6060"
   - "repo:docs/research/cli-usage-settings-0.14.0.md#sha256:034834557a9dbd3d17cefec428610f01d8ee6b506510faa8ef2c03de2ca71cea"
   - "repo:docs/research/cli-user-settings-0.14.0.md#sha256:d801dafa224423f79b3352a6361e51eae439b5510b7c7f1c1cbd835d2cad3f6f"
   - "repo:docs/research/interactive-cli-0.14.0.md#sha256:ffd6dd3695c3ef9128e006d2191d93460fa177856b2c90c6621ce3c7ddc4297a"
-links: [usage-guard-stop-layers]
+links: []
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
 ---
 
-# 사용량 보호·대화형 CLI 범위
+# 사용량 모니터·대화형 CLI 범위
 
-0.14.0의 전역·프로젝트 로컬 설정, 공개0.13.1 첫 갱신 질문과 설정 출처 기록. 신규 자동 중단 비활성, 기존 활성·출처 불명의 CLI 재검토. 비대화형 갱신의 선택 보존·질문 보류. 제거 미리보기·확인·자료 보존, 전체 삭제 제외. 직접 CLI 모델 호출0회, AI 입력 감축·Luna 평가는 실제 계측 필요. 소스 구현과 제한된 CLI 근거 확보, 전체 OS·모델·공개 파일 수용 미완료. 다음 공개 시험0.14.0-test.1.
+0.14.0의 전역·프로젝트 로컬 설정, 공개0.13.1 첫 갱신 질문과 설정 출처 기록. 기존 활성·출처 불명의 CLI 재검토. 비대화형 갱신의 선택 보존·질문 보류. 제거 미리보기·확인·자료 보존, 전체 삭제 제외. 직접 CLI 모델 호출0회, AI 입력 감축·Luna 평가는 실제 계측 필요. 소스 구현과 제한된 CLI 근거 확보, 전체 OS·모델·공개 파일 수용 미완료. 다음 공개 시험0.14.0-test.1.

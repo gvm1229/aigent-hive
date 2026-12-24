@@ -1,0 +1,210 @@
+"""The cloud knowledge tables and functions on a real, disposable Postgres (OV170-273, SB-10).
+
+The Linux CI image contains Postgres, so a missing server fails there instead of skipping.
+Elsewhere set HIVE_TEST_POSTGRES_BIN to a folder with initdb, pg_ctl and psql.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+SQL = ROOT / "crates/hive-cli/src/knowledge/cloud/supabase.sql"
+SUFFIX = ".exe" if os.name == "nt" else ""
+# Supabase creates these roles and grants new objects in `public` to them by default.
+SUPABASE_ROLES = """
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+grant usage on schema public to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+"""
+
+
+def server_programs() -> Path | None:
+    chosen = os.environ.get("HIVE_TEST_POSTGRES_BIN")
+    folders = [Path(chosen)] if chosen else sorted(Path("/usr/lib/postgresql").glob("*/bin"), reverse=True)
+    return next((folder for folder in folders if (folder / f"initdb{SUFFIX}").is_file()), None)
+
+
+PROGRAMS = server_programs()
+MUST_RUN = sys.platform.startswith("linux") and os.environ.get("CI") == "true"
+
+
+def quoted(value: object) -> str:
+    return "'" + (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).replace("'", "''") + "'"
+
+
+def change(path: str, base: int = 0, content: str = "x", deleted: bool = False) -> dict:
+    return {"path": path, "collection_id": "user-root", "content": content, "sha256": "sha256:x",
+            "base_version": base, "deleted": deleted, "computer_id": "computer-1"}
+
+
+@unittest.skipUnless(PROGRAMS or MUST_RUN, "no Postgres server programs; set HIVE_TEST_POSTGRES_BIN")
+class CloudDatabaseConformance(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if PROGRAMS is None:
+            raise AssertionError("this CI image has no Postgres; the cloud database is untested")
+        cls.home = Path(tempfile.mkdtemp(prefix="hive-pg-"))
+        cls.addClassCleanup(shutil.rmtree, cls.home, ignore_errors=True)
+        cls.data = cls.home / "data"
+        cls.tool("initdb", "-D", str(cls.data), "-U", "owner", "-A", "trust", "-E", "UTF8", "--no-sync")
+        # Port 0 is not allowed, so a socket folder (POSIX) or a free port (Windows) is used.
+        cls.port = "54329"
+        listen = f"-k {cls.home} -c listen_addresses=''"
+        cls.host = str(cls.home)
+        if os.name == "nt":
+            import socket
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                cls.port = str(probe.getsockname()[1])
+            listen, cls.host = "-c listen_addresses=127.0.0.1", "127.0.0.1"
+        cls.tool("pg_ctl", "-D", str(cls.data), "-l", str(cls.home / "log"), "-w", "-o",
+                 f"-p {cls.port} {listen} -c fsync=off", "start")
+        cls.addClassCleanup(cls.tool, "pg_ctl", "-D", str(cls.data), "-m", "immediate", "-w", "stop")
+
+    @staticmethod
+    def tool(name: str, *arguments: str) -> None:
+        subprocess.run([str(PROGRAMS / f"{name}{SUFFIX}"), *arguments], check=True, timeout=120,
+                       stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+
+    def setUp(self):
+        self.database = "t_" + self._testMethodName[-40:]
+        self.sql(f"create database {self.database}", database="postgres")
+        if self.sql("select 1 from pg_roles where rolname = 'anon'") == "":
+            self.sql(SUPABASE_ROLES)
+        else:
+            self.sql(SUPABASE_ROLES.split("bypassrls;")[1])
+        self.install()
+
+    def run_sql(self, text: str, database: str | None = None) -> subprocess.CompletedProcess:
+        # `-c` sends the whole text as one request, as the Supabase CLI does.
+        return subprocess.run(
+            [str(PROGRAMS / f"psql{SUFFIX}"), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", self.host,
+             "-p", self.port, "-U", "owner", "-d", database or self.database, "-c", text],
+            capture_output=True, text=True, encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL,
+            env={**os.environ, "PGCLIENTENCODING": "UTF8"})
+
+    def sql(self, text: str, database: str | None = None) -> str:
+        done = self.run_sql(text, database)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def install(self) -> None:
+        self.sql(SQL.read_text(encoding="utf-8"))
+
+    def push(self, *items: dict) -> list[dict]:
+        return json.loads(self.sql(f"set role service_role; select public.hive_push({quoted(list(items))}::jsonb)"))
+
+    def pull(self, since: int = 0) -> list[dict]:
+        return json.loads(self.sql(f"set role service_role; select public.hive_pull({since})"))
+
+    def probe(self) -> dict:
+        return json.loads(self.sql("set role service_role; select public.hive_probe()"))
+
+    def test_changes_conflicts_and_deletions(self):
+        self.assertEqual([row["version"] for row in self.push(change("a", content="한글\n'\"\\"), change("b"))], [1, 2])
+        self.assertEqual(self.pull()[0]["content"], "한글\n'\"\\")
+        answers = self.push(change("a", 0), change("b", 2, "new"), change("b", 2, "again"))
+        self.assertEqual([row["status"] for row in answers], ["conflict", "stored", "conflict"])
+        self.push(change("a", 1, "", deleted=True))
+        self.assertEqual([(row["path"], row["version"], row["deleted"]) for row in self.pull(2)],
+                         [("b", 3, False), ("a", 4, True)])
+        self.assertNotIn("computer_id", self.pull()[0])
+        probe = self.probe()
+        self.assertEqual((probe["schema_version"], probe["min_client_schema"], probe["last_version"]), (1, 1, 4))
+        self.assertGreater(probe["database_bytes"], 0)
+
+    def test_a_missing_base_version_never_overwrites(self):
+        self.push(change("a"))
+        broken = change("a", content="lost")
+        del broken["base_version"]
+        self.assertEqual(self.push(broken)[0]["status"], "conflict")
+        self.assertEqual(self.pull()[0]["content"], "x")
+
+    def test_a_failed_batch_stores_nothing(self):
+        broken = {**change("b"), "sha256": None}
+        done = self.run_sql(f"set role service_role; select public.hive_push({quoted([change('a'), broken])}::jsonb)")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual((self.pull(), self.probe()["last_version"]), ([], 0))
+
+    def test_installing_again_keeps_the_data_and_a_newer_database_is_refused(self):
+        self.push(change("a"))
+        self.install()
+        self.assertEqual(self.pull()[0]["path"], "a")
+        self.sql("update public.hive_state set schema_version = 2")
+        done = self.run_sql(SQL.read_text(encoding="utf-8"))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("needs a newer Hive", done.stderr)
+
+    def test_only_the_secret_key_role_reaches_tables_and_functions(self):
+        self.push(change("a"))
+        statements = ["select * from public.hive_items", "select * from public.hive_state",
+                      "delete from public.hive_items", "select public.hive_probe()",
+                      "select public.hive_pull(0)", "select public.hive_push('[]')"]
+        for role in ("anon", "authenticated"):
+            for statement in statements:
+                done = self.run_sql(f"set role {role}; {statement}")
+                self.assertIn("permission denied", done.stderr, f"{role}: {statement}")
+        # Rights granted later by mistake still show nothing, because no row policy exists.
+        self.sql("grant select on public.hive_items to anon")
+        self.assertEqual(self.sql("set role anon; select count(*) from public.hive_items"), "0")
+
+    def test_pages_are_limited_by_count_and_size(self):
+        too_many = [change(f"n{index}") for index in range(501)]
+        done = self.run_sql(f"set role service_role; select public.hive_push({quoted(too_many)}::jsonb)")
+        self.assertIn("too many items", done.stderr)
+        self.sql("insert into public.hive_items select 'n' || n, 'user-root', 'x', 's', n, false, 'd' "
+                 "from generate_series(1, 501) n")
+        self.assertEqual([len(self.pull()), len(self.pull(500))], [500, 1])
+        self.sql("truncate public.hive_items; insert into public.hive_items select 'n' || n, 'user-root', "
+                 "repeat('x', case n when 1 then 9000000 else 4000000 end), 's', n, false, 'd' "
+                 "from generate_series(1, 4) n")
+        for since, versions in ((0, [1]), (1, [2, 3]), (3, [4]), (4, [])):
+            self.assertEqual([row["version"] for row in self.pull(since)], versions)
+
+    def test_a_reader_misses_nothing_while_four_computers_write(self):
+        failures: list[BaseException] = []
+
+        def write(computer: int) -> None:
+            try:
+                for index in range(25):
+                    self.push(change(f"{computer}/{index}/a"), change(f"{computer}/{index}/b"))
+            except BaseException as error:  # noqa: BLE001 - reported on the main thread
+                failures.append(error)
+
+        writers = [threading.Thread(target=write, args=(computer,)) for computer in range(4)]
+        for writer in writers:
+            writer.start()
+        seen, since = [], 0
+        while True:
+            finished = not any(writer.is_alive() for writer in writers)
+            page = self.pull(since)
+            seen += [row["path"] for row in page]
+            since = page[-1]["version"] if page else since
+            if finished and not page:
+                break
+        self.assertEqual(failures, [])
+        self.assertEqual((len(seen), len(set(seen)), since), (200, 200, 200))
+
+    def test_one_of_six_simultaneous_changes_to_a_path_wins(self):
+        self.push(change("a"))
+        results: list[str] = []
+        writers = [threading.Thread(target=lambda text=str(number): results.append(
+            self.push(change("a", 1, text))[0]["status"])) for number in range(6)]
+        for writer in writers:
+            writer.start()
+        for writer in writers:
+            writer.join()
+        self.assertEqual(sorted(results), ["conflict"] * 5 + ["stored"])
+
+
+if __name__ == "__main__":
+    unittest.main()

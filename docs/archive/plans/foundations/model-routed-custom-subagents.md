@@ -46,7 +46,7 @@
 - `explicit`: iterative·team·multi-goal criterion/goal terminal gate만. `implicit`: strict + material-risk route
 - 단순 질문·read-only·format-only·결정적 실패 제외. Tick·heartbeat·retry별 호출 금지
 - Existing·noninteractive 기본 `explicit`; 새 custom setup은 추론 금지
-- Dispatch 전 usage guard. Strict gate 제한은 성공 우회 없이 pending·usage-limited
+- Dispatch 전 usage monitor. Strict gate 제한은 성공 우회 없이 pending·usage-limited
 - Agent는 verdict만 생성. 외부 signer가 private key를 소유하고 Hive는 bound signature·quorum 검증
 
 ## `hive-custom-subagent-create` 대화 계약

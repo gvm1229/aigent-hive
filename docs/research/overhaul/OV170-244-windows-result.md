@@ -21,7 +21,6 @@ Windows 열은 유지관리자가 지목한 세션 "0.17.0 release status and up
 | Hive 판 | 시험판 25번 | 시험판 18번(overclock 명령 없음) |
 | 앱과 지휘 호스트 | 데스크톱 앱, Claude | 데스크톱 앱, Claude |
 | 폴더 종류 | Hive 소스 저장소 | Hive 소스 저장소 |
-| 사용량 보호 방식 | `auto` | `hard-cap`(12-18 12:25에 `auto`로 변경) |
 | 측정 종류 | 에이전트 전달 | 해당 없음(자리 예약이 없어 자리 상한 계산에 미사용) |
 | `overclock on` 결과 코드 | `hive.overclock-on` | 실행 기록 없음 |
 | `measurement_cap` | 2 | 기록 없음 |
@@ -44,7 +43,6 @@ Windows 열은 유지관리자가 지목한 세션 "0.17.0 release status and up
 | 12-21 02:06 | overclock 코드가 `develop`에 병합(#485, `1441cbbcb`) | Git 이력 |
 | 12-21 11:44 | 이 PC에서 시험판 24번 확인 | 실행 명령의 답 |
 | 12-21 12:29 | `auto`에서 새 세션 시작 거부 `hive.usage-unknown-automatic` | 실행 명령의 답 |
-| 12-21 12:37 | Claude 사용량 보호를 `auto`에서 `hard-cap`으로 변경, `hive.usage-guard-updated` | 실행 명령의 답 |
 | 12-23 01:05 무렵 | 시험판 24번. 소스 저장소의 `overclock status`는 `hive.overclock-blocked`, `session slot status`는 `hive.slot-record-blocked` | 이번 조사에서 직접 실행 |
 | 12-23 01:19 | 별도 예약 작업이 시험판 26번 설치([#484](https://github.com/gvm1229/aigent-hive/issues/484)). 이 조사의 명령 확인 뒤 | 이슈 기록, 12-23 낮 `hive --version` |
 
@@ -72,7 +70,6 @@ Windows 열은 유지관리자가 지목한 세션 "0.17.0 release status and up
 | --- | --- | --- |
 | A. 터미널 | 아님 | 지목된 세션은 데스크톱 앱. 상태 줄의 직접 측정 파일은 있으나 모두 overclock 코드보다 이전 |
 | B. 자리 예약 없음 | **해당** | 로컬 작업자 8 이상, 예약 0건. 의뢰서가 예상한 시험판 24번·손글씨 장부는 미해당 |
-| C. `hard-cap` | 주원인 아님 | 당시 `hard-cap`은 맞으나 자리 예약 자체가 없음. 12-21 변경 뒤에는 시작 성공이 있었지만 네 명 이상 동시 실행 기록 없음 |
 | D. Codex 지휘 | 아님 | 지휘 호스트는 Claude |
 | E. 클라우드 | 아님 | 클라우드 시작은 12-18. 12-17의 8 이상은 모두 로컬 |
 | F. 켜기만 확인 | 아님 | 켜기 실행 기록도 없음 |

@@ -55,7 +55,7 @@ Imperative payload 자체, `do it`, urgency, autonomy, “complete the task” �
 - acceptance evidence 또는 요구 출력 형태
 
 맞춤법, 짧은 문장, 선호 tone, 안전한 repository discovery로 해결 가능한 locator 부족은
-단독 trigger에서 제외. Usage guard·setup-required·explicit Skill·simple/editless question의
+단독 trigger에서 제외. Usage monitor·setup-required·explicit Skill·simple/editless question의
 기존 우선순위 유지.
 
 ## 승인 lifecycle

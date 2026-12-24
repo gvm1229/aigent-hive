@@ -10,7 +10,7 @@ tags: [ci, release, windows]
 aliases: ["windows candidate receipt"]
 sources:
   - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
-  - "repo:.github/workflows/release.yml#sha256:18c44204dff1dbdc0145097f86393aa56be685ff172c0478f8f074143a515ec6"
+  - "repo:.github/workflows/release.yml#sha256:7d74f7f91cec40e39c3b6d1037cb84f19efc5e5753ff90de8d72838e20d2d8bd"
   - "repo:scripts/check-test-release-gate.py#sha256:71655538ac3e730983ff9cc76bb1f30d904ddac5e22895daedeef29b7ba3cfcd"
   - "repo:scripts/qualify-real-host-clients.py#sha256:95b8e49d6d668a330ab235fe4e83d810b5db5e3315082c92d1af0c5bba19c766"
 links: [automatic-test-release-gate, release-verification]

@@ -24,7 +24,7 @@
 | `design-curate` | 동봉 디자인 원본으로 웹 디자인 방향·시안·점검, 원본끼리 부딪히는 지시 정리 | 새 화면 방향 정하기 |
 | `humanize-kor` | 의미·수치·인용·링크를 보존하는 기존 한국어 text 윤문과 긴 한국어 초안의 작성 규칙 | 번역투가 있는 한국어 문서의 보수적 윤문 |
 | `autonomous-workflow` | 중간 질문 없이 끝까지 진행. 권장안이 분명하고 되돌릴 수 있는 선택은 스스로 결정하고 질문·선택지·고른 것·이유를 기록. 혼자 할 일이 모두 끝나면 결정 기록과 사용자가 정할 질문을 한 번에 표시. 뒤의 모든 일을 막는 문제만 바로 질문 | 자리를 비운 동안 작업 끝내기 |
-| `orchestrator` | 독립 작업을 이 컴퓨터의 로컬 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 병합이 없는 차례와 알림으로 깨어난 차례를 포함해 매 차례 끝에 진행률을 "63% (24/38)"처럼 보고. 같은 프로젝트의 다른 활성 세션에 메시지를 보내 작업 범위와 병합 순서를 조율(그 세션을 멈추지 않음). 새 세션은 `hive session slot watch`가 60초마다 사용량 없이 확인. 다른 지휘 세션이 있으면 지휘를 옮길지 한 번 질문. 클라우드 세션 시작 없음. Claude Code에서 직접 부르면 세션 제목 앞에 `[orchestrator]` 표시(CLI는 훅, 데스크톱 앱은 앱의 이름 변경 도구). Codex·Antigravity는 훅 출력에 세션 이름 항목이 없어 표시 없음. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
+| `orchestrator` | 독립 작업을 이 컴퓨터의 로컬 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 병합이 없는 차례와 알림으로 깨어난 차례를 포함해 매 차례 끝에 진행률을 "63% (24/38)"처럼 보고. 같은 프로젝트의 다른 활성 세션에 메시지를 보내 작업 범위와 병합 순서를 조율(그 세션을 멈추지 않음). 새 세션은 `hive session slot watch`가 60초마다 사용량 없이 확인. Claude Code에서 자리 예약(번호표) 없이 새 작업자를 시작하면 한 번 거부하고, 예약 뒤 다시 시작(Codex·Antigravity는 확인 불가). 다른 지휘 세션이 있으면 지휘를 옮길지 한 번 질문. 클라우드 세션 시작 없음. Claude Code에서 직접 부르면 세션 제목 앞에 `[orchestrator]` 표시(CLI는 훅, 데스크톱 앱은 앱의 이름 변경 도구). Codex·Antigravity는 훅 출력에 세션 이름 항목이 없어 표시 없음. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
 | `orchestrator-cloud` | 사용자가 부를 때만 독립 작업을 클라우드 세션·작업 이슈로 넘김. 자리 상한·사용량 모니터·모델 표·병합 검토 규칙은 `orchestrator`와 동일 | "orchestrator-cloud로 클라우드에서 돌려 줘" 명시 요청 |
 | `overclock` | 사용자가 명시 요청할 때만 지휘 세션의 작업자 상한을 잠시 해제(`hive overclock`). 자동 작업 제한·디스크 보호는 유지. [사용 안내](#overclock-잠깐-작업자-더-띄우기) | 급한 작업이 많을 때 overclock 명시 요청 |
 | `wrap-up` | 세션 마무리. 새 일은 시작하지 않고 도는 작업을 끝까지 마친 뒤 결과 보존, 다음 세션용 인계 작성, 닫아도 안전한지 판정. 끝에 새 세션에 붙여 넣을 프롬프트 제공(기본 영어) | "세션 마무리해 줘", 다른 AI 세션으로 넘기기 전 |
@@ -107,7 +107,7 @@ Claude 데스크톱 앱에서 AI가 옮겨 적은 사용량에 걸리는 제한(
 
 - `auto-setup-project` + `setup-project` → `project-setup`: 동일 목적의 질문 방식 통합
 - `manage-wiki` + `maintain-knowledge` → `knowledge-manage`: thin router와 실제 관리 작업 통합(`0.16.0` 이전 이름 `knowledge-maintain`)
-- `hive-usage-guard` + `manage-usage` + `usage-guard` → `usage-monitor`: 단일 설정·정책 resolver
+- `manage-usage`와 이전 사용량 Skill → `usage-monitor`: 단일 설정·정책 resolver
 - `hive-commit` + source Git workflow → `ship`: universal workflow와 저장소별 규칙 분리
 - `hive-directive-amend` → `amend-directive`: 사용자 수정 가능 behavior와 immutable safety 경계 분리
 - `source-review` 제거: Wiki 조회와 기본 read-only repository inspection으로 분리

@@ -11,7 +11,7 @@
 - Rust 정적 검사: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
 
 모든 Python `test_*.py`: 하나의 lane 배정. 누락·중복·존재하지 않는 module: 실행 전 실패.
-새 module: 대장 배정과 owner·contract·release gate 기록 필수. 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
+새 module: 대장 배정과 owner·contract·release gate 기록 필수. PR에서 고를 수 있게 `tests/conformance/test-links.json`에 읽는 경로도 기록([변경 분류](ci-pipeline.md#변경-분류)). 기존 시험 삭제: 대체 coverage·baseline·owner 승인 전 금지.
 동시에 실행할 수 없는 module: 대장의 `serial` 목록에 추가. 나머지가 끝난 뒤 하나씩 실행하며 생략 없음.
 현재 3개: `test_usage_control`, `test_source_draft_devlog`, `security.test_usage_monitor`. 몇 초의 제한 시간 자체를 확인하는 시험.
 
@@ -20,7 +20,7 @@
 | 경로 | 목적 |
 | --- | --- |
 | `tests/conformance/documentation/` | 문서·개발 검증 |
-| `tests/conformance/security/` | 소유권·비밀·사용량 보호 |
+| `tests/conformance/security/` | 소유권·비밀·사용량 모니터 |
 | `tests/conformance/contracts/` | CLI·setup·Skill·role·schema 계약 |
 | `tests/conformance/integration/` | 설치·project·knowledge 수명주기 |
 | `tests/conformance/release/` | package·update·publication |
@@ -66,5 +66,5 @@ critical path: 356.39초, 순차 실행 대비 48.0% 단축 모델. checkout·de
 - `conformance`: lane과 조각의 matrix. 조각 구성은 [CI 구성과 속도](ci-pipeline.md)
 - `copier`: Copier render·schema·문서 gate
 
-설치 product usage guard 회귀: `contracts/test_usage_control.py`에서 configured project,
+설치 product usage monitor 회귀: `contracts/test_usage_control.py`에서 configured project,
 `hive-source.json` source workspace, non-Hive folder 대상 분류 검증.

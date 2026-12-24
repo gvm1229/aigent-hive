@@ -59,7 +59,7 @@
 - SGM-006: 제품 바이트 수정으로 test.8 후보·공개·세 운영체제 수용 필요. 같은 0.11.1 진행 승인 범위에서 보존 갱신·공식 결합 적용 재검증, 새 사용자 의미 변경은 제외
 - test.7 실패 당시 WProject 원복 확인; test.8 공식 적용 완료, 수동 소유권 변경·강제 파일 삭제·안전 검사 우회 없음
 
-- 공개 수용 보강: `scripts/qualify-skill-delivery-public-test.py`에 usage-guard 부속 자료의 플러그인 비활성 복원·재활성 정리 사례 추가. 기존 test.7의 격리 재현 실패와 수정 개발 빌드의 통과를 대조, 다음 공개 test.8의 세 운영체제에서 반복
+- 공개 수용 보강: `scripts/qualify-skill-delivery-public-test.py`에 usage-monitor 부속 자료의 플러그인 비활성 복원·재활성 정리 사례 추가. 기존 test.7의 격리 재현 실패와 수정 개발 빌드의 통과를 대조, 다음 공개 test.8의 세 운영체제에서 반복
 
 - [부속 폴더 회귀 수정과 검증](../../research/skill-resource-cleanup-0.11.1.md)
 

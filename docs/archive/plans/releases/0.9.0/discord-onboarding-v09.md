@@ -6,7 +6,7 @@
 
 ## 목표
 
-- usage guard 중단의 선택형 Discord outbound 알림
+- usage monitor 중단의 선택형 Discord outbound 알림
 - 전역 설정 안의 webhook 환경 변수 안내·검증·시험 알림
 - 프로젝트·run·요청 요약·진행 상태를 구분하는 안전한 알림
 - README와 release bundle의 접근 가능한 단일 HTML 안내
@@ -25,10 +25,10 @@
 - [x] [DIS9-001] Discord·Notion integration gap 감사와 위협 모델 기록
   - Evidence: `DNI-001`, `ADR-0018`, `docs/research/discord-notion-host-integrations.md`
 - [x] [DIS9-002] `user-setup` catalog·schema에 Discord opt-in·환경 변수 이름·prompt privacy mode의 typed migration 추가
-- [x] [DIS9-003] usage guard opt-in 뒤 webhook 생성 안내·환경 변수 이름 검증·단일 시험 알림과 비밀 없는 중단 재개 기록 구현
+- [x] [DIS9-003] usage monitor opt-in 뒤 webhook 생성 안내·환경 변수 이름 검증·단일 시험 알림과 비밀 없는 중단 재개 기록 구현
 - [x] [DIS9-004] 재설정의 Discord on/off·환경 변수 교체·`전체 검토|선택 항목 검토|중단한 단계부터 계속` 동작 구현
-  - `선택 항목 검토` 시작 시 모든 전역 설정과 각 하위 설정의 짧은 목적을 항목별 한 줄 목록으로 먼저 표시. `사용량 보호` 하위에는 사용 여부·중단 기준·CodexBar 대체 수단·Discord 알림 사용 여부·webhook 환경 변수 이름·요청 공개 범위 포함
-- [x] [DIS9-005] usage halt snapshot에 안전한 project identity·run ID·요청 요약·checkpoint reference 결합과 cross-project binding 차단 구현
+  - `선택 항목 검토` 시작 시 모든 전역 설정과 각 하위 설정의 짧은 목적을 항목별 한 줄 목록으로 먼저 표시. `사용량 모니터` 하위에는 사용 여부·중단 기준·CodexBar 대체 수단·Discord 알림 사용 여부·webhook 환경 변수 이름·요청 공개 범위 포함
+- [x] [DIS9-005] usage snapshot에 안전한 project identity·run ID·요청 요약·checkpoint reference 결합과 cross-project binding 차단 구현
 - [x] [DIS9-006] canonical plan/run 기반 진행 상태 reducer와 분모 없는 작업의 truthful unknown 표현 구현
 - [x] [DIS9-007] Discord payload schema·human message에 project·request·progress·resume context, redaction·size limit 구현
   - `interface_language`와 일치하는 English 또는 한국어만 사용. 같은 알림 안의 언어 혼합 금지

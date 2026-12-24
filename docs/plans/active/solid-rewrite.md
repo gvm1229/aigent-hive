@@ -48,7 +48,7 @@ SOLID를 기계적으로 쓰면 작은 파일·작은 인터페이스가 수백 
 
 | 용도 | 출처 | 이 계획에서 |
 | --- | --- | --- |
-| 시험 | mattpocock `tdd` | **새 동작에만** TDD(명령 표, 사용량 보호 수정, 결함 수정). 공개 인터페이스에서만 시험, 시험할 교체 지점은 영역마다 유지관리자와 한 번에 확인, 세로 조각, 빨강 먼저. 구조 변경은 빨강이 없으므로 TDD가 아니라 특성 시험 아래에서 함 |
+| 시험 | mattpocock `tdd` | **새 동작에만** TDD(명령 표, 사용량 모니터 수정, 결함 수정). 공개 인터페이스에서만 시험, 시험할 교체 지점은 영역마다 유지관리자와 한 번에 확인, 세로 조각, 빨강 먼저. 구조 변경은 빨강이 없으므로 TDD가 아니라 특성 시험 아래에서 함 |
 | 디버깅 | mattpocock `diagnosing-bugs` | 결함은 "빨갛게 될 수 있는 빠른 명령 하나"부터, 가설 3–5개, 정답 가설은 PR에 기록, `[DEBUG-xxxx]` 표시 후 제거. 올바른 교체 지점이 없으면 그것 자체를 구조 문제로 기록 |
 | 나쁜 관행 찾기 | mattpocock `improve-codebase-architecture` | 실제 흐름대로: 변경 많은 곳을 훑어 후보 보고서 → 유지관리자 선택 → 깊게 따져 묻기. 거절 이유가 중요하면 ADR. 결과를 하지 말 것 목록에 |
 | 설계 어휘 | mattpocock `codebase-design` | module·interface·depth·seam·adapter·leverage·locality 그대로. `GLOSSARY.md` 새로. 시험은 "덧대지 말고 교체"(replace, don't layer) |
@@ -72,7 +72,7 @@ SOLID를 기계적으로 쓰면 작은 파일·작은 인터페이스가 수백 
 | 4. 뜨거운 곳 순서대로 | 크기 × 변경 횟수 순: `user_install` → `user_setup`·`interactive` → `hive-render` → `knowledge` → `project_upgrade` → `usage_control` → 나머지 1,000줄 넘는 파일. 영역마다 3.2 순서 | 그 영역의 하지 말 것 위반 0, 파일 톱니 통과 | 대부분 클라우드, 설치·갱신 경로는 이 PC 최종 확인 |
 | 5. 쉬운 설치 구현 | 1단계 목표대로 | 새 PC에서 명령 하나 + `doctor` 초록 | 이 PC + 새 계정·VM |
 
-사용량 보호의 급한 수정(끊긴 선 3개, 모름이면 통과)은 이 계획과 별개로 0.17.0에 작은 수정으로 넣는다([사용량 계획](usage-measurement-and-variability-audit.md) 3.4).
+사용량 모니터의 급한 수정(끊긴 선 3개, 모름이면 통과)은 이 계획과 별개로 0.17.0에 작은 수정으로 넣는다([사용량 계획](usage-measurement-and-variability-audit.md) 3.4).
 
 ### 3.2 한 영역을 바꾸는 순서
 
