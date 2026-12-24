@@ -40,7 +40,7 @@
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–102`, `OV170-195` | 정식판 전 수정 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
-| [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241`, `OV170-305` | 업데이트 경로 감사 결함 |
+| [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241`, `OV170-305`, `OV170-307` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252,260` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108`, `OV170-242` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |

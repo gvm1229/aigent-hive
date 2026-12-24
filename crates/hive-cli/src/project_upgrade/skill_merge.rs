@@ -188,7 +188,7 @@ impl SkillMergeRequest {
     }
 }
 
-fn skill_name(bytes: &[u8]) -> Option<String> {
+pub(super) fn skill_name(bytes: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?.replace("\r\n", "\n");
     let header = text.strip_prefix("---\n")?.split_once("\n---\n")?.0;
     let metadata: serde_yaml::Value = serde_yaml::from_str(header).ok()?;
