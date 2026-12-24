@@ -262,7 +262,7 @@ fn an_answer_that_does_not_match_the_sent_changes_is_refused() {
 /// The limits and the version live in Rust and in SQL; they must stay equal.
 #[test]
 fn the_installed_sql_matches_the_client_limits() {
-    use super::super::store::{CLOUD_SCHEMA_VERSION, MAX_BATCH_BYTES};
+    use super::super::store::{CLOUD_SCHEMA_VERSION, MAX_BATCH_BYTES, MAX_BATCH_ITEMS};
     for text in [
         format!("jsonb_array_length(items) > {MAX_BATCH_ITEMS}"),
         format!("order by version limit {MAX_BATCH_ITEMS}"),

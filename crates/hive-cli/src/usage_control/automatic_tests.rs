@@ -76,7 +76,7 @@ fn owner<'a>(
 fn set_stop_percent(fixture: &Fixture, percent: u8) {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_monitor"]["stop_remaining_percent"] = json!(percent);
+    config["usage_monitor"]["threshold_remaining_percent"] = json!(percent);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 

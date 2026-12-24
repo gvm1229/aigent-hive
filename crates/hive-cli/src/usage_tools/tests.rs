@@ -23,7 +23,7 @@ fn root_with(hosts: &[&str], extra: &str) -> tempfile::TempDir {
     fs::write(
         config.join("user-setup.yml"),
         format!(
-            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n{hosts}skills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n{extra}  discord:\n    enabled: true\n    default_channel_id: '100000000000000001'\n    request_privacy: summary\n    message_fields:\n      - project\n"
+            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n{hosts}skills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n{extra}  discord:\n    enabled: true\n    default_channel_id: '100000000000000001'\n    request_privacy: summary\n    message_fields:\n      - project\n"
         ),
     )
     .unwrap();
@@ -72,7 +72,7 @@ fn spec1_every_selected_tool_is_guarded_not_only_one_primary() {
 fn spec2_single_threshold_migrates_losslessly_into_both_limits_of_every_tool() {
     let root = root_with(
         &["codex", "claude", "antigravity"],
-        "  host_windows:\n    claude:\n      five_hour_limit: true\n      windows: weekly\n      weekly_stop_remaining_percent: 30\n",
+        "  host_windows:\n    claude:\n      five_hour_limit: true\n      windows: weekly\n      weekly_threshold_remaining_percent: 30\n",
     );
     let prefs = preferences_of(root.path());
     // The single threshold (20) fills both limits of a tool without older per-app choices.
@@ -103,7 +103,7 @@ fn spec2_single_threshold_migrates_losslessly_into_both_limits_of_every_tool() {
         (codex.five_hour, codex.weekly, codex.origin),
         (Some(15), Some(25), "tools")
     );
-    assert_eq!(prefs.stop_remaining_percent, 20);
+    assert_eq!(prefs.threshold_remaining_percent, 20);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
         json!({"five_hour_remaining_percent":20,"weekly_remaining_percent":35})
     );
     // The older single threshold stays stored; other tools keep migrating from it.
-    assert_eq!(stored["usage_monitor"]["stop_remaining_percent"], 20);
+    assert_eq!(stored["usage_monitor"]["threshold_remaining_percent"], 20);
     assert!(stored["usage_monitor"]["tools"].get("codex").is_none());
     // The same value again changes nothing.
     let again =
@@ -1264,7 +1264,10 @@ fn ov170_247_the_slot_check_refuses_whatever_the_usage_settings_are() {
     let mut roots = vec![no_setup];
     for (from, to) in [
         ("", ""),
-        ("  enabled: true\n  stop", "  enabled: false\n  stop"),
+        (
+            "  enabled: true\n  threshold",
+            "  enabled: false\n  threshold",
+        ),
         ("percent: 20\n", "percent: 20\n  mode: hard-cap\n"),
     ] {
         let root = all_hosts();

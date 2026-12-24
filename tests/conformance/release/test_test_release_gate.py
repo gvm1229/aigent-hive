@@ -418,7 +418,9 @@ class WindowsCandidateCheckScript(unittest.TestCase):
 
         def hive_step(_hive, arguments, _root, _clean):
             text = Path(arguments[4]).read_text(encoding="utf-8")
-            tried.append(next(key for key in ("usage_monitor", "usage_guard") if f"\n{key}:\n" in text))
+            names = (("usage_monitor", "threshold_remaining_percent"), ("usage_guard", "stop_remaining_percent"))
+            tried.append(next(group for group, percent in names
+                              if f"\n{group}:\n  enabled: true\n  {percent}: 20\n" in text))
             passed = tried[-1] == known
             return {"result": "pass" if passed else "fail", "code": "ok" if passed else other_code}
 

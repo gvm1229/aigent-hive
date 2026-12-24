@@ -8508,7 +8508,7 @@ mod tests {
             .insert("/project_name".to_owned(), decision.clone());
         let inherited = PreferenceDecision::new(
             &hive_core::preferences::inheritance_declaration(
-                "/usage_monitor/stop_remaining_percent",
+                "/usage_monitor/threshold_remaining_percent",
             )
             .unwrap(),
             DecisionOrigin::Inherited,

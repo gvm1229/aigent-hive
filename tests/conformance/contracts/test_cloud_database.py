@@ -1,4 +1,6 @@
-"""The cloud knowledge tables and functions on a real, disposable Postgres (OV170-273, SB-10).
+"""The cloud knowledge tables and functions on a real, disposable Postgres (OV170-273, OV170-278).
+
+Every shared check runs once with the Supabase rights and once with the Neon rights.
 
 The Linux CI image contains Postgres, so a missing server fails there instead of skipping.
 Elsewhere set HIVE_TEST_POSTGRES_BIN to a folder with initdb, pg_ctl and psql.
@@ -14,7 +16,7 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-SQL = ROOT / "crates/hive-cli/src/knowledge/cloud/supabase.sql"
+CLOUD = ROOT / "crates/hive-cli/src/knowledge/cloud"
 SUFFIX = ".exe" if os.name == "nt" else ""
 # Supabase creates these roles and grants new objects in `public` to them by default.
 SUPABASE_ROLES = """
@@ -34,6 +36,7 @@ def server_programs() -> Path | None:
 
 
 PROGRAMS = server_programs()
+NO_SERVER = "no Postgres server programs; set HIVE_TEST_POSTGRES_BIN"
 MUST_RUN = sys.platform.startswith("linux") and os.environ.get("CI") == "true"
 
 
@@ -46,8 +49,10 @@ def change(path: str, base: int = 0, content: str = "x", deleted: bool = False) 
             "base_version": base, "deleted": deleted, "computer_id": "computer-1"}
 
 
-@unittest.skipUnless(PROGRAMS or MUST_RUN, "no Postgres server programs; set HIVE_TEST_POSTGRES_BIN")
-class CloudDatabaseConformance(unittest.TestCase):
+class DatabaseServer(unittest.TestCase):
+    provider = "supabase"
+    caller = "service_role"
+
     @classmethod
     def setUpClass(cls):
         if PROGRAMS is None:
@@ -76,13 +81,19 @@ class CloudDatabaseConformance(unittest.TestCase):
                        stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
 
     def setUp(self):
-        self.database = "t_" + self._testMethodName[-40:]
+        self.database = self.new_database(self._testMethodName[-40:])
+        self.install()
+
+    def new_database(self, name: str) -> str:
+        self.database = f"t_{name}"
         self.sql(f"create database {self.database}", database="postgres")
+        if self.provider != "supabase":
+            return self.database
         if self.sql("select 1 from pg_roles where rolname = 'anon'") == "":
             self.sql(SUPABASE_ROLES)
         else:
             self.sql(SUPABASE_ROLES.split("bypassrls;")[1])
-        self.install()
+        return self.database
 
     def run_sql(self, text: str, database: str | None = None) -> subprocess.CompletedProcess:
         # `-c` sends the whole text as one request, as the Supabase CLI does.
@@ -97,17 +108,24 @@ class CloudDatabaseConformance(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
+    def install_text(self) -> str:
+        return "".join((CLOUD / name).read_text(encoding="utf-8") for name in ("schema.sql", f"{self.provider}.sql"))
+
     def install(self) -> None:
-        self.sql(SQL.read_text(encoding="utf-8"))
+        self.sql(self.install_text())
 
     def push(self, *items: dict) -> list[dict]:
-        return json.loads(self.sql(f"set role service_role; select public.hive_push({quoted(list(items))}::jsonb)"))
+        return json.loads(self.sql(f"set role {self.caller}; select public.hive_push({quoted(list(items))}::jsonb)"))
 
     def pull(self, since: int = 0) -> list[dict]:
-        return json.loads(self.sql(f"set role service_role; select public.hive_pull({since})"))
+        return json.loads(self.sql(f"set role {self.caller}; select public.hive_pull({since})"))
 
     def probe(self) -> dict:
-        return json.loads(self.sql("set role service_role; select public.hive_probe()"))
+        return json.loads(self.sql(f"set role {self.caller}; select public.hive_probe()"))
+
+
+class SharedChecks:
+    """What must hold for every provider."""
 
     def test_changes_conflicts_and_deletions(self):
         self.assertEqual([row["version"] for row in self.push(change("a", content="한글\n'\"\\"), change("b"))], [1, 2])
@@ -131,7 +149,7 @@ class CloudDatabaseConformance(unittest.TestCase):
 
     def test_a_failed_batch_stores_nothing(self):
         broken = {**change("b"), "sha256": None}
-        done = self.run_sql(f"set role service_role; select public.hive_push({quoted([change('a'), broken])}::jsonb)")
+        done = self.run_sql(f"set role {self.caller}; select public.hive_push({quoted([change('a'), broken])}::jsonb)")
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual((self.pull(), self.probe()["last_version"]), ([], 0))
 
@@ -140,26 +158,13 @@ class CloudDatabaseConformance(unittest.TestCase):
         self.install()
         self.assertEqual(self.pull()[0]["path"], "a")
         self.sql("update public.hive_state set schema_version = 2")
-        done = self.run_sql(SQL.read_text(encoding="utf-8"))
+        done = self.run_sql(self.install_text())
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("needs a newer Hive", done.stderr)
 
-    def test_only_the_secret_key_role_reaches_tables_and_functions(self):
-        self.push(change("a"))
-        statements = ["select * from public.hive_items", "select * from public.hive_state",
-                      "delete from public.hive_items", "select public.hive_probe()",
-                      "select public.hive_pull(0)", "select public.hive_push('[]')"]
-        for role in ("anon", "authenticated"):
-            for statement in statements:
-                done = self.run_sql(f"set role {role}; {statement}")
-                self.assertIn("permission denied", done.stderr, f"{role}: {statement}")
-        # Rights granted later by mistake still show nothing, because no row policy exists.
-        self.sql("grant select on public.hive_items to anon")
-        self.assertEqual(self.sql("set role anon; select count(*) from public.hive_items"), "0")
-
     def test_pages_are_limited_by_count_and_size(self):
         too_many = [change(f"n{index}") for index in range(501)]
-        done = self.run_sql(f"set role service_role; select public.hive_push({quoted(too_many)}::jsonb)")
+        done = self.run_sql(f"set role {self.caller}; select public.hive_push({quoted(too_many)}::jsonb)")
         self.assertIn("too many items", done.stderr)
         self.sql("insert into public.hive_items select 'n' || n, 'user-root', 'x', 's', n, false, 'd' "
                  "from generate_series(1, 501) n")
@@ -204,6 +209,74 @@ class CloudDatabaseConformance(unittest.TestCase):
         for writer in writers:
             writer.join()
         self.assertEqual(sorted(results), ["conflict"] * 5 + ["stored"])
+
+
+@unittest.skipUnless(PROGRAMS or MUST_RUN, NO_SERVER)
+class SupabaseDatabase(SharedChecks, DatabaseServer):
+    def test_only_the_secret_key_role_reaches_tables_and_functions(self):
+        self.push(change("a"))
+        statements = ["select * from public.hive_items", "select * from public.hive_state",
+                      "delete from public.hive_items", "select public.hive_probe()",
+                      "select public.hive_pull(0)", "select public.hive_push('[]')"]
+        for role in ("anon", "authenticated"):
+            for statement in statements:
+                done = self.run_sql(f"set role {role}; {statement}")
+                self.assertIn("permission denied", done.stderr, f"{role}: {statement}")
+        # Rights granted later by mistake still show nothing, because no row policy exists.
+        self.sql("grant select on public.hive_items to anon")
+        self.assertEqual(self.sql("set role anon; select count(*) from public.hive_items"), "0")
+
+
+@unittest.skipUnless(PROGRAMS or MUST_RUN, NO_SERVER)
+class NeonDatabase(SharedChecks, DatabaseServer):
+    provider = "neon"
+    caller = "hive_sync_testcomputer"
+
+    def install(self) -> None:
+        super().install()
+        if self.sql(f"select 1 from pg_roles where rolname = '{self.caller}'") == "":
+            self.sql(f"create role {self.caller} login in role hive_sync")
+
+    def test_a_computer_role_calls_the_functions_and_nothing_else(self):
+        """SB-18: no direct way to the tables, for a computer or for anyone else."""
+        self.push(change("a"))
+        for statement in ("select * from public.hive_items", "delete from public.hive_items",
+                          "select * from public.hive_state", "update public.hive_state set last_version = 0",
+                          "truncate public.hive_items", "create table public.x (i int)", "create role evil"):
+            done = self.run_sql(f"set role {self.caller}; {statement}")
+            self.assertIn("permission denied", done.stderr, statement)
+        # A role outside the group gets nothing, not even the functions.
+        self.sql("create role outsider nologin")
+        for statement in ("select public.hive_probe()", "select public.hive_pull(0)", "select public.hive_push('[]')"):
+            done = self.run_sql(f"set role outsider; {statement}")
+            self.assertIn("permission denied", done.stderr, statement)
+
+    def test_temporary_objects_of_a_computer_never_replace_the_real_ones(self):
+        self.push(change("a"))
+        rows = self.sql(f"set role {self.caller}; create temp table hive_items (path text, version bigint); "
+                        "create type pg_temp.jsonb as (x int); select public.hive_pull(0)")
+        self.assertEqual(json.loads(rows)[0]["path"], "a")
+
+
+@unittest.skipUnless(PROGRAMS or MUST_RUN, NO_SERVER)
+class SameResults(DatabaseServer):
+    def test_both_providers_answer_the_same_input_alike(self):
+        """SB-20."""
+        answers = {}
+        for kind in (SupabaseDatabase, NeonDatabase):
+            with self.subTest(provider=kind.provider):
+                store = kind("test_changes_conflicts_and_deletions")
+                store.host, store.port = self.host, self.port
+                store.new_database(f"same_{kind.provider}")
+                store.install()
+                answers[kind.provider] = [
+                    store.push(change("a", content="한글\n'"), change("b")),
+                    store.push(change("a", 0), change("b", 2, "new"), change("c", 5)),
+                    store.push(change("a", 1, "", deleted=True)),
+                    store.pull(), store.pull(3), store.pull(99),
+                    {key: value for key, value in store.probe().items() if key != "database_bytes"}]
+        self.assertEqual(answers["supabase"], answers["neon"])
+        self.assertEqual(len(answers["neon"][3]), 2)
 
 
 if __name__ == "__main__":

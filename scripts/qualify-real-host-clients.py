@@ -119,18 +119,20 @@ def parse_json(text: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-# The answer-file name of the usage settings, newest first. Releases before 0.17.0-test.29 know
-# only the old one (OV170-255) and refuse the new one as `hive.invalid-input`.
-USAGE_KEYS = ("usage_monitor", "usage_guard")
+# Answer-file names of the usage settings group and its percentage, newest first. Releases before
+# 0.17.0-test.29 know only the old names (OV170-255, OV170-302) and refuse the new ones as
+# `hive.invalid-input`.
+USAGE_NAMES = (("usage_monitor", "threshold_remaining_percent"), ("usage_guard", "stop_remaining_percent"))
 
 
-def answers(path: Path, hosts: list[str], usage_key: str = USAGE_KEYS[0]) -> Path:
+def answers(path: Path, hosts: list[str], names: tuple[str, str] = USAGE_NAMES[0]) -> Path:
+    group, threshold = names
     selected = "\n".join(f"  - {host}" for host in hosts)
     path.write_text(
         "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: en\n"
         "  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\n"
         f"selected_hosts:\n{selected}\nskills:\n  mode: all\nupdate_check:\n  enabled: false\n"
-        f"{usage_key}:\n  enabled: true\n  stop_remaining_percent: 20\n"
+        f"{group}:\n  enabled: true\n  {threshold}: 20\n"
         "  codexbar_fallback_enabled: false\n  discord:\n    enabled: false\n"
         "    request_privacy: summary\n    message_fields:\n      - remaining-usage\n"
         "      - project\n      - request\n      - progress\n      - host\n      - resume\n"
@@ -164,11 +166,11 @@ def hive_step(hive: Path, arguments: list[str], root: Path, clean: Sanitizer) ->
 def seed_previous(previous: Path, work: Path, hosts: list[str], label: str,
                   clean: Sanitizer) -> tuple[Path, dict[str, Any]]:
     """Set up a new throwaway root with the previous release, in answer names it knows."""
-    for usage_key in USAGE_KEYS:
-        root = work / f"update-{label}-{usage_key}"
+    for names in USAGE_NAMES:
+        root = work / f"update-{label}-{names[0]}"
         root.mkdir()
         step = hive_step(previous, ["setup", "--scope", "user", "--quick-answers",
-                                    str(answers(work / f"{root.name}.yml", hosts, usage_key)), "--apply"],
+                                    str(answers(work / f"{root.name}.yml", hosts, names)), "--apply"],
                          root, clean)
         if step["code"] != "hive.invalid-input":
             break

@@ -194,7 +194,7 @@ fn show_effects<R: BufRead, W: Write>(
         "현재 사용량 모니터의 실제 효과:",
         "Current usage monitor effects:",
     )?;
-    let threshold = &progress.answers["usage_monitor"]["stop_remaining_percent"];
+    let threshold = &progress.answers["usage_monitor"]["threshold_remaining_percent"];
     terminal.say(
         &format!("현재 잔여량 기준: {threshold}%"),
         &format!("Current remaining-quota threshold: {threshold}%"),
@@ -495,7 +495,7 @@ mod tests {
         let raw = serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"both"},"profile":{"contexts":["web-developer"]},
             "persona":{"id":"balanced"},"selected_hosts":["codex"],"skills":{"mode":"all"},
-            "usage_monitor":{"enabled":bits & 1 != 0,"quota_reset_enabled":bits & 2 != 0,"stop_remaining_percent":5}})).unwrap();
+            "usage_monitor":{"enabled":bits & 1 != 0,"quota_reset_enabled":bits & 2 != 0,"threshold_remaining_percent":5}})).unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, &raw).unwrap();
@@ -570,7 +570,7 @@ mod tests {
                 let policy = config.usage_monitor.policy.unwrap();
                 assert_eq!(policy.monitor_enabled, keep);
                 assert_eq!(policy.warnings_enabled, !keep);
-                assert_eq!(config.usage_monitor.stop_remaining_percent, 5);
+                assert_eq!(config.usage_monitor.threshold_remaining_percent, 5);
                 assert_eq!(progress.answers["wiki"], before["wiki"]);
                 assert_eq!(progress.answers["profile"], before["profile"]);
                 if keep {

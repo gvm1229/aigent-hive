@@ -1409,7 +1409,7 @@ fn registered_overrides(
     if values.is_empty() {
         return Ok(true);
     }
-    let threshold = answers["usage_monitor"]["stop_remaining_percent"]
+    let threshold = answers["usage_monitor"]["threshold_remaining_percent"]
         .as_u64()
         .ok_or_else(|| SetupError::Input("global threshold must be selected first".into()))?;
     if values
@@ -3190,7 +3190,7 @@ mod tests {
         let mut stored = fresh_answers();
         stored["schema_version"] = json!(1);
         stored["interface_language"] = json!("ko");
-        stored["usage_monitor"] = json!({"enabled":false,"stop_remaining_percent":5});
+        stored["usage_monitor"] = json!({"enabled":false,"threshold_remaining_percent":5});
         let bytes = serde_json::to_vec(&stored).unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3241,7 +3241,7 @@ mod tests {
         stored["interface_language"] = json!("en");
         stored["selected_hosts"] = json!(["codex", "claude"]);
         stored["usage_monitor"]["host_windows"] = json!({
-            "codex":{"five_hour_limit":false,"windows":"weekly","weekly_stop_remaining_percent":12}});
+            "codex":{"five_hour_limit":false,"windows":"weekly","weekly_threshold_remaining_percent":12}});
         let bytes = serde_json::to_vec(&stored).unwrap();
         user_setup::parse_and_validate_config(&bytes).unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);

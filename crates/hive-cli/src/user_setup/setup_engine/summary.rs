@@ -221,7 +221,7 @@ pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult
         &[
             "monitor_enabled",
             "warnings_enabled",
-            "stop_remaining_percent",
+            "threshold_remaining_percent",
             "preflight",
             "midway",
             "enabled",

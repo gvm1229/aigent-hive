@@ -160,6 +160,7 @@ jobs:
     # Windows writes CRLF text and resolves `python` differently, so the upgrade, sync and
     # setup validation conformance also runs here for every platform-relevant change
     # (OV170-091), with the upgrade contract (U1-U9) and static contracts (OV170-224 item 7).
+    # The console modules skip themselves on Linux, so only this job runs them (OV170-291).
     # scripts/test-lanes.py gives each module to one shard and runs it in parallel processes.
     name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }})
     needs: changes

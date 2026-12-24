@@ -651,7 +651,7 @@ else:
                 "skills": skills,
                 "usage_monitor": {
                     "enabled": usage_enabled,
-                    "stop_remaining_percent": threshold,
+                    "threshold_remaining_percent": threshold,
                     "codexbar_fallback_enabled": False,
                 },
             },
@@ -1013,7 +1013,7 @@ else:
         )["usage_monitor"]
         reduced_values["usage_monitor"]["monitor_enabled"] = True
         reduced_values["usage_monitor"]["preflight"]["threshold_enabled"] = True
-        reduced_values["usage_monitor"]["stop_remaining_percent"] = 17
+        reduced_values["usage_monitor"]["threshold_remaining_percent"] = 17
         write_yaml(reduced, reduced_values)
         reapplied, reapplied_result = self.invoke(
             "setup",
@@ -1045,7 +1045,7 @@ else:
         )
         installed_config = read_yaml(user_root / ".hive/config/user-setup.yml")
         self.assertEqual(
-            installed_config["usage_monitor"]["stop_remaining_percent"], 17
+            installed_config["usage_monitor"]["threshold_remaining_percent"], 17
         )
 
         valid, valid_result = self.invoke(
