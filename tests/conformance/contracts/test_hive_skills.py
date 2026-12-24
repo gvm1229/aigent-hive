@@ -251,11 +251,71 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "Never wait without a wake-up.",
             "start one background command that blocks until that job ends",
-            "Never end a turn that only says \"waiting\", and never poll.",
+            "so its end wakes this session again, and never poll.",
             "rerun jobs the host cancelled for lack of capacity, start a new watch and wait again",
-            "end your turn with a short final report",
+            "When everything passes or only the user can unblock it, end the stage as rule 4 says.",
         ):
             self.assertIn(rule, flat)
+
+    def test_autonomous_workflow_decides_logs_and_asks_only_at_the_end_of_the_stage(self) -> None:
+        """OV170-290: obvious choices are taken and logged, the rest waits for the end, one question channel."""
+        text = " ".join((SKILL_ROOT / "autonomous-workflow" / "SKILL.md").read_text(encoding="utf-8").split())
+        for rule in (
+            # Three classes of decision, and what "obvious" means.
+            "**Obvious: choose it, record it, continue.**",
+            "one option is clearly best and it is reversible, inside the rules, costs no money, touches no "
+            "security boundary and is not marked approval-required",
+            "**The user's decision, but other work remains: postpone it to the end of the stage.**",
+            "every choice about money, security, an irreversible step or an approval-required action",
+            "Take a safe provisional path if one exists, and keep doing everything that does not depend on the answer",
+            "**A serious blocker: ask now.** Only a blocker that stops all later work counts.",
+            # Four-part decision log that survives compaction, with a place on every host.
+            "four things: the question, the options, the option chosen and why",
+            "the scratchpad folder Claude Code names, the conversation's artifact folder in Antigravity, or, in "
+            "Codex and any host that names no such folder, a new folder for this task in the system temporary folder",
+            "read it again after a compaction, never commit it, and put no secret in it",
+            # End-of-stage timing, once.
+            "runs from a clear request until nothing is left that you can do alone",
+            "the decision log, one line per choice with its four parts",
+            "Show the log and the questions once, not every turn",
+            # Question tool only.
+            "**Ask only through the host's question tool.**",
+            "Claude Code `AskUserQuestion`, Codex `request_user_input` or Antigravity `ask_question`",
+            "A question written as closing text, or placed only in a host's end-of-turn summary box or buttons, "
+            "does not count",
+            "Only when the host offers no question tool in this session, write numbered options",
+            "Give two to four concrete options per question, recommended option first",
+            "Each question stands alone",
+            # Persistence and unclear goals.
+            "Be persistent by default: work until the goal is met",
+            "first do your own remaining work",
+            'only reports "waiting" or "nothing new" is not a valid stop unless a wake-up is armed and none of '
+            "your own work remains",
+            "keep asking until it is clear, and offer two to four candidate goals as options",
+            # Approval stays gated but follows the same timing.
+            "ask for each approval as a choice question at the end of the stage, or at once when it blocks all later work",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+        orchestrator = " ".join((SKILL_ROOT / "orchestrator" / "SKILL.md").read_text(encoding="utf-8").split())
+        for rule in (
+            "In the Claude desktop app a turn started by an automated event (worker notice) cannot start a session, "
+            "and Remote Control hides the fallback card",
+            "in user-started turns start unblocked workers up to the cap; leave no slot for later",
+            "If nothing needs the user, send only that line.",
+            "an approval-required step goes in its report as a choice question",
+            "workers report choices and postponed questions; show both once at the end",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, orchestrator)
+        rust = (ROOT / "crates/hive-cli/src/user_directives.rs").read_text(encoding="utf-8")
+        self.assertIn("ask for approval right away (in autonomous work, once nothing else is left to do alone)", rust)
+        self.assertIn("바로(자율 진행 중에는 혼자 할 일이 끝난 뒤) 선택형 질문으로", rust)
+        for path in ("harness/directives/00-project-harness.md", "harness/template/.agents/directives/00-project-harness.md"):
+            directive = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+            self.assertIn("In autonomous work ask when nothing else is left to do alone, or at once if it blocks "
+                          "all later work.", directive, path)
+            self.assertIn("or as numbered options only when the host has none", directive, path)
 
     def test_orchestrator_product_body_matches_the_source_copy_and_carries_worker_rules(self) -> None:
         """OV170-158: one orchestrator body for the product and this source repository."""

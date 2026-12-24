@@ -162,8 +162,9 @@ The split into two session roles is permanent.
 - Report to the user only at milestones, such as a merged task, a published test or a blocker.
 - Never hand the user a step you can run, such as git, install, hook or cleanup commands: run it
   yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
-  drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
-  never park it in a plan or notes; under `orchestrator-cloud` a PC-only task alone waits as its
+  drive, goes to the user. Ask an approval-gated step as a choice question when no work is left that
+  you can do alone, or at once if it blocks all later work, then run it; never park it in a plan or
+  notes; under `orchestrator-cloud` a PC-only task alone waits as its
   local issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
   merge. A step a safety check refused is no exception: never bypass the check; name the cause and
   ask once how to fix it for good. If permissions or the command changed since, try again before
