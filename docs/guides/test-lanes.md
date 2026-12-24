@@ -6,6 +6,7 @@
 - 실행기: `python scripts/test-lanes.py --list|--lane <name>|--all`
 - 나눠 실행: `--shard K/N`은 모듈마다 한 조각에만 배정, `--jobs N`은 동시 실행 수(값이 없으면 CPU 수). 두 옵션이 없으면 모듈을 차례대로 실행
 - 분할 증명: `python scripts/test-lanes.py --check-shards 12`. 조각의 합이 전체와 다르거나 중복이면 실패
+- 시험별 시간: `--shard`나 `--jobs`로 실행하면 묶음마다 가장 느린 시험 30개를 출력 끝과 실행 기록의 `slowest_tests`에 기록
 - 모듈별 시간: `tests/conformance/lane-times.json`. 조각의 균형에만 사용, 오래된 값이어도 실행할 시험은 동일. 실행 기록의 `modules` 값으로 갱신
 - Rust 단위 시험: `cargo test --workspace --all-targets --all-features --locked`
 - Rust 정적 검사: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
