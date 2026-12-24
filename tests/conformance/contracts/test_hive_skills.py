@@ -629,7 +629,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                           "one."),
                 (retries, "No new session possible this turn: claim the slot, tell the user in one line, start next "
                           "user turn."),
-                (retries, "[Details](references/worker-sessions.md)"),
+                (retries, "[Details, retry rules](references/worker-sessions.md)"),
                 (details, "They apply to local and cloud workers alike."),
                 (details, "All three match, or it is a different task."),
                 (details, "A new defect or follow-up item that a task brings up gets its own task ID, so it gets a "
@@ -658,6 +658,38 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         )
         self.assertIn("A session never gets a second task, finished or idle; it is revived only for its own task", workflow)
         self.assertIn("never give the task to another session instead", workflow)
+
+    def test_only_the_commanding_session_may_run_on_a_tier_1_model(self) -> None:
+        """OV170-310 (maintainer, 2026-12-25): every other session, local or cloud, runs on tier 2 or lower."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            models = flat_skill(root, "orchestrator").split("## 3. Models", 1)[1].split("## 4.", 1)[0]
+            details = " ".join(
+                (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+            )
+            for text, rule in (
+                (models, "Only you may run on tier 1 (`tier` below). Every other session or helper (cloud, guide, "
+                         "read-only) runs on tier 2 or lower."),
+                (models, "Use no start route that takes no model or may ignore it."),
+                (models, "Right after each start [check the real model](references/worker-sessions.md#models). Tier "
+                         "1: stop it at once, move its task to tier 2 or lower. Unreadable: tell the user, give it no "
+                         "new work."),
+                (models, "inherit the session model only if `--session-model` passes with tier 2 or lower"),
+                (details, "one retry a tier up with `--hard`, but never on tier 1. A task that already ran on tier 2 "
+                          "gets that retry on tier 2."),
+                (details, "exit code 0 alone is not enough. On tier 1, or when the inherited model is unknown, start "
+                          "nothing by that route."),
+                (details, "## Usage answers"),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, text)
+            # Tiers only: a model name in the Skill would go stale with the next model table.
+            self.assertIsNone(re.search(r"\b(fable|opus|sonnet|haiku|astra|gemini)\b", models + details, re.IGNORECASE))
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertIn(
+                "The top model tier is barred here as well. If the cloud start tool takes no model or ignores it, "
+                "start nothing in the cloud, tell the user why and ask whether the task should run locally.",
+                flat_skill(root, "orchestrator-cloud"),
+            )
 
     def test_overclock_gives_every_ready_task_a_worker_right_after_on(self) -> None:
         """OV170-294 (rule D): turning overclock on is followed by filling, held back only by measured limits."""

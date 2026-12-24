@@ -628,6 +628,10 @@
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
+      "text": "start nothing in the cloud, tell the user why and ask whether the task should run locally."
+    },
+    {
+      "path": "harness/skills/orchestrator-cloud/SKILL.md",
       "text": "- Cloud scheduled task: only when the user asked for one. The brief names the schedule and its end."
     },
     {
