@@ -108,7 +108,7 @@ class HostUpdateCommandTests(Phase1CliTestCase):
             "schema_version: 1\ninterface_language: ko\nwiki:\n  enabled: true\n  language: both\n"
             "  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n"
             "  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n"
-            "  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n"
+            "  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n"
             "  codexbar_fallback_enabled: false\n  project_overrides: {}\n", encoding="utf-8")
         self.host = self.root / "host-bin"
         self.host.mkdir()

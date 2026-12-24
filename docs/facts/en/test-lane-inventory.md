@@ -13,9 +13,9 @@ sources:
   - "repo:docs/guides/test-lanes.md#sha256:ec878d2559d004e22d59d15f0a0278ab3fb44484c936ea61d44515da449d0440"
   - "repo:scripts/test-lanes.py#sha256:b97fecf03bfe7f25ae99c51663dbfec8da601dc77c333a95f3babc787227c15b"
   - "repo:scripts/test_artifacts.py#sha256:07b6644f90e9133eb624eb7089a287bd2a1e41faffbb695105ee2c1cfcb857a7"
-  - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:20e5c7b9c2580d4865f1199b3127416d1a68f85ba0b83c7adccfffd0da5fa944"
-  - "repo:tests/conformance/integration/test_connected_setup_lifecycle.py#sha256:8ca44465aa3fbcc6e1d6faa0494fb6241bfc98f224712c441757c6494dc6739f"
-  - "repo:tests/conformance/lanes.toml#sha256:de24e500c0f02dc623601a505aa2ff07d7aace724893b63871bcb7ced840a05a"
+  - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:0cf2f7768f224894d89eae752c7f8306c96768ec3aa1248d671752b35128c311"
+  - "repo:tests/conformance/integration/test_connected_setup_lifecycle.py#sha256:fe34441657e6542b4c515261c9b87e1985e62043cefd7ee47abd698b97587f59"
+  - "repo:tests/conformance/lanes.toml#sha256:cd0b5ddf2d81214315fc5f2ecadde2c626b2c8c016ba88278535b5fbe825073a"
 links: [release-verification, test-fault-isolation]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

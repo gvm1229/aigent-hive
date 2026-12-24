@@ -62,7 +62,7 @@ USAGE:
     hive usage check --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
     hive usage status --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
     hive usage threshold (--target <configured-project>|--user-root <home>) --remaining-percent <0..99> [--output json]
-    hive usage threshold --user-root <home> --host <codex|claude|antigravity> --window <five-hour|weekly|all> (--stop-used-percent <1..100>|--stop-remaining-percent <0..99>) [--confirm] [--output json]
+    hive usage threshold --user-root <home> --host <codex|claude|antigravity> --window <five-hour|weekly|all> (--threshold-used-percent <1..100>|--threshold-remaining-percent <0..99>) [--confirm] [--output json]
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle [--confirm-session-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--user-root <dir>] [--output json]
     hive usage statusline --host claude|antigravity [--user-root <dir>]
@@ -1352,8 +1352,8 @@ fn parse_threshold(arguments: &[String]) -> Result<ThresholdArguments, AdapterEr
             "--remaining-percent",
             "--host",
             "--window",
-            "--stop-used-percent",
-            "--stop-remaining-percent",
+            "--threshold-used-percent",
+            "--threshold-remaining-percent",
         ],
         true,
     )?;
@@ -1370,8 +1370,8 @@ fn parse_threshold(arguments: &[String]) -> Result<ThresholdArguments, AdapterEr
         return parse_host_threshold(&options, host, confirm);
     }
     if optional(&options, "--window").is_some()
-        || optional(&options, "--stop-used-percent").is_some()
-        || optional(&options, "--stop-remaining-percent").is_some()
+        || optional(&options, "--threshold-used-percent").is_some()
+        || optional(&options, "--threshold-remaining-percent").is_some()
         || confirm
     {
         return Err(AdapterError::Input(
@@ -1435,18 +1435,19 @@ fn parse_host_threshold(
             sensor.windows.join(", ")
         )));
     }
-    let used = optional(options, "--stop-used-percent");
-    let remaining = optional(options, "--stop-remaining-percent");
+    let used = optional(options, "--threshold-used-percent");
+    let remaining = optional(options, "--threshold-remaining-percent");
     if used.is_some() == remaining.is_some() {
         return Err(AdapterError::Input(
-            "provide exactly one of --stop-used-percent or --stop-remaining-percent".to_owned(),
+            "provide exactly one of --threshold-used-percent or --threshold-remaining-percent"
+                .to_owned(),
         ));
     }
     let (direction, value) = if let Some(raw) = used {
-        let value = parse_percent(raw, 1, 100, "--stop-used-percent")?;
+        let value = parse_percent(raw, 1, 100, "--threshold-used-percent")?;
         if value < 50 && !confirm {
             return Err(AdapterError::Input(
-                "--stop-used-percent below 50 requires --confirm".to_owned(),
+                "--threshold-used-percent below 50 requires --confirm".to_owned(),
             ));
         }
         ("used", value)
@@ -1457,7 +1458,7 @@ fn parse_host_threshold(
                 remaining.unwrap_or_default(),
                 0,
                 99,
-                "--stop-remaining-percent",
+                "--threshold-remaining-percent",
             )?,
         )
     };
@@ -2992,8 +2993,8 @@ pub(crate) fn read_effective_config(
         project_name,
         project_identity: String::new(),
         interface_language: "en".to_owned(),
-        threshold: prefs.stop_remaining_percent,
-        global_threshold: Some(prefs.stop_remaining_percent),
+        threshold: prefs.threshold_remaining_percent,
+        global_threshold: Some(prefs.threshold_remaining_percent),
         project_threshold: None,
         primary_host: host,
         threshold_enabled: prefs.threshold_enabled(),
@@ -3026,7 +3027,7 @@ pub(crate) fn read_effective_config(
     // A project threshold raises the user's thresholds only when the project raised it: an
     // explicit override, or a project threshold above the global one (OV170-165).
     let project_raise = configured_project_threshold.or_else(|| {
-        (installed_project && effective.threshold > prefs.stop_remaining_percent)
+        (installed_project && effective.threshold > prefs.threshold_remaining_percent)
             .then_some(effective.threshold)
     });
     let project_threshold =
@@ -3050,7 +3051,7 @@ pub(crate) fn read_effective_config(
         project_raise,
         five_hour_raise,
     );
-    effective.global_threshold = Some(prefs.stop_remaining_percent);
+    effective.global_threshold = Some(prefs.threshold_remaining_percent);
     effective.project_threshold = project_threshold;
     effective.checked_windows = thresholds.windows;
     effective.threshold_enabled = prefs.threshold_enabled();
@@ -3106,7 +3107,7 @@ impl EffectiveThresholds {
             .and_then(|windows| {
                 windows
                     .iter()
-                    .map(CheckedWindow::stop_remaining_percent)
+                    .map(CheckedWindow::threshold_remaining_percent)
                     .max()
             })
             .unwrap_or(self.legacy)
@@ -3128,7 +3129,7 @@ pub(crate) fn effective_thresholds(
         .tools
         .iter()
         .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits))
-        .map_or(prefs.stop_remaining_percent, |limits| {
+        .map_or(prefs.threshold_remaining_percent, |limits| {
             limits
                 .five_hour_remaining_percent
                 .max(limits.weekly_remaining_percent)
@@ -3163,7 +3164,7 @@ fn checked_windows(
     let (five_hour, weekly) = match tool {
         Some(limits) if host == "antigravity" && !windows.five_hour_limit => (
             None,
-            windows.weekly_stop_remaining_percent.map(|_| {
+            windows.weekly_threshold_remaining_percent.map(|_| {
                 limits
                     .five_hour_remaining_percent
                     .max(limits.weekly_remaining_percent)
@@ -3171,15 +3172,15 @@ fn checked_windows(
         ),
         Some(limits) => (
             windows
-                .five_hour_stop_remaining_percent
+                .five_hour_threshold_remaining_percent
                 .map(|_| limits.five_hour_remaining_percent),
             windows
-                .weekly_stop_remaining_percent
+                .weekly_threshold_remaining_percent
                 .map(|_| limits.weekly_remaining_percent),
         ),
         None => (
-            windows.five_hour_stop_remaining_percent,
-            windows.weekly_stop_remaining_percent,
+            windows.five_hour_threshold_remaining_percent,
+            windows.weekly_threshold_remaining_percent,
         ),
     };
     [
@@ -3204,7 +3205,7 @@ pub(crate) fn host_window_summary(
     host: &str,
 ) -> serde_json::Value {
     let thresholds = effective_thresholds(prefs, host, None, None).unwrap_or(EffectiveThresholds {
-        legacy: prefs.stop_remaining_percent,
+        legacy: prefs.threshold_remaining_percent,
         windows: None,
     });
     let Some(checked) = thresholds.windows.as_deref() else {
@@ -3238,7 +3239,7 @@ fn checked_windows_json(checked: &[CheckedWindow]) -> serde_json::Value {
     json!(checked
         .iter()
         .map(|entry| json!({"window":window_label(entry.window()),
-            "threshold_remaining_percent":entry.stop_remaining_percent()}))
+            "threshold_remaining_percent":entry.threshold_remaining_percent()}))
         .collect::<Vec<_>>())
 }
 
@@ -3940,7 +3941,7 @@ mod tests {
         fs::write(
             config.join("user-setup.yml"),
             format!(
-                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: {threshold}\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: false\n    request_privacy: summary\n    message_fields:\n      - remaining-usage\n      - project\n"
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: {threshold}\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: false\n    request_privacy: summary\n    message_fields:\n      - remaining-usage\n      - project\n"
             ),
         )
         .expect("global setup");
@@ -4092,7 +4093,7 @@ mod tests {
                 "claude".into(),
                 "--window".into(),
                 "weekly".into(),
-                "--stop-used-percent".into(),
+                "--threshold-used-percent".into(),
                 percent.into(),
             ];
             if confirm {
@@ -4112,7 +4113,7 @@ mod tests {
             51
         );
         let mut wrong_direction = args("40", false);
-        wrong_direction[6] = "--stop-remaining-percent".into();
+        wrong_direction[6] = "--threshold-remaining-percent".into();
         assert!(parse_threshold(&wrong_direction).is_err());
     }
 
@@ -4144,7 +4145,7 @@ mod tests {
         set_host_windows(
             user.path(),
             Some(
-                json!({"five_hour_limit":true,"windows":"both","five_hour_stop_remaining_percent":20,"weekly_stop_remaining_percent":30}),
+                json!({"five_hour_limit":true,"windows":"both","five_hour_threshold_remaining_percent":20,"weekly_threshold_remaining_percent":30}),
             ),
         );
         let update = crate::user_setup::set_operational_host_usage_threshold(
@@ -4156,13 +4157,14 @@ mod tests {
         .unwrap();
         assert_eq!(update.previous, 30);
         let stored: Value = serde_yaml::from_slice(&update.config_bytes).unwrap();
-        assert_eq!(stored["usage_monitor"]["stop_remaining_percent"], 20);
+        assert_eq!(stored["usage_monitor"]["threshold_remaining_percent"], 20);
         assert_eq!(
-            stored["usage_monitor"]["host_windows"]["claude"]["weekly_stop_remaining_percent"],
+            stored["usage_monitor"]["host_windows"]["claude"]["weekly_threshold_remaining_percent"],
             35
         );
         assert_eq!(
-            stored["usage_monitor"]["host_windows"]["claude"]["five_hour_stop_remaining_percent"],
+            stored["usage_monitor"]["host_windows"]["claude"]
+                ["five_hour_threshold_remaining_percent"],
             20
         );
     }
@@ -4183,7 +4185,7 @@ mod tests {
             )
         };
         config["usage_monitor"]["host_windows"] = json!({"antigravity":{"five_hour_limit":false,
-            "windows":"weekly","weekly_stop_remaining_percent":25}});
+            "windows":"weekly","weekly_threshold_remaining_percent":25}});
         let stored = parse(&config).unwrap();
         assert_eq!(
             super::host_window_summary(&stored.usage_monitor, "antigravity"),
@@ -4191,7 +4193,7 @@ mod tests {
                 "windows":[{"window":"provider","threshold_remaining_percent":25}]})
         );
         config["usage_monitor"]["host_windows"] = json!({"antigravity":{"five_hour_limit":true,
-            "windows":"both","five_hour_stop_remaining_percent":15,"weekly_stop_remaining_percent":25}});
+            "windows":"both","five_hour_threshold_remaining_percent":15,"weekly_threshold_remaining_percent":25}});
         let stored_five = parse(&config).unwrap();
         assert_eq!(
             super::host_window_summary(&stored_five.usage_monitor, "antigravity"),
@@ -4220,7 +4222,7 @@ mod tests {
         set_host_windows(
             user.path(),
             Some(json!({"five_hour_limit":true,"windows":"both",
-                "five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10})),
+                "five_hour_threshold_remaining_percent":30,"weekly_threshold_remaining_percent":10})),
         );
         let parsed = ParsedBinding {
             session_id: "threshold-command".into(),
@@ -4290,7 +4292,7 @@ mod tests {
             &fs::read(user.path().join(".hive/config/user-setup.yml")).unwrap(),
         )
         .unwrap();
-        assert_eq!(stored.usage_monitor.stop_remaining_percent, 15);
+        assert_eq!(stored.usage_monitor.threshold_remaining_percent, 15);
         assert_eq!(
             super::host_window_summary(&stored.usage_monitor, "claude")["windows"],
             both
@@ -4343,8 +4345,7 @@ mod tests {
             assert_eq!(auto["allowed_slots"] == 0, auto["block"].is_object());
             auto["block"]["window"].as_str().map(str::to_owned)
         };
-        let weekly_only =
-            json!({"five_hour_limit":true,"windows":"weekly","weekly_stop_remaining_percent":10});
+        let weekly_only = json!({"five_hour_limit":true,"windows":"weekly","weekly_threshold_remaining_percent":10});
         // A checked weekly window at its own threshold.
         let result = check(Some(weekly_only.clone()), Some(50.0), Some(11.0));
         assert_eq!(held(&result), None);
@@ -4359,8 +4360,7 @@ mod tests {
         let low = check(Some(weekly_only), Some(90.0), Some(10.0));
         assert_eq!(held(&low).as_deref(), Some("weekly"));
         // No 5-hour limit: weekly only.
-        let no_limit =
-            json!({"five_hour_limit":false,"windows":"weekly","weekly_stop_remaining_percent":30});
+        let no_limit = json!({"five_hour_limit":false,"windows":"weekly","weekly_threshold_remaining_percent":30});
         assert_eq!(held(&check(Some(no_limit.clone()), None, Some(31.0))), None);
         assert_eq!(
             held(&check(Some(no_limit), None, Some(30.0))).as_deref(),
@@ -4368,7 +4368,7 @@ mod tests {
         );
         // Only the 5-hour window, at its own threshold.
         let five_hour = json!({"five_hour_limit":true,"windows":"five-hour",
-            "five_hour_stop_remaining_percent":40});
+            "five_hour_threshold_remaining_percent":40});
         assert_eq!(
             held(&check(Some(five_hour.clone()), Some(41.0), Some(90.0))),
             None
@@ -4396,7 +4396,7 @@ mod tests {
             .is_some_and(|action| { action.contains("--claude-statusline preview") }));
         // Either window at or under its own threshold holds automatic work.
         let both = json!({"five_hour_limit":true,"windows":"both",
-            "five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10});
+            "five_hour_threshold_remaining_percent":30,"weekly_threshold_remaining_percent":10});
         for (session, weekly, window) in [
             (31.0, 11.0, None),
             (30.0, 90.0, Some("session")),
@@ -5356,7 +5356,7 @@ update_check:
   enabled: false
 usage_monitor:
   enabled: true
-  stop_remaining_percent: 23
+  threshold_remaining_percent: 23
   codexbar_fallback_enabled: false
   project_overrides:
     project-a: 61

@@ -145,7 +145,7 @@ fn write_record(fixture: &Fixture, record: &ExceptionRecord) {
 fn change_threshold(fixture: &Fixture) {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_monitor"]["stop_remaining_percent"] = json!(25);
+    config["usage_monitor"]["threshold_remaining_percent"] = json!(25);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 

@@ -64,7 +64,7 @@ update_check:
   enabled: false
 usage_monitor:
   enabled: true
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: false
   project_overrides: {}
   discord:
@@ -283,7 +283,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         process, result = self.invoke("usage", "threshold", "--user-root", str(user_root),
                                       "--remaining-percent", "0")
         self.assertEqual(process.returncode, 0, result)
-        self.assertIn("stop_remaining_percent: 0", config.read_text(encoding="utf-8"))
+        self.assertIn("threshold_remaining_percent: 0", config.read_text(encoding="utf-8"))
         status, result = self.invoke("usage", "status", "--target", str(self.consumer),
                                     "--user-root", str(user_root), "--session-id", "zero-project",
                                     "--process-id", "101")
@@ -298,16 +298,16 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         config.write_text(USER_CONFIG.replace(
             "  project_overrides: {}\n",
             "  project_overrides: {}\n  host_windows:\n    codex:\n      five_hour_limit: true\n"
-            "      guard: both\n      five_hour_stop_remaining_percent: 30\n"
-            "      weekly_stop_remaining_percent: 10\n"), encoding="utf-8")
+            "      guard: both\n      five_hour_threshold_remaining_percent: 30\n"
+            "      weekly_threshold_remaining_percent: 10\n"), encoding="utf-8")
         process, result = self.invoke("usage", "threshold", "--user-root", str(user_root),
                                       "--remaining-percent", "15")
         self.assertEqual(process.returncode, 0, result)
         self.assertEqual(result["code"], "hive.usage-global-threshold-updated")
         self.assertEqual(result["data"]["host_windows_updated"], ["codex"])
         text = config.read_text(encoding="utf-8")
-        self.assertIn("five_hour_stop_remaining_percent: 15", text)
-        self.assertIn("weekly_stop_remaining_percent: 15", text)
+        self.assertIn("five_hour_threshold_remaining_percent: 15", text)
+        self.assertIn("weekly_threshold_remaining_percent: 15", text)
         status, result = self.invoke("usage", "status", "--target", str(self.consumer),
                                     "--user-root", str(user_root), "--session-id", "windows-project",
                                     "--process-id", "101")
@@ -1132,7 +1132,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n"
             "profile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\n"
             "skills:\n  mode: individual\n  selected:\n    - user-setup\nusage_monitor:\n  enabled: true\n"
-            "  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+            "  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
             encoding="utf-8",
         )
         arguments = ("usage", "authorize", "--kind", "slot", "--task-id", "work-1", "--host",

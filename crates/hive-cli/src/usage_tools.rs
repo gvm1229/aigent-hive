@@ -98,8 +98,8 @@ pub(crate) fn effective_limits(
         if tool == SelectedHost::Antigravity {
             // Antigravity's one older threshold applied to every quota pool.
             let floor = windows
-                .weekly_stop_remaining_percent
-                .or(windows.five_hour_stop_remaining_percent);
+                .weekly_threshold_remaining_percent
+                .or(windows.five_hour_threshold_remaining_percent);
             return EffectiveLimits {
                 five_hour: floor,
                 weekly: floor,
@@ -109,18 +109,18 @@ pub(crate) fn effective_limits(
         return EffectiveLimits {
             five_hour: windows
                 .five_hour_checked()
-                .then_some(windows.five_hour_stop_remaining_percent)
+                .then_some(windows.five_hour_threshold_remaining_percent)
                 .flatten(),
             weekly: windows
                 .weekly_checked()
-                .then_some(windows.weekly_stop_remaining_percent)
+                .then_some(windows.weekly_threshold_remaining_percent)
                 .flatten(),
             origin: "host-windows",
         };
     }
     EffectiveLimits {
-        five_hour: Some(prefs.stop_remaining_percent),
-        weekly: Some(prefs.stop_remaining_percent),
+        five_hour: Some(prefs.threshold_remaining_percent),
+        weekly: Some(prefs.threshold_remaining_percent),
         origin: "single-threshold",
     }
 }
@@ -133,8 +133,10 @@ pub(crate) fn stored_or_migrated(
 ) -> ToolUsageLimits {
     let limits = effective_limits(prefs, tool);
     ToolUsageLimits {
-        five_hour_remaining_percent: limits.five_hour.unwrap_or(prefs.stop_remaining_percent),
-        weekly_remaining_percent: limits.weekly.unwrap_or(prefs.stop_remaining_percent),
+        five_hour_remaining_percent: limits
+            .five_hour
+            .unwrap_or(prefs.threshold_remaining_percent),
+        weekly_remaining_percent: limits.weekly.unwrap_or(prefs.threshold_remaining_percent),
         auto: prefs.tools.get(&tool).and_then(|limits| limits.auto),
     }
 }

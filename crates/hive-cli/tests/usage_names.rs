@@ -20,6 +20,22 @@ fn an_old_command_does_not_run_and_names_the_current_one() {
         (&["usage-guard", "status"][..], "hive usage monitor status"),
         (&["usage-guard", "set"], "hive usage monitor set"),
         (&["usage", "enforce"], "hive usage check"),
+        // OV170-302
+        (
+            &[
+                "usage",
+                "threshold",
+                "--host",
+                "claude",
+                "--stop-used-percent",
+                "80",
+            ],
+            "--threshold-used-percent",
+        ),
+        (
+            &["usage", "threshold", "--stop-remaining-percent", "20"],
+            "--threshold-remaining-percent",
+        ),
     ] {
         let answer = hive(home.path(), old);
         assert_eq!(answer.status.code(), Some(2), "{old:?}");
@@ -81,6 +97,16 @@ fn the_first_command_moves_released_settings_once() {
     assert_eq!(limits[1]["floor_remaining_percent"], 36);
     let after = std::fs::read(&settings).unwrap();
     assert!(after.starts_with(b"schema_version: 3\n"));
+    let text = String::from_utf8(after.clone()).unwrap();
+    assert!(!text.contains("stop_remaining"), "{text}");
+    for kept in [
+        "\n  threshold_remaining_percent: 17\n",
+        "five_hour_threshold_remaining_percent: 12\n",
+        "weekly_threshold_remaining_percent: 34\n",
+        "/usage_monitor/threshold_remaining_percent:",
+    ] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
     let backups = root.join("hive-backups");
     let copy = std::fs::read_dir(&backups)
         .unwrap()

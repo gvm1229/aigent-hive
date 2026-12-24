@@ -676,6 +676,22 @@ class WorkflowShape(unittest.TestCase):
                 self.assertIn(module, mac)
                 self.assertIn(module.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
 
+    def test_tests_that_only_windows_can_run_have_a_windows_job_and_product_links(self) -> None:
+        # OV170-291: Linux skips these modules, so a job or a link recorded there proves nothing.
+        links = json.loads((ROOT / CLASSIFY.LINKS).read_text(encoding="utf-8"))["modules"]
+        # Not console tests. No CI job runs them; docs/research/overhaul/OV170-291.md says why.
+        left_out = {"tests.conformance.contracts.test_usage_monitor",
+                    "tests.conformance.contracts.test_developer_digest"}
+        only = {name for name in CLASSIFY.read_inventory() if re.search(
+            r"^@unittest\.skipUnless\(os\.name == .nt.", (ROOT / (name.replace(".", "/") + ".py")).read_text(
+                encoding="utf-8"), re.MULTILINE)}
+        self.assertGreaterEqual(len(only), 6)
+        self.assertEqual(only - left_out - set(CLASSIFY.WINDOWS_MODULES), set())
+        for name in CLASSIFY.WINDOWS_MODULES:
+            with self.subTest(module=name):
+                self.assertIn(name.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
+                self.assertTrue(any(path.startswith(("crates/", "harness/")) for path in links[name]))
+
     def test_everyday_ci_never_waits_for_a_mac(self) -> None:
         for job_id, job in self.workflow["jobs"].items():
             with self.subTest(job=job_id):

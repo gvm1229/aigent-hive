@@ -10,8 +10,8 @@ tags: [preferences, setup, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:parse_and_validate_config_inner#sha256:00d30b38c676765c9b45f1d195dae77a83785fae55e6e50feb4206785afd54c7"
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:set_operational_usage_threshold#sha256:9d7fc35755450cdfab289f423dc19e8ca6ea3eb99a150dc2795b92865421565d"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:set_operational_usage_threshold#sha256:9617cb4c90e7abe9698ba8656b01fa29ba9522e4725504ffa90e9a44599bea8f"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:2d1fea50fb62354572463b22618bbb6b568fe94b0eadb5d5e8d411b68a7d3894"
   - "repo:docs/research/usage-threshold-provenance-0.14.0/reproduce.py#sha256:5460ffb967d9381497534988fd6b20f2f89b9faff8c6fa5f2f220df8fd5128c5"
 links: [usage-thresholds]
 reviewed_revision: "git:dd581c30013516a6649e74e3c0d80bf7d46cb278"

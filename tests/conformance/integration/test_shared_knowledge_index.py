@@ -90,7 +90,7 @@ skills:
     - setup-hive
 usage_monitor:
   enabled: false
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: false
 """,
             encoding="utf-8",

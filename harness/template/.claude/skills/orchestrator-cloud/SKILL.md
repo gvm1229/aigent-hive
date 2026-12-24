@@ -56,8 +56,8 @@ Write these into the brief of "4. Brief" for each cloud worker:
   only; it skips every `hive` step, and you do those steps for it: check its slot before the start
   and before the merge, and move its slot state yourself.
 - It cannot reach this computer, so it leaves any step that needs it to you and names that step.
-- You cannot message it, and its report may never arrive. It posts each question, with options and
-  its own pick, and its full report as PR comments, and goes on with a safe choice meanwhile. At
+- A message may not reach it, and its report may never arrive. It posts each question, with options
+  and its own pick, and its full report as PR comments, and goes on with a safe choice meanwhile. At
   every wake read the PR, its checks and comments yourself, never wait for a notice, and answer in a
   PR comment by "2. What you do yourself".
 - It has no worktree here, so there is none to remove when its slot is freed.

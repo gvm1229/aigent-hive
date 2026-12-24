@@ -381,7 +381,7 @@
           "type": "boolean",
           "default": true
         },
-        "stop_remaining_percent": {
+        "threshold_remaining_percent": {
           "type": "integer",
           "minimum": 0,
           "maximum": 99
@@ -462,12 +462,12 @@
                   "both"
                 ]
               },
-              "five_hour_stop_remaining_percent": {
+              "five_hour_threshold_remaining_percent": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 99
               },
-              "weekly_stop_remaining_percent": {
+              "weekly_threshold_remaining_percent": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 99
@@ -700,7 +700,7 @@
         }
       ],
       "required": [
-        "stop_remaining_percent"
+        "threshold_remaining_percent"
       ]
     },
     "usage_monitor_auto": {
@@ -870,7 +870,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "stop_remaining_percent": {
+        "threshold_remaining_percent": {
           "type": "integer",
           "minimum": 0,
           "maximum": 99
@@ -947,12 +947,12 @@
                   "both"
                 ]
               },
-              "five_hour_stop_remaining_percent": {
+              "five_hour_threshold_remaining_percent": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 99
               },
-              "weekly_stop_remaining_percent": {
+              "weekly_threshold_remaining_percent": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 99
@@ -1240,7 +1240,7 @@
         }
       },
       "required": [
-        "stop_remaining_percent",
+        "threshold_remaining_percent",
         "monitor_enabled",
         "warnings_enabled",
         "preflight",

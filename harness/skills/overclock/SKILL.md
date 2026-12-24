@@ -13,9 +13,10 @@ Overclock lifts the orchestrator's worker limit for a limited time. It never lif
 2. Run `hive overclock --help`. If unavailable, report the release unsupported; never edit the state file.
 3. On: run `hive overclock on --user-root <home> --output json`, adding `--for <duration>` only when the user gave one (default 4h, max 24h) and `--task <id>` when the user named the task or goal. Do not raise the duration on your own.
 4. After `on`, tell the user every entry of `data.overclock.end_conditions` in plain words, the time limit, the current usage-monitor state, any `data.workers.measurement_cap` that still limits workers, and that running workers keep going when it ends.
-5. On `hive.usage-relay-required`, this session has no current usage measurement: reserve the next slot first (`hive session slot claim`), follow its answer, then run `on` once more. If `on` is refused otherwise, report the exact code and `next_action`. Never retry with other options to get around a refusal.
-6. Off: `hive overclock off`. Status: `hive overclock status`. Report the end reason when it has ended.
-7. While orchestrating with overclock on, run `hive overclock renew` at least every 10 minutes, including each wake-up while waiting for CI. If it returns `hive.overclock-off`, go back to the setting limit and tell the user why it ended.
+5. Right after `on`, in the same turn, give every ready task a worker. "Ready" and the launch steps are in section 5 of the orchestrator Skill. Reason: the lifted limit ends with time, so an empty slot wastes it. Only measured limits (usage, disk, model) and the reasons listed there hold a task back; never a guess about usage or disk, and never a worker count of your own. Report each ready task you did not start with its reason.
+6. On `hive.usage-relay-required`, this session has no current usage measurement: reserve the next slot first (`hive session slot claim`), follow its answer, then run `on` once more. If `on` is refused otherwise, report the exact code and `next_action`. Never retry with other options to get around a refusal.
+7. Off: `hive overclock off`. Status: `hive overclock status`. Report the end reason when it has ended.
+8. While orchestrating with overclock on, run `hive overclock renew` at least every 10 minutes, including each wake-up while waiting for CI. If it returns `hive.overclock-off`, go back to the setting limit and tell the user why it ended.
 
 ## Boundaries
 

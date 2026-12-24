@@ -4,7 +4,8 @@
 //! never travels to another server, and no error carries the key or a response body.
 
 use super::credential::Secret;
-use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome, MAX_BATCH_ITEMS};
+use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome};
+use super::wire;
 use hive_wiki::bundle_store::cloud_apply::CloudUpload;
 use hive_wiki::cloud_sync::CloudItem;
 use serde::de::DeserializeOwned;
@@ -12,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Tables, functions and rights. The connect command sends it through the official CLI.
-pub(crate) const INSTALL_SQL: &str = include_str!("supabase.sql");
+pub(crate) const INSTALL_SQL: &str =
+    concat!(include_str!("schema.sql"), include_str!("supabase.sql"));
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -28,43 +30,6 @@ pub(crate) struct Supabase {
     key: Secret,
     computer_id: String,
     agent: ureq::Agent,
-}
-
-#[derive(Serialize)]
-struct PushItem<'a> {
-    path: &'a str,
-    collection_id: &'a str,
-    content: &'a str,
-    sha256: &'a str,
-    base_version: u64,
-    deleted: bool,
-    computer_id: &'a str,
-}
-
-#[derive(Deserialize)]
-struct PushAnswer {
-    path: String,
-    status: String,
-    version: Option<u64>,
-}
-
-// Unknown fields are accepted: later versions may only add columns.
-#[derive(Deserialize)]
-struct ProbeAnswer {
-    schema_version: u32,
-    min_client_schema: u32,
-    last_version: u64,
-    database_bytes: u64,
-}
-
-#[derive(Deserialize)]
-struct PullAnswer {
-    path: String,
-    collection_id: String,
-    content: String,
-    sha256: String,
-    version: u64,
-    deleted: bool,
 }
 
 impl Supabase {
@@ -154,74 +119,21 @@ impl std::fmt::Debug for Supabase {
 
 impl CloudStore for Supabase {
     fn probe(&mut self) -> Result<CloudProbe, CloudError> {
-        // The function answers null when its state row is gone.
-        let answer: Option<ProbeAnswer> = self.call("hive_probe", &serde_json::json!({}))?;
-        let answer = answer.ok_or(CloudError::NotInstalled)?;
-        Ok(CloudProbe {
-            schema_version: answer.schema_version,
-            min_client_schema: answer.min_client_schema,
-            last_version: answer.last_version,
-            database_bytes: answer.database_bytes,
-        })
+        let answer = self.call("hive_probe", &serde_json::json!({}))?;
+        wire::probe(answer)
     }
 
     fn push(&mut self, items: &[CloudUpload]) -> Result<Vec<PushOutcome>, CloudError> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
-        if items.len() > MAX_BATCH_ITEMS {
-            return Err(CloudError::TooLarge);
-        }
-        let sent: Vec<PushItem<'_>> = items
-            .iter()
-            .map(|item| PushItem {
-                path: &item.path,
-                collection_id: &item.collection_id,
-                content: &item.content,
-                sha256: &item.sha256,
-                base_version: item.base_version,
-                deleted: item.deleted,
-                computer_id: &self.computer_id,
-            })
-            .collect();
-        let answers: Vec<PushAnswer> =
-            self.call("hive_push", &serde_json::json!({ "items": sent }))?;
-        if answers.len() != items.len() {
-            return Err(CloudError::InvalidResponse);
-        }
-        answers
-            .into_iter()
-            .zip(items)
-            .map(
-                |(answer, item)| match (answer.status.as_str(), answer.version) {
-                    _ if answer.path != item.path => Err(CloudError::InvalidResponse),
-                    ("stored", Some(version)) if version > item.base_version => {
-                        Ok(PushOutcome::Stored(version))
-                    }
-                    ("conflict", _) => Ok(PushOutcome::Conflict),
-                    _ => Err(CloudError::InvalidResponse),
-                },
-            )
-            .collect()
+        let sent = wire::changes(items, &self.computer_id)?;
+        let answers = self.call("hive_push", &serde_json::json!({ "items": sent }))?;
+        wire::outcomes(answers, items)
     }
 
     fn pull(&mut self, since: u64) -> Result<Vec<CloudItem>, CloudError> {
-        let rows: Vec<PullAnswer> =
-            self.call("hive_pull", &serde_json::json!({ "since": since }))?;
-        if rows.len() > MAX_BATCH_ITEMS {
-            return Err(CloudError::InvalidResponse);
-        }
-        Ok(rows
-            .into_iter()
-            .map(|row| CloudItem {
-                path: row.path,
-                collection_id: row.collection_id,
-                content: row.content,
-                sha256: row.sha256,
-                version: row.version,
-                deleted: row.deleted,
-            })
-            .collect())
+        wire::page(self.call("hive_pull", &serde_json::json!({ "since": since }))?)
     }
 }
 

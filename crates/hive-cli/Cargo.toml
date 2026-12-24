@@ -33,9 +33,15 @@ serde_yaml.workspace = true
 # Hades reads running processes' working folders before it removes an agent worktree; the
 # disk floor (OV170-188) reads each drive's free and total bytes.
 sysinfo = { version = "=0.39.6", default-features = false, features = ["system", "disk"] }
+# The Postgres protocol for the Neon cloud copy (OV170-278). The TLS library, its ring provider
+# and the root certificates are the ones ureq already brings.
+tokio = { version = "=1.55.0", default-features = false, features = ["net", "rt", "time"] }
+tokio-postgres = { version = "=0.7.19", default-features = false }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 toml.workspace = true
 ureq.workspace = true
 tempfile.workspace = true
+webpki-roots = "=1.0.9"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 nix = { version = "=0.31.3", default-features = false, features = ["process", "signal"] }
@@ -53,6 +59,7 @@ windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+rcgen = { version = "=0.14.12", default-features = false, features = ["pem", "ring"] }
 sha2.workspace = true
 
 [build-dependencies]

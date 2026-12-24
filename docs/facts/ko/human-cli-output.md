@@ -15,7 +15,7 @@ sources:
   - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:b340aaca99c8ea482044f0f36230b7a12011b7e7dce6b7df49b3f281f499dc9c"
   - "repo:crates/hive-cli/src/main.rs#fn:doctor#sha256:adeac68b4506cd3a105f3815fb0f7b5de2c229e6b43bf450c6ee5dc2ddc94298"
   - "repo:crates/hive-cli/src/main.rs#fn:run_human#sha256:bddcb2bdb5bf00bc133ef136a76fe955969ddbbc8ec60e696a3e00b5f13ddda6"
-  - "repo:crates/hive-cli/tests/human_output.rs#sha256:efd2fd791ace211ccecedfc50a5942c8a5e11c8d4ea1ff119f0c2aa26b1a2322"
+  - "repo:crates/hive-cli/tests/human_output.rs#sha256:9e0bd80cba065274e51ebe57aff61f7238067281b4ea59091d225a4fb06e0931"
 links: [inert-summon-contract, usage-threshold-provenance]
 reviewed_revision: "git:43dad991f214a9afdc50524cf2b7f32c22ae46a1"
 status: active
