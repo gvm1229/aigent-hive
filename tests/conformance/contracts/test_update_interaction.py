@@ -253,7 +253,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
 
 def minimal_answers(hosts: list[str]) -> dict:
     """User setup answers with every optional feature off."""
-    return {"schema_version": 2, "interface_language": "en",
+    return {"schema_version": 3, "interface_language": "en",
         "wiki": {"enabled": False, "language": "en", "backend": "markdown"},
         "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
         "selected_hosts": hosts, "skills": {"mode": "all"}, "update_check": {"enabled": False},

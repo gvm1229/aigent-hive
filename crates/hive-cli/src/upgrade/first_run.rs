@@ -400,6 +400,14 @@ fn rename_usage_settings(arguments: &[String], update: bool) {
     if !update && recently_failed(&failure) {
         return;
     }
+    let settings = std::fs::read_to_string(root.join(".hive/config/user-setup.yml"));
+    if !settings.is_ok_and(|text| hive_core::usage_name_migration::may_need_rename(&text)) {
+        return;
+    }
+    // Another command, such as a status line, may already be at it.
+    let Some(_lock) = lock(&root) else {
+        return;
+    };
     let ko = crate::human_output::language() == InterfaceLanguage::Ko;
     match crate::user_setup::store_current_usage_names(&root) {
         Ok(moved) => {

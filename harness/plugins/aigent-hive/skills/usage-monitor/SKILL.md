@@ -10,7 +10,7 @@ Check or control only the installed Hive usage policy and the current host sessi
 ## Workflow
 
 1. An explicit global Windows midway-monitor request, such as “중간 중단 감시를 꺼 줘”,
-   means the installed monitor's `disable`, never the session check's disable. Read
+   means the monitor's `disable`, not the session's. Read
    *Windows midway monitor*. If the request could mean either control, ask which one.
 2. Otherwise classify the target first: installed project harness, Hive source workspace, or
    non-Hive folder. In a non-Hive folder do not invoke threshold, session, status, or check,
@@ -28,7 +28,7 @@ Check or control only the installed Hive usage policy and the current host sessi
    `observation_required=false` for disabled checks (`monitor_enabled=false` is the v2 master
    opt-out); or `outcome=observation-unavailable` for missing usage or the v2 warning
    policy; report cause and fix. Never
-   fabricate an observation or turn on a check for this Skill.
+   fabricate an observation or turn on a check.
 6. If native sensing is unavailable or unsupported, read [sensor fallback](references/sensors.md).
    Never install a fallback without explicit current-action acceptance.
 7. Before any explicitly requested threshold or session control, read the control sections. Never
@@ -45,5 +45,5 @@ Check or control only the installed Hive usage policy and the current host sessi
 - Never install a fallback hook, rewrite a prompt, activate another Skill, start a watcher, spawn a
   subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
 - A bare continuation or reset acknowledgement cannot clear an exhaustion halt. Paid credits never
-  replace subscription quota. Never claim the usage monitor prevents all credit consumption.
+  replace subscription quota. Never claim it prevents all credit consumption.
 - Other rules: *Setup and manual inspection* and *Boundaries detail*.

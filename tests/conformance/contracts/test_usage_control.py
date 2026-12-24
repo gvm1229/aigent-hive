@@ -80,7 +80,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
     def manual_policy(self, fallback: bool) -> None:
         path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = read_yaml(path)
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["interface_language"] = "ko"
         config["usage_monitor"].pop("enabled", None)
         config["usage_monitor"].pop("quota_reset_enabled", None)
@@ -153,7 +153,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
     def test_v2_failure_notice_quiet_mode_does_not_claim_or_repeat_the_notice(self) -> None:
         path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = read_yaml(path)
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["selected_hosts"] = ["claude"]
         config["usage_monitor"].pop("enabled", None)
         config["usage_monitor"].pop("quota_reset_enabled", None)
@@ -190,7 +190,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
     def test_v2_master_off_skips_sensors_and_preserves_legacy_runtime(self) -> None:
         config_path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = read_yaml(config_path)
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["usage_monitor"].pop("enabled", None)
         config["usage_monitor"].pop("quota_reset_enabled", None)
         config["usage_monitor"].update({

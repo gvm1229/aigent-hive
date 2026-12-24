@@ -174,7 +174,7 @@ class Phase3HostProjection(Phase3ProjectionTestCase):
                 for required in (
                     "hive usage check",
                     "hive run resume --dispatch-intent automatic",
-                    "enforced=true",
+                    "evaluated=true",
                     "outcome=authorized",
                     "policy_evaluated=true",
                     "monitor_enabled=false",

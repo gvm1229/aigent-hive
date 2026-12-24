@@ -2186,7 +2186,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assert_success(process, payload)
         path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["usage_monitor"].pop("enabled", None)
         config["usage_monitor"].pop("quota_reset_enabled", None)
         config["usage_monitor"].update({
@@ -2232,7 +2232,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assert_success(process, payload)
         path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["usage_monitor"].pop("enabled", None)
         config["usage_monitor"].pop("quota_reset_enabled", None)
         config["usage_monitor"].update({
@@ -2265,7 +2265,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assert_success(process, payload)
         path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["usage_monitor"].pop("enabled", None)
         config["usage_monitor"].pop("quota_reset_enabled", None)
         config["usage_monitor"].update({

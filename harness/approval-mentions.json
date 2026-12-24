@@ -284,7 +284,7 @@
     },
     {
       "path": "harness/skills/aither/SKILL.md",
-      "text": "3. Use usage-monitor to inspect or adjust only the authorized usage scope; obey an installed halt without further work."
+      "text": "3. Use usage-monitor to inspect or adjust only the authorized usage scope; follow the result it reports."
     },
     {
       "path": "harness/skills/amend-directive/SKILL.md",
@@ -624,7 +624,7 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "5. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the usage monitor stop or the disk floor."
+      "text": "5. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the automatic work limit or the disk floor."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
@@ -856,11 +856,11 @@
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "*Windows midway monitor*. If the request could mean either safeguard, ask which one."
+      "text": "*Windows midway monitor*. If the request could mean either control, ask which one."
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "5. Exit `0` from `enforce` never authorizes dispatch. Require a fresh same-binding"
+      "text": "5. Exit `0` from `check` never authorizes dispatch. Require a fresh same-binding"
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
@@ -872,7 +872,7 @@
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "Accept `enforced=true` with `outcome=authorized`; `outcome=disabled`, `enforced=false`,"
+      "text": "Accept `evaluated=true` with `outcome=authorized`; `outcome=disabled`, `evaluated=false`,"
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",

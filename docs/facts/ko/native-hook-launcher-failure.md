@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/policy/configure.rs#sha256:19532cbaebf08e220973d57e29f712942311606924586bad6971a6a39596716c"
   - "repo:schemas/host-policy-intent.schema.json#sha256:0e1877e37080235b1ebc905b02ba7b6b7c245cce7c110b46cb94b6c9b8aacb4d"
-  - "repo:tests/conformance/contracts/test_native_policy_hooks.py#sha256:bc8adde738c4c5e60962f89855f9bb23331a7e826882594cb90d508dbefe0721"
+  - "repo:tests/conformance/contracts/test_native_policy_hooks.py#sha256:391c5fca877124a0d643c3f9bc63572c23b1bacdd27063f3fd05d8deaef0003c"
 links: [foundation-refactor, project-policy-enforcement]
 reviewed_revision: "git:a7359c38fc5510b5d5d34e77217900482f76e712"
 status: active

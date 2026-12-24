@@ -12,9 +12,9 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:native_usage_direction#sha256:06f829d626d1c7f580afda93a1f4dfeacfe7ca409b701c950c32a58c56bef3ac"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_host_threshold#sha256:924ec42b09792e4988ce28614f336052d7729cd279575d35da8f32244448748b"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:set_host_threshold#sha256:1917914bf14c7a3b540f99f901be842cb753c56189b49f2e3b29dfd672e84e33"
-  - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:3af94ab965f864e54be8ba22a675049d101bac5c327d1765130052dd7db4eab5"
-  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:501cbfe2a3d27e5d697e2b77543cf30ed1e4d43724f29a6caf3abea7ab285269"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:5d6906b407dfb17bab2214734cb0139e9ddd1685080d4fea4790c05cc3a542bf"
+  - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:cb2507cd9a1833532d7a9e447a14bde30a63bf4da9783879e384aca13d0d086f"
+  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:e0cd4130523eeea029d873ac19772ce685d1bb12484fb4a670eeeac8ffa845d3"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:adc3011d646b49d7bea956a3d5be720cf10ffbaad9feb7024fa16acf062556d7"
 links: [usage-guard-thresholds, usage-sensor-policy]
 reviewed_revision: "git:9c19940d54e90822e384a95b9482071620324e98"
 status: active

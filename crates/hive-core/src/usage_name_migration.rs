@@ -157,6 +157,12 @@ pub fn user_setup(value: &mut Value) -> bool {
     *value != before
 }
 
+/// A cheap first look before every ordinary command: whether settings text can hold old names.
+#[must_use]
+pub fn may_need_rename(text: &str) -> bool {
+    text.contains(GROUP.0)
+}
+
 /// The current text of a stored v2 user setup file, or `None` when the file stays as it is.
 ///
 /// A v1 file stays as written (ADR-0031); [`user_setup`] still reads it.
