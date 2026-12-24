@@ -10,10 +10,18 @@ activation logic in shell or host instructions.
 
 ## Workflow
 
-1. For a global Hive binary update, run only `hive update` in the user's interactive terminal.
-   The CLI checks npm `latest` by default; `test` requires explicit `--channel test`. It authenticates the current npm or direct-install
-   owner, shows the exact operation in the selected language, and requires explicit confirmation.
-   Do not answer the confirmation on the user's behalf.
+1. For a global Hive binary update, run `hive update --check --output json`, show the installed and
+   the new version, and ask the user whether to update. The user asking
+   you to update Hive is that approval; an update notice alone is not.
+   - You run it, only after that approval: `hive update --non-interactive --confirm --output json`.
+     Always give both options. `--confirm` alone still asks setup questions in a terminal,
+     including a pseudo terminal, and waits forever.
+   - The user runs it in their own terminal: `hive update`, which shows every question.
+
+   The CLI checks npm `latest` by default; `test` requires explicit `--channel test`. It
+   authenticates the current npm or direct-install owner. Afterwards show the questions, skipped
+   hosts and old host programs the result names; the user answers them with `hive update` in a
+   terminal. When an update was interrupted, run the same agent command again to finish it.
 2. For a project harness update, run `hive update --help`. If unavailable, report the installed
    release as unsupported.
 3. Require a local extracted release bundle obtained through npm registry integrity or a verified
@@ -50,7 +58,7 @@ activation logic in shell or host instructions.
    names `hive migration guide` means the same thing.
 3. Follow the guide step by step for the user installation and for every project with `.hive/`.
    Verify with `hive project sync --target <project> --check` and `hive doctor`.
-4. Stop and ask the user at every approval point: the `hive update` confirmation,
+4. Stop and ask the user at every approval point: the approval of the update itself,
    `--approve-protected <digest>`, every `--confirm <digest>` preview, the browser and status-line
    settings, a session workspace folder answer, and a raised `[hive] range`.
    Never supply an approval yourself.

@@ -97,9 +97,11 @@ an optional third-party Skill.
 ## Update
 
 Run `hive update` in an interactive terminal. It checks for a newer version, shows the exact
-update and installs only after you accept. Declining, closing input or running
-non-interactively installs nothing. Hive never updates silently, and it first copies your settings
-and the files it will change to `~/hive-backups`.
+update and installs only after you accept. Declining, closing input or running non-interactively
+without `--confirm` installs nothing. When an AI app updates Hive for you, it runs
+`hive update --non-interactive --confirm` after you approve; that command never waits for an answer.
+Hive never updates silently, and it first copies your settings and the files it will change to
+`~/hive-backups`.
 
 Commands print readable Korean or English. Add `--output json` only when a program reads the result.
 
