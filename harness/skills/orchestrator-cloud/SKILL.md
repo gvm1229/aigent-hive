@@ -2,7 +2,6 @@
 name: orchestrator-cloud
 description: "(orchestrator-cloud) The orchestrator Skill with one difference: a task that can run in the cloud goes to a cloud worker session, and only a task that needs this computer goes to a local worker. Every other rule is read from orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog."
 ---
-
 # Orchestrator (cloud)
 
 Read [orchestrator](../orchestrator/SKILL.md) now and follow every section there as written:
@@ -43,6 +42,7 @@ each task that can run in the cloud to a cloud worker.
   several exist and none is named, ask which.
 - A cloud session starts from a pushed branch or the repository's default branch, never from work
   that exists only here. Push what the task needs first. The brief names start branch and PR base.
+- A cloud session, too, holds a single task: follow "6. Retries and documents".
 - Task issue that a cloud agent picks up: only when the project gives that route. The issue body
   is the whole brief.
 - Cloud scheduled task: only when the user asked for one. The brief names the schedule and its end.

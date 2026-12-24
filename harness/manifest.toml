@@ -617,6 +617,11 @@ ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
+pattern = ".agents/skills/orchestrator/references/worker-sessions.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
 pattern = ".agents/skills/poseidon/references/mediation.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
@@ -638,6 +643,11 @@ source = "compiled-skill-projection"
 
 [[paths]]
 pattern = ".claude/skills/athena/references/policy-review.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".claude/skills/orchestrator/references/worker-sessions.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 

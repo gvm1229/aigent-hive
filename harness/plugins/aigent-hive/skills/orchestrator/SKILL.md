@@ -105,9 +105,10 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   automated event (worker notice) cannot start a session, and Remote Control hides the fallback
   card. So in user-started turns start every ready task up to the cap; leave no slot for later.
 ## 6. Retries and documents
-A task stays with its session: revive that worker first, even stopped, archived or at a usage limit
-(after the reset): message or unarchive it; cloud: session message. It has the context, and fewer
-sessions are better. Start a new one only once you confirm it cannot be reached or revived; say why.
+One worker session does one task. Another task always starts in a new session, never a finished or
+idle one: a mix breaks context, branch and slot record. Revive a session only for its same task
+(plan item ID, branch and PR), and then before a new one. No new session possible this turn: claim
+the slot, tell the user in one line, start next user turn. [Details](references/worker-sessions.md).
 Environment failure (start failure, timeout, stop): one retry at the same tier. Quality failure
 (failed check, unmet criteria): one retry a tier up with `--hard`. At most 2 extra runs per task
 (`claim --retry`), then record it blocked. You decide shared document edits (plans, state, facts);

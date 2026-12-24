@@ -1820,6 +1820,10 @@ fn add_skill_resources(files: &mut BTreeMap<String, Vec<u8>>, host: Host, name: 
                 include_bytes!("../../../harness/skills/advisor/references/evidence.md"),
             ),
         ],
+        "orchestrator" => &[(
+            "references/worker-sessions.md",
+            include_bytes!("../../../harness/skills/orchestrator/references/worker-sessions.md"),
+        )],
         "poseidon" => &[(
             "references/mediation.md",
             include_bytes!("../../../harness/skills/poseidon/references/mediation.md"),
@@ -3917,6 +3921,7 @@ description: Inspect one local file without changing it.
                 "athena/references/handoff.md",
                 "athena/references/policy-review.md",
                 "athena/references/resume.md",
+                "orchestrator/references/worker-sessions.md",
                 "poseidon/references/mediation.md",
             ] {
                 assert!(

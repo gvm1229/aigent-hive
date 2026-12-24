@@ -84,6 +84,7 @@
     ".agents/skills/multi-goal/SKILL.md",
     ".agents/skills/orchestrator-cloud/SKILL.md",
     ".agents/skills/orchestrator/SKILL.md",
+    ".agents/skills/orchestrator/references/worker-sessions.md",
     ".agents/skills/overclock/SKILL.md",
     ".agents/skills/poseidon/SKILL.md",
     ".agents/skills/poseidon/references/mediation.md",

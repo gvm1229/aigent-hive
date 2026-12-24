@@ -9416,6 +9416,7 @@ mod tests {
             "advisor/references/evidence.md",
             "amend-directive/references/rule-writing.md",
             "amend-directive/references/transplant.md",
+            "orchestrator/references/worker-sessions.md",
             "poseidon/references/mediation.md",
             "ai-slop-cleaner/references/code.md",
             "ai-slop-cleaner/references/design.md",
