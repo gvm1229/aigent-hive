@@ -111,6 +111,26 @@ fn write<T: Serialize>(root: &PinnedTarget, path: &str, value: &T) -> Result<(),
     let path = Path::new(path);
     let old = root.snapshot(path)?;
     root.publish_runtime(path, &old, &serialize(value)?)?;
+    keep_record_mode(root, path)
+}
+
+/// A new file takes its mode from the process umask, and a systemd user session often runs
+/// with 002. A later activation accepts an existing record only with the installed-file mode,
+/// so every record written here gets that mode (OV170-232).
+#[cfg(unix)]
+fn keep_record_mode(root: &PinnedTarget, relative: &Path) -> Result<(), AdapterError> {
+    use cap_std::fs::PermissionsExt;
+    let Some(mode) = crate::user_install::setup_file_mode(relative) else {
+        return Ok(());
+    };
+    root.target_dir()
+        .set_permissions(relative, cap_std::fs::Permissions::from_mode(mode))
+        .map_err(|_| error("cannot set monitor record permissions"))
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn keep_record_mode(_: &PinnedTarget, _: &Path) -> Result<(), AdapterError> {
     Ok(())
 }
 fn lock(root: &PinnedTarget, name: &str) -> Result<File, AdapterError> {
@@ -1415,6 +1435,27 @@ mod tests {
         assert_eq!(state.generation, 2);
         state.observation_warning(961);
         assert_eq!(state.generation, 2);
+    }
+
+    /// OV170-232: found on a GitHub Linux runner, where the systemd user session has umask 002.
+    #[cfg(unix)]
+    #[test]
+    fn records_keep_the_mode_a_later_activation_accepts_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let temporary = tempfile::tempdir().unwrap();
+        let root = PinnedTarget::open_usage(temporary.path()).unwrap();
+        let expected = crate::user_install::setup_file_mode(Path::new(STATE)).unwrap();
+        for path in [CONFIG, STATE, STARTUP, transition::JOURNAL] {
+            write(&root, path, &json!({"first":true})).unwrap();
+            let file = temporary.path().join(path);
+            // What a process with umask 002, or a stricter one, would have left.
+            for left in [0o664, 0o600] {
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(left)).unwrap();
+                write(&root, path, &json!({"left":left})).unwrap();
+                let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777;
+                assert_eq!(mode, expected, "{path} after {left:o}");
+            }
+        }
     }
 
     #[test]
