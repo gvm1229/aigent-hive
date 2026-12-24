@@ -869,6 +869,7 @@ fn update_flow_with_projection_channel(
     // locked old program aside, so its own path can lead to the old package afterwards.
     let installed_from = context.executable.canonicalize().ok();
     let installed_owner = rescue.as_ref().unwrap_or(&owner);
+    write_installing(output, context.language)?;
     installer.install(installed_owner, &target)?;
     let program = installed_program(context, installed_from.as_deref(), &owner, rescue.as_ref())?;
     let activated_owner = discover_owner(&program, target.product)?;
@@ -1414,6 +1415,21 @@ fn write_prompt(
     }
     .and_then(|()| output.flush())
     .map_err(|error| format!("cannot display the update confirmation: {error}"))
+}
+
+/// The download and install print nothing themselves, so say that they run.
+fn write_installing(output: &mut impl Write, language: Language) -> Result<(), String> {
+    writeln!(
+        output,
+        "\n{}",
+        match language {
+            Language::En =>
+                "Downloading and installing the new version. This can take a minute or two.",
+            Language::Ko => "새 버전을 내려받아 설치하는 중입니다. 1~2분 걸릴 수 있습니다.",
+        }
+    )
+    .and_then(|()| output.flush())
+    .map_err(|error| format!("cannot display the update progress: {error}"))
 }
 
 fn select_bootstrap_hosts(
