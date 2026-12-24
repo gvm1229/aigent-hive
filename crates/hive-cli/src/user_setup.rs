@@ -5278,6 +5278,39 @@ pub(crate) fn set_usage_auto(
     })
 }
 
+/// Switch the usage advice or the automatic work limit for every session (OV170-298). Returns the
+/// changed paths; empty when the same choice was already stored.
+pub(crate) fn set_usage_switches(
+    user_root: &Path,
+    advice: Option<bool>,
+    automatic_limit: Option<bool>,
+) -> Result<Vec<String>, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before changing the usage monitor; run hive setup --scope user --section usage".to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    let prefs = &mut config.usage_monitor;
+    // The default stays unwritten.
+    if let Some(on) = advice {
+        prefs.advice_enabled = (!on).then_some(false);
+    }
+    if let Some(on) = automatic_limit {
+        prefs.automatic_limit_enabled = (!on).then_some(false);
+    }
+    if canonical_config(&config).map_err(|error| error.message().to_owned())? == prior_bytes {
+        return Ok(Vec::new());
+    }
+    publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage switch")
+}
+
 /// Store a v2 user setup under the current usage monitor names (OV170-255), after a verified
 /// backup. Returns the backup folder, or `None` when the stored file already has them, is a v1
 /// file kept as written, or is not there. A file this Hive cannot read stays as it is.
