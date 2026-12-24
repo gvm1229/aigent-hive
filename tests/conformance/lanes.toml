@@ -10,6 +10,7 @@ modules = [
   "tests.conformance.documentation.test_branch_name",
   "tests.conformance.documentation.test_branch_policy",
   "tests.conformance.documentation.test_plan_state",
+  "tests.conformance.documentation.test_plan_ready",
   "tests.conformance.documentation.test_dev_check",
   "tests.conformance.documentation.test_dev_install_script",
   "tests.conformance.documentation.test_docs_wiki",

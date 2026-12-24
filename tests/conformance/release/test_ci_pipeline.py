@@ -5,11 +5,15 @@ import contextlib
 import importlib.util
 import hashlib
 import io
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,6 +21,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+# `bash` on a Windows PATH may be the WSL launcher, which does not see this environment.
+GIT_BASH = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/bin/bash.exe"
 
 
 def load(name: str, folder: str = "scripts/ci"):
@@ -29,6 +35,7 @@ def load(name: str, folder: str = "scripts/ci"):
 
 CLASSIFY = load("classify-changes.py")
 RETRY = load("retry-runner-loss.py")
+FULL_RUN = load("develop-full-run.py")
 MAC = load("mac-local-checks.py", "scripts")
 LANES = load("test-lanes.py", "scripts")
 
@@ -47,7 +54,7 @@ class ChangeClassification(unittest.TestCase):
         self.assertEqual(self.classify()["platform"], "full")
 
     def test_documentation_only_changes_keep_the_documentation_lane(self) -> None:
-        result = self.classify("README.md", "docs/guides/x.md", "docs/site/page.html", ".github/workflows/ci.yml")
+        result = self.classify("README.md", "docs/guides/x.md", "docs/site/page.html")
         self.assertEqual((result["scope"], result["platform"]), ("documentation", "skip"))
 
     def test_markdown_that_builds_read_is_product_and_platform(self) -> None:
@@ -77,9 +84,11 @@ class ChangeClassification(unittest.TestCase):
         self.assertEqual((result["scope"], result["platform"]), ("product", "skip"))
         self.assertIn("Linux-only", result["reason"])
 
-    def test_ci_workflow_with_product_changes_runs_every_platform(self) -> None:
-        result = self.classify(".github/workflows/ci.yml", "scripts/check-plan-state.py")
-        self.assertEqual((result["scope"], result["platform"]), ("product", "full"))
+    def test_ci_workflow_changes_run_every_platform(self) -> None:
+        for others in ((), ("scripts/check-plan-state.py",), ("docs/a.md",)):
+            with self.subTest(others=others):
+                result = self.classify(".github/workflows/ci.yml", *others)
+                self.assertEqual((result["scope"], result["platform"]), ("product", "full"))
 
     def test_command_line_writes_github_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -87,7 +96,271 @@ class ChangeClassification(unittest.TestCase):
             output = Path(directory) / "output"
             paths.write_text("scripts/check-plan-state.py\n", encoding="utf-8")
             CLASSIFY.main(["--event", "pull_request", "--paths-from", str(paths), "--github-output", str(output)])
-            self.assertEqual(output.read_text(encoding="utf-8"), "scope=product\nplatform=skip\n")
+            values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(tuple(values), CLASSIFY.OUTPUTS)
+            self.assertEqual((values["scope"], values["platform"]), ("product", "skip"))
+            for name in ("conformance", "windows", "rust", "unit"):
+                self.assertIsInstance(json.loads(values[name]), list)
+
+
+def table(**changes) -> dict:
+    """A small link table for tests of the rules, not of the recorded links."""
+    return {"modules": {"tests.conformance.contracts.test_a": ["docs/a.md", "crates/hive-cli/src/usage*"],
+                        "tests.conformance.contracts.test_setup": ["harness/skills/*"]},
+            "packages": {"hive-core": ["crates/hive-core/*"], "hive-cli": ["crates/*", "harness/*"]},
+            "jobs": {name: ["crates/hive-cli/src/setup*"] for name in CLASSIFY.SPECIAL_JOBS},
+            "cli_modules": ["tests.conformance.contracts.test_setup"], "no_linked_module": [".vscode/*"], **changes}
+
+
+class RelatedTests(unittest.TestCase):
+    links = json.loads((ROOT / CLASSIFY.LINKS).read_text(encoding="utf-8"))
+    history = json.loads((ROOT / "tests/conformance/related-history.json").read_text(encoding="utf-8"))
+    compiled = CLASSIFY.compiled_markdown(ROOT)
+    inventory = CLASSIFY.read_inventory()
+    setup = "tests.conformance.contracts.test_setup"
+    first = "tests.conformance.contracts.test_a"
+
+    def plan(self, *paths, tables=None, inventory=None):
+        decision = CLASSIFY.classify("pull_request", list(paths), self.compiled)
+        tables = tables or [table()]
+        inventory = inventory or sorted(tables[0]["modules"])
+        return CLASSIFY.plan_for(list(paths), decision, tables, inventory, {})
+
+    @staticmethod
+    def modules(plan) -> list[str]:
+        """The modules that the conformance rows run; the shards of one selection count once."""
+        selections = {row["select"] for row in plan["conformance"] if row["select"]}
+        return sorted(name for select in selections for name in select.removeprefix("--modules ").split())
+
+    def test_the_table_covers_every_module_package_and_job(self) -> None:
+        self.assertEqual(sorted(self.links["modules"]), self.inventory)
+        self.assertEqual(self.inventory, sorted(LANES.expected_modules()))
+        self.assertLessEqual(set(self.links["cli_modules"]), set(self.inventory))
+        self.assertEqual(set(self.links["jobs"]), set(CLASSIFY.SPECIAL_JOBS))
+        members = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]
+        self.assertEqual(set(self.links["packages"]), {member.removeprefix("crates/") for member in members})
+        for kind in ("modules", "packages", "jobs"):
+            for name, patterns in self.links[kind].items():
+                self.assertTrue(patterns, name)
+
+    def test_a_package_change_selects_every_package_that_builds_on_it(self) -> None:
+        uses = {}
+        for name in self.links["packages"]:
+            manifest = tomllib.loads((ROOT / "crates" / name / "Cargo.toml").read_text(encoding="utf-8"))
+            uses[name] = {key for part in ("dependencies", "dev-dependencies", "build-dependencies")
+                          for key in manifest.get(part, {}) if key in self.links["packages"]}
+        for changed in uses:
+            wanted = {changed}
+            while True:
+                more = {name for name, needs in uses.items() if needs & wanted} - wanted
+                if not more:
+                    break
+                wanted |= more
+            found, _ = CLASSIFY.related([f"crates/{changed}/src/lib.rs"], self.links)
+            with self.subTest(package=changed):
+                self.assertEqual(found["packages"], wanted)
+
+    def test_unknown_paths_shared_helpers_runners_and_workflows_run_everything(self) -> None:
+        for path in ("a-new-top-level-file.txt", "a-new-folder/file.md", "crates/hive-cli/src/brand_new.rs",
+                     "crates/hive-new/src/lib.rs", "scripts/a-new-tool.py", "schemas/brand-new.schema.json",
+                     "tests/conformance/support/harness.py", "tests/conformance/support/new_helper.py",
+                     "tests/conformance/contracts/a_new_helper.py", "scripts/test-lanes.py", "scripts/test_artifacts.py",
+                     "scripts/ci/classify-changes.py", "scripts/ci/cargo-shard-runner.py", ".github/workflows/ci.yml",
+                     ".github/workflows/release.yml", "requirements-conformance.txt", "Cargo.lock",
+                     "crates/hive-core/Cargo.toml", "rust-toolchain.toml"):
+            for others in ((), ("docs/guides/ci-pipeline.md",)):
+                with self.subTest(path=path, others=others):
+                    plan = self.plan(*others, path, tables=[self.links], inventory=self.inventory)
+                    self.assertEqual({name: plan[name] for name in CLASSIFY.full_plan()}, CLASSIFY.full_plan())
+                    self.assertEqual((plan["scope"], plan["platform"]), ("product", "full"))
+
+    def test_related_tests_are_selected_and_others_left_out(self) -> None:
+        plan = self.plan("docs/a.md")
+        self.assertEqual((plan["selection"], self.modules(plan)), ("related", [self.first]))
+        self.assertFalse(any(row["build"] for row in plan["conformance"]))
+        self.assertEqual((plan["rust"], plan["unit"], plan["windows"], plan["copier"], plan["smoke"]),
+                         ([], [], [], False, False))
+        plan = self.plan("harness/skills/x/SKILL.md")
+        self.assertEqual(self.modules(plan), [self.setup])
+        self.assertTrue(all(row["build"] for row in plan["conformance"]))
+        self.assertEqual((plan["rust_packages"], plan["unit_packages"]), ("-p hive-cli", "-p hive-cli"))
+        self.assertEqual({row["modules"] for row in plan["windows"]}, {self.setup})
+        plan = self.plan("crates/hive-cli/src/setup.rs")
+        self.assertEqual((plan["smoke"], plan["copier"], plan["transfer"]), (True, True, True))
+        self.assertEqual([row["terminals"] for row in plan["conformance"]], [True])
+        self.assertEqual(self.modules(self.plan(".vscode/settings.json")), [])
+
+    def test_a_changed_or_new_test_module_always_runs(self) -> None:
+        plan = self.plan("tests/conformance/contracts/test_a.py")
+        self.assertEqual(self.modules(plan), [self.first])
+        new = "tests.conformance.contracts.test_new"
+        plan = self.plan("docs/a.md", inventory=[self.first, new, self.setup])
+        self.assertEqual(self.modules(plan), [self.first, new])
+        self.assertEqual([row["build"] for row in plan["conformance"] if new in row["select"]], [True])
+
+    def test_a_pull_request_cannot_drop_a_link_of_the_base_commit(self) -> None:
+        changed = table()
+        changed["modules"][self.setup] = ["docs/other.md"]
+        path = "harness/skills/x/SKILL.md"
+        changed["modules"][self.first].append("harness/skills/*")
+        self.assertEqual(self.modules(self.plan(path, tables=[changed])), [self.first])
+        self.assertEqual(self.modules(self.plan(path, tables=[changed, table()])), [self.first, self.setup])
+        # A path that only the new table knows runs everything once.
+        changed["no_linked_module"].append("new-folder/*")
+        self.assertEqual(self.plan("new-folder/a", tables=[changed])["selection"], "related")
+        self.assertEqual(self.plan("new-folder/a", tables=[changed, table()])["selection"], "all")
+
+    def test_every_error_in_the_decision_runs_everything(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = Path(directory) / "paths.txt"
+            paths.write_text("docs/guides/ci-pipeline.md\n", encoding="utf-8")
+            for name, error in (("read_tables", ValueError("broken\ntable")), ("read_inventory", OSError("gone")),
+                                ("classify", KeyError("x"))):
+                output = Path(directory) / name
+                with self.subTest(error=name), mock.patch.object(CLASSIFY, name, side_effect=error), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    CLASSIFY.main(["--event", "pull_request", "--paths-from", str(paths),
+                                   "--github-output", str(output)])
+                    self.assert_everything(output)
+            output = Path(directory) / "git"
+            with contextlib.redirect_stdout(io.StringIO()):
+                CLASSIFY.main(["--event", "pull_request", "--base", "0" * 40, "--github-output", str(output)])
+            self.assert_everything(output)
+
+    def assert_everything(self, output: Path) -> None:
+        values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+        full = {"scope": "product", "platform": "full", **CLASSIFY.full_plan()}
+        self.assertEqual(values, {name: CLASSIFY.render(full[name]) for name in CLASSIFY.OUTPUTS})
+
+    def test_pushes_and_pull_requests_into_main_run_everything(self) -> None:
+        for event, base_ref in (("push", ""), ("pull_request", "main")):
+            with self.subTest(event=event):
+                plan = CLASSIFY.decide(event, "", base_ref, ["docs/guides/ci-pipeline.md"])
+                self.assertEqual({name: plan[name] for name in CLASSIFY.full_plan()}, CLASSIFY.full_plan())
+                self.assertEqual((plan["scope"], plan["platform"]), ("product", "full"))
+
+    def test_related_shards_run_each_selected_module_once(self) -> None:
+        names = [f"tests.conformance.contracts.test_{index}" for index in range(30)]
+        links = table(modules={name: ["docs/a.md"] for name in names}, cli_modules=names)
+        decision = CLASSIFY.classify("pull_request", ["docs/a.md"], self.compiled)
+        times = dict.fromkeys(names, 100.0)
+        rows = CLASSIFY.plan_for(["docs/a.md"], decision, [links], names, times)["conformance"]
+        self.assertEqual(len(rows), CLASSIFY.MAX_JOBS)
+        run = []
+        for row in rows:
+            index, total = LANES.parse_shard(row["shard"])
+            run += LANES.split_modules(row["select"].split()[1:], total, times)[index - 1]
+        self.assertEqual(sorted(run), sorted(names))
+
+    def test_no_failure_of_the_last_30_merged_pull_requests_is_missed(self) -> None:
+        self.assertEqual(len(self.history["pull_requests"]), 30)
+        for run in self.history["failed_runs"]:
+            self.assertIn(run["pull_request"], self.history["pull_requests"])
+            plan = self.plan(*run["paths"], tables=[self.links], inventory=self.inventory)
+            everything = plan["selection"] == "all"
+            for failed in run["failed"]:
+                with self.subTest(run=run["run"], failed=failed):
+                    kind, _, name = failed.partition(":")
+                    if kind == "module":
+                        self.assertTrue(everything or name in self.modules(plan))
+                    elif kind == "windows-module":
+                        self.assertTrue(any(name in row["modules"].split() for row in plan["windows"]))
+                    elif kind == "package":
+                        self.assertTrue(everything or name in plan["rust_packages"].split())
+                    elif kind == "job":
+                        self.assertTrue(plan[name] if name != "terminals"
+                                        else any(row["terminals"] for row in plan["conformance"]))
+                    else:
+                        self.fail(f"unknown kind of failure: {failed}")
+
+
+class DevelopFullRun(unittest.TestCase):
+    sha = "a" * 40
+    repository = "owner/repo"
+
+    def run_record(self, **changes) -> dict:
+        return {"id": 5, "head_sha": self.sha, "event": "push", "head_branch": "develop", "status": "completed",
+                "conclusion": "success", "run_attempt": 1, "html_url": "https://example.test/5", **changes}
+
+    def judge(self, *runs, gate="success") -> bool:
+        return FULL_RUN.judge(self.sha, list(runs), lambda _: [job(1, FULL_RUN.GATE, gate)])[0]
+
+    def test_only_a_passed_full_run_of_this_commit_counts(self) -> None:
+        self.assertTrue(self.judge(self.run_record()))
+        self.assertFalse(self.judge())
+        for change in ({"head_sha": "b" * 40}, {"event": "pull_request"}, {"head_branch": "main"},
+                       {"status": "in_progress", "conclusion": None}, {"conclusion": "failure"},
+                       {"conclusion": "cancelled"}):
+            with self.subTest(change=change):
+                self.assertFalse(self.judge(self.run_record(**change)))
+        self.assertFalse(self.judge(self.run_record(), gate="failure"))
+        self.assertFalse(self.judge(self.run_record(), self.run_record(id=6, conclusion="failure")))
+        self.assertTrue(self.judge(self.run_record(id=4, conclusion="failure"), self.run_record()))
+
+    def test_an_unanswered_request_never_passes(self) -> None:
+        with mock.patch.object(FULL_RUN, "require", side_effect=FULL_RUN.ApiError("no answer")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(FULL_RUN.main(["require", "--repository", self.repository, "--sha", self.sha]), 1)
+
+    def report(self, passed: bool, open_issues: list[int], head: str | None = None) -> tuple[str, list]:
+        calls = []
+
+        def api(path, method="GET", payload=None):
+            if method != "GET":
+                calls.append((method, path.removeprefix(f"repos/{self.repository}/"), payload))
+                return {"number": 9}
+            if "/issues?" in path:
+                return [{"number": number} for number in open_issues] + [{"number": 1, "pull_request": {}}]
+            if "/jobs?" in path:
+                return {"jobs": [job(1, "Rust (Linux · 1/2)", "failure"), job(2, "Passed job", "success"),
+                                 job(3, FULL_RUN.GATE, "failure")]}
+            return {"sha": head or self.sha}
+
+        return FULL_RUN.report(self.repository, self.sha, 5, "https://example.test/5", passed, api), calls
+
+    def test_a_failure_creates_one_issue_and_then_updates_it(self) -> None:
+        message, calls = self.report(False, [])
+        self.assertEqual(message, "created issue 9")
+        method, path, payload = calls[-1]
+        self.assertEqual((method, path, payload["labels"]), ("POST", "issues", [FULL_RUN.LABEL]))
+        self.assertIn("Rust (Linux · 1/2)", payload["body"])
+        self.assertIn(self.sha, payload["body"])
+        self.assertNotIn("Passed job", payload["body"])
+        message, calls = self.report(False, [7, 8])
+        self.assertEqual(message, "updated issue 7")
+        self.assertEqual([(method, path) for method, path, _ in calls],
+                         [("PATCH", "issues/7"), ("POST", "issues/7/comments")])
+
+    def test_only_a_pass_of_the_newest_commit_closes_the_issue(self) -> None:
+        self.assertEqual(self.report(True, [])[1], [])
+        self.assertEqual(self.report(True, [7], head="b" * 40)[1], [])
+        _, calls = self.report(True, [7])
+        self.assertEqual(calls[-1], ("PATCH", "issues/7", {"state": "closed", "state_reason": "completed"}))
+
+    def test_workflows_report_the_develop_run_and_require_it_before_a_test_build(self) -> None:
+        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        self.assertEqual(ci[True]["push"]["branches"], ["main", "develop"])
+        self.assertEqual(ci["permissions"], {"contents": "read"})
+        report = ci["jobs"]["develop-full-run"]
+        self.assertEqual(report["needs"], "protected-merge-gate")
+        for part in ("always()", "github.event_name == 'push'", "refs/heads/develop"):
+            self.assertIn(part, report["if"])
+        self.assertEqual(report["permissions"], {"actions": "read", "contents": "read", "issues": "write"})
+        self.assertEqual(report["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
+        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+        self.assertEqual(release["permissions"]["actions"], "read")
+        gate = release["jobs"]["test-release-gate"]
+        step = next(step for step in gate["steps"] if "develop-full-run.py" in str(step.get("run")))
+        self.assertEqual(step["if"], "${{ inputs.channel == 'test' }}")
+        self.assertIn('require --sha "$GITHUB_SHA"', step["run"])
+        self.assertNotIn("continue-on-error", {**gate, **step})
+        # Every job that builds or uploads waits for this gate, directly or through another job.
+        jobs = release["jobs"]
+        def waits(name: str) -> bool:
+            needs = jobs[name].get("needs", [])
+            needs = [needs] if isinstance(needs, str) else needs
+            return "test-release-gate" in needs or any(map(waits, needs))
+        self.assertEqual({name for name in jobs if not waits(name)}, {"public-stable-docs", "test-release-gate"})
 
 
 def job(identifier, name, conclusion):
@@ -256,14 +529,21 @@ class WorkflowShape(unittest.TestCase):
 
     def test_platform_jobs_run_only_for_platform_relevant_changes(self) -> None:
         jobs = self.workflow["jobs"]
-        self.assertEqual(jobs["changes"]["outputs"]["platform"], "${{ steps.classify.outputs.platform }}")
         self.assertIn("scripts/ci/classify-changes.py", jobs["changes"]["steps"][1]["run"])
-        for job_id in ("conformance-windows", "platform-smoke", "platform-unit", "transfer-produce"):
+        for job_id, condition in (("conformance", "conformance != '[]'"), ("conformance-windows", "windows != '[]'"),
+                                  ("rust", "rust != '[]'"), ("platform-unit", "unit != '[]'"),
+                                  ("copier", "copier == 'true'"), ("platform-smoke", "smoke == 'true'"),
+                                  ("transfer-produce", "transfer == 'true'")):
             with self.subTest(job=job_id):
-                self.assertIn("needs.changes.outputs.platform == 'full'", jobs[job_id]["if"])
-        for job_id in ("rust", "conformance", "copier"):
-            with self.subTest(job=job_id):
-                self.assertEqual(jobs[job_id]["if"], "needs.changes.outputs.scope == 'product'")
+                self.assertEqual(jobs[job_id]["if"], f"needs.changes.outputs.{condition}")
+                output = condition.split(" ")[0]
+                self.assertEqual(jobs["changes"]["outputs"][output], f"${{{{ steps.classify.outputs.{output} }}}}")
+        # Without the platform, the Windows jobs are left out and nothing else changes.
+        full = CLASSIFY.full_plan()
+        reduced = CLASSIFY.without_platform(full)
+        self.assertEqual({name for name in full if full[name] != reduced[name]},
+                         {"windows", "unit", "smoke", "transfer"})
+        self.assertFalse(any(reduced[name] for name in ("windows", "unit", "smoke", "transfer")))
 
     def test_linux_shards_hold_every_module_of_every_lane_exactly_once(self) -> None:
         lanes = LANES.load_manifest()
@@ -271,54 +551,88 @@ class WorkflowShape(unittest.TestCase):
         times = LANES.load_times("posix")
         job = self.workflow["jobs"]["conformance"]
         self.assertFalse(job["strategy"]["fail-fast"])
-        self.assertEqual(set(job["strategy"]["matrix"]), {"include"})
+        self.assertEqual(job["strategy"]["matrix"],
+                         {"include": "${{ fromJSON(needs.changes.outputs.conformance) }}"})
         run = []
-        for row in job["strategy"]["matrix"]["include"]:
-            shards = LANES.split_modules(lanes[row["lane"]]["modules"], row["total"], times)
-            run += shards[row["shard"] - 1]
+        for row in CLASSIFY.full_plan()["conformance"]:
+            index, total = LANES.parse_shard(row["shard"])
+            run += LANES.split_modules(lanes[row["select"].removeprefix("--lane ")]["modules"], total, times)[index - 1]
+            self.assertTrue(row["build"])
         self.assertEqual(sorted(run), sorted(LANES.expected_modules()))
+        self.assertEqual(sum(row["terminals"] for row in CLASSIFY.full_plan()["conformance"]), 1)
         command = next(step["run"] for step in job["steps"] if "test-lanes.py" in str(step.get("run")))
-        self.assertIn("--lane ${{ matrix.lane }} --shard ${{ matrix.shard }}/${{ matrix.total }}", command)
+        self.assertIn("test-lanes.py ${{ matrix.select }} --shard ${{ matrix.shard }}", command)
 
     def test_rust_shards_cover_every_slice_once(self) -> None:
-        for job_id, triple in (("rust", "X86_64_UNKNOWN_LINUX_GNU"), ("platform-unit", "X86_64_PC_WINDOWS_MSVC")):
+        plan = CLASSIFY.full_plan()
+        self.assertEqual(plan["rust_packages"], "--workspace")
+        self.assertEqual(plan["unit_packages"], "-p hive-core -p hive-render -p hive-update -p hive-cli")
+        for job_id, name, triple in (("rust", "rust", "X86_64_UNKNOWN_LINUX_GNU"),
+                                     ("platform-unit", "unit", "X86_64_PC_WINDOWS_MSVC")):
             with self.subTest(job=job_id):
                 job = self.workflow["jobs"][job_id]
                 matrix = job["strategy"]["matrix"]
-                self.assertEqual(matrix["shard"], list(range(1, matrix["total"][0] + 1)))
+                self.assertEqual(matrix["shard"], f"${{{{ fromJSON(needs.changes.outputs.{name}) }}}}")
+                self.assertEqual(plan[name], CLASSIFY.shards(len(plan[name])))
                 self.assertFalse(job["strategy"]["fail-fast"])
                 step = next(step for step in job["steps"] if "cargo test" in str(step.get("run")))
-                self.assertEqual(step["env"]["HIVE_TEST_SHARD"], "${{ matrix.shard }}/${{ matrix.total }}")
+                self.assertIn(f"${{{{ needs.changes.outputs.{name}_packages }}}}", step["run"])
+                self.assertEqual(step["env"]["HIVE_TEST_SHARD"], "${{ matrix.shard }}")
                 self.assertIn("cargo-shard-runner.py", step["env"][f"CARGO_TARGET_{triple}_RUNNER"])
 
     def test_the_gate_waits_for_every_other_job(self) -> None:
         jobs = self.workflow["jobs"]
-        # transfer-consume needs transfer-produce, so its result covers both.
+        # transfer-consume needs transfer-produce, so its result covers both. The report runs after the gate.
         self.assertEqual(set(jobs["protected-merge-gate"]["needs"]),
-                         set(jobs) - {"protected-merge-gate", "transfer-produce"})
+                         set(jobs) - {"protected-merge-gate", "transfer-produce", "develop-full-run"})
 
-    def test_gate_requires_platform_lanes_unless_the_classifier_skipped_them(self) -> None:
-        gate = self.workflow["jobs"]["protected-merge-gate"]["steps"][0]["run"]
-        common = gate[:gate.index("full)")]
-        full = gate[gate.index("full)"):gate.index("skip)")]
-        skip = gate[gate.index("skip)"):]
-        for result in ("CONFORMANCE_WINDOWS", "PLATFORM", "PLATFORM_UNIT", "TRANSFER"):
-            with self.subTest(result=result):
-                self.assertIn(f'test "${result}_RESULT" = success', full)
-                self.assertIn(f'test "${result}_RESULT" = skipped', skip)
-                self.assertNotIn(f"${result}_RESULT", common.replace("grep '_RESULT='", ""))
-        for result in ("RUST", "CONFORMANCE", "COPIER"):
-            self.assertIn(f'test "${result}_RESULT" = success', common)
+    def gate(self, **results: str) -> int:
+        """Run the real gate script; every job is selected and passed unless `results` says otherwise."""
+        step = self.workflow["jobs"]["protected-merge-gate"]["steps"][0]
+        jobs = {name: "true success" for name in self.workflow["jobs"]["protected-merge-gate"]["env"]}
+        jobs["CHANGES"] = "success"
+        bash = GIT_BASH if os.name == "nt" else shutil.which("bash")
+        if not bash or not Path(bash).is_file():
+            self.skipTest("bash is required for the gate script")
+        return subprocess.run([str(bash), "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                              env={**os.environ, **jobs, **results}, capture_output=True, check=False).returncode
+
+    def test_gate_accepts_a_job_left_out_and_refuses_a_failed_one(self) -> None:
+        names = [name for name in self.workflow["jobs"]["protected-merge-gate"]["env"] if name != "CHANGES"]
+        self.assertEqual(len(names), 7)
+        self.assertEqual(self.gate(), 0)
+        self.assertEqual(self.gate(**dict.fromkeys(names, "false skipped")), 0)
+        for name in names:
+            for value in ("true failure", "true cancelled", "true skipped", "false success", "false failure",
+                          "false cancelled", " skipped", " success"):
+                with self.subTest(job=name, value=value):
+                    self.assertEqual(self.gate(**{name: value}), 1)
+        for value in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(changes=value):
+                self.assertEqual(self.gate(CHANGES=value), 1)
+
+    def test_gate_reads_the_same_selection_as_each_job(self) -> None:
+        jobs = self.workflow["jobs"]
+        for name, value in jobs["protected-merge-gate"]["env"].items():
+            if name == "CHANGES":
+                self.assertEqual(value, "${{ needs.changes.result }}")
+                continue
+            selected, result = re.fullmatch(r"\$\{\{ (.+?) \}\} \$\{\{ needs\.([\w-]+)\.result \}\}", value).groups()
+            with self.subTest(job=result):
+                condition = jobs["transfer-produce" if result == "transfer-consume" else result]["if"]
+                self.assertEqual(selected, condition.removesuffix(" == 'true'"))
 
     def test_windows_conformance_shards_cover_every_slice_once(self) -> None:
         job = self.workflow["jobs"]["conformance-windows"]
-        matrix = job["strategy"]["matrix"]
-        self.assertEqual(matrix["shard"], list(range(1, matrix["total"][0] + 1)))
+        self.assertEqual(job["strategy"]["matrix"], {"include": "${{ fromJSON(needs.changes.outputs.windows) }}"})
+        rows = CLASSIFY.full_plan()["windows"]
+        self.assertEqual([row["shard"] for row in rows], CLASSIFY.shards(len(rows)))
+        self.assertEqual({row["modules"] for row in rows}, {" ".join(CLASSIFY.WINDOWS_MODULES)})
         self.assertFalse(job["strategy"]["fail-fast"])
-        self.assertIn("--shard ${{ matrix.shard }}/${{ matrix.total }}", str(job["steps"]))
+        self.assertIn("--shard ${{ matrix.shard }} --jobs 4 --modules ${{ matrix.modules }}", str(job["steps"]))
 
     def test_upgrade_contract_conformance_runs_on_windows_and_the_mac(self) -> None:
-        windows = str(self.workflow["jobs"]["conformance-windows"]["steps"])
+        windows = CLASSIFY.WINDOWS_MODULES
         mac = dict(MAC.steps())["contracts"]
         for module in ("tests.conformance.contracts.test_upgrade_contract",
                        "tests.conformance.contracts.test_static_contracts"):

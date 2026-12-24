@@ -83,24 +83,24 @@ choice question, and a step waiting only for a merge is the worker's or your own
   unmeasured: start nothing, say why (`hive.disk-floor`, `hive.disk-unmeasured`). The Claude plugin
   measures: just `claim`. On `hive.usage-relay-required`, do its `next_action`, reclaim within 120 s.
 - Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a ticket;
-  size is the brief's scope, and `--hard` marks a task you judge hard or raised a tier. Record the
-  worktree in your session record; launch with the ticket in the brief; then `confirm-launch`. Move
-  the state with `update`: `running`, `pr-open`, `merging`, `cleanup`, or `uncertain` when
-  unconfirmed. A claimed slot stays held. Workers run `verify` with their ticket before their first
-  edit and before opening the PR, and stop without edits when it fails.
+  size is the brief's scope, `--hard` a hard or tier-raised task. A worker's brief must carry its
+  ticket; one that writes nothing, the line `hive-slot: read-only`. The Claude hook refuses a start
+  with neither (`hive.slot-ticket-required`): claim, add the ticket, start again. Then record the
+  worktree and `confirm-launch`. `update` moves the state (`uncertain` when unconfirmed). Workers run
+  `verify` before their first edit and before the PR; on failure they stop without edits.
 - Usage `auto` decides through `claim`: `hive.slot-usage-limit` (fewer slots now; running workers
   keep theirs), `hive.slot-task-too-large` (split into small tasks that merge alone, else defer),
   `hive.slot-task-deferred` (hard task while tiers are lowered: defer, never run it lower),
   `hive.slot-model-limit` (another tier's model, or wait). Report each refusal or lowered tier in
   one line with its state, reason and next reset; never slow down silently.
-- Free a slot (`release`) after merge (or a checked result), archived worker session, removed
-  worktree and deleted branch. Read the worker's latest report and saved handoff first (`hive run
-  auto-handoff show --target <checkout> --all`), and pass what matters to the next slot's brief: a
-  failed, skipped or unverified item keeps it unarchived until it passes or an open issue or PR
-  tracks it. Never relaunch a finished task; its late notices get no tool calls. Refill a freed slot
-  at once, the documentation worker first after a merge. In the Claude desktop app a turn started by
-  an automated event (worker notice) cannot start a session, and Remote Control hides the fallback
-  card. So in user-started turns start unblocked workers up to the cap; leave no slot for later.
+- A claimed slot stays held. Free it (`release`) after merge (or a checked result), archived worker
+  session, removed worktree and deleted branch. First read the worker's latest report and handoff
+  (`hive run auto-handoff show --target <checkout> --all`); pass on what matters: a failed, skipped
+  or unverified item keeps it unarchived until it passes or an open issue or PR tracks it. Never
+  relaunch a finished task; its late notices get no tool calls. Refill at once, the documentation
+  worker first after a merge. In the Claude desktop app a turn started by an automated event (worker
+  notice) cannot start a session, and Remote Control hides the fallback card. So in user-started
+  turns start unblocked workers up to the cap; leave no slot for later.
 
 ## 6. Retries and documents
 
