@@ -116,11 +116,18 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - 인용된 원본을 고쳐도 PR에서 `docs/facts`의 `repo:<경로>#sha256:` 지문 갱신 금지. 본문이 여전히 맞는지만 확인([규칙](../facts/README.md#지문-갱신))
 - 큰 원본은 파일 전체 대신 인용 구획만 지문: `repo:<경로>#fn:<Rust 함수 이름>#sha256:` 또는 `repo:<경로>#heading:<Markdown 제목>#sha256:`. 구획 규칙은 `scripts/source_section.py` 머리말, Rust 쪽은 `crates/hive-wiki/src/source.rs`의 같은 규칙. 이름이 둘 이상이면 실패. 새 페이지의 지문 계산: `python3 scripts/repin-fact-sources.py <사실 페이지...>`(작업 트리 기준)
 - 클라우드 컨테이너의 contract lane은 Copier 부재·root 실행·Windows 전용 시험 때문에 변경과 무관한 실패 다수. 판단 전 develop 기준 결과와 비교
-- 클라우드 컨테이너에서 `usage_monitor::activation::runner::tests::activation_phase_recovery_preserves_one_registration_and_start`는 단독 실행에서도 20분 넘게 멈춤(2026-12-18). 전체 `cargo test -p hive-cli --bin hive`는 `-- --skip activation_phase_recovery`로 실행하고 이 시험은 CI 결과로 확인
+- `usage_monitor::activation::runner::tests::activation_phase_recovery_preserves_one_registration_and_start`: 클라우드 컨테이너에서 20분 넘게 멈추던 시험(2026-12-18). 의존 crate 최적화와 단계 동시 실행 뒤 약 24초에 완료(2026-12-24, OV170-288). 건너뛰기 불필요
+- 클라우드 세션의 개인정보 보호 장치는 `scripts/branch-policy.py`를 이름으로 부르는 명령을 거부(2026-12-24). 훅 설치 불가로 `dev-check.py quick`의 첫 단계 실패. `CI=1 python scripts/dev-check.py quick`은 그 단계만 생략. 커밋 작성자는 `git log -1 --format='%an <%ae> | %cn <%ce>'`로 직접 확인, 브랜치 이름과 커밋 규칙은 GitHub의 `Branch policy` 작업 결과로 확인
+- 대상 브랜치와 충돌한 PR: GitHub의 `pull_request` 작업 미시작. `CI` 실행 없이 `Branch policy`의 push 실행만 보이면 `gh api repos/<owner>/<repo>/pulls/<번호>`의 `mergeable_state` 확인, `dirty`이면 대상 브랜치 병합 뒤 push
+- Python lane의 클라우드 컨테이너 실패 8건(2026-12-24): Copier 부재 5건(`test_role_projection_parity`), root 실행 2건(`test_cli_exit_contract`·`test_run_role_contracts`의 권한 시험), `jsonschema[format]` 부재 1건(`test_judge_contracts`)
 - `cargo test` 실행 중에는 `dev-check.py`·`check-markdown-links.py`가 시험이 만든 `crates/hive-cli/.tmp*` 임시 파일 때문에 실패. 시험이 끝난 뒤 실행
 - 클라우드 컨테이너의 Rust가 CI의 stable보다 오래되면 `cargo build`가 불안정 기능 오류(E0658)로 멈춤. `rustup update stable --no-self-update` 뒤 빌드
 - 클라우드 컨테이너의 HTTPS 프록시 인증서를 `hive`가 믿지 않아 `hive update`의 npm 조회가 `invalid peer certificate: UnknownIssuer`로 실패(`SSL_CERT_FILE` 무시). GitHub 실행기·실제 PC에는 없는 제약
 - 옛 릴리스 태그가 없는 clone에서는 `tests/conformance/release`의 `test_historical_project_bases`·`test_project_base_coverage` 6건이 변경과 무관하게 실패
+- 클라우드 컨테이너에서는 systemd 사용자 세션 시작 불가(PID 1이 systemd가 아니고 cgroup v1만 있어 `systemd --user`가 바로 종료). macOS·Linux 사용량 모니터의 켜기·끄기는 `python tests/fixtures/interactive-cli/unix-monitor-ci.py stand-in`(대역 `systemctl`)으로 확인하고, 실제 서비스 관리자는 CI의 `real` 단계에 의존(2026-12-24, OV170-232)
+- Linux 디버그 빌드 `target/debug/hive`는 약 400 MB로 모니터 사본 한도 128 MiB 초과. 그대로 켜면 `hive usage monitor status`가 `artifact exceeds 134217728 bytes`로 모니터를 확인하지 못함. `strip -S`로 디버그 정보를 뺀 사본 사용(위 대본이 자동 처리)
+- `sysinfo`의 `ProcessesToUpdate::Some`에 같은 PID를 두 번 넣으면 그 프로세스가 결과에서 빠짐(0.39.6). 목록에서 중복 제거
+- macOS 실제 실행은 `ci.yml`이 아니라 `macos-hosted-checks.yml` 담당. `test/macos-hosted/<이름>` 브랜치를 올리면 시작(`ci.yml`의 macOS 작업은 `test_everyday_ci_never_waits_for_a_mac`이 금지)
 - 클라우드 세션의 개인정보 보호 장치가 브랜치 정책 스크립트의 직접 실행을 거부하는 경우(2026-12-24 확인): 커밋 훅 설치 불가, `dev-check.py quick`은 첫 단계에서 중단. 나머지 단계는 `CI=1 python scripts/dev-check.py quick`으로 실행하고, 작성자·커밋 메시지는 `git log`로 직접 확인. 커밋 검사는 PR의 CI 담당
 - `cargo build` 출력을 `tail`로 넘기면 종료 코드가 `tail`의 값. 빌드 성공 여부는 `cargo`의 종료 코드로 확인
 

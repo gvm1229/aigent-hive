@@ -145,7 +145,10 @@ mod tests {
         .unwrap();
         let third = super::super::preview(temp.path()).unwrap();
         assert_ne!(second["preview_digest"], third["preview_digest"]);
-        assert_eq!(third["supports_current_os"], cfg!(windows));
+        assert_eq!(
+            third["supports_current_os"],
+            super::super::os::autostart().available
+        );
     }
 
     #[test]

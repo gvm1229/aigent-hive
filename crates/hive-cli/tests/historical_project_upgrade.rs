@@ -176,6 +176,79 @@ fn write_historical_project_base(target: &Path, version: &str) {
     fs::write(target.join(".hive/config/project-base.json"), bytes).expect("historical ledger");
 }
 
+fn upgrade_historical_release(version: &str) {
+    let temporary = secure_tempdir();
+    let target = temporary.path().join("consumer");
+    fs::create_dir_all(&target).expect("consumer directory");
+    seed_historical_project(&target, version);
+
+    let local_skill = target.join("AGENTS.md");
+    let local_suffix = b"\n<!-- local preference -->\n";
+    let mut local_bytes = fs::read(&local_skill).expect("historical local skill");
+    local_bytes.extend_from_slice(local_suffix);
+    fs::write(&local_skill, &local_bytes).expect("local projection edit");
+    let foreign = target.join("FOREIGN.md");
+    let foreign_bytes = b"foreign bytes must remain exact\r\n";
+    fs::write(&foreign, foreign_bytes).expect("foreign bytes");
+
+    for mode in ["--scan", "--dry-run"] {
+        require_success(
+            &run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target.to_str().expect("target UTF-8"),
+                mode,
+                "--output",
+                "json",
+            ]),
+            mode,
+        );
+    }
+    let failed_apply = run_hive_with_environment(
+        &[
+            "project",
+            "upgrade",
+            "--target",
+            target.to_str().expect("target UTF-8"),
+            "--apply",
+            "--output",
+            "json",
+        ],
+        "HIVE_PROJECT_UPGRADE_FAIL_AFTER",
+        "1",
+    );
+    assert!(!failed_apply.status.success());
+    assert!(fs::read(&local_skill)
+        .expect("local skill after rollback")
+        .ends_with(local_suffix));
+    assert_eq!(
+        fs::read(&foreign).expect("foreign after rollback"),
+        foreign_bytes
+    );
+    for mode in ["--apply", "--validate"] {
+        require_success(
+            &run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target.to_str().expect("target UTF-8"),
+                mode,
+                "--output",
+                "json",
+            ]),
+            mode,
+        );
+    }
+    assert!(fs::read(&local_skill)
+        .expect("updated local skill")
+        .ends_with(local_suffix));
+    assert_eq!(
+        fs::read(&foreign).expect("foreign after upgrade"),
+        foreign_bytes
+    );
+}
+
 #[test]
 fn compiled_cli_upgrades_each_full_historical_project_and_preserves_local_and_foreign_bytes() {
     let registry: serde_yaml::Value =
@@ -188,83 +261,31 @@ fn compiled_cli_upgrades_each_full_historical_project_and_preserves_local_and_fo
             .collect::<Vec<_>>()
     };
     let current = parse(env!("CARGO_PKG_VERSION"));
-    for release in registry["releases"].as_sequence().expect("release list") {
-        let version = release["version"].as_str().expect("release version");
-        let parsed = parse(version);
-        if parsed < vec![0, 9, 1] || parsed >= current {
-            continue;
+    let versions = registry["releases"]
+        .as_sequence()
+        .expect("release list")
+        .iter()
+        .map(|release| release["version"].as_str().expect("release version"))
+        .filter(|version| {
+            let parsed = parse(version);
+            parsed >= vec![0, 9, 1] && parsed < current
+        })
+        .collect::<Vec<_>>();
+    // Each release has its own consumer folder, and almost all the time is spent in `hive`
+    // processes: the releases run side by side, one per processor.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        for _ in 0..workers.min(versions.len()) {
+            scope.spawn(|| {
+                while let Some(version) =
+                    versions.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    upgrade_historical_release(version);
+                }
+            });
         }
-        let temporary = secure_tempdir();
-        let target = temporary.path().join("consumer");
-        fs::create_dir_all(&target).expect("consumer directory");
-        seed_historical_project(&target, version);
-
-        let local_skill = target.join("AGENTS.md");
-        let local_suffix = b"\n<!-- local preference -->\n";
-        let mut local_bytes = fs::read(&local_skill).expect("historical local skill");
-        local_bytes.extend_from_slice(local_suffix);
-        fs::write(&local_skill, &local_bytes).expect("local projection edit");
-        let foreign = target.join("FOREIGN.md");
-        let foreign_bytes = b"foreign bytes must remain exact\r\n";
-        fs::write(&foreign, foreign_bytes).expect("foreign bytes");
-
-        for mode in ["--scan", "--dry-run"] {
-            require_success(
-                &run_hive(&[
-                    "project",
-                    "upgrade",
-                    "--target",
-                    target.to_str().expect("target UTF-8"),
-                    mode,
-                    "--output",
-                    "json",
-                ]),
-                mode,
-            );
-        }
-        let failed_apply = run_hive_with_environment(
-            &[
-                "project",
-                "upgrade",
-                "--target",
-                target.to_str().expect("target UTF-8"),
-                "--apply",
-                "--output",
-                "json",
-            ],
-            "HIVE_PROJECT_UPGRADE_FAIL_AFTER",
-            "1",
-        );
-        assert!(!failed_apply.status.success());
-        assert!(fs::read(&local_skill)
-            .expect("local skill after rollback")
-            .ends_with(local_suffix));
-        assert_eq!(
-            fs::read(&foreign).expect("foreign after rollback"),
-            foreign_bytes
-        );
-        for mode in ["--apply", "--validate"] {
-            require_success(
-                &run_hive(&[
-                    "project",
-                    "upgrade",
-                    "--target",
-                    target.to_str().expect("target UTF-8"),
-                    mode,
-                    "--output",
-                    "json",
-                ]),
-                mode,
-            );
-        }
-        assert!(fs::read(&local_skill)
-            .expect("updated local skill")
-            .ends_with(local_suffix));
-        assert_eq!(
-            fs::read(&foreign).expect("foreign after upgrade"),
-            foreign_bytes
-        );
-    }
+    });
 }
 
 #[test]

@@ -76,6 +76,24 @@ const fn limitation(tool: SelectedHost) -> Option<(&'static str, &'static str, &
     }
 }
 
+/// When the monitor measures Codex on this operating system: `(code, Korean, English)`.
+/// Codex is the one tool it measures itself, through the `codex` command of the saved `PATH`.
+const fn codex_condition() -> (&'static str, &'static str, &'static str) {
+    if cfg!(windows) {
+        (
+            "codex-desktop-app-running",
+            "이 사용자의 Codex 데스크톱 앱이 실행 중일 때만 측정. 앱 없이 쓰는 Codex CLI 세션은 측정하지 않음. 이유: Windows에서는 설치된 데스크톱 앱 패키지로 사용 여부를 판단",
+            "Measured only while this user's Codex desktop app runs; a Codex CLI session without the app is not measured. Reason: on Windows the installed desktop app package shows whether Codex is in use",
+        )
+    } else {
+        (
+            "codex-process-running",
+            "이 사용자의 `codex` 프로그램(CLI 또는 Codex 데스크톱 앱)이 실행 중일 때만 측정. 실행 중인 프로그램이 없으면 대기. 이유: macOS·Linux에서는 실행 중인 프로세스로 사용 여부를 판단",
+            "Measured only while a `codex` program of this user (the CLI or the Codex desktop app) runs; otherwise the monitor waits. Reason: on macOS and Linux the running processes show whether Codex is in use",
+        )
+    }
+}
+
 /// Every tool's last value as the monitor sees it, for `hive usage monitor status`.
 pub(super) fn report(user_root: &Path) -> Value {
     report_at(user_root, now())
@@ -115,6 +133,10 @@ fn report_at(user_root: &Path, at: u64) -> Value {
                 "limits":limits,
                 "limitation":limitation(tool).map(|(code, ko, en)|
                     json!({"code":code,"reason":if korean {ko} else {en}})),
+                "measured_while":direct.then(|| {
+                    let (code, ko, en) = codex_condition();
+                    json!({"code":code,"reason":if korean {ko} else {en}})
+                }),
                 "summary":summary(tool, state, value.as_ref(), at, korean)})
         })
         .collect::<Vec<_>>())
@@ -313,6 +335,20 @@ mod tests {
         let codex = provider(root.path(), "codex");
         assert_eq!(codex["watch"], "direct");
         assert!(codex["limitation"].is_null());
+        // Codex says when it is measured on this operating system; the other tools do not.
+        let code = if cfg!(windows) {
+            "codex-desktop-app-running"
+        } else {
+            "codex-process-running"
+        };
+        assert_eq!(codex["measured_while"]["code"], code);
+        assert!(codex["measured_while"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("이유"));
+        for tool in ["claude", "antigravity"] {
+            assert!(provider(root.path(), tool)["measured_while"].is_null());
+        }
         // Without a global setup there is nothing to report and nothing is created.
         let empty = crate::test_tempdir();
         assert_eq!(report_at(empty.path(), NOW), json!([]));

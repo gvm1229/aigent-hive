@@ -106,6 +106,7 @@ EXPECTED_ACTIONS = {
     "UpdateProjectHarness",
     "ValidateProjectUpgrade",
     "RecoverProjectUpgrade",
+    "RepairProjectUpgrade",
     "BeginSession",
     "CheckSession",
     "UpdateSession",
