@@ -179,7 +179,8 @@ pub(crate) fn recommend_reading(
     now: u64,
     korean: bool,
 ) -> Option<Recommendation> {
-    let reading = reading.filter(|reading| prefs.projection_enabled() && !reading.stale(now))?;
+    let reading = reading
+        .filter(|reading| prefs.projection_enabled() && prefs.advice_on() && !reading.stale(now))?;
     let view = AutoView::from_preferences(prefs, tool.as_str(), None, None);
     let mut windows = Vec::new();
     for limit in Limit::ALL {
