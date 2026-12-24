@@ -31,10 +31,16 @@ class StalledProjects(Phase1CliTestCase):
     """Builds each stalled state from the published 0.16.1 project with a really stopped process."""
 
     def hive(self, *arguments: str, **environment: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
+        # Hive writes UTF-8 on every host; the default on Windows is the local code page.
+        process = subprocess.run(
             [str(self.hive_binary), *arguments, "--output", "json"], cwd=self.work_root,
-            check=False, text=True, capture_output=True, timeout=60,
+            check=False, encoding="utf-8", errors="replace", capture_output=True, timeout=60,
             env={**os.environ, "HIVE_FIRST_RUN_MIGRATION": "off", **environment})
+        # 86 is the injected stop, which prints nothing. Anything else without JSON is a crash.
+        if process.returncode != 86 and not process.stdout.lstrip().startswith("{"):
+            self.fail(f"hive {arguments} exited {process.returncode} without a JSON result\n"
+                      f"stdout: {process.stdout[-2000:]}\nstderr: {process.stderr[-2000:]}")
+        return process
 
     def interrupted(self, name: str) -> tuple[Path, dict]:
         """An upgrade stopped after half of its files; returns the project and its journal."""
