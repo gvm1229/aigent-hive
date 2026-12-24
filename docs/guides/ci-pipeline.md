@@ -1,6 +1,6 @@
 # CI 구성과 속도
 
-`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 시간 단축 계획](../archive/plans/ci-speed-up.md).
+`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 속도 계획](../plans/active/0.17.0-ci-speed.md), [이전 단축 계획](../archive/plans/ci-speed-up.md).
 
 ## 변경 분류
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | `scope=documentation` | 빌드가 읽지 않는 사람용 문서만 변경. 문서 lane만 실행 |
 | `scope=product` | 그 밖의 변경. Linux Rust·적합성·Copier 실행 |
-| `platform=full` | Windows 작업과 운영체제 간 이전 실행(`Conformance (Windows …)`, `Platform smoke`, `Transfer …`) |
+| `platform=full` | Windows 작업과 운영체제 간 이전 실행(`Conformance (Windows …)`, `Platform smoke`, `Platform unit tests`, `Transfer …`) |
 | `platform=skip` | 모든 제품 경로가 분류기의 Linux 전용 목록에 속할 때만 생략 |
 
 - push(main·develop): 항상 `product`·`full`
@@ -45,7 +45,19 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 
 - 시험 빌드의 `sha2`: `Cargo.toml`의 `[profile.dev.package.sha2] opt-level = 3`. 시험이 400MB가 넘는 디버그 시험 바이너리 전체를 여러 번 해시하므로 최적화 없는 SHA-256에서 시험 하나에 최대 15분. 출시 빌드(release profile) 영향 없음
 - Rust 캐시: `Swatinem/rust-cache`. 의존성만 저장, 작업 공간 crate는 매번 빌드. main·develop push만 저장, PR은 읽기만 해서 PR 캐시의 공용 캐시 밀어내기 방지
-- Windows 적합성: `scripts/ci/unittest-shard.py`로 시험 id 정렬 뒤 두 작업에 순환 배정. 가져오기 실패 모듈은 두 작업 모두에서 실패
+- 작업 분할: 시험을 여러 작업에 나누고, 작업 안에서도 4개 프로세스로 동시 실행
+
+| 작업 | 조각 | 나누는 방법 |
+| --- | ---: | --- |
+| `Conformance (Linux · contract)` | 4 | `scripts/test-lanes.py --shard`, 모듈 단위 |
+| `Conformance (Linux · integration)` | 2 | 위와 동일 |
+| `Conformance (Windows · upgrade and sync)` | 2 | 위와 동일 |
+| `Rust (Linux full)` | 2 | `scripts/ci/cargo-shard-runner.py`, 시험 단위 |
+| `Platform unit tests (windows-latest)` | 3 | 위와 동일 |
+
+- 긴 모듈: 약 20초 길이의 조각으로 나눠 같은 작업 안에서 동시에 실행(`scripts/ci/unittest-shard.py`). 조각의 시험 수 합이 모듈 전체와 다르면 실패
+- 누락 방지: `tests/conformance/release/test_ci_pipeline.py`가 `ci.yml`의 조각 합과 대장 전체를 비교하고, 병합 관문이 모든 작업을 기다리는지 확인
+- 동시 작업 수: 제품 변경의 첫 작업 20개. GitHub 무료 계정의 동시 실행 한도와 같은 값. 조각을 늘리면 대기가 생기므로 다른 조각을 줄여 합계 유지
 
 ## 실행기 미할당 재실행
 

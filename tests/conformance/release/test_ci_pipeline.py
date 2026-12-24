@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import tarfile
@@ -29,6 +30,7 @@ def load(name: str, folder: str = "scripts/ci"):
 CLASSIFY = load("classify-changes.py")
 RETRY = load("retry-runner-loss.py")
 MAC = load("mac-local-checks.py", "scripts")
+LANES = load("test-lanes.py", "scripts")
 
 
 class ChangeClassification(unittest.TestCase):
@@ -61,7 +63,7 @@ class ChangeClassification(unittest.TestCase):
                      "scripts/install.ps1", "scripts/install.sh", "scripts/qualify-interactive-cli.py",
                      "scripts/test_artifacts.py", "tests/conformance/integration/test_project_sync.py",
                      "tests/conformance/support/harness.py", "tests/conformance/__init__.py",
-                     "harness/manifest.toml", "schemas/run-status.schema.json", "packaging/npm/x.json",
+                     "scripts/test-lanes.py", "scripts/ci/cargo-shard-runner.py", "harness/manifest.toml", "schemas/run-status.schema.json", "packaging/npm/x.json",
                      "scripts/ci/classify-changes.py", ".config/nextest.toml", "copier.yml",
                      "requirements-conformance.txt", ".gitattributes", "a-new-top-level-file.txt"):
             with self.subTest(path=path):
@@ -70,7 +72,8 @@ class ChangeClassification(unittest.TestCase):
     def test_linux_only_product_paths_skip_windows_and_macos(self) -> None:
         result = self.classify("scripts/check-plan-state.py", "tests/conformance/documentation/test_plan_state.py",
                                ".github/workflows/release.yml", "website/index.html", "docs/plans/data.json",
-                               "scripts/update-matrix/run.py", "tests/conformance/lanes.toml", "docs/a.md")
+                               "scripts/update-matrix/run.py", "tests/conformance/lanes.toml",
+                               "tests/conformance/lane-times.json", "docs/a.md")
         self.assertEqual((result["scope"], result["platform"]), ("product", "skip"))
         self.assertIn("Linux-only", result["reason"])
 
@@ -177,11 +180,65 @@ class UnittestShards(unittest.TestCase):
         self.assertIn("shard 1/2: 1 of 2 tests", outputs[0])
         self.assertIn("shard 2/2: 1 of 2 tests", outputs[1])
 
+    def test_an_empty_shard_passes_only_on_request_and_never_without_tests(self) -> None:
+        module = "tests.conformance.release.test_ci_pipeline.NextestFreeWorkflow"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(sys, "path", list(sys.path)):
+            self.assertEqual(self.shard.main(["--shard", "3/3", module]), 1)
+            self.assertEqual(self.shard.main(["--allow-empty", "--shard", "3/3", module]), 0)
+            self.assertEqual(self.shard.main(["--allow-empty", "--shard", "1/1", "tests.conformance"]), 1)
+
     def test_shard_argument_is_bounded(self) -> None:
         self.assertEqual(self.shard.parse_shard("2/3"), (2, 3))
         for value in ("0/3", "4/3", "x/3", "3"):
             with self.subTest(value=value), self.assertRaises(Exception):
                 self.shard.parse_shard(value)
+
+
+class CargoShards(unittest.TestCase):
+    runner = load("cargo-shard-runner.py")
+
+    def run_shard(self, shard, listing, *options, codes=()):
+        started = []
+        results = iter(codes)
+
+        def run(command, **_):
+            if "--list" in command:
+                return subprocess.CompletedProcess(command, 0, stdout=listing)
+            started.append(command)
+            return subprocess.CompletedProcess(command, next(results, 0))
+
+        with mock.patch.dict(os.environ, HIVE_TEST_SHARD=shard), \
+                mock.patch.object(self.runner.subprocess, "run", side_effect=run), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return self.runner.main(["binary", *options]), started
+
+    def test_every_rust_test_runs_in_exactly_one_shard(self) -> None:
+        names = [f"module::test_{number}" for number in range(11)]
+        listing = "".join(f"{name}: test\n" for name in reversed(names)) + "speed: benchmark\n"
+        chosen = []
+        for index in (1, 2, 3):
+            code, started = self.run_shard(f"{index}/3", listing)
+            self.assertEqual(code, 0)
+            for command in started:
+                self.assertEqual(command[:2], ["binary", "--exact"])
+                chosen += command[2:]
+        self.assertEqual(sorted(chosen), sorted(names))
+
+    def test_long_name_lists_are_split_without_loss(self) -> None:
+        names = [f"test_{number:04}" for number in range(100)]
+        batches = self.runner.batches(names, 200)
+        self.assertGreater(len(batches), 1)
+        self.assertEqual([name for batch in batches for name in batch], names)
+        self.assertTrue(all(sum(len(name) + 3 for name in batch) <= 200 for batch in batches))
+
+    def test_failures_bad_shards_and_filters_never_pass(self) -> None:
+        with mock.patch.object(self.runner, "batches", return_value=[["a"], ["b"]]):
+            self.assertEqual(self.run_shard("1/1", "a: test\nb: test\n", codes=(101, 0))[0], 101)
+        self.assertEqual(self.run_shard("1/1", "a: test\n", "a_filter"), (2, []))
+        for shard in ("", "0/2", "3/2", "x/2"):
+            with self.subTest(shard=shard), self.assertRaises(ValueError):
+                self.run_shard(shard, "a: test\n")
 
 
 class NextestFreeWorkflow(unittest.TestCase):
@@ -201,19 +258,51 @@ class WorkflowShape(unittest.TestCase):
         jobs = self.workflow["jobs"]
         self.assertEqual(jobs["changes"]["outputs"]["platform"], "${{ steps.classify.outputs.platform }}")
         self.assertIn("scripts/ci/classify-changes.py", jobs["changes"]["steps"][1]["run"])
-        for job_id in ("conformance-windows", "platform-smoke", "transfer-produce"):
+        for job_id in ("conformance-windows", "platform-smoke", "platform-unit", "transfer-produce"):
             with self.subTest(job=job_id):
                 self.assertIn("needs.changes.outputs.platform == 'full'", jobs[job_id]["if"])
         for job_id in ("rust", "conformance", "copier"):
             with self.subTest(job=job_id):
                 self.assertEqual(jobs[job_id]["if"], "needs.changes.outputs.scope == 'product'")
 
+    def test_linux_shards_hold_every_module_of_every_lane_exactly_once(self) -> None:
+        lanes = LANES.load_manifest()
+        LANES.validate_manifest(lanes)
+        times = LANES.load_times("posix")
+        job = self.workflow["jobs"]["conformance"]
+        self.assertFalse(job["strategy"]["fail-fast"])
+        self.assertEqual(set(job["strategy"]["matrix"]), {"include"})
+        run = []
+        for row in job["strategy"]["matrix"]["include"]:
+            shards = LANES.split_modules(lanes[row["lane"]]["modules"], row["total"], times)
+            run += shards[row["shard"] - 1]
+        self.assertEqual(sorted(run), sorted(LANES.expected_modules()))
+        command = next(step["run"] for step in job["steps"] if "test-lanes.py" in str(step.get("run")))
+        self.assertIn("--lane ${{ matrix.lane }} --shard ${{ matrix.shard }}/${{ matrix.total }}", command)
+
+    def test_rust_shards_cover_every_slice_once(self) -> None:
+        for job_id, triple in (("rust", "X86_64_UNKNOWN_LINUX_GNU"), ("platform-unit", "X86_64_PC_WINDOWS_MSVC")):
+            with self.subTest(job=job_id):
+                job = self.workflow["jobs"][job_id]
+                matrix = job["strategy"]["matrix"]
+                self.assertEqual(matrix["shard"], list(range(1, matrix["total"][0] + 1)))
+                self.assertFalse(job["strategy"]["fail-fast"])
+                step = next(step for step in job["steps"] if "cargo test" in str(step.get("run")))
+                self.assertEqual(step["env"]["HIVE_TEST_SHARD"], "${{ matrix.shard }}/${{ matrix.total }}")
+                self.assertIn("cargo-shard-runner.py", step["env"][f"CARGO_TARGET_{triple}_RUNNER"])
+
+    def test_the_gate_waits_for_every_other_job(self) -> None:
+        jobs = self.workflow["jobs"]
+        # transfer-consume needs transfer-produce, so its result covers both.
+        self.assertEqual(set(jobs["protected-merge-gate"]["needs"]),
+                         set(jobs) - {"protected-merge-gate", "transfer-produce"})
+
     def test_gate_requires_platform_lanes_unless_the_classifier_skipped_them(self) -> None:
         gate = self.workflow["jobs"]["protected-merge-gate"]["steps"][0]["run"]
         common = gate[:gate.index("full)")]
         full = gate[gate.index("full)"):gate.index("skip)")]
         skip = gate[gate.index("skip)"):]
-        for result in ("CONFORMANCE_WINDOWS", "PLATFORM", "TRANSFER"):
+        for result in ("CONFORMANCE_WINDOWS", "PLATFORM", "PLATFORM_UNIT", "TRANSFER"):
             with self.subTest(result=result):
                 self.assertIn(f'test "${result}_RESULT" = success', full)
                 self.assertIn(f'test "${result}_RESULT" = skipped', skip)

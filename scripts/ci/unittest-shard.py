@@ -45,6 +45,8 @@ def select(tests: list[unittest.TestCase], index: int, total: int) -> list[unitt
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--shard", type=parse_shard, required=True)
+    parser.add_argument("--allow-empty", action="store_true",
+                        help="pass when the modules have tests but this shard selected none")
     parser.add_argument("modules", nargs="+")
     args = parser.parse_args(argv)
     index, total = args.shard
@@ -53,6 +55,8 @@ def main(argv: list[str] | None = None) -> int:
     tests = flatten(unittest.defaultTestLoader.loadTestsFromNames(args.modules))
     chosen = select(tests, index, total)
     print(f"shard {index}/{total}: {len(chosen)} of {len(tests)} tests", flush=True)
+    if not chosen and tests and args.allow_empty:
+        return 0
     if not chosen:
         print("unittest-shard: this shard selected no test", file=sys.stderr)
         return 1

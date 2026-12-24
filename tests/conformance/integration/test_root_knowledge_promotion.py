@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 import yaml
 
 from tests.conformance.support.harness import (
+    BLOCKED_SECONDS,
     ACTION_RESULT_SCHEMA,
     FIXTURE_ROOT,
     Phase1CliTestCase,
@@ -254,7 +255,7 @@ else:
             stderr=subprocess.PIPE,
             env=environment,
         )
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + BLOCKED_SECONDS
         while not (race_directory / "ready").exists():
             if process.poll() is not None:
                 stdout, stderr = process.communicate()
@@ -268,7 +269,7 @@ else:
             time.sleep(0.01)
         mutate()
         (race_directory / "continue").write_text("continue\n", encoding="utf-8")
-        stdout, stderr = process.communicate(timeout=10)
+        stdout, stderr = process.communicate(timeout=BLOCKED_SECONDS)
         completed = subprocess.CompletedProcess(
             command,
             process.returncode,

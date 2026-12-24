@@ -37,7 +37,7 @@ pub const HOST_USAGE_SENSORS: &[HostUsageSensor] = &[
         host: "antigravity",
         direction: UsageDirection::Remaining,
         windows: &["five-hour", "weekly"],
-        version_range: ">=1.1.18 <3.0.0",
+        version_range: crate::host_requirements::ANTIGRAVITY_USAGE_RANGE,
     },
 ];
 

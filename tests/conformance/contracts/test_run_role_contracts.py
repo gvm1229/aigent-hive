@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
-from tests.conformance.support.harness import write_operational_user_setup
+from tests.conformance.support.harness import BLOCKED_SECONDS, write_operational_user_setup
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -760,7 +760,7 @@ class Phase4Contracts(unittest.TestCase):
                     role_id,
                     "--output",
                     "json",
-                    timeout=3.0,
+                    timeout=BLOCKED_SECONDS,
                 )
                 self.assert_failure(process, payload)
                 self.assertEqual(snapshot_tree(self.target), before)
@@ -783,7 +783,7 @@ class Phase4Contracts(unittest.TestCase):
                 "unreadable",
                 "--output",
                 "json",
-                timeout=3.0,
+                timeout=BLOCKED_SECONDS,
             )
             self.assert_failure(process, payload)
             self.assertEqual(stat.S_IMODE(path.lstat().st_mode), 0)
@@ -2861,7 +2861,7 @@ class Phase4Contracts(unittest.TestCase):
                     request_path,
                     "--output",
                     "json",
-                    timeout=3.0,
+                    timeout=BLOCKED_SECONDS,
                 )
                 self.assert_failure(process, payload, (2, 3))
                 self.assertEqual(snapshot_tree(self.target), before)
@@ -2900,7 +2900,7 @@ class Phase4Contracts(unittest.TestCase):
                     capability_path,
                     "--output",
                     "json",
-                    timeout=3.0,
+                    timeout=BLOCKED_SECONDS,
                 )
                 self.assert_failure(process, payload, (2, 3))
                 self.assertEqual(snapshot_tree(self.target), before)
@@ -2928,7 +2928,7 @@ class Phase4Contracts(unittest.TestCase):
                 request,
                 "--output",
                 "json",
-                timeout=3.0,
+                timeout=BLOCKED_SECONDS,
             )
             self.assert_failure(process, payload, (2,))
             self.assertEqual(snapshot_tree(self.target), before)

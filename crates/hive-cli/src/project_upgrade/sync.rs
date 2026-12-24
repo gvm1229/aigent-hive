@@ -2129,6 +2129,12 @@ fn skipped_host_line() -> Option<String> {
     crate::user_install::pending_host::notice(&user_root, ko)
 }
 
+/// A host program too old for a Hive feature, once per version (OV170-248).
+fn host_version_line() -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    crate::host_update::session_start(&user_root)
+}
+
 /// What to do now with the usage that is left, when that advice changed (OV170-257).
 fn usage_advice_line(hook: Hook) -> Option<String> {
     let host = match hook {
@@ -2147,6 +2153,7 @@ fn hook_line(target: &Path, result: &ProjectResult, hook: Hook) -> Option<String
         usage_monitor_line(),
         usage_advice_line(hook),
         skipped_host_line(),
+        host_version_line(),
     ]
     .into_iter()
     .flatten()
@@ -2189,10 +2196,12 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 json!({}),
             )),
             Hook::Antigravity => println!("{{}}"),
-            // Codex has no workspace hook, so only this one can name a skipped host here.
+            // Codex has no workspace hook, so only this one can name a skipped or old host here.
             Hook::Codex => {
-                if let Some(line) = skipped_host_line() {
-                    println!("{}", session_start_output(&line));
+                let lines = [skipped_host_line(), host_version_line()];
+                let lines = lines.into_iter().flatten().collect::<Vec<_>>();
+                if !lines.is_empty() {
+                    println!("{}", session_start_output(&lines.join("\n")));
                 }
             }
             Hook::Claude => {}

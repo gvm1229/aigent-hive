@@ -168,7 +168,13 @@ class RealOldInstall(Phase1CliTestCase):
             self.assertEqual(hashlib.sha256(payload).hexdigest(), PINNED[version][triple],
                              f"{asset} differs from the published release")
             CACHE.mkdir(parents=True, exist_ok=True)
-            cached.write_bytes(payload)
+            # Another test process may read or write the same file: publish it whole.
+            partial = CACHE / f"{asset}.{os.getpid()}"
+            partial.write_bytes(payload)
+            try:
+                os.replace(partial, cached)
+            except PermissionError:  # Windows: the other process holds its own verified copy open.
+                partial.unlink()
         folder = self.work_root / f"release-{version}"
         folder.mkdir()
         if windows:
