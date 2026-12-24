@@ -199,9 +199,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         if args.command == "settle":
             settled, conflicts = settle(args.root, args.ref)
-            print("\n".join([f"settled {path}" for path in settled] + [f"CONFLICT {path}" for path in conflicts]))
-            print("computed-state: " + ("resolve the remaining conflicts, then commit" if conflicts
-                                        else "done; commit the result"))
+            result = ("resolve the remaining conflicts, then commit" if conflicts
+                      else "done; commit the result" if settled else "nothing to settle")
+            print("\n".join([f"settled {path}" for path in settled] + [f"CONFLICT {path}" for path in conflicts]
+                            + [f"computed-state: {result}"]))
             return int(bool(conflicts))
         failures, notes = check(args.root, None if args.release else args.base)
     except StateError as error:

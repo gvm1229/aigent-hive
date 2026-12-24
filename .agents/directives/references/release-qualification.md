@@ -2,7 +2,7 @@
 
 ## Release Qualification Ordering
 
-- Treat a successful `Release candidate` workflow as private artifact generation only.
+- Treat a successful `Release candidate` workflow as private artifact-generation result only.
   A public test exists only after the separate publication workflow succeeds with that exact
   candidate run ID, and independent registry and GitHub Release checks confirm the requested version.
 - Keep the candidate run ID, publication run ID, exact source SHA, package version, registry tag,
@@ -18,7 +18,7 @@
   leaves `latest` unchanged. Report a failed candidate as unpublished, even when a
   dispatch used a numbered test version.
 - The `docs/test-release-intent.json` PR ends with `python scripts/repin-fact-sources.py`;
-  `release.yml` refuses stale digests.
+  `release.yml` checks it.
 - Never publish or install a stable version as exploratory, regression, acceptance, performance,
   or final release testing. Stable publication is a terminal distribution action, not a test lane.
 - Before a protected `main` stable candidate: reconcile active plans to zero incomplete in-scope

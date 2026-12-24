@@ -28,7 +28,7 @@
 
 - 검사: `scripts/computed_state.py`. 본문 변경 없이 지문만 바꾼 보통 PR은 실패
 - 출시: `release.yml`이 후보 빌드 전에 모든 지문의 일치를 확인. 하나라도 다르면 출시 중단
-- 출시 사이의 `develop`: 지문이 원본보다 오래될 수 있음. `hive source-wiki lint`의 `source-digest-mismatch` 경고는 정상이며 검색은 계속 동작
+- 출시 사이의 `develop`: 원본보다 오래된 지문 허용. `hive source-wiki lint`의 `source-digest-mismatch` 경고는 정상이며 검색은 계속 동작
 
 ## Fact catalog
 
