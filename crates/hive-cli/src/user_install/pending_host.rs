@@ -602,7 +602,10 @@ mod tests {
         assert!(park(base, SelectedHost::Antigravity, "silent", "retry").unwrap());
         clear(base, SelectedHost::Codex).unwrap();
         clear(base, SelectedHost::Antigravity).unwrap();
-        assert!(lines(&Value::Object(report(base)), true).is_empty());
+        assert_eq!(
+            lines(&Value::Object(report(base)), true),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
