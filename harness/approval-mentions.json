@@ -884,7 +884,7 @@
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "*Windows midway monitor*. If the request could mean either control, ask which one."
+      "text": "means the monitor's `disable`: *Windows midway monitor*. If unclear, ask."
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
@@ -900,7 +900,7 @@
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "Accept `evaluated=true` with `outcome=authorized`; `outcome=disabled`, `evaluated=false`,"
+      "text": "Accept only `outcome=authorized` (`evaluated=true`), `outcome=disabled` (`monitor_enabled=false`,"
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
