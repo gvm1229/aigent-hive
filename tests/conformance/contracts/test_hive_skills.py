@@ -422,14 +422,35 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "**Safe to close:**",
             "**Not safe to close yet:**",
             # OV170-261: every wrap-up ends with a prompt the user sends to the new session.
-            "End every wrap-up with one copy-ready prompt in a fenced code block",
-            "It is the last item of the reply. Give it with either verdict",
+            "Give every wrap-up one copy-ready prompt in a fenced code block",
+            "Only the notice from section 9 follows it. Give it with either verdict",
             "Write the prompt in English unless the user asks for another language",
             "Tell the new session to check the recorded state first",
             "The prompt grants no new authority",
             "Include no secret and no raw conversation",
+            # OV170-267: the reply ends with one notice about turning the whole computer off.
+            "only the prompt and the power-off notice below follow",
+            "End every wrap-up with this notice, after the prompt. Nothing follows it",
+            "never message, stop or close another session",
+            "Another AI session or worker on this computer is working",
+            "A scheduled run on this computer",
+            "Scheduled runs cannot be listed, another AI app is open whose sessions you cannot see, "
+            "or any check failed or did not run | Check first",
+            '"not yet" wins over "check first", and either one wins over yes',
+            "Red means yes and nothing else",
+            "Never answer yes from memory or a guess",
+            "# 🔴 Yes, you can turn off the PC now 🔴",
+            "# 🟡 Do not turn off the PC yet 🟡",
+            "# 🟡 Check this before you turn off the PC 🟡",
         ):
             self.assertIn(rule, flat)
+        self.assertNotIn("It is the last item of the reply", flat)
+        text = body.decode("utf-8")
+        headings = [line for line in text.splitlines() if line.startswith("## ")]
+        self.assertTrue(headings[-2].startswith("## 8."))
+        self.assertTrue(headings[-1].startswith("## 9."))
+        self.assertEqual(text.count("# 🔴"), 1)
+        self.assertEqual(text.count("# 🟡"), 2)
 
     def test_overclock_copies_match_and_only_an_explicit_request_turns_it_on(self) -> None:
         """OV170-197 (OC-24): one overclock body in four places; agents never turn it on themselves."""
