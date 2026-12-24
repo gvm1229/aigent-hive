@@ -1,8 +1,8 @@
 //! Deterministic activation; an uncertain native call is reconciled by its exact owned task.
 use super::super::{
     configuration, error, load, lock, now, platform, prepare_activation, preview, preview_bound,
-    require_desktop_inspection, require_supported_os, serialize, task_request,
-    usage_policy_disabled, AdapterError, Configuration, MonitorState, PinnedTarget, CONFIG, STATE,
+    require_autostart, require_desktop_inspection, serialize, task_request, usage_policy_disabled,
+    AdapterError, Configuration, MonitorState, PinnedTarget, CONFIG, STATE,
 };
 use super::{
     digest,
@@ -19,7 +19,7 @@ pub(in crate::usage_monitor) fn enable(
     root: &PinnedTarget,
     approval: &str,
 ) -> Result<Value, AdapterError> {
-    require_supported_os()?;
+    require_autostart()?;
     if usage_policy_disabled(root)? {
         return Err(error(
             "turn on the usage monitor and the background measurement in setup first",
@@ -44,13 +44,11 @@ fn run_with(
     if usage_policy_disabled(root)? {
         return Err(error("monitor activation policy is disabled"));
     }
-    let manifest: Value = load(root, ".hive/install/codex.json")?
-        .ok_or_else(|| error("matching Codex installation required for monitor activation"))?;
-    if manifest["product_version"] != env!("CARGO_PKG_VERSION") {
-        return Err(error(
-            "Codex installation differs from this monitor version",
-        ));
-    }
+    // Any installed host counts: the monitor also watches the values Claude Code and
+    // Antigravity hand over, so it does not need Codex (OV170-232).
+    super::super::upgrade::require_matching_installation(root).map_err(|_| {
+        error("a Hive host installation of this version is required for monitor activation")
+    })?;
     let control = lock(root, "control.lock")?;
     let set_aside = super::set_aside_unreadable(root);
     let (mut store, saved) = Store::open(root)?;
