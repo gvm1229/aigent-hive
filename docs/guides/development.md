@@ -124,6 +124,8 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - 클라우드 컨테이너의 Rust가 CI의 stable보다 오래되면 `cargo build`가 불안정 기능 오류(E0658)로 멈춤. `rustup update stable --no-self-update` 뒤 빌드
 - 클라우드 컨테이너의 HTTPS 프록시 인증서를 `hive`가 믿지 않아 `hive update`의 npm 조회가 `invalid peer certificate: UnknownIssuer`로 실패(`SSL_CERT_FILE` 무시). GitHub 실행기·실제 PC에는 없는 제약
 - 옛 릴리스 태그가 없는 clone에서는 `tests/conformance/release`의 `test_historical_project_bases`·`test_project_base_coverage` 6건이 변경과 무관하게 실패
+- 클라우드 세션의 개인정보 보호 장치가 브랜치 정책 스크립트의 직접 실행을 거부하는 경우(2026-12-24 확인): 커밋 훅 설치 불가, `dev-check.py quick`은 첫 단계에서 중단. 나머지 단계는 `CI=1 python scripts/dev-check.py quick`으로 실행하고, 작성자·커밋 메시지는 `git log`로 직접 확인. 커밋 검사는 PR의 CI 담당
+- `cargo build` 출력을 `tail`로 넘기면 종료 코드가 `tail`의 값. 빌드 성공 여부는 `cargo`의 종료 코드로 확인
 
 ## Claude Code 클라우드 세션 권한
 
