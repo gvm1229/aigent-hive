@@ -1082,6 +1082,160 @@ fn a_far_reset_is_named_as_the_30_day_limit() {
     assert!(advice.line().starts_with("The 30-day limit has 70% left"));
 }
 
+fn agent_in(session: &str, cwd: &std::path::Path) -> Value {
+    json!({"tool_name": "Agent", "session_id": session, "cwd": cwd.to_string_lossy()})
+}
+
+fn monitor(root: &std::path::Path, arguments: &[&str]) -> ActionResult {
+    let mut all = arguments
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .collect::<Vec<_>>();
+    all.extend([
+        "--user-root".to_owned(),
+        root.to_string_lossy().into_owned(),
+    ]);
+    run_set(&all)
+}
+
+/// OV170-298 UG-1: a held start names the go-ahead command; the user's word lets every later start
+/// of that session pass until the reset, in a folder without Hive, and no other session.
+#[test]
+fn ug_1_the_users_go_ahead_wins_until_the_reset() {
+    let root = root_with(&["claude"], "");
+    let folder = tempfile::tempdir().unwrap();
+    store(root.path(), &claude_reading(30, 19.0, 50.0));
+    let ask = |session: &str, at: u64| {
+        decide(
+            Event::ClaudePreToolUse,
+            &agent_in(session, folder.path()),
+            root.path(),
+            at,
+        )
+    };
+    let held = ask("s-1", NOW);
+    assert!(stops(&held));
+    let reason = held.to_string();
+    assert!(
+        reason.contains("hive usage monitor continue --session s-1`"),
+        "{reason}"
+    );
+    assert!(reason.contains("ask once"), "{reason}");
+    crate::usage_monitor::reminder::continue_for_test(root.path(), "s-1", false, NOW);
+    for at in [NOW, NOW + 60, NOW + 3599] {
+        assert_eq!(ask("s-1", at), json!({}), "{at}");
+    }
+    // The user knows, so no tool call repeats the notice either.
+    let bash = json!({"tool_name": "Bash", "session_id": "s-1"});
+    assert_eq!(
+        decide(Event::ClaudePreToolUse, &bash, root.path(), NOW),
+        json!({})
+    );
+    assert!(stops(&ask("s-2", NOW)));
+    // A new window past the line asks again.
+    store(
+        root.path(),
+        &ToolReading::new("claude", "claude-statusline", NOW + 3700)
+            .with_limit(Limit::FiveHour, 10.0, NOW + 3600 + 18_000)
+            .with_limit(Limit::Weekly, 50.0, NOW + 86_400),
+    );
+    assert!(stops(&ask("s-1", NOW + 3700)));
+}
+
+/// UG-2: a used-up limit is asked about once more, because paid usage may run; that answer wins.
+#[test]
+fn ug_2_a_used_up_limit_needs_the_paid_answer_once() {
+    let root = root_with(&["claude"], "");
+    store(root.path(), &claude_reading(30, 0.0, 50.0));
+    let ask = || {
+        decide(
+            Event::ClaudePreToolUse,
+            &agent_in("s-1", root.path()),
+            root.path(),
+            NOW,
+        )
+    };
+    crate::usage_monitor::reminder::continue_for_test(root.path(), "s-1", false, NOW);
+    let held = ask();
+    assert!(stops(&held));
+    assert!(held.to_string().contains("--paid-ok"), "{held}");
+    crate::usage_monitor::reminder::continue_for_test(root.path(), "s-1", true, NOW);
+    assert_eq!(ask(), json!({}));
+}
+
+/// UG-3: advice and the automatic limit switch off separately, for one session or for all, and
+/// back on.
+#[test]
+fn ug_3_advice_and_the_limit_switch_off_separately() {
+    let root = root_with(&["claude"], "");
+    store(root.path(), &claude_reading(30, 10.0, 50.0));
+    let answer = |session: &str, tool: &str| {
+        decide(
+            Event::ClaudePreToolUse,
+            &json!({"tool_name": tool, "session_id": session}),
+            root.path(),
+            NOW,
+        )
+    };
+    let state = |session: &str| {
+        (
+            answer(session, "Bash") != json!({}),
+            stops(&answer(session, "Agent")),
+        )
+    };
+    assert_eq!(state("a"), (true, true));
+    let one = monitor(root.path(), &["--advice", "off", "--session", "a"]);
+    assert_eq!(one.exit_code, 0, "{}", one.message);
+    assert_eq!((state("a"), state("b")), ((false, true), (true, true)));
+    monitor(root.path(), &["--automatic-limit", "off", "--session", "a"]);
+    assert_eq!((state("a"), state("b")), ((false, false), (true, true)));
+    // Every session; a session's own choice still wins.
+    let all = monitor(
+        root.path(),
+        &["--advice", "off", "--automatic-limit", "off"],
+    );
+    assert_eq!(all.code, "hive.usage-monitor-updated", "{}", all.message);
+    assert_eq!(state("b"), (false, false));
+    let prefs = preferences_of(root.path());
+    let reading = claude_reading(30, 10.0, 50.0);
+    assert!(crate::usage_control::recommend_reading(
+        &prefs,
+        SelectedHost::Claude,
+        Some(&reading),
+        NOW,
+        false
+    )
+    .is_none());
+    monitor(root.path(), &["--automatic-limit", "on", "--session", "b"]);
+    assert_eq!(state("b"), (false, true));
+    monitor(root.path(), &["--advice", "on", "--automatic-limit", "on"]);
+    assert_eq!(state("c"), (true, true));
+    assert_eq!(monitor(root.path(), &["--advice", "maybe"]).exit_code, 2);
+    assert_eq!(monitor(root.path(), &["--session", "a"]).exit_code, 2);
+}
+
+/// UG-4: the default 5% weekly floor never holds back a user who set a lower weekly threshold.
+#[test]
+fn ug_4_a_lower_weekly_threshold_beats_the_default_floor() {
+    let root = root_with(&["claude"], "");
+    store(root.path(), &claude_reading(30, 80.0, 4.0));
+    let held = || {
+        stops(&decide(
+            Event::ClaudePreToolUse,
+            &agent_in("s-1", root.path()),
+            root.path(),
+            NOW,
+        ))
+    };
+    assert!(held());
+    crate::user_setup::set_tool_floor(root.path(), SelectedHost::Claude, false, 2).unwrap();
+    assert!(!held());
+    // A floor the user stored on purpose still counts.
+    crate::user_setup::set_usage_auto(root.path(), None, "weekly_floor_percent", &json!(6))
+        .unwrap();
+    assert!(held());
+}
+
 /// ST-1 and ST-9 (OV170-247): the orchestrator's start without a ticket is refused whatever the
 /// usage settings are, by a denial that leaves the turn running.
 #[test]

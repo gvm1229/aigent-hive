@@ -2883,6 +2883,7 @@ pub(crate) fn loop_usage_policy(
     if !config.target_class.is_configured()
         || config.preflight_disabled()
         || config.monitor_disabled()
+        || !config.auto_view.automatic_limit
     {
         return Ok(None);
     }

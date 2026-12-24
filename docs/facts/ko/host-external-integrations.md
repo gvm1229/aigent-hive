@@ -21,7 +21,7 @@ sources:
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:6603786fd896bbcf38f0310f2ee655ffb19d20b8fbe637b6cd9f6db3f86c273d"
   - "repo:docs/research/discord-notion-host-integrations.md#sha256:7594a5942151639c937e3f311b39f67f7b73737df80aa9a5badc581a3662f85a"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
-  - "repo:schemas/user-setup.schema.json#sha256:20712d7df200e581535c66962f31b0ea61de824526c6b1e2ceae74d4904cd1c2"
+  - "repo:schemas/user-setup.schema.json#sha256:e6ae2933e86bb89a75c07067731298d8085313cda5275f37e721f3d1e6d09769"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
