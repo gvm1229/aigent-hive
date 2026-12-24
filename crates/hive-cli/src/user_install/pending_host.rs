@@ -398,7 +398,11 @@ pub(crate) fn unfinished_line(behind: &[Behind], korean: bool) -> Option<String>
 pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
     let mut lines = lines(&Value::Object(report(user_root)), korean);
     lines.extend(unfinished_line(&behind(user_root), korean));
-    lines.extend(super::user_edits::notice(user_root, korean));
+    lines.extend(super::user_edits::notice(
+        user_root,
+        korean,
+        &super::user_edits::repair::agent_line(user_root, korean),
+    ));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 

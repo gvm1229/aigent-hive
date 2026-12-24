@@ -185,6 +185,24 @@ pub(crate) fn command(user_root: &Path) -> String {
     }
 }
 
+/// For a person in a terminal: an agent session does the work.
+pub(crate) fn person_line(korean: bool) -> String {
+    if korean {
+        "AI 에이전트 세션을 열면 에이전트가 새 Hive 내용을 합칩니다".to_owned()
+    } else {
+        "Open an AI agent session and the agent merges the new Hive content".to_owned()
+    }
+}
+
+/// JSON is read by an agent, everything else by a person.
+pub(crate) fn next_line(user_root: &Path, korean: bool) -> String {
+    if crate::human_output::machine() {
+        agent_line(user_root, korean)
+    } else {
+        person_line(korean)
+    }
+}
+
 /// For the agent that finds waiting files: an instruction, never "ask the user to run it".
 pub(crate) fn agent_line(user_root: &Path, korean: bool) -> String {
     let command = command(user_root);

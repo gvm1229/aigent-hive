@@ -2570,7 +2570,11 @@ fn doctor() -> Result<(), String> {
     let edits = user_install::resolve_user_root_path().ok();
     let kept = edits.as_deref().and_then(|root| {
         let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
-        user_install::user_edits::notice(root, korean)
+        user_install::user_edits::notice(
+            root,
+            korean,
+            &user_install::user_edits::repair::next_line(root, korean),
+        )
     });
     let edits = edits.and_then(|root| user_install::user_edits::report_at(&root));
     // Read-only: projects whose Hive upgrade stopped and needs a repair (OV170-306).

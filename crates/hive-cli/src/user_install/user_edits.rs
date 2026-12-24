@@ -741,8 +741,8 @@ pub(crate) fn sentence(report: &Value, korean: bool) -> String {
     format!("{kept}{moved}")
 }
 
-/// The same sentence with the help link, or nothing when no file waits.
-pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
+/// The same sentence with the help link and `next`, or nothing when no file waits.
+pub(crate) fn notice(user_root: &Path, korean: bool, next: &str) -> Option<String> {
     let report = report_at(user_root)?;
     let url = crate::update_help::help_url_here(
         None,
@@ -751,8 +751,7 @@ pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
         "success",
     );
     Some(format!(
-        "Aigent Hive: {} {url}\n{}",
-        sentence(&report, korean),
-        repair::agent_line(user_root, korean)
+        "Aigent Hive: {} {url}\n{next}",
+        sentence(&report, korean)
     ))
 }

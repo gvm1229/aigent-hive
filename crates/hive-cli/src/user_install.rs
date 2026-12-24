@@ -14273,6 +14273,12 @@ mod tests {
         user_edits::settle(home, &root).expect("settle");
         update_every_host(home);
 
+        let line = repair::agent_line(home, true);
+        assert!(line.contains("hive update repair --user-root"), "{line}");
+        assert!(line.contains("사용자에게 실행을 부탁하지 마세요"));
+        assert!(!repair::person_line(true).contains("hive update repair"));
+        assert!(pending_host::notice(home, true).is_some_and(|notice| notice.contains(&line)));
+
         let decide = |id: &str, files: &serde_json::Value| {
             serde_json::from_value::<repair::Decisions>(json!({"repair_id": id, "files": files}))
                 .expect("decisions")
