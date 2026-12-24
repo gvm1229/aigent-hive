@@ -2,7 +2,7 @@
 
 - 쉬운 요약: 세션 마무리 답변의 맨 끝, 새 세션용 프롬프트 바로 다음에 "지금 PC를 꺼도 되는지"를 눈에 띄는 색 줄로 표시
 - 진입: 유지관리자 2026-12-24. "as a final step, after the prompt has been provided to the user, the last bit must be to inform the user whether or not they can turn off their PC then"
-- 상태: 구현 전. 계획 항목은 [활성 계획](../../plans/active/0.17.0-skills-browser.md)
+- 상태: 구현 완료, 실제 세션 확인 남음([구현 기록](OV170-267.md)). 계획 항목은 [활성 계획](../../plans/active/0.17.0-skills-browser.md)
 - 앞선 작업: [OV170-253](OV170-253.md), [OV170-261](OV170-261.md)
 
 ## 지금 상태와 근거
@@ -61,6 +61,9 @@ so check again right before the reply. Only look: never message, stop or close a
 | Work that runs elsewhere, such as CI or a cloud session | No blocker; say that it continues |
 | A scheduled run on this computer | No blocker, unless missing its time loses something that cannot be redone; give its time |
 | The host cannot show other sessions, or this session runs on another computer | Check first; say what to look at |
+| Scheduled runs cannot be listed, another AI app is open whose sessions you cannot see, or any check failed or did not run | Check first; say what to look at |
+
+When several rows apply, "not yet" wins over "check first", and either one wins over yes.
 
 Start with exactly one of these banners, in the user's language. Red means yes and nothing else, so
 that the user can spot it; never use red for the other two.
