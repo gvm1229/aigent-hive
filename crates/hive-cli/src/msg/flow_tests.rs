@@ -41,7 +41,7 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(home.join(".hive/config")).unwrap();
     std::fs::write(
         home.join(".hive/config/user-setup.yml"),
-        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_monitor:\n  enabled: false\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
     )
     .unwrap();
     let brief = root.path().join("brief.md");

@@ -140,7 +140,7 @@ impl UsagePolicy {
     ///
     /// Returns [`UsagePolicyError::StopThresholdOutOfRange`] unless the
     /// percentage is in the inclusive range `0..=99`.
-    pub fn with_stop_remaining_percent(
+    pub fn with_threshold_remaining_percent(
         mut self,
         stop_threshold_percent: u8,
     ) -> Result<Self, UsagePolicyError> {
@@ -554,7 +554,7 @@ impl CheckedWindow {
 
     /// Setup-approved percentage, as stored.
     #[must_use]
-    pub const fn stop_remaining_percent(&self) -> u8 {
+    pub const fn threshold_remaining_percent(&self) -> u8 {
         self.stop_threshold_percent
     }
 }
@@ -1020,7 +1020,7 @@ mod tests {
     fn policy_accepts_only_setup_supported_threshold_overrides() {
         for threshold in [0, 1, 57, 99] {
             let configured = policy()
-                .with_stop_remaining_percent(threshold)
+                .with_threshold_remaining_percent(threshold)
                 .expect("supported threshold should be accepted");
             assert_eq!(
                 configured.stop_threshold_percent().to_bits(),
@@ -1029,7 +1029,7 @@ mod tests {
         }
         for threshold in [100, 255] {
             assert_eq!(
-                policy().with_stop_remaining_percent(threshold),
+                policy().with_threshold_remaining_percent(threshold),
                 Err(UsagePolicyError::StopThresholdOutOfRange { value: threshold })
             );
         }
@@ -1621,18 +1621,18 @@ pub enum DelegationDecision {
 }
 
 /// Re-check usage while delegated workers run. `samples` are `(unix_seconds, remaining_percent)`
-/// readings of one checked window, oldest first; `stop_remaining_percent` is the user's threshold.
+/// readings of one checked window, oldest first; `threshold_remaining_percent` is the user's threshold.
 /// The headroom above the threshold is split evenly across running workers plus the new one.
 #[must_use]
 pub fn evaluate_delegation(
     samples: &[(u64, u8)],
-    stop_remaining_percent: u8,
+    threshold_remaining_percent: u8,
     running_workers: u8,
 ) -> DelegationDecision {
     let Some(&(latest_time, latest)) = samples.last() else {
         return DelegationDecision::AtThreshold;
     };
-    if latest <= stop_remaining_percent {
+    if latest <= threshold_remaining_percent {
         return DelegationDecision::AtThreshold;
     }
     let peak = samples
@@ -1647,7 +1647,7 @@ pub fn evaluate_delegation(
             dropped_percent_points: dropped,
         };
     }
-    let headroom = latest - stop_remaining_percent;
+    let headroom = latest - threshold_remaining_percent;
     DelegationDecision::Allow {
         per_worker_percent: headroom / running_workers.saturating_add(1),
     }

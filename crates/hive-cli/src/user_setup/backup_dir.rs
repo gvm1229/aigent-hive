@@ -137,7 +137,7 @@ mod tests {
         values.iter().map(|value| (*value).to_owned()).collect()
     }
 
-    const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {}\n";
+    const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {}\n";
 
     fn seeded() -> (tempfile::TempDir, PathBuf) {
         let root = tempfile::tempdir().unwrap();

@@ -90,7 +90,7 @@ class ConnectedSetupLifecycleConformance(Phase1CliTestCase):
                 },
                 "usage_monitor": {
                     "enabled": True,
-                    "stop_remaining_percent": 17,
+                    "threshold_remaining_percent": 17,
                     "codexbar_fallback_enabled": False,
                 },
             },
@@ -269,7 +269,7 @@ else:
         self.assertFalse(defaults["usage_monitor"]["monitor_enabled"])
         self.assertTrue(defaults["usage_monitor"]["warnings_enabled"])
         self.assertFalse(defaults["usage_monitor"]["midway"]["enabled"])
-        self.assertEqual(defaults["usage_monitor"]["stop_remaining_percent"], 20)
+        self.assertEqual(defaults["usage_monitor"]["threshold_remaining_percent"], 20)
         answers = self.work_root / "product-owned-expedited-defaults.yml"
         write_yaml(answers, defaults)
 

@@ -73,7 +73,7 @@ pub(super) fn complete(
     let monitor = crate::usage_monitor::setup_status(root);
     let policy = saved.usage_monitor.policy.as_ref().map(|policy| json!({
         "scope":"user-defaults","schema_version":2,"monitor_enabled":policy.monitor_enabled,
-        "warnings_enabled":policy.warnings_enabled,"stop_remaining_percent":saved.usage_monitor.stop_remaining_percent,
+        "warnings_enabled":policy.warnings_enabled,"threshold_remaining_percent":saved.usage_monitor.threshold_remaining_percent,
         "preflight":policy.effective_preflight(),"midway":policy.effective_midway(),
         "session_overrides_evaluated":false,"project_overrides_evaluated":false,"authorizes_dispatch":false
     }));

@@ -122,7 +122,7 @@ def main() -> None:
             "schema_version": 1, "interface_language": "en", "wiki": {"enabled": False, "language": "both"},
             "profile": {"contexts": ["web-developer"]}, "persona": {"id": "balanced"}, "selected_hosts": ["codex"],
             "skills": {"mode": "individual", "selected": ["user-setup", "prompt-refine", "usage-monitor"]},
-            "usage_monitor": {"enabled": False, "stop_remaining_percent": 20, "codexbar_fallback_enabled": False},
+            "usage_monitor": {"enabled": False, "threshold_remaining_percent": 20, "codexbar_fallback_enabled": False},
         }
         answers = work / "user.yml"
         answers.write_text(yaml.safe_dump(config), encoding="utf-8")

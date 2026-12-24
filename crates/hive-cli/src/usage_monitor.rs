@@ -1374,7 +1374,7 @@ mod tests {
             hive_core::preferences::UsageMonitorPolicy::from_legacy(true, true, true),
         )
         .unwrap();
-        prefs["stop_remaining_percent"] = json!(20);
+        prefs["threshold_remaining_percent"] = json!(20);
         json!({"schema_version":2,"interface_language":"en","wiki":{"language":"en"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
             "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":prefs})

@@ -248,7 +248,7 @@ mod tests {
             "schema_version":1,"interface_language":"en","wiki":{"enabled":true,"language":"both"},
             "profile":{"id":"web-developer"},"persona":{"id":"balanced"},"selected_hosts":["codex"],
             "skills":{"mode":"individual","selected":["setup-hive"]},
-            "usage_monitor":{"enabled":false,"stop_remaining_percent":20,"codexbar_fallback_enabled":false}
+            "usage_monitor":{"enabled":false,"threshold_remaining_percent":20,"codexbar_fallback_enabled":false}
         })).expect("setup JSON")).expect("setup");
         let id = format!(
             "claim-{}",

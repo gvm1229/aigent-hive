@@ -18,7 +18,7 @@ sources:
   - "repo:crates/hive-render/src/lib.rs#fn:historical_project_upgrade_candidate_in#sha256:9097888b561211ab262d470a8d437b9e1f22b46ac0c89dabf542c4fc77133323"
   - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:295367ae57095a31a6395f0f36705cb13d5be7753f92c3103c2d354c60887e35"
   - "repo:crates/hive-render/src/lib.rs#fn:project_upgrade_candidate_impl#sha256:31343a7be38268a6aea530d88626944dfc911700abffa0b6e301142dcaab6aab"
-  - "repo:docs/guides/usage-monitor.md#sha256:f00c5a26e0141ef4e9d921c1bf0b69b3f1e0c7d7e2df2a1cda9978dc6fd8512b"
+  - "repo:docs/guides/usage-monitor.md#sha256:4986f7821cdba091d461e2ae64b05c27f4c4f2e3e7f33550668ef2b1916f7537"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
 links: [historical-project-base-coverage, skill-retirement-migration, usage-monitor-targets, usage-thresholds]

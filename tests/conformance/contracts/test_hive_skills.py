@@ -332,7 +332,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "In the Claude desktop app a turn started by an automated event (worker notice) cannot start a session, "
             "and Remote Control hides the fallback card",
-            "in user-started turns start unblocked workers up to the cap; leave no slot for later",
+            "in user-started turns start every ready task up to the cap; leave no slot for later",
             "If nothing needs the user, send only that line.",
             "an approval-required step goes in its report as a choice question",
             "Workers report choices and postponed questions; show both once at the end",
@@ -494,7 +494,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         """OV170-292: the check itself fails on a copied orchestrator sentence."""
         orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
         cloud = flat_skill(SKILL_ROOT, "orchestrator-cloud")
-        copied = cloud + " Refill a freed slot at once, the documentation worker first after a merge."
+        copied = cloud + " After a merge the documentation worker goes first."
         self.assertEqual(restated_runs(cloud, orchestrator), [])
         self.assertNotEqual(restated_runs(copied, orchestrator), [])
 
@@ -550,11 +550,92 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             limits = text.split("## What a cloud worker cannot do", 1)[1].split("## No cloud route", 1)[0]
             with self.subTest(root=root.relative_to(ROOT).as_posix()):
                 self.assertIn("always a title that begins with `[cloud] `", launch)
-                self.assertIn("You cannot message it, and its report may never arrive.", limits)
+                self.assertIn("A message may not reach it, and its report may never arrive.", limits)
                 self.assertIn("It posts each question, with options and its own pick, and its full report as PR "
                               "comments, and goes on with a safe choice meanwhile.", limits)
                 self.assertIn("At every wake read the PR, its checks and comments yourself, never wait for a "
                               'notice, and answer in a PR comment by "2. What you do yourself".', limits)
+
+    def test_orchestrator_fills_every_free_slot_from_a_computed_ready_set(self) -> None:
+        """OV170-294 (rules C, E, F): the ready set is computed, slots never stay empty on a guess, and it shows."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            text = flat_skill(root, "orchestrator")
+            duties = text.split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            slots = text.split("## 5. Slots and ledger", 1)[1].split("## 6.", 1)[0]
+            for section, rule in (
+                # C: every open item is sorted from the plan files, with one exact meaning of "ready".
+                (slots, "at start and every wake sort all open items of the plan files, not memory: ready, "
+                        "blocked, the user's, awaiting only outside evidence (as a check after install), running or "
+                        "done in the ledger."),
+                (slots, "Ready: all start prerequisites done, no other group fits."),
+                (slots, "Prefer a command for it."),
+                (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
+                (slots, "Tasks that unblock others go first."),
+                # C: the closed list of reasons; a possible file conflict is not on it.
+                (slots, "While a slot is free, a ready task waits only for these reasons, stated each time: a running "
+                        "task heavily rewrites the same core logic; another live session keeps its files; a measured "
+                        "disk or usage limit or spent run budget; the host cannot start a session in this turn."),
+                (slots, '"Files might conflict" is no reason: settle at merge or stack PRs.'),
+                # E: a measured worker folder, never an estimate; the floor and the unmeasured stop stay.
+                (slots, "Measure, never estimate: keep at least 10% of the drive free by the real size of a built "
+                        "worker folder."),
+                (slots, "If unmeasurable, say so and add workers one by one."),
+                (slots, "Free space or usage unmeasured: start nothing, say why (`hive.disk-floor`, "
+                        "`hive.disk-unmeasured`)."),
+                # F: the every-turn line carries the counts, and waiting work stands out.
+                (duties, 'Add section 5 counts: "running 3, ready but waiting 2, blocked 7".'),
+                (duties, "A waiting count above zero goes first, bold, with reasons."),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, section)
+
+    def test_orchestrator_keeps_user_only_steps_in_one_guide_session(self) -> None:
+        """OV170-294 (maintainer, 2026-12-24): hands-on steps go to one reused session, decisions stay."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            duties = flat_skill(root, "orchestrator").split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            for rule in (
+                "Steps only the user can do (a login, a key, a check on another computer or app): never write that "
+                "guide here; it clutters this chat and your updates push it out of sight.",
+                "Keep one session titled `> USER HERE <` (brief line `hive-slot: read-only`) and reuse it, never a "
+                "second one.",
+                "It writes the guide in easy steps, takes the user's results and passes them to you; it never has a "
+                "secret (key, token) pasted into chat.",
+                "Decisions and worker questions stay here.",
+                "If the host cannot start a session, write the guide to one file and give its path.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, duties)
+
+    def test_orchestrator_revives_the_session_that_has_the_task_before_starting_a_new_one(self) -> None:
+        """OV170-294 (maintainer, 2026-12-24): one task keeps one session; a new one needs a confirmed reason."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            retries = flat_skill(root, "orchestrator").split("## 6. Retries and documents", 1)[1].split("## 7.", 1)[0]
+            for rule in (
+                "A task stays with its session: revive that worker first, even stopped, archived or at a usage limit "
+                "(after the reset): message or unarchive it; cloud: session message.",
+                "It has the context, and fewer sessions are better.",
+                "Start a new one only once you confirm it cannot be reached or revived; say why.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, retries)
+
+    def test_overclock_gives_every_ready_task_a_worker_right_after_on(self) -> None:
+        """OV170-294 (rule D): turning overclock on is followed by filling, held back only by measured limits."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            text = flat_skill(root, "overclock")
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                for rule in (
+                    "Right after `on`, in the same turn, give every ready task a worker.",
+                    '"Ready" and the launch steps are in section 5 of the orchestrator Skill.',
+                    "Only measured limits (usage, disk, model) and the reasons listed there hold a task back; never a "
+                    "guess about usage or disk, and never a worker count of your own.",
+                    "Report each ready task you did not start with its reason.",
+                ):
+                    self.assertIn(rule, text)
+                # The step follows the one that turns overclock on and comes before renewing it.
+                order = [text.index(step) for step in ("run `hive overclock on --user-root", "Right after `on`",
+                                                       "run `hive overclock renew`")]
+                self.assertEqual(order, sorted(order))
 
     def test_wrap_up_finishes_running_work_and_ends_with_one_verdict(self) -> None:
         """OV170-253: one wrap-up body everywhere; it never cuts running work off or claims new authority."""

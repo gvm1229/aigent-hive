@@ -25,16 +25,20 @@ from scripts.test_artifacts import Run
 
 def expected_usage_monitor(installed):
     """The saved usage settings after an update keep every choice under the current names
-    (OV170-255). Otherwise only the documented 0.17.0 Discord changes apply: the webhook variable name is dropped (one bot, fixed
+    (OV170-255, OV170-302). Otherwise only the documented 0.17.0 Discord changes apply: the webhook variable name is dropped (one bot, fixed
     HIVE_DISCORD_BOT_TOKEN), a legacy channel_id becomes default_channel_id, and the new
     channel layout fields are written with their defaults (one channel, no split categories)."""
     guard = json.loads(json.dumps(installed))
-    for old, new in (("enforcement_enabled", "monitor_enabled"), ("quota_reset_guard_enabled", "quota_reset_enabled")):
+    for old, new in (("enforcement_enabled", "monitor_enabled"), ("quota_reset_guard_enabled", "quota_reset_enabled"),
+                     ("stop_remaining_percent", "threshold_remaining_percent")):
         if old in guard:
             guard[new] = guard.pop(old)
     for windows in guard.get("host_windows", {}).values():
         if "guard" in windows:
             windows["windows"] = windows.pop("guard")
+        for limit in ("five_hour", "weekly"):
+            if f"{limit}_stop_remaining_percent" in windows:
+                windows[f"{limit}_threshold_remaining_percent"] = windows.pop(f"{limit}_stop_remaining_percent")
     discord = guard.get("discord")
     if isinstance(discord, dict):
         discord.pop("webhook_url_env", None)
@@ -353,7 +357,7 @@ runpy.run_path(STUB,run_name='__main__')
         for key in ["interface_language", "selected_hosts", "wiki", "profile", "persona", "skills", "update_check", "judge_invocation"]:
             assert settings[key] == choices[key], key
         guard = settings["usage_monitor"]
-        assert guard["stop_remaining_percent"] == 20 and not guard["codexbar_fallback_enabled"]
+        assert guard["threshold_remaining_percent"] == 20 and not guard["codexbar_fallback_enabled"]
         if not migrating:
             saved = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
             assert settings["schema_version"] == 3

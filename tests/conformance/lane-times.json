@@ -102,10 +102,15 @@
     "tests.conformance.security.test_usage_monitor": 2.8
   },
   "windows": {
+    "tests.conformance.contracts.test_legacy_bridge_transport": 5.0,
     "tests.conformance.contracts.test_setup": 150.0,
+    "tests.conformance.contracts.test_setup_connection_loss": 23.0,
+    "tests.conformance.contracts.test_setup_console_interrupt": 83.0,
     "tests.conformance.contracts.test_static_contracts": 1.9,
     "tests.conformance.contracts.test_sync_upstream": 3.9,
+    "tests.conformance.contracts.test_update_interaction": 161.0,
     "tests.conformance.contracts.test_upgrade_contract": 523.0,
+    "tests.conformance.contracts.test_windows_update_console": 1.0,
     "tests.conformance.integration.test_project_lifecycle": 420.7,
     "tests.conformance.integration.test_project_sync": 55.0,
     "tests.conformance.release.test_historical_project_bases": 3.7

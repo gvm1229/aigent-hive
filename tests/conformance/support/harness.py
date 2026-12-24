@@ -215,7 +215,7 @@ def write_operational_user_setup(root: Path) -> None:
             "skills": {"mode": "all"},
             "usage_monitor": {
                 "enabled": True,
-                "stop_remaining_percent": 20,
+                "threshold_remaining_percent": 20,
                 "codexbar_fallback_enabled": True,
                 "discord": {"enabled": False},
             },
@@ -306,7 +306,7 @@ def assert_initial_file_provenance(test, answers: dict, supplied: dict, started_
     Draft202012Validator(json.loads((REPOSITORY_ROOT / "schemas/setup-answers.schema.json").read_text())).validate(answers)
     inherited = {
         "/interface_language": "/interface_language", "/wiki": "/wiki", "/persona": "/persona",
-        "/skills": "/project_defaults/skills", "/usage_stop_remaining_percent": "/usage_monitor/stop_remaining_percent",
+        "/skills": "/project_defaults/skills", "/usage_stop_remaining_percent": "/usage_monitor/threshold_remaining_percent",
     } if answers["setup_mode"] == "expedited" else {}
     records = answers["preference_decisions"]
     expected_paths = {"/" + key for key in answers if key not in {"schema_version", "preference_decisions", "user_store_binding"}} | inherited.keys()

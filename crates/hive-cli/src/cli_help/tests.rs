@@ -170,8 +170,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["knowledge.rs", "knowledge", "knowledge_transfer.rs", "knowledge_scan.rs", "vector.rs",
        "vector_auth.rs", "vector_batch.rs", "vector_index.rs", "vector_query.rs"],
      &["knowledge", "source-wiki", "index"],
-     &["--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others",
-       "--short", "--show-toplevel", "--version"]),
+     // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
+     &["--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
+       "--name", "--org-id", "--output-format", "--provider", "--region", "--region-id", "--tier", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
     // Removed options that are parsed only to refuse them with the fixed token name.
