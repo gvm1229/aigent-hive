@@ -62,6 +62,10 @@ const READ_COMMANDS: &[(CloudProvider, &[&str])] = &[
         ],
     ),
     (
+        CloudProvider::Mongodb,
+        &["accessLists", "list", "--projectId", ID, "--output", "json"],
+    ),
+    (
         CloudProvider::Supabase,
         &["orgs", "list", "--output-format", "json"],
     ),
@@ -493,6 +497,39 @@ pub(crate) fn atlas_project_command(
     Ok(CloudCommand {
         program: CloudProvider::Mongodb.program(),
         arguments,
+    })
+}
+
+/// Build the command that lets one internet address reach the Atlas project. It costs nothing.
+///
+/// The address type leaves no room for a whole range such as `0.0.0.0/0`. `delete_after` is a
+/// UTC time after which Atlas removes the entry by itself.
+pub(crate) fn atlas_access_command(
+    project_id: &str,
+    address: std::net::Ipv4Addr,
+    delete_after: Option<&str>,
+    user_agreed: bool,
+) -> Result<CloudCommand, CommandRefusal> {
+    if !user_agreed {
+        return Err(CommandRefusal::NotConfirmed);
+    }
+    let plain_time = |time: &str| {
+        time.bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'-' | b':' | b'T' | b'Z'))
+    };
+    if !plain_value(project_id) || !delete_after.is_none_or(plain_time) {
+        return Err(CommandRefusal::InvalidValue);
+    }
+    let address = address.to_string();
+    let mut arguments = vec!["accessLists", "create", &address, "--type", "ipAddress"];
+    arguments.extend(["--projectId", project_id, "--comment", "Aigent Hive"]);
+    if let Some(time) = delete_after {
+        arguments.extend(["--deleteAfter", time]);
+    }
+    arguments.extend(["--output", "json"]);
+    Ok(CloudCommand {
+        program: CloudProvider::Mongodb.program(),
+        arguments: arguments.into_iter().map(str::to_owned).collect(),
     })
 }
 

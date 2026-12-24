@@ -40,6 +40,17 @@ pub(crate) enum CloudError {
     UpdateRequired,
     /// The project identifier has the wrong form.
     InvalidTarget,
+    /// The database turns this computer away, most likely because its internet address is not
+    /// on the list. `mongodb_access` finds out.
+    AddressNotAllowed,
+    /// The separate MongoDB program is not on this computer.
+    ProgramMissing,
+    /// The file is there, but it is not the program that belongs to this Hive.
+    ProgramChanged,
+    /// This build of Hive knows no MongoDB program, for example a developer build.
+    ProgramUnavailable,
+    /// The program could not be stored or started, or it ended early.
+    ProgramFailed,
 }
 
 impl CloudError {
@@ -60,6 +71,11 @@ impl CloudError {
             Self::InvalidResponse => "hive.cloud-invalid-response",
             Self::UpdateRequired => "hive.cloud-update-required",
             Self::InvalidTarget => "hive.cloud-invalid-target",
+            Self::AddressNotAllowed => "hive.cloud-address-not-allowed",
+            Self::ProgramMissing => "hive.cloud-program-missing",
+            Self::ProgramChanged => "hive.cloud-program-changed",
+            Self::ProgramUnavailable => "hive.cloud-program-unavailable",
+            Self::ProgramFailed => "hive.cloud-program-failed",
         }
     }
 }
