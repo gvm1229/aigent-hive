@@ -22,7 +22,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:describe_result#sha256:38e0f5104cf9ed34e183d448767f078595875c191ad029bbf5431e0a93bdf902"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:project_preferences#sha256:778940705ecb42ab26055c389940a4ba61d890d0b441b6f44a542a6afec8e5dc"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_config_semantics#sha256:d538601d70737f9e78cb0a4977b945870980826835dfe6d8ece7d1950ddc3b8b"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:adc3011d646b49d7bea956a3d5be720cf10ffbaad9feb7024fa16acf062556d7"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
   - "repo:docs/decisions/ADR-0010-native-first-usage-sensors.md#sha256:4e753ff25c9c2c604b59b60d27cace205a8e5f7cf377538db6dd6156835f0408"
   - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:54f5bb0b0acc2caa1c2e2b9c752b26be2e2ba8a4d225912512fc34fb194e0ff8"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"

@@ -14,6 +14,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.update-recovery-required", "이전 업데이트가 중간에 멈춰 먼저 복구가 필요합니다.", "An earlier update stopped part-way and must be recovered first."),
     ("hive.doctor-monitor-outdated", "Hive 설치 상태를 확인했습니다. 백그라운드 측정 사본이 지금 프로그램과 다른 버전입니다.", "Hive installation inspected. The background measurement copy is a different version from this program."),
     ("hive.doctor-host-refresh-pending", "Hive 설치 상태를 확인했습니다. 지난 갱신에서 건너뛴 호스트가 있어 그 Hive 플러그인은 옛 판일 수 있습니다.", "Hive installation inspected. The last update skipped a host, so its Hive plugin may be an older version."),
+    ("hive.doctor-host-version", "Hive 설치 상태를 확인했습니다. 버전이 맞지 않는 호스트 프로그램이 있습니다.", "Hive installation inspected. A host program's version does not fit this Hive."),
     ("hive.release-verified", "배포 파일이 손상되지 않았음을 확인했습니다.", "The release files are intact."),
     // Project sync. The skip reason itself follows on its own line.
     ("hive.project-sync-skipped", "프로젝트 Hive 맞추기를 다음 세션으로 미뤘습니다. 파일은 바꾸지 않았습니다.", "Project sync waits for a later session. No files were changed."),

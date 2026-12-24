@@ -225,6 +225,15 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         Some(text) => output.push_str(&text),
         None => details(&in_host_direction(data, false), language, &mut output, 0),
     }
+    // `hive doctor` always shows every host version and what each feature needs (OV170-248).
+    for line in data["host_versions"]["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        write!(output, "\n- {line}").expect("formatting a String");
+    }
     if let Some(next) = value["next_action"]
         .as_str()
         .filter(|next| !next.is_empty())
