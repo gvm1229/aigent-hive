@@ -84,6 +84,56 @@ pub(crate) fn project_stall(target: &Path) -> Option<ProjectStall> {
     }
 }
 
+impl StallReason {
+    fn words(self, ko: bool) -> &'static str {
+        match (self, ko) {
+            (Self::UserEdited, true) => "멈춘 뒤 파일이 바뀜",
+            (Self::UserEdited, false) => "a file changed after it stopped",
+            (Self::JournalDamaged, true) => "갱신 기록이 손상됨",
+            (Self::JournalDamaged, false) => "its record is damaged",
+            (Self::HalfApplied, true) => "일부 파일만 바뀜",
+            (Self::HalfApplied, false) => "only some files were changed",
+        }
+    }
+}
+
+/// The command that starts the repair of one project, quoted for a path with spaces.
+fn command(target: &Path) -> String {
+    let path = target.display().to_string();
+    if path.contains(char::is_whitespace) {
+        format!("hive project repair --target \"{path}\"")
+    } else {
+        format!("hive project repair --target {path}")
+    }
+}
+
+/// One stopped project for a report a person reads: what repairs it, and the command.
+pub(crate) fn report_line(target: &Path, stall: &ProjectStall, ko: bool) -> String {
+    let (path, why, command) = (target.display(), stall.reason.words(ko), command(target));
+    if ko {
+        format!("{path}의 갱신이 중간에 멈춤({why}). 이 프로젝트에서 AI 에이전트 세션을 열면 자동으로 고쳐짐. 직접 시작: `{command}`")
+    } else {
+        format!("the upgrade of {path} stopped part-way ({why}); open an AI agent session in that project and it is repaired. To start it yourself: `{command}`")
+    }
+}
+
+/// The session-start line: the agent that reads it does the repair in this session.
+pub(super) fn session_notice(target: &Path, stall: &ProjectStall, ko: bool) -> String {
+    let (why, command) = (stall.reason.words(ko), command(target));
+    if ko {
+        format!("Eileithyia 호출 · 이 프로젝트의 Hive 갱신이 중간에 멈춤({why}). 이 세션의 AI 에이전트가 지금 고칠 일: project-refresh Skill의 \"Stopped upgrade repair\" 순서대로 `{command} --output json`부터 실행")
+    } else {
+        format!("Eileithyia called · this project's Hive upgrade stopped part-way ({why}). The AI agent of this session repairs it now: follow \"Stopped upgrade repair\" in the project-refresh Skill, starting with `{command} --output json`")
+    }
+}
+
+/// A failed project command names the repair when that is what the project needs.
+pub(super) fn point_to_repair(target: &Path, result: &mut ProjectResult) {
+    if result.exit_code != 0 && project_stall(target).is_some() {
+        result.next_action = Some(format!("repair the stopped upgrade: `{}`", command(target)));
+    }
+}
+
 pub(super) enum JournalState {
     None,
     Damaged,
@@ -576,8 +626,8 @@ fn materials(target: &Path, inspection: &Inspection) -> Result<ProjectResult, Up
         ("blocked", 3, NEEDED),
         format!("a stopped Hive upgrade needs a decision for {count} file(s); no project file changed"),
         Some(format!(
-            "open an AI agent session in this project; it reads the files, writes the decisions and runs hive project repair --target {} --finish <decisions.json>",
-            target.display()
+            "an AI agent session in this project reads the files, writes the decisions and runs `{} --finish <decisions.json>`",
+            command(target)
         )),
         json!({"reasons": [inspection.stall.reason], "repair_id": inspection.repair_id,
             "materials": folder, "files": files, "kept_as_is": inspection.kept}),
@@ -754,8 +804,8 @@ fn refused(target: &Path, problems: &[Value]) -> ProjectResult {
         ("blocked", 3, REFUSED),
         format!("the decisions were not accepted and nothing changed: {named}"),
         Some(format!(
-            "fix each entry of data.problems and run hive project repair --target {} --finish <decisions.json> again",
-            target.display()
+            "fix each entry of data.problems and run again: `{} --finish <decisions.json>`",
+            command(target)
         )),
         json!({"problems": problems}),
     )
@@ -1057,8 +1107,8 @@ fn finish(
             ("error", 4, FAILED),
             format!("the repair did not finish: {reason}; {state}"),
             Some(format!(
-                "correct the file or decision the message names, then run hive project repair --target {} again",
-                target.display()
+                "correct the file or decision the message names, then start again: `{}`",
+                command(target)
             )),
             json!({"reason": reason, "backup": backup.display().to_string()}),
         ));

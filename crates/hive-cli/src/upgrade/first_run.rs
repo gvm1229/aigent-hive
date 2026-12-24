@@ -7,6 +7,7 @@
 //! in `~/.hive/config/projects.yml` to this Hive's structure. `~/.hive/migrations/<version>.done`
 //! is written only after everything succeeded; until then the `pending` marker makes the next
 //! command resume. Output is one short line on stderr, so JSON on stdout stays unchanged.
+use crate::project_upgrade::repair::{project_stall, report_line};
 use crate::project_upgrade::{first_run_project, needs_first_run, FirstRunProject};
 use crate::user_setup::InterfaceLanguage;
 use serde_json::json;
@@ -988,7 +989,18 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
             )
         });
     }
-    if let Some((project, reason)) = outcome.failed.first() {
+    // Every stopped project gets its path and command; other failures retry by themselves.
+    let (stopped, failed): (Vec<_>, Vec<_>) = outcome
+        .failed
+        .iter()
+        .map(|(project, reason)| (project, reason, project_stall(project)))
+        .partition(|(_, _, stall)| stall.is_some());
+    for (project, _, stall) in &stopped {
+        if let Some(stall) = stall {
+            parts.push(report_line(project, stall, ko));
+        }
+    }
+    if let Some((project, reason, _)) = failed.first() {
         parts.push(if ko {
             format!(
                 "{} 변환 실패({reason}), 다음 Hive 실행 때 다시 시도",

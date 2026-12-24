@@ -712,6 +712,18 @@
     },
     {
       "path": "harness/skills/project-refresh/SKILL.md",
+      "text": "- Both sides changed the same line and the meaning differs: ask one choice question that shows"
+    },
+    {
+      "path": "harness/skills/project-refresh/SKILL.md",
+      "text": "both versions and what each choice does. Do not ask about anything else."
+    },
+    {
+      "path": "harness/skills/project-refresh/SKILL.md",
+      "text": "`--confirm` or `--approve-protected`; files that hold the user's answers or approvals stay as"
+    },
+    {
+      "path": "harness/skills/project-refresh/SKILL.md",
       "text": "other settings and unrelated files; ask only about unresolved meaning."
     },
     {

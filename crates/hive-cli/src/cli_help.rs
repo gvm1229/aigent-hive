@@ -1293,7 +1293,7 @@ const PROJECT_HELP: Detailed = Detailed {
         ("--skill-merges <json>", "Skill 병합 결과 파일", "Skill merge result file"),
         ("--approve-skill-merge <digest>", "확인한 병합 승인", "Approve the reviewed merge"),
         ("--approve-protected <digest>", "답변·승인 파일 변경 승인", "Approve changes to answer and approval files"),
-        ("--finish <json>", "repair: 파일별 결정으로 멈춘 갱신 마무리", "repair: finish a stopped upgrade with per-file decisions"),
+        ("--finish <json>", "repair: 파일별 결정으로 멈춘 갱신 마무리", "repair: finish with per-file decisions"),
         ("--id <이름>", "register: git 기록 없는 폴더의 이름", "register: name for a folder without git"),
         ("--alias <별칭>", "register: 프로젝트 별칭 (최대 5개)", "register: project alias (up to 5)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),

@@ -154,6 +154,14 @@ class ProjectRepairConformance(StalledProjects):
     def test_user_edit_is_merged_and_a_second_finish_changes_nothing(self) -> None:
         target, edited = self.user_edited()
         original = (target / edited).read_bytes()
+        # The session that opens the project is told every time, with the command to start.
+        for _ in range(2):
+            hook = self.hive("project", "sync", "--target", str(target), "--hook", "claude")
+            line = json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(f"hive project repair --target {target}", line)
+        recover = json.loads(
+            self.hive("project", "upgrade", "--target", str(target), "--recover").stdout)
+        self.assertIn("hive project repair", recover["next_action"])
         needed = self.repair(target)
         self.assertEqual((needed["exit_code"], needed["code"]), (3, "hive.project-repair-needed"))
         data = needed["data"]
@@ -207,4 +215,13 @@ class ProjectRepairConformance(StalledProjects):
         target = self.journal_removed()
         none = self.repair(target)
         self.assertEqual((none["exit_code"], none["code"]), (0, "hive.project-repair-none"), none)
+        home = self.work_root / "home"
+        (home / ".hive/config").mkdir(parents=True)
+        (home / ".hive/config/projects.yml").write_text(json.dumps(
+            {"schema_version": 1, "projects": [{"root": str(target)}]}), encoding="utf-8")
+        first = self.hive("project", "list", "--user-root", str(home), HIVE_FIRST_RUN_MIGRATION="")
+        self.assertTrue((target / ".hive/project.lock").is_file(), first.stderr)
+        self.assertTrue((target / "AGENTS.md").read_bytes().endswith(USER_LINE))
+        checked = json.loads(self.hive("project", "sync", "--check", "--target", str(target)).stdout)
+        self.assertEqual(checked["code"], "hive.project-sync-checked", checked)
 

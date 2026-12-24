@@ -226,6 +226,7 @@ struct JournalChange {
     backup_path: Option<String>,
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "sync") {
         return sync::run(&arguments[1..]);
@@ -330,7 +331,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             }
         }
     });
-    let result = result.unwrap_or_else(|error| failure(&error));
+    let mut result = result.unwrap_or_else(|error| failure(&error));
+    if let Some([_, target]) = arguments.windows(2).find(|pair| pair[0] == "--target") {
+        repair::point_to_repair(Path::new(target), &mut result);
+    }
     emit(&result);
     ExitCode::from(result.exit_code)
 }
