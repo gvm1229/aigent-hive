@@ -413,14 +413,12 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .as_deref()
         .unwrap_or(&current_executable);
     let registry = LiveRegistry::default();
-    let defer_loaded_image = if cfg!(windows) && arguments.handoff_executable.is_none() {
-        match direct_replacement_required(executable, arguments.channel, &registry) {
+    let defer_loaded_image = cfg!(windows)
+        && arguments.handoff_executable.is_none()
+        && match direct_replacement_required(executable, arguments.channel, &registry) {
             Ok(required) => required,
             Err(error) => return output::error(json_output, error),
-        }
-    } else {
-        false
-    };
+        };
     let installer = LiveInstaller { defer_loaded_image };
     if arguments.handoff_executable.is_some() {
         if let Err(error) = wait_for_windows_direct_unlock(executable) {
