@@ -9,8 +9,8 @@ Check or control only the installed Hive usage policy and the current host sessi
 
 ## Workflow
 
-1. In any folder, the user decides last. Told to go ahead past a held start, obey with *The user's go-ahead*. Suggestions or the limit off (“사용량 제안
-   꺼 줘”): *Switching suggestions and the limit off*. A request about the background measurement (“백그라운드 측정을 꺼 줘”)
+1. In any folder, the user decides last. Told to go ahead past a held start, obey with *The user's go-ahead*. Suggestions or the limit off (`사용량 제안 꺼 줘`):
+   *Switching suggestions and the limit off*. A request about the background measurement (“백그라운드 측정을 꺼 줘”)
    means the monitor's `disable`: *Windows midway monitor*. If unclear, ask.
 2. Otherwise classify the target first: installed project harness, Hive source workspace, or
    non-Hive folder. In a non-Hive folder do not invoke threshold, session, status, or check,
