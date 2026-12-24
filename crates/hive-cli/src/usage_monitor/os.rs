@@ -247,7 +247,11 @@ pub(super) fn availability(kind: Kind, host: &Host<'_>) -> Autostart {
 /// The current computer's answer. Windows registers through the `PowerShell` adapter.
 pub(super) fn autostart() -> Autostart {
     let kind = Kind::current();
-    if kind == Kind::WindowsTask {
+    // In-process unit tests never ask the real service manager: every test sees the same
+    // computer, and no test thread starts a program while another test holds a monitor lock
+    // (a starting child keeps a lock file open for a moment). The backends' own tests cover
+    // each answer with a stand-in, and `unix-monitor-ci.py` asks the real one.
+    if kind == Kind::WindowsTask || cfg!(test) {
         return Autostart {
             kind,
             available: true,
