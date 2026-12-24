@@ -411,7 +411,11 @@ class Cell:
 
     def candidate_installed(self, run, ctx) -> bool:
         if run.install != "npm":
-            return True
+            # A direct install has no package manifest: the program file itself tells. An old
+            # updater can exit 0 after it only finished its own interrupted setup (run
+            # 51515288829, linux 0.16.1 old-update.direct.crash-leftovers).
+            native = ctx["native"]
+            return native.is_file() and sha(native) == self.candidate["binary_sha256"]
         manifest = self.npm_root(ctx["prefix"]) / "aigent-hive/package.json"
         if not manifest.is_file():
             return False
@@ -512,16 +516,20 @@ class Cell:
             return ["host stand-in has no Hive plugin after the update"]
         if not (stage / "skills/product-update/SKILL.md").is_file():
             problems.append("host plugin lacks the product-update Skill")
+        # The Antigravity and Claude plugin manifests carry the package version (OV170-238), so
+        # every numbered test is a distinct plugin version; the Codex manifest keeps the product.
+        package = self.args.package_version
         for manifest in (stage / "plugin.json", stage / ".claude-plugin/plugin.json"):
             if manifest.is_file():
                 version = json.loads(manifest.read_text(encoding="utf-8")).get("version")
-                if version is not None and version != product:
-                    problems.append(f"host plugin {manifest.relative_to(stage).as_posix()} is {version}, expected {product}")
+                if version is not None and version != package:
+                    problems.append(f"host plugin {manifest.relative_to(stage).as_posix()} is {version}, expected {package}")
         return problems
 
     def plugin_host_problems(self, work, user, product, host):
         """Codex or Claude stand-in: the plugin is added from Hive's marketplace copy, reports the
-        candidate version, and that copy carries the product-update Skill."""
+        candidate version (Claude: package version, Codex: product version), and that copy
+        carries the product-update Skill."""
         state_file = work / f"host.jsonl.{host}.state"
         state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
         if not state.get("marketplace") or not state.get("plugin"):
@@ -530,8 +538,9 @@ class Cell:
         copy = user / ".hive/marketplaces" / host / "plugins/aigent-hive"
         if not (copy / "skills/product-update/SKILL.md").is_file():
             problems.append(f"{host} plugin copy lacks the product-update Skill")
-        if state.get("version") != product:
-            problems.append(f"{host} plugin reports {state.get('version')}, expected {product}")
+        expected = self.args.package_version if host == "claude" else product
+        if state.get("version") != expected:
+            problems.append(f"{host} plugin reports {state.get('version')}, expected {expected}")
         return problems
 
     # ---- one run -----------------------------------------------------------------------

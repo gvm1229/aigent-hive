@@ -192,7 +192,7 @@ class HostAxisCell(unittest.TestCase):
     def cell(self):
         cell = object.__new__(run_cell.Cell)
         cell.windows = os.name == "nt"
-        cell.args = SimpleNamespace(product_version="0.17.0", version="0.16.1")
+        cell.args = SimpleNamespace(product_version="0.17.0", package_version="0.17.0-test.28", version="0.16.1")
         return cell
 
     def stand_in(self, fake: Path, host: str, log: Path, *arguments: str) -> str:
@@ -229,14 +229,43 @@ class HostAxisCell(unittest.TestCase):
                 self.stand_in(fake, host, log, "plugin", "marketplace", "add", str(root), "--json")
                 self.stand_in(fake, host, log, *add)
                 self.assertEqual(listing(self.stand_in(fake, host, log, "plugin", "list", "--json")), "0.16.1")
-                self.marketplace(user, host, "0.17.0")
+                # Claude's manifest carries the package version (OV170-238), Codex's the product.
+                candidate = "0.17.0-test.28" if host == "claude" else "0.17.0"
+                self.marketplace(user, host, candidate)
                 self.assertEqual(listing(self.stand_in(fake, host, log, "plugin", "list", "--json")), "0.16.1")
                 self.assertEqual(cell.plugin_host_problems(work, user, "0.17.0", host),
-                                 [f"{host} plugin reports 0.16.1, expected 0.17.0"])
+                                 [f"{host} plugin reports 0.16.1, expected {candidate}"])
                 self.stand_in(fake, host, log, *add)
                 self.assertEqual(cell.host_problems(work, user, "0.17.0", host), [])
                 self.assertIsNone(stale.apply_host_removed(fake, host))
                 self.assertTrue((fake / "agy.py").is_file())
+
+    def test_antigravity_stage_manifests_carry_the_package_version(self):
+        cell = self.cell()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            stage = work / "stage"
+            (stage / "skills/product-update").mkdir(parents=True)
+            (stage / "skills/product-update/SKILL.md").write_text("# product-update\n", encoding="utf-8")
+            (work / "host.jsonl.antigravity.state").write_text(
+                json.dumps({"plugin": True, "stage": str(stage)}), encoding="utf-8")
+            for version, problems in (("0.17.0-test.28", []),
+                                      ("0.17.0", ["host plugin plugin.json is 0.17.0, expected 0.17.0-test.28"])):
+                (stage / "plugin.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+                self.assertEqual(cell.host_problems(work, work / "home", "0.17.0"), problems)
+
+    def test_a_direct_install_counts_as_updated_only_with_the_candidate_program(self):
+        cell = self.cell()
+        with tempfile.TemporaryDirectory() as directory:
+            native = Path(directory) / "hive"
+            native.write_bytes(b"old release")
+            run = SimpleNamespace(install="direct")
+            cell.candidate = {"binary_sha256": run_cell.sha(native)}
+            self.assertTrue(cell.candidate_installed(run, {"native": native}))
+            native.write_bytes(b"still the old release")
+            self.assertFalse(cell.candidate_installed(run, {"native": native}))
+            native.unlink()
+            self.assertFalse(cell.candidate_installed(run, {"native": native}))
 
     def recovery(self, *, marked: bool, recovers: bool, state: str = "host-removed"):
         cell = self.cell()
