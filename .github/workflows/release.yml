@@ -54,6 +54,9 @@ jobs:
             --product-version "$PRODUCT_VERSION" \
             --release-date "$PACKAGE_RELEASE_DATE" \
             --output json
+      # Pull requests leave the source digests of docs/facts to the release (OV170-297).
+      - name: Require current fact source digests and no stored plan counts
+        run: python3 scripts/computed_state.py check --release
       - name: Reject reopened plan criteria for stable releases
         if: ${{ inputs.channel == 'stable' }}
         run: python3 scripts/check-plan-state.py --release

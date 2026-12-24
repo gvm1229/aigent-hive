@@ -4,6 +4,9 @@
 Rewrites every `repo:<path>[#<section>]#sha256:<hex>` pin in the front matter of the named fact
 pages, or of every page under docs/facts when none is named, to the digest of the cited file or
 section as it is now on disk. A missing file or section is reported and left as it was.
+
+Ordinary pull requests do not run it (OV170-297): only the one that prepares a release
+(docs/test-release-intent.json) or one that changes docs/facts alone refreshes all pages.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ if str(ROOT) not in sys.path:
 from scripts.source_section import PIN, SectionError, pin_digest
 
 
-def repin(page: Path) -> tuple[bool, list[str]]:
+def repin(page: Path, root: Path = ROOT) -> tuple[bool, list[str]]:
     text = page.read_text(encoding="utf-8")
     if not text.startswith("---\n") or "\n---\n" not in text[4:]:
         return False, []
@@ -27,14 +30,14 @@ def repin(page: Path) -> tuple[bool, list[str]]:
 
     def fix(match) -> str:
         path, selector = match[1], match[2]
-        source = ROOT / path
+        source = root / path
         if not source.is_file():
-            problems.append(f"{page.relative_to(ROOT).as_posix()}: {path} is missing")
+            problems.append(f"{page.relative_to(root).as_posix()}: {path} is missing")
             return match[0]
         try:
             digest = pin_digest(source.read_bytes(), path, selector)
         except SectionError as error:
-            problems.append(f"{page.relative_to(ROOT).as_posix()}: {path}: {error}")
+            problems.append(f"{page.relative_to(root).as_posix()}: {path}: {error}")
             return match[0]
         return f"repo:{path}{'#' + selector if selector else ''}#sha256:{digest}"
 
@@ -47,13 +50,15 @@ def repin(page: Path) -> tuple[bool, list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("pages", nargs="*", type=Path)
     arguments = parser.parse_args()
-    pages = [page.resolve() for page in arguments.pages] or sorted((ROOT / "docs/facts").glob("*/*.md"))
+    root = arguments.root.resolve()
+    pages = [page.resolve() for page in arguments.pages] or sorted((root / "docs/facts").glob("*/*.md"))
     changed = 0
     failures: list[str] = []
     for page in pages:
-        was_changed, problems = repin(page)
+        was_changed, problems = repin(page, root)
         changed += was_changed
         failures.extend(problems)
     for failure in failures:

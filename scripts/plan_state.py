@@ -5,11 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
-import tempfile
 
 PLAN_ID = re.compile(r"[A-Z][A-Z0-9]*-[0-9]{3}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -28,12 +26,13 @@ HOSTLESS_FRAGMENTS = frozenset(f"docs/plans/active/0.17.0-{name}.md" for name in
 ))
 START = "<!-- HIVE:PLAN-STATE:START -->"
 END = "<!-- HIVE:PLAN-STATE:END -->"
+STATE_VIEWS = ("docs/state/PLAN.md", "docs/state/CURRENT.md")
 MAX_PLAN_BYTES = 8192
 MAX_FRAGMENT_BYTES = 32768
 
 
 class PlanError(ValueError):
-    """Invalid or stale canonical plan state; no guessed fallback."""
+    """Invalid canonical plan state; no guessed fallback."""
 
 
 @dataclass(frozen=True)
@@ -288,65 +287,26 @@ def load_plan(root: Path) -> Plan:
     return Plan(root, version, groups, criteria, inputs, warnings)
 
 
-def summaries(plan: Plan) -> tuple[str, str]:
-    lines = ["| 범위 | 완료 | 미완료 | 진행률 |", "| --- | ---: | ---: | ---: |"]
+def summary(plan: Plan) -> str:
+    """The counts and open items as Markdown. They are printed on demand, never stored (OV170-297)."""
+    lines = [f"- 구현 목표: `{plan.version}`", "", "| 범위 | 완료 | 미완료 | 진행률 |", "| --- | ---: | ---: | ---: |"]
     for path, label in plan.groups:
         items = [item for item in plan.criteria.values() if item.fragment == path]
         done = sum(item.state == "complete" for item in items)
         lines.append(f"| {label} | {done} | {len(items)-done} | {done/len(items)*100:.1f}% |")
     count = len(plan.criteria)
     done = sum(item.state == "complete" for item in plan.criteria.values())
-    lines.append(f"| **현재 범위 합계** | **{done}** | **{count-done}** | **{done/count*100:.1f}%** |")
-    current = [f"- 구현 목표: `{plan.version}`", f"- 현재 등록 항목: {done}/{count} 완료", ""]
+    lines += [f"| **현재 범위 합계** | **{done}** | **{count-done}** | **{done/count*100:.1f}%** |", ""]
     for state in STATES[1:]:
         items = [item.id for item in plan.criteria.values() if item.state == state]
-        current.append(f"- `{state}`: " + (", ".join(f"`{item}`" for item in items) or "없음"))
-    return "\n".join(lines) + "\n", "\n".join(current) + "\n"
+        lines.append(f"- `{state}`: " + (", ".join(f"`{item}`" for item in items) or "없음"))
+    return "\n".join(lines) + "\n"
 
 
-def replace_section(original: bytes, body: str) -> bytes:
-    start, end = START.encode(), END.encode()
-    if original.count(start) != 1 or original.count(end) != 1:
-        raise PlanError("expected exactly one generated-section marker pair")
-    match = re.search(re.escape(start) + rb"(\r?\n)", original)
-    end_at = original.index(end)
-    if not match or match.end() > end_at:
-        raise PlanError("invalid generated-section marker order")
-    replacement = body.encode().replace(b"\n", match[1])
-    result = original[:match.end()] + replacement + original[end_at:]
-    if len(result) >= MAX_PLAN_BYTES:
-        raise PlanError("generated document exceeds 8KiB")
-    return result
-
-
-def render(plan: Plan, *, write: bool = False) -> list[str]:
-    bodies = summaries(plan)
-    paths = ("docs/state/PLAN.md", "docs/state/CURRENT.md")
-    changes = []
-    for relative, body in zip(paths, bodies):
-        read(plan.root, relative, plan.inputs)
-        path = plan.root / relative
-        desired = replace_section(plan.inputs[path], body)
-        if desired != plan.inputs[path]:
-            changes.append((relative, path, desired))
-    if write:
-        for relative, path, desired in changes:
-            for observed, expected in plan.inputs.items():
-                if confined(plan.root, observed.relative_to(plan.root).as_posix()).read_bytes() != expected:
-                    raise PlanError("plan input changed during generation")
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".hive-plan-", delete=False) as stream:
-                    temporary = Path(stream.name)
-                    stream.write(desired)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
-                if path.read_bytes() != plan.inputs[path]:
-                    raise PlanError("generated target changed before replacement")
-                os.replace(temporary, path)
-                plan.inputs[path] = desired
-            finally:
-                if temporary is not None and temporary.exists():
-                    temporary.unlink()
-    return [relative for relative, _, _ in changes]
+def check_no_stored_summary(root: Path) -> None:
+    """Refuse a stored computed block: two branches that store one always conflict (OV170-297)."""
+    for relative in STATE_VIEWS:
+        text = read(root, relative, {})
+        if START in text or END in text:
+            raise PlanError(f"{relative} stores a computed plan block; run "
+                            "`python scripts/computed_state.py settle`")

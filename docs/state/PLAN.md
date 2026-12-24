@@ -27,30 +27,7 @@
 
 ## Completion index
 
-<!-- HIVE:PLAN-STATE:START -->
-| 범위 | 완료 | 미완료 | 진행률 |
-| --- | ---: | ---: | ---: |
-| 자율 루프와 넘어온 항목 | 33 | 6 | 84.6% |
-| 하위 기능 역할 재배치 | 6 | 1 | 85.7% |
-| 자율 진행·정리 Skill·브라우저 | 6 | 2 | 75.0% |
-| 전역 업데이트로 프로젝트 맞추기 | 5 | 2 | 71.4% |
-| 세션 작업 폴더 | 5 | 1 | 83.3% |
-| 정식판 전 수정 | 23 | 5 | 82.1% |
-| 정식판 전 수정 2 | 7 | 6 | 53.8% |
-| 업데이트 경로 감사 결함 | 23 | 2 | 92.0% |
-| 갱신 실패 안내·계획 밖 작업 등록 | 12 | 3 | 80.0% |
-| 전역 지식 오염 방지·고정 규칙 전달 | 4 | 0 | 100.0% |
-| 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
-| orchestrator 소스 Skill과 지침 | 7 | 0 | 100.0% |
-| orchestrator 제품 Skill·자율 루프·출시 자격 | 22 | 5 | 81.5% |
-| orchestrator 규칙 보완 | 1 | 2 | 33.3% |
-| 서명된 모델 표 | 4 | 1 | 80.0% |
-| 사용량 모니터 auto 방식 | 16 | 8 | 66.7% |
-| 사용량 모니터 전환 | 0 | 7 | 0.0% |
-| 클라우드 지식 동기화 | 3 | 12 | 20.0% |
-| CI 속도 | 1 | 4 | 20.0% |
-| **현재 범위 합계** | **180** | **67** | **72.9%** |
-<!-- HIVE:PLAN-STATE:END -->
+- 완료·미완료 집계: 파일에 저장하지 않음(OV170-297). `python scripts/check-plan-state.py --summary`로 출력, 또는 [`develop` CI 실행](https://github.com/gvm1229/aigent-hive/actions/workflows/ci.yml?query=branch%3Adevelop+event%3Apush)의 요약 화면
 
 ## Active fragments
 
@@ -74,7 +51,7 @@
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 모니터 auto 방식 |
 | [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258` | 사용량 모니터 전환 |
 | [0.17.0-cloud-sync.md](../plans/active/0.17.0-cloud-sync.md) | `OV170-271–285` | 클라우드 지식 동기화 |
-| [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289` | CI 속도 |
+| [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289`, `OV170-297`, `OV170-301` | CI 속도 |
 
 ## 이전 근거
 
