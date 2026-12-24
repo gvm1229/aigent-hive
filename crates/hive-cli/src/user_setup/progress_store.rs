@@ -282,19 +282,22 @@ impl ProgressStore {
                 }
             }
         }
-        if progress.is_none() && expected.is_none() {
-            if let Some(bytes) = &legacy {
-                match parse_progress_file(bytes) {
-                    // Read compatibility only: the predecessor is retained until an explicit clear.
-                    Ok(old) => progress = Some(self.new_progress(old.step, old.answers)?),
-                    Err(error) => {
-                        quarantined.extend(self.quarantine(
-                            Path::new(LEGACY_PROGRESS),
-                            "document",
-                            error.message(),
-                        )?);
-                        legacy = None;
-                    }
+        if let Some(bytes) = &legacy {
+            match parse_progress_file(bytes) {
+                // Read compatibility only: the predecessor is retained until an explicit clear.
+                Ok(old) if progress.is_none() && expected.is_none() => {
+                    progress = Some(self.new_progress(old.step, old.answers)?);
+                }
+                Ok(_) => {}
+                // A damaged predecessor is set aside even beside a current record: a later
+                // clear validates the bytes it replaces and would stop on them.
+                Err(error) => {
+                    quarantined.extend(self.quarantine(
+                        Path::new(LEGACY_PROGRESS),
+                        "document",
+                        error.message(),
+                    )?);
+                    legacy = None;
                 }
             }
         }
@@ -1454,6 +1457,30 @@ mod tests {
         assert_eq!(store.load().unwrap().progress.unwrap(), *progress);
         let snapshot = store.load().unwrap();
         assert_eq!(store.clear(&snapshot).unwrap().len(), 2);
+        assert!(store.load().unwrap().progress.is_none());
+    }
+
+    /// Upgrade contract U4 (OV170-088): a damaged old progress file beside a current record
+    /// is set aside, so finishing or clearing the setup never stops on it.
+    #[test]
+    fn a_damaged_old_progress_file_beside_a_current_record_is_set_aside() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let current = save_answer(&store, json!({"interface_language":"ko"}));
+        let path = root.path().join(LEGACY_PROGRESS);
+        fs::write(&path, b"{{{ damaged \x00\xff").unwrap();
+
+        let snapshot = store.load().unwrap();
+
+        assert_eq!(snapshot.progress.as_ref(), Some(&current));
+        assert_eq!(snapshot.quarantined.len(), 1);
+        assert_eq!(snapshot.quarantined[0].path, LEGACY_PROGRESS);
+        assert!(!path.exists());
+        assert!(root
+            .path()
+            .join(&snapshot.quarantined[0].moved_to)
+            .is_file());
+        store.clear(&snapshot).unwrap();
         assert!(store.load().unwrap().progress.is_none());
     }
 

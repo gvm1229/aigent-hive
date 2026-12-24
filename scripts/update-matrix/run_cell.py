@@ -331,10 +331,12 @@ class Cell:
                 record["update_attempts"] = 2
                 code, *_ = self.invoke(record, command, env, work)
             blocked = matrix.expected_old_update_block(self.args.version, run.state)
+            stopped = code != 0
             if blocked is None:
                 blocked = matrix.old_updater_refused_own_leftovers(run.state, code,
                                                                    self.old_program_kept(run, ctx))
-            if code != 0 and blocked:
+                stopped = blocked is not None
+            if stopped and blocked:
                 record["blocked_by_design"] = blocked
                 damaged = [str(p) for p, data in ctx["sentinels"].items() if not p.is_file() or p.read_bytes() != data]
                 if damaged:
@@ -411,7 +413,11 @@ class Cell:
 
     def candidate_installed(self, run, ctx) -> bool:
         if run.install != "npm":
-            return True
+            # A direct install has no package manifest: the program file itself tells. An old
+            # updater can exit 0 after it only finished its own interrupted setup (run
+            # 51515288829, linux 0.16.1 old-update.direct.crash-leftovers).
+            native = ctx["native"]
+            return native.is_file() and sha(native) == self.candidate["binary_sha256"]
         manifest = self.npm_root(ctx["prefix"]) / "aigent-hive/package.json"
         if not manifest.is_file():
             return False
@@ -512,16 +518,20 @@ class Cell:
             return ["host stand-in has no Hive plugin after the update"]
         if not (stage / "skills/product-update/SKILL.md").is_file():
             problems.append("host plugin lacks the product-update Skill")
+        # The Antigravity and Claude plugin manifests carry the package version (OV170-238), so
+        # every numbered test is a distinct plugin version; the Codex manifest keeps the product.
+        package = self.args.package_version
         for manifest in (stage / "plugin.json", stage / ".claude-plugin/plugin.json"):
             if manifest.is_file():
                 version = json.loads(manifest.read_text(encoding="utf-8")).get("version")
-                if version is not None and version != product:
-                    problems.append(f"host plugin {manifest.relative_to(stage).as_posix()} is {version}, expected {product}")
+                if version is not None and version != package:
+                    problems.append(f"host plugin {manifest.relative_to(stage).as_posix()} is {version}, expected {package}")
         return problems
 
     def plugin_host_problems(self, work, user, product, host):
         """Codex or Claude stand-in: the plugin is added from Hive's marketplace copy, reports the
-        candidate version, and that copy carries the product-update Skill."""
+        candidate version (Claude: package version, Codex: product version), and that copy
+        carries the product-update Skill."""
         state_file = work / f"host.jsonl.{host}.state"
         state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
         if not state.get("marketplace") or not state.get("plugin"):
@@ -530,8 +540,9 @@ class Cell:
         copy = user / ".hive/marketplaces" / host / "plugins/aigent-hive"
         if not (copy / "skills/product-update/SKILL.md").is_file():
             problems.append(f"{host} plugin copy lacks the product-update Skill")
-        if state.get("version") != product:
-            problems.append(f"{host} plugin reports {state.get('version')}, expected {product}")
+        expected = self.args.package_version if host == "claude" else product
+        if state.get("version") != expected:
+            problems.append(f"{host} plugin reports {state.get('version')}, expected {expected}")
         return problems
 
     # ---- one run -----------------------------------------------------------------------
@@ -570,6 +581,19 @@ class Cell:
         finally:
             record["elapsed_seconds"] = round(time.monotonic() - started, 1)
         return record
+
+
+def failure_trace(record, work: Path, limit: int = 400) -> list[str]:
+    """Job-log lines for a failed run: every command with its exit number and the end of its
+    output. The receipt holds the same; a session that cannot download artifacts reads these."""
+    lines = [f"  {key}: {record[key]}" for key in ("update_attempts", "blocked_by_design") if key in record]
+    for event in record["events"]:
+        command = " ".join(Path(part).name if "/" in part or "\\" in part else part for part in event["command"])
+        tail = (event["stderr_tail"].strip() or event["stdout_tail"].strip())[-limit:]
+        for path in (str(work), str(work).replace("\\", "/")):
+            tail = tail.replace(path, "<work>")
+        lines.append(f"  {command[:200]} -> exit {event['exit_code']}: {tail!r}")
+    return lines
 
 
 def main(argv=None) -> int:
@@ -636,6 +660,8 @@ def main(argv=None) -> int:
                 record = cell.run_one(run, index)
                 records.append(record)
                 print(f"{run.id}: {record['status']} {record.get('reason') or ''} {record['violations'][:3]}", flush=True)
+                if record["status"] == "fail":
+                    print("\n".join(failure_trace(record, args.work)), flush=True)
         tag_at_end = test_tag()
         if args.registry == "public-test" and tag_at_end != tag_at_start:
             problems.append(f"npm test tag moved from {tag_at_start} to {tag_at_end} during the job")
