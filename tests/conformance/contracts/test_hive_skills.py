@@ -589,6 +589,23 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
                     self.assertIn(rule, section)
 
+    def test_orchestrator_keeps_user_only_steps_in_one_guide_session(self) -> None:
+        """OV170-294 (maintainer, 2026-12-24): hands-on steps go to one reused session, decisions stay."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            duties = flat_skill(root, "orchestrator").split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            for rule in (
+                "Steps only the user can do (a login, a key, a check on another computer or app): never write that "
+                "guide here; it clutters this chat and your updates push it out of sight.",
+                "Keep one session titled `> USER HERE <` (brief line `hive-slot: read-only`) and reuse it, never a "
+                "second one.",
+                "It writes the guide in easy steps, takes the user's results and passes them to you; it never has a "
+                "secret (key, token) pasted into chat.",
+                "Decisions and worker questions stay here.",
+                "If the host cannot start a session, write the guide to one file and give its path.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, duties)
+
     def test_orchestrator_revives_the_session_that_has_the_task_before_starting_a_new_one(self) -> None:
         """OV170-294 (maintainer, 2026-12-24): one task keeps one session; a new one needs a confirmed reason."""
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
