@@ -26,10 +26,10 @@ your own title once; leave it if already there. Codex and Antigravity titles sta
 
 ## 2. What you do yourself
 
-Read the plan, split tasks, write briefs, give each PR a light review, run the merge queue, clean
-up, ask the user, and make a fix of a few lines in one file. A worker reads and writes large
-documents, because every slot shares your context. End every turn, wake-up turns and turns
-with no merge too, by reporting plan progress as "63% (24/38)" and the biggest item left.
+Read the plan, split tasks, write briefs, review each PR lightly, run the merge queue, clean up, ask
+the user, and fix a few lines in one file. A worker reads and writes large documents: every slot
+shares your context. End every turn, wake-up turns and turns with no merge too, by reporting plan
+progress as "63% (24/38)" and the biggest item left. If nothing needs the user, send only that line.
 
 ## 3. Models
 
@@ -58,17 +58,16 @@ run auto-handoff save --target <worktree> --task <id> --pull-request <number> --
 
 Every brief also carries the no-delegation rule: the worker runs every step it can itself and its
 report lists no commands for the user. Only steps needing the user's own login or 2FA, or a physical
-action or GUI it cannot drive, go to the user; an approval-required step is asked as a choice
-question at once, and a step waiting only for a merge is the worker's or your own follow-up.
+action or GUI it cannot drive, go to the user; an approval-required step goes in its report as a
+choice question, and a step waiting only for a merge is the worker's or your own follow-up.
 
 ## 5. Slots and ledger
 
-`hive session slot` (see `--help`) keeps one record for all worktrees in the primary checkout.
-
-- Start: `status`, then `takeover`. Replace a previous owner (`--previous-owner-ended`) only once
-  the host session list shows it ended, or the user moved command here and it confirmed it stopped
-  commanding; then send its workers their new tickets. Refused takeover: work alone. Refused ticket
-  or newer generation: stop commanding at once.
+- Start: `hive session slot` (see `--help`) keeps one record for all worktrees in the primary
+  checkout. Run `status`, then `takeover`. Replace a previous owner (`--previous-owner-ended`) only
+  once the host session list shows it ended, or the user moved command here and it confirmed it
+  stopped commanding; then send its workers their new tickets. Refused takeover: work alone. Refused
+  ticket or newer generation: stop commanding at once.
 - Other sessions: at start and each loop pass, compare `status` with host sessions, `git worktree
   list` and PRs. Message each live session of this project outside the record: you coordinate now;
   ask its task, branch and files. Agree scopes so no two edit the same files; merges and new tasks
@@ -79,11 +78,10 @@ question at once, and a step waiting only for a merge is the worker's or your ow
 - Writing slots: `claim` applies the user's cap (default 3), cut by project and by the usage monitor.
   Plus up to 2 uncounted read-only helpers. Never run `hive overclock on`; only the overclock Skill
   does, at the user's explicit request. While it is on, renew the lease as the overclock Skill says.
-- Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core logic
-  as a running task (other overlap is settled at merge), the run budget is left, and the drive keeps
-  at least 10% free. If free space or usage cannot be measured, start nothing and say why
-  (`hive.disk-floor`, `hive.disk-unmeasured`). The Hive Claude plugin measures usage itself: just
-  `claim`. On `hive.usage-relay-required`, follow its `next_action` and claim again within 120 s.
+- Fill a slot only with an unblocked task that does not heavily rewrite a running task's core logic
+  (merge settles the rest), with run budget left and at least 10% of the drive free. Disk or usage
+  unmeasured: start nothing, say why (`hive.disk-floor`, `hive.disk-unmeasured`). The Claude plugin
+  measures: just `claim`. On `hive.usage-relay-required`, do its `next_action`, reclaim within 120 s.
 - Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a ticket;
   size is the brief's scope, and `--hard` marks a task you judge hard or raised a tier. Record the
   worktree in your session record; launch with the ticket in the brief; then `confirm-launch`. Move
@@ -100,7 +98,9 @@ question at once, and a step waiting only for a merge is the worker's or your ow
   auto-handoff show --target <checkout> --all`), and pass what matters to the next slot's brief: a
   failed, skipped or unverified item keeps it unarchived until it passes or an open issue or PR
   tracks it. Never relaunch a finished task; its late notices get no tool calls. Refill a freed slot
-  at once, the documentation worker first after a merge.
+  at once, the documentation worker first after a merge. In the Claude desktop app a turn started by
+  an automated event (worker notice) cannot start a session, and Remote Control hides the fallback
+  card. So in user-started turns start unblocked workers up to the cap; leave no slot for later.
 
 ## 6. Retries and documents
 
@@ -112,7 +112,7 @@ its PR merging before the next. Feature PRs write only their own record files.
 
 ## 7. Other Skills, loops and boundaries
 
-- `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end.
+- `autonomous-workflow`: workers report choices and postponed questions; show both once at the end.
 - `hive loop`: one pass is one slot batch; the smaller budget wins.
 - `hive msg flow` (`poseidon` mediation): a flow owns its workers and steps; open no slot for them.
 - No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.

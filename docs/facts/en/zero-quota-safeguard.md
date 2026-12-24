@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:check_captured_inner#sha256:ddc723efa57e2f294d052ccbb5190aca3e4d5a4e9f541d1f4bf2d966c914a5ed"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:9af93dff68b1b41efa104557d5ed2a9340941f1d052f859e3f93f2d55d145b21"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:7bd0efbea07743e3ff31f6afe74d133045397a6be2a81730cb0003fd053e35b5"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:43fcdb74657fa5cba7d523b8b3994ce037ce1f0f1e5e0606b0e389b325805fca"
   - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
   - "repo:crates/hive-core/src/usage_policy.rs#fn:validate_snapshot#sha256:8aa41dc320939f19cfb74491cb323ba1de9803bf790cad2972ef68052631d397"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"

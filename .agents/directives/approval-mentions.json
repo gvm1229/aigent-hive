@@ -284,7 +284,7 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;"
+      "text": "drive, goes to the user. Ask an approval-gated step as a choice question when no work is left that"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -532,7 +532,15 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "back. **Do not halt and ask midway.** Decide, keep going, and ask at the end."
+      "text": "only decisions waiting. Every mid-task question breaks that. **Do not halt and ask midway.**"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "Decide, keep going, and ask at the end."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "end is the one moment to show your choices and ask your questions."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -540,35 +548,51 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "fully, ask for more context. Ask once, as choice questions, and start right away any part that does"
+      "text": "means it or meant something else. When the goal is unclear, keep asking until it is clear, and offer"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "not depend on the answer. This check asks only about meaning: once the meaning is clear, never ask"
+      "text": "Start right away any part that does not depend on the answer. This check asks only about meaning:"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "permission for an action that no instruction marks as needing approval."
+      "text": "once the meaning is clear, never ask permission for an action that no instruction marks as needing"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "1. **Never stop midway to ask.** Work until every step you can finish alone is finished. A progress"
+      "text": "approval."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "material product choice, information you cannot find, or an action needing their authority."
+      "text": "1. **Never stop midway to ask.** Be persistent by default: work until the goal is met or every step"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "4. **Ask once, at the end.** Finish with:"
+      "text": "is not marked approval-required. The request, the code, recorded preferences or common"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "5. **Ask as choices, not as a list.** Put every parked question to the user as a real question the"
+      "text": "security, an irreversible step or an approval-required action. Take a safe provisional path"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "the answers keeps going; start it before asking when the question tool waits for the answer."
+      "text": "- **A serious blocker: ask now.** Only a blocker that stops all later work counts. One blocked"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "3. **Keep a decision log.** For each obvious choice that you would otherwise have asked about, record"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "4. **Ask once, at the end.** When the stage ends, first write the report, then ask:"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "buries the one moment that needs the user. If they stay unanswered, ask again only after the user"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "5. **Ask only through the host's question tool.** Every question, at any moment, goes through Claude"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -580,11 +604,11 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "marks as needing approval. Prepare them fully, ask for each approval as a choice question, and"
+      "text": "marks as needing approval. Prepare them fully, ask for each approval as a choice question at the"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "do the step yourself once approved; never leave it in a plan or notes unasked."
+      "text": "approved; never leave it in a plan or notes unasked."
     },
     {
       "path": ".agents/skills/draft-devlog/SKILL.md",
@@ -636,19 +660,15 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "up, ask the user, and make a fix of a few lines in one file. A worker reads and writes large"
+      "text": "Read the plan, split tasks, write briefs, review each PR lightly, run the merge queue, clean up, ask"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "action or GUI it cannot drive, go to the user; an approval-required step is asked as a choice"
+      "text": "action or GUI it cannot drive, go to the user; an approval-required step goes in its report as a"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
       "text": "ask its task, branch and files. Agree scopes so no two edit the same files; merges and new tasks"
-    },
-    {
-      "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "- `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end."
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
