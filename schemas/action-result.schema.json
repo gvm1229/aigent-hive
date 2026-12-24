@@ -92,6 +92,7 @@
         "ValidateProjectUpgrade",
         "RecoverProjectUpgrade",
         "RepairProjectUpgrade",
+        "RepairUserUpdate",
         "BeginSession",
         "CheckSession",
         "UpdateSession",

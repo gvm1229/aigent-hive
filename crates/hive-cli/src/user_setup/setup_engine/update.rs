@@ -475,6 +475,17 @@ fn with_user_edits(root: &Path, language: InterfaceLanguage, result: &mut Action
             result.status,
         ));
     }
+    // The agent that ran the update merges the files; a failed update is finished first.
+    if result.exit_code == 0 {
+        let line = crate::user_install::user_edits::repair::agent_line(
+            root,
+            language == InterfaceLanguage::Ko,
+        );
+        result.next_action = Some(match result.next_action.take() {
+            Some(next) => format!("{next}; {line}"),
+            None => line,
+        });
+    }
 }
 
 /// How the update restarts after an unfinished operation it cannot resume.

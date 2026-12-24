@@ -152,6 +152,7 @@ hive update: Hive 갱신 또는 새 버전 확인
   --interactive                터미널에서 질문 (JSON과 함께 불가)
   --non-interactive            입력을 기다리지 않음
   --check                      설치 없이 새 버전만 확인
+  --finish --request <json>    repair: 파일별 결정으로 합치기 마무리
   --user-root <폴더>           사용자 폴더 (--check에는 필수)
   --output json                기계용 JSON 출력
 
@@ -159,11 +160,14 @@ hive update: Hive 갱신 또는 새 버전 확인
   hive update
   hive update --non-interactive --confirm
   hive update --check
+  hive update repair
 
 전체 형식
     hive update [--channel stable|test] [--user-root <absolute-dir>] [--confirm]
         [--interactive|--non-interactive] [--output json]
     hive update --check --user-root <absolute-dir> [--output json]
+    hive update repair [--finish --request <decisions.json>] [--user-root <dir>]
+        [--output json]
     hive update --target <dir> --bundle <release-dir> (--dry-run|--apply)
         [--output json]
     hive update --target <dir> --recover [--output json]
@@ -593,6 +597,7 @@ Optional
   --interactive                Ask in the terminal (not with JSON)
   --non-interactive            Never wait for input
   --check                      Only check for a newer version
+  --finish --request <json>    repair: finish with per-file decisions
   --user-root <폴더>           User folder (required with --check)
   --output json                Machine-readable JSON output
 
@@ -600,11 +605,14 @@ Examples
   hive update
   hive update --non-interactive --confirm
   hive update --check
+  hive update repair
 
 Full syntax
     hive update [--channel stable|test] [--user-root <absolute-dir>] [--confirm]
         [--interactive|--non-interactive] [--output json]
     hive update --check --user-root <absolute-dir> [--output json]
+    hive update repair [--finish --request <decisions.json>] [--user-root <dir>]
+        [--output json]
     hive update --target <dir> --bundle <release-dir> (--dry-run|--apply)
         [--output json]
     hive update --target <dir> --recover [--output json]

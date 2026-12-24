@@ -14228,6 +14228,146 @@ mod tests {
         assert_eq!(fs::read(&retired).expect("retired Skill"), kept);
     }
 
+    fn install_for_repair(home: &Path, host: UserHost) -> Result<(), String> {
+        let arguments = args(home, host, UserMode::Apply);
+        if host == UserHost::Antigravity {
+            execute(
+                UserOperation::Install,
+                &arguments,
+                &AntigravityRunner::new(home),
+            )
+        } else {
+            let runner = StatefulHostRunner::new(home, HostSabotage::None);
+            execute(UserOperation::Install, &arguments, &runner)
+        }
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+    }
+
+    /// OV170-309: an agent reads three versions per file and hands back the merged text. Wrong
+    /// decisions and a failed host change nothing; a finished merge stays through later updates.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn an_agent_merges_new_hive_content_into_changed_files() {
+        use user_edits::repair;
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let hosts = [UserHost::Codex, UserHost::Claude, UserHost::Antigravity];
+        let relative = "skills/product-update/SKILL.md";
+        for host in hosts {
+            let skill = home.join(plugin_file(host, relative));
+            // The copy a host made for itself is where the original comes from.
+            let cache = home.join(format!(
+                ".codex/plugins/cache/aigent-hive/aigent-hive/{}/{relative}",
+                host.as_str()
+            ));
+            fs::create_dir_all(cache.parent().unwrap()).expect("host cache");
+            fs::copy(&skill, cache).expect("host copy");
+            append(&skill, "my line");
+        }
+        let retired = home.join(plugin_file(UserHost::Codex, "skills/usage-guard/SKILL.md"));
+        let kept = append(&retired, "my line");
+        let dropped = home.join(plugin_file(UserHost::Claude, "skills/usage-guard/SKILL.md"));
+        append(&dropped, "my line");
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("settle");
+        update_every_host(home);
+
+        let decide = |id: &str, files: &serde_json::Value| {
+            serde_json::from_value::<repair::Decisions>(json!({"repair_id": id, "files": files}))
+                .expect("decisions")
+        };
+        let inspection = repair::inspect(home).expect("inspection");
+        let needed = repair::materials(&inspection).expect("materials");
+        assert_eq!(needed.code, "hive.update-repair-needed");
+        let data = needed.data.expect("data");
+        let files = data["files"].as_array().expect("files");
+        assert_eq!(files.len(), 5);
+        let id = data["repair_id"].as_str().expect("repair_id");
+        let read = |copy: &serde_json::Value| {
+            fs::read_to_string(home.join(copy["file"].as_str().expect("file"))).expect("copy")
+        };
+        let mut decisions = Vec::new();
+        for file in files {
+            let path = file["path"].as_str().expect("path");
+            if path.contains("usage-guard") {
+                assert!(file["incoming"].is_null());
+                let take = if path.contains("codex") {
+                    "current"
+                } else {
+                    "incoming"
+                };
+                decisions.push(json!({"path": path, "take": take}));
+                continue;
+            }
+            assert!(!read(&file["before"]).contains("my line"));
+            assert!(read(&file["current"]).ends_with("my line\n"));
+            let merged = format!("{}my line\n", read(&file["incoming"]));
+            decisions.push(json!({"path": path, "take": "merged", "content": merged}));
+        }
+        let decisions = json!(decisions);
+        let apply = |_: &repair::Inspection, host| install_for_repair(home, host);
+        let codex_before = fs::read(home.join(plugin_file(UserHost::Codex, relative))).unwrap();
+        let mut short = decisions.clone();
+        short.as_array_mut().unwrap().pop();
+        let mut renamed = decisions.clone();
+        for file in renamed.as_array_mut().unwrap() {
+            if file["take"] == "merged" {
+                file["content"] = json!("no header\n");
+            }
+        }
+        for (id, files, problem) in [
+            ("sha256:old", &decisions, "stale-repair-id"),
+            (id, &short, "missing"),
+            (id, &renamed, "skill-name-changed"),
+        ] {
+            let refused = repair::finish(&inspection, decide(id, files), &apply).expect("refused");
+            assert_eq!(refused.code, "hive.update-repair-refused");
+            assert_eq!(refused.data.unwrap()["problems"][0]["problem"], problem);
+        }
+        let failed = repair::finish(&inspection, decide(id, &decisions), &|_, _| {
+            Err("host is busy".to_owned())
+        })
+        .expect("failed result");
+        assert_eq!(
+            (failed.exit_code, failed.code),
+            (5, "hive.update-repair-failed")
+        );
+        assert_eq!(
+            user_edits::report(&root).expect("still waiting")["count"],
+            5
+        );
+        assert_eq!(
+            fs::read(home.join(plugin_file(UserHost::Codex, relative))).unwrap(),
+            codex_before
+        );
+
+        let done = repair::finish(&inspection, decide(id, &decisions), &apply).expect("finish");
+        assert_eq!(done.code, "hive.update-repaired", "{}", done.message);
+        drop(inspection);
+        for _ in 0..2 {
+            assert_eq!(user_edits::report(&root), None);
+            for decision in decisions.as_array().unwrap() {
+                if decision["take"] == "merged" {
+                    let path = home.join(decision["path"].as_str().unwrap());
+                    assert_eq!(
+                        fs::read_to_string(path).expect("merged"),
+                        decision["content"].as_str().unwrap()
+                    );
+                }
+            }
+            assert_eq!(fs::read(&retired).expect("kept Skill"), kept);
+            assert!(!dropped.exists());
+            update_every_host(home);
+        }
+        let inspection = repair::inspect(home).expect("inspection");
+        let nothing = repair::materials(&inspection).expect("nothing left");
+        assert_eq!(
+            (nothing.exit_code, nothing.code),
+            (0, "hive.update-repair-none")
+        );
+    }
+
     /// Antigravity loads its own copy of the plugin, so a user may change that one.
     #[test]
     fn a_change_in_the_copy_antigravity_loads_is_kept() {

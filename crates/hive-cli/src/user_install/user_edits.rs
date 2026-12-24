@@ -27,6 +27,8 @@ use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub(crate) mod repair;
+
 use super::{
     file_permissions, has_open_transaction_at, hive_exclusive_entry, installed_unix_mode,
     inventory_digest, is_managed_ownership, json_line, pending_host,
@@ -46,6 +48,8 @@ const HOSTS: [UserHost; 3] = [UserHost::Codex, UserHost::Claude, UserHost::Antig
 const OLD_ANTIGRAVITY_SKILLS: &str = ".gemini/config/skills/";
 /// The machine result has an 8 KiB budget, so it names this many files and counts the rest.
 const LISTED: usize = 5;
+/// [`Edit::original_digest`] of a file kept after Hive stopped shipping it.
+const DROPPED: &str = "not-shipped";
 
 /// Every changed file, sorted by host and path.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -74,8 +78,8 @@ struct Edit {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Observed {
     path: String,
-    /// `None`: this Hive no longer ships the file.
-    hive_digest: Option<String>,
+    /// This Hive's content. `None`: it no longer ships the file.
+    incoming: Option<Vec<u8>>,
     in_place: bool,
     /// The user turned this Skill off, so there is nothing to merge.
     deselected: bool,
@@ -215,15 +219,16 @@ pub(super) fn overlay(
                 && hive_projection::canonical_builtin_skill_name(name)
                     .is_ok_and(|current| current.as_deref() == Some(name))
         });
-        let (hive_digest, in_place) = match files.get_mut(Path::new(&edit.path)) {
+        let (incoming, in_place) = match files.get_mut(Path::new(&edit.path)) {
             Some(planned) if !is_managed_ownership(planned.ownership) => continue,
             Some(planned) => {
-                let hive_digest = sha256_digest(&planned.bytes);
                 let in_place = fits(&edit.path, &yours, &planned.bytes);
-                if in_place {
-                    planned.bytes = yours;
-                }
-                (Some(hive_digest), in_place)
+                let incoming = if in_place {
+                    std::mem::replace(&mut planned.bytes, yours)
+                } else {
+                    planned.bytes.clone()
+                };
+                (Some(incoming), in_place)
             }
             // This Hive dropped the file. The user's version stays until it is merged.
             None if skill.is_some() && !deselected => {
@@ -241,7 +246,7 @@ pub(super) fn overlay(
         };
         observed.push(Observed {
             path: edit.path,
-            hive_digest,
+            incoming,
             in_place,
             deselected,
         });
@@ -264,11 +269,14 @@ pub(super) fn record_installed(
         let Some(seen) = observed.iter().find(|seen| seen.path == edit.path) else {
             return false;
         };
+        let shipped = seen
+            .incoming
+            .as_deref()
+            .map_or_else(|| DROPPED.to_owned(), sha256_digest);
         edit.in_place = seen.in_place;
-        edit.waiting = !seen.deselected
-            && (!seen.in_place || seen.hive_digest.as_deref() != Some(&edit.original_digest));
+        edit.waiting = !seen.deselected && (!seen.in_place || shipped != edit.original_digest);
         // Hive ships exactly the user's version now: nothing differs any more.
-        seen.hive_digest.as_deref() != Some(&edit.edited_digest)
+        shipped != edit.edited_digest
     });
     if ledger == before {
         return Ok(());
@@ -742,5 +750,9 @@ pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
         HELP_CODE,
         "success",
     );
-    Some(format!("Aigent Hive: {} {url}", sentence(&report, korean)))
+    Some(format!(
+        "Aigent Hive: {} {url}\n{}",
+        sentence(&report, korean),
+        repair::agent_line(user_root, korean)
+    ))
 }
