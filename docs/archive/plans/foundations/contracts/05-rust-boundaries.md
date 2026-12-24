@@ -54,7 +54,7 @@ Implemented built-in:
 - `hive-run-resume`
 - `hive-judge-package`
 - `hive-update`
-- `hive-usage-guard`
+- `hive-usage-monitor`
 - `hive-migrate`
 - `hive-iterative-execution` 예정
 - `hive-team-execution` 예정

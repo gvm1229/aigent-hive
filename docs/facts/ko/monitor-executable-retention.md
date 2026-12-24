@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/run.rs#sha256:544a6aa09587aa74f4415b17be9adb2e76f4dcbaae6e20ef7663b13ea35a53c7"
   - "repo:crates/hive-cli/src/usage_monitor/upgrade.rs#sha256:6820b2168f50b43390dcf671029eb85049e04056ab6b048f54016671d3102655"
   - "repo:docs/research/overhaul/OV142-003.md#sha256:cca4bacca35c316ade0533af924d4c581663be8b62dd20c52eed3198755fe09e"
-  - "repo:docs/research/overhaul/OV142-008.md#sha256:c95277586522b5b471f3e2e4968999bda076573c5dd68dbaf16919f30dded9d0"
+  - "repo:docs/research/overhaul/OV142-008.md#sha256:3ecf719a27c420dc624a9195c8053b057de12c616a4f334ad7c45a65cd4d07f2"
 links: [developer-binary-lifecycle]
 reviewed_revision: "git:8edffe0b8ddc102983ba6ad40439d349ea6b7b1c"
 status: active

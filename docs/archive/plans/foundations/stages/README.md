@@ -12,7 +12,7 @@
 | 4 | [`04-prompt-refine.md`](04-prompt-refine.md) | `hive-prompt-refine` |
 | 5 | [`05-roles-orchestration.md`](05-roles-orchestration.md) | 지속형 역할과 orchestration |
 | 6 | [`06-durable-run-completion.md`](06-durable-run-completion.md) | Durable run과 completion |
-| 7 | [`07-usage-guard.md`](07-usage-guard.md) | Subscription usage guard |
+| 7 | `07-usage-monitor.md` | Subscription usage monitor |
 | 8 | [`08-verification-judge.md`](08-verification-judge.md) | Deterministic verification과 judge |
 | 9 | [`09-knowledge-memory.md`](09-knowledge-memory.md) | Raw/Wiki/Schema memory |
 | 10 | [`10-completion-resume.md`](10-completion-resume.md) | 완료 보고와 재개 |
