@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import unittest
 from pathlib import Path
 
@@ -54,6 +55,36 @@ EXPECTED_SKILLS = frozenset(
         "wrap-up",
     }
 )
+
+
+# OV170-292: the one sentence both orchestrator Skills carry, word for word.
+ORCHESTRATOR_SINGLE_DIFFERENCE = (
+    "orchestrator and orchestrator-cloud differ in one thing only: orchestrator gives every task to a local "
+    "worker; orchestrator-cloud gives each task that can run in the cloud to a cloud worker."
+)
+# A citation of an orchestrator section in orchestrator-cloud: the exact heading in double quotes.
+SECTION_CITATION = re.compile(r'"(\d+\. [^"]+)"')
+
+
+def flat_skill(root: Path, name: str) -> str:
+    return " ".join((root / name / "SKILL.md").read_text(encoding="utf-8").split())
+
+
+def numbered_sections(root: Path, name: str) -> list[str]:
+    text = (root / name / "SKILL.md").read_text(encoding="utf-8")
+    return re.findall(r"^## (\d+\. .+)$", text, flags=re.MULTILINE)
+
+
+def restated_runs(cloud: str, orchestrator: str, *, words: int = 6) -> list[str]:
+    """Runs of `words` consecutive words of orchestrator-cloud that orchestrator also holds.
+
+    The shared single-difference sentence and the quoted section headings are references, not
+    restatements, so both are left out.
+    """
+    own = SECTION_CITATION.sub(" | ", cloud.replace(ORCHESTRATOR_SINGLE_DIFFERENCE, " | ")).split()
+    other = orchestrator.replace(ORCHESTRATOR_SINGLE_DIFFERENCE, " | ")
+    runs = (" ".join(own[index:index + words]) for index in range(len(own) - words + 1))
+    return [run for run in runs if "|" not in run and run in other]
 
 
 def skill_names(root: Path) -> set[str]:
@@ -304,7 +335,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "in user-started turns start unblocked workers up to the cap; leave no slot for later",
             "If nothing needs the user, send only that line.",
             "an approval-required step goes in its report as a choice question",
-            "workers report choices and postponed questions; show both once at the end",
+            "Workers report choices and postponed questions; show both once at the end",
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, orchestrator)
@@ -391,14 +422,139 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message",
             "never infer it from parallel work, speed, or a large backlog",
+            # OV170-292: the explicit call stays the only way in, for one run.
+            "Start only when the user explicitly called `orchestrator-cloud` or asked for cloud workers in the "
+            "current message",
+            "A request to orchestrate, to work in parallel or to hurry is not such a call",
+            "The call covers this run only. The next orchestration request is local again.",
+            "a worker starts no worker, local or cloud",
             "follow every section there",
             "`start_session` with `target: \"cloud\"`",
             "Cloud and local workers share one slot record and one cap",
             "Never fall back silently",
-            "Never run `hive overclock on`",
         ):
             self.assertIn(rule, flat)
-        self.assertLessEqual(len(body.splitlines()), 60)
+        # OV170-292 raised the bound from 60: the body now holds what a cloud worker cannot do.
+        self.assertLessEqual(len(body.splitlines()), 70)
+
+    def test_orchestrator_cloud_cites_every_orchestrator_section_by_its_exact_heading(self) -> None:
+        """OV170-292: a renamed, removed or added orchestrator section fails until orchestrator-cloud follows."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                headings = numbered_sections(root, "orchestrator")
+                self.assertGreaterEqual(len(headings), 7)
+                self.assertEqual(len(headings), len(set(headings)))
+                cloud = flat_skill(root, "orchestrator-cloud")
+                self.assertIn("Read [orchestrator](../orchestrator/SKILL.md) now and follow every section there as written", cloud)
+                cited = set(SECTION_CITATION.findall(cloud))
+                # A heading orchestrator-cloud refers to must still exist in orchestrator, letter for letter.
+                self.assertEqual(cited - set(headings), set())
+                # A section added to orchestrator must be cited too, so none applies only by chance.
+                self.assertEqual(set(headings) - cited, set())
+
+    def test_orchestrator_cloud_differs_from_orchestrator_only_in_the_launch_place(self) -> None:
+        """OV170-292: orchestrator-cloud refers to orchestrator rules; it never restates or contradicts them."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            self.assertIn(ORCHESTRATOR_SINGLE_DIFFERENCE, flat_skill(root, "orchestrator"), root)
+        orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                cloud = flat_skill(root, "orchestrator-cloud")
+                self.assertIn(ORCHESTRATOR_SINGLE_DIFFERENCE, cloud)
+                # Its own sections cover the launch place only; a section for slots, models, briefs,
+                # usage, merges or retries would be a second copy of an orchestrator rule.
+                text = (root / "orchestrator-cloud" / "SKILL.md").read_text(encoding="utf-8")
+                self.assertEqual(
+                    re.findall(r"^## (.+)$", text, flags=re.MULTILINE),
+                    ["When this applies", "Cloud first", "Cloud launch", "What a cloud worker cannot do", "No cloud route"],
+                )
+                # No copied wording.
+                self.assertEqual(restated_runs(cloud, orchestrator), [])
+                # No orchestrator command, option, result code or tool name: a code span the two bodies
+                # share is a restated rule, except the two Skill names and the session tool.
+                spans = set(re.findall(r"`([^`]+)`", cloud))
+                shared = spans & set(re.findall(r"`([^`]+)`", orchestrator))
+                self.assertEqual(shared - {"orchestrator", "orchestrator-cloud", "start_session"}, set())
+                self.assertEqual({span for span in spans if span.startswith(("hive ", "hive.", "--"))}, set())
+                # No number of its own: caps, percentages, waits and retry counts belong to orchestrator.
+                self.assertEqual(re.findall(r"\S*\d\S*", SECTION_CITATION.sub(" ", cloud)), [])
+                # No sentence that sets itself above orchestrator or drops local workers.
+                for claim in ("not on this computer", "instead of orchestrator", "replaces orchestrator",
+                              "overrides orchestrator", "no local worker", "never a local worker"):
+                    self.assertNotIn(claim, cloud.casefold())
+                for rule in (
+                    "This Skill repeats none of those rules, so it cannot fall behind them",
+                    "If a line here seems to disagree with orchestrator on anything else, orchestrator wins",
+                    "give it to a local worker in the same run, started exactly as orchestrator says",
+                    "Such a task then runs on a local worker only when orchestrator allows a local worker for it now",
+                ):
+                    self.assertIn(rule, cloud)
+
+    def test_orchestrator_cloud_restatement_check_catches_a_copied_rule(self) -> None:
+        """OV170-292: the check itself fails on a copied orchestrator sentence."""
+        orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
+        cloud = flat_skill(SKILL_ROOT, "orchestrator-cloud")
+        copied = cloud + " Refill a freed slot at once, the documentation worker first after a merge."
+        self.assertEqual(restated_runs(cloud, orchestrator), [])
+        self.assertNotEqual(restated_runs(copied, orchestrator), [])
+
+    def test_orchestrator_collects_worker_questions_and_decides_only_under_autonomous_workflow(self) -> None:
+        """OV170-293: the user answers in the commanding session; the commander answers only in autonomous mode."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            text = flat_skill(root, "orchestrator")
+            duties = text.split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            brief = text.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+            for rule in (
+                # Watching: every wake looks at questions and stopped workers, not only progress.
+                "At every wake check each worker for open questions and for a stop waiting for input, not only progress.",
+                "Answer pure fact lookups (a file's place, a PR's state) yourself: they are not decisions.",
+                "If the host cannot message a worker, answer in its next brief.",
+                # Default mode: the user decides, in one place, through the question tool.
+                "Default, manual control: never decide for the user, who manages only this session.",
+                "Make each question stand alone, name its worker and task, and batch all workers' questions in one "
+                "question tool call (`AskUserQuestion`, `request_user_input`, `ask_question`; else numbered options)",
+                "at once if a worker can do nothing without the answer, else when the user next speaks. Relay answers.",
+                # Autonomous mode: only together with autonomous-workflow, with every answer logged.
+                "Only while `autonomous-workflow` is also active, answer them yourself by its three classes; "
+                "otherwise the default applies.",
+                "What it keeps for the user waits for the end of the stage unless it blocks all later work.",
+                "Log each answer: worker and task, question, options, choice, reason.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, duties)
+            for rule in (
+                "Every brief also carries the question rule: never ask the user or open a question tool in the "
+                "worker session; it blocks where nobody looks.",
+                "Send the question, options and own pick to the commander (message, else report) and continue on a "
+                "safe provisional path.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, brief)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            self.assertIn(
+                "A worker session puts both in its report to the commanding session instead. It sends a serious "
+                "blocker there at once and never asks the user itself.",
+                flat_skill(root, "autonomous-workflow"),
+            )
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("sends its questions to the commanding session, never to the user", workflow)
+        self.assertNotIn("asks its questions in its own session", workflow)
+
+    def test_orchestrator_cloud_titles_sessions_and_takes_questions_from_pull_request_comments(self) -> None:
+        """OV170-293: a cloud session is recognizable by its title and is answered on its PR."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            text = flat_skill(root, "orchestrator-cloud")
+            launch = text.split("## Cloud launch", 1)[1].split("## What a cloud worker cannot do", 1)[0]
+            limits = text.split("## What a cloud worker cannot do", 1)[1].split("## No cloud route", 1)[0]
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                self.assertIn("always a title that begins with `[cloud] `", launch)
+                self.assertIn("You cannot message it, and its report may never arrive.", limits)
+                self.assertIn("It posts each question, with options and its own pick, and its full report as PR "
+                              "comments, and goes on with a safe choice meanwhile.", limits)
+                self.assertIn("At every wake read the PR, its checks and comments yourself, never wait for a "
+                              'notice, and answer in a PR comment by "2. What you do yourself".', limits)
 
     def test_wrap_up_finishes_running_work_and_ends_with_one_verdict(self) -> None:
         """OV170-253: one wrap-up body everywhere; it never cuts running work off or claims new authority."""

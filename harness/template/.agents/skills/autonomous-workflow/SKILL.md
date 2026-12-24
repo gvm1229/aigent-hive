@@ -55,7 +55,8 @@ approval.
    - the steps waiting on those answers, which you do yourself once answered.
    Show the log and the questions once, not every turn: repeating them in progress or wake-up turns
    buries the one moment that needs the user. If they stay unanswered, ask again only after the user
-   next writes. A worker session puts both in its report to the commanding session instead.
+   next writes. A worker session puts both in its report to the commanding session instead. It
+   sends a serious blocker there at once and never asks the user itself.
    Never end with steps for the user to run that you could run: only steps needing the user's own
    credentials, login or 2FA, or a physical action or GUI you cannot drive go to the user.
 5. **Ask only through the host's question tool.** Every question, at any moment, goes through Claude
