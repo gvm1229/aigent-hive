@@ -1,6 +1,8 @@
-//! The usage monitor: measures Codex on Windows and watches the values other tools hand over.
+//! The usage monitor: measures Codex while it is in use and watches the values other tools
+//! hand over, on Windows, macOS and Linux.
 //! It informs and records; it never stops a session, starts model work or keeps transcripts.
 mod activation;
+mod os;
 mod platform;
 mod preferences;
 pub(crate) mod reminder;
@@ -548,7 +550,7 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
         "configured_monitor_version":configuration.as_ref().map(|config| &config.version),"running_monitor_version":alive.then_some(&state.runtime_version),
         "program_version":env!("HIVE_PACKAGE_VERSION"),"monitor_version_matches":upgrade::version_matches(configuration.as_ref()),
         "last_query_source":state.last_query_source,"last_primary_error":state.primary_query_error,"last_query_error":state.last_query_error,"consecutive_query_failures":state.consecutive_query_failures,
-        "supported_on_this_os":cfg!(windows),"monitoring_verified": require_supported_os().is_ok() && selection.as_ref().is_ok_and(|value| *value == Some(true)) && alive && heartbeat_fresh
+        "supported_on_this_os":require_supported_os().is_ok(),"monitoring_verified": require_supported_os().is_ok() && selection.as_ref().is_ok_and(|value| *value == Some(true)) && alive && heartbeat_fresh
             && observed && state.last_query_error.is_none(),
         "upgrade":load::<Value>(root, upgrade::JOURNAL)?,
         "saved_selection_verified":selection.is_ok(),
@@ -733,17 +735,18 @@ fn preview_bound(
     binding: &activation::Binding,
 ) -> Result<Value, AdapterError> {
     let mut config = configuration(pinned.requested_path())?;
-    let available = cfg!(windows);
+    let autostart = os::autostart();
+    let available = require_supported_os().is_ok() && autostart.available;
     config.enabled = available;
     let changed = if available {
         vec![json!(CONFIG), json!(STATE), json!(config.executable)]
     } else {
         vec![]
     };
-    let mut data = json!({"configuration":config,"adapter_digest":sha256_digest(platform::SCRIPT.as_bytes()),
+    let mut data = json!({"configuration":config,"adapter_digest":platform::adapter_digest(),
         "poll_seconds":POLL_SECONDS,"sample_timeout_seconds":5,"retry_seconds":2,"unresponsive_seconds":BLIND_SECONDS,
-        
-        "changed_paths":changed,"scheduled_task_operation":if available {"register-current-user-login"} else {"none-unsupported-os"},
+        "changed_paths":changed,"scheduled_task_operation":if available {"register-current-user-login"} else {"none-autostart-unavailable"},
+        "autostart":{"kind":autostart.kind.name(),"available":available,"reason":autostart.reason,"reason_ko":autostart.reason_ko()},
         "remove":"hive usage monitor disable --user-root <home> --output json",
         "supports_current_os":available,"remote_execution_supported":false,"activation_binding":binding});
     pinned.verify_current()?;
@@ -760,13 +763,26 @@ fn task_request(config: &Configuration, operation: &str) -> Value {
         });
     json!({"operation":operation,"task_name":config.task_name,"executable":executable,"arguments":arguments})
 }
+/// The operating systems that have a monitor adapter. Whether this computer can also keep
+/// the monitor running (a login session with a service manager) is `os::autostart`.
 fn require_supported_os() -> Result<(), AdapterError> {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos", target_os = "linux")) {
         Ok(())
     } else {
         Err(AdapterError::Unsupported(
-            "the usage monitor supports Windows only".into(),
+            "the usage monitor supports Windows, macOS and Linux only".into(),
         ))
+    }
+}
+
+/// Refuse a new registration, with the reason, where nothing can keep the monitor running.
+fn require_autostart() -> Result<(), AdapterError> {
+    require_supported_os()?;
+    match os::autostart().reason {
+        None => Ok(()),
+        Some(reason) => Err(AdapterError::Unsupported(format!(
+            "monitor autostart unavailable: {reason}"
+        ))),
     }
 }
 fn require_desktop_inspection(inspection: &Value) -> Result<(), AdapterError> {
@@ -973,7 +989,10 @@ fn monitor_down_line(
     }
     let since = (heartbeat > 0).then_some(heartbeat);
     Some(session_lines::monitor_down_session_line(
-        since, error, task, korean,
+        since,
+        error,
+        &os::Kind::current().restart_command(task),
+        korean,
     ))
 }
 
@@ -1034,7 +1053,10 @@ fn controller_run(root: &PinnedTarget) -> Result<Value, AdapterError> {
         load(root, CONFIG)?.ok_or_else(|| error("monitor has not been enabled"))?;
     if !config.enabled
         || config.schema_version != 1
-        || config.executable != std::env::current_exe().map_err(|_| error("unknown executable"))?
+        || !os::process::same_executable(
+            &config.executable,
+            &std::env::current_exe().map_err(|_| error("unknown executable"))?,
+        )
         || config.executable_digest != configuration(root.requested_path())?.executable_digest
     {
         return Err(error("monitor executable or configuration changed"));
@@ -1288,7 +1310,7 @@ mod tests {
         assert!(korean.contains("실행 중이 아니라"), "{korean}");
         assert!(korean.contains("timed out during inspect"), "{korean}");
         assert!(
-            korean.contains(&format!("schtasks /Run /TN \"{task}\"")),
+            korean.contains(&os::Kind::current().restart_command(task)),
             "{korean}"
         );
         let english = monitor_down_line(task, Some(&state), Some(&startup), at, false).unwrap();
@@ -1446,8 +1468,21 @@ mod tests {
         for removed in ["automatic_control_available", "session_interrupt"] {
             assert!(view.get(removed).is_none(), "{removed}");
         }
-        assert_eq!(view["configuration"]["enabled"], cfg!(windows));
-        assert_eq!(view["supports_current_os"], cfg!(windows));
+        // Whether this computer can keep a monitor running; the backends' own tests cover
+        // each answer with a stand-in service manager.
+        let autostart = os::autostart();
+        assert_eq!(view["configuration"]["enabled"], autostart.available);
+        assert_eq!(view["supports_current_os"], autostart.available);
+        assert_eq!(view["autostart"]["kind"], os::Kind::current().name());
+        assert_eq!(view["autostart"]["reason"], json!(autostart.reason));
+        assert_eq!(
+            view["scheduled_task_operation"],
+            if autostart.available {
+                "register-current-user-login"
+            } else {
+                "none-autostart-unavailable"
+            }
+        );
         assert!(!temporary.path().join(".hive").exists());
         assert!(enable(&root, view["preview_digest"].as_str().unwrap()).is_err());
         assert!(controller(&root).is_err());

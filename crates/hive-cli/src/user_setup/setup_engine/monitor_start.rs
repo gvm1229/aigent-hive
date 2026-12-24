@@ -112,11 +112,35 @@ pub(in crate::user_setup) fn fixture_approval(answers: &Value) -> Approval {
 fn enabled(preview: &Value) -> bool {
     preview["activation_binding"]["previous"]["enabled"] == true
 }
+/// Any selected host is enough: the monitor measures Codex itself and watches the values
+/// Claude Code and Antigravity hand over. What stops a registration is a computer that
+/// cannot keep the monitor running; the preview says why.
 fn supported(preview: &Value, answers: &Value) -> bool {
     preview["supports_current_os"] == true
         && answers["selected_hosts"]
             .as_array()
-            .is_some_and(|hosts| hosts.iter().any(|host| host == "codex"))
+            .is_some_and(|hosts| !hosts.is_empty())
+}
+
+/// Why a new registration is not possible here, for the refusal and the setup question:
+/// `(Korean, English)`.
+fn unsupported_reason(preview: &Value) -> (String, String) {
+    if preview["supports_current_os"] == true {
+        return (
+            "고른 호스트 없음".to_owned(),
+            "no host is selected".to_owned(),
+        );
+    }
+    let text = |key: &str, fallback: &str| {
+        preview["autostart"][key]
+            .as_str()
+            .unwrap_or(fallback)
+            .to_owned()
+    };
+    (
+        text("reason_ko", "이 운영체제용 모니터 연결 없음"),
+        text("reason", "this operating system has no monitor adapter"),
+    )
 }
 
 pub(in crate::user_setup) fn validate(
@@ -194,8 +218,9 @@ fn collect_using<R: BufRead, W: Write>(
     persist(store, progress)?;
     loop {
         if !supported(&current, &progress.answers) {
-            terminal.say("현재 환경에서는 새 백그라운드 측정 등록을 지원하지 않습니다. 아니요를 고르면 측정을 끄고 다른 설정을 계속할 수 있습니다.",
-                "New monitoring is unsupported here. Choose no to disable monitoring and continue other settings.")?;
+            let (ko, en) = unsupported_reason(&current);
+            terminal.say(&format!("현재 환경에서는 새 백그라운드 측정 등록을 지원하지 않습니다(이유: {ko}). 아니요를 고르면 측정을 끄고 다른 설정을 계속할 수 있습니다."),
+                &format!("New monitoring is unsupported here (reason: {en}). Choose no to disable monitoring and continue other settings."))?;
         }
         let AnswerInput::Answered { value, origin } = terminal.ask(&question, None)? else {
             return Ok(false);
@@ -297,9 +322,10 @@ fn bind_file_using(
         return Ok(());
     }
     if !supported(&preview, &progress.answers) {
-        return Err(SetupError::Input(
-            "monitor activation requires supported Windows Codex setup".into(),
-        ));
+        return Err(SetupError::Input(format!(
+            "monitor activation is unavailable here: {}",
+            unsupported_reason(&preview).1
+        )));
     }
     let mut desired = approval(&preview, &progress.answers, channel)?;
     if requested.is_none() {
@@ -619,6 +645,66 @@ mod tests {
         assert!(String::from_utf8(terminal.writer)
             .unwrap()
             .contains("unsupported"));
+    }
+
+    /// OV170-232: Codex is not required, and a refusal says why this computer cannot register.
+    #[test]
+    fn any_selected_host_is_enough_and_a_refusal_names_the_reason() {
+        let (_root, store, mut progress) = fixture();
+        for host in ["claude", "codex", "antigravity"] {
+            progress.answers["selected_hosts"] = json!([host]);
+            assert!(supported(&preview(true), &progress.answers), "{host}");
+            assert!(!supported(&preview(false), &progress.answers), "{host}");
+        }
+        let mut blocked = preview(false);
+        blocked["autostart"] = json!({"kind":"systemd-user-unit","available":false,
+            "reason":"this user has no systemd user session (systemctl --user cannot reach it)",
+            "reason_ko":"이 사용자의 systemd 사용자 세션 없음(systemctl --user 연결 불가)"});
+        let failure = bind_file_using(None, &mut progress, None, PreferenceInput::Agent, || {
+            Ok(blocked.clone())
+        })
+        .unwrap_err();
+        assert_eq!(
+            failure.message(),
+            "monitor activation is unavailable here: this user has no systemd user session (systemctl --user cannot reach it)"
+        );
+        assert!(progress.monitor_start.is_none());
+        for (language, expected) in [
+            (
+                InterfaceLanguage::Ko,
+                "이유: 이 사용자의 systemd 사용자 세션 없음",
+            ),
+            (
+                InterfaceLanguage::En,
+                "reason: this user has no systemd user session",
+            ),
+        ] {
+            let mut terminal = Terminal {
+                reader: Cursor::new("yes\nno\n"),
+                writer: Vec::new(),
+                language,
+            };
+            progress.answers["usage_monitor"]["midway"]["enabled"] = json!(true);
+            assert!(
+                collect_using(None, &store, &mut progress, &mut terminal, || Ok(
+                    blocked.clone()
+                ))
+                .unwrap()
+            );
+            let shown = String::from_utf8(terminal.writer)
+                .unwrap()
+                .replace('\n', " ");
+            let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(shown.contains(expected), "{shown}");
+            assert!(progress.monitor_start.is_none());
+        }
+        progress.answers["selected_hosts"] = json!([]);
+        assert!(!supported(&preview(true), &progress.answers));
+        assert_eq!(unsupported_reason(&preview(true)).1, "no host is selected");
+        assert_eq!(
+            unsupported_reason(&preview(false)).1,
+            "this operating system has no monitor adapter"
+        );
     }
 
     #[test]
