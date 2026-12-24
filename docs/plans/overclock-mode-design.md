@@ -54,8 +54,9 @@ overclock은 "잠깐 동안 작업자 수 제한을 푸는 스위치". 평소 �
 
 | 항 | 종류 | overclock 켜진 상태 |
 | --- | --- | --- |
-| 상태의 허용 자리가 0(`wait-reset`, 소진, 주간 하한, 측정 부재, 전달 값 필요 `hive.usage-relay-required`) | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
-| 자동 실행 허가 검사의 거부 코드 전부 | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
+| 상태의 허용 자리가 0(`wait-reset`, 소진, 주간 하한, 사용자 기준) | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
+| 사용량을 모름(`hive.usage-relay-required`, `hive.usage-unknown-automatic`) | 측정 없음 | 그대로 거부, overclock은 계속(OV170-311, 2026-12-25 변경) |
+| 자동 실행 허가 검사의 나머지 거부 코드 | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
 | 상태의 허용 자리가 1 이상(`small-only`·`defer-large`·`normal` 등의 숫자) | 속도 조절 숫자 상한 | 해제 |
 | 상수 3, 사용자 `max_slots`, OV170-187 설정 상한 | 숫자 상한 | 해제 |
 | 전달 측정 상한 `relayed_max_slots`(기본 3) | 숫자 상한(OV170-244, 2026-12-22 변경) | 해제. 예약마다 120초 안의 전달 값은 그대로 필수 |
@@ -67,7 +68,7 @@ overclock은 "잠깐 동안 작업자 수 제한을 푸는 스위치". 평소 �
 - 정지선은 작업자를 띄우기 직전마다 다시 검사하므로, 속도 조절을 풀어도 정지선에 닿는 순간 새 작업자 0개와 overclock 끝
 - 속도 조절 해제가 overclock의 위험 그 자체. 켤 때 안내 문구의 "사용량이 빨리 줄어듦"이 이 뜻
 
-- 2·3에서 거부되면 4에서 overclock도 끝(이유 `disk-floor`·`usage-stop`). 같은 잠금 안이라 거부와 끝 기록이 함께 저장
+- 2·3에서 거부되면 4에서 overclock도 끝(이유 `disk-floor`·`usage-stop`). 사용량을 모른다는 거부만 예외. 같은 잠금 안이라 거부와 끝 기록이 함께 저장
 - overclock이 꺼져 상한이 줄어도 이미 띄운 작업자는 그대로. 새 예약만 상한 아래로 내려올 때까지 거부
 - 거부 코드는 OV170-187의 상한 초과 코드를 그대로 쓰고, overclock이 방금 끝났으면 JSON에 `overclock.ended_reason` 추가. 사람용 출력에는 "overclock이 끝나 상한 N으로 돌아옴(이유: …)" 한 줄
 
@@ -140,11 +141,11 @@ OV170-088 상태 분류표(`crates/hive-core/src/state_registry.rs`)에 두 줄 
 | `task-done` | `--task`로 준 작업의 완료 | 자리 기록의 `done/<작업 ID>.md` 또는 `done/index.md`에 그 ID 존재. 자율 루프 ID면 `hive loop status`의 완료 |
 | `user-off` | 사용자가 끔 | `hive overclock off` |
 | `disk-floor` | 디스크 여유 공간이 전체의 10% 아래 | OV170-188 측정 함수. 측정 실패도 끝(측정 실패 때 새 자동 작업 보류라는 OV170-188 규칙과 같은 방향) |
-| `usage-stop` | 사용량 모니터가 보류 | 자동 실행 허가 검사(OV170-172)가 정지·거부. 0자리 상태와 주간 하한 모두 해당 |
+| `usage-stop` | 사용량 모니터가 보류 | 자동 실행 허가 검사(OV170-172)가 정지·거부. 0자리 상태와 주간 하한 모두 해당. 사용량을 모른다는 거부는 제외(OV170-311) |
 | `time-limit` | 시간 제한 경과 | 지금 ≥ `expires_at` |
 | `lease-expired` | 지휘 세션이 임대 갱신을 멈춤 | 지금 ≥ `lease.expires_at` |
 | `generation-changed` | 지휘 세션 교체(넘겨받기) | 현재 세대 ≠ `generation`. 새 지휘자에게 overclock 승계 없음 |
-| `clock-changed` | 시계가 뒤로 감 | 지금 < `started_at` 또는 지금 < `lease.renewed_at` |
+| `clock-changed` | 시계가 뒤로 감 | 지금 + 30초 < `started_at` 또는 지금 + 30초 < `lease.renewed_at`. 30초 안의 뒤로 가기는 시간 맞춤으로 보고 계속(OV170-311) |
 | `state-damaged` | 파일 읽기 실패 | OV170-088 격리 뒤 기록 파일에 기재(기록 파일도 없으면 격리 보고만) |
 
 - `task-done`의 "목표"는 `--task`가 없을 때 지휘 세대 하나. 지휘가 끝나면(넘겨받기·자리 기록 종료) `generation-changed`로 끝. 그래서 `--task` 없이 켜도 "그 지휘가 끝나면 끝"
@@ -365,11 +366,14 @@ policy:
 | OC-14 | 이미 켜짐에서 `on` | `hive.overclock-already-on`, 변경 0건 |
 | OC-15 | 디스크·사용량 정지 중 `on` | 각 거부 코드, 파일 생성 0건 |
 | OC-16 | 망가진 `overclock.json` | 격리·백업, 꺼짐으로 처리, `off` 종료 0 |
-| OC-17 | 시계가 `started_at` 앞으로 감 | `clock-changed` |
+| OC-17 | 시계가 `started_at`보다 1분 앞으로 감 | `clock-changed` |
 | OC-18 | `on` 출력 | 사람용 한국어·영어에 끝 조건 7줄 전부, JSON `end_conditions` 7개 |
 | OC-19 | 기록 파일 | 시작·끝 시각, 이유, 최대 작업자 수 기록. 91일 지난 기록은 Hades 정리 대상 |
 | OC-20 | Git 저장소 아닌 폴더에서 `on` | `hive.overclock-not-available` |
 | OC-21 | 다른 worktree에서 `on`, 주 checkout에서 `status` | 같은 상태(주 checkout 정본) |
+| OC-25 | overclock 켬, 측정 없음 → 예약, 이어서 새 측정 → 예약 4건 | 첫 예약만 거부, overclock 계속, 4건 성공 |
+| OC-26 | 거부 코드별 끝 판정 | 사용량 미확인 2종만 계속, 나머지는 종료 |
+| OC-27 | 갱신 2초 뒤로 간 시계 → `renew` | 계속, 기록된 시각 유지 |
 | OC-22 | 상태 분류표 | `check-state-registry.py` 통과, 분류표 실행 대조 시험 통과 |
 | OC-23 | 도움말·번역 | 도움말 스냅샷, 사람용 출력 번역 시험 |
 | OC-24 | Skill | 사본 4곳 바이트 동일, 본문 길이 한도, 경로 동작 고정 자료 2건, 소비자 Skill 수 |

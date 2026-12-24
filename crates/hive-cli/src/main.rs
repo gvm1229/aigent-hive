@@ -2558,7 +2558,13 @@ fn doctor() -> Result<(), String> {
         |_| serde_json::json!({"configured":false,"hosts":[],"lines":[],"notices":[]}),
         |root| host_update::doctor_report(&root),
     );
-    let (code, message, next_action) = doctor_message(&monitor, &skipped, &behind, &host_versions);
+    // Read-only: projects whose Hive upgrade stopped and needs a repair (OV170-306).
+    let stalled = project_upgrade::repair_notice::stalled_projects(
+        &current_directory,
+        user_install::resolve_user_root_path().ok().as_deref(),
+    );
+    let summary = doctor_message(&monitor, &skipped, &behind, &host_versions);
+    let (code, message, next_action) = with_stalled_projects(summary, &stalled);
     emit_json_result(&ActionResult {
         schema_version: 1,
         action: "InspectInstallation",
@@ -2576,10 +2582,42 @@ fn doctor() -> Result<(), String> {
             "unfinished_update":behind.iter().map(|entry| serde_json::json!({
                 "host":entry.host.as_str(),"installed_version":entry.installed,
                 "program_version":env!("HIVE_PACKAGE_VERSION")})).collect::<Vec<_>>(),
+            "stalled_projects":stalled.iter().map(|project| serde_json::json!({
+                "path":project.root,"reason":project.stall.reason,
+                "files":project.stall.files})).collect::<Vec<_>>(),
             "host_versions":host_versions}),
         ),
     });
     Ok(())
+}
+
+/// A stopped project comes before the rest of the summary. JSON is read by an agent, which
+/// repairs it; a person in a terminal learns that an agent session will.
+fn with_stalled_projects(
+    summary: (&'static str, String, Option<String>),
+    stalled: &[project_upgrade::repair_notice::StalledProject],
+) -> (&'static str, String, Option<String>) {
+    use project_upgrade::repair_notice::{agent_line, person_line};
+    if stalled.is_empty() {
+        return summary;
+    }
+    let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
+    let line = if human_output::machine() {
+        agent_line
+    } else {
+        person_line
+    };
+    let (_, message, next) = summary;
+    let lines = stalled
+        .iter()
+        .map(|project| line(project, korean))
+        .chain(next)
+        .collect::<Vec<_>>();
+    (
+        project_upgrade::repair::NEEDED,
+        format!("{message}; a project's Hive upgrade stopped part-way"),
+        Some(lines.join("; ")),
+    )
 }
 
 /// The doctor summary: a skipped host first, since `hive update` also replaces an old monitor.
