@@ -21,7 +21,7 @@ sources:
   - "repo:docs/guides/usage-monitor.md#sha256:63ba8c4a8b798c6340439bcc461825cd4554d95e3bed220eed8f23af576941fa"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
-links: [historical-project-base-coverage, usage-monitor-targets, skill-retirement-migration, usage-thresholds]
+links: [historical-project-base-coverage, skill-retirement-migration, usage-monitor-targets, usage-thresholds]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
 ---
