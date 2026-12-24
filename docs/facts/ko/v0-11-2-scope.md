@@ -10,7 +10,7 @@ tags: [scope, v0-12-0, windows]
 aliases: []
 sources:
   - "repo:docs/decisions/ADR-0025-0.11.2-scope.md#sha256:958df30cdb8c19d4591eed2324587cd0cdb3fb90a30da8ef01daee015efc150e"
-  - "repo:docs/plans/backlog/0.12.0-deferred-host-acceptance.md#sha256:75d1dfacb5070019236d9dab1e599beaea55588d238a81640c7d0e867ba3895c"
+  - "repo:docs/plans/backlog/0.12.0-deferred-host-acceptance.md#sha256:3d45147565b3363ff47d4f698ac9472092bdc7826b8ee70203020303fad612d4"
   - "repo:tests/results/stable-release-0.12.0.md#sha256:86e82330a7ff083ef920d3aa390656826517a83fca16b6fa7bb68c3e295b5873"
 links: [knowledge-storage, marketing-deck-record, product-purpose]
 reviewed_revision: "git:a4f381a4e81fb3a5f398732e13833421eb82cac0"
