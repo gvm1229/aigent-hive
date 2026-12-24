@@ -9,7 +9,7 @@ summary: "소스 에이전트와 설치 사용자 지침의 사용자 답변: �
 tags: [communication, guidance, projection]
 aliases: ["구체적 예시", "쉬운 말 설명"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:e373145454c116628fad86ece324ce5603415c4c4d0337ea2a24bf686f4cf4fb"
+  - "repo:.agents/directives/01-behavior.md#sha256:5696381c97edd33d9928fee585ead360cd2584848283871ad4b9f4fa15160680"
   - "repo:.agents/directives/08-human-documentation-style.md#sha256:cfee212ba41b174265bb51443a9234999442e20a759d76d67576e8b658435ffa"
   - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:7343e75670d7e0db16048b6647750866ad5494c5e3cb384d83dbac0b25ef3a1d"
   - "repo:docs/guidance-schema.md#sha256:8f5aa4cfba99be2afe01596c17938f96aa3a4a6c3caeabeb16ff14ae120d6512"

@@ -9,7 +9,7 @@ summary: "사용량 소진 확인 우선, 정상 사용량에서 독립 작업 �
 tags: [agent, completion, regression]
 aliases: ["성급한 작업 종료 방지"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:e373145454c116628fad86ece324ce5603415c4c4d0337ea2a24bf686f4cf4fb"
+  - "repo:.agents/directives/01-behavior.md#sha256:5696381c97edd33d9928fee585ead360cd2584848283871ad4b9f4fa15160680"
   - "repo:AGENTS.md#sha256:45bd721f13f5694c6ce375330a96f35c4c46b6a75a1648a03cf76bf27b31c1a9"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:fbea114679b1fa0f254329c1608e2e21ed2c99bb53e8139c8ecbecc20746dec7"
   - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:7343e75670d7e0db16048b6647750866ad5494c5e3cb384d83dbac0b25ef3a1d"

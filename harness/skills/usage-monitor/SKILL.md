@@ -45,5 +45,5 @@ Check or control only the installed Hive usage policy and the current host sessi
 - Never install a fallback hook, rewrite a prompt, activate another Skill, start a watcher, spawn a
   subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
 - It never stops a session or refuses work the user asked for; only new automatic work is held back.
-  Paid credits never replace quota. Never claim it prevents credit use.
-- Other rules: *Setup and manual inspection* and *Boundaries detail*.
+  Paid credits never replace quota; never claim it prevents spending.
+- Also: *Setup and manual inspection* and *Boundaries detail*.

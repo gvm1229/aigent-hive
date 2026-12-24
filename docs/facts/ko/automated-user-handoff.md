@@ -9,7 +9,7 @@ summary: "안전하게 자동화할 수 있는 작업을 먼저 끝내고 사용
 tags: [automation, behavior, handoff]
 aliases: ["사용자 수행 단계", "할 일 인계"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:e373145454c116628fad86ece324ce5603415c4c4d0337ea2a24bf686f4cf4fb"
+  - "repo:.agents/directives/01-behavior.md#sha256:5696381c97edd33d9928fee585ead360cd2584848283871ad4b9f4fa15160680"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:fbea114679b1fa0f254329c1608e2e21ed2c99bb53e8139c8ecbecc20746dec7"
   - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:7343e75670d7e0db16048b6647750866ad5494c5e3cb384d83dbac0b25ef3a1d"
   - "repo:harness/skills/usage-monitor/references/control.md#sha256:7222e5217eac214f5c8f6535b2f38f4488961c1f8e29b3f049a75e2900e033c2"

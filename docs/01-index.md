@@ -222,6 +222,7 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 | [0.11.1 공개 시험 수용](research/skill-delivery-public-test-0.11.1.md) | 세 운영체제·공개 소스·설치 승인 인계 |
 | [0.10.2 전역 갱신](archive/plans/global-user-update-0.10.2.md) | 이전 구현·검증 보존 |
 | [0.10.2 지침 품질](archive/plans/instruction-quality-0.10.2.md) | 이전 개선·근거 보존 |
+| [ADR-0022](decisions/ADR-0022-global-user-update.md) | 0.10.2 전역 갱신 결정 |
 | [0.10.2 출시](archive/plans/release-0.10.2.md) | 이전 출시 검증 보존 |
 
 ## 0.12.0 범위와 이전 조사
