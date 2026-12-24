@@ -91,6 +91,7 @@
         "UpdateProjectHarness",
         "ValidateProjectUpgrade",
         "RecoverProjectUpgrade",
+        "RepairProjectUpgrade",
         "BeginSession",
         "CheckSession",
         "UpdateSession",

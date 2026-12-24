@@ -15,6 +15,10 @@ permissions:
 # Tests must not depend on the default browser of the runner (OV170-022).
 env:
   HIVE_BROWSER_DETECT: "off"
+  # Swatinem/rust-cache keys include variables like this one, but not the profile settings of
+  # Cargo.toml. Change the value with such a setting; otherwise every job keeps restoring
+  # dependencies that the old settings built, and builds all of them again (OV170-288).
+  RUST_CACHE_GENERATION: "2"
 
 # Pull requests and branch pushes get separate groups: a develop-to-main PR must not
 # cancel the develop push run that feeds the Develop push gate. A new push cancels the
@@ -97,6 +101,36 @@ jobs:
       - if: needs.changes.outputs.compile == 'true'
         run: cargo check --workspace --all-targets --all-features --locked
 
+  build:
+    # One build of the conformance `hive` for the nine Linux conformance jobs. They
+    # download it; scripts/ci/shared-hive.py refuses a file of another commit or system, and
+    # a file whose SHA-256 differs. The two Windows conformance jobs build their own: a shared
+    # build saves less there than the wait for it costs (OV170-289).
+    name: Build hive (Linux)
+    needs: changes
+    if: needs.changes.outputs.conformance != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Build conformance CLI
+        run: cargo build --bin hive --all-features --locked
+      - run: python scripts/ci/shared-hive.py pack
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: shared-hive
+          path: target/shared-hive/
+          retention-days: 1
+          if-no-files-found: error
+
   rust:
     # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
     name: Rust (Linux · ${{ matrix.shard }})
@@ -132,7 +166,7 @@ jobs:
     # test_ci_pipeline.py proves that the complete matrix covers every lane. A complete run
     # starts 20 jobs at once, the limit of a free GitHub account.
     name: Conformance (Linux · ${{ matrix.name }})
-    needs: changes
+    needs: [changes, build]
     if: needs.changes.outputs.conformance != '[]'
     runs-on: ubuntu-latest
     strategy:
@@ -143,14 +177,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - if: matrix.build
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
-        with:
-          toolchain: stable
-      - if: matrix.build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.event_name == 'push' && matrix.name == 'contract · 1/4' }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
@@ -160,9 +186,14 @@ jobs:
         run: >-
           python -m pip install --disable-pip-version-check
           -r requirements-conformance.txt
-      - name: Build conformance CLI
+      - if: matrix.build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: shared-hive
+          path: target/shared-hive
+      - name: Install the shared conformance CLI
         if: matrix.build
-        run: cargo build --bin hive --all-features --locked
+        run: python scripts/ci/shared-hive.py install
       - name: Select Linux CLI path
         if: matrix.build
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive" >> "$GITHUB_ENV"
@@ -242,11 +273,26 @@ jobs:
       - name: Select Windows CLI path
         shell: bash
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive.exe" >> "$GITHUB_ENV"
+      # Tests on this drive run faster than in the default temporary folder on drive C (OV170-288).
+      # The folder is deleted after the tests, also when they fail. Platform smoke keeps the default.
+      - name: Create the temporary test folder on the work drive
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'hive-tests') | Out-Null
       - name: Run upgrade, sync and setup validation conformance
+        env:
+          TEMP: ${{ runner.temp }}\hive-tests
+          TMP: ${{ runner.temp }}\hive-tests
         run: >-
           python scripts/test-artifacts.py run --purpose "CI Windows 갱신·맞추기·설정 검증 적합성 ${{ matrix.shard }}"
           --path target/debug --command python scripts/test-lanes.py --shard ${{ matrix.shard }} --jobs 4 --modules
           ${{ matrix.modules }}
+      - name: Delete the temporary test folder
+        if: always()
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'hive-tests'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          if (Test-Path -LiteralPath $folder) { throw "the temporary test folder remains: $folder" }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -415,10 +461,24 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
+      # Tests on this drive run faster than in the default temporary folder on drive C (OV170-288).
+      # The folder is deleted after the tests, also when they fail. Platform smoke keeps the default.
+      - name: Create the temporary test folder on the work drive
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'hive-tests') | Out-Null
       - env:
           HIVE_TEST_SHARD: ${{ matrix.shard }}
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
+          TEMP: ${{ runner.temp }}\hive-tests
+          TMP: ${{ runner.temp }}\hive-tests
         run: python scripts/test-artifacts.py run --purpose "플랫폼 파일 처리·설치·갱신 단위 시험 ${{ matrix.shard }}" --path target/debug --command cargo test ${{ needs.changes.outputs.unit_packages }} --locked
+      - name: Delete the temporary test folder
+        if: always()
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'hive-tests'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          if (Test-Path -LiteralPath $folder) { throw "the temporary test folder remains: $folder" }
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -504,6 +564,7 @@ jobs:
     needs:
       - changes
       - quick
+      - build
       - rust
       - conformance
       - conformance-windows
@@ -515,6 +576,7 @@ jobs:
     env:
       CHANGES: ${{ needs.changes.result }}
       QUICK: ${{ needs.changes.outputs.quick }} ${{ needs.quick.result }}
+      BUILD: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.build.result }}
       RUST: ${{ needs.changes.outputs.rust != '[]' }} ${{ needs.rust.result }}
       CONFORMANCE: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.conformance.result }}
       CONFORMANCE_WINDOWS: ${{ needs.changes.outputs.windows != '[]' }} ${{ needs.conformance-windows.result }}
@@ -529,7 +591,7 @@ jobs:
           status=0
           echo "classification: $CHANGES"
           test "$CHANGES" = success || status=1
-          for job in QUICK RUST CONFORMANCE CONFORMANCE_WINDOWS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
+          for job in QUICK BUILD RUST CONFORMANCE CONFORMANCE_WINDOWS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
             case "${!job}" in
               "true success"|"false skipped") echo "pass $job (selected, result): ${!job}" ;;
               *) echo "FAIL $job (selected, result): ${!job}"; status=1 ;;

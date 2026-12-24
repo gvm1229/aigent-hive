@@ -29,6 +29,8 @@ UNLISTED_SECONDS = 5.0
 # A module above this time runs as several parallel pieces of about this length.
 PIECE_SECONDS = 20.0
 UNITTEST_SHARD = ROOT / "scripts" / "ci" / "unittest-shard.py"
+# The run report keeps this many of the slowest tests of each lane (OV170-288).
+SLOWEST_TESTS = 30
 CLASSIFIER = ROOT / "scripts" / "ci" / "classify-changes.py"
 RELATED_JOBS = 4
 if str(ROOT) not in sys.path:
@@ -135,7 +137,7 @@ def module_pieces(module: str, times: dict[str, float]) -> list[tuple[str, list[
     seconds = times.get(module, UNLISTED_SECONDS)
     count = max(1, math.ceil(seconds / PIECE_SECONDS))
     if count == 1:
-        return [(module, [sys.executable, "-m", "unittest", module, "-v"], seconds)]
+        return [(module, [sys.executable, "-m", "unittest", "--durations", "0", module, "-v"], seconds)]
     return [
         (
             f"{module} {index}/{count}",
@@ -155,6 +157,12 @@ def check_piece_counts(module: str, outputs: Sequence[str]) -> None:
         raise LaneError(f"the parallel pieces of {module} did not run every test exactly once: {counts}")
 
 
+def test_seconds(text: str) -> list[tuple[float, str]]:
+    """Return (seconds, test id) for each line of the unittest report of test durations."""
+    return [(float(seconds), name)
+            for seconds, name in re.findall(r"^(\d+\.\d+)s +\S+ \(([\w.]+)\)\s*$", text, re.MULTILINE)]
+
+
 def run_lane_parallel(
     name: str, lane: dict[str, Any], *, shard: tuple[int, int], jobs: int
 ) -> dict[str, Any]:
@@ -168,6 +176,7 @@ def run_lane_parallel(
     outputs: dict[str, list[str]] = {module: [] for module in modules}
     failed: list[str] = []
     problems: list[str] = []
+    tests: list[tuple[float, str]] = []
 
     def run(piece: tuple[str, list[str], float]) -> tuple[str, int, bytes, float]:
         begun = time.monotonic()
@@ -186,6 +195,7 @@ def run_lane_parallel(
                 seconds[module] += elapsed
                 text = output.decode("utf-8", errors="replace")
                 outputs[module].append(text)
+                tests += test_seconds(text)
                 sys.stdout.flush()
                 sys.stdout.buffer.write(output)
                 sys.stdout.buffer.flush()
@@ -210,8 +220,12 @@ def run_lane_parallel(
         "shard": f"{shard[0]}/{shard[1]}",
         "jobs": jobs,
         "modules": [{"module": module, "elapsed_seconds": round(value, 3)} for module, value in seconds.items()],
+        "slowest_tests": [{"test": test, "elapsed_seconds": value}
+                          for value, test in sorted(tests, reverse=True)[:SLOWEST_TESTS]],
     }
     print(f"+ lane={name} shard={shard[0]}/{shard[1]} status={report['status']} elapsed_seconds={elapsed:.2f}")
+    print("\n".join(["+ slowest tests:", *(f"  {row['elapsed_seconds']:8.3f}s {row['test']}"
+                                           for row in report["slowest_tests"])]), flush=True)
     if failed:
         print("\n".join(["+ failures:", *(f"  {line.strip()}" for line in problems)]), flush=True)
         failure = LaneError(f"lane '{name}' failed in: " + ", ".join(failed))

@@ -55,10 +55,51 @@ Skills and their resources; report their paths and remaining duplicate discovery
 6. If an interrupted activation leaves an upgrade journal requiring recovery, run
    `hive project upgrade --target <project-root> --user-root <home> --recover --output json`.
    Inspect whether recovery rolled back or completed forward. This is not an undo command for
-   a successful upgrade. Stop on an unauthenticated base or unresolved ownership conflict.
+   a successful upgrade. When recovery itself fails, follow "Stopped upgrade repair" below. Stop
+   on an unauthenticated base or unresolved ownership conflict that it does not cover.
 
 Report changed paths, preserved local changes, validation results, and remaining conflicts.
 Validation proves the Hive projection state, not application tests or the host's compliance.
+
+## Stopped upgrade repair
+
+An upgrade that stopped part-way and that `--recover` cannot finish is repaired by the agent
+session that finds it. The session-start notice, `hive update`, or `hive.project-repair-needed`
+names it. Start at once: finding it is the request, and no separate go-ahead is needed. The
+command backs the project up first and either finishes or puts every byte back.
+
+1. Run `hive project repair --target <project-root> --user-root <home> --output json`. It changes
+   no project file. `hive.project-repair-none` means nothing is left to do.
+2. For each entry of `data.files`, read the files named by `before` (before the upgrade),
+   `incoming` (as this Hive writes it) and `current` (now). Never read or change files outside
+   that list for this repair.
+3. Decide each file:
+   - Between the Hive markers (`hive_markers: true`): take the text of `incoming`. Text outside
+     the markers belongs to the user: copy it from `current` without any change. `take: incoming`
+     does exactly this.
+   - No markers: keep every line the user changed and add the changes of this Hive. A line is the
+     user's when it is in `current` but in neither `before` nor `incoming`.
+   - `before` is null (no trustworthy copy): merge `current` with `incoming` alone. Keep whatever
+     reads like the user's own writing.
+   - `current` is null: the user deleted the file. Take `current` to keep it deleted.
+   - Both sides changed the same line and the meaning differs: ask one choice question that shows
+     both versions and what each choice does. Do not ask about anything else.
+4. Write `{"repair_id": data.repair_id, "files": [{"path", "take", "content"}]}` to a temporary
+   JSON file outside the project. `take` is `current`, `incoming` or `merged`; `content` only with
+   `merged`. Include every listed path once and no other path.
+5. Run the same command with `--finish <decisions.json>`.
+   - `hive.project-repair-refused`: nothing changed. Correct each entry of `data.problems` as its
+     `fix` says and finish again. For `stale-repair-id`, start again at step 1.
+   - `hive.project-repair-failed`: every byte is back. Correct what the message names, then
+     start again at step 1. If the same message comes back, report it with the backup path.
+   - `hive.project-repaired`: run `hive project sync --target <project-root> --check --output json`,
+     then delete the temporary file.
+6. Report once, also when no question was needed: why the upgrade stopped, which files were merged
+   and how, what was kept, and the path in `data.backup`.
+
+`repair_id` proves only that the decisions fit the current files. This repair never uses
+`--confirm` or `--approve-protected`; files that hold the user's answers or approvals stay as
+they are (`data.kept_as_is`). Never delete the upgrade journal, claim folders or records by hand.
 
 ## Combined customized Skills
 
