@@ -2314,9 +2314,8 @@ fn reconcile_preclaim_quarantine(
             claim_directory_path(relative)?.display()
         )));
     }
-    if !entries.is_empty() {
-        return Ok(false);
-    }
+    // The file already has its prior bytes: an older Hive's recovery stopped here (OV170-305).
+    remove_staged_replacement(claim, relative)?;
     drop(claim.quarantine.take());
     claim
         .parent
@@ -2425,7 +2424,9 @@ fn reconcile_creation_claim(
         })
 }
 
-fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), UpdateError> {
+/// Remove the staged new bytes of an interrupted change. They are Hive's own copy, whole or cut
+/// short, and are never needed once the file keeps its prior bytes (OV170-305).
+fn remove_staged_replacement(claim: &CasClaim, relative: &Path) -> Result<(), UpdateError> {
     let quarantine = claim
         .quarantine
         .as_ref()
@@ -2433,7 +2434,7 @@ fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), Up
     match quarantine.symlink_metadata("replacement.bin") {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
             quarantine.remove_file("replacement.bin").map_err(|error| {
-                post_claim_error(&claim, relative, "remove replacement staging file", error)
+                post_claim_error(claim, relative, "remove replacement staging file", error)
             })?;
         }
         Ok(_) => {
@@ -2445,13 +2446,22 @@ fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), Up
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(post_claim_error(
-                &claim,
+                claim,
                 relative,
                 "inspect replacement staging file",
                 error,
             ))
         }
     }
+    Ok(())
+}
+
+fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), UpdateError> {
+    remove_staged_replacement(&claim, relative)?;
+    let quarantine = claim
+        .quarantine
+        .as_ref()
+        .expect("live CAS claim retains its quarantine");
     quarantine.remove_file("claimed.bin").map_err(|error| {
         post_claim_error(&claim, relative, "remove reconciled claimed path", error)
     })?;
@@ -2981,6 +2991,8 @@ fn restore_claim_nonoverwriting(claim: &mut CasClaim, relative: &Path) -> Result
                 claim.recovery_path.display()
             ))
         })?;
+    // Before the claimed copy goes: a stop in between leaves a state recovery already finishes.
+    remove_staged_replacement(claim, relative)?;
     quarantine.remove_file("claimed.bin").map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "project upgrade claim restored at {}, but claim cleanup failed; claimed bytes remain recoverable at {}: {error}",
@@ -4482,6 +4494,131 @@ mod tests {
             .join(claim_recovery_path(Path::new(relative)).expect("claim path"))
             .exists());
         assert!(!temporary.path().join(JOURNAL_PATH).exists());
+    }
+
+    /// A journal for one modified file, as an upgrade leaves it when it stops part-way.
+    fn write_modify_journal(root: &Path, relative: &str, before: &[u8], after: &[u8]) {
+        let journal = sign_journal(UpgradeJournal {
+            schema_version: 1,
+            transaction_id: "upgrade-interrupted".to_owned(),
+            plan_digest: sha256_digest(b"plan"),
+            backup_root: ".hive/backups/project-upgrade/upgrade-interrupted".to_owned(),
+            changes: vec![JournalChange {
+                path: relative.to_owned(),
+                claim_path: claim_recovery_path(Path::new(relative))
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                before_digest: Some(sha256_digest(before)),
+                after_digest: Some(sha256_digest(after)),
+                backup_path: Some("files/0000.bin".to_owned()),
+            }],
+            journal_digest: String::new(),
+        })
+        .unwrap();
+        fs::create_dir_all(root.join(".hive/runtime")).unwrap();
+        fs::write(root.join(JOURNAL_PATH), canonical_json(&journal).unwrap()).unwrap();
+    }
+
+    /// Stop between staging the new bytes and publishing them: the file is in `claimed.bin`,
+    /// `replacement.bin` holds the staged bytes and nothing is at the project path.
+    fn interrupt_before_publication(root: &Path, relative: &str, staged: &[u8]) -> PathBuf {
+        let target = target_dir(root);
+        drop(claim_destination(&target, Path::new(relative), None).unwrap());
+        let folder = root.join(claim_directory_path(Path::new(relative)).unwrap());
+        fs::write(folder.join("replacement.bin"), staged).unwrap();
+        folder
+    }
+
+    /// OV170-305: the staged bytes may be whole or cut short by the interruption.
+    #[test]
+    fn recovery_restores_a_claim_that_still_holds_the_staged_replacement() {
+        for staged in [&b"after\n"[..], &b"af"[..]] {
+            let temporary = tempdir().unwrap();
+            let root = temporary.path();
+            let relative = ".agents/directives/test.md";
+            fs::create_dir_all(root.join(".agents/directives")).unwrap();
+            fs::write(root.join(relative), b"before\n").unwrap();
+            write_modify_journal(root, relative, b"before\n", b"after\n");
+            let folder = interrupt_before_publication(root, relative, staged);
+            assert!(!root.join(relative).exists());
+
+            let result = recover(&target_dir(root)).expect("one recovery finishes");
+
+            assert_eq!(result.code, "hive.project-upgrade-recovered");
+            assert_eq!(fs::read(root.join(relative)).unwrap(), b"before\n");
+            assert!(!folder.exists());
+            assert!(!root.join(JOURNAL_PATH).exists());
+        }
+    }
+
+    /// OV170-305: an older Hive's failed `--recover` put the file back but left the staged
+    /// bytes, and every later recovery then reported a conflict.
+    #[test]
+    fn recovery_finishes_what_an_older_failed_recovery_left() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path();
+        let relative = ".agents/directives/test.md";
+        fs::create_dir_all(root.join(".agents/directives")).unwrap();
+        fs::write(root.join(relative), b"before\n").unwrap();
+        write_modify_journal(root, relative, b"before\n", b"after\n");
+        let folder = root.join(claim_directory_path(Path::new(relative)).unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("replacement.bin"), b"after\n").unwrap();
+
+        let result = recover(&target_dir(root)).expect("the leftover is cleaned");
+
+        assert_eq!(result.code, "hive.project-upgrade-recovered");
+        assert_eq!(fs::read(root.join(relative)).unwrap(), b"before\n");
+        assert!(!folder.exists());
+        assert!(!root.join(JOURNAL_PATH).exists());
+    }
+
+    /// OV170-305: the first run finishes an interrupted upgrade by itself. When it cannot, it
+    /// names the real reason and leaves the project byte-equal.
+    #[test]
+    fn the_first_run_finishes_an_interrupted_upgrade_or_names_why_not() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("interrupted");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let home = root.join("home");
+        let backups = home.join("hive-backups");
+        let relative = read_base_ledger(&target_dir(&project), None)
+            .unwrap()
+            .unwrap()
+            .files
+            .iter()
+            .find(|file| file.kind == "directive")
+            .unwrap()
+            .path
+            .clone();
+        let before = fs::read(project.join(&relative)).unwrap();
+        write_modify_journal(&project, &relative, &before, b"after\n");
+        let folder = interrupt_before_publication(&project, &relative, b"after\n");
+
+        fs::write(project.join(&relative), b"written since\n").unwrap();
+        let blocked = snapshot(&project);
+        let failed = first_run_project(&project, &home, &backups);
+        assert!(
+            matches!(&failed, FirstRunProject::Failed { reason } if reason.contains("third digest")),
+            "{failed:?}"
+        );
+        assert_eq!(snapshot(&project), blocked);
+
+        fs::remove_file(project.join(&relative)).unwrap();
+        let converted = first_run_project(&project, &home, &backups);
+        assert!(
+            matches!(
+                converted,
+                FirstRunProject::Migrated | FirstRunProject::Rebuilt
+            ),
+            "{converted:?}"
+        );
+        assert!(!needs_first_run(&project));
+        assert!(!folder.exists());
+        assert!(!project.join(JOURNAL_PATH).exists());
     }
 
     #[test]
