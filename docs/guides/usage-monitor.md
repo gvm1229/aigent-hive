@@ -255,19 +255,41 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 
 ### 백그라운드 측정의 도구별 범위(OV170-251)
 
-백그라운드 측정은 Codex만 직접 측정. 다른 도구는 세션이 실행 중에 Hive에 넘긴 마지막 값(`.hive/runtime/usage-readings/tools/<도구>.json`)을 60초마다 확인. Codex 앱이 꺼져 있어도 계속 확인.
+백그라운드 측정은 Codex만 직접 측정. 다른 도구는 세션이 실행 중에 Hive에 넘긴 마지막 값(`.hive/runtime/usage-readings/tools/<도구>.json`)을 60초마다 확인. Codex가 꺼져 있어도 계속 확인. 백그라운드 측정 켜기에 Codex 설치는 불필요, 고른 호스트 하나의 같은 버전 설치 기록이면 충분(OV170-232).
 
-| 도구 | 백그라운드 측정이 하는 일 | 할 수 없는 일과 이유 |
-| --- | --- | --- |
-| Codex | 15초마다 직접 측정 | - |
-| Claude Code | 마지막 값이 하한 이하이면 알림, 초기화 시각 경과 표시 | 세션이 없는 동안의 새 측정. 재려면 Claude 구독 로그인이 필요한데, Hive는 그 로그인의 Anthropic 앱 밖 사용 금지 |
-| Antigravity | 마지막 값이 하한 이하이면 알림, 초기화 시각 경과 표시 | 세션이 없는 동안의 새 측정. Hive는 `agy`를 자동으로 실행하지 않고, `agy usage --json`의 답에는 계정·대화 번호 부재. IDE의 값 전달 부재 |
+| 도구 | Windows | macOS·Linux | 할 수 없는 일과 이유 |
+| --- | --- | --- | --- |
+| Codex | 이 사용자의 Codex 데스크톱 앱 실행 중 15초마다 직접 측정 | 이 사용자의 `codex` 프로그램(CLI 또는 데스크톱 앱) 실행 중 15초마다 직접 측정 | Windows: 앱 없이 쓰는 Codex CLI 세션의 측정. 이유: 설치된 데스크톱 앱 패키지로 사용 여부 판단. 공통: `codex` 명령을 찾지 못하면 측정 불가(등록 때 저장한 `PATH` 사용) |
+| Claude Code | 마지막 값이 하한 이하이면 알림, 초기화 시각 경과 표시 | Windows와 동일 | 세션이 없는 동안의 새 측정. 재려면 Claude 구독 로그인이 필요한데, Hive는 그 로그인의 Anthropic 앱 밖 사용 금지 |
+| Antigravity | 마지막 값이 하한 이하이면 알림, 초기화 시각 경과 표시 | Windows와 동일 | 세션이 없는 동안의 새 측정. Hive는 `agy`를 자동으로 실행하지 않고, `agy usage --json`의 답에는 계정·대화 번호 부재. IDE의 값 전달 부재 |
+
+- Codex를 Hive 호스트로 고르지 않은 사용자: 실행 중인 Codex를 측정하지만 값의 저장과 알림 없음(상태 `not-selected`)
+- Codex의 측정 조건: `hive usage monitor status`의 `providers` 중 Codex 항목 `measured_while`에 운영체제별 조건과 이유 표시
+
+### 운영체제별 자동 시작(OV170-232)
+
+백그라운드 측정 프로그램(모니터)은 로그인 때 시작, 한 사용자 폴더에 하나만 실행, 실패 종료 뒤 다시 시작. 세션을 멈추는 일은 어느 운영체제에서도 없음([ADR-0032](../decisions/ADR-0032-usage-monitor-only.md)).
+
+| 운영체제 | 자동 시작 방식 | 등록 위치 | 실패 뒤 다시 시작 | 켤 수 없는 경우 |
+| --- | --- | --- | --- | --- |
+| Windows | 작업 스케줄러의 로그온 작업 | 작업 이름 `AigentHive-UsageMonitor-<16자리>` | 1분 간격 3회 | - |
+| macOS | launchd 사용자 에이전트 | `~/Library/LaunchAgents/com.aigent-hive.usage-monitor.<16자리>.plist` | 60초 뒤, 횟수 제한 없음 | 그래픽 로그인 세션이 없는 사용자(SSH 접속만 있는 Mac) |
+| Linux | systemd 사용자 단위 | `~/.config/systemd/user/aigent-hive-usage-monitor-<16자리>.service`와 `default.target.wants`의 링크 | 60초 뒤, 10분 안에 시작 4회까지 | systemd 사용자 세션이 없는 환경(systemd를 켜지 않은 WSL, 컨테이너, systemd 없는 배포판) |
+
+- 켤 수 없는 경우의 동작: 켜기 거부와 이유 표시(미리 보기의 `autostart.reason`, 설정 질문의 안내). 다른 자동 시작 방식으로의 대체 없음
+- 그때 남는 기능: 세션이 실행 중일 때의 측정과 알림(호스트 훅, `hive usage check`). 없는 것은 세션이 없는 동안의 하한·초기화 알림
+- Linux에서 켜는 방법: WSL은 `/etc/wsl.conf`의 `[boot]`에 `systemd=true`. 로그인하지 않은 동안에도 실행하려면 `loginctl enable-linger <사용자>`
+- 등록 파일의 소유 확인: Hive가 쓴 내용과 저장된 `PATH` 값만 다른 파일만 Hive의 것으로 판단. 같은 이름의 다른 파일은 시작·삭제하지 않고 켜기 거부
+- 끄기(`hive usage monitor disable`): 실행 중인 모니터 종료, 등록 파일과 링크 삭제. 남는 것은 `~/.hive/runtime/usage-monitor/`의 선택·기록·고정 실행 파일
+- 저장하는 `PATH`: 켜기를 실행한 셸의 `PATH`. launchd와 systemd는 셸 설정을 읽지 않으므로, 이 값이 없으면 `codex`를 찾지 못함. `codex` 설치 위치를 바꾼 뒤에는 끄고 다시 켜기
+- 멈춘 모니터를 다시 시작하는 명령: macOS `launchctl kickstart gui/$(id -u)/com.aigent-hive.usage-monitor.<16자리>`, Linux `systemctl --user start aigent-hive-usage-monitor-<16자리>.service`. 세션 시작 안내 한 줄에 같은 명령 표시
+- macOS·Linux의 실행 확인 근거와 실제 컴퓨터에서 남은 확인: [구현 기록](../research/overhaul/OV170-232.md)
 
 - 표시: `hive usage monitor status`의 `providers`에 도구마다 상태(`above-floor`·`below-floor`·`stale`·`no-value`·`unknown`·`not-selected`), 마지막 값의 시각·나이, 한도별 잔여량과 초기화 경과 여부, 할 수 없는 일의 이유(`limitation`), 한 문장 요약(`summary`)
 - 알림: 훅과 같은 기록(`notices.json`)을 사용. 같은 하한 도달의 알림은 먼저 본 쪽이 1회. 규칙과 문구는 아래 "Discord 알림"
 - 15분이 지난 값: 표시만 하고 알림 0건
 - 새 제공자 접속, 호스트 프로그램 실행, 로그인 파일 읽기 없음. 작업 중단 없음
-- 제외: Claude만 쓰는 사용자의 백그라운드 측정 켜기(지금은 Codex 설치 필요), macOS·Linux(OV170-232)
+- 제외: 세션이 없는 동안의 Claude Code·Antigravity 새 측정(위 표의 이유)
 
 ### 갱신 중 백그라운드 측정과 옛 켜기 기록(OV170-249, OV170-250)
 

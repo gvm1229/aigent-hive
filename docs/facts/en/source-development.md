@@ -9,7 +9,7 @@ summary: "Source work uses Rust stable, Python conformance, and PowerShell 7 onl
 tags: [development, toolchain]
 aliases: ["Development dependencies"]
 sources:
-  - "repo:docs/guides/development.md#sha256:3638347f33a0e33a58e14b568a2e8eab2b36c3c01dffacc21e0ccc74a4164b18"
+  - "repo:docs/guides/development.md#sha256:a83fb2eb3818e1bd8c9e6c96a893c1445e368142456625833b1681c767de674c"
 links: [crate-ownership, usage-monitor-targets]
 reviewed_revision: "git:3dd17aa264523dabaaf4e39ac0836451aa7e9edc"
 status: active
