@@ -188,8 +188,8 @@ class Phase6StaticContracts(unittest.TestCase):
             workflow["concurrency"],
             {
                 "group": "ci-${{ github.workflow }}-${{ github.event_name }}-"
-                         "${{ github.event_name == 'push' && github.sha || github.head_ref }}",
-                "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+                         "${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}",
+                "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
             },
         )
         jobs = workflow["jobs"]
@@ -216,7 +216,7 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
+            ["changes", "quick", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
              "platform-unit", "transfer-consume"],
         )
         self.assertIn("--require-cross-os", str(jobs["transfer-consume"]["steps"]))
