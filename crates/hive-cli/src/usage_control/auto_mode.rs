@@ -29,6 +29,10 @@ pub(crate) struct AutoView {
     /// The user's answer to "does this host's plan have a 5-hour limit", when given.
     pub(crate) five_hour_limit: Option<bool>,
     pub(crate) relayed_max_slots: u8,
+    /// Off when the user switched usage advice off (OV170-298).
+    pub(crate) advice: bool,
+    /// Off when the user switched the automatic work limit off.
+    pub(crate) automatic_limit: bool,
 }
 
 impl AutoView {
@@ -52,6 +56,8 @@ impl AutoView {
             five_hour_threshold: threshold,
             five_hour_limit: None,
             relayed_max_slots: DEFAULT_RELAYED_MAX_SLOTS,
+            advice: true,
+            automatic_limit: true,
         }
     }
 
@@ -70,6 +76,8 @@ impl AutoView {
                 (selected.as_str() == host).then_some(windows.five_hour_limit)
             }),
             relayed_max_slots: prefs.relayed_max_slots.unwrap_or(DEFAULT_RELAYED_MAX_SLOTS),
+            advice: prefs.advice_on(),
+            automatic_limit: prefs.automatic_limit_on(),
         }
     }
 
@@ -410,7 +418,7 @@ pub(super) fn attach(
         let current = snapshot.is_some_and(|snapshot| {
             now.saturating_sub(snapshot.measured_at) <= STALE_AFTER_SECONDS
         });
-        if let Some(advice) = recommend(decision, now, korean).filter(|_| current) {
+        if let Some(advice) = recommend(decision, now, korean).filter(|_| current && view.advice) {
             let line = advice.line();
             data["auto_notice"] = json!(line);
             if code == "hive.usage-allowed" {

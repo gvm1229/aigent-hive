@@ -10,7 +10,7 @@ tags: [project, setup, usage]
 aliases: ["사용량 알림 기준", "프로젝트 사용량 기준"]
 sources:
   - "repo:docs/decisions/ADR-0012-global-onboarding-shared-index.md#sha256:dea6123b7b193eb760a37b198566f9318d868fd7035491ac10756de0d4315530"
-  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:54f5bb0b0acc2caa1c2e2b9c752b26be2e2ba8a4d225912512fc34fb194e0ff8"
+  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:81d48339d0dac0a33f64dccfe576588dbcb909bfed9a1a0deb76d2fb34230f21"
 links: [global-onboarding, usage-monitor-targets, usage-sensor-policy]
 reviewed_revision: "git:ced55f4d0b18b259c9b43e0f9622b6d617a65737"
 status: active
