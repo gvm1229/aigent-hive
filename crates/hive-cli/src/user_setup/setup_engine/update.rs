@@ -380,6 +380,7 @@ fn complete_bound<R: BufRead, W: Write>(
         restart.questions,
         mode,
     );
+    settle_user_edits(&root, &cap, selected, legacy_parent.is_some())?;
     let before = super::update_summary::baseline(&root, config.as_ref());
     let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
@@ -421,6 +422,59 @@ fn complete_bound<R: BufRead, W: Write>(
         (before.as_ref(), prior_version.as_deref()),
         application,
     )
+}
+
+/// OV170-309: before any setting or host changes, list what the user changed in Hive's own
+/// installed files, so the update always ends with the program, settings and hosts in step.
+fn settle_user_edits(
+    root: &Path,
+    cap: &cap_std::fs::Dir,
+    selected: Route,
+    legacy_parent: bool,
+) -> Result<(), SetupError> {
+    // These routes only ask or report, so they change nothing.
+    if selected == Route::NeedsInput || (legacy_parent && selected == Route::PreserveDraft) {
+        return Ok(());
+    }
+    // An older parent already holds the setup lock.
+    let _lease = if legacy_parent {
+        None
+    } else {
+        Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
+    };
+    crate::user_install::user_edits::settle(root, cap).map_err(SetupError::Conflict)
+}
+
+/// OV170-309: every result names the changed files that still wait to be merged, and links the
+/// help section about them.
+fn with_user_edits(root: &Path, language: InterfaceLanguage, result: &mut ActionResult) {
+    let Some(edits) = crate::user_install::open_user_root_for_setup(root)
+        .ok()
+        .and_then(|cap| crate::user_install::user_edits::report(&cap))
+    else {
+        return;
+    };
+    if !result.message.ends_with(['.', '!', '?']) {
+        result.message.push('.');
+    }
+    result.message.push(' ');
+    result
+        .message
+        .push_str(&crate::user_install::user_edits::sentence(
+            &edits,
+            language == InterfaceLanguage::Ko,
+        ));
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["user_edits"] = edits;
+    // A failed update stopped for its own reason and keeps that link.
+    if result.exit_code == 0 {
+        data["help_url"] = json!(crate::update_help::help_url_here(
+            None,
+            Some(env!("CARGO_PKG_VERSION")),
+            crate::user_install::user_edits::HELP_CODE,
+            result.status,
+        ));
+    }
 }
 
 /// How the update restarts after an unfinished operation it cannot resume.
@@ -715,6 +769,7 @@ fn finish_result<R: BufRead, W: Write>(
         }
         rename_sub_function_settings(root, terminal.language, &mut result);
     }
+    with_user_edits(root, terminal.language, &mut result);
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
 }
 
@@ -1503,6 +1558,51 @@ mod tests {
         assert_eq!(data["lifecycle_answers_reused"], false);
         let plain = with_fresh_start_notice(completed(), false, InterfaceLanguage::En);
         assert_eq!(plain.message, "done");
+    }
+
+    /// OV170-309: a waiting change is named in every result, with the conflict section's link after
+    /// a success, and the suggested command holds no Windows verbatim prefix.
+    #[test]
+    fn every_result_names_the_waiting_user_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let path = ".hive/marketplaces/antigravity/plugins/aigent-hive/skills/ship/SKILL.md";
+        let folder = root.path().join(".hive/backups/user-edits");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("record.json"),
+            serde_json::to_vec(&json!({"schema_version":1,"files":[{"host":"antigravity",
+                "path":path,"original_digest":"sha256:00","edited_digest":"sha256:11",
+                "waiting":true,"in_place":true}]}))
+            .unwrap(),
+        )
+        .unwrap();
+        for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+            for exit_code in [0, 5] {
+                let mut result = interactive::pending(language, "test");
+                result.exit_code = exit_code;
+                with_user_edits(root.path(), language, &mut result);
+                assert!(result.message.contains(path), "{}", result.message);
+                let data = result.data.unwrap();
+                assert_eq!(data["user_edits"]["count"], 1);
+                assert_eq!(data["user_edits"]["files"][0]["path"], path);
+                assert_eq!(
+                    data["help_url"]
+                        .as_str()
+                        .is_some_and(|url| url.ends_with("#conflict")),
+                    exit_code == 0
+                );
+            }
+        }
+        let empty = tempfile::tempdir().unwrap();
+        let mut quiet = interactive::pending(InterfaceLanguage::En, "test");
+        let before = quiet.message.clone();
+        with_user_edits(empty.path(), InterfaceLanguage::En, &mut quiet);
+        assert_eq!(quiet.message, before);
+        #[cfg(windows)]
+        assert_eq!(
+            crate::update_bridge::resume_command(Path::new(r"\\?\C:\Users\me")),
+            r"hive update --user-root 'C:\Users\me'"
+        );
     }
 
     /// After this build's own update failed (an Antigravity-only user whose plugin folder was

@@ -393,10 +393,12 @@ pub(crate) fn unfinished_line(behind: &[Behind], korean: bool) -> Option<String>
     })
 }
 
-/// The [`lines`] of every pending host and an unfinished update as one text, for a session start.
+/// The [`lines`] of every pending host, an unfinished update and the Hive files the user changed
+/// (OV170-309) as one text, for a session start.
 pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
     let mut lines = lines(&Value::Object(report(user_root)), korean);
     lines.extend(unfinished_line(&behind(user_root), korean));
+    lines.extend(super::user_edits::notice(user_root, korean));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
