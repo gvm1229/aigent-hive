@@ -117,7 +117,8 @@ impl Spec {
             .ok_or_else(|| failure("invalid owned monitor entry name"))?;
         let executable = request["executable"]
             .as_str()
-            .filter(|path| std::path::Path::new(path).is_absolute() && plain(path))
+            // launchd and systemd take POSIX paths, whatever system this program was built for.
+            .filter(|path| path.starts_with('/') && plain(path))
             .ok_or_else(|| failure("invalid monitor executable"))?;
         let root = request["arguments"]
             .as_str()
