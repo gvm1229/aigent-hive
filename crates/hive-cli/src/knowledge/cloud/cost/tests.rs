@@ -92,14 +92,8 @@ fn sb22_a_free_plan_still_needs_consent_and_fixes_the_free_tier() {
         assert!(line.contains(PROJECT_NAME), "{line}");
         assert!(line.contains(&judgement.scope), "{line}");
         assert!(!line.contains('<'), "{line}");
-        for costly in [
-            "--size",
-            "--cu",
-            "--backup",
-            "--high-availability",
-            "--disk",
-        ] {
-            assert!(!line.contains(costly), "{line}");
+        for costly in ["size", "cu", "backup", "high-availability", "disk"] {
+            assert!(!line.contains(&format!("--{costly}")), "{line}");
         }
         assert_eq!(
             line.contains("--tier M0"),
@@ -179,7 +173,7 @@ fn sb25_only_listed_commands_pass() {
     let refused: &[(CloudProvider, &[&str])] = &[
         (Neon, &[]),
         (Neon, &["orgs", "list"]),
-        (Neon, &["orgs", "list", "--output", "json", "--cu"]),
+        (Neon, &["orgs", "list", "--output", "json", "--help"]),
         (Neon, &["projects", "create", "--name", PROJECT_NAME]),
         (Neon, &["projects", "delete", "p1"]),
         (
@@ -227,7 +221,7 @@ fn sb25_values_cannot_smuggle_an_option() {
             "{region}"
         );
     }
-    let odd = judge_neon_organization(r#"[{"id":"--cu","plan":"free"}]"#, "--cu");
+    let odd = judge_neon_organization(r#"[{"id":"--help","plan":"free"}]"#, "--help");
     assert_eq!(
         creation_command(&odd, "aws-ap-southeast-1", true),
         Err(CommandRefusal::InvalidValue)
