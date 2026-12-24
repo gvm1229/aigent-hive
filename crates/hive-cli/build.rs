@@ -48,6 +48,14 @@ fn main() {
     );
     println!("cargo:rerun-if-env-changed=AIGENT_HIVE_PACKAGE_RELEASE_DATE");
     println!("cargo:rustc-env=HIVE_PACKAGE_RELEASE_DATE={package_release_date}");
+    // `knowledge/cloud/mongodb_program.rs` reads it. Only the release build sets it.
+    println!("cargo:rerun-if-env-changed=AIGENT_HIVE_CLOUD_MONGODB_SHA256");
+    if let Ok(digest) = env::var("AIGENT_HIVE_CLOUD_MONGODB_SHA256") {
+        assert!(
+            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "AIGENT_HIVE_CLOUD_MONGODB_SHA256 must be a SHA-256 digest"
+        );
+    }
     write_historical_user_plugin_tables(&manifest_dir);
     let mut policy = Sha256::new();
     for relative in [
