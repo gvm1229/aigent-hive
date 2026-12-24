@@ -68,8 +68,10 @@ USAGE:
                 [--interactive | --non-interactive] [--output json]
 
 The default channel is stable. The test channel requires explicit --channel test.
---confirm accepts only the software update. It does not answer setup questions.
---non-interactive and [--output json] never wait for input.
+--confirm accepts only the software update. It does not answer setup questions,
+so in a terminal the update can still ask and wait.
+--non-interactive and [--output json] never wait for input. An AI agent adds
+--non-interactive --confirm after the user approves the update.
 --interactive requires a terminal and conflicts with non-interactive or JSON output.
 ";
 
@@ -405,7 +407,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     // answers to the setup engine.
     if !interactive && !arguments.confirm {
         return output::needs_input(json_output,
-            "Software update approval is required. Run in a terminal or pass --confirm; no update was installed.");
+            "Software update approval is required. Run in a terminal, or after the user approves pass --non-interactive --confirm; no update was installed.");
     }
     let language = selected_language(&user_root);
     let executable = arguments
