@@ -16,9 +16,10 @@ env:
 
 # Pull requests and branch pushes get separate groups: a develop-to-main PR must not
 # cancel the develop push run that feeds the Develop push gate. Only superseded PR
-# runs are cancelled; every push keeps its own verification.
+# runs are cancelled. Each pushed commit has its own group, because GitHub replaces a waiting
+# run of the same group: every push keeps its own full verification (OV170-287).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.head_ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -26,56 +27,44 @@ jobs:
     name: Classify tracked change risk
     runs-on: ubuntu-latest
     outputs:
-      scope: ${{ steps.classify.outputs.scope }}
-      platform: ${{ steps.classify.outputs.platform }}
+      conformance: ${{ steps.classify.outputs.conformance }}
+      windows: ${{ steps.classify.outputs.windows }}
+      rust: ${{ steps.classify.outputs.rust }}
+      rust_packages: ${{ steps.classify.outputs.rust_packages }}
+      unit: ${{ steps.classify.outputs.unit }}
+      unit_packages: ${{ steps.classify.outputs.unit_packages }}
+      copier: ${{ steps.classify.outputs.copier }}
+      smoke: ${{ steps.classify.outputs.smoke }}
+      transfer: ${{ steps.classify.outputs.transfer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      # scope: documentation or product. platform: full runs the Windows and macOS jobs; skip
-      # leaves them out only when every product path is on the classifier's Linux-only list.
+      # A pull request runs only the tests related to its files; a push runs everything. The
+      # script decides that alone (tests/conformance/test-links.json), and every job below only
+      # reads its outputs. An error in the decision runs everything.
       - id: classify
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
-            echo "scope=product" >>"$GITHUB_OUTPUT"
-            echo "platform=full" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
           if [[ -n "$BASE_SHA" ]]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           python3 scripts/ci/classify-changes.py --event "$GITHUB_EVENT_NAME" --base "$BASE_SHA" \
-            --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-
-  documentation:
-    name: Documentation-only conformance
-    needs: changes
-    if: needs.changes.outputs.scope == 'documentation'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: requirements-conformance.txt
-      - run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
-      - run: python scripts/test-artifacts.py run --purpose 'CI 문서 lane' --path target/debug --command python scripts/test-lanes.py --lane documentation
+            --base-ref "$BASE_REF" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
   rust:
     # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
-    name: Rust (Linux full · ${{ matrix.shard }}/${{ matrix.total }})
+    name: Rust (Linux · ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product'
+    if: needs.changes.outputs.rust != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-        total: [2]
+        shard: ${{ fromJSON(needs.changes.outputs.rust) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,47 +75,40 @@ jobs:
           components: clippy,rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' && matrix.shard == 1 }}
-      - if: matrix.shard == 1
+          save-if: ${{ github.event_name == 'push' && startsWith(matrix.shard, '1/') }}
+      - if: startsWith(matrix.shard, '1/')
         run: cargo fmt --all --check
-      - if: matrix.shard == 1
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - if: startsWith(matrix.shard, '1/')
+        run: cargo clippy ${{ needs.changes.outputs.rust_packages }} --all-targets --all-features --locked -- -D warnings
       - env:
-          HIVE_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+          HIVE_TEST_SHARD: ${{ matrix.shard }}
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
-        run: python scripts/test-artifacts.py run --purpose 'CI Rust 전체 단위 시험' --path target/debug --command cargo test --workspace --all-targets --all-features --locked
+        run: python scripts/test-artifacts.py run --purpose 'CI Rust 전체 단위 시험' --path target/debug --command cargo test ${{ needs.changes.outputs.rust_packages }} --all-targets --all-features --locked
 
   conformance:
-    # Each module runs in exactly one shard of its lane, and in parallel processes inside the
-    # job. test_ci_pipeline.py proves that the shards below cover every lane completely. A
-    # product run starts 20 jobs at once, the limit of a free GitHub account.
-    name: Conformance (Linux · ${{ matrix.lane }} · ${{ matrix.shard }}/${{ matrix.total }})
+    # Each module runs in exactly one shard, and in parallel processes inside the job.
+    # test_ci_pipeline.py proves that the complete matrix covers every lane. A complete run
+    # starts 20 jobs at once, the limit of a free GitHub account.
+    name: Conformance (Linux · ${{ matrix.name }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product'
+    if: needs.changes.outputs.conformance != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { lane: documentation, shard: 1, total: 1, jobs: 1 }
-          - { lane: security, shard: 1, total: 1, jobs: 4 }
-          - { lane: contract, shard: 1, total: 4, jobs: 4 }
-          - { lane: contract, shard: 2, total: 4, jobs: 4 }
-          - { lane: contract, shard: 3, total: 4, jobs: 4 }
-          - { lane: contract, shard: 4, total: 4, jobs: 4 }
-          - { lane: integration, shard: 1, total: 2, jobs: 4 }
-          - { lane: integration, shard: 2, total: 2, jobs: 4 }
-          - { lane: release, shard: 1, total: 1, jobs: 1 }
+        include: ${{ fromJSON(needs.changes.outputs.conformance) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+      - if: matrix.build
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: matrix.build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' && matrix.lane == 'contract' && matrix.shard == 1 }}
+          save-if: ${{ github.event_name == 'push' && matrix.name == 'contract · 1/4' }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
@@ -137,21 +119,23 @@ jobs:
           python -m pip install --disable-pip-version-check
           -r requirements-conformance.txt
       - name: Build conformance CLI
+        if: matrix.build
         run: cargo build --bin hive --all-features --locked
       - name: Select Linux CLI path
+        if: matrix.build
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive" >> "$GITHUB_ENV"
-      - if: matrix.lane == 'integration' && matrix.shard == 1
+      - if: matrix.terminals
         run: python tests/fixtures/interactive-cli/native-core-removal.py
-      - if: matrix.lane == 'integration' && matrix.shard == 1
+      - if: matrix.terminals
         run: python tests/fixtures/interactive-cli/native-core-removal.py npm
-      - if: matrix.lane == 'integration' && matrix.shard == 1
+      - if: matrix.terminals
         name: Check the actually published frozen-updater target
         id: legacy-target
         run: python tests/fixtures/interactive-cli/legacy-target-check.py
-      - if: matrix.lane == 'integration' && matrix.shard == 1 && steps.legacy-target.outputs.ready == 'true'
+      - if: matrix.terminals && steps.legacy-target.outputs.ready == 'true'
         run: python tests/fixtures/interactive-cli/posix-legacy-ci.py --legacy-version 0.13.2-test.1 direct
       - name: Qualify actual setup terminals and noninteractive entrypoints
-        if: matrix.lane == 'integration' && matrix.shard == 1
+        if: matrix.terminals
         shell: python
         run: |
           from pathlib import Path
@@ -163,28 +147,28 @@ jobs:
                   "--language", language, "--user-root", str(fixture / "user"),
                   "--result", str(fixture / "results.json")], check=True)
       - name: Run complete named conformance inventory
-        run: python scripts/test-artifacts.py run --purpose "CI conformance ${{ matrix.lane }} lane ${{ matrix.shard }}/${{ matrix.total }}" --path target/debug --command python scripts/test-lanes.py --lane ${{ matrix.lane }} --shard ${{ matrix.shard }}/${{ matrix.total }} --jobs ${{ matrix.jobs }}
+        if: matrix.select != ''
+        run: python scripts/test-artifacts.py run --purpose "CI conformance ${{ matrix.name }}" --path target/debug --command python scripts/test-lanes.py ${{ matrix.select }} --shard ${{ matrix.shard }} --jobs ${{ matrix.jobs }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: test-results-${{ matrix.lane }}-${{ matrix.shard }}
+          name: test-results-conformance-${{ strategy.job-index }}
           path: tests/results/runs/*.md
           if-no-files-found: warn
 
   conformance-windows:
     # Windows writes CRLF text and resolves `python` differently, so the upgrade, sync and
-    # setup validation conformance also runs here on every platform-relevant product PR
+    # setup validation conformance also runs here for every platform-relevant change
     # (OV170-091), with the upgrade contract (U1-U9) and static contracts (OV170-224 item 7).
     # scripts/test-lanes.py gives each module to one shard and runs it in parallel processes.
-    name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }}/${{ matrix.total }})
+    name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    if: needs.changes.outputs.windows != '[]'
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-        total: [2]
+        include: ${{ fromJSON(needs.changes.outputs.windows) }}
     env:
       # Hive prints UTF-8; without this, Python decodes child output with the ANSI code page.
       PYTHONUTF8: "1"
@@ -197,7 +181,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' && matrix.shard == 1 }}
+          save-if: ${{ github.event_name == 'push' && startsWith(matrix.shard, '1/') }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
@@ -214,26 +198,20 @@ jobs:
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive.exe" >> "$GITHUB_ENV"
       - name: Run upgrade, sync and setup validation conformance
         run: >-
-          python scripts/test-artifacts.py run --purpose "CI Windows 갱신·맞추기·설정 검증 적합성 ${{ matrix.shard }}/${{ matrix.total }}"
-          --path target/debug --command python scripts/test-lanes.py --shard ${{ matrix.shard }}/${{ matrix.total }} --jobs 4 --modules
-          tests.conformance.integration.test_project_sync
-          tests.conformance.integration.test_project_lifecycle
-          tests.conformance.release.test_historical_project_bases
-          tests.conformance.contracts.test_setup
-          tests.conformance.contracts.test_sync_upstream
-          tests.conformance.contracts.test_upgrade_contract
-          tests.conformance.contracts.test_static_contracts
+          python scripts/test-artifacts.py run --purpose "CI Windows 갱신·맞추기·설정 검증 적합성 ${{ matrix.shard }}"
+          --path target/debug --command python scripts/test-lanes.py --shard ${{ matrix.shard }} --jobs 4 --modules
+          ${{ matrix.modules }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: test-results-windows-conformance-${{ matrix.shard }}
+          name: test-results-windows-conformance-${{ strategy.job-index }}
           path: tests/results/runs/*.md
           if-no-files-found: warn
 
   copier:
     name: Contract and Copier conformance
     needs: changes
-    if: needs.changes.outputs.scope == 'product'
+    if: needs.changes.outputs.copier == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -296,7 +274,7 @@ jobs:
   platform-smoke:
     name: Platform smoke (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -371,16 +349,15 @@ jobs:
 
   platform-unit:
     # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
-    name: Platform unit tests (${{ matrix.os }} · ${{ matrix.shard }}/${{ matrix.total }})
+    name: Platform unit tests (${{ matrix.os }} · ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    if: needs.changes.outputs.unit != '[]'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        shard: [1, 2, 3]
-        total: [3]
+        shard: ${{ fromJSON(needs.changes.outputs.unit) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
@@ -388,25 +365,25 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' && matrix.shard == 1 }}
+          save-if: ${{ github.event_name == 'push' && startsWith(matrix.shard, '1/') }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
       - env:
-          HIVE_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+          HIVE_TEST_SHARD: ${{ matrix.shard }}
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
-        run: python scripts/test-artifacts.py run --purpose "플랫폼 파일 처리·설치·갱신 단위 시험 ${{ matrix.shard }}/${{ matrix.total }}" --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked
+        run: python scripts/test-artifacts.py run --purpose "플랫폼 파일 처리·설치·갱신 단위 시험 ${{ matrix.shard }}" --path target/debug --command cargo test ${{ needs.changes.outputs.unit_packages }} --locked
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: platform-unit-${{ runner.os }}-${{ matrix.shard }}
+          name: platform-unit-${{ runner.os }}-${{ strategy.job-index }}
           path: tests/results/runs/*.md
           retention-days: 7
 
   transfer-produce:
     name: Transfer producer (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    if: needs.changes.outputs.transfer == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -472,14 +449,14 @@ jobs:
             tests/work/transfer-consumer/receipt.json
             tests/results/runs/*.md
 
-  # The one required check. A lane the classifier left out must be `skipped`; any other
-  # result of a left-out lane, or anything but `success` of a required lane, fails the gate.
+  # The one required check. The classifier selects each job or leaves it out. A selected job must
+  # succeed and a job left out must be `skipped`; every other result fails the gate, and so does
+  # a failed or missing classification.
   protected-merge-gate:
     name: ${{ github.event_name == 'pull_request' && 'Protected merge gate' || 'Develop push gate' }}
     if: always()
     needs:
       - changes
-      - documentation
       - rust
       - conformance
       - conformance-windows
@@ -489,50 +466,51 @@ jobs:
       - transfer-consume
     runs-on: ubuntu-latest
     env:
-      SCOPE: ${{ needs.changes.outputs.scope }}
-      PLATFORM_SCOPE: ${{ needs.changes.outputs.platform }}
-      DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
-      RUST_RESULT: ${{ needs.rust.result }}
-      CONFORMANCE_RESULT: ${{ needs.conformance.result }}
-      CONFORMANCE_WINDOWS_RESULT: ${{ needs.conformance-windows.result }}
-      COPIER_RESULT: ${{ needs.copier.result }}
-      PLATFORM_RESULT: ${{ needs.platform-smoke.result }}
-      PLATFORM_UNIT_RESULT: ${{ needs.platform-unit.result }}
-      TRANSFER_RESULT: ${{ needs.transfer-consume.result }}
+      CHANGES: ${{ needs.changes.result }}
+      RUST: ${{ needs.changes.outputs.rust != '[]' }} ${{ needs.rust.result }}
+      CONFORMANCE: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.conformance.result }}
+      CONFORMANCE_WINDOWS: ${{ needs.changes.outputs.windows != '[]' }} ${{ needs.conformance-windows.result }}
+      COPIER: ${{ needs.changes.outputs.copier }} ${{ needs.copier.result }}
+      PLATFORM_SMOKE: ${{ needs.changes.outputs.smoke }} ${{ needs.platform-smoke.result }}
+      PLATFORM_UNIT: ${{ needs.changes.outputs.unit != '[]' }} ${{ needs.platform-unit.result }}
+      TRANSFER: ${{ needs.changes.outputs.transfer }} ${{ needs.transfer-consume.result }}
     steps:
       - name: Require the risk-matched verification result
         shell: bash
         run: |
-          echo "scope=$SCOPE platform=$PLATFORM_SCOPE"
-          env | grep '_RESULT=' | sort
-          case "$SCOPE" in
-            documentation)
-              test "$DOCUMENTATION_RESULT" = success
-              ;;
-            product)
-              test "$RUST_RESULT" = success
-              test "$CONFORMANCE_RESULT" = success
-              test "$COPIER_RESULT" = success
-              case "$PLATFORM_SCOPE" in
-                full)
-                  test "$CONFORMANCE_WINDOWS_RESULT" = success
-                  test "$PLATFORM_RESULT" = success
-                  test "$PLATFORM_UNIT_RESULT" = success
-                  test "$TRANSFER_RESULT" = success
-                  ;;
-                skip)
-                  # Not required for this change set: the jobs must not have run at all.
-                  test "$CONFORMANCE_WINDOWS_RESULT" = skipped
-                  test "$PLATFORM_RESULT" = skipped
-                  test "$PLATFORM_UNIT_RESULT" = skipped
-                  test "$TRANSFER_RESULT" = skipped
-                  ;;
-                *)
-                  exit 2
-                  ;;
-              esac
-              ;;
-            *)
-              exit 2
-              ;;
-          esac
+          status=0
+          echo "classification: $CHANGES"
+          test "$CHANGES" = success || status=1
+          for job in RUST CONFORMANCE CONFORMANCE_WINDOWS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
+            case "${!job}" in
+              "true success"|"false skipped") echo "pass $job (selected, result): ${!job}" ;;
+              *) echo "FAIL $job (selected, result): ${!job}"; status=1 ;;
+            esac
+          done
+          exit "$status"
+
+  # Pull requests run only related tests, so a failed full run of `develop` must not stay unseen.
+  # It keeps one issue open until the newest `develop` commit passes, and release.yml refuses
+  # a test build of a commit whose full run did not pass.
+  develop-full-run:
+    name: Report the develop full run
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: protected-merge-gate
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Create, update or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_RESULT: ${{ needs.protected-merge-gate.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          python3 scripts/ci/develop-full-run.py report --sha "$GITHUB_SHA"
+          --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" --gate-result "$GATE_RESULT"
