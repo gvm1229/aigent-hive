@@ -875,6 +875,10 @@
       "text": "Accept `evaluated=true` with `outcome=authorized`; `outcome=disabled`, `evaluated=false`,"
     },
     {
+      "path": "harness/skills/usage-monitor/SKILL.md",
+      "text": "- It never stops a session or refuses work the user asked for; only new automatic work is held back."
+    },
+    {
       "path": "harness/skills/user-setup/SKILL.md",
       "text": "question catalog, defaults, validation, preview, application and recovery; you ask and apply."
     },
@@ -968,7 +972,7 @@
     },
     {
       "path": "harness/skills/wrap-up/SKILL.md",
-      "text": "Calling this Skill grants no new authority: approval-required actions stay approval-required. A"
+      "text": "Calling this Skill grants no new authority: approval-required actions stay approval-required."
     },
     {
       "path": "harness/skills/wrap-up/SKILL.md",

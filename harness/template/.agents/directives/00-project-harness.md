@@ -24,7 +24,7 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 - Use Hive-enabled mode only with a working executable and this host's existing local setup.
   Let the owning command validate its configuration and authority. Never treat a version string
   or the project's recorded primary host as proof of setup, capability, or consent.
-- A failed command, inaccessible executable, malformed setup, unknown state, usage halt, or
+- A failed command, inaccessible executable, malformed setup, unknown state, or
   missing checker for a locally approved protection is an error or protected stop, not evidence
   of non-installation. Stop the affected protected action and report the reason. Do not switch
   modes to retry a denied action, disable a hook, erase state, or bypass an existing bound run.
@@ -80,7 +80,7 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 - Before marking a whole Goal or task `blocked`, require no independent agent-owned criterion.
   Keep a partial host, fixture, test, stale-reference, or evidence failure attached to its criterion
   and continue the rest.
-- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, a usage halt, or
+- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, observed quota exhaustion, or
   completed criteria. User cancel or interrupt takes priority and permits immediate stop.
 - Hive hooks may return only their bounded approved result. They never mutate the host Goal, task,
   or canonical run state.
