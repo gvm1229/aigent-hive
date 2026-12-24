@@ -18,8 +18,10 @@ use std::sync::OnceLock;
 
 /// Name of the project, and of the Atlas cluster, that Hive uses.
 pub(crate) const PROJECT_NAME: &str = "hive-knowledge";
-/// Prices and plan checks older than this need another look.
-const MAX_AGE_DAYS: i64 = 90;
+/// Prices older than this need another look at the official page.
+const PRICE_MAX_AGE_DAYS: i64 = 90;
+/// How long sync goes on after the last successful plan check while the plan cannot be read.
+const PLAN_CHECK_MAX_AGE_DAYS: i64 = 90;
 const NOTICE_PERCENT: u128 = 80;
 const STOP_PERCENT: u128 = 95;
 
@@ -501,7 +503,7 @@ pub(crate) fn sync_decision(
         (PlanVerdict::Paid, _) => SyncDecision::Stopped(SyncStop::PlanNotSupported),
         (PlanVerdict::Unknown, _) => match last_allowed_on {
             None => SyncDecision::Stopped(SyncStop::PlanNotChecked),
-            Some(day) if is_recent(day, today) => SyncDecision::AllowedByEarlierCheck {
+            Some(day) if is_recent(day, today, PLAN_CHECK_MAX_AGE_DAYS) => SyncDecision::AllowedByEarlierCheck {
                 checked_on: day.to_owned(),
             },
             Some(_) => SyncDecision::Stopped(SyncStop::CheckTooOld),
@@ -509,10 +511,10 @@ pub(crate) fn sync_decision(
     }
 }
 
-/// At most [`MAX_AGE_DAYS`] old. An unreadable or future day is not recent.
-fn is_recent(day: &str, today: &str) -> bool {
+/// At most `max_age` days old. An unreadable or future day is not recent.
+fn is_recent(day: &str, today: &str, max_age: i64) -> bool {
     match (days_from_civil(day), days_from_civil(today)) {
-        (Some(day), Some(today)) => (0..=MAX_AGE_DAYS).contains(&(today - day)),
+        (Some(day), Some(today)) => (0..=max_age).contains(&(today - day)),
         _ => false,
     }
 }
@@ -712,7 +714,7 @@ fn price_date(service: &ProviderInfo, language: InterfaceLanguage, today: &str) 
     let day = &table().checked_on;
     let url = &service.pricing_url;
     let ko = language == InterfaceLanguage::Ko;
-    match (is_recent(day, today), ko) {
+    match (is_recent(day, today, PRICE_MAX_AGE_DAYS), ko) {
         (true, true) => format!("금액을 확인한 날짜: {day} ({url})"),
         (true, false) => format!("Prices checked on {day} ({url})"),
         (false, true) => format!(
@@ -771,10 +773,10 @@ pub(crate) fn sync_notice(
             "Hive has not confirmed that your {name} plan is free. Sign in and check again."
         ),
         (SyncStop::CheckTooOld, true) => format!(
-            "{name} 요금제를 확인한 지 {MAX_AGE_DAYS}일이 넘었습니다. 로그인한 뒤 다시 확인하세요."
+            "{name} 요금제를 확인한 지 {PLAN_CHECK_MAX_AGE_DAYS}일이 넘었습니다. 로그인한 뒤 다시 확인하세요."
         ),
         (SyncStop::CheckTooOld, false) => format!(
-            "The last {name} plan check is more than {MAX_AGE_DAYS} days old. Sign in and check again."
+            "The last {name} plan check is more than {PLAN_CHECK_MAX_AGE_DAYS} days old. Sign in and check again."
         ),
     };
     Some(if ko {
