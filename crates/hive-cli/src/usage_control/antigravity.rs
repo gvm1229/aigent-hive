@@ -6,6 +6,7 @@ use super::{
     MAX_CONTROL_BYTES,
 };
 use crate::usage::{self, NormalizedSnapshot, NormalizedWindow, SensorError};
+use hive_core::host_requirements::{ceiling, minimum, Host, HostFeature, HostVersion, Surface};
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -14,8 +15,12 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MIN_VERSION: (u64, u64, u64) = (1, 1, 18);
-const MAX_VERSION: (u64, u64, u64) = (3, 0, 0);
+const MIN_VERSION: HostVersion = minimum(
+    Host::Antigravity,
+    Surface::Terminal,
+    HostFeature::UsageMeasurement,
+);
+const MAX_VERSION: HostVersion = ceiling(Host::Antigravity);
 const POOLS: [&str; 4] = ["gemini-5h", "3p-5h", "gemini-weekly", "3p-weekly"];
 const MAX_AGE: u64 = 120;
 

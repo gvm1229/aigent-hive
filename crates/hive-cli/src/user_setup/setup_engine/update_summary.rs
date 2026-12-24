@@ -132,6 +132,11 @@ pub(super) fn complete(
     if !skipped.is_empty() {
         data["pending_host_refresh"] = Value::Object(skipped);
     }
+    // OV170-248: hosts too old for a Hive feature, once per version.
+    let host_versions = crate::host_update::update_lines(root);
+    if !host_versions.is_empty() {
+        data["host_version_notice"] = json!(host_versions);
+    }
     data["resume_command"] = json!(result.next_action);
     data["to_version"] = json!(env!("CARGO_PKG_VERSION"));
     // OV170-052: an update from an install older than the migration guide points to it.

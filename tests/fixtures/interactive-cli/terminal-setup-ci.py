@@ -31,6 +31,9 @@ def fake_codex(directory, environment):
     method = next(n for n in klass.body if isinstance(n, ast.FunctionDef) and n.name == "_write_fake_host")
     body = next(n.value for n in ast.walk(method) if isinstance(n, ast.Constant)
                 and isinstance(n.value, str) and n.value.startswith("import json"))
+    # New enough for every Hive feature, so setup ends without the host update question (OV170-248).
+    assert "codex-cli 0.145.0" in body
+    body = body.replace("codex-cli 0.145.0", "codex-cli 0.147.0")
     program = directory / "codex.py"
     program.write_text(body.replace("__HIVE_TEST_HOST__", repr("codex"))
                        .replace("__HIVE_TEST_PRODUCT_VERSION__", repr("0.17.0")), encoding="utf-8")
