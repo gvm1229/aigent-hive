@@ -9,7 +9,7 @@ summary: "사용자용 명령의 쉬운 기본 안내와 명시적 기계 프로
 tags: [cli, compatibility, output]
 aliases: ["human-readable CLI"]
 sources:
-  - "repo:.agents/directives/02-architecture.md#sha256:2cbc5fcb7025df02b59414348c870af07926fde210465cbfc06f13bb8133df2d"
+  - "repo:.agents/directives/02-architecture.md#sha256:4c0dbdcd2149389edd2da95ca3e91a7bfc2929fb1c37cf7f93f647e606da042e"
   - "repo:crates/hive-cli/src/human_output.rs#sha256:c825ae978f2734cd2b62eebffac8b4ddf52b16c5503d5318cc7dd12c63f6a84a"
   - "repo:crates/hive-cli/src/main.rs#fn:check_target#sha256:de56a9256f885875ca5e72faa3b23e7e086edcf5328d14d3db3945d8d96ad304"
   - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:ff5b9b15f8f39de32c57e210d877f2207a8f2974ca8d3f7a611bba0ee6c3b6c9"
