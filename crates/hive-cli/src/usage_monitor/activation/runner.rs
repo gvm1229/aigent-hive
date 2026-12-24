@@ -460,7 +460,7 @@ pub(super) mod tests {
 
     #[test]
     fn activation_phase_recovery_preserves_one_registration_and_start() {
-        for phase in [
+        let phases = [
             Phase::Prepared,
             Phase::BinaryStaged,
             Phase::Pausing,
@@ -472,37 +472,54 @@ pub(super) mod tests {
             Phase::Starting,
             Phase::Checking,
             Phase::Complete,
-        ] {
-            let (_temp, root, approval) = fixture();
-            let scheduler = Scheduler::default();
-            STOP_AT.with(|point| point.set(Some(phase)));
-            assert!(run_with(
-                &root,
-                &approval,
-                |a, b| scheduler.call(a, b),
-                |a, b| scheduler.ready(a, b)
-            )
-            .is_err());
-            let resumed = run_with(
-                &root,
-                &approval,
-                |a, b| scheduler.call(a, b),
-                |a, b| scheduler.ready(a, b),
-            )
-            .unwrap();
-            assert_eq!(resumed["activation"], "verified");
-            assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
-            let before = root.read_required(Path::new(STATE), 65536).unwrap();
-            run_with(
-                &root,
-                &approval,
-                |a, b| scheduler.call(a, b),
-                |a, b| scheduler.ready(a, b),
-            )
-            .unwrap();
-            assert_eq!(root.read_required(Path::new(STATE), 65536).unwrap(), before);
-            assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
-        }
+        ];
+        // Each phase has its own fixture and its own thread-local stop point, and almost all
+        // the time is spent hashing the test binary: the phases run side by side.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+            for _ in 0..workers.min(phases.len()) {
+                scope.spawn(|| {
+                    while let Some(phase) =
+                        phases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        recover_after_stop_at(*phase);
+                    }
+                });
+            }
+        });
+    }
+
+    fn recover_after_stop_at(phase: Phase) {
+        let (_temp, root, approval) = fixture();
+        let scheduler = Scheduler::default();
+        STOP_AT.with(|point| point.set(Some(phase)));
+        assert!(run_with(
+            &root,
+            &approval,
+            |a, b| scheduler.call(a, b),
+            |a, b| scheduler.ready(a, b)
+        )
+        .is_err());
+        let resumed = run_with(
+            &root,
+            &approval,
+            |a, b| scheduler.call(a, b),
+            |a, b| scheduler.ready(a, b),
+        )
+        .unwrap();
+        assert_eq!(resumed["activation"], "verified");
+        assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
+        let before = root.read_required(Path::new(STATE), 65536).unwrap();
+        run_with(
+            &root,
+            &approval,
+            |a, b| scheduler.call(a, b),
+            |a, b| scheduler.ready(a, b),
+        )
+        .unwrap();
+        assert_eq!(root.read_required(Path::new(STATE), 65536).unwrap(), before);
+        assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
     }
 
     #[test]
