@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Use the result of the full CI run that every push to `develop` starts.
 
-Pull requests run only the tests related to their files, so the full run after the merge
-is the proof that everything passes.
+Pull requests run only fast checks, so the full run after the merge is the proof that
+everything passes. A new push cancels the full run of the commit before it, so only the newest
+commit is sure to get a result. A cancelled run proves nothing: it is no pass and no failure.
 
 - require: exit 0 only when the full run of exactly this commit passed. release.yml calls
   it before it builds a numbered test.
-- report: keep one GitHub issue open while the full run fails. A failure creates or updates
-  it; a pass of the newest `develop` commit closes it.
+- report: keep one GitHub issue open while the full run fails. Only the newest `develop`
+  commit counts: its failure creates or updates the issue, and its pass closes it.
 """
 from __future__ import annotations
 
@@ -60,6 +61,8 @@ def judge(sha: str, runs: list[dict], jobs_for) -> tuple[bool, str]:
     where = f"{run.get('html_url')} (attempt {run.get('run_attempt')})"
     if run.get("status") != "completed":
         return False, f"the full run has not finished: {where}"
+    if run.get("conclusion") == "cancelled":
+        return False, f"the full run was cancelled, so it proves nothing. A newer push cancels it; use the newest commit: {where}"
     if run.get("conclusion") != "success":
         return False, f"the full run ended as {run.get('conclusion')}: {where}"
     gate = [job.get("conclusion") for job in jobs_for(run["id"]) if job.get("name") == GATE]
@@ -82,20 +85,20 @@ def body(sha: str, run_url: str, run_id: int, failed: list[dict]) -> str:
         f"- 커밋: `{sha}`", f"- 실행: {run_url}", "", "### 통과하지 못한 작업", "",
         *(rows or ["- 작업 목록 없음: 실행 화면 참조"]), "", "### 다음 할 일", "",
         f"- 일시적 실패(실행기 부족·취소): `gh run rerun {run_id} --failed`",
-        "- 실제 실패: `develop`에서 새 브랜치로 수정. PR의 관련 시험 선택이 이 실패를 놓쳤다면"
+        "- 실제 실패: `develop`에서 새 브랜치로 수정. 작업자의 관련 시험 선택이 이 실패를 놓쳤다면"
         " `tests/conformance/test-links.json`의 연결도 추가",
         "- 고친 커밋의 전체 실행이 통과하면 이 글은 자동으로 닫힘",
         "", "이 글이 열린 동안 시험판 게시 금지. `release.yml`도 해당 커밋의 전체 통과를 확인", ""])
 
 
 def report(repository: str, sha: str, run_id: int, run_url: str, passed: bool, api=gh) -> str:
+    if api(f"repos/{repository}/commits/{BRANCH}")["sha"] != sha:
+        return f"a newer {BRANCH} commit decides about the issue"
     found = api(f"repos/{repository}/issues?labels={LABEL}&state=open&per_page=100")
     numbers = sorted(issue["number"] for issue in found if "pull_request" not in issue)
     if passed:
         if not numbers:
             return "the full run passed and no issue is open"
-        if api(f"repos/{repository}/commits/{BRANCH}")["sha"] != sha:
-            return f"the full run passed, but a newer {BRANCH} commit decides about the open issue"
         for number in numbers:
             api(f"repos/{repository}/issues/{number}/comments", "POST", {"body": f"전체 통과: `{sha}` {run_url}"})
             api(f"repos/{repository}/issues/{number}", "PATCH", {"state": "closed", "state_reason": "completed"})
