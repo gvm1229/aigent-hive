@@ -36,6 +36,10 @@ PLATFORM_TEST_MODULES = frozenset({
     "tests/conformance/contracts/test_setup.py",
     "tests/conformance/contracts/test_sync_upstream.py",
     "tests/conformance/contracts/test_setup_console_interrupt.py",
+    "tests/conformance/contracts/test_setup_connection_loss.py",
+    "tests/conformance/contracts/test_windows_update_console.py",
+    "tests/conformance/contracts/test_legacy_bridge_transport.py",
+    "tests/conformance/contracts/test_update_interaction.py",
     "tests/conformance/contracts/test_upgrade_contract.py",
     "tests/conformance/contracts/test_static_contracts.py",
     # Imported by test_upgrade_contract for its fake Codex host.
