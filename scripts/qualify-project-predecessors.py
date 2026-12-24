@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -29,9 +30,11 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
     versions = coverage.required_sources(target_version)
     if not versions:
         raise ValueError("no public stable predecessors found; fetch full release tags")
-    rows = []
     work.mkdir(parents=True, exist_ok=True)
-    for version in versions:
+
+    # Each version has its own folder, and almost all the time is spent in `hive` processes:
+    # the versions run side by side, one per processor, and the rows keep the release order.
+    def qualify_version(version: str) -> dict:
         fixture = ROOT / "tests/fixtures/project-predecessors" / version / "public-stable"
         manifest = json.loads((fixture / "manifest.json").read_bytes())
         archive = fixture / manifest["archive"]
@@ -115,9 +118,12 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
                        "discord_guard_enabled": "discord_notice_enabled"}.get(key, key)
                 assert updated[key] == value, (version, "preference changed", key)
         assert not invoke("--apply")["changed_paths"] and snapshot(target) == after
-        rows.append({"source_version": version, "fixture_sha256": manifest["sha256"],
-                     "scan_preview_apply_validate_idempotence": "passed", "local_and_foreign_preservation": "passed",
-                     "rollback_and_interrupted_recovery": "passed" if failure_tests else "not-run: release binary has no failure injection"})
+        return {"source_version": version, "fixture_sha256": manifest["sha256"],
+                "scan_preview_apply_validate_idempotence": "passed", "local_and_foreign_preservation": "passed",
+                "rollback_and_interrupted_recovery": "passed" if failure_tests else "not-run: release binary has no failure injection"}
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        rows = list(pool.map(qualify_version, versions))
     return {"schema_version": 1, "target_version": target_version, "binary_sha256": hashlib.sha256(hive.read_bytes()).hexdigest(),
             "host_os": os.name, "required_sources": versions, "results": rows}
 

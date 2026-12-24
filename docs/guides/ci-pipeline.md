@@ -106,7 +106,11 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 
 ## 속도 요인
 
-- 시험 빌드의 `sha2`: `Cargo.toml`의 `[profile.dev.package.sha2] opt-level = 3`. 시험이 400MB가 넘는 디버그 시험 바이너리 전체를 여러 번 해시하므로 최적화 없는 SHA-256에서 시험 하나에 최대 15분. 출시 빌드(release profile) 영향 없음
+- 시험 빌드의 의존 crate 최적화: `Cargo.toml`의 `[profile.dev.package."*"] opt-level = 3`. 시험이 최적화 없는 `hive`를 수천 번 실행하고 시험 바이너리 전체를 여러 번 해시하며, 그 시간의 대부분이 의존 crate(SHA-256·YAML·JSON schema·정규식) 안. 작업 공간 crate는 최적화 없이 유지해 수정 뒤 재빌드 시간 동일. 출시 빌드(release profile) 영향 없음
+- 디버그 정보 분리: `[profile.dev] split-debuginfo = "unpacked"`. Linux의 `hive` 455MB → 194MB, 시험 바이너리 528MB → 237MB. macOS·Windows는 원래 같은 방식이라 변화 없음
+- Rust 캐시 세대: `ci.yml`의 `RUST_CACHE_GENERATION`. `Swatinem/rust-cache`의 열쇠에는 `Cargo.toml`의 profile 설정이 들어가지 않으므로, profile을 바꿀 때 이 값도 변경. 값을 그대로 두면 옛 캐시가 정확히 일치해 새로 저장되지 않고, 작업마다 의존 crate 173개를 다시 빌드. `test_ci_pipeline.py`가 두 값을 함께 고정
+- 의존 crate 캐시가 없는 첫 빌드: Windows `hive` 4.4–7.4분, Linux 3.3분(캐시가 있으면 1–2분). 의존 crate 판을 바꾼 PR은 `develop` push가 캐시를 저장할 때까지 모든 작업에서 이 시간 추가
+- 옛 판마다 같은 확인을 되풀이하는 시험: 판마다 독립된 폴더를 쓰므로 프로세서 수만큼 동시에 실행(`scripts/qualify-project-predecessors.py`, `historical_project_upgrade.rs`, `test_upgrade_contract.py`의 옛 인계 양식, 사용량 모니터 복구 단계). 새로 추가하는 반복 시험도 같은 방식 권장
 - Rust 캐시: `Swatinem/rust-cache`. 의존성만 저장, 작업 공간 crate는 매번 빌드. main·develop push만 저장, PR은 읽기만 해서 PR 캐시의 공용 캐시 밀어내기 방지
 - PR의 컴파일 확인: `develop` push의 `rust` 작업이 저장한 캐시를 읽기만 함
 - 작업 분할: 시험을 여러 작업에 나누고, 작업 안에서도 4개 프로세스로 동시 실행
@@ -115,6 +119,7 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 
 | 작업 | 조각 | 나누는 방법 |
 | --- | ---: | --- |
+| `Build hive (Linux)` | 1 | `hive`를 실행하는 Linux 적합성 작업이 쓸 실행 파일을 한 번 빌드 |
 | `Conformance (Linux · contract)` | 4 | `scripts/test-lanes.py --shard`, 모듈 단위 |
 | `Conformance (Linux · integration)` | 2 | 위와 동일 |
 | `Conformance (Windows · upgrade and sync)` | 2 | 위와 동일 |
@@ -123,7 +128,10 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 
 - 긴 모듈: 약 20초 길이의 조각으로 나눠 같은 작업 안에서 동시에 실행(`scripts/ci/unittest-shard.py`). 조각의 시험 수 합이 모듈 전체와 다르면 실패
 - 누락 방지: `tests/conformance/release/test_ci_pipeline.py`가 전체 실행의 조각 합과 대장 전체를 비교하고, 병합 관문이 모든 작업을 기다리는지 확인
-- 동시 작업 수: 전체 실행의 첫 작업 20개. GitHub 무료 계정의 동시 실행 한도와 같은 값. 조각을 늘리면 대기가 생기므로 다른 조각을 줄여 합계 유지
+- `hive` 공유: `Build hive (Linux)`가 `scripts/ci/shared-hive.py pack`으로 결과물 `shared-hive`를 올리고, Linux 적합성 작업은 `install`로 `target/debug/hive`에 설치. 커밋(`GITHUB_SHA`)·운영체제·SHA-256 중 하나라도 다르면 설치 거부. 올리기 5초, 내려받기와 확인 6초.
+- Windows 적합성 작업 2개와 운영체제 간 이전 작업은 작업마다 빌드. Windows는 공유로 줄어드는 시간보다 빌드 작업을 기다리는 시간이 길고, 이전 작업은 기능 선택(`--all-features` 없음)이 다른 `hive` 사용
+- 시험별 시간: `scripts/test-lanes.py`가 묶음마다 가장 느린 시험 30개를 출력 끝(`+ slowest tests:`)과 실행 기록의 `slowest_tests`에 기록
+- 동시 작업 수: 전체 실행의 첫 작업 12개, `Build hive (Linux)`가 끝난 뒤 Linux 적합성 9개. GitHub 무료 계정의 동시 실행 한도 20개 이하. 여러 PR의 CI가 겹치면 한도를 넘는 작업은 대기(2026-12-24, 작업마다 5–55분 대기 관찰)
 
 ## 실행기 미할당 재실행
 
