@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -201,6 +202,71 @@ class TestLaneInventoryTests(unittest.TestCase):
             else:
                 serial.assert_not_called()
                 self.assertEqual((parallel.call_args.kwargs["shard"], parallel.call_args.kwargs["jobs"]), expected)
+
+
+class RelatedTests(unittest.TestCase):
+    module = "tests.conformance.documentation.test_test_lanes"
+
+    def chosen(self, **changes) -> dict:
+        return {"paths": ["docs/a.md"], "modules": [self.module], "cli": [], "packages": [], "crates": [],
+                "jobs": [], "everything": None, "windows": False, **changes}
+
+    def related(self, chosen: dict, *, lane=None, code: int = 0) -> tuple[int, str, mock.Mock, mock.Mock]:
+        record = mock.Mock(data={})
+        with (
+            mock.patch.dict(MODULE.os.environ),
+            mock.patch.object(MODULE, "related_tests", return_value=chosen),
+            mock.patch.object(MODULE, "Run", return_value=record),
+            mock.patch.object(MODULE.subprocess, "run",
+                              return_value=subprocess.CompletedProcess([], code)) as cargo,
+            mock.patch.object(MODULE, "run_lane_parallel", side_effect=lane, return_value={}) as lanes,
+            contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()),
+        ):
+            return MODULE.main(["--related"]), printed.getvalue(), cargo, lanes
+
+    def test_runs_the_selected_modules_and_says_what_did_not_run(self) -> None:
+        code, printed, cargo, lanes = self.related(self.chosen(
+            packages=["hive-core", "hive-cli"], jobs=["smoke"], everything="scripts/ci/x.py"))
+        self.assertEqual(code, 0)
+        cargo.assert_not_called()
+        self.assertEqual(lanes.call_args.args[1]["modules"], [self.module])
+        self.assertEqual(lanes.call_args.kwargs, {"shard": (1, 1), "jobs": MODULE.RELATED_JOBS})
+        for part in ("related: PASS on ", "not run: Rust package hive-cli", "not run: CI job smoke",
+                     "`scripts/ci/x.py`", "label full-ci", "unverified until the full run of develop"):
+            self.assertIn(part, printed)
+
+    def test_builds_the_cli_and_tests_only_changed_crates(self) -> None:
+        code, printed, cargo, _ = self.related(self.chosen(
+            cli=[self.module], packages=["hive-core", "hive-cli"], crates=["hive-core"]))
+        self.assertEqual(code, 0)
+        build, test = (call.args[0] for call in cargo.call_args_list)
+        self.assertEqual(build[:4], ["cargo", "build", "--bin", "hive"])
+        self.assertEqual(test[:4], ["cargo", "test", "-p", "hive-core"])
+        self.assertNotIn("hive-cli", test)
+
+    def test_every_failure_fails_the_command(self) -> None:
+        crates = {"packages": ["hive-core"], "crates": ["hive-core"]}
+        cases = (("rust", self.chosen(**crates), None, 1), ("rust only", self.chosen(modules=[], **crates), None, 1),
+                 ("build", self.chosen(cli=[self.module]), None, 1),
+                 ("module", self.chosen(), MODULE.LaneError("lane 'selected' failed"), 0))
+        for name, chosen, lane, code in cases:
+            with self.subTest(case=name):
+                result, printed, _, lanes = self.related(chosen, lane=lane, code=code)
+                self.assertEqual(result, 2)
+                self.assertIn("related: FAIL on ", printed)
+                self.assertEqual(lanes.called, name in ("rust", "module"))
+
+    def test_selection_reads_committed_uncommitted_and_new_files(self) -> None:
+        answers = {"merge-base": "abc\n", "diff": "crates/hive-core/src/lib.rs\n", "ls-files": "docs/new.md\n"}
+        with mock.patch.object(MODULE, "git", side_effect=lambda *arguments: answers[arguments[0]]):
+            chosen = MODULE.related_tests("origin/develop")
+            self.assertEqual(chosen["paths"], ["crates/hive-core/src/lib.rs", "docs/new.md"])
+            self.assertEqual(chosen["crates"], ["hive-core"])
+            self.assertIn("hive-cli", chosen["packages"])
+            self.assertTrue(chosen["windows"] and chosen["cli"])
+            answers.update({"diff": "", "ls-files": ""})
+            with self.assertRaisesRegex(MODULE.LaneError, "no changed paths"):
+                MODULE.related_tests("origin/develop")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
  "about": "Paths that each test module, Rust package and special job reads. Rules: scripts/ci/classify-changes.py. Origin: docs/research/overhaul/OV170-287.md",
  "modules": {
   "tests.conformance.contracts.test_acceptance_workflow_has_no_version_pins": [
+   ".github/workflows/public-test-acceptance.yml",
    "tests/conformance/contracts/test_acceptance_workflow_has_no_version_pins.py"
   ],
   "tests.conformance.contracts.test_action_result_contracts": [
@@ -126,6 +127,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_capabilities.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/answers-no-role-no-hook.yml",
@@ -212,6 +214,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_cli_exit_contract.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/README.md",
@@ -291,6 +294,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_directive_context.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
    "tests/fixtures/setup/capabilities-antigravity-absent.json",
@@ -379,6 +383,7 @@
    "scripts/generate-subfunctions.py",
    "tests/conformance/contracts/test_host_reference.py",
    "tests/conformance/contracts/test_roster_subfunctions.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/host-handler/*",
    "tests/fixtures/managed-blocks/*",
@@ -422,6 +427,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_host_requirements.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
    "tests/fixtures/setup/capabilities-antigravity-absent.json",
@@ -687,6 +693,7 @@
    "tests/fixtures/knowledge-rot/*"
   ],
   "tests.conformance.contracts.test_knowledge_schemas": [
+   "Cargo.toml",
    "schemas/knowledge-bundle-manifest.schema.json",
    "schemas/knowledge-collection-registry.schema.json",
    "schemas/knowledge-import-result.schema.json",
@@ -794,6 +801,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_legacy_bridge_posix.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
    "tests/fixtures/setup/capabilities-antigravity-absent.json",
@@ -814,6 +822,10 @@
    "tests/conformance/contracts/test_model_table_new_keys.py"
   ],
   "tests.conformance.contracts.test_model_table_publish": [
+   ".github/CODEOWNERS",
+   ".github/workflows/model-table-check.yml",
+   ".github/workflows/model-table-publish.yml",
+   ".github/workflows/model-table-renew.yml",
    "harness/model-table/*",
    "harness/roles/defaults.toml",
    "harness/roles/model-tiers.toml",
@@ -877,6 +889,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_native_policy_hooks.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
    "tests/fixtures/setup/capabilities-antigravity-absent.json",
@@ -924,6 +937,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_prompt_refinement.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/skills/*",
@@ -1085,6 +1099,7 @@
    "schemas/user-setup-catalog.schema.json",
    "schemas/user-setup.schema.json",
    "tests/conformance/contracts/test_role_projection_parity.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/README.md",
    "tests/fixtures/handoff-forms/*",
@@ -1175,6 +1190,7 @@
    "scripts/check-state-registry.py",
    "scripts/generate-subfunctions.py",
    "tests/conformance/contracts/test_roster_subfunctions.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
    "tests/fixtures/setup/capabilities-antigravity-absent.json",
@@ -1270,6 +1286,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_run_role_contracts.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/run/*",
@@ -1363,6 +1380,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_setup.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/*",
@@ -1469,9 +1487,11 @@
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_setup_connection_loss.py",
    "tests/conformance/contracts/test_setup_console_interrupt.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/setup/*"
   ],
   "tests.conformance.contracts.test_setup_console_interrupt": [
+   "Cargo.toml",
    "crates/hive-cli/src/browser[./]*",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
@@ -1572,6 +1592,7 @@
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_setup_console_interrupt.py",
    "tests/conformance/integration/test_project_lifecycle.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/setup/*"
   ],
   "tests.conformance.contracts.test_setup_fixtures": [
@@ -1660,6 +1681,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_setup_ownership_gates.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/answers-base.yml",
@@ -1749,12 +1771,14 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_setup_regressions.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/*",
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.contracts.test_setup_summary": [
+   "Cargo.toml",
    "crates/hive-cli/src/browser[./]*",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
@@ -1846,6 +1870,7 @@
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_setup_summary.py",
    "tests/conformance/integration/test_project_lifecycle.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/interactive-cli/model-fixed-choices.json",
    "tests/fixtures/managed-blocks/*",
@@ -1866,6 +1891,7 @@
    ".agents/directives/03-workflow.md",
    ".agents/directives/05-security-safety.md",
    ".agents/skills/*",
+   "Cargo.toml",
    "crates/*",
    "crates/hive-cli/*",
    "crates/hive-cli/src/*",
@@ -1982,6 +2008,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_skill_projections.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/answers-all-hooks.yml",
@@ -2038,6 +2065,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_skill_routing.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/skills/*",
@@ -2096,6 +2124,7 @@
    "scripts/install.sh",
    "scripts/sync-user-plugin.py",
    "tests/conformance/contracts/test_static_contracts.py",
+   "tests/conformance/support/directives.py",
    "tests/fixtures/run/agent-autonomous-continuation.json"
   ],
   "tests.conformance.contracts.test_sync_notice": [
@@ -2104,6 +2133,8 @@
   ],
   "tests.conformance.contracts.test_sync_role_models": [
    ".agents/skills/*",
+   ".github/workflows/model-table-publish.yml",
+   ".github/workflows/role-models-sync.yml",
    "crates/*",
    "crates/hive-cli/*",
    "crates/hive-cli/src/*",
@@ -2126,7 +2157,8 @@
    "scripts/package-npm.mjs",
    "scripts/prepare-release-integrity.py",
    "scripts/sync-role-models.py",
-   "tests/conformance/contracts/test_sync_role_models.py"
+   "tests/conformance/contracts/test_sync_role_models.py",
+   "tests/conformance/support/harness.py"
   ],
   "tests.conformance.contracts.test_sync_upstream": [
    "crates/hive-core/src/state_registry.rs",
@@ -2136,7 +2168,8 @@
    "schemas/action-result.schema.json",
    "scripts/check-state-registry.py",
    "scripts/sync-upstream.py",
-   "tests/conformance/contracts/test_sync_upstream.py"
+   "tests/conformance/contracts/test_sync_upstream.py",
+   "tests/conformance/support/harness.py"
   ],
   "tests.conformance.contracts.test_terminal_stand_ins": [
    "crates/hive-core/src/host_requirements[./]*",
@@ -2188,6 +2221,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_uninstall_interaction.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
    "tests/fixtures/setup/capabilities-antigravity-absent.json",
@@ -2195,6 +2229,7 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.contracts.test_update_interaction": [
+   "Cargo.toml",
    "crates/hive-cli/src/browser[./]*",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
@@ -2277,6 +2312,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_update_interaction.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/native-orchestration/agy-stub.py",
@@ -2288,6 +2324,7 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.contracts.test_upgrade_contract": [
+   "Cargo.toml",
    "crates/*",
    "crates/hive-cli/*",
    "crates/hive-cli/src/*",
@@ -2349,6 +2386,7 @@
    "tests/conformance/contracts/test_upgrade_contract.py",
    "tests/conformance/integration/test_project_lifecycle.py",
    "tests/conformance/integration/test_real_old_install.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/handoff-forms/*",
    "tests/fixtures/managed-blocks/*",
@@ -2438,6 +2476,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_usage_control.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
@@ -2525,10 +2564,13 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/contracts/test_vector_onboarding.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.contracts.test_vector_parent": [
+   "Cargo.lock",
+   "Cargo.toml",
    "crates/hive-cli/src/vector_parent.py",
    "crates/hive-cli/src/vector_runtime.py",
    "tests/conformance/contracts/test_vector_parent.py"
@@ -2552,13 +2594,15 @@
    ".agents/directives/*",
    "harness/directives/*",
    "scripts/check-agent-directives.py",
-   "tests/conformance/documentation/test_approval_mentions.py"
+   "tests/conformance/documentation/test_approval_mentions.py",
+   "tests/conformance/support/directives.py"
   ],
   "tests.conformance.documentation.test_branch_name": [
    "scripts/branch-name.py",
    "tests/conformance/documentation/test_branch_name.py"
   ],
   "tests.conformance.documentation.test_branch_policy": [
+   ".github/workflows/branch-policy.yml",
    "scripts/branch-policy.py",
    "scripts/dev-check.py",
    "scripts/plan_state.py",
@@ -2566,11 +2610,14 @@
    "tests/conformance/documentation/test_branch_policy.py"
   ],
   "tests.conformance.documentation.test_dev_check": [
+   ".github/workflows/ci.yml",
    "harness/skills/*",
    "harness/template/.hive/config/active-skills.yml.jinja",
+   "requirements-conformance.txt",
    "scripts/dev-check.py",
    "scripts/plan_state.py",
    "scripts/source_section.py",
+   "scripts/test-lanes.py",
    "tests/conformance/documentation/test_dev_check.py"
   ],
   "tests.conformance.documentation.test_dev_install_script": [
@@ -2581,7 +2628,8 @@
    ".agents/directives/*",
    "harness/directives/*",
    "scripts/check-agent-directives.py",
-   "tests/conformance/documentation/test_directive_reading.py"
+   "tests/conformance/documentation/test_directive_reading.py",
+   "tests/conformance/support/directives.py"
   ],
   "tests.conformance.documentation.test_docs_wiki": [
    ".agents/*",
@@ -2799,6 +2847,7 @@
    "tests/conformance/documentation/test_test_artifacts.py"
   ],
   "tests.conformance.documentation.test_test_lanes": [
+   "scripts/test-lanes.py",
    "tests/conformance/*",
    "tests/conformance/contracts/*",
    "tests/conformance/contracts/test_acceptance_workflow_has_no_version_pins.py",
@@ -2910,6 +2959,7 @@
    "tests/conformance/security/test_usage_monitor.py"
   ],
   "tests.conformance.integration.test_connected_setup_lifecycle": [
+   "Cargo.toml",
    "crates/hive-cli/src/browser[./]*",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
@@ -3000,6 +3050,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/integration/test_connected_setup_lifecycle.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/knowledge/wiki/alpha.md",
    "tests/fixtures/managed-blocks/*",
@@ -3072,6 +3123,7 @@
   "tests.conformance.integration.test_project_lifecycle": [
    ".agents/directives/01-behavior.md",
    "AGENTS.md",
+   "Cargo.toml",
    "crates/hive-cli/src/browser[./]*",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
@@ -3166,6 +3218,7 @@
    "scripts/check-state-registry.py",
    "scripts/qualify-project-predecessors.py",
    "tests/conformance/integration/test_project_lifecycle.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/project-predecessors/*",
@@ -3180,6 +3233,7 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.integration.test_project_sync": [
+   "Cargo.toml",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
    "crates/hive-cli/src/display_options[./]*",
@@ -3249,6 +3303,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/integration/test_project_sync.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/project-predecessors/0.16.1/public-stable/codex-native.zip",
@@ -3260,6 +3315,7 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.integration.test_real_old_install": [
+   "Cargo.toml",
    "crates/hive-cli/src/agent_prompt[./]*",
    "crates/hive-cli/src/browser[./]*",
    "crates/hive-cli/src/cleanup[./]*",
@@ -3352,6 +3408,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/integration/test_real_old_install.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/capabilities-absent.json",
@@ -3445,6 +3502,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/integration/test_root_knowledge_promotion.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/knowledge/raw/alpha.md",
    "tests/fixtures/knowledge/wiki/alpha.md",
@@ -3580,6 +3638,7 @@
    "schemas/user-setup-catalog.schema.json",
    "schemas/user-setup.schema.json",
    "tests/conformance/integration/test_source_wiki.py",
+   "tests/conformance/support/directives.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
@@ -3736,6 +3795,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/integration/test_wiki_cli_e2e.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/knowledge/*",
    "tests/fixtures/managed-blocks/*",
@@ -3821,6 +3881,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/integration/test_wiki_lifecycle.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/knowledge/*",
    "tests/fixtures/managed-blocks/*",
@@ -3830,6 +3891,13 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.release.test_ci_pipeline": [
+   ".gitattributes",
+   ".github/workflows/ci-runner-retry.yml",
+   ".github/workflows/ci.yml",
+   ".github/workflows/macos-hosted-checks.yml",
+   ".github/workflows/release.yml",
+   "Cargo.lock",
+   "Cargo.toml",
    "crates/*",
    "crates/hive-cli/*",
    "crates/hive-cli/src/*",
@@ -3856,7 +3924,16 @@
    "harness/template/.hive/runs/README.md",
    "harness/template/.hive/team/roles/README.md",
    "harness/user-bases/0.9.0-test.3/skills/setup-hive/SKILL.md",
+   "requirements-conformance.txt",
+   "rust-toolchain.toml",
+   "scripts/ci/cargo-shard-runner.py",
+   "scripts/ci/classify-changes.py",
+   "scripts/ci/develop-full-run.py",
+   "scripts/ci/retry-runner-loss.py",
+   "scripts/ci/unittest-shard.py",
    "scripts/mac-local-checks.py",
+   "scripts/test-lanes.py",
+   "scripts/test_artifacts.py",
    "tests/conformance/*",
    "tests/conformance/contracts/*",
    "tests/conformance/contracts/test_acceptance_workflow_has_no_version_pins.py",
@@ -3971,6 +4048,7 @@
    "tests/fixtures/setup/scaffold-expected/reviewer-role.md"
   ],
   "tests.conformance.release.test_fixture_product_version": [
+   "Cargo.toml",
    "tests/conformance/release/test_fixture_product_version.py",
    "tests/fixtures/interactive-cli/linux-legacy-update.py",
    "tests/fixtures/interactive-cli/linux-monitor-review.py",
@@ -3987,9 +4065,12 @@
    "harness/user-bases/*",
    "schemas/action-result.schema.json",
    "scripts/check-state-registry.py",
-   "tests/conformance/release/test_historical_project_bases.py"
+   "tests/conformance/release/test_historical_project_bases.py",
+   "tests/conformance/support/harness.py"
   ],
   "tests.conformance.release.test_legacy_update_images": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/macos-hosted-checks.yml",
    "crates/hive-cli/src/update_bridge/macos-kernel-identity.js",
    "scripts/compile-legacy-update-images.py",
    "tests/conformance/release/test_legacy_update_images.py",
@@ -3997,6 +4078,7 @@
    "tests/fixtures/interactive-cli/linux-legacy-update.py"
   ],
   "tests.conformance.release.test_npm_metadata": [
+   ".github/workflows/release-publish.yml",
    "crates/hive-cli/src/update_discovery.rs",
    "scripts/check-npm-metadata.py",
    "tests/conformance/release/test_npm_metadata.py",
@@ -4044,6 +4126,9 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.release.test_project_base_coverage": [
+   ".github/workflows/public-test-acceptance.yml",
+   ".github/workflows/release.yml",
+   "Cargo.toml",
    "harness/project-bases/*",
    "harness/release/0.17.0/*",
    "harness/user-bases/*",
@@ -4052,12 +4137,17 @@
    "tests/fixtures/release/versions/valid-0.17.0/*"
   ],
   "tests.conformance.release.test_public_test_acceptance": [
+   ".github/workflows/public-test-acceptance.yml",
+   ".github/workflows/release-runtime.yml",
+   ".github/workflows/release.yml",
    "scripts/qualify-korean-public-test.py",
    "scripts/qualify-vector-onboarding-public-test.py",
    "tests/conformance/release/test_public_test_acceptance.py",
    "tests/fixtures/interactive-cli/*"
   ],
   "tests.conformance.release.test_release_notes": [
+   ".github/workflows/release-publish.yml",
+   "Cargo.toml",
    "docs/releases/0.17.0.md",
    "docs/state/CURRENT.md",
    "harness/plugins/aigent-hive/.claude-plugin/plugin.json",
@@ -4072,6 +4162,10 @@
   ],
   "tests.conformance.release.test_release_qualification_order": [
    ".agents/*",
+   ".github/workflows/ci.yml",
+   ".github/workflows/release-publish.yml",
+   ".github/workflows/release-runtime.yml",
+   ".github/workflows/release.yml",
    "docs/architecture/policy-rule-inventory.md",
    "docs/architecture/subfunction-ownership.md",
    "docs/archive/plans/releases/0.9.2/release-0.9.2-test-qualification.md",
@@ -4083,9 +4177,13 @@
    "docs/plans/overhaul/README.md",
    "harness/skills/orchestrator-cloud/SKILL.md",
    "scripts/check-release-version.sh",
-   "tests/conformance/release/test_release_qualification_order.py"
+   "scripts/ci/classify-changes.py",
+   "tests/conformance/release/test_release_qualification_order.py",
+   "tests/conformance/support/directives.py"
   ],
   "tests.conformance.release.test_stable_release_discord_notification": [
+   ".github/workflows/release-discord-notification.yml",
+   ".github/workflows/release-publish.yml",
    "docs/releases/0.10.0.subscriber.ko.md",
    "docs/releases/0.10.0.subscriber.ko.sha256",
    "docs/releases/0.15.0.subscriber.ko.md",
@@ -4100,12 +4198,15 @@
    "tests/conformance/release/test_stable_release_discord_notification.py"
   ],
   "tests.conformance.release.test_stable_skill_ledger": [
+   "Cargo.toml",
    "harness/release/stable-skill-ledger.yml",
    "harness/skills/*",
    "scripts/check-stable-skill-ledger.py",
    "tests/conformance/release/test_stable_skill_ledger.py"
   ],
   "tests.conformance.release.test_test_release_gate": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/release.yml",
    "scripts/check-test-release-gate.py",
    "scripts/plan_state.py",
    "scripts/qualify-real-host-clients.py",
@@ -4158,10 +4259,12 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/release/test_update_discovery.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.release.test_update_matrix": [
+   ".github/workflows/update-matrix.yml",
    "crates/hive-cli/src/update_discovery.rs",
    "crates/hive-cli/src/upgrade/first_run.rs",
    "crates/hive-cli/src/user_install/pending_host.rs",
@@ -4175,6 +4278,13 @@
    "tests/fixtures/native-orchestration/plugin-host-stub.py"
   ],
   "tests.conformance.release.test_update_migration": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/public-test-acceptance.yml",
+   ".github/workflows/release-publish.yml",
+   ".github/workflows/release-runtime.yml",
+   ".github/workflows/release.yml",
+   "Cargo.lock",
+   "Cargo.toml",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
    "crates/hive-cli/src/display_options[./]*",
@@ -4256,6 +4366,8 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.release.test_vector_runtime_acceptance": [
+   ".github/workflows/public-test-acceptance.yml",
+   ".github/workflows/release-runtime.yml",
    "crates/hive-cli/src/vector_helper.py",
    "crates/hive-cli/src/vector_parent.py",
    "scripts/qualify-vector-runtime.py",
@@ -4336,6 +4448,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/security/test_ownership_hostile.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/answers-base.yml",
    "tests/fixtures/setup/answers-partial-hooks.yml",
@@ -4418,6 +4531,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/security/test_setup_security.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/*",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/setup/*",
@@ -4463,6 +4577,7 @@
    "schemas/user-setup.schema.json",
    "scripts/check-state-registry.py",
    "tests/conformance/security/test_usage_monitor.py",
+   "tests/conformance/support/harness.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/usage/codex_unsupported_fixture.py",
    "tests/fixtures/usage/codexbar_fixture.py",
