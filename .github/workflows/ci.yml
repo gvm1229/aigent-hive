@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # `labeled` starts the full run when the label full-ci is added (OV170-301).
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
@@ -15,18 +17,20 @@ env:
   HIVE_BROWSER_DETECT: "off"
 
 # Pull requests and branch pushes get separate groups: a develop-to-main PR must not
-# cancel the develop push run that feeds the Develop push gate. Only superseded PR
-# runs are cancelled. Each pushed commit has its own group, because GitHub replaces a waiting
-# run of the same group: every push keeps its own full verification (OV170-287).
+# cancel the develop push run that feeds the Develop push gate. A new push cancels the
+# superseded run of the same pull request or of `develop`, so only the newest `develop` commit
+# gets a full run (OV170-301). Each `main` commit has its own group and is never cancelled.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.head_ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   changes:
     name: Classify tracked change risk
     runs-on: ubuntu-latest
     outputs:
+      quick: ${{ steps.classify.outputs.quick }}
+      compile: ${{ steps.classify.outputs.compile }}
       conformance: ${{ steps.classify.outputs.conformance }}
       windows: ${{ steps.classify.outputs.windows }}
       rust: ${{ steps.classify.outputs.rust }}
@@ -40,20 +44,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      # A pull request runs only the tests related to its files; a push runs everything. The
-      # script decides that alone (tests/conformance/test-links.json), and every job below only
-      # reads its outputs. An error in the decision runs everything.
+      # A pull request runs only the job `quick`; a push, a pull request into `main` and the label
+      # full-ci run everything else. The script decides that alone, and every job below only reads
+      # its outputs. An error in the decision runs everything.
       - id: classify
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           if [[ -n "$BASE_SHA" ]]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           python3 scripts/ci/classify-changes.py --event "$GITHUB_EVENT_NAME" --base "$BASE_SHA" \
-            --base-ref "$BASE_REF" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            --base-ref "$BASE_REF" --full "$FULL" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+
+  quick:
+    # The only checks of an ordinary pull request. The worker runs the related tests itself
+    # (scripts/test-lanes.py --related); the full run of `develop` runs every test.
+    name: Fast checks
+    needs: changes
+    if: needs.changes.outputs.quick == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+          components: clippy,rustfmt
+      # The first parent of the merge commit is the base branch.
+      - run: python3 scripts/dev-check.py quick --base HEAD^1
+      # The shared key names the cache that the job `rust` saves on a push.
+      - if: needs.changes.outputs.compile == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: ${{ github.event_name == 'push' }}
+      - if: needs.changes.outputs.compile == 'true'
+        run: cargo check --workspace --all-targets --all-features --locked
 
   rust:
     # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
@@ -457,6 +488,7 @@ jobs:
     if: always()
     needs:
       - changes
+      - quick
       - rust
       - conformance
       - conformance-windows
@@ -467,6 +499,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CHANGES: ${{ needs.changes.result }}
+      QUICK: ${{ needs.changes.outputs.quick }} ${{ needs.quick.result }}
       RUST: ${{ needs.changes.outputs.rust != '[]' }} ${{ needs.rust.result }}
       CONFORMANCE: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.conformance.result }}
       CONFORMANCE_WINDOWS: ${{ needs.changes.outputs.windows != '[]' }} ${{ needs.conformance-windows.result }}
@@ -481,7 +514,7 @@ jobs:
           status=0
           echo "classification: $CHANGES"
           test "$CHANGES" = success || status=1
-          for job in RUST CONFORMANCE CONFORMANCE_WINDOWS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
+          for job in QUICK RUST CONFORMANCE CONFORMANCE_WINDOWS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
             case "${!job}" in
               "true success"|"false skipped") echo "pass $job (selected, result): ${!job}" ;;
               *) echo "FAIL $job (selected, result): ${!job}"; status=1 ;;
@@ -489,12 +522,13 @@ jobs:
           done
           exit "$status"
 
-  # Pull requests run only related tests, so a failed full run of `develop` must not stay unseen.
+  # Pull requests run only fast checks, so a failed full run of `develop` must not stay unseen.
+  # A run that a newer push cancelled reports nothing.
   # It keeps one issue open until the newest `develop` commit passes, and release.yml refuses
   # a test build of a commit whose full run did not pass.
   develop-full-run:
     name: Report the develop full run
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
     needs: protected-merge-gate
     runs-on: ubuntu-latest
     permissions:
