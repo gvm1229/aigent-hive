@@ -1,5 +1,8 @@
 # Usage monitor details
 
+The monitor measures, notifies and recommends. It never stops a running session or refuses work the
+user asked for, also at 0% left; only new automatic work is held back.
+
 Read only the section that the Skill names. Before any threshold, disable, enable, or toggle
 operation, read *Global policy and legacy compatibility* through *Intent rules*.
 
@@ -9,12 +12,11 @@ Except for the Windows midway monitor, classify the target before any control. A
 plus its registered project override. A Hive source workspace uses the installed global policy
 with an explicit `--host` and stores runtime state only under the user root. Every other folder,
 including one with only its own `AGENTS.md` or no files, is non-Hive: do not invoke threshold,
-session, status, or check, and create no halt or runtime state. The global enabled state applies to every project.
-Project overrides may only raise the stop threshold: the active value is the maximum of
+session, status, or check, and create no runtime state. The global enabled state applies to every project.
+Project overrides may only raise the threshold: the active value is the maximum of
 global, registered-project, and installed-project compatibility thresholds. The global
-v2 `monitor_enabled=false` disables all preflight and midway checks, including
-zero-quota checks. It does not erase thresholds or dormant choices. In v1, ordinary disable
-affects the threshold check and the independent zero-quota check stays on.
+v2 `monitor_enabled=false` turns off every check and the background
+measurement. It does not erase thresholds or dormant choices.
 Let the installed CLI interpret the schema; never treat missing v2 fields as an opt-out.
 An inactive usage monitor never disables setup-free Hive Skills. A quick answer, prompt refinement, or
 user-root knowledge workflow may still run in a non-Hive folder without project setup and
@@ -26,54 +28,47 @@ prerequisites as usage-monitor errors.
 
 Before automatic dispatch, apply explicit threshold/off/on control. `run resume` automatic
 mode performs this shared preflight internally with the same session, process, and user root;
-do not sample twice for that dispatch. For a standalone preflight, run:
+do not sample twice for that dispatch. For a standalone check, run:
 
 ```text
 hive usage check --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --user-root <home> [--host codex|claude|antigravity] [--run <canonical-run-id>] [--account-digest <active-account-digest>] --output json
 ```
 
 Supply an exposed active account digest when sensing is required; omit it for a CLI-confirmed
-policy that needs no observation or one unambiguous locally sensed account. Enabled checks
-remeasure previous halts. A reset stops one request without a resume lock. Exit `3`, limited,
-unknown, or reset results block dispatch. A v2 `hive.usage-disabled` or
-`hive.usage-preflight-disabled` result is a completed policy evaluation without sensing or
-legacy halt/control reads. `hive.usage-observation-warning` is allowed only by the selected
-v2 warning policy; it does not claim a valid observation. Do not run `check` for quick
-answers, manual work, or other non-dispatch actions except a required same-session recheck.
-Non-Codex automatic dispatch fails closed when required sensing has no qualified local sensor.
+policy that needs no observation or one unambiguous locally sensed account. `check` exits `0` with a
+measured value of any size (`hive.usage-allowed`), without a measurement
+(`hive.usage-observation-warning`), for a disabled policy (`hive.usage-disabled`,
+`hive.usage-preflight-disabled`) and for a disabled session (`hive.usage-session-bypassed`).
+Exit `3` with `hive.usage-policy-changed` means the policy changed during the check: run it again.
+Do not run `check` for quick answers, manual work, or other non-dispatch actions except a required
+same-session recheck.
 
-Treat exit `0` from `check` as a session-bound preflight only; it never authorizes dispatch.
-Require a fresh same-binding `hive run resume --dispatch-intent automatic` result with
-`data.usage_monitor.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief.
-`evaluated=true` with `outcome=authorized` means a valid observation was used. Accept
+Exit `0` is only a report; it never authorizes dispatch. Whether automatic work may start is decided
+by *One automatic check* and by a fresh same-binding `hive run resume --dispatch-intent automatic`
+result with `data.usage_monitor.policy_evaluated=true`, one authorization ID, and exactly one
+dispatch brief. `evaluated=true` with `outcome=authorized` means a valid observation was used. Accept
 `outcome=disabled`, `evaluated=false`, `observation_required=false` for checks the installed
 policy disables. `monitor_enabled=false` identifies the v2 master opt-out. Accept
-`outcome=observation-unavailable` only with the CLI's successful v2 warning-policy evaluation.
-Never fabricate an observation or turn on a check to satisfy this Skill. Legacy ordinary
-disable still needs its independent zero-quota check.
+`outcome=observation-unavailable` only from the CLI itself. Never fabricate an observation or turn
+on a check to satisfy this Skill.
 
 `status` is inspection only and never substitutes for an automatic-dispatch preflight. After mutation, run `check` only for pending automatic dispatch or the same-session recheck required by *Same-session policy recheck*. Treat `session_override=absent` or `stale` as enabled. Never copy an override to another host, session, or process.
 
 Report saved global and project thresholds, active threshold, selected window, effective session state, changed Hive path, and exact CLI code. With a canonical `--run`, Discord receives only run title and checklist count; never raw prompts, session IDs, absolute paths, or credentials.
 
-## Automatic work modes
+## Automatic work limits
 
-`usage_monitor.mode` is `auto` (the default for new installs) or `hard-cap`; read it from
-`data.mode` and `data.mode_source` (`user`, `tool`, or `pending-question` for a setup made
-before the modes, which keeps `hard-cap` until the person answers). Change it only on an
-explicit request with `hive usage monitor set [--tool <tool>] --mode auto|hard-cap` or one auto
-value with `hive usage monitor set [--tool <tool>] --auto <key>=<value>`; never edit the file.
+`data.auto` says what automatic work may start. Change one value only on an explicit request with
+`hive usage monitor set [--tool <tool>] --auto <key>=<value>`; never edit the file.
 
-- `auto` governs automatic work only. `data.auto.allowed_slots`, `task_size`, `state` and
-  `reason_code` say what automatic work may start; `0` slots means start nothing and report the
-  reason (`hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`,
-  `hive.usage-auto-exhausted`, `hive.usage-unknown-automatic`). A request the user typed is
-  never refused by `auto`: show `data.auto_notice`, the advice for the person, once, again only
-  when `data.auto.state` changes, and continue.
-- After a mode is chosen, a missing measurement stops automatic work
-  (`hive.usage-unknown-automatic`) while a typed request continues with the warning. With
-  `mode_source=pending-question` the older behavior stays.
-- `hard-cap` keeps the fixed remaining-percent floors described below.
+- `data.auto.allowed_slots`, `task_size`, `state` and `reason_code` govern automatic work only; `0`
+  slots means start nothing and report the reason (`hive.usage-auto-threshold`,
+  `hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`, `hive.usage-auto-exhausted`,
+  `hive.usage-unknown-automatic`). A request the user typed is never refused: show
+  `data.auto_notice`, the advice for the person, once, again only when `data.auto.state` changes,
+  and continue.
+- Without a measurement, a run resume and a loop warn and go on; other automatic work starts nothing
+  (`hive.usage-unknown-automatic`). A typed request continues with the warning.
 - Credits or paid overage never move a floor or open a slot.
 
 ## One automatic check
@@ -91,7 +86,7 @@ hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --ta
 another session, process, kind or work ID, a second start, or a changed policy. A typed
 request's `check` pass never covers work it hands on (`delegation`). A run woken by a schedule
 checks `scheduled` before it continues. `hive run resume` and `hive msg flow` run this check
-themselves (`msg` needs `--session-id` and `--process-id`). In `auto` the Claude hook judges only
+themselves (`msg` needs `--session-id` and `--process-id`). The Claude hook judges only
 tool calls that start a subagent or session: it stops one only when a measured value is past the
 user's line before that limit resets; usage unknown lets it start with a one-line notice, and a
 session turned off with `hive usage session --action disable` always passes. Hosts without that
@@ -128,13 +123,12 @@ When a user asks to change which limits are checked, route to
 its subscription has a 5-hour limit, then, only after yes, which limits to check (5-hour only,
 weekly only, or both; without a 5-hour limit, weekly only and no question), then one threshold per checked limit. Antigravity reports only
 provider quota pools, so it is asked one threshold that applies to every pool. A checked limit is
-checked against its own threshold; an unchecked limit never blocks. `threshold_remaining_percent`
+checked against its own threshold; an unchecked limit is ignored. `threshold_remaining_percent`
 reports the strictest checked threshold and `checked_windows` lists each one. A `hive.usage-unknown` result names
 the missing checked limits in `data.missing_windows` and lists resolutions in `next_action`.
-After a confirmed session disable, a missing measurement returns `hive.usage-session-bypassed`
-without a new halt and still authorizes automatic dispatch for that same disabled binding; a
-measured zero quota still blocks until its separate opt-out. Existing
-preflight, session and monitor authority below still applies to their exact operations.
+After a confirmed session disable, `check` returns `hive.usage-session-bypassed` and automatic
+dispatch stays possible for that same binding only. Existing preflight, session and monitor
+authority below still applies to their exact operations.
 `hive usage show --host <selected-host> --user-root <home> --output json` is a manual reading,
 not a dispatch permit or policy change. A settings summary does not query a sensor.
 
@@ -149,81 +143,43 @@ not a dispatch permit or policy change. A settings summary does not query a sens
   too), CLI help, hook and status-line fields and official docs, and report the paths you checked.
   For "nothing to measure" or "cannot measure" results, report the result's `basis` as given.
 - Never install a fallback hook, rewrite a prompt, activate another Skill, start a watcher, spawn a subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
-- New v2 setups default all blocking and midway interruption off. Warnings default on and use
-  already acquired observations only. Existing v1 behavior remains effective until consented
-  migration; its reset default and independent zero-quota check are preserved.
-- When selected checks require it, a reset returns `hive.usage-reset` and exhausted subscription
-  quota returns `hive.usage-quota-exhausted`, exit `3`. Missing/stale usage blocks only under the
-  strict policy or legacy behavior. Paid credits never replace subscription quota.
-- A bare continuation or reset acknowledgement cannot clear an exhaustion halt. Use a fresh
-  observation after quota recovery.
-  This is a Hive preflight check. It does not interrupt an already running host turn or change
-  provider billing settings. Never claim that it prevents all account credit consumption.
+- Paid credits never replace subscription quota. This check does not change provider billing settings.
+  Never claim that it prevents credit consumption; the sure way is to turn off paid usage in the
+  account.
 - CodexBar installation is the sole optional fallback install action. It is allowed only through the exact consented CLI flow in the sensor reference and a qualified package-manager adapter.
-- Treat any independently produced OMX/OMC cancellation result as auxiliary evidence only. It never substitutes for the bound halt marker or durable goal/task state.
+- Treat any independently produced OMX/OMC cancellation result as auxiliary evidence only. It never substitutes for durable goal/task state.
 - Source development uses this installed product contract and global threshold. Never create a second source Skill, Python check, watcher, or source-local threshold state.
 
 ## Windows midway monitor
 
-Handle explicit global Windows midway-monitor intent before folder classification. For example,
-“백그라운드 측정을 꺼 줘”, “중간 중단 감시를 꺼 줘”, “초기화 감지로 멈추는 기능을 꺼 줘”, or “turn off midway monitoring”
+The background measurement on Windows measures Codex every 15 seconds and reads the last values the
+other tools handed over. It sends notices only; it never stops a session, starts model work, or
+closes an app.
+
+Handle explicit global intent about it before folder classification. For example,
+“백그라운드 측정을 꺼 줘” or “turn off background measurement”
 means the installed monitor's `disable`, never the session check's disable. This global
-monitor control is allowed in non-Hive folders, requires no project setup or session binding,
+control is allowed in non-Hive folders, requires no project setup or session binding,
 and creates no project state. Read `hive usage monitor --help`, execute
 `hive usage monitor disable --user-root <home> --output json` on the user's behalf, then
 inspect `status`. Report whether configuration is disabled and the controller has stopped.
 Do not ask the user to type PowerShell or add confirmation to their explicit disable request.
 If the request could mean either control, ask which one; do not change both.
 
-`hive usage monitor --help` exposes the installed version's monitor commands. Only its confirmed
-installation may create the current-user scheduled monitor. First show `preview --user-root
-<home> --output json`; `enable` requires that exact `--confirm <preview_digest>` and
-`--confirm-session-interruption`. Do not infer current-version installation authority.
-
-This narrow Windows Codex exception permits the installed monitor, not this Skill,
-to start observations every 15 seconds after separate consent. Interrupt only for selected
-reset, threshold, or zero-quota causes. A continuous 60-second observation gap interrupts only
-under the selected strict stop policy or preserved legacy behavior. A failed
-persistent connection is discarded; an independent fresh-process read gets its own five-second
-limit. Either valid route preserves observation health. Failure retries are two seconds; never
-extend the 60-second rule to hide an error. Both routes use the same subscription provider,
-so they are not independent services during a provider outage. Keep the app open with a persistent reason/status window. Never
-terminate the app when control is unavailable. The authenticated current-user desktop must pass the supported protocol checks; its package version is diagnostic metadata, not an allowlist. Connection, valid observation and confirmed interruption are separate results. It never starts
-model work, controls a remote/cloud run, or guarantees an account-percentage overshoot limit.
+Only its confirmed installation may create the current-user scheduled task. First show
+`preview --user-root <home> --output json`; `enable` requires that exact
+`--confirm <preview_digest>`. Do not infer current-version installation authority.
 
 Use `status` to distinguish saved opt-in, the actual live controller/version, observation route
-and health, primary/final errors, consecutive failure time, and verified interruption. An enabled
+and health, errors, and consecutive failure time. An enabled
 configuration alone does not prove the monitor is running. Updates preserve opt-in and history,
 replace the fixed executable and exact owned task, and refuse to report success if transition
 or fresh-observation verification fails. Disabled monitoring stays disabled.
 
-The running monitor shares the existing maximum global/project floor, selected usage window,
-current-session exclusions, and the independent zero-quota check. With saved per-host window
-choices it checks only Codex's checked windows, each at its own floor, exactly like preflight;
-`status` and `hive setup --scope user --show` report the same choice in `usage_windows`. Children inherit their owning
-conversation's policy. Unverified cwd/ownership is reported as unavailable, never replaced with
-another project's higher floor. A first valid reading already at/below the floor also stops the
-applicable active conversations. The notice states measured remaining quota, applied floor and
-window; a sent request is not a verified stop.
-
-A confirmed floor stop is deduplicated by conversation owner, policy, control, account, usage
-pool and window. The user can resume that same conversation or send a new message at the same
-low quota without another stop or manual preflight floor block. This is not an automatic-dispatch
-permit and never transfers to another conversation, scheduled run, or independent zero-quota
-check. Recovery above the floor, a new period/account, or policy change rearms detection.
-Midway opt-out preserves the independently selected preflight policy. The v2 master opt-out
-disables both. A threshold change or new session never enables an unselected check.
-A reset stops the sessions present at detection once. A continuous 60-second observation gap
-also stops once until sensing recovers when the strict failure policy is selected. Incident records persist as history, never as resume
-locks. Users can resume or send a new message directly in Codex. The official-logo notice
-only explains the cause and status and has one close button. It never executes a command,
-acknowledges, unlocks, or resumes work. `disable` removes only the owned scheduled task and
-retains incident evidence and staged bytes. Saved thresholds remain; the selected policy decides
-whether threshold and zero-quota checks apply.
-
-Already-started ordinary external commands can continue after a chat stops. This exception does
-not cover local AI sessions or subagents: they remain interruption targets under their owner's
-policy. Never report an AI child as stopped based only on its parent turn stopping.
+A reached threshold sends one Discord notice per tool and limit until the value is above the
+threshold again. A measured reset sends one notice. A failed or missing measurement is shown only in
+`status` and at session start. `disable` removes only the owned scheduled task and keeps the records
+and staged bytes. A threshold change or new session never turns it on.
 
 ## Global policy and legacy compatibility
 
@@ -232,9 +188,8 @@ policy. Never report an AI child as stopped based only on its parent turn stoppi
   If the installed CLI rejects this input, report unsupported and preserve the policy.
   Do not turn a global request into a session override or write settings by hand.
 - The v2 usage monitor defaults off. `monitor_enabled=false` turns off every check and the background
-  measurement, including zero-quota checks; it preserves dormant settings. With the master
-  enabled, only the selected preflight/midway causes apply. Legacy v1 ordinary disable still
-  leaves the independent zero-quota check active. The installed CLI owns this interpretation.
+  measurement; it preserves dormant settings. Stored choices of an earlier release that stopped work
+  are read without effect. The installed CLI owns this interpretation.
 - A fresh exit-0 `hive.usage-disabled` or `hive.usage-preflight-disabled` with
   `policy_schema_version=2` and `policy_evaluated=true` needs no sensor. A successful
   `hive.usage-observation-warning` is the selected v2 warning policy, not a valid measurement.
@@ -245,7 +200,7 @@ policy. Never report an AI child as stopped based only on its parent turn stoppi
 
 7. Perform at most the explicitly requested control mutation:
    - Percentages that a Claude user names are used percent, as on Claude's screen. Convert them:
-     "stop at 96%" is `--remaining-percent 4`, or `--host claude --window all --stop-used-percent 96`.
+     "tell me at 96%" is `--remaining-percent 4`, or `--host claude --window all --stop-used-percent 96`.
      Never pass a used number as `--remaining-percent`. Codex and Antigravity numbers are already
      remaining. Tell the user both numbers.
    - A global threshold requires explicit global intent and an integer from 0 through 99:
@@ -279,9 +234,9 @@ policy. Never report an AI child as stopped based only on its parent turn stoppi
 
    - Toggle uses the same command with `--action toggle`. Include
      `--confirm-session-disable` whenever the result would turn the check off.
-Threshold zero does not disable selected checks or enable unselected checks. With an enabled
-zero-quota check, exhausted subscription quota stops work regardless of paid credits. Never
-promise zero credit consumption from periodic client-side interruption.
+Threshold zero does not disable selected checks or enable unselected checks. A threshold is the
+notice threshold and the floor for new automatic work; it never stops work. When a user asks to be
+stopped at a percentage, set the threshold and say so.
 
 ## Same-session policy recheck
 
@@ -290,22 +245,14 @@ promise zero credit consumption from periodic client-side interruption.
 
    When a threshold mutation returns `session_recheck_required=true` for an active task, run
    `check` immediately with the same exact target, host, session id, process id, user root, and
-   available account digest. This recheck also applies to manual source work. Continue only after
-   fresh `hive.usage-allowed` or a valid v2 policy result defined above; limited, unknown, or
-   policy-changed failures remain blocked. Never
+   available account digest. Repeat it after `hive.usage-policy-changed`. Never
    disable the session merely to acknowledge a changed threshold.
-
-## Quota reset stop
-
-- A selected reset check stops the current request only. A new request reevaluates the installed
-  policy; no acknowledgement or unlock is required. Other selected checks still apply.
-- A monitor incident is a reason/status record, not dispatch authority or a resume lock. Users may resume directly in Codex. The notice only closes; it never starts or controls work.
 
 ## Intent rules
 
 - Recognize clear threshold, disable/bypass, enable/restore, and toggle intent semantically; the examples below are illustrative rather than a finite phrase allowlist.
-- Disable intent includes requests to turn off or bypass the usage monitor, use quota below the stop line, or continue below the configured threshold for the current session.
-- Enable intent includes requests to restore the check, apply the limit again, stop at the configured threshold, or remove the bypass.
+- Disable intent includes requests to turn off or bypass the usage monitor, use quota below the threshold, or continue below the configured threshold for the current session.
+- Enable intent includes requests to restore the check, apply the limit again, or remove the bypass.
 - Threshold mutation requires the requested percentage. Never guess a value.
 - A bare `continue`, `resume`, `finish`, urgency, or an active run does not authorize disable.
 
@@ -314,6 +261,6 @@ promise zero credit consumption from periodic client-side interruption.
 While delegated workers (for example parallel `codex exec` runs) use the same subscription, run
 `check` for that host again before preparing each additional worker, and keep each reading.
 Prepare no new worker when the remaining percent fell 20 points or more within 10 minutes, or is at
-or below the stop threshold; let running workers finish and report the drop. Otherwise split the
+or below the threshold; let running workers finish and report the drop. Otherwise split the
 headroom above the threshold evenly across running workers plus the new one and give each worker
 that share as its usage budget.

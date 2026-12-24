@@ -377,6 +377,11 @@ class SetupConsoleInterruptConformance(Phase1CliTestCase):
                 fake.fake_bin.mkdir()
                 fake.host_log = area / "host-calls.jsonl"
                 fake._write_fake_host("codex")
+                # New enough for every Hive feature, so no host update question follows (OV170-248).
+                program = fake.fake_bin / "codex.py"
+                body = program.read_text(encoding="utf-8")
+                self.assertIn("codex-cli 0.145.0", body)
+                program.write_text(body.replace("codex-cli 0.145.0", "codex-cli 0.147.0"), encoding="utf-8")
                 environment = {**os.environ, "PATH":str(fake.fake_bin), "HIVE_TEST_HOST_LOG":str(fake.host_log), "HIVE_TEST_USER_ROOT":str(root)}
                 answers = area / "answers.json"
                 answers.write_text(json.dumps({"schema_version":1,"kind":"hive.setup-answer-patch",

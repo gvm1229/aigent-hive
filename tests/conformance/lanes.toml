@@ -20,6 +20,7 @@ modules = [
   "tests.conformance.documentation.test_markdown_links",
   "tests.conformance.documentation.test_public_stable_docs",
   "tests.conformance.documentation.test_product_rules",
+  "tests.conformance.documentation.test_removed_features",
   "tests.conformance.documentation.test_test_lanes",
   "tests.conformance.documentation.test_test_artifacts",
 ]

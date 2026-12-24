@@ -339,7 +339,7 @@
       <a href="#install">5단계 설치</a>
       <a href="#alternatives">다른 설치 방법</a>
       <a href="#update">Update</a>
-      <a href="#monitor">실행 중 감시</a>
+      <a href="#monitor">사용량 측정</a>
       <a href="#knowledge">지식 이전</a>
       <a href="#done">완료 확인</a>
     </div>
@@ -478,12 +478,11 @@ npm --version</code></pre>
     </section>
 
     <section id="monitor">
-      <div class="section-head"><span class="section-number">선택</span><h2>Codex 실행 중 사용량 보호</h2></div>
-      <p>Windows 11 x64·Codex26.1013.4894.0·26.1016.6573.0의 선택형 기능. 설치·업데이트만으로 새 감시 활성화 없음, 기존 활성 선택은 유지.</p>
-      <p>원할 때 Codex에 “Windows Codex 중간 중단 감시를 켜 줘”라고 요청. 끄기도 “중간 중단 감시를 꺼 줘”로 요청 가능. 등록할 작업과 파일을 먼저 확인하고 활성화 승인.</p>
-      <p>15초 간격으로 사용량을 조회하고, 실제 초기화 관측·기존 보호 대상 대화의 설정 하한 도달 또는60초 정상 조회 부재 때 실행 중 작업에 한 차례 중단 요청. Codex 앱과 저장한 파일 유지, 별도 창에서 이유·잔여량·하한·시각·중단 확인 상태 표시. 기존 조회 실패는 새 연결로 재확인, 오래된 비교값의 초기화 오판 방지.</p>
-      <div class="callout plain"><p><strong>재개는 Codex에서 직접:</strong> 재개 버튼 또는 새 메시지 사용. 알림 창은 닫기만 제공하며 잠금·해제·자동 작업 재개 기능 없음.</p></div>
-      <p>다른 운영체제·원격·클라우드 작업 중단 미지원. 감지 전 새 할당량 일부 소비 가능, 서버 처리·사용량 반영의 동시 종료 보장 제외. 기존 사용량 하한·0% 보호 유지.</p>
+      <div class="section-head"><span class="section-number">선택</span><h2>백그라운드 사용량 측정</h2></div>
+      <p>Windows 11 x64의 선택형 기능. 설치·업데이트만으로 새로 켜지지 않으며 기존 선택은 유지.</p>
+      <p>원할 때 AI 앱에 “Hive 백그라운드 측정을 켜 줘”라고 요청. 끄기도 “백그라운드 측정을 꺼 줘”로 요청 가능. 등록할 작업과 파일을 먼저 확인하고 활성화 승인.</p>
+      <p>Codex 사용량은 15초 간격으로 조회하고, 다른 앱은 마지막으로 받은 값을 확인. 정한 기준에 닿거나 한도가 초기화되면 Discord로 알림. 진행 중인 작업과 앱은 그대로 유지.</p>
+      <div class="callout plain"><p><strong>유료 사용 방지:</strong> Hive는 작업을 멈추지 않으므로, 돈이 나가지 않게 하는 확실한 방법은 각 AI 앱 계정의 유료 사용 끄기.</p></div>
     </section>
 
     <section id="knowledge">
