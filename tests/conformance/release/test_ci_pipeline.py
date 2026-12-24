@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -241,6 +242,45 @@ class CargoShards(unittest.TestCase):
                 self.run_shard(shard, "a: test\n")
 
 
+class SharedHive(unittest.TestCase):
+    shared = load("shared-hive.py")
+
+    def test_only_the_binary_of_this_commit_and_system_with_the_described_bytes_is_installed(self) -> None:
+        shared = self.shared
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            built = root / "target" / "debug" / shared.NAME
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b"binary one")
+            folder = root / "target" / "shared-hive"
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}):
+                record = shared.pack(folder, root=root)
+                self.assertEqual(record["commit"], "a" * 40)
+                built.unlink()
+                self.assertEqual(shared.install(folder, root=root).read_bytes(), b"binary one")
+                (folder / shared.NAME).write_bytes(b"binary two")
+                with self.assertRaisesRegex(shared.SharedHiveError, "SHA-256"):
+                    shared.install(folder, root=root)
+                (folder / shared.NAME).write_bytes(b"binary one")
+                for key, value in (("system", "Other"), ("schema_version", 2), ("file", "other"), ("commit", "")):
+                    with self.subTest(key=key):
+                        (folder / shared.RECORD).write_text(json.dumps({**record, key: value}), encoding="utf-8")
+                        with self.assertRaisesRegex(shared.SharedHiveError, key):
+                            shared.install(folder, root=root)
+                (folder / shared.RECORD).write_text(json.dumps(record), encoding="utf-8")
+                shared.install(folder, root=root)
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "b" * 40}), \
+                    self.assertRaisesRegex(shared.SharedHiveError, "commit"):
+                shared.install(folder, root=root)
+            environment = {key: value for key, value in os.environ.items() if key != "GITHUB_SHA"}
+            with mock.patch.dict(os.environ, environment, clear=True), \
+                    self.assertRaisesRegex(shared.SharedHiveError, "GITHUB_SHA"):
+                shared.install(folder, root=root)
+            (folder / shared.RECORD).unlink()
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}), self.assertRaises(shared.SharedHiveError):
+                shared.install(folder, root=root)
+
+
 class NextestFreeWorkflow(unittest.TestCase):
     """Target of the shard command-line test: exactly two quick tests."""
 
@@ -290,6 +330,22 @@ class WorkflowShape(unittest.TestCase):
                 step = next(step for step in job["steps"] if "cargo test" in str(step.get("run")))
                 self.assertEqual(step["env"]["HIVE_TEST_SHARD"], "${{ matrix.shard }}/${{ matrix.total }}")
                 self.assertIn("cargo-shard-runner.py", step["env"][f"CARGO_TARGET_{triple}_RUNNER"])
+
+    def test_conformance_jobs_test_the_one_binary_the_build_job_made(self) -> None:
+        jobs = self.workflow["jobs"]
+        build = str(jobs["build"]["steps"])
+        self.assertIn("cargo build --bin hive --all-features --locked", build)
+        self.assertIn("scripts/ci/shared-hive.py pack", build)
+        self.assertIn("'[\"ubuntu-latest\", \"windows-latest\"]'", jobs["build"]["strategy"]["matrix"]["os"])
+        self.assertEqual(jobs["build"]["if"], "needs.changes.outputs.scope == 'product'")
+        for job_id in ("conformance", "conformance-windows"):
+            with self.subTest(job=job_id):
+                steps = str(jobs[job_id]["steps"])
+                self.assertEqual(jobs[job_id]["needs"], ["changes", "build"])
+                self.assertIn("scripts/ci/shared-hive.py install", steps)
+                self.assertNotIn("cargo build", steps)
+        gate = jobs["protected-merge-gate"]["steps"][0]["run"]
+        self.assertIn('test "$BUILD_RESULT" = success', gate[:gate.index("full)")])
 
     def test_the_gate_waits_for_every_other_job(self) -> None:
         jobs = self.workflow["jobs"]
