@@ -8,7 +8,7 @@
 
 | 단계 | 결과 |
 | --- | --- |
-| 사용량 사전 확인 | `hive usage enforce` → `hive.usage-observation-warning`(상태 표시줄 측정 없음, 경고 뒤 계속) |
+| 사용량 사전 확인 | `hive usage check` → `hive.usage-observation-warning`(상태 표시줄 측정 없음, 경고 뒤 계속) |
 | 백업 | `~/hive-backups/2026-11-30-pre-0.17.0-test.4/`: `~/.hive/{config,install,knowledge,state}`와 `~/.claude/{CLAUDE.md,settings.json}`·`~/.codex/AGENTS.md`·`~/.gemini/GEMINI.md`. 파일 812개, 목록 `2026-11-30-pre-0.17.0-test.4.sha256`(지문 `sha256:cc2a8486…6b9e`), `sha256sum -c` 통과 |
 | 설치 | `npm install -g aigent-hive@0.17.0-test.4` → `AIgent Hive v0.17.0-test #4`. npm `latest=0.16.1`, `test=0.17.0-test.4` 유지 |
 | `hive update --non-interactive --confirm` | **실패, 종료 5** `hive.update-failed`. `--channel test`로 다시 해도 동일. 진단: `monitor update incomplete: new controller and four fresh observations were not verified`. 설치 기록·호스트 투영은 18:22–18:23에 test.4로 변경(`steps.harness=unverified`, `settings=incomplete`) |
@@ -19,7 +19,6 @@
 - `usage_monitor.rs`의 `monitoring_verified`는 Codex 데스크톱 제어 연결(`control_compatibility == "compatible"`, `control_connected`)을 요구
 - 이 PC 상태: 감시 실행 중·하트비트 정상·관측 5회 정상(`sensor_health=healthy`)이지만 `desktop_compatibility.error = desktop-control-unavailable`. Codex 주간 남은 사용량 0%(초기화 2026-12-15 00:39), 사건 `sensor-unresponsive` 기록
 - `upgrade.rs`의 확인 반복은 `sensor_health == "idle"`일 때만 제어 연결 없이 통과. 관측은 정상인데 제어만 안 되는 상태는 70초 뒤 항상 실패
-- 근본 원인(기존 조사): 이 PC의 Codex 앱(`OpenAI.Codex` 26.1120.6357.0)에 `codex-ipc` 파이프가 없음([OV170-009 2026-11-29 조사](OV170-009.md#사용량-감시-확인-실패-원인2026-11-29-조사)). 새 사실: 그 상태가 이제 `hive update` 전체 종료 5의 원인
 - 판단: 제품 결함 후보. 앱 제어가 안 되는 PC에서 사용자의 `hive update`가 매번 실패로 끝남(설치는 바뀌었는데 실패 보고). 수정 방향(제어 불가를 경고로 낮출지)은 유지관리자 질문
 - 증명 범위: 이 PC의 실패 재현 2회와 상태 JSON. 미증명: Codex 앱 제어가 연결되는 PC에서의 통과
 

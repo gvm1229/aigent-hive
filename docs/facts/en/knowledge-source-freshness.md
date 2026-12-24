@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:1b770d59087cf77a9547275491477b78427156af7ca15fae505c78845bc3d129"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
-  - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:e1ab2f3e6ffce10fb23e19fab95ecaff83d3737aa0dae4258647ec4d6e95cce6"
+  - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:7c963c287b9ec92d29f66e789ea03bb64c92e2dc469a805a7515d605ff8bd214"
   - "repo:schemas/knowledge-retrieval-result.schema.json#sha256:b57bb4de85f0e851dabf1dc0a39ccc6992c608a9a06ae44e0404e0f433f4f32a"
 links: [foundation-refactor, knowledge-portability-scan]
 reviewed_revision: "git:1cdebf8aef9dde963f5aa88a36042186fbf37e80"

@@ -29,7 +29,7 @@
   - 변경: `~/.hive/knowledge/Claims`에서 미니멀 스타일·색·피할 디자인 사실 검색, 읽기 전용
   - 확인: 3개 각각 존재/부재 기록. 부재면 원인은 기록 규칙, 0.15.2의 OV152-002 우선
 - [x] [OVX-004] 크기 기준선
-  - state: complete; evidence: repo:docs/research/overhaul/OVX-004.md#sha256:32b2ddcd2538fb0beae217e5ff27d94fe450abf26f27153d94447b796a19b821
+  - state: complete; evidence: repo:docs/research/overhaul/OVX-004.md#sha256:de5b278e1e4d9924318dd4804e0299d9a0f5a780cf93810186072a28bf885c69
   - 근거: [크기 측정](../../research/overhaul/OVX-004.md)
   - 변경: 새 프로젝트당 Hive 파일 수, 내장 Skill 수·단어 수, 임시 사용자 기준 `hive storage` 분류별 용량
   - 확인: 세 수치와 측정 명령 기록
@@ -58,7 +58,7 @@
   - 반영: 02의 Runtime and orchestration·Skill boundary, 단계 3·6·7과 README. ADR-0019 수정·대체 없음
   - 확인: 승인 원문·날짜 보존, 지침 읽기 예산·문서·계획 검사. 실제 제공자 CLI·모델 실행 없음
 - [x] [OVX-010] develop 병합과 단계 브랜치 종료
-  - state: complete; depends: OVX-001,OVX-002,OVX-004,OVX-008,OVX-009; evidence: repo:docs/research/overhaul/stage-2-review.md#sha256:1d40415a5610dce01625071c958cea99fe70566020acb517473f4e8d6795f75f
+  - state: complete; depends: OVX-001,OVX-002,OVX-004,OVX-008,OVX-009; evidence: repo:docs/research/overhaul/stage-2-review.md#sha256:b06864a0d745668eb32a4136e583f212b54ccf01e002030738d8ae5955a4baa4
   - 결과: Fable 단계 검토(COMMENT) 지적 반영 뒤 `develop`에 fast-forward 병합, 단계 브랜치 로컬·원격 삭제
   - 변경: 단계 브랜치 `test/overhaul-2-baseline`를 최신 `develop`에 병합(fast-forward 우선, 아니면 merge 커밋), `develop` push. 병합 뒤 단계 브랜치 삭제
   - 확인: `git branch --merged develop`에 단계 브랜치 포함, `develop`과 `origin/develop` 일치

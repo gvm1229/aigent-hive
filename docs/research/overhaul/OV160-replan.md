@@ -98,7 +98,7 @@
 - 변경
   - `crates/hive-core/src/preferences.rs`: 호스트 속성 표 `HOST_USAGE_SENSORS`(호스트·`direction: Used|Remaining`·창 목록·지원 버전 범위). 표시·입력이 같은 표 사용. 저장 구조 변경 없음
   - `hive usage threshold --host <h> --window five-hour|weekly|all (--stop-used-percent <1..100> | --stop-remaining-percent <0..99>)`: `remaining = 100 - used`, 해당 호스트 `host_windows`의 창별 값 갱신. 호스트 `host_windows` 항목이 없으면(전역 기준만, `usage_control.rs:3311–3317`) 거부 + 설정 명령 안내. `--stop-used-percent` 50 미만은 `--confirm` 필요(방향 착오 방지). 기존 `--remaining-percent`(전역)는 유지
-  - 표시 갱신 위치: enforce·status 메시지, `human_output/families.rs:124`, `human_output.rs`, Discord 알림, `cli_help.rs:1133`, 설정 질문, `usage-guard`·`aither` Skill 문구. Claude는 "사용한 양 X%·멈춤 Y% 사용", Codex·Antigravity는 "남은 양 X%·멈춤 Y% 남음". JSON에 `native_direction`·`native_value` 추가(기존 키 유지)
+  - 표시 갱신 위치: enforce·status 메시지, `human_output/families.rs:124`, `human_output.rs`, Discord 알림, `cli_help.rs:1133`, 설정 질문, `usage-monitor`·`aither` Skill 문구. Claude는 "사용한 양 X%·멈춤 Y% 사용", Codex·Antigravity는 "남은 양 X%·멈춤 Y% 남음". JSON에 `native_direction`·`native_value` 추가(기존 키 유지)
   - Antigravity: 조사 먼저(local, 제한: 이 PC Antigravity 1.2.17에서 Hive 콜백 입력 1개를 개인 정보 제거 후 `tests/fixtures/` 고정물로 저장). 결정 규칙: 키 구조가 1.1.18과 같으면 `VERSION` 두 곳(antigravity.rs:59·:233)을 범위 `>=1.1.18 <2.0.0` 검사로 교체(014a에서 `pub(crate)`로 공개한 `parse_three_part_version` 재사용), 다르면 새 구조 해석 추가 후 같은 범위 검사
 - 시험: `claude_threshold_used_input_stores_remaining`, `threshold_without_host_windows_refused`, `low_used_threshold_requires_confirm`, `display_direction_per_host`, `antigravity_accepts_real_1_2_17_callback`(실제 고정물)
 - 증명 못 하는 것: Antigravity 주간 묶음 표시 정확성(공식 명세 없음)
@@ -150,8 +150,8 @@
 
 ### OV160-022 위임 실행 중 사용량 급감 보호
 
-- 발견(2026-11-21 local): Codex 작업자 4개 병렬 실행 약 40분 만에 Codex 30일 한도 남은 양 94% → 0%(재설정 2026-12-15). Hive 읽기는 정확(`hive usage show --host codex`: 실행 전 94%, 소진 뒤 0%, 같은 창 `window_minutes` 43200). 원인: 07 사전 확인이 작업 시작 때 1회뿐이고, 조율 세션도 위임 작업 중 Codex 사용량 재확인 없음. 저장된 중간 보호(`usage_guard.midway`)는 기본 비활성
-- 조사(제한): `crates/hive-core/src/preferences.rs`의 `midway` 설정과 `usage_control/monitor.rs` 동작 확인, 위임 감시 도구(`codex-run.py`)가 중간 재확인을 부를 수 있는지 판단. 결정 규칙: 기존 중간 보호로 위임 작업 중단이 가능하면 위임 안내·감시 도구에서 켜는 방식, 불가하면 `hive usage enforce`를 일정 간격 재호출하는 감시 단계 추가
+- 발견(2026-11-21 local): Codex 작업자 4개 병렬 실행 약 40분 만에 Codex 30일 한도 남은 양 94% → 0%(재설정 2026-12-15). Hive 읽기는 정확(`hive usage show --host codex`: 실행 전 94%, 소진 뒤 0%, 같은 창 `window_minutes` 43200). 원인: 07 사전 확인이 작업 시작 때 1회뿐이고, 조율 세션도 위임 작업 중 Codex 사용량 재확인 없음. 저장된 중간 보호(`usage_monitor.midway`)는 기본 비활성
+- 조사(제한): `crates/hive-core/src/preferences.rs`의 `midway` 설정과 `usage_control/monitor.rs` 동작 확인, 위임 감시 도구(`codex-run.py`)가 중간 재확인을 부를 수 있는지 판단. 결정 규칙: 기존 중간 보호로 위임 작업 중단이 가능하면 위임 안내·감시 도구에서 켜는 방식, 불가하면 `hive usage check`를 일정 간격 재호출하는 감시 단계 추가
 - 변경 후보: 병렬 위임 작업 수만큼 기준을 나눈 작업별 예산, 남은 양 급감(예: 10분에 20%p 이상) 시 새 위임 중지 안내
 - 확인: 중간 재확인 시험, 이 사건 기록을 근거 문서에 보존
 - 0.16.0 차단 아님(정식 조건 OV160-020과 무관)

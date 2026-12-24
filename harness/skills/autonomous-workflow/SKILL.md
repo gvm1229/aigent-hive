@@ -89,7 +89,7 @@ approval.
   marks as needing approval. Prepare them fully, ask for each approval as a choice question at the
   end of the stage, or at once when it blocks all later work, and do the step yourself once
   approved; never leave it in a plan or notes unasked.
-- Stop immediately when going on is unsafe: usage halt, user cancel or interrupt. Never take a
+- Stop immediately when going on is unsafe: observed quota exhaustion, user cancel or interrupt. Never take a
   destructive step without a backup; postpone that step and go on with the rest.
 - Never weaken a check, skip a test or quietly shrink scope to avoid a question.
 - Report failures, skips and unverified results honestly in the final summary.

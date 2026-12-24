@@ -36,7 +36,7 @@
 | individual built-in Skills | 개별 내장 Skill |
 | user profile | 사용자 프로필 |
 | agent persona | 에이전트 페르소나 |
-| usage guard | 사용량 보호 |
+| usage monitor | 사용량 모니터 |
 | daily update check | 일일 업데이트 확인 |
 
 금지: `Skill`의 일반명사 번역 `기술`, 식별자·product name의 강제 한글화, 용어가 섞인
@@ -61,7 +61,7 @@
 - [x] [KST-005] canonical Skill → plugin·host projection parity와 Korean sample static regression;
   `기술`·전역 workflow 우선순위 회귀 차단과 세 host human smoke prompt 기록
 - [x] [KST-006] `0.9.0-test.11` Windows actual user root의 Korean·bilingual global setup 수용;
-  22개 product-only Skill, usage guard `20%`, Discord 설정, `latest=0.8.0` 유지
+  22개 product-only Skill, usage monitor `20%`, Discord 설정, `latest=0.8.0` 유지
 
 ## 수용 기준
 

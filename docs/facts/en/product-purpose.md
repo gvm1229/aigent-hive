@@ -9,7 +9,7 @@ summary: "Hive supplies a local harness around subscription-authenticated agent 
 tags: [product, purpose]
 aliases: ["Hive purpose"]
 sources:
-  - "repo:docs/overview/product.md#sha256:76b26b60ba385d51e08cf2ff401e9a3ef7b796aab03c0fb397c9d844c522ea96"
+  - "repo:docs/overview/product.md#sha256:e25e0a85f8806bef0b58c201f0c99b90c2909b97294ed19c022e9141a2593221"
 links: [product-non-goals, supported-hosts]
 reviewed_revision: "git:c5b13bc26c4b2485dcad7509bc8590f97d0831fe"
 status: active

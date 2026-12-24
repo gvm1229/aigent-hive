@@ -6,7 +6,7 @@ language: ko
 counterpart: ../en/windows-monitor-module-deadline.md
 title: "Windows 감시의 모듈 시작 기한"
 summary: "고정 모듈 경로로 초기 조회 기한 보존"
-tags: [isolation, powershell, usage-guard, windows]
+tags: [isolation, powershell, usage-monitor, windows]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_monitor/windows.ps1#sha256:e421a229352931e52af64b38fe75a498d8a8d62f2bd75e847789a49ad136f516"
