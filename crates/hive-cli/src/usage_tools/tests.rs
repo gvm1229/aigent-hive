@@ -1264,7 +1264,10 @@ fn ov170_247_the_slot_check_refuses_whatever_the_usage_settings_are() {
     let mut roots = vec![no_setup];
     for (from, to) in [
         ("", ""),
-        ("  enabled: true\n  stop", "  enabled: false\n  stop"),
+        (
+            "  enabled: true\n  threshold",
+            "  enabled: false\n  threshold",
+        ),
         ("percent: 20\n", "percent: 20\n  mode: hard-cap\n"),
     ] {
         let root = all_hosts();

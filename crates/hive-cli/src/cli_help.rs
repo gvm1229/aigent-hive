@@ -653,12 +653,11 @@ pub(crate) const MOVED_TO_ADVANCED: &[&str] = &["route", "prompt"];
 /// ends with 1, which no host reads as "stop this call".
 pub(crate) fn renamed_command(arguments: &[String]) -> Option<ExitCode> {
     use hive_core::usage_name_migration::{retired_command, retired_option};
-    let (old, new, option) = match retired_command(arguments) {
-        Some((old, new)) => (old, new, false),
-        None => {
-            let (old, new) = retired_option(arguments)?;
-            (old.to_owned(), new.to_owned(), true)
-        }
+    let (old, new, option) = if let Some((old, new)) = retired_command(arguments) {
+        (old, new, false)
+    } else {
+        let (old, new) = retired_option(arguments)?;
+        (old.to_owned(), new.to_owned(), true)
     };
     let hook = !option && arguments.get(1).is_some_and(|action| action == "hook");
     let message = if crate::human_output::language() == InterfaceLanguage::Ko {
