@@ -180,6 +180,16 @@ class TestLaneInventoryTests(unittest.TestCase):
         self.assertEqual((report["status"], report["shard"], report["jobs"]), ("passed", "1/1", 2))
         self.assertIn("status=passed", printed)
 
+    def test_parallel_run_records_the_time_of_each_test(self) -> None:
+        body = "  def test_a(self): pass\n  def test_b(self): pass\n"
+        report, printed = self.parallel({"whole": body, "split": body}, {"split": 2 * MODULE.PIECE_SECONDS})
+        self.assertEqual(sorted(row["test"] for row in report["slowest_tests"]),
+                         ["split.T.test_a", "split.T.test_b", "whole.T.test_a", "whole.T.test_b"])
+        self.assertIn("+ slowest tests:", printed)
+        many = [(float(index), f"m.T.test_{index}") for index in range(MODULE.SLOWEST_TESTS + 5)]
+        text = "".join(f"{seconds:.3f}s     test_{int(seconds)} ({name})\n" for seconds, name in many)
+        self.assertEqual(MODULE.test_seconds("Slowest test durations\n" + text + "\nRan 35 tests in 1.0s\n"), many)
+
     def test_only_the_new_options_select_the_parallel_run(self) -> None:
         lane = {"documentation": MODULE.load_manifest()["documentation"]}
         for arguments, expected in (([], None), (["--jobs", "3"], ((1, 1), 3)), (["--shard", "1/2"], ((1, 2), 7))):
