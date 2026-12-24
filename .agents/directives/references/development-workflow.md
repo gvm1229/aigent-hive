@@ -230,9 +230,14 @@ Parallel work never loses a document.
   and the related PR. The coordinator writes each such decision into its plan, decision record or
   directive in its next documentation PR, then edits that comment to start with
   `[recorded] <path>`. Reason: a decision kept only in one session is lost to the others.
-- If a worker change makes the generated `docs/state/PLAN.md` or `docs/state/CURRENT.md` stale,
-  the worker leaves both files unchanged and reports the failing check; the documentation worker
-  runs `python scripts/check-plan-state.py --write`. Reason: two writers of one view conflict.
+- Values that a tool computes from the whole repository stay out of worker PRs (OV170-297).
+  Reason: unrelated PRs conflict on them, and each conflict costs a new CI run.
+  - Plan counts are stored nowhere: `python scripts/check-plan-state.py --summary` prints them.
+  - A worker does not run `scripts/repin-fact-sources.py` for a changed source. It repins only a
+    fact page whose text or source location it changes. The coordinator repins all pages in the PR
+    that changes `docs/test-release-intent.json`, or in a PR that changes only `docs/facts/`.
+    Before a stable release it does this on `develop` before the `main` merge.
+  - `scripts/computed_state.py` checks this in `dev-check.py quick`, each PR and the release build.
 - At each merge the orchestrator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
 

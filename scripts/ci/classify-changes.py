@@ -92,6 +92,7 @@ LINUX_ONLY_SCRIPT_PATTERNS = (
     "scripts/check-*.py",
     "scripts/compare-*.py",
     "scripts/compile-legacy-update-images.py",
+    "scripts/computed_state.py",
     "scripts/dev-check.py",
     "scripts/evaluate-*.py",
     "scripts/extract-release-bundle.py",
