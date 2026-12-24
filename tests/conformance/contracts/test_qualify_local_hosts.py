@@ -59,7 +59,7 @@ class QualifyLocalHostsTests(unittest.TestCase):
         self.assertFalse(report["inputs"]["flow_start_preview"]["supported"])
         observed = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(observed[0], ["--version"])
-        usage_call = next(call for call in observed if call[:2] == ["usage", "enforce"])
+        usage_call = next(call for call in observed if call[:2] == ["usage", "check"])
         self.assertEqual(usage_call[usage_call.index("--session-id") + 1], "test-session-from-environment")
         self.assertIn(str(self.work.resolve()), usage_call[usage_call.index("--user-root") + 1])
 
@@ -97,7 +97,7 @@ class QualifyLocalHostsTests(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertFalse(report["inputs"]["usage_check"]["supported"])
         calls_seen = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
-        self.assertFalse(any(call[:2] == ["usage", "enforce"] for call in calls_seen))
+        self.assertFalse(any(call[:2] == ["usage", "check"] for call in calls_seen))
 
 
 if __name__ == "__main__":

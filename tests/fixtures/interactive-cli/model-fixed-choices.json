@@ -25,8 +25,8 @@
     "update_check": {
       "enabled": false
     },
-    "usage_guard": {
-      "enforcement_enabled": false,
+    "usage_monitor": {
+      "monitor_enabled": false,
       "stop_remaining_percent": 20,
       "codexbar_fallback_enabled": false,
       "discord": {
