@@ -24,7 +24,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_config_semantics#sha256:d538601d70737f9e78cb0a4977b945870980826835dfe6d8ece7d1950ddc3b8b"
   - "repo:crates/hive-core/src/preferences.rs#sha256:51f6b74be7fb0897e555ddb78bc2e1a0125bba799c510668190ff532772b0859"
   - "repo:docs/decisions/ADR-0010-native-first-usage-sensors.md#sha256:4e753ff25c9c2c604b59b60d27cace205a8e5f7cf377538db6dd6156835f0408"
-  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:fdf44ace3306a42b60b387711432f3e85791a5272ad7181c45fd7667636a3aa2"
+  - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:71b3ab38560b7964bb30b679cd013cab0a64b63bfc92fe16fdd3531064cea127"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
   - "repo:tests/results/usage-current-app-0.13.1.json#sha256:107a03e8a27f3c3a64de9c34a9b74de7d83f8ced835b318a547d04914c9476c9"
   - "repo:tests/results/usage-sensor-soak-0.13.1.json#sha256:0765e3e50a78ec7b1d58be1fc030a0641ea82413ec1c43b46ddb335fe7079df7"

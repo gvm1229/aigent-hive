@@ -9,10 +9,9 @@ Check or control only the installed Hive usage policy and the current host sessi
 
 ## Workflow
 
-1. In any folder, the user decides last. They say to go ahead past a held start, or asked for it: obey with *The user's go-ahead*. Suggestions or the limit off (“사용량 제안
-   꺼 줘”): *Switching suggestions and the limit off*. An explicit global request about the background measurement, such as “백그라운드 측정을 꺼 줘”,
-   means the monitor's `disable`, not the session's. Read
-   *Windows midway monitor*. If the request could mean either control, ask which one.
+1. In any folder, the user decides last. Told to go ahead past a held start, obey with *The user's go-ahead*. Suggestions or the limit off (“사용량 제안
+   꺼 줘”): *Switching suggestions and the limit off*. A request about the background measurement (“백그라운드 측정을 꺼 줘”)
+   means the monitor's `disable`: *Windows midway monitor*. If unclear, ask.
 2. Otherwise classify the target first: installed project harness, Hive source workspace, or
    non-Hive folder. In a non-Hive folder do not invoke threshold, session, status, or check,
    and create no runtime state. Read *Target and policy*.
@@ -25,7 +24,7 @@ Check or control only the installed Hive usage policy and the current host sessi
    `hive run resume --dispatch-intent automatic` result with
    `data.usage_monitor.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief.
    Other automatic starts: `hive usage authorize` (*One automatic check*).
-   Accepted outcomes: *Automatic-dispatch preflight*; report cause and fix. Never
+   Accepted outcomes: *Automatic-dispatch preflight*. Report cause and fix; never
    fabricate an observation or turn on a check.
 6. If native sensing is unavailable or unsupported, read [sensor fallback](references/sensors.md).
    Never install a fallback without explicit current-action acceptance.

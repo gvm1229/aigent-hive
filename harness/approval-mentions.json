@@ -880,11 +880,7 @@
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "1. In any folder, the user decides last. They say to go ahead past a held start, or asked for it: obey with *The user's go-ahead*. Suggestions or the limit off (“사용량 제안"
-    },
-    {
-      "path": "harness/skills/usage-monitor/SKILL.md",
-      "text": "*Windows midway monitor*. If the request could mean either control, ask which one."
+      "text": "means the monitor's `disable`: *Windows midway monitor*. If unclear, ask."
     },
     {
       "path": "harness/skills/usage-monitor/SKILL.md",
