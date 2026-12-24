@@ -36,7 +36,7 @@ or folder.
    implicitly. Confidential content remains excluded. Preserve completed transfer status on failure.
 
 Treat imported project-private collections as detached until explicit destination-project attachment.
-Do not use a cloud account, move a bundle automatically, or infer approval for confidential data.
+A transfer never uses a cloud account; [cloud](cloud.md) is a separate choice of the user. Never move a bundle automatically or infer approval for confidential data.
 
 
 ## Merge multiple bundles

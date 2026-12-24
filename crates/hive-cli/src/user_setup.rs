@@ -262,6 +262,18 @@ pub(crate) struct WikiPreferences {
     pub(crate) backend: WikiBackend,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) notion: Option<NotionWikiPreferences>,
+    /// The cloud copy this computer uses (OV170-274). Only `hive knowledge cloud` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cloud: Option<CloudWikiPreferences>,
+}
+
+/// One connected cloud database. `target` names its project and is no secret; the key stays in
+/// the credential store of the operating system.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloudWikiPreferences {
+    pub(crate) provider: crate::knowledge::CloudProvider,
+    pub(crate) target: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1893,6 +1905,15 @@ enum SetupBase<'a> {
     },
 }
 
+/// Answers written before a cloud connection, or on another computer, neither end nor invent
+/// it: only `hive knowledge cloud` holds the key that belongs to it.
+fn keep_cloud_connection(existing: Option<&[u8]>, config: &mut UserSetupConfig) {
+    config.wiki.cloud = existing
+        .and_then(|bytes| parse_and_validate_installed_config(bytes).ok())
+        .and_then(|installed| installed.wiki.cloud)
+        .filter(|_| config.wiki.backend == WikiBackend::Markdown);
+}
+
 #[allow(clippy::too_many_lines)]
 fn execute_answers(
     arguments: &Arguments,
@@ -1919,11 +1940,12 @@ fn execute_answers(
     // installed setup is, so an older valid setup (for example 0.8.0 `skills.mode: all` without
     // `usage_monitor.threshold_remaining_percent`) is never refused for its own bytes (#407 defect 12).
     let installed_answers = existing.as_deref() == Some(answer_bytes);
-    let config = if installed_answers {
+    let mut config = if installed_answers {
         parse_and_validate_installed_config(answer_bytes)?
     } else {
         parse_and_validate_config(answer_bytes)?
     };
+    keep_cloud_connection(existing.as_deref(), &mut config);
     validate_registered_project_overrides(&config, &arguments.user_root)?;
     validate_backup_folder(
         &config,
@@ -3341,6 +3363,22 @@ fn validate_host_limits(config: &UserSetupConfig) -> Result<(), SetupError> {
     Ok(())
 }
 
+fn validate_cloud_wiki(wiki: &WikiPreferences) -> Result<(), SetupError> {
+    if let Some(cloud) = &wiki.cloud {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        if wiki.backend != WikiBackend::Markdown
+            || !(1..=64).contains(&cloud.target.len())
+            || !cloud.target.bytes().all(plain)
+        {
+            return Err(SetupError::Input(
+                "wiki.cloud needs the markdown backend and a plain project identifier; connect with hive knowledge cloud connect"
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
     validate_optional_groups(config)?;
     if !matches!(config.schema_version, 1 | USER_SETUP_VERSION) {
@@ -3385,6 +3423,7 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
+    validate_cloud_wiki(&config.wiki)?;
     if !(0..=99).contains(&config.usage_monitor.threshold_remaining_percent) {
         return Err(SetupError::Input(
             "usage monitor threshold_remaining_percent must be between 0 and 99".to_owned(),
@@ -5097,6 +5136,28 @@ pub(crate) fn set_host_update_question(
     publish_changed_user_config(user_root, &root, &prior_bytes, config, "host update answer")
 }
 
+/// Save which cloud database this computer uses, or none (OV170-274). Returns the changed paths.
+pub(crate) fn set_cloud_wiki(
+    user_root: &Path,
+    cloud: Option<CloudWikiPreferences>,
+) -> Result<Vec<String>, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| "global Hive setup is required first; run hive setup --scope user".to_owned())?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if config.wiki.cloud == cloud {
+        return Ok(Vec::new());
+    }
+    config.wiki.cloud = cloud;
+    publish_changed_user_config(user_root, &root, &prior_bytes, config, "cloud knowledge")
+}
+
 /// Result of one `hive usage monitor set` change (OV170-053 fix 3).
 #[derive(Debug)]
 pub(crate) struct ToolFloorUpdate {
@@ -6356,6 +6417,33 @@ usage_monitor:
             parse_and_validate_installed_config(&canonical_config(&config).unwrap()).unwrap(),
             config
         );
+    }
+
+    /// SB-13 (OV170-274): applying other setup answers neither ends nor invents a connection.
+    #[test]
+    fn setup_answers_keep_the_cloud_connection_of_this_computer() {
+        let plain = valid_config();
+        let mut connected = plain.clone();
+        connected.wiki.cloud = Some(CloudWikiPreferences {
+            provider: crate::knowledge::CloudProvider::Neon,
+            target: "project-1".to_owned(),
+        });
+        let stored = canonical_config(&connected).unwrap();
+        let mut answers = plain.clone();
+        keep_cloud_connection(Some(&stored), &mut answers);
+        assert_eq!(answers, connected);
+        let reread = canonical_config(&answers).unwrap();
+        assert_eq!(
+            parse_and_validate_installed_config(&reread).unwrap(),
+            connected
+        );
+        keep_cloud_connection(Some(&canonical_config(&plain).unwrap()), &mut answers);
+        assert_eq!(answers, plain);
+        let mut first = connected.clone();
+        keep_cloud_connection(None, &mut first);
+        assert_eq!(first, plain);
+        connected.wiki.cloud.as_mut().unwrap().target = "../elsewhere".to_owned();
+        assert!(validate_config_semantics(&connected).is_err());
     }
 
     #[test]

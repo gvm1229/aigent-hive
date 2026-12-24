@@ -12,6 +12,7 @@
    "crates/hive-cli/src/display_options[./]*",
    "crates/hive-cli/src/human_output[./]*",
    "crates/hive-cli/src/knowledge.rs",
+   "crates/hive-cli/src/knowledge/cloud/command.rs",
    "crates/hive-cli/src/loop_engineering[./]*",
    "crates/hive-cli/src/main.rs",
    "crates/hive-cli/src/notice[./]*",

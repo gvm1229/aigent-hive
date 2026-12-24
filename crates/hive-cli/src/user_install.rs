@@ -12351,6 +12351,7 @@ mod tests {
                 language: WikiLanguage::Both,
                 backend: WikiBackend::Markdown,
                 notion: None,
+                cloud: None,
             },
             profile: UserProfile {
                 contexts: vec!["web-developer".to_owned()],
