@@ -8,9 +8,9 @@ description: "(wrap-up) Close this session safely: start nothing new, let work t
 End this session so that another AI session can continue without reviewing or redoing its work.
 Finish what is already running; never cut it off. Everything not yet started goes into the handoff.
 
-Calling this Skill grants no new authority: approval-required actions stay approval-required. A
-usage halt outranks it. After observed quota exhaustion make no tool call, not even to save a
-handoff; give the short halt notice only.
+Calling this Skill grants no new authority: approval-required actions stay approval-required. 
+Observed quota exhaustion outranks it: make no tool call, not even to save a handoff; give a short
+notice only.
 
 ## 1. Stop starting new work
 

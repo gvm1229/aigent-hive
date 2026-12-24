@@ -107,7 +107,7 @@ Claude 데스크톱 앱에서 AI가 옮겨 적은 사용량에 걸리는 제한(
 
 - `auto-setup-project` + `setup-project` → `project-setup`: 동일 목적의 질문 방식 통합
 - `manage-wiki` + `maintain-knowledge` → `knowledge-manage`: thin router와 실제 관리 작업 통합(`0.16.0` 이전 이름 `knowledge-maintain`)
-- `hive-usage-guard` + `manage-usage` + `usage-guard` → `usage-monitor`: 단일 설정·정책 resolver
+- `manage-usage`와 이전 사용량 Skill → `usage-monitor`: 단일 설정·정책 resolver
 - `hive-commit` + source Git workflow → `ship`: universal workflow와 저장소별 규칙 분리
 - `hive-directive-amend` → `amend-directive`: 사용자 수정 가능 behavior와 immutable safety 경계 분리
 - `source-review` 제거: Wiki 조회와 기본 read-only repository inspection으로 분리
