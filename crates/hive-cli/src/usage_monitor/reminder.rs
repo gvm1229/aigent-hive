@@ -9,6 +9,7 @@
 //! One small record per session lives in `.hive/runtime/usage-reminders/`, named by the digest
 //! of the session id. It holds stage numbers and times only.
 
+use super::session_choice::{self, GoAhead, Switches};
 use super::AdapterError;
 use crate::usage_tools::reading::{self, Limit, ToolReading};
 use crate::usage_tools::{hook_limits, korean, load_config, now, tool_name};
@@ -25,7 +26,7 @@ use std::time::{Duration, SystemTime};
 
 pub(super) const USAGE: &str = "\
 hive usage monitor remind --host claude|codex|antigravity --event PostToolBatch|PostToolUse|PreInvocation --stdin-json [--user-root <dir>]
-hive usage monitor continue --session <id> [--user-root <dir>] [--output json]
+hive usage monitor continue --session <id> [--host claude|codex|antigravity] [--paid-ok] [--user-root <dir>] [--output json]
 ";
 
 /// `HIVE_WRAP_UP_REMINDER=off` makes every hook answer empty.
@@ -234,6 +235,12 @@ struct Record {
     schema_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     continued: Option<Continued>,
+    /// The same words let automatic work start past the line (OV170-298).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    go_ahead: Option<GoAhead>,
+    /// What the user switched off in this session.
+    #[serde(default, skip_serializing_if = "Switches::is_empty")]
+    switches: Switches,
     /// What was said to the main agent and to each subagent.
     #[serde(default)]
     agents: BTreeMap<String, Vec<Said>>,
@@ -267,6 +274,7 @@ impl Record {
         record.continued = record
             .continued
             .filter(|continued| continued.until.is_none_or(|until| until > now));
+        record.go_ahead = record.go_ahead.filter(|go_ahead| go_ahead.live(now));
         record
     }
 
@@ -310,16 +318,27 @@ impl Record {
         Verdict::Say
     }
 
+    fn asked_about_paid_usage(&self) -> bool {
+        self.agents
+            .values()
+            .flatten()
+            .any(|said| said.stage == Stage::PaidUsage)
+    }
+
     /// Go quiet. The paid-usage stage is a question of its own, so only a user who already
     /// answered it silences it.
-    fn go_on(&mut self) -> Continued {
+    fn go_on(&mut self, paid_ok: bool) -> Continued {
         let last = self
             .agents
             .values()
             .flatten()
             .max_by_key(|said| (said.stage, said.at));
         let continued = Continued {
-            stage: last.map_or(Stage::WrapUp, |said| said.stage.max(Stage::WrapUp)),
+            stage: if paid_ok {
+                Stage::PaidUsage
+            } else {
+                last.map_or(Stage::WrapUp, |said| said.stage.max(Stage::WrapUp))
+            },
             until: last.map(|said| said.until),
         };
         self.continued = Some(continued);
@@ -373,6 +392,38 @@ fn update<T>(
     unreachable!("the loop returns within four attempts")
 }
 
+/// One session's switches and go-ahead, read only.
+pub(super) fn session_choices(
+    user_root: &Path,
+    session: &str,
+    now: u64,
+) -> Option<(Switches, Option<GoAhead>)> {
+    let root = reading::open_root(user_root)?;
+    let snapshot = root
+        .snapshot_bounded(&record_path(session), MAX_RECORD_BYTES)
+        .ok()?;
+    let record = Record::parse(Some(snapshot.bytes()?), now);
+    Some((record.switches, record.go_ahead))
+}
+
+/// Switch advice or the automatic limit for one session. Returns the changed file.
+pub(crate) fn switch_session(
+    user_root: &Path,
+    session: &str,
+    change: Switches,
+    now: u64,
+) -> Result<String, String> {
+    if !valid_session(session) {
+        return Err("--session needs a host session id".to_owned());
+    }
+    update(user_root, session, now, |record| {
+        record.switches.apply(change);
+        ((), true)
+    })
+    .map_err(|error| error.message().to_owned())?;
+    Ok(record_path(session).to_string_lossy().replace('\\', "/"))
+}
+
 /// Remove the records of sessions that ended long ago. Best effort.
 fn prune(user_root: &Path) {
     let Ok(entries) = std::fs::read_dir(user_root.join(RECORDS)) else {
@@ -404,6 +455,9 @@ fn decide(event: Event, input: &HookInput, user_root: &Path, now: u64) -> Option
         .filter_map(|reading| due(&config, tool, reading, now))
         .max_by(Due::urgency)?;
     let session = input.session()?;
+    if !super::session_choice::Choices::read(&config, user_root, Some(session), now).advice {
+        return None;
+    }
     if input.cwd.as_deref().is_some_and(|cwd| {
         crate::usage_control::hook_session_disabled(
             Path::new(cwd),
@@ -479,7 +533,9 @@ fn text(tool: SelectedHost, due: &Due, session: &str, subagent: bool, korean: bo
         parts.push(
             "사용자가 이 세션에서 계속하라고 했으면 그 말이 우선이며 계속하면 됨.".to_owned(),
         );
-        if let Some(command) = continue_command(session) {
+        if let Some(command) =
+            session_choice::command(tool.as_str(), session, due.stage == Stage::PaidUsage)
+        {
             parts.push(format!(
                 "그때 `{command}`를 실행하면 초기화 전까지 같은 알림이 오지 않음."
             ));
@@ -509,7 +565,9 @@ fn text(tool: SelectedHost, due: &Due, session: &str, subagent: bool, korean: bo
             "If the user said in this session to go on, their words win and the work goes on."
                 .to_owned(),
         );
-        if let Some(command) = continue_command(session) {
+        if let Some(command) =
+            session_choice::command(tool.as_str(), session, due.stage == Stage::PaidUsage)
+        {
             parts.push(format!(
                 "In that case `{command}` keeps this reminder quiet until the reset."
             ));
@@ -519,7 +577,7 @@ fn text(tool: SelectedHost, due: &Due, session: &str, subagent: bool, korean: bo
 }
 
 /// The command as the agent can run it; `None` when the id needs quoting.
-fn continue_command(session: &str) -> Option<String> {
+pub(super) fn continue_command(session: &str) -> Option<String> {
     session
         .chars()
         .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_' | '.'))
@@ -532,6 +590,7 @@ pub(crate) fn status(config: &UserSetupConfig, tool: SelectedHost) -> Value {
     let state = if !REGISTERED.contains(&tool) {
         "not-available-yet"
     } else if config.usage_monitor.projection_enabled()
+        && config.usage_monitor.advice_on()
         && settings.apps.contains(&tool)
         && (settings.early_enabled || settings.paid_enabled)
     {
@@ -612,6 +671,7 @@ struct Options<'a> {
     session: Option<&'a str>,
     user_root: Option<&'a str>,
     stdin_json: bool,
+    paid_ok: bool,
 }
 
 fn parse<'a>(arguments: &'a [String], allowed: &[&str]) -> Result<Options<'a>, String> {
@@ -623,6 +683,10 @@ fn parse<'a>(arguments: &'a [String], allowed: &[&str]) -> Result<Options<'a>, S
         }
         if option == "--stdin-json" {
             options.stdin_json = true;
+            continue;
+        }
+        if option == "--paid-ok" {
+            options.paid_ok = true;
             continue;
         }
         let value = rest
@@ -677,14 +741,29 @@ fn hook_answer(arguments: &[String]) -> Option<Value> {
 
 /// `hive usage monitor continue`: the user said to go on in this session.
 pub(super) fn go_on(arguments: &[String]) -> ExitCode {
-    let result = parse(arguments, &["--session", "--user-root", "--output"]).and_then(|options| {
+    let result = parse(
+        arguments,
+        &[
+            "--session",
+            "--host",
+            "--paid-ok",
+            "--user-root",
+            "--output",
+        ],
+    )
+    .and_then(|options| {
         let session = options
             .session
             .filter(|id| valid_session(id))
             .ok_or("--session needs the session id from the reminder")?;
         let root = user_root(&options)?;
         crate::user_install::reject_dot_hive_user_root(&root)?;
-        continue_session(&root, session, now()).map_err(|error| error.message().to_owned())
+        let host = options.host.unwrap_or("claude");
+        if crate::usage_tools::parse_tool(host).is_none() {
+            return Err("--host must be claude, codex or antigravity".to_owned());
+        }
+        continue_session(&root, session, host, options.paid_ok, now())
+            .map_err(|error| error.message().to_owned())
     });
     emit_action_result(&result.unwrap_or_else(|message| {
         action(
@@ -697,9 +776,24 @@ pub(super) fn go_on(arguments: &[String]) -> ExitCode {
     }))
 }
 
-fn continue_session(root: &Path, session: &str, now: u64) -> Result<ActionResult, AdapterError> {
-    let continued = update(root, session, now, |record| (record.go_on(), true))?;
-    let korean = load_config(root).is_some_and(|config| korean(&config));
+fn continue_session(
+    root: &Path,
+    session: &str,
+    host: &str,
+    paid_ok: bool,
+    now: u64,
+) -> Result<ActionResult, AdapterError> {
+    let config = load_config(root);
+    let stored = reading::read(root, host);
+    let (continued, go_ahead) = update(root, session, now, |record| {
+        // Going on after the paid-usage question answers it here too.
+        let paid_ok = paid_ok || record.asked_about_paid_usage();
+        let go_ahead = GoAhead::new(config.as_ref(), host, stored.as_ref(), paid_ok, now)
+            .merge(record.go_ahead.take(), now);
+        record.go_ahead = Some(go_ahead.clone());
+        ((record.go_on(paid_ok), go_ahead), true)
+    })?;
+    let korean = config.as_ref().is_some_and(korean);
     let paid = continued.stage == Stage::PaidUsage;
     let until = continued.until.filter(|until| *until != u64::MAX);
     let message = match (until.map(crate::discord::utc_time), korean) {
@@ -709,6 +803,11 @@ fn continue_session(root: &Path, session: &str, now: u64) -> Result<ActionResult
         }
         (None, true) => "이 세션의 마무리 알림을 다음 초기화까지 보내지 않음.".to_owned(),
         (None, false) => "No wrap-up reminder in this session until the next reset.".to_owned(),
+    };
+    let message = if korean {
+        format!("사용자 허락 기록: 이 세션은 기준 아래에서도 하위 에이전트와 새 세션을 시작할 수 있음. {message}")
+    } else {
+        format!("Go-ahead recorded: this session may start subagents and sessions below the line. {message}")
     };
     let message = match (paid, korean) {
         (true, _) => message,
@@ -723,9 +822,18 @@ fn continue_session(root: &Path, session: &str, now: u64) -> Result<ActionResult
         0,
         "hive.usage-reminder-continued",
         message,
-        json!({"silenced_through": continued.stage, "until_unix_seconds": until}),
+        json!({
+            "silenced_through": continued.stage,
+            "until_unix_seconds": until,
+            "go_ahead": go_ahead.json(),
+        }),
         vec![record_path(session).to_string_lossy().replace('\\', "/")],
     ))
+}
+
+#[cfg(test)]
+pub(crate) fn continue_for_test(root: &Path, session: &str, paid_ok: bool, now: u64) {
+    continue_session(root, session, "claude", paid_ok, now).unwrap();
 }
 
 fn action(
