@@ -59,7 +59,11 @@ class KnowledgeGraphContractTests(unittest.TestCase):
         self.assertEqual(report["canonical_tree_digest_before"], report["canonical_tree_digest_after"])
         for field in ("current_source_lint", "frozen_source_lint"):
             self.assertEqual(report[field]["data"]["error_count"], 0)
-            self.assertEqual(report[field]["data"]["warning_count"], 0)
+        self.assertEqual(report["frozen_source_lint"]["data"]["warning_count"], 0)
+        # Old source digests are normal between releases (OV170-297); nothing else is.
+        current = report["current_source_lint"]["data"]
+        self.assertEqual(current["warning_count"], len(current["issues"]))
+        self.assertLessEqual({issue["code"] for issue in current["issues"]}, {"source-digest-mismatch"})
         self.assertEqual(report["scope"], "source")
 
     def test_graphify_three_platform_wheel_locks_are_complete_and_digest_bound(self) -> None:
