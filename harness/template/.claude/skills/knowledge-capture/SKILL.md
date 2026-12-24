@@ -16,9 +16,9 @@ non-installation. Source-workspace and already activated user-level contracts re
 
 ## Mandatory memory gate
 
-An active usage halt takes priority over this gate. After quota exhaustion is observed, defer
+Observed quota exhaustion takes priority over this gate. After it is observed, defer
 capture and lint without another tool call, checkpoint or cleanup. Review the durable claim
-only after a new request receives fresh allowed usage; never write during the halted turn.
+only after a new request receives fresh allowed usage; never write in the turn that observed it.
 
 1. When Wiki is enabled, review every user turn and completed task before the final response.
    Select only a durable, reusable `preference`, `workflow`, `decision`, `convention`,

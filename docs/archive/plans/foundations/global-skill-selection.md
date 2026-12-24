@@ -7,7 +7,7 @@
 ## 조사 결과
 
 - [x] [GSS-001] 현재 `recommended_skill_suites` 3개가 profile과 연결된 구조 확인
-- [x] [GSS-002] game-developer 묶음의 `hive-usage-guard` 누락 확인
+- [x] [GSS-002] game-developer 묶음의 `hive-usage-monitor` 누락 확인
 - [x] [GSS-003] 개별 선택 prompt의 Skill 목록이 comma-separated paragraph로 출력되는 문제 확인
 
 ## 결정

@@ -473,7 +473,7 @@
         navLabel: "페이지 탐색", navNew: "업데이트 비교", navWhy: "특징", navInstall: "설치", langLabel: "언어",
         eyebrow: "정식 0.16.1 · 2026-11-26",
         heroTitle: "AI 에이전트에게<br><em>프로젝트의 기억</em>과 안전장치를",
-        heroLead: "쓰고 있는 AI 코딩 앱 위에 한 번 설치. 프로젝트 지식, 내 선호, 사용량 보호, 안전한 업데이트를 모든 앱에 같은 방식으로 적용. API 키나 추가 요금 없이 지금 구독 그대로 사용.",
+        heroLead: "쓰고 있는 AI 코딩 앱 위에 한 번 설치. 프로젝트 지식, 내 선호, 사용량 모니터, 안전한 업데이트를 모든 앱에 같은 방식으로 적용. API 키나 추가 요금 없이 지금 구독 그대로 사용.",
         hostsLabel: "지원 앱", ctaCompare: "업데이트 전후 비교 보기", ctaInstall: "설치 방법", logoAlt: "Aigent Hive 로고",
         newTitle: "최근 업데이트로 달라진 대화",
         newLead: "같은 요청, 다른 결과. 업데이트 전과 후의 AI 에이전트 대화를 나란히 비교.",
@@ -521,7 +521,7 @@
         navLabel: "Page navigation", navNew: "Updates compared", navWhy: "Why Hive", navInstall: "Install", langLabel: "Language",
         eyebrow: "Stable 0.16.1 · 2026-11-26",
         heroTitle: "Give your AI agent<br><em>project memory</em> and guardrails",
-        heroLead: "Install once on top of the AI coding apps you already use. Project knowledge, your preferences, usage protection and safe updates work the same way in every app. No API keys or extra fees: your current subscription is all it uses.",
+        heroLead: "Install once on top of the AI coding apps you already use. Project knowledge, your preferences, the usage monitor and safe updates work the same way in every app. No API keys or extra fees: your current subscription is all it uses.",
         hostsLabel: "Supported apps", ctaCompare: "See before and after", ctaInstall: "How to install", logoAlt: "Aigent Hive logo",
         newTitle: "How recent updates changed the conversation",
         newLead: "Same request, different result. Conversations with an AI agent before and after the update, side by side.",
@@ -717,21 +717,21 @@
         {
           id: "usage", tab: "사용량 표시", title: "Claude 화면과 같은 숫자로 보는 사용량",
           lead: "Claude는 사용한 %, Codex·Antigravity는 남은 %로 각 앱과 같은 기준. 읽지 못하면 원인과 해결 방법을 알리고 작업 계속.",
-          host: "사용량 보호",
+          host: "사용량 모니터",
           before: { who: "AI 에이전트", items: [
-            { t: "user", s: "Claude 주간 사용량 96%에서 멈추게 해 줘." },
+            { t: "user", s: "Claude 주간 사용량 96%에서 알려 줘." },
             { t: "agent", s: "Hive는 남은 비율로 받기 때문에 4%로 입력해야 합니다. Claude 화면의 숫자와 반대로 계산해 주세요." },
             { t: "aside", s: "며칠 뒤, 사용량을 읽지 못한 상황" },
             { t: "warn", title: "Discord 알림", lines: ["사용량이 회복되면 다시 시작하라는 안내"] },
             { t: "user", s: "아직 여유 있는데 왜 기다리라는 거지?" }
           ], outcome: "숫자를 머릿속으로 뒤집고, 원인 모를 대기" },
           after: { who: "AI 에이전트", items: [
-            { t: "user", s: "Claude 주간 사용량 96%에서 멈추게 해 줘." },
-            { t: "term", lines: [USAGE_CMD, "#Claude 주간: 사용 96%에서 중지"] },
+            { t: "user", s: "Claude 주간 사용량 96%에서 알려 줘." },
+            { t: "term", lines: [USAGE_CMD, "#Claude 주간: 사용 96%에서 알림"] },
             { t: "aside", s: "며칠 뒤, 사용량을 읽지 못한 상황" },
             { t: "warn", title: "사용량을 읽지 못함 · Claude 주간 한도", lines: ["원인: 이 세션의 사용량 기록 없음", "해결: `" + USAGE_FIX + "`", "작업은 경고와 함께 계속"] }
           ], outcome: "화면과 같은 숫자, 막히지 않는 작업" },
-          notes: ["Claude 사용량은 Hive 플러그인이 자동으로 측정. 상태 표시줄 연결 불필요", "터미널 Claude Code 2.1.287, 데스크톱 앱 2.1.286부터. macOS 데스크톱 앱에서 확인, Windows·Linux는 미확인", "예시는 정한 %에서 멈추는 고정 하한 방식. 새 설치의 기본은 자동 조절: 남은 양과 초기화 시각에 맞춰 자동으로 도는 작업의 수와 크기를 정하고 주간 한도의 마지막 5%는 자동 작업에 쓰지 않음. 직접 시킨 일은 안내만 하고 계속"]
+          notes: ["Claude 사용량은 Hive 플러그인이 자동으로 측정. 상태 표시줄 연결 불필요", "터미널 Claude Code 2.1.287, 데스크톱 앱 2.1.286부터. macOS 데스크톱 앱에서 확인, Windows·Linux는 미확인", "정한 %에서 알리고 새 자동 작업만 보류. 자동 작업의 수와 크기는 남은 양과 초기화 시각에 맞추고 주간 한도의 마지막 5%는 자동 작업에 쓰지 않음. 직접 시킨 일은 계속"]
         },
         {
           id: "msg", tab: "AI 간 검토 전달", experimental: true, title: "창을 오가며 복사하지 않는 작성·검토 흐름",
@@ -851,21 +851,21 @@
         {
           id: "usage", tab: "Usage display", title: "Usage in the same numbers Claude shows",
           lead: "Claude uses percent used; Codex and Antigravity use percent remaining, matching each app. If usage can't be read, Hive tells you the cause and the fix, and your work continues.",
-          host: "Usage protection",
+          host: "Usage monitor",
           before: { who: "AI agent", items: [
-            { t: "user", s: "Stop at 96% of my weekly Claude usage." },
+            { t: "user", s: "Tell me at 96% of my weekly Claude usage." },
             { t: "agent", s: "Hive takes the remaining percentage, so enter 4%. Please invert the number Claude shows." },
             { t: "aside", s: "A few days later, usage can't be read" },
             { t: "warn", title: "Discord notice", lines: ["Tells you to resume once usage recovers"] },
             { t: "user", s: "I still have room. Why is it telling me to wait?" }
           ], outcome: "Flip numbers in your head, then wait without knowing why" },
           after: { who: "AI agent", items: [
-            { t: "user", s: "Stop at 96% of my weekly Claude usage." },
-            { t: "term", lines: [USAGE_CMD, "#Claude weekly: stop at 96% used"] },
+            { t: "user", s: "Tell me at 96% of my weekly Claude usage." },
+            { t: "term", lines: [USAGE_CMD, "#Claude weekly: notice at 96% used"] },
             { t: "aside", s: "A few days later, usage can't be read" },
             { t: "warn", title: "Usage unreadable · Claude weekly limit", lines: ["Cause: no usage record for this session", "Fix: `" + USAGE_FIX + "`", "Work continues with a warning"] }
           ], outcome: "Same numbers as your app, and work keeps going" },
-          notes: ["The Hive plugin measures Claude usage by itself. You do not need to connect a status line", "From Claude Code 2.1.287 in a terminal and 2.1.286 in the desktop app. Checked in the macOS desktop app; Windows and Linux are not checked", "The example uses the hard cap, which stops at the percentage you set. New installs default to auto pacing: it sizes and counts automatic work from the usage left and the reset time, and keeps the last 5% of the weekly limit away from automatic work. Work you ask for gets a notice and continues"]
+          notes: ["The Hive plugin measures Claude usage by itself. You do not need to connect a status line", "From Claude Code 2.1.287 in a terminal and 2.1.286 in the desktop app. Checked in the macOS desktop app; Windows and Linux are not checked", "At the percentage you set, Hive tells you and holds back only new automatic work. It sizes and counts automatic work from the usage left and the reset time, and keeps the last 5% of the weekly limit away from it. Work you ask for continues"]
         },
         {
           id: "msg", tab: "AI-to-AI review", experimental: true, title: "Build and review without copying between windows",
@@ -1056,19 +1056,19 @@
     // App cards: facts from docs/releases (0.15.x–0.16.1) and README. Keep caveats.
     const APPS = {
       ko: [
-        { name: "Codex", works: ["Hive Skill과 프로젝트 지식", "사용량 보호: 남은 % 기준, 30일 창은 주간 한도로 계산"],
+        { name: "Codex", works: ["Hive Skill과 프로젝트 지식", "사용량 모니터: 남은 % 기준, 30일 창은 주간 한도로 계산"],
           caveats: ["이 버전의 훅·작업자·교차 검토 동작은 미검증", "프로젝트 훅 적용 뒤 Codex에서 신뢰 승인 필요"] },
         { name: "Claude Code", works: ["`/aigent-hive:` Hive Skill", "요청마다 지식 자동 조회", "상태 표시줄 연결로 사용량 읽기: 사용한 % 기준"],
           caveats: ["사용량 읽기는 Windows 터미널에서 확인, 그 밖의 Claude Code 구독 동작은 미검증", "데스크톱 앱 Code 탭 미확인, 터미널에서 사용", "자동 모드에서 `hive msg` 차단 가능"] },
-        { name: "Gemini Antigravity", works: ["Hive Skill과 프로젝트 지식", "사용량 보호: 남은 % 기준, 기준값 하나"],
+        { name: "Gemini Antigravity", works: ["Hive Skill과 프로젝트 지식", "사용량 모니터: 남은 % 기준, 기준값 하나"],
           caveats: ["훅은 미리보기만", "사용량 연동: 1.1.18 이후 1.x에서 같은 자료 형식일 때만, 1.2는 실제 앱 미검증", "프로젝트 Skill 경로 미검증: 에이전트가 새 Skill을 만들지 않고 알림"] }
       ],
       en: [
-        { name: "Codex", works: ["Hive Skills and project knowledge", "Usage protection in percent remaining; the 30-day window counts as the weekly limit"],
+        { name: "Codex", works: ["Hive Skills and project knowledge", "The usage monitor in percent remaining; the 30-day window counts as the weekly limit"],
           caveats: ["Hook, worker and cross-review behavior is not verified on this version", "Codex asks you to trust project hooks after they are applied"] },
         { name: "Claude Code", works: ["Hive Skills under `/aigent-hive:`", "Automatic knowledge lookup on every request", "Usage read through the status-line connection, in percent used"],
           caveats: ["Usage reading was checked in a Windows terminal; other Claude Code subscription behavior is unverified", "The desktop app's Code tab is not confirmed; use a terminal", "Auto mode can block `hive msg`"] },
-        { name: "Gemini Antigravity", works: ["Hive Skills and project knowledge", "Usage protection in percent remaining, with one threshold"],
+        { name: "Gemini Antigravity", works: ["Hive Skills and project knowledge", "The usage monitor in percent remaining, with one threshold"],
           caveats: ["Hooks are preview only", "Usage callbacks: accepted on 1.x after 1.1.18 only with the same data shape; 1.2 not verified in the real app", "Project Skill path not verified: agents report instead of creating a new Skill there"] }
       ],
       ja: [
@@ -1081,7 +1081,7 @@
       ]
     };
 
-    // Known usage limits: docs/guides/installed-usage-guard.md "알려진 한계" (checked 2026-12-16).
+    // Known usage limits: docs/guides/usage-monitor.md "알려진 한계" (checked 2026-12-16).
     const USAGE_LIMITS = {
       ko: [
         ["Claude 데스크톱 앱 Code 탭", "측정 불가", "앱이 에이전트에게만 사용량 도구를 줌. Hive가 직접 읽는 경로 없음, 터미널에서 사용"],
@@ -1168,7 +1168,7 @@
         { q: "비용이 드나요?", a: "Apache-2.0 오픈 소스로 무료. 지금 쓰는 AI 앱 구독으로 동작하고, API 키를 묻거나 모델 회사 API를 부르지 않음." },
         { q: "어떤 AI 앱에서 쓸 수 있나요?", a: "Codex, Claude Code, Gemini Antigravity. 한 번의 설정으로 여러 앱을 함께 선택 가능. 앱별 확인 범위는 위의 지원 앱 구역 참고." },
         { q: "내 지식과 설정은 어디에 저장되나요?", a: "내 컴퓨터. 지식과 설정은 Markdown·YAML·TOML 텍스트 파일이고, 검색 색인은 언제든 다시 생성 가능. Discord 같은 외부 알림은 따로 동의할 때만 사용." },
-        { q: "Hive가 AI를 대신 실행하나요?", a: "아니요. 모델과 작업자 실행은 각 AI 앱 담당. Hive는 설정·지식·사용량 보호·작업 전달 기록만 관리하고, 자동 작업자 실행은 꺼져 있으며 이 버전에는 켜는 방법도 없음." },
+        { q: "Hive가 AI를 대신 실행하나요?", a: "아니요. 모델과 작업자 실행은 각 AI 앱 담당. Hive는 설정·지식·사용량 모니터·작업 전달 기록만 관리하고, 자동 작업자 실행은 꺼져 있으며 이 버전에는 켜는 방법도 없음." },
         { q: "기술적으로 되는데도 Hive가 하지 않는 호출이 있나요?", a: "있음. 약관 원문은 2026-12-17 확인. (1) Claude 구독 로그인으로 `claude -p` 자동 실행: Anthropic 소비자 약관 3조가 API 키나 명시적 허용 없는 자동 접근을 금지하고, Claude Code 법률 안내는 구독 로그인을 일반 사용용으로 안내. 이 호출의 허용 여부가 분명하지 않아 사용 보류. (2) Hive가 `agy`나 Antigravity를 작업자로 실행: Antigravity 약관 6조는 수정하지 않은 CLI 호출은 허용하지만 로그인 토큰의 다른 소프트웨어 사용과 모델 중계는 금지하고, 어기면 Antigravity 사용 정지 가능. Hive가 허용 범위를 아직 시험하지 않아 사용 안 함. (3) 앱의 로그인 토큰·자격 증명 파일 읽기: 항상 거부. 자세한 출처는 README의 \"다른 AI 제공자와 Hive가 하지 않는 호출\" 참고." },
         { q: "설치에 무엇이 필요한가요?", a: "macOS·Windows·Linux 중 하나. npm 설치만 Node.js와 npm이 필요하고, curl·PowerShell·명령 프롬프트 설치는 필요 없음. 설치된 `hive`는 독립 실행 파일." },
         { q: "업데이트가 잘못되면 되돌릴 수 있나요?", a: "설치·갱신·제거 전에 설정·프로젝트 목록·바뀔 파일을 `~/hive-backups`에 복사. `hive storage backup list`로 확인하고 `hive storage backup restore --id <id>`로 복원 미리보기. 지식 전체와 `hive setup` 변경은 백업 범위 밖." },
@@ -1178,7 +1178,7 @@
         { q: "Does it cost anything?", a: "No. Hive is free and open source under Apache-2.0. It works with your existing AI app subscriptions, never asks for API keys and never calls a model provider's API." },
         { q: "Which AI apps does it work with?", a: "Codex, Claude Code and Gemini Antigravity. You can select several in one setup. See the apps section above for what is verified in each." },
         { q: "Where are my knowledge and settings stored?", a: "On your computer. Knowledge and settings are Markdown, YAML and TOML text files, and the search index can be rebuilt at any time. External notices such as Discord are used only with your separate consent." },
-        { q: "Does Hive run the AI for me?", a: "No. Each AI app runs its own models and workers. Hive only manages settings, knowledge, usage protection and handoff records. Automatic worker execution is off, and this release has no way to turn it on." },
+        { q: "Does Hive run the AI for me?", a: "No. Each AI app runs its own models and workers. Hive only manages settings, knowledge, the usage monitor and handoff records. Automatic worker execution is off, and this release has no way to turn it on." },
         { q: "Are there calls Hive won't make even though they work?", a: "Yes. The terms were read on 2026-12-17. (1) Running `claude -p` automatically on a Claude subscription: Anthropic's Consumer Terms (section 3) forbid automated access without an API key or explicit permission, and the Claude Code legal page says subscription sign-in is for ordinary use. Because the terms do not clearly allow this call, Hive holds it back. (2) Hive starting `agy` or Antigravity as a worker: Antigravity's terms (section 6) allow calling the unmodified CLI but forbid using its sign-in tokens in other software or as a model proxy, and breaking them can suspend your Antigravity access. Hive has not tested the allowed use yet, so it does not use it. (3) Reading an app's sign-in token or credential file: never. Sources are in the README section \"Other AI providers and calls Hive does not make\"." },
         { q: "What do I need to install it?", a: "macOS, Windows or Linux. Only the npm method needs Node.js and npm; the curl, PowerShell and Command Prompt installers don't. The installed `hive` is a standalone binary." },
         { q: "Can I roll back a bad update?", a: "Before an install, update or uninstall, Hive copies your settings, the project list and the files about to change to `~/hive-backups`. List them with `hive storage backup list` and preview a restore with `hive storage backup restore --id <id>`. The backup does not cover your whole knowledge store or changes made with `hive setup`." },

@@ -93,11 +93,10 @@ plugin. Read a record with `hive run auto-handoff show --target <project> [--all
 The Claude Code manifest also registers `hive usage monitor hook --host claude` for
 `UserPromptSubmit` and for every tool (`PreToolUse`). It reads one stored usage reading
 that the plugin's mod or the status line wrote, and `rate_limits` in the hook input when
-Claude Code sends it. With the hard cap, when a checked limit is at or below its floor, the
-hook denies the tool, blocks the prompt and ends the turn, naming the tool, the limit, the
-reading's age and its source. Such a value counts until that limit resets, because use inside
-one window only grows. A missing reading, or one above the floor and older than 15 minutes,
-means "usage unknown" and never blocks. It stores no prompt or tool input and
+Claude Code sends it. At or below a threshold, prompts and tools go on with a one-line notice.
+Only a call that starts a subagent or another session is judged: when a measured limit is at or
+below its threshold, that one call is refused until the limit resets, and the turn goes on. A
+missing reading lets it start. The hook stores no prompt or tool input and
 reads no credential. To stop it, set `HIVE_USAGE_MONITOR_HOOK=off` or disable the plugin.
 
 ## Wrap-up reminder (Claude Code)

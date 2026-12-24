@@ -2,7 +2,7 @@
 
 출처: 현재 유지관리자 요청. 범위: current-project, 0.15.1 재정비. 아래 세 문단의 정확한 외부 인용
 
-> "upon inspecting the output Hive gave me in the CLI via the usage threshold command, that is hardly recognizable by the average user, as it's a JSON format rather than an actual interactive conversation. Rather, it should be something like "Success. Hive usage guard threshold limit lowered from 30% to 10%.". This applies to all Hive commands, not just the usage command. It must be fixed with the highest priority."
+> "upon inspecting the output Hive gave me in the CLI via the usage threshold command, that is hardly recognizable by the average user, as it's a JSON format rather than an actual interactive conversation. Rather, it should be something like "Success. Hive usage monitor threshold limit lowered from 30% to 10%.". This applies to all Hive commands, not just the usage command. It must be fixed with the highest priority."
 
 > "0.15.1 introduced a new feature. When introducing a new feature, it must be in full context. But the 0.15.0 update notes did not detail each 9 gods, but rather only used a handful of examples. The update note skill must be amended to provide the full context of a new feature to the user in a user-friendly way that doesn't require developer-level context. After that's done, I would like you to edit the 0.15.0 update notes on discord to correctly provide context to the user as in what's actually updated and what they will get. If editing Discord messages is not possible, then erase the 0.15.0 update note and send a new one."
 
@@ -16,7 +16,7 @@
 
 > "And the following must be included in the overhaul scope and must be done with the hightest priority, preceding anything else:"
 
-> "Upon inspecting the output Hive gave me in the CLI via the usage threshold command, that is hardly recognizable by the average user, as it's a JSON format rather than an actual interactive conversation. Rather, it should be something like "Success. Hive usage guard threshold limit lowered from 30% to 10%.". This applies to all Hive commands, not just the usage command. It must be fixed with the highest priority."
+> "Upon inspecting the output Hive gave me in the CLI via the usage threshold command, that is hardly recognizable by the average user, as it's a JSON format rather than an actual interactive conversation. Rather, it should be something like "Success. Hive usage monitor threshold limit lowered from 30% to 10%.". This applies to all Hive commands, not just the usage command. It must be fixed with the highest priority."
 
 > "Also, one other thing to point out is the Discord notification update note. 0.15.0 introduced a new feature. When introducing a new feature, it must be in full context. But the 0.15.0 update notes did not detail each 9 gods, but rather only used a handful of examples. The update note skill must be amended to provide the full context of a new feature to the user in a user-friendly way that doesn't require developer-level context. After that's done, I would like you to edit the 0.15.0 update notes on discord to correctly provide context to the user as in what's actually updated and what they will get. If editing Discord messages is not possible, then erase the 0.15.0 update note and send a new one."
 
