@@ -202,7 +202,7 @@ test.21 행렬 수정 PR #314(Windows `install.ps1` UTF-8 버전 읽기)·#316(�
   - 옛 0.13.1 `hive.exe update --channel test --confirm` 두 번 모두 종료 0, 출력은 "Windows direct update handoff started; completion continues in the child process."와 "error: installed Hive projection is missing: .hive/marketplaces/antigravity/plugins/aigent-hive/skills/user-setup/references/recovery.md"
   - 뜻: 공개된 0.13.1의 Windows 직접 설치 갱신기는 자식 프로세스가 끊긴 설정 흔적을 보고 후보를 받기 전에 거절하는데, 부모는 종료 0. 후보(test.28) 실행 0회
   - 분류: 옛 프로그램의 동작(수정 불가), 제품 결함 아님. 다만 행렬 규칙은 "옛 갱신기의 자체 거절 → 구조 명령으로 판정"을 종료 번호가 0이 아닐 때만 적용(`matrix.old_updater_refused_own_leftovers`, 단위 시험이 종료 0은 제외로 명시)이라 이 칸은 실패 유지
-  - 결정 필요: 규칙을 [갱신 행렬](../../architecture/update-matrix.md) 3장 문구("두 번 시도 뒤에도 옛 프로그램 그대로")대로 종료 번호와 무관하게 적용할지. 적용하면 이 칸은 구조 명령(`npx -y aigent-hive@test update --confirm`)이 합격 기준 전체를 통과해야 통과. 기준 변경이라 이 PR에서는 현행 유지
+  - 결정 필요: 규칙을 [갱신 행렬](../../architecture/update-matrix.md) 3장 문구("두 번 시도 뒤에도 옛 프로그램 그대로")대로 종료 번호와 무관하게 적용할지. 적용하면 이 칸은 구조 명령(`npx -y aigent-hive@test update --confirm`)이 합격 기준 전체를 통과해야 통과. 결정(2026-12-24): 적용. `matrix.py`와 단위 시험 변경, 실제 칸 확인은 다음 행렬
 - **직전 시험판 `npm-first-run.npm.clean`** 명령 기록(Linux): `npm install -g aigent-hive@test` 뒤 `setup --scope user --show` 종료 0, `--version`은 test #28. 호스트 사본만 test.27. 10.2의 분석과 일치
 - **macOS 0.10.1**: run 51517901177 시도 2에서 통과(25실행 중 통과 19, 해당 없음 6). 시도 2 판정: 315실행 중 통과 259, 실패 4, 해당 없음 52. 실패 4는 10.2의 네 칸과 동일
 - 같은 진단 실행의 macOS 두 작업은 실행기 미배정으로 취소(판정과 무관, Linux 0.13.1 통과)
