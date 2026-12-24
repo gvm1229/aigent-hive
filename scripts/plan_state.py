@@ -47,6 +47,7 @@ class Criterion:
     reason: str | None
     fragment: str
     scope: str
+    completes_after: tuple[str, ...] = ()
 
 
 @dataclass
@@ -160,7 +161,7 @@ def metadata(line: str) -> dict[str, str]:
         key, separator, value = part.partition(": ")
         if not separator or not value or key in result:
             raise PlanError("malformed or duplicate criterion metadata")
-        if key not in ("state", "depends", "evidence", "owner", "reason", "reopened-evidence"):
+        if key not in ("state", "depends", "completes-after", "evidence", "owner", "reason", "reopened-evidence"):
             raise PlanError(f"unknown criterion metadata: {key}")
         result[key] = value
     return result
@@ -223,8 +224,11 @@ def load_plan(root: Path) -> Plan:
             state = data["state"]
             if state not in STATES or ((match[1] == "x") != (state == "complete")):
                 raise PlanError(f"checkbox/state mismatch: {ident}")
-            depends = tuple(data.get("depends", "").split(",")) if data.get("depends") else ()
-            if len(depends) != len(set(depends)) or any(not PLAN_ID.fullmatch(item) for item in depends):
+            # depends: complete before work starts. completes-after: complete before this item is ticked.
+            depends, completes_after = (tuple(data[key].split(",")) if key in data else ()
+                                        for key in ("depends", "completes-after"))
+            named = depends + completes_after
+            if len(named) != len(set(named)) or any(not PLAN_ID.fullmatch(item) for item in named):
                 raise PlanError(f"invalid dependencies: {ident}")
             if state in WAITING and not (data.get("owner") and data.get("reason")):
                 raise PlanError(f"waiting criterion requires owner and reason: {ident}")
@@ -251,7 +255,8 @@ def load_plan(root: Path) -> Plan:
                     raise PlanError(f"complete criterion lacks evidence: {ident}")
                 evidence_input(root, data["evidence"], inputs)
             criteria[ident] = Criterion(ident, match[3], state, depends, data.get("evidence"),
-                                       data.get("owner"), data.get("reason"), relative, scope)
+                                       data.get("owner"), data.get("reason"), relative, scope,
+                                       completes_after)
             count += 1
         if not count:
             raise PlanError(f"registered fragment owns no criteria: {relative}")
@@ -265,7 +270,7 @@ def load_plan(root: Path) -> Plan:
         if ident in visited:
             return
         visiting.add(ident)
-        for dependency in criteria[ident].dependencies:
+        for dependency in criteria[ident].dependencies + criteria[ident].completes_after:
             if dependency not in criteria:
                 raise PlanError(f"unknown dependency: {ident} -> {dependency}")
             if criteria[dependency].state == "reopened":

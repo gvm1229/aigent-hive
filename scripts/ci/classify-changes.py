@@ -81,6 +81,7 @@ LINUX_ONLY_SCRIPT_PATTERNS = (
     "scripts/measure-*.py",
     "scripts/model_table*.py",
     "scripts/package-npm.mjs",
+    "scripts/plan-ready.py",
     "scripts/plan_state.py",
     "scripts/prepare-release-integrity.py",
     "scripts/publish-*.py",
