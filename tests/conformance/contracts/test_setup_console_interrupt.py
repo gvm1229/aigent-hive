@@ -53,20 +53,70 @@ public static class SetupConsoleFixture {
     [StructLayout(LayoutKind.Sequential)] struct ScreenInfo { public Point Size,Cursor; public short Attributes; public Rectangle Window; public Point Maximum; }
     [DllImport("kernel32.dll")] static extern bool GetConsoleScreenBufferInfo(SafeFileHandle output,out ScreenInfo info);
     [DllImport("kernel32.dll",EntryPoint="ReadConsoleOutputCharacterW",CharSet=CharSet.Unicode)]
-    static extern bool ReadConsoleOutputCharacter(SafeFileHandle output,StringBuilder text,uint length,Point start,out uint read);
+    static extern bool ReadConsoleOutputCharacter(SafeFileHandle output,[Out] char[] text,uint length,Point start,out uint read);
     static string OwnConsoleTail() {
         using(var output=CreateFile("CONOUT$",0x80000000,3,IntPtr.Zero,3,0,IntPtr.Zero)) {
             ScreenInfo info; if(!GetConsoleScreenBufferInfo(output,out info)) return "console unavailable";
             int end=info.Cursor.Y*info.Size.X+info.Cursor.X, count=Math.Min(end,12000), offset=end-count;
             var start=new Point {X=(short)(offset%info.Size.X),Y=(short)(offset/info.Size.X)};
-            var text=new StringBuilder(count); uint read;
-            return ReadConsoleOutputCharacter(output,text,(uint)count,start,out read) ? text.ToString() : "console unreadable";
+            // Windows writes exactly `read` characters and no terminator. A StringBuilder here ran on
+            // into the next memory, so a question on the screen could seem to end with a stray character.
+            var text=new char[count]; uint read;
+            return ReadConsoleOutputCharacter(output,text,(uint)count,start,out read)
+                ? new string(text,0,(int)Math.Min(read,(uint)count)) : "console unreadable";
         }
     }
     // Hive renames progress files atomically; share Delete so polling never blocks that rename.
     static string ReadShared(string path) {
         using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
         using(var reader=new StreamReader(stream)) return reader.ReadToEnd();
+    }
+    // Tells a slow setup from a stuck one. Stuck: neither the saved progress, the screen nor the
+    // process's CPU time moved for `idleLimit`. Slow: it still works after `totalLimit`.
+    sealed class Watch {
+        readonly Process child; readonly string journal; readonly long idleLimit,totalLimit;
+        readonly Stopwatch total=Stopwatch.StartNew(), idle=Stopwatch.StartNew();
+        readonly StringBuilder steps=new StringBuilder(); string state="",screen=""; double cpu,firstCpu;
+        public Watch(Process child,string journal,long idleLimit=30000,long totalLimit=120000) {
+            this.child=child; this.journal=journal; this.idleLimit=idleLimit; this.totalLimit=totalLimit;
+            cpu=firstCpu=child.TotalProcessorTime.TotalMilliseconds;
+        }
+        public long Elapsed { get { return total.ElapsedMilliseconds; } }
+        public double Cpu { get { return cpu-firstCpu; } }
+        // False once the child ended or a limit passed.
+        public bool Working() {
+            if(child.HasExited) return false;
+            string now=state;
+            try { if(journal!=null && File.Exists(journal)) { string text=ReadShared(journal);
+                now=Regex.Match(text,@"(?m)^phase: \S+").Value+", "+Regex.Match(text,@"(?m)^step: \S+").Value; } }
+            catch(IOException) { }
+            string tail=OwnConsoleTail(); double used=cpu;
+            try { used=child.TotalProcessorTime.TotalMilliseconds; } catch(InvalidOperationException) { }
+            if(now!=state) steps.Append("  "+total.ElapsedMilliseconds+" ms: "+now+"\n");
+            if(now!=state || tail!=screen || used>cpu) idle.Restart();
+            state=now; screen=tail; cpu=used;
+            return idle.ElapsedMilliseconds<idleLimit && total.ElapsedMilliseconds<totalLimit;
+        }
+        public string Verdict() {
+            if(child.HasExited) return "ended";
+            return idle.ElapsedMilliseconds>=idleLimit ? "stuck" : "slow";
+        }
+        public string Report() {
+            return "hive setup is "+Verdict()+": "+total.ElapsedMilliseconds+" ms waited, "+(long)Cpu+" ms CPU used, "
+                +idle.ElapsedMilliseconds+" ms since it last moved\n"+steps;
+        }
+    }
+    // 28: setup is stuck. 29: setup still works, but far too slowly.
+    static int Finish(Process child,string progress,string[] args) {
+        var watch=new Watch(child,progress);
+        while(watch.Working()) Thread.Sleep(50);
+        if(!child.HasExited) {
+            File.WriteAllText(args[2]+".error.txt",watch.Report()+OwnConsoleTail(),new UTF8Encoding(false,false));
+            return watch.Verdict()=="stuck" ? 28 : 29;
+        }
+        File.WriteAllText(args[2],"{\"exit_code\":"+child.ExitCode+",\"finish_ms\":"+watch.Elapsed+",\"finish_cpu_ms\":"+(long)watch.Cpu+"}");
+        if(child.ExitCode!=0) File.WriteAllText(args[2]+".error.txt",watch.Report()+OwnConsoleTail(),new UTF8Encoding(false,false));
+        return child.ExitCode;
     }
     static void WaitStep(Process child, string path, string step) {
         var deadline=Stopwatch.StartNew();
@@ -81,48 +131,54 @@ public static class SetupConsoleFixture {
         string directory=Path.Combine(root,".hive/config/setup-progress/projects");
         string promptKo=step=="project-mode" ? "설정 방식을 골라 주세요." : "프로젝트 이름을 입력해 주세요.";
         string promptEn=step=="project-mode" ? "Choose a setup mode." : "Enter the project name.";
+        long saved=-1,shown=-1;
         var deadline=Stopwatch.StartNew();
         while(deadline.ElapsedMilliseconds<15000 && !child.HasExited) {
             if(Directory.Exists(directory)) foreach(string path in Directory.GetFiles(directory,"*.yml")) {
                 try {
                     if(ReadShared(path).Contains("step: "+step)) {
+                        if(saved<0) saved=deadline.ElapsedMilliseconds;
                         // The journal precedes rendering. Wait for the actual console question before typing.
                         string screen=OwnConsoleTail();
-                        if((screen.Contains(promptKo) || screen.Contains(promptEn)) && screen.TrimEnd().EndsWith(">")) return path;
+                        if(screen.Contains(promptKo) || screen.Contains(promptEn)) {
+                            if(shown<0) shown=deadline.ElapsedMilliseconds;
+                            if(screen.TrimEnd().EndsWith(">")) return path;
+                        }
                     }
                 }
                 catch(IOException) { }
             }
             Thread.Sleep(25);
         }
-        throw new InvalidOperationException("project CLI did not display the expected private question: "+step);
+        throw new InvalidOperationException("project CLI did not display the expected private question: "+step
+            +" (after "+deadline.ElapsedMilliseconds+" ms; saved at "+saved+", on screen at "+shown+", -1 is never; "
+            +(child.HasExited ? "setup ended with "+child.ExitCode : "setup still runs, "+(long)child.TotalProcessorTime.TotalMilliseconds+" ms CPU")+")");
     }
     static int ProjectFlow(Process child, SafeFileHandle input, string[] args) {
         WaitProjectStep(child,args[1],"project-mode"); Send(input,"\r");
         string progress=WaitProjectStep(child,args[1],"project-name");
         if(args[3]=="project-quick") {
             Send(input,args[6]+"\r\r\ryes\r");
-            if(!child.WaitForExit(30000)) return 28;
-            File.WriteAllText(args[2],"{\"exit_code\":"+child.ExitCode+"}");
-            return child.ExitCode;
+            return Finish(child,progress,args);
         }
-        File.WriteAllText(Path.Combine(args[6],"question.ready"),progress);
+        // Appears complete: the test reads it as soon as it exists.
+        string ready=Path.Combine(args[6],"question.ready");
+        File.WriteAllText(ready+".new",progress); File.Move(ready+".new",ready);
         var deadline=Stopwatch.StartNew();
         while(!File.Exists(Path.Combine(args[6],"continue-user"))) {
-            if(child.HasExited || deadline.ElapsedMilliseconds>20000) return 27;
+            // Only ends a driver whose test is gone; the test runs its own checks meanwhile.
+            if(child.HasExited || deadline.ElapsedMilliseconds>60000) return 27;
             Thread.Sleep(25);
         }
         Send(input,"Connection loss fixture\r\r\ryes\r");
-        if(!child.WaitForExit(30000)) return 28;
-        File.WriteAllText(args[2],"{\"exit_code\":"+child.ExitCode+"}");
-        return child.ExitCode;
+        return Finish(child,progress,args);
     }
     static int ReviewAll(Process child, SafeFileHandle input, string[] args, bool resumeUpdate=false, string quickLanguage=null, bool publicUpdate=false) {
         string path=Path.Combine(args[1],".hive/config/setup-progress/user.yml");
         string last=""; bool confirmed=false; int answered=0;
-        var deadline=Stopwatch.StartNew();
+        var deadline=Stopwatch.StartNew(); var watch=new Watch(child,path);
         if(publicUpdate) Send(input,"yes\r");
-        while(!child.HasExited && deadline.ElapsedMilliseconds<(publicUpdate ? 600000 : 30000)) {
+        while(!child.HasExited && (publicUpdate ? deadline.ElapsedMilliseconds<600000 : watch.Working())) {
             try {
                 string state=ReadShared(path);
                 if(state.Contains("phase: previewed") && !confirmed) { Send(input,"yes\r"); confirmed=true; }
@@ -138,7 +194,7 @@ public static class SetupConsoleFixture {
             } catch(IOException) { }
             Thread.Sleep(25);
         }
-        if(!child.HasExited) throw new InvalidOperationException("review timeout at "+last);
+        if(!child.HasExited) throw new InvalidOperationException("review timeout at "+last+(publicUpdate ? "" : "\n"+watch.Report()));
         File.WriteAllText(args[2],"{\"exit_code\":"+child.ExitCode+",\"questions\":"+answered+",\"confirmed\":"+(confirmed?"true":"false")+"}");
         if(publicUpdate || child.ExitCode!=0) File.WriteAllText(args[2]+".error.txt",OwnConsoleTail(),new UTF8Encoding(false,false));
         return child.ExitCode;
@@ -237,7 +293,38 @@ public static class SetupConsoleFixture {
         }
         throw new InvalidOperationException("owned updater or host remained after interruption");
     }
+    // The checks of this driver itself: the verdicts of Watch and the exact screen text.
+    static int CheckDriver(string result) {
+        var seen=new StringBuilder(); string self=Process.GetCurrentProcess().MainModule.FileName;
+        foreach(string kind in new[] {"idle","busy","short"}) {
+            var start=new ProcessStartInfo(self,"child "+kind); start.UseShellExecute=false;
+            using(var child=Process.Start(start)) {
+                try {
+                    var watch=new Watch(child,null,kind=="idle" ? 2000 : 60000,kind=="busy" ? 4000 : 60000);
+                    while(watch.Working()) Thread.Sleep(50);
+                    seen.Append(kind+"="+watch.Verdict()+"\n");
+                } finally { if(!child.HasExited) { child.Kill(); child.WaitForExit(); } }
+            }
+        }
+        // The text ends exactly at the cursor, with nothing from beyond the buffer.
+        Console.Write("\n[1/4] question\n > ");
+        int wrong=0;
+        for(int i=0;i<2000;i++) {
+            string text=OwnConsoleTail(); ScreenInfo info;
+            using(var output=CreateFile("CONOUT$",0x80000000,3,IntPtr.Zero,3,0,IntPtr.Zero)) GetConsoleScreenBufferInfo(output,out info);
+            if(text.Length!=Math.Min(info.Cursor.Y*info.Size.X+info.Cursor.X,12000) || !text.TrimEnd().EndsWith(">")) wrong++;
+        }
+        seen.Append("wrong_screens="+wrong+"\n");
+        File.WriteAllText(result,seen.ToString());
+        return 0;
+    }
     public static int Main(string[] args) {
+        if(args.Length==2 && args[0]=="check-driver") return CheckDriver(args[1]);
+        if(args.Length==2 && args[0]=="child") {
+            if(args[1]=="idle") Thread.Sleep(60000);
+            if(args[1]=="busy") { var busy=Stopwatch.StartNew(); while(busy.ElapsedMilliseconds<60000) { } }
+            return 0;
+        }
         Process child=null; int observedControls=0;
         try {
             if(args.Length==4 && args[3]=="ctrl-c-inherited") {
@@ -325,8 +412,30 @@ def compile_console_fixture(work_root):
     return helper
 
 
+# The driver ends by itself first: a stuck setup after 30 idle seconds, a slow one after 120.
+DRIVER_LIMIT = 240
+
+
+def driver_report(result_path, *texts):
+    """What the driver saw, so a failure tells a slow setup from a stuck one."""
+    error_path = Path(str(result_path) + ".error.txt")
+    detail = error_path.read_text(encoding="utf-8", errors="replace") if error_path.exists() else "no driver report"
+    return "\n".join([*(text for text in texts if text), detail])
+
+
 @unittest.skipUnless(os.name == "nt", "native Ctrl-C regression requires a private Windows console")
 class SetupConsoleInterruptConformance(Phase1CliTestCase):
+    def test_the_driver_tells_slow_from_stuck_and_reads_only_the_screen(self):
+        helper = compile_console_fixture(self.work_root)
+        result_path = self.work_root / "driver.txt"
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        result = subprocess.run([str(helper), "check-driver", str(result_path)], timeout=DRIVER_LIMIT,
+            creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result_path.read_text().split(), ["idle=stuck", "busy=slow", "short=ended", "wrong_screens=0"])
+
     def test_multiple_manifests_and_absent_host_complete_without_claiming_runtime_support(self):
         helper = compile_console_fixture(self.work_root)
         target = self.work_root / "mixed-project"
@@ -341,9 +450,9 @@ class SetupConsoleInterruptConformance(Phase1CliTestCase):
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
         result = subprocess.run([str(helper), str(self.hive_binary), str(self.setup_user_root), str(result_path),
-            "project-quick", str(target), "-", "multi-manifest"], capture_output=True, text=True, timeout=45,
+            "project-quick", str(target), "-", "multi-manifest"], capture_output=True, text=True, timeout=DRIVER_LIMIT,
             creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 0, driver_report(result_path, result.stdout, result.stderr))
         self.assertEqual(json.loads(result_path.read_text())["exit_code"], 0)
         answers = read_yaml(target / ".hive/setup-answers.yml")
         self.assertEqual(answers["project_name"], "multi-manifest")
@@ -397,9 +506,9 @@ class SetupConsoleInterruptConformance(Phase1CliTestCase):
                 startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 startup.wShowWindow = subprocess.SW_HIDE
                 reviewed = subprocess.run([str(helper),str(self.hive_binary),str(root),str(result_path),"review-all"],
-                    env=environment, capture_output=True, text=True, timeout=45,
+                    env=environment, capture_output=True, text=True, timeout=DRIVER_LIMIT,
                     creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
-                self.assertEqual(reviewed.returncode, 0, reviewed.stderr + (Path(str(result_path) + ".error.txt").read_text(encoding="utf-8") if Path(str(result_path) + ".error.txt").exists() else ""))
+                self.assertEqual(reviewed.returncode, 0, driver_report(result_path, reviewed.stdout, reviewed.stderr))
                 receipt = json.loads(result_path.read_text())
                 self.assertTrue(receipt["confirmed"])
                 self.assertGreater(receipt["questions"], 6)
