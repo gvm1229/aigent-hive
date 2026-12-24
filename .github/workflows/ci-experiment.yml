@@ -62,3 +62,43 @@ jobs:
         if: always()
         shell: bash
         run: time cargo test ${{ matrix.select }} --locked --no-fail-fast
+
+  temp-drive:
+    name: Temporary folder on drive C or D (windows-latest)
+    if: github.head_ref == 'feature/ci-slow-tests'
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
+      - run: cargo build --bin hive --all-features --locked
+      - shell: bash
+        run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive.exe" >> "$GITHUB_ENV"
+      - name: Default temporary folder
+        shell: bash
+        run: |
+          python -c "import tempfile; print(tempfile.gettempdir())"
+          time python scripts/test-lanes.py --jobs 4 --modules tests.conformance.contracts.test_setup
+      - name: Temporary folder on the work drive
+        shell: bash
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          python -c "import tempfile; print(tempfile.gettempdir())"
+          time python scripts/test-lanes.py --jobs 4 --modules tests.conformance.contracts.test_setup
+      - name: Default temporary folder again
+        shell: bash
+        run: time python scripts/test-lanes.py --jobs 4 --modules tests.conformance.contracts.test_setup

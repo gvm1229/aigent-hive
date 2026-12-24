@@ -116,7 +116,10 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - 시험이 인용하는 원본을 고치면 `docs/facts`의 `repo:<경로>#sha256:` 지문 갱신 필요
 - 큰 원본은 파일 전체 대신 인용 구획만 지문: `repo:<경로>#fn:<Rust 함수 이름>#sha256:` 또는 `repo:<경로>#heading:<Markdown 제목>#sha256:`. 구획 규칙은 `scripts/source_section.py` 머리말, Rust 쪽은 `crates/hive-wiki/src/source.rs`의 같은 규칙. 이름이 둘 이상이면 실패. 지문 다시 계산: `python3 scripts/repin-fact-sources.py [사실 페이지...]`(작업 트리 기준)
 - 클라우드 컨테이너의 contract lane은 Copier 부재·root 실행·Windows 전용 시험 때문에 변경과 무관한 실패 다수. 판단 전 develop 기준 결과와 비교
-- 클라우드 컨테이너에서 `usage_monitor::activation::runner::tests::activation_phase_recovery_preserves_one_registration_and_start`는 단독 실행에서도 20분 넘게 멈춤(2026-12-18). 전체 `cargo test -p hive-cli --bin hive`는 `-- --skip activation_phase_recovery`로 실행하고 이 시험은 CI 결과로 확인
+- `usage_monitor::activation::runner::tests::activation_phase_recovery_preserves_one_registration_and_start`: 클라우드 컨테이너에서 20분 넘게 멈추던 시험(2026-12-18). 의존 crate 최적화와 단계 동시 실행 뒤 약 24초에 완료(2026-12-24, OV170-288). 건너뛰기 불필요
+- 클라우드 세션의 개인정보 보호 장치는 `scripts/branch-policy.py`를 이름으로 부르는 명령을 거부(2026-12-24). 훅 설치 불가로 `dev-check.py quick`의 첫 단계 실패. `CI=1 python scripts/dev-check.py quick`은 그 단계만 생략. 커밋 작성자는 `git log -1 --format='%an <%ae> | %cn <%ce>'`로 직접 확인, 브랜치 이름과 커밋 규칙은 GitHub의 `Branch policy` 작업 결과로 확인
+- 대상 브랜치와 충돌한 PR: GitHub의 `pull_request` 작업 미시작. `CI` 실행 없이 `Branch policy`의 push 실행만 보이면 `gh api repos/<owner>/<repo>/pulls/<번호>`의 `mergeable_state` 확인, `dirty`이면 대상 브랜치 병합 뒤 push
+- Python lane의 클라우드 컨테이너 실패 8건(2026-12-24): Copier 부재 5건(`test_role_projection_parity`), root 실행 2건(`test_cli_exit_contract`·`test_run_role_contracts`의 권한 시험), `jsonschema[format]` 부재 1건(`test_judge_contracts`)
 - `cargo test` 실행 중에는 `dev-check.py`·`check-markdown-links.py`가 시험이 만든 `crates/hive-cli/.tmp*` 임시 파일 때문에 실패. 시험이 끝난 뒤 실행
 - 클라우드 컨테이너의 Rust가 CI의 stable보다 오래되면 `cargo build`가 불안정 기능 오류(E0658)로 멈춤. `rustup update stable --no-self-update` 뒤 빌드
 - 클라우드 컨테이너의 HTTPS 프록시 인증서를 `hive`가 믿지 않아 `hive update`의 npm 조회가 `invalid peer certificate: UnknownIssuer`로 실패(`SSL_CERT_FILE` 무시). GitHub 실행기·실제 PC에는 없는 제약
