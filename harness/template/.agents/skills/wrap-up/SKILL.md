@@ -1,6 +1,6 @@
 ---
 name: wrap-up
-description: "(wrap-up) Close this session safely: start nothing new, let work that is already running finish, keep every result, and write a handoff another AI session can continue from, with a prompt to start it. Use when the user asks to wrap up, close or hand off this session. Not for finishing all remaining work, a commit alone, or an ordinary final answer."
+description: "(wrap-up) Close this session safely: start nothing new, let work that is already running finish, keep every result, and write a handoff another AI session can continue from, with a prompt to start it, and say whether the computer can be turned off. Use when the user asks to wrap up, close or hand off this session. Not for finishing all remaining work, a commit alone, or an ordinary final answer."
 ---
 
 # Wrap Up
@@ -99,13 +99,14 @@ Re-check the running list and `git status`, then give exactly one of these, in t
 - **Not safe to close yet:** name each blocker, what closing now would lose, and what ends the wait.
 
 Add the handoff location and the first next step. Do not close or archive this session yourself
-unless the user asks. After the verdict, start no other work; only the prompt below follows.
+unless the user asks. After the verdict, start no other work; only the prompt and the
+power-off notice below follow.
 
 ## 8. Give the user a prompt for the next session
 
-End every wrap-up with one copy-ready prompt in a fenced code block, which the user sends as the
-first message of a new session. It is the last item of the reply. Give it with either verdict; when
-it is not yet safe to close, say above it what to wait for before sending it.
+Give every wrap-up one copy-ready prompt in a fenced code block, which the user sends as the first
+message of a new session. Only the notice from section 9 follows it. Give it with either verdict;
+when it is not yet safe to close, say above it what to wait for before sending it.
 
 - Write the prompt in English unless the user asks for another language. The rest of the reply stays
   in the user's language.
@@ -117,3 +118,42 @@ it is not yet safe to close, say above it what to wait for before sending it.
   the handoff does the prompt carry the full text.
 - The prompt grants no new authority. Name each approval that is still missing as missing. Include
   no secret and no raw conversation.
+
+## 9. Say whether the computer can be turned off
+
+End every wrap-up with this notice, after the prompt. Nothing follows it. Section 7 answers for this
+session; this notice answers for the whole computer the user is at. The user may act on it at once,
+so check again right before the reply. Only look: never message, stop or close another session.
+
+| What you find | Effect |
+| --- | --- |
+| This session has a job running on this computer, or a result that is not saved | Not yet |
+| Another AI session or worker on this computer is working, by the host's session list | Not yet; name it |
+| A needed result exists only in a temporary folder that a restart may clear | Save it first, otherwise not yet |
+| Another session only waits for the user's answer | No blocker; name it |
+| Work that runs elsewhere, such as CI or a cloud session | No blocker; say that it continues |
+| A scheduled run on this computer | No blocker, unless missing its time loses something that cannot be redone; give its time |
+| The host cannot show other sessions, or this session runs on another computer | Check first; say what to look at |
+| Scheduled runs cannot be listed, another AI app is open whose sessions you cannot see, or any check failed or did not run | Check first; say what to look at |
+
+When several rows apply, "not yet" wins over "check first", and either one wins over yes.
+
+Start with exactly one of these banners, in the user's language. Red means yes and nothing else, so
+that the user can spot it; never use red for the other two.
+
+```text
+🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴
+
+# 🔴 Yes, you can turn off the PC now 🔴
+
+🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴
+```
+
+- `# 🟡 Do not turn off the PC yet 🟡`: name each blocker, what turning it off now would lose, and
+  how the user can see that it has finished.
+- `# 🟡 Check this before you turn off the PC 🟡`: name what you could not see and where to look.
+
+Print the banner as normal text, not in a code block. Below it, in a few short lines, give only what
+applies: what you checked, what continues while the computer is off, and what waits until it is on
+again, with the time and any deadline. Speak only for AI work; do not claim that other programs are
+saved. Never answer yes from memory or a guess.
