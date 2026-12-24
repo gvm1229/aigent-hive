@@ -16,8 +16,8 @@ use crate::user_install::parse_three_part_version;
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use crate::{emit_action_result, ActionResult};
 use hive_core::host_requirements::{
-    ceiling, minimum, offers_update, version_text, Host, HostFeature, HostRequirement, HostVersion,
-    Surface, HOST_REQUIREMENTS,
+    ceiling, minimum, version_text, Host, HostFeature, HostRequirement, HostVersion, Surface,
+    HOST_REQUIREMENTS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -238,10 +238,6 @@ trait Programs: Sync {
     fn version(&self, host: Host) -> Option<String>;
     /// Run the host's own update command to its end.
     fn update(&self, host: Host) -> Result<(), String>;
-    /// Whether Hive may offer to run that command (see [`offers_update`]).
-    fn offers(&self, host: Host) -> bool {
-        offers_update(host).is_ok()
-    }
 }
 
 struct Installed;
@@ -371,7 +367,7 @@ fn due(user_root: &Path, programs: &dyn Programs, can_answer: bool) -> (Due, boo
     let facts = Facts::read(user_root, &config);
     let ko = korean(&config);
     let found = gaps(&facts, &terminal_screens(programs, &facts.selected));
-    let ask = |host: Host| can_answer && !facts.never_ask.contains(&host) && programs.offers(host);
+    let ask = |host: Host| can_answer && !facts.never_ask.contains(&host);
     (claim(user_root, found, &ask, ko), ko)
 }
 
@@ -662,11 +658,11 @@ fn report_with(user_root: &Path, programs: &dyn Programs) -> Value {
                 "surface": surface.as_str(),
                 "current_version": current.map(version_text),
                 "update_command": (surface == Surface::Terminal).then(|| update_command(host)),
-                "automatic_update": match offers_update(host) {
-                    _ if surface != Surface::Terminal => json!({"state": "unsupported",
-                        "reason": "the app updates its own copy; no terminal command does"}),
-                    Ok(()) => json!({"state": "supported"}),
-                    Err(reason) => json!({"state": "unverified", "reason": reason}),
+                "automatic_update": if surface == Surface::Terminal {
+                    json!({"state": "supported"})
+                } else {
+                    json!({"state": "unsupported",
+                        "reason": "the app updates its own copy; no terminal command does"})
                 },
                 "never_ask": facts.never_ask.contains(&host),
                 "requirements": rows.iter().map(|row| json!({
@@ -973,17 +969,8 @@ fn preview(user_root: &Path, host: Host, programs: &dyn Programs, ko: bool) -> A
         return result;
     }
     let gap = gap.expect("an updatable gap");
-    let mut data = facts_of(host, before, Some(&gap));
-    let mut message = format!("{}\n{}", gap.line(ko), before_yes([host].into_iter(), ko));
-    if let Err(reason) = offers_update(host) {
-        data["automatic_update"] = json!({"state": "unverified", "reason": reason});
-        message.push('\n');
-        message.push_str(&pick(
-            ko,
-            "Hive가 대신 실행했을 때의 결과는 아직 확인하지 않아, 먼저 권하지는 않습니다.".to_owned(),
-            "Hive running this command for you is not verified yet, so Hive does not offer it on its own.".to_owned(),
-        ));
-    }
+    let data = facts_of(host, before, Some(&gap));
+    let message = format!("{}\n{}", gap.line(ko), before_yes([host].into_iter(), ko));
     let mut result = finished("success", 0, "hive.host-update-preview", message, data);
     result.next_action = Some(format!(
         "hive host update --host {} --confirm",
@@ -1275,6 +1262,16 @@ fn run_to_end(program: &Path, argument: &str, timeout: Duration) -> Result<(), S
         .stdin(Stdio::null())
         .stdout(output)
         .stderr(errors);
+    // An agent inside an npm Codex passes these on; Codex would take another copy's for its own.
+    for name in [
+        "CODEX_MANAGED_BY_NPM",
+        "CODEX_MANAGED_BY_PNPM",
+        "CODEX_MANAGED_BY_BUN",
+        "CODEX_MANAGED_BY_VITE_PLUS",
+        "CODEX_MANAGED_PACKAGE_ROOT",
+    ] {
+        command.env_remove(name);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

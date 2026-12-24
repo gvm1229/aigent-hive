@@ -12,7 +12,6 @@ struct Fake {
     versions: Mutex<Vec<(Host, String)>>,
     after: Option<&'static str>,
     failure: Option<&'static str>,
-    offers: Vec<Host>,
     updates: AtomicUsize,
 }
 
@@ -28,7 +27,6 @@ impl Fake {
             ),
             after: None,
             failure: None,
-            offers: Host::ALL.to_vec(),
             updates: AtomicUsize::new(0),
         }
     }
@@ -56,10 +54,6 @@ impl Programs for Fake {
             versions.push((host, after.to_owned()));
         }
         Ok(())
-    }
-
-    fn offers(&self, host: Host) -> bool {
-        self.offers.contains(&host)
     }
 }
 
@@ -157,16 +151,14 @@ fn hv_1_below_at_and_above_each_minimum() {
 #[test]
 fn hv_2_a_combination_is_told_once() {
     let root = user(SETUP);
-    let mut old = Fake::new(["0.140.0", CURRENT[1], CURRENT[2]]);
-    old.offers.clear();
+    let old = Fake::new(["0.140.0", CURRENT[1], CURRENT[2]]);
     let first = session_start_with(root.path(), &old).expect("told");
     assert!(
         first.contains("0.140.0") && first.contains("0.147.0"),
         "{first}"
     );
     assert_eq!(session_start_with(root.path(), &old), None);
-    let mut newer = Fake::new(["0.146.0", CURRENT[1], CURRENT[2]]);
-    newer.offers.clear();
+    let newer = Fake::new(["0.146.0", CURRENT[1], CURRENT[2]]);
     assert!(session_start_with(root.path(), &newer).is_some());
     assert_eq!(session_start_with(root.path(), &newer), None);
 }
@@ -509,33 +501,6 @@ fn hv_13_apps_get_a_notice_without_an_offer() {
         "{}",
         due.lines[0]
     );
-}
-
-/// Until a run in a throwaway environment proves the command, Hive names it and offers nothing.
-#[test]
-fn an_unproven_update_command_is_only_named() {
-    for host in Host::ALL {
-        assert_eq!(Installed.offers(host), offers_update(host).is_ok());
-    }
-    let root = user(SETUP);
-    let mut programs = Fake::new(["0.140.0", CURRENT[1], CURRENT[2]]);
-    programs.offers.clear();
-    let mut screen = Vec::new();
-    let mut outcome = result();
-    ask_with(
-        root.path(),
-        &programs,
-        &mut "1\n".as_bytes(),
-        &mut screen,
-        &mut outcome,
-    );
-    assert_eq!(screen, [] as [u8; 0]);
-    assert!(
-        outcome.message.contains("`codex update`"),
-        "{}",
-        outcome.message
-    );
-    assert_eq!(programs.updates(), 0);
 }
 
 #[test]

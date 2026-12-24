@@ -38,7 +38,10 @@ impl Host {
         }
     }
 
-    /// The executable and the fixed argument of the host's own update command.
+    /// The executable and the fixed argument of the host's own update command. A host joins only
+    /// after a run in a throwaway environment proved that the command ends without input,
+    /// replaces the right copy and survives a running session (OV170-248, 2026-12-24: npm and
+    /// direct installs on Windows, Linux and macOS).
     #[must_use]
     pub const fn update_command(self) -> (&'static str, &'static str) {
         match self {
@@ -263,20 +266,6 @@ pub const fn minimum(host: Host, surface: Surface, feature: HostFeature) -> Host
 #[must_use]
 pub fn version_text(version: HostVersion) -> String {
     format!("{}.{}.{}", version.0, version.1, version.2)
-}
-
-/// Whether Hive may offer to run the host's own update command. `Ok` needs a run in a throwaway
-/// environment that proves the command ends without input, replaces the right copy and survives
-/// a running session (plan item OV170-248, "구현 전 확인"). Until then only the command is named.
-///
-/// # Errors
-/// The reason the offer stays off.
-pub const fn offers_update(host: Host) -> Result<(), &'static str> {
-    match host {
-        Host::Codex => Err("`codex update` was not run in a throwaway environment; its source runs the detected package manager and may restart the background server"),
-        Host::Claude => Err("`claude update` was not run in a throwaway environment; WinGet installs can fail while a session holds the program file"),
-        Host::Antigravity => Err("`agy update` was not run in a throwaway environment; its help names no option for running without input"),
-    }
 }
 
 #[cfg(test)]

@@ -183,6 +183,7 @@ class HostUpdateCommandTests(Phase1CliTestCase):
         first = self.hive(*start, stdin=event).stdout
         self.assertIn("0.147.0", first)
         self.assertIn("`codex update`", first)
+        self.assertIn("hive host update --host <codex> --confirm", first)
         self.assertNotIn("0.147.0", self.hive(*start, stdin=event).stdout)
         self.assertEqual(self.updates(), 0)
 
