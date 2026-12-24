@@ -10,7 +10,7 @@ tags: [automation, product, release]
 aliases: ["numbered public test gate"]
 sources:
   - "repo:.agents/directives/references/ci-and-candidates.md#sha256:67a094024d58fa2f5be23a8e1f6eb59ccf5c76e509750c5a5ca8fedcaebda09c"
-  - "repo:.github/workflows/release.yml#sha256:7d74f7f91cec40e39c3b6d1037cb84f19efc5e5753ff90de8d72838e20d2d8bd"
+  - "repo:.github/workflows/release.yml#sha256:1ddf7287c079192cfc22acade2594c245d1193c9417316aaf1ab4644714348d3"
   - "repo:docs/public-test-product.json#sha256:5b06c1f6a99ee71b9cd6eda8c04cdfa90ab91b9b222645b2d2305d905b8fe017"
   - "repo:scripts/check-test-release-gate.py#sha256:71655538ac3e730983ff9cc76bb1f30d904ddac5e22895daedeef29b7ba3cfcd"
 links: [source-development, v0-9-full-release]
