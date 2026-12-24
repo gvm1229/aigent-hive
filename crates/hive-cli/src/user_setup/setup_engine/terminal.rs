@@ -59,6 +59,14 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         )
     }
 
+    /// Said after the last answer of an update, before a minute or more without output.
+    pub fn finishing_update(&mut self) -> Result<(), SetupError> {
+        self.say(
+            "설정과 AI 앱 연결을 새 버전으로 맞추는 중입니다. 1~2분 걸릴 수 있습니다.",
+            "Bringing your settings and AI app connections to the new version. This can take a minute or two.",
+        )
+    }
+
     pub fn ask(
         &mut self,
         question: &Question,

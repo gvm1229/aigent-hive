@@ -155,7 +155,7 @@ fn valid_secret_key(value: &str) -> bool {
         })
 }
 
-fn transport_error(error: &ureq::Error) -> CloudError {
+pub(super) fn transport_error(error: &ureq::Error) -> CloudError {
     match error {
         ureq::Error::Timeout(_) => CloudError::TimedOut,
         ureq::Error::BodyExceedsLimit(_) => CloudError::TooLarge,

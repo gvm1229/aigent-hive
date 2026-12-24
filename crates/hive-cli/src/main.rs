@@ -2547,12 +2547,17 @@ fn doctor() -> Result<(), String> {
         |_| serde_json::Map::new(),
         |root| user_install::pending_host::report(&root),
     ));
+    // Read-only: hosts whose Hive files are older than this program (OV170-306).
+    let behind = user_install::resolve_user_root_path().map_or_else(
+        |_| Vec::new(),
+        |root| user_install::pending_host::behind(&root),
+    );
     // Read-only: each host's version and what every Hive feature needs (OV170-248).
     let host_versions = user_install::resolve_user_root_path().map_or_else(
         |_| serde_json::json!({"configured":false,"hosts":[],"lines":[],"notices":[]}),
         |root| host_update::doctor_report(&root),
     );
-    let (code, message, next_action) = doctor_message(&monitor, &skipped, &host_versions);
+    let (code, message, next_action) = doctor_message(&monitor, &skipped, &behind, &host_versions);
     emit_json_result(&ActionResult {
         schema_version: 1,
         action: "InspectInstallation",
@@ -2567,6 +2572,9 @@ fn doctor() -> Result<(), String> {
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
             "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
             "usage_monitor":monitor,"usage_tools":tools,"pending_host_refresh":skipped,
+            "unfinished_update":behind.iter().map(|entry| serde_json::json!({
+                "host":entry.host.as_str(),"installed_version":entry.installed,
+                "program_version":env!("HIVE_PACKAGE_VERSION")})).collect::<Vec<_>>(),
             "host_versions":host_versions}),
         ),
     });
@@ -2577,12 +2585,21 @@ fn doctor() -> Result<(), String> {
 fn doctor_message(
     monitor: &serde_json::Value,
     skipped: &serde_json::Value,
+    behind: &[user_install::pending_host::Behind],
     host_versions: &serde_json::Value,
 ) -> (&'static str, String, Option<String>) {
     let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
-    let lines = user_install::pending_host::lines(skipped, korean);
+    let mut lines = user_install::pending_host::lines(skipped, korean);
     let monitor = doctor_monitor_message(monitor);
     let (_, message, _) = &monitor;
+    if let Some(line) = user_install::pending_host::unfinished_line(behind, korean) {
+        lines.push(line);
+        return (
+            "hive.doctor-update-unfinished",
+            format!("{message}; an update did not finish"),
+            Some(lines.join("; ")),
+        );
+    }
     if lines.is_empty() {
         let old = host_versions["notices"]
             .as_array()
@@ -2734,20 +2751,47 @@ mod tests {
             "installed_version":"0.17.0-test.27","installed_version_exact":true,
             "program_version":"0.17.0-test.28"}});
         let (code, message, next) =
-            super::doctor_message(&monitor, &skipped, &serde_json::json!({}));
+            super::doctor_message(&monitor, &skipped, &[], &serde_json::json!({}));
         assert_eq!(code, "hive.doctor-host-refresh-pending");
         assert!(message.contains("skipped"), "{message}");
         let next = next.unwrap();
         for part in ["codex", "0.17.0-test.27", "0.17.0-test.28", "hive update"] {
             assert!(next.contains(part), "{next}");
         }
-        let (code, ..) =
-            super::doctor_message(&monitor, &serde_json::json!({}), &serde_json::json!({}));
+        let (code, ..) = super::doctor_message(
+            &monitor,
+            &serde_json::json!({}),
+            &[],
+            &serde_json::json!({}),
+        );
         assert_eq!(code, "hive.doctor-complete");
         let old = serde_json::json!({"notices":["Codex 0.140.0: `codex update`"]});
-        let (code, _, next) = super::doctor_message(&monitor, &serde_json::json!({}), &old);
+        let (code, _, next) = super::doctor_message(&monitor, &serde_json::json!({}), &[], &old);
         assert_eq!(code, "hive.doctor-host-version");
         assert!(next.unwrap().contains("codex update"));
+    }
+
+    /// OV170-306: doctor names an unfinished update before anything else, with the command.
+    #[test]
+    fn doctor_names_an_unfinished_update_and_the_command_that_finishes_it() {
+        let behind = [crate::user_install::pending_host::Behind {
+            host: crate::user_setup::SelectedHost::Codex,
+            installed: "0.16.1".to_owned(),
+        }];
+        let old = serde_json::json!({"notices":["Codex 0.140.0: `codex update`"]});
+        let monitor = serde_json::json!({"installed":false});
+        let (code, message, next) =
+            super::doctor_message(&monitor, &serde_json::json!({}), &behind, &old);
+        assert_eq!(code, "hive.doctor-update-unfinished");
+        assert!(message.contains("did not finish"), "{message}");
+        let next = next.unwrap();
+        for part in [
+            "codex 0.16.1",
+            "`hive update`",
+            "`hive update --non-interactive --confirm`",
+        ] {
+            assert!(next.contains(part), "{next}");
+        }
     }
 
     fn message_for_render() -> String {
