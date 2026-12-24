@@ -4015,6 +4015,7 @@
    "scripts/ci/classify-changes.py",
    "scripts/ci/develop-full-run.py",
    "scripts/ci/retry-runner-loss.py",
+   "scripts/ci/shared-hive.py",
    "scripts/ci/unittest-shard.py",
    "scripts/mac-local-checks.py",
    "scripts/test-lanes.py",
