@@ -67,8 +67,9 @@ Report saved global and project thresholds, active threshold, selected window, e
   `hive.usage-unknown-automatic`). A request the user typed is never refused: show
   `data.auto_notice`, the advice for the person, once, again only when `data.auto.state` changes,
   and continue.
-- Without a measurement, a run resume and a loop warn and go on; other automatic work starts nothing
-  (`hive.usage-unknown-automatic`). A typed request continues with the warning.
+- Where usage cannot be measured, automatic work starts on every host after one notice, with the
+  usual worker limit (`data.auto.unmeasurable`). A damaged value starts nothing
+  (`hive.usage-unknown-automatic`), and Claude can ask for a relay first. A typed request continues.
 - Credits or paid overage never move a floor or open a slot.
 
 ## One automatic check

@@ -91,7 +91,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 
 - 다섯 상태: `defer-large`(주간 한도가 시간보다 빨리 줄어듦, 1자리·작은 일만), `large-now`(5시간 한도 넉넉, 3자리), `wait-reset`(5시간 한도가 적고 30분 안에 초기화, 0자리·초기화 뒤 재개), `small-only`(5시간 한도 부족, 1–2자리), `normal`(긴 한도만 있음, 3자리)
 - 새 자동 작업의 시작이 0건인 때: 정한 기준 도달(`hive.usage-auto-threshold`), 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하(`hive.usage-auto-weekly-floor`, 5% 미만의 주간 기준을 정했으면 그 기준 적용), 소진(`hive.usage-auto-exhausted`), 곧 초기화(`hive.usage-auto-wait-reset`). 크레딧이나 추가 요금으로 하한 이동 0건
-- 측정 없음: 새 작업자 자리, `msg` 흐름 단계, 하위 에이전트 허가는 시작 0건(`hive.usage-unknown-automatic`). `hive run resume`과 자율 루프는 경고 뒤 계속
+- 측정 없음: 잴 수 없는 환경이면 세 앱 모두 한 번 알린 뒤 시작(아래 "사용량을 잴 수 없는 환경의 한 번 알림"). 손상된 값, Claude의 전달을 기다리는 세션은 새 작업자 자리, `msg` 흐름 단계, 하위 에이전트 허가 0건. `hive run resume`과 자율 루프는 경고 뒤 계속
 - 프로젝트 기준이 전역보다 높으면 그 값이 그 프로젝트의 주간 하한(`weekly_floor_source: project`)
 
 조절값(`usage_monitor.auto`, 도구별 `usage_monitor.tools.<도구>.auto`로 덮어쓰기 가능). 변경: `hive usage monitor set [--tool <도구>] --auto weekly_floor_percent=10`. 범위 밖이나 모르는 키는 거부하고 파일 유지:
@@ -325,6 +325,20 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 - 첫 사용 때: Claude 세션의 셸에서 그 세션의 `hive usage check`를 실행했는데 측정값이 없는 경우. 플러그인은 셸 명령 직전에 값을 보내므로, 그때 값이 없으면 잴 수 없는 환경
 - 표시 제외: 최근 24시간 안에 다른 화면(예: 데스크톱 앱)이 잰 기록, 확인되지 않은 Claude Code 버전
 - 자동 작업(OV170-246): 첫 사용 조건을 만족하는 터미널 세션은 작업자 자리 예약·`hive usage authorize`·`hive msg flow` 통과. 다른 화면의 최근 기록이 있어 알림이 미뤄졌으면 첫 자동 작업 때 한 번 표시. 허가 기록에는 `measurement_trust: unmeasured`
+- Codex와 Antigravity(OV170-298): 같은 규칙. Hive가 직접 읽는 앱이라 지금 쓸 값이 없으면 잴 수 없는 환경으로 판정. 알림은 앱마다 한 번
+
+앱별 자동 작업의 시작:
+
+| 상황 | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| 값 없음, 측정 실패 | 터미널은 시작. 데스크톱 앱은 `get_usage` 전달 요청 | 시작 | 시작 |
+| 오래된 값, 한도 일부 누락 | 전달 요청 | 시작 | 시작 |
+| 손상된 값 | 보류 | 보류 | 보류 |
+| 구독 한도가 없는 계정 | 그 세션의 허락 필요 | 그 세션의 허락 필요 | 구분 불가. 값 없음으로 처리 |
+| 지금 잰 값이 기준 이하 | 보류 | 보류 | 보류 |
+
+보류된 시작도 사용자가 진행하라고 하면 시작(위 "막혔을 때 진행하기").
+
 - 그대로인 제한: 작업자 수 상한(기본 3, overclock 중에도 유지), 디스크 기준, 기준에 닿은 측정값. 데스크톱 앱은 전달 도구 `get_usage`가 있으므로 `hive.usage-relay-required`로 전달 요청
 
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
@@ -372,7 +386,7 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 | CLI 형식 | Codex 0.178.0 스키마는 위 openai/codex 저장소의 생성 스키마로 확인, 지출 한도는 `codex app-server generate-json-schema`(codex-cli 0.178.0, 2026-12-16)로 확인 | `SpendControlLimitSnapshot`(`limit`·`used`·`remainingPercent`·`resetsAt`·`unit`), `spendControlReached` |
 | 상태 줄 입력 | 공식 문서 [Status line](https://code.claude.com/docs/en/statusline) | `rate_limits`는 Pro·Max·Ultra 또는 gateway에서만, 모델별 필드 없음, `spend_limit`은 100 초과 가능 |
 
-- 이 표의 환경에서 새 자동 작업은 측정 없음으로 시작 0건(`hive.usage-unknown-automatic`). `run-resume`과 자율 루프는 경고 뒤 계속. "측정 대상 없음"인 계정은 `hive.usage-structurally-unavailable`로 막히고, 사용자가 그 세션에 한해 허락하면 위 "구조적 측정 불가 예외"로 자리 2개까지 진행
+- 이 표의 환경에서 새 자동 작업은 아래 "앱별 자동 작업의 시작" 규칙 적용. `run-resume`과 자율 루프는 경고 뒤 계속. "측정 대상 없음"인 계정은 `hive.usage-structurally-unavailable`로 막히고, 사용자가 그 세션에 한해 허락하면 위 "구조적 측정 불가 예외"로 자리 2개까지 진행
 
 ## 백그라운드 측정(Windows)
 

@@ -1,4 +1,4 @@
-//! The one-time notice where Hive cannot measure Claude usage at all (OV170-240 A5).
+//! The one-time notice where Hive cannot measure usage at all (OV170-240 A5).
 //!
 //! The Hive plugin measures by itself in the terminal and the desktop app, and the status line is
 //! the older way. Only where neither can give a value does Hive have nothing to judge, so the
@@ -8,9 +8,12 @@
 //! The same evidence lets automatic work start there (OV170-246, decision D6): nobody could ever
 //! hand such a session a number. The worker limit, the disk floor and every measured value past a
 //! line keep holding. The desktop app has the `get_usage` tool, so it keeps asking for a relay.
+//!
+//! Codex and Antigravity follow the same rule (OV170-298): Hive reads their usage itself and no
+//! agent can hand it over, so a missing or old value there already means it cannot be measured now.
 use super::{ActionResult, AutoView};
 use crate::run::FileSnapshot;
-use crate::usage_tools::{judge_stored, korean, load_config, now, reading};
+use crate::usage_tools::{judge_stored, korean, load_config, now, parse_tool, reading};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use hive_core::host_requirements::{minimum, Host, HostFeature, HostVersion, Surface};
 use serde_json::json;
@@ -35,6 +38,8 @@ enum Cause {
     OldVersion,
     /// This session ran a shell command and neither source had sent a value.
     NothingArrived,
+    /// Codex or Antigravity gave Hive no current value.
+    NoHostValue,
 }
 
 impl Cause {
@@ -43,13 +48,19 @@ impl Cause {
             Self::HooksDisabled => "hooks-disabled",
             Self::OldVersion => "old-version",
             Self::NothingArrived => "nothing-arrived",
+            Self::NoHostValue => "no-host-value",
         }
     }
 
     fn parse(value: &str) -> Option<Self> {
-        [Self::HooksDisabled, Self::OldVersion, Self::NothingArrived]
-            .into_iter()
-            .find(|cause| cause.as_str() == value)
+        [
+            Self::HooksDisabled,
+            Self::OldVersion,
+            Self::NothingArrived,
+            Self::NoHostValue,
+        ]
+        .into_iter()
+        .find(|cause| cause.as_str() == value)
     }
 }
 
@@ -63,6 +74,7 @@ fn text(cause: Cause, korean: bool, desktop: bool) -> Option<String> {
                 Cause::HooksDisabled => "Claude 설정 `disableAllHooks`가 플러그인과 상태 줄을 모두 막음. 재려면 그 설정을 끔",
                 Cause::OldVersion => return None,
                 Cause::NothingArrived => "이 세션에는 플러그인도 상태 줄도 사용량을 보내지 않음",
+                Cause::NoHostValue => "이 앱에서 지금 사용량 값을 받지 못함",
             },
             if desktop {
                 "Hive가 스스로 사용량을 잴 수 없음. 직접 시킨 일은 그대로 진행하고, 새 작업자를 시작할 때만 에이전트가 앱의 사용량 답을 Hive에 전달"
@@ -76,6 +88,7 @@ fn text(cause: Cause, korean: bool, desktop: bool) -> Option<String> {
                 Cause::HooksDisabled => "the Claude setting `disableAllHooks` blocks both the plugin and the status line; turn it off to measure",
                 Cause::OldVersion => return None,
                 Cause::NothingArrived => "neither the plugin nor the status line sent usage for this session",
+                Cause::NoHostValue => "this app gave no current usage value",
             },
             if desktop {
                 "Hive cannot measure usage by itself. Work you ask for goes on; only for a new worker does the agent hand Hive the app's usage answer"
@@ -87,15 +100,13 @@ fn text(cause: Cause, korean: bool, desktop: bool) -> Option<String> {
     Some(format!("{line} ({reason})."))
 }
 
-/// The setup where the notice can matter: the usage monitor on, Claude selected and no
+/// The setup where the notice can matter: the usage monitor on, `tool` selected and no
 /// recent reading from any screen.
-fn relevant(user_root: &Path) -> Option<UserSetupConfig> {
+fn relevant(user_root: &Path, tool: SelectedHost) -> Option<UserSetupConfig> {
     let config = load_config(user_root)?;
-    let measured = reading::read(user_root, "claude")
+    let measured = reading::read(user_root, tool.as_str())
         .is_some_and(|reading| !reading.limits.is_empty() && reading.age(now()) <= RECENT_SECONDS);
-    (config.usage_monitor.enabled
-        && config.selected_hosts.contains(&SelectedHost::Claude)
-        && !measured)
+    (config.usage_monitor.enabled && config.selected_hosts.contains(&tool) && !measured)
         .then_some(config)
 }
 
@@ -144,7 +155,7 @@ fn setup_notice(user_root: &Path) -> Option<String> {
     if shown(user_root, "setup") {
         return None;
     }
-    let config = relevant(user_root)?;
+    let config = relevant(user_root, SelectedHost::Claude)?;
     let desktop = calling_shell().is_some_and(|shell| shell.desktop);
     let line = text(setup_cause(user_root, || None)?, korean(&config), desktop)?;
     claim(user_root, "setup").then_some(line)
@@ -197,14 +208,16 @@ fn evidence(user_root: Option<&Path>, session_id: &str) -> Option<Cause> {
         return (session == session_id).then_some(Cause::NothingArrived);
     }
     let user_root = user_root?;
-    relevant(user_root)?;
+    relevant(user_root, SelectedHost::Claude)?;
     setup_cause(user_root, || {
         crate::user_install::inspect_setup_host(SelectedHost::Claude).1
     })
 }
 
 /// Give automatic work its usual worker limit when `result` has no measurement and nothing can
-/// give one. Only an absent measurement counts: a damaged, rejected or old one is no evidence.
+/// give one. In Claude only an absent measurement counts, because an old one can be renewed by a
+/// relay. Codex and Antigravity have no such way, so an old value counts there too. A damaged or
+/// rejected value never does.
 /// Every screen of one account shares its limits, so a reading of another screen past the user's
 /// line still holds automatic work back until that limit resets.
 pub(super) fn open_slots(
@@ -216,24 +229,44 @@ pub(super) fn open_slots(
     let Some(data) = result.data.as_mut() else {
         return;
     };
-    if data["host_scope"] != "claude"
-        || data["threshold_enabled"] == false
-        || !data["auto"].is_object()
-        || !matches!(
-            data["observation_cause"].as_str(),
-            Some("no-measurement" | "relay-required")
-        )
-    {
+    let Some(tool) = data["host_scope"].as_str().and_then(parse_tool) else {
+        return;
+    };
+    if data["threshold_enabled"] == false || !data["auto"].is_object() {
         return;
     }
-    let Some(cause) = evidence(user_root, session_id) else {
+    let observed = data["observation_cause"].as_str();
+    let cause = match tool {
+        SelectedHost::Claude if matches!(observed, Some("no-measurement" | "relay-required")) => {
+            evidence(user_root, session_id)
+        }
+        SelectedHost::Codex | SelectedHost::Antigravity
+            if matches!(
+                observed,
+                Some(
+                    "no-measurement"
+                        | "sensor-unavailable"
+                        | "fallback-required"
+                        | "measurement-stale"
+                        | "window-missing"
+                )
+            ) =>
+        {
+            Some(Cause::NoHostValue)
+        }
+        _ => None,
+    };
+    let Some(cause) = cause else {
         return;
     };
     let past_line = root_or_default(user_root).and_then(|user_root| {
         judge_stored(
             &load_config(&user_root)?,
-            SelectedHost::Claude,
-            reading::read(&user_root, "claude").as_ref(),
+            tool,
+            // Only a Claude crossing is known to last until the reset (OV170-240).
+            reading::read(&user_root, tool.as_str())
+                .filter(|reading| tool == SelectedHost::Claude || !reading.stale(now()))
+                .as_ref(),
             view,
             now(),
         )
@@ -261,6 +294,19 @@ fn cause_of(result: &ActionResult) -> Option<Cause> {
     Cause::parse(result.data.as_ref()?["auto"]["unmeasurable"].as_str()?)
 }
 
+fn tool_of(result: &ActionResult) -> Option<SelectedHost> {
+    parse_tool(result.data.as_ref()?["host_scope"].as_str()?)
+}
+
+/// Each app says it once.
+fn first_use_marker(tool: SelectedHost) -> &'static str {
+    match tool {
+        SelectedHost::Claude => "first-use",
+        SelectedHost::Codex => "first-use-codex",
+        SelectedHost::Antigravity => "first-use-antigravity",
+    }
+}
+
 /// Whether [`open_slots`] found that nothing can measure this session.
 pub(super) fn unmeasurable(result: &ActionResult) -> bool {
     cause_of(result).is_some()
@@ -270,17 +316,21 @@ pub(super) fn unmeasurable(result: &ActionResult) -> bool {
 pub(super) fn start_notice(user_root: Option<&Path>, result: &ActionResult) -> Option<String> {
     let cause = cause_of(result)?;
     let user_root = root_or_default(user_root)?;
-    if shown(&user_root, "first-use") {
+    let kind = first_use_marker(tool_of(result)?);
+    if shown(&user_root, kind) {
         return None;
     }
     let line = text(cause, korean(&load_config(&user_root)?), false)?;
-    claim(&user_root, "first-use").then_some(line)
+    claim(&user_root, kind).then_some(line)
 }
 
 /// After a direct `hive usage check` where nothing can measure. A recent reading from another
 /// screen keeps this quiet; the notice then comes with the first automatic start.
 pub(super) fn first_use(user_root: Option<&Path>, result: &mut ActionResult) {
-    if user_root.and_then(relevant).is_none() {
+    let relevant = tool_of(result)
+        .zip(user_root)
+        .and_then(|(tool, user_root)| relevant(user_root, tool));
+    if relevant.is_none() {
         return;
     }
     if let Some(line) = start_notice(user_root, result) {
