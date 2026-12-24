@@ -121,8 +121,8 @@ def main() -> None:
         config = {
             "schema_version": 1, "interface_language": "en", "wiki": {"enabled": False, "language": "both"},
             "profile": {"contexts": ["web-developer"]}, "persona": {"id": "balanced"}, "selected_hosts": ["codex"],
-            "skills": {"mode": "individual", "selected": ["user-setup", "prompt-refine", "usage-guard"]},
-            "usage_guard": {"enabled": False, "stop_remaining_percent": 20, "codexbar_fallback_enabled": False},
+            "skills": {"mode": "individual", "selected": ["user-setup", "prompt-refine", "usage-monitor"]},
+            "usage_monitor": {"enabled": False, "stop_remaining_percent": 20, "codexbar_fallback_enabled": False},
         }
         answers = work / "user.yml"
         answers.write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -157,7 +157,7 @@ def main() -> None:
 
         project_answers = yaml.safe_load((ROOT / "tests/fixtures/setup/answers-base.yml").read_text(encoding="utf-8"))
         project_answers.update(setup_mode="custom", interface_language="en", wiki={"enabled": False, "language": "both"},
-                               persona={"id": "balanced"}, skills={"mode": "individual", "selected": ["prompt-refine", "project-setup", "usage-guard"]})
+                               persona={"id": "balanced"}, skills={"mode": "individual", "selected": ["prompt-refine", "project-setup", "usage-monitor"]})
         state = json.loads((user / "registration.json").read_text(encoding="utf-8"))
 
         def set_plugin(enabled: bool) -> None:
@@ -189,7 +189,7 @@ def main() -> None:
         set_plugin(True)
         invoke(*upgrade, "--apply", "--output", "json")
         assert (project / ".agents/skills/prompt-refine/SKILL.md").is_file()
-        assert (project / ".agents/skills/usage-guard/references/control.md").is_file()
+        assert (project / ".agents/skills/usage-monitor/references/control.md").is_file()
         invoke(*upgrade, "--validate", "--output", "json")
         assert foreign.read_bytes() == b"Foreign project content\n"
         scenarios.append("full-layout-project-keeps-copies-across-plugin-changes")
@@ -201,12 +201,12 @@ def main() -> None:
         set_plugin(False)
         invoke(*upgrade, "--apply", "--output", "json")
         assert (project / ".agents/skills/prompt-refine/SKILL.md").is_file()
-        assert (project / ".agents/skills/usage-guard/references/control.md").is_file()
-        assert (project / ".agents/skills/usage-guard/references/sensors.md").is_file()
+        assert (project / ".agents/skills/usage-monitor/references/control.md").is_file()
+        assert (project / ".agents/skills/usage-monitor/references/sensors.md").is_file()
         set_plugin(True)
         invoke(*upgrade, "--apply", "--output", "json")
         assert not (project / ".agents/skills/prompt-refine/SKILL.md").exists()
-        assert not (project / ".agents/skills/usage-guard").exists()
+        assert not (project / ".agents/skills/usage-monitor").exists()
         assert (project / ".agents/skills/project-setup/SKILL.md").is_file()
         invoke(*upgrade, "--validate", "--output", "json")
         assert foreign.read_bytes() == b"Foreign project content\n"

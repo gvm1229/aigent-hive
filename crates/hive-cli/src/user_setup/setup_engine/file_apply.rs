@@ -222,7 +222,7 @@ mod tests {
         original.question_revision = Some(1);
         answers["preference_decisions"]["/interface_language"] = json!(original);
         let mut progress = store
-            .new_progress("usage-enforcement".into(), answers)
+            .new_progress("usage-monitor-enabled".into(), answers)
             .unwrap();
         let mut candidate = user_setup::parse_and_validate_config(
             &serde_json::to_vec(&super::super::default_answers(Some(
@@ -278,11 +278,10 @@ mod tests {
             Some(42),
         )
         .unwrap();
-        progress.answers["preference_decisions"]["/usage_guard/enforcement_enabled"] =
-            json!(record);
+        progress.answers["preference_decisions"]["/usage_monitor/monitor_enabled"] = json!(record);
         assert!(require_same_intent(&progress, &config, None).is_ok());
         let mut changed = config;
-        changed.usage_guard.stop_remaining_percent = 3;
+        changed.usage_monitor.stop_remaining_percent = 3;
         assert!(require_same_intent(&progress, &changed, None).is_err());
         assert!(!root.path().join(".hive").exists());
     }

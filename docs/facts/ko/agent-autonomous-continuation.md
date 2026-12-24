@@ -11,14 +11,14 @@ aliases: ["성급한 작업 종료 방지"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:f0e3e1b8bfdb01097a5ce9d3bb3dd0be7289ab97847e3c7883e758b11183fcd0"
   - "repo:AGENTS.md#sha256:85b11c085ad1d628f31a034144c3dd5ab78080decff76f1d1473fd0a71730a41"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
-  - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:e439cd04eb43986f09381999012ab83151b3fdaa0602ce6d9c2d69fd2a23e07a"
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:render_user_directive#sha256:c8b8714010dc8fb30ea10a51069b12dda8cc134927e102900e933938c29e763d"
-  - "repo:crates/hive-render/src/lib.rs#fn:render_agents_marker#sha256:3672c1d1765215c5f9caf0064565a74aa9c199a71ef8b42f1e5fd79b05880875"
-  - "repo:harness/directives/00-project-harness.md#sha256:5a49919ed8210942709fbb5364c62c887bb0ea69a78fc74b01808d94b9c7ca58"
-  - "repo:harness/skills/usage-guard/references/control.md#sha256:6ebc88c5fb6c652b322cf4dc73f65efd72b32c0763ff613b507f257797f2d708"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:7bd0efbea07743e3ff31f6afe74d133045397a6be2a81730cb0003fd053e35b5"
+  - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:7343e75670d7e0db16048b6647750866ad5494c5e3cb384d83dbac0b25ef3a1d"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:render_user_directive#sha256:bc8c03d4c8316f3b1d01ee51007926de6c641045cbfb2701391487a01d036448"
+  - "repo:crates/hive-render/src/lib.rs#fn:render_agents_marker#sha256:5bd5f9c94d5d395b806931b2a3bcf54eb21a05b8a9d0b2adcbf9c8bbec022b55"
+  - "repo:harness/directives/00-project-harness.md#sha256:67a80e270f25a6567a0e4a1913576b28d951b2f14866bc36e0d4a6af3555e102"
+  - "repo:harness/skills/usage-monitor/references/control.md#sha256:a0017a29465004c10e8daa7405fd76bd5081bc78d9fefb0055706e92dddbe0ac"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:29a5be0977d67424fae7dea40b404dc0c6211cf85cc274ac8d70fe16bd4a8b87"
+  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:432baced7067d265f9be8268dbaf03fdbe7c8d59f31305e218643664eb406f98"
 links: [automated-user-handoff, source-development, steering-preservation]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

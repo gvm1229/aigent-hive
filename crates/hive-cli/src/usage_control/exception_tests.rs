@@ -145,7 +145,7 @@ fn write_record(fixture: &Fixture, record: &ExceptionRecord) {
 fn change_threshold(fixture: &Fixture) {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["stop_remaining_percent"] = json!(25);
+    config["usage_monitor"]["stop_remaining_percent"] = json!(25);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 
@@ -281,10 +281,10 @@ fn fifty_four_slot_cap_follows_unknown_pace_slots_up_to_two() {
     let fixture = structural();
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["auto"] = json!({"unknown_pace_slots": 1});
+    config["usage_monitor"]["auto"] = json!({"unknown_pace_slots": 1});
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     assert_eq!(preview(&fixture).data.unwrap()["max_slots"], 1);
-    config["usage_guard"]["auto"] = json!({"unknown_pace_slots": 3});
+    config["usage_monitor"]["auto"] = json!({"unknown_pace_slots": 3});
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     assert_eq!(preview(&fixture).data.unwrap()["max_slots"], 2);
 }
@@ -297,7 +297,7 @@ fn fifty_five_every_end_condition_ends_the_exception() {
     let fixture = structural();
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["structural_exception_hours"] = json!(3);
+    config["usage_monitor"]["structural_exception_hours"] = json!(3);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     grant(&fixture);
     let mut stored = record(&fixture, SESSION);

@@ -19,7 +19,7 @@ sources:
   - "repo:crates/hive-wiki/src/store.rs#fn:retrieve#sha256:42cd28e1cadea3e030ecb5959a5618906496d4af44cd807beedec2bf1c76589e"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:harness/skills/knowledge-capture/references/scan.md#sha256:98c25cae1177c35202944996aa09486e1de2bdadd35eaeb15b0c9fe276ee1117"
-  - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:7d4e1aea9f3ea5cdf8a1d098a59eec202e351a29dc1b9f9236f0ed3eff118f78"
+  - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:70d92748489ef7af15631411fa265e8c6ac35e9f90c7c6db5e1e6704f2c826a5"
 links: [global-knowledge-rag, knowledge-portability-scan, shared-index]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

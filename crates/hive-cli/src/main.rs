@@ -1,4 +1,4 @@
-use hive_core::usage_guard::{evaluate_usage, UsageDecision, UsagePolicy};
+use hive_core::usage_policy::{evaluate_usage, UsageDecision, UsagePolicy};
 use hive_core::{
     ensure_consumer_target, ensure_no_symlink_ancestors, sha256_digest, source_marker_path,
     validate_project_relative,
@@ -62,10 +62,10 @@ mod update_help;
 mod upgrade;
 mod usage;
 mod usage_control;
-mod usage_guard_tools;
 mod usage_install;
 mod usage_monitor;
 mod usage_notice;
+mod usage_tools;
 
 /// A directory link for tests: a symbolic link, or on Windows without the link privilege a
 /// junction (the same kind of directory link).
@@ -150,14 +150,17 @@ USAGE:
     hive policy evaluate --input <json> [--output json]
     hive usage check --account-digest <sha256:...> [--threshold <0..99>] [--output json]
     hive usage probe-native --host codex|claude|antigravity [--output json]
-    hive usage monitor preview|enable|disable|status --user-root <dir> [--output json]
+    hive usage monitor status [--refresh] [--user-root <dir>] [--output json]
+    hive usage monitor set --tool claude|codex|antigravity --limit five-hour|weekly --threshold <0..99> [--user-root <dir>] [--output json]
+    hive usage monitor set --auto <key>=<value> [--tool claude|codex|antigravity] [--user-root <dir>] [--output json]
+    hive usage monitor preview|enable|disable --user-root <dir> [--output json]
     hive usage monitor continue --session <id> [--user-root <dir>] [--output json]
     hive usage monitor remind --host claude|codex|antigravity --event <event> --stdin-json [--user-root <dir>]
     hive storage [--user-root <dir>] [--output json]
     hive storage backup list [--user-root <dir>] [--output json]
     hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <dir>] [--output json]
     hive prune --dry-run|--confirm [--user-root <dir>] [--output json]
-    hive usage enforce --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
+    hive usage check --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
     hive usage status --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
     hive usage threshold (--target <configured-project>|--user-root <home>) --remaining-percent <0..99> [--output json]
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle [--confirm-session-disable] [--output json]
@@ -327,6 +330,9 @@ fn main() -> ExitCode {
     if arguments == ["__usage-observation-supervisor"] {
         return usage_monitor::run_supervisor();
     }
+    if let Some(code) = cli_help::renamed_command(&arguments) {
+        return code;
+    }
     // OV170-089 U2: the first command of this Hive finishes an older installation.
     upgrade::first_run::before_command(&arguments);
     // Hades removes what Hive left behind; the command's result names every removed item.
@@ -422,7 +428,6 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("hook") => run_hook(&arguments[1..]),
         Some("policy") => policy::run(&arguments[1..]),
         Some("usage") => run_usage(&arguments[1..]),
-        Some("usage-guard") => usage_guard_tools::run(&arguments[1..]),
         Some("storage") => storage::run_storage(&arguments[1..]),
         Some("workspace") => workspace::run(&arguments[1..]),
         Some("prune") => storage::run_prune(&arguments[1..]),
@@ -506,7 +511,7 @@ enum ParsedUsageArguments {
 
 fn run_usage(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || is_help_request(arguments) {
-        println!("Aigent Hive usage protection\n\nUSAGE:");
+        println!("Aigent Hive usage monitor\n\nUSAGE:");
         for line in USAGE
             .lines()
             .filter(|line| line.trim_start().starts_with("hive usage "))
@@ -522,7 +527,6 @@ fn run_usage(arguments: &[String]) -> ExitCode {
         arguments.first().map(String::as_str),
         Some(
             "show"
-                | "enforce"
                 | "status"
                 | "threshold"
                 | "session"
@@ -534,6 +538,18 @@ fn run_usage(arguments: &[String]) -> ExitCode {
                 | "exception"
         )
     ) {
+        return usage_control::run_usage_control(arguments);
+    }
+    // `check` for one session before automatic work; `check --account-digest` without a session
+    // only compares one account's reading with a threshold.
+    if arguments.first().map(String::as_str) == Some("check")
+        && arguments.iter().any(|argument| {
+            matches!(
+                argument.as_str(),
+                "--target" | "--session-id" | "--process-id" | "--help"
+            )
+        })
+    {
         return usage_control::run_usage_control(arguments);
     }
     if arguments.first().map(String::as_str) == Some("fallback-install") {
@@ -726,7 +742,7 @@ fn check_usage(arguments: &UsageArguments) -> ActionResult {
         .ok()
         .and_then(|duration| i64::try_from(duration.as_secs()).ok());
     let Some(now_unix_seconds) = now_unix_seconds else {
-        return usage_unknown_result("system clock cannot be used for usage enforcement", None);
+        return usage_unknown_result("system clock cannot be used for a usage check", None);
     };
     let snapshot = match usage::check_preferred_with_runners(
         &usage::SystemCommandRunner,
@@ -2518,10 +2534,10 @@ fn doctor() -> Result<(), String> {
         |_| serde_json::json!({"installed":false,"program_version":env!("HIVE_PACKAGE_VERSION")}),
         |root| usage_monitor::version_report(&root),
     );
-    // Read-only: each selected tool's usage-guard mode, reading source and age (OV170-053).
+    // Read-only: each selected tool's usage-monitor mode, reading source and age (OV170-053).
     let tools = user_install::resolve_user_root_path().map_or_else(
         |_| serde_json::json!({"configured":false,"tools":[]}),
-        |root| usage_guard_tools::status_report(&root),
+        |root| usage_tools::status_report(&root),
     );
     // Read-only: hosts the last update skipped, with the Hive version left there (OV170-260).
     let skipped = serde_json::Value::Object(user_install::resolve_user_root_path().map_or_else(
@@ -2542,7 +2558,7 @@ fn doctor() -> Result<(), String> {
         data: Some(
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
             "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
-            "usage_monitor":monitor,"usage_guard_tools":tools,"pending_host_refresh":skipped}),
+            "usage_monitor":monitor,"usage_tools":tools,"pending_host_refresh":skipped}),
         ),
     });
     Ok(())
@@ -2684,7 +2700,7 @@ mod tests {
             crate::user_setup::InterfaceLanguage::Ko,
             "doctor",
         );
-        assert!(ko.contains("사용량 감시기 사본"), "{ko}");
+        assert!(ko.contains("백그라운드 측정 사본"), "{ko}");
     }
 
     #[test]
@@ -3044,9 +3060,9 @@ mod tests {
             persona_id: "balanced".to_owned(),
             persona_custom_description: None,
             selected_project_skills: Vec::new(),
-            usage_guard_enabled: false,
+            usage_monitor_enabled: false,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: vec![
                 "remaining-usage".to_owned(),

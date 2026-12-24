@@ -10,8 +10,8 @@
 //! of the session id. It holds stage numbers and times only.
 
 use super::AdapterError;
-use crate::usage_guard_tools::reading::{self, Limit, ToolReading};
-use crate::usage_guard_tools::{korean, load_config, now, tool_name};
+use crate::usage_tools::reading::{self, Limit, ToolReading};
+use crate::usage_tools::{korean, load_config, now, tool_name};
 use crate::user_setup::{SelectedHost, UserSetupConfig, WrapUpReminder};
 use crate::{emit_action_result, ActionResult};
 use hive_core::sha256_digest;
@@ -156,8 +156,8 @@ fn due(
     reading: &ToolReading,
     now: u64,
 ) -> Option<Due> {
-    let settings = config.usage_guard.wrap_up_reminder();
-    if !config.usage_guard.projection_enabled()
+    let settings = config.usage_monitor.wrap_up_reminder();
+    if !config.usage_monitor.projection_enabled()
         || !config.selected_hosts.contains(&tool)
         || !settings.apps.contains(&tool)
     {
@@ -506,10 +506,10 @@ fn continue_command(session: &str) -> Option<String> {
 
 /// One tool's reminder for the status commands.
 pub(crate) fn status(config: &UserSetupConfig, tool: SelectedHost) -> Value {
-    let settings = config.usage_guard.wrap_up_reminder();
+    let settings = config.usage_monitor.wrap_up_reminder();
     let state = if !REGISTERED.contains(&tool) {
         "not-available-yet"
-    } else if config.usage_guard.projection_enabled()
+    } else if config.usage_monitor.projection_enabled()
         && settings.apps.contains(&tool)
         && (settings.early_enabled || settings.paid_enabled)
     {

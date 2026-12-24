@@ -4,7 +4,7 @@
 //! template group for each selected host, in the stored host order (OV170-053 fix 3).
 //!
 //! Every tool gets a 5-hour and a weekly remaining-quota floor, stored under
-//! `usage_guard.tools.<host>`. Older `host_windows` answers stay stored and still
+//! `usage_monitor.tools.<host>`. Older `host_windows` answers stay stored and still
 //! read; a new floor question starts from that older value or the single legacy threshold.
 use hive_core::setup::Question;
 use serde_json::{json, Value};
@@ -74,18 +74,18 @@ pub(super) fn selected_hosts(answers: &Value) -> Vec<String> {
 /// The floor a new per-tool question starts from: the older per-app window value, else the
 /// single legacy threshold (lossless migration, OV170-053 fix 3).
 fn migrated_default(answers: &Value, host: &str, template: &str) -> Option<Value> {
-    let guard = &answers["usage_guard"];
+    let prefs = &answers["usage_monitor"];
     let older = match template {
         FIVE_HOUR_THRESHOLD if host == PROVIDER_ONLY_HOST => {
-            &guard["host_windows"][host]["weekly_stop_remaining_percent"]
+            &prefs["host_windows"][host]["weekly_stop_remaining_percent"]
         }
-        FIVE_HOUR_THRESHOLD => &guard["host_windows"][host]["five_hour_stop_remaining_percent"],
-        WEEKLY_THRESHOLD => &guard["host_windows"][host]["weekly_stop_remaining_percent"],
+        FIVE_HOUR_THRESHOLD => &prefs["host_windows"][host]["five_hour_stop_remaining_percent"],
+        WEEKLY_THRESHOLD => &prefs["host_windows"][host]["weekly_stop_remaining_percent"],
         _ => return None,
     };
     older
         .as_u64()
-        .or_else(|| guard["stop_remaining_percent"].as_u64())
+        .or_else(|| prefs["stop_remaining_percent"].as_u64())
         .map(Value::from)
 }
 
@@ -135,7 +135,7 @@ pub(super) fn instance(id: &str) -> Option<(&str, &str)> {
 /// Create the tool's or the reminder's answer object so that a concrete key has a parent.
 pub(super) fn prepare(answers: &mut Value, question: &Question) {
     if let Some((_, host)) = instance(&question.id) {
-        let tools = &mut answers["usage_guard"]["tools"];
+        let tools = &mut answers["usage_monitor"]["tools"];
         if !tools.is_object() {
             *tools = json!({});
         }
@@ -143,8 +143,8 @@ pub(super) fn prepare(answers: &mut Value, question: &Question) {
             tools[host] = json!({});
         }
     }
-    if question.key.starts_with("/usage_guard/wrap_up_reminder/") {
-        let reminder = &mut answers["usage_guard"]["wrap_up_reminder"];
+    if question.key.starts_with("/usage_monitor/wrap_up_reminder/") {
+        let reminder = &mut answers["usage_monitor"]["wrap_up_reminder"];
         if !reminder.is_object() {
             *reminder = json!({});
         }
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn each_selected_tool_gets_both_floor_questions() {
         let answers = json!({"selected_hosts":["claude","codex","antigravity"],
-            "usage_guard":{"enforcement_enabled":true}});
+            "usage_monitor":{"monitor_enabled":true}});
         let ids: Vec<String> = usage_questions(&answers)
             .into_iter()
             .map(|q| q.id)
@@ -183,14 +183,14 @@ mod tests {
                 "usage-host-weekly-threshold-antigravity",
             ]
         );
-        let off = json!({"selected_hosts":["claude"],"usage_guard":{"enforcement_enabled":false}});
+        let off = json!({"selected_hosts":["claude"],"usage_monitor":{"monitor_enabled":false}});
         assert_eq!(usage_questions(&off).len(), 0);
     }
 
     #[test]
     fn setup_threshold_help_matches_each_host_sensor_direction() {
         let answers = json!({"selected_hosts":["claude","codex"],
-            "usage_guard":{"enforcement_enabled":true}});
+            "usage_monitor":{"monitor_enabled":true}});
         let questions = usage_questions(&answers);
         let find = |id: &str| questions.iter().find(|q| q.id == id).unwrap();
         assert!(find("usage-host-weekly-threshold-claude")
@@ -206,10 +206,10 @@ mod tests {
     #[test]
     fn per_tool_floors_start_from_older_values_losslessly() {
         let answers = json!({"selected_hosts":["claude","codex","antigravity"],
-            "usage_guard":{"enforcement_enabled":true,"stop_remaining_percent":10,
+            "usage_monitor":{"monitor_enabled":true,"stop_remaining_percent":10,
                 "host_windows":{
-                    "claude":{"five_hour_limit":true,"guard":"weekly","weekly_stop_remaining_percent":30},
-                    "antigravity":{"five_hour_limit":false,"guard":"weekly","weekly_stop_remaining_percent":40}}}});
+                    "claude":{"five_hour_limit":true,"windows":"weekly","weekly_stop_remaining_percent":30},
+                    "antigravity":{"five_hour_limit":false,"windows":"weekly","weekly_stop_remaining_percent":40}}}});
         let defaults: Vec<(String, Option<Value>)> = usage_questions(&answers)
             .into_iter()
             .map(|q| (q.id, q.default))
@@ -255,9 +255,9 @@ mod tests {
             .iter()
             .find(|q| q.id == "usage-host-weekly-threshold-codex")
             .unwrap();
-        let mut answers = json!({"usage_guard":{}});
+        let mut answers = json!({"usage_monitor":{}});
         prepare(&mut answers, weekly);
-        assert_eq!(answers["usage_guard"]["tools"]["codex"], json!({}));
+        assert_eq!(answers["usage_monitor"]["tools"]["codex"], json!({}));
         assert_eq!(instance(&weekly.id), Some((WEEKLY_THRESHOLD, "codex")));
         assert_eq!(instance("usage-host-desktop-stop-codex"), None);
         assert_eq!(instance("usage-threshold"), None);

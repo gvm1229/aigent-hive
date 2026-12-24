@@ -78,6 +78,7 @@ enum Liveness {
 }
 
 mod slot;
+mod title_hook;
 
 /// `hive overclock` (OV170-197) shares the slot record's lock and plumbing.
 #[path = "overclock.rs"]
@@ -93,6 +94,9 @@ pub(crate) use slot::USAGE as SLOT_USAGE;
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("slot") {
         return slot::run(&arguments[1..]);
+    }
+    if arguments.first().map(String::as_str) == Some("title-hook") {
+        return title_hook::run(&arguments[1..]);
     }
     let result = match parse(arguments) {
         Ok(arguments) => execute(&arguments).unwrap_or_else(|message| {

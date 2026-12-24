@@ -1,4 +1,4 @@
-//! The `auto` judgment in `hive usage enforce` and `hive usage status` (OV170-165).
+//! The `auto` judgment in `hive usage check` and `hive usage status` (OV170-165).
 //!
 //! It decides only what automatic work may start. A request the user typed is never refused:
 //! it gets advice from [`super::recommend`] and continues (ADR-0032). Automatic work (loops,
@@ -8,12 +8,12 @@
 use super::recommend::recommend;
 use super::{ActionResult, InstalledUsageConfig};
 use crate::usage;
-use crate::usage_guard_tools::reading::STALE_AFTER_SECONDS;
-use hive_core::usage_guard::auto::{
+use crate::usage_tools::reading::STALE_AFTER_SECONDS;
+use hive_core::usage_policy::auto::{
     evaluate_auto, model_family, model_pace, AutoDecision, AutoSettings, AutoUnknown, AutoWindow,
     FloorSource, ModelPace, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
-use hive_core::usage_guard::relay::{cap_slots, MeasurementTrust, DEFAULT_RELAYED_MAX_SLOTS};
+use hive_core::usage_policy::relay::{cap_slots, MeasurementTrust, DEFAULT_RELAYED_MAX_SLOTS};
 use serde_json::{json, Value};
 
 /// One host's `auto` settings and thresholds, resolved once with the rest of the policy.
@@ -24,7 +24,7 @@ pub(crate) struct AutoView {
     pub(crate) floor: WeeklyFloor,
     /// The `auto` weekly floor alone, before a threshold raised it.
     pub(crate) auto_floor: WeeklyFloor,
-    /// The user's 5-hour threshold; `None` when it is unguarded or the check is off.
+    /// The user's 5-hour threshold; `None` when it is unchecked or the check is off.
     pub(crate) five_hour_threshold: Option<u8>,
     /// The user's answer to "does this host's plan have a 5-hour limit", when given.
     pub(crate) five_hour_limit: Option<bool>,
@@ -56,20 +56,20 @@ impl AutoView {
     }
 
     pub(crate) fn from_preferences(
-        guard: &crate::user_setup::UsageGuardPreferences,
+        prefs: &crate::user_setup::UsageMonitorPreferences,
         host: &str,
         project_raise: Option<u8>,
         five_hour_raise: Option<u8>,
     ) -> Self {
         Self {
-            settings: guard.auto_settings(host),
-            floor: guard.weekly_floor(host, project_raise),
-            auto_floor: guard.auto_weekly_floor(host),
-            five_hour_threshold: guard.five_hour_threshold(host, five_hour_raise),
-            five_hour_limit: guard.host_windows.iter().find_map(|(selected, windows)| {
+            settings: prefs.auto_settings(host),
+            floor: prefs.weekly_floor(host, project_raise),
+            auto_floor: prefs.auto_weekly_floor(host),
+            five_hour_threshold: prefs.five_hour_threshold(host, five_hour_raise),
+            five_hour_limit: prefs.host_windows.iter().find_map(|(selected, windows)| {
                 (selected.as_str() == host).then_some(windows.five_hour_limit)
             }),
-            relayed_max_slots: guard.relayed_max_slots.unwrap_or(DEFAULT_RELAYED_MAX_SLOTS),
+            relayed_max_slots: prefs.relayed_max_slots.unwrap_or(DEFAULT_RELAYED_MAX_SLOTS),
         }
     }
 

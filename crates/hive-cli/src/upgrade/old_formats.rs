@@ -63,7 +63,7 @@ fn user_setup(root: &Path) -> Option<OldFormat> {
         kind: "user-setup",
         label: format!("~/{USER_SETUP}"),
         version: 1,
-        current: 2,
+        current: u64::from(crate::user_setup::USER_SETUP_VERSION),
     })
 }
 

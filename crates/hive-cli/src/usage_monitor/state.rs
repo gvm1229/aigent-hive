@@ -1,5 +1,5 @@
 use crate::run::AdapterError;
-use hive_core::usage_guard::{detect_usage_reset, official_recovery_signal, UsageSnapshot};
+use hive_core::usage_policy::{detect_usage_reset, official_recovery_signal, UsageSnapshot};
 use serde::{Deserialize, Serialize};
 
 pub(super) const POLL_SECONDS: u64 = 15;
@@ -430,11 +430,11 @@ const FIVE_HOUR_RESET: &str = "five-hour-reset";
 const WEEKLY_RESET: &str = "weekly-reset";
 const PROVIDER_RESET: &str = "provider-reset";
 
-const fn window_name(window: hive_core::usage_guard::UsageWindow) -> &'static str {
+const fn window_name(window: hive_core::usage_policy::UsageWindow) -> &'static str {
     match window {
-        hive_core::usage_guard::UsageWindow::Session => "five-hour",
-        hive_core::usage_guard::UsageWindow::Weekly => "weekly",
-        hive_core::usage_guard::UsageWindow::Provider => "provider",
+        hive_core::usage_policy::UsageWindow::Session => "five-hour",
+        hive_core::usage_policy::UsageWindow::Weekly => "weekly",
+        hive_core::usage_policy::UsageWindow::Provider => "provider",
     }
 }
 
@@ -463,7 +463,7 @@ fn invalid(message: &str) -> AdapterError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hive_core::usage_guard::{SourceConfidence, UsageWindow};
+    use hive_core::usage_policy::{SourceConfidence, UsageWindow};
 
     #[test]
     fn expired_balance_increase_is_not_a_refill_but_next_fresh_increase_is() {
@@ -554,7 +554,7 @@ mod tests {
     /// and neither infers recovery from a rollover or a percentage rise.
     #[test]
     fn official_recovery_signal_drives_both_reset_paths_alike() {
-        use hive_core::usage_guard::RecoverySignal;
+        use hive_core::usage_policy::RecoverySignal;
         let signalled = |remaining: f64, now: u64, reset: i64, signal: Option<RecoverySignal>| {
             let mut snapshots = sample(remaining, now, reset);
             snapshots[0].recovery_signal = signal;

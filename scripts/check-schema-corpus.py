@@ -31,6 +31,7 @@ VERSIONED_USER_ENTRY = re.compile(r'\buser\(\s*"([^"]+)",\s*(?:Field|PerRecord)\
 REQUIRED_SAMPLES = {
     ("user-setup", 1),
     ("user-setup", 2),
+    ("user-setup", 3),
     ("user-feature-answers", 1),
     ("project-registry", 1),
     ("folder-workspaces", 1),

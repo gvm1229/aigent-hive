@@ -1,6 +1,6 @@
 //! UM-10: the exact Korean and English words of every judgment.
 use super::*;
-use hive_core::usage_guard::auto::{FloorSource, WeeklyFloor, DEFAULT_AUTO_SETTINGS};
+use hive_core::usage_policy::auto::{FloorSource, WeeklyFloor, DEFAULT_AUTO_SETTINGS};
 
 const NOW: u64 = 2_000_000_000;
 const HOUR: u64 = 3_600;

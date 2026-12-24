@@ -2,7 +2,7 @@
   "schema_version": 1,
   "note": "U3 user data. Every kind lists each schema_version it ever had; v0 means a format from before the file carried schema_version. A sample folder is never deleted (scripts/check-schema-corpus.py). Each versioned user-data entry of STATE_REGISTRY is the registry path of one kind or one pending item.",
   "kinds": [
-    {"name": "user-setup", "path": "~/.hive/config/user-setup.yml", "registry": ".hive/config/user-setup.yml", "current": 2, "versions": [1, 2]},
+    {"name": "user-setup", "path": "~/.hive/config/user-setup.yml", "registry": ".hive/config/user-setup.yml", "current": 3, "versions": [1, 2, 3], "note": "v2 (0.13.1 to 0.17.0-test.28) keeps its values under the old usage names; v3 stores the current ones (OV170-255)"},
     {"name": "user-feature-answers", "path": "~/.hive/config/user-feature-answers.yml", "registry": ".hive/config/user-feature-answers.yml", "current": 1, "versions": [1]},
     {"name": "project-registry", "path": "~/.hive/config/projects.yml", "registry": ".hive/config/projects.yml", "current": 1, "versions": [1]},
     {"name": "folder-workspaces", "path": "~/.hive/config/folder-workspaces.toml", "registry": ".hive/config/folder-workspaces.toml", "current": 1, "versions": [1]},

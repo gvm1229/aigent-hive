@@ -30,8 +30,8 @@ pub(in crate::user_setup) struct Approval {
 }
 
 fn wanted(answers: &Value) -> bool {
-    answers["usage_guard"]["enforcement_enabled"] == true
-        && answers["usage_guard"]["midway"]["enabled"] == true
+    answers["usage_monitor"]["monitor_enabled"] == true
+        && answers["usage_monitor"]["midway"]["enabled"] == true
 }
 
 fn previously_wanted(before: Option<&[u8]>) -> Result<bool, SetupError> {
@@ -40,8 +40,8 @@ fn previously_wanted(before: Option<&[u8]>) -> Result<bool, SetupError> {
         .transpose()
         .map(|config| {
             config
-                .and_then(|c| c.usage_guard.policy)
-                .is_some_and(|p| p.enforcement_enabled && p.midway.enabled)
+                .and_then(|c| c.usage_monitor.policy)
+                .is_some_and(|p| p.monitor_enabled && p.midway.enabled)
         })
 }
 
@@ -51,11 +51,11 @@ fn validate_existing_selection(preview: &Value, before: Option<&[u8]>) -> Result
         .transpose()?;
     if enabled(preview)
         && previous.is_some_and(|config| {
-            config.schema_version == 2
+            config.schema_version == user_setup::USER_SETUP_VERSION
                 && config
-                    .usage_guard
+                    .usage_monitor
                     .policy
-                    .is_some_and(|p| !p.enforcement_enabled || !p.midway.enabled)
+                    .is_some_and(|p| !p.monitor_enabled || !p.midway.enabled)
         })
     {
         return Err(SetupError::Conflict("existing monitor registration differs from the disabled policy; use hive usage monitor disable for this user root before requesting a new activation".into()));
@@ -194,14 +194,14 @@ fn collect_using<R: BufRead, W: Write>(
     persist(store, progress)?;
     loop {
         if !supported(&current, &progress.answers) {
-            terminal.say("현재 환경에서는 새 감시 등록을 지원하지 않습니다. 아니요를 고르면 감시를 끄고 다른 설정을 계속할 수 있습니다.",
+            terminal.say("현재 환경에서는 새 백그라운드 측정 등록을 지원하지 않습니다. 아니요를 고르면 측정을 끄고 다른 설정을 계속할 수 있습니다.",
                 "New monitoring is unsupported here. Choose no to disable monitoring and continue other settings.")?;
         }
         let AnswerInput::Answered { value, origin } = terminal.ask(&question, None)? else {
             return Ok(false);
         };
         if value == json!(false) {
-            progress.answers["usage_guard"]["midway"]["enabled"] = json!(false);
+            progress.answers["usage_monitor"]["midway"]["enabled"] = json!(false);
             let mut decision = PreferenceDecision::new(
                 &json!(false),
                 origin,
@@ -213,7 +213,7 @@ fn collect_using<R: BufRead, W: Write>(
             .map_err(SetupError::Internal)?;
             decision.question_id = Some(question.id.clone());
             decision.question_revision = Some(question.revision);
-            progress.answers["preference_decisions"]["/usage_guard/midway/enabled"] =
+            progress.answers["preference_decisions"]["/usage_monitor/midway/enabled"] =
                 json!(decision);
         } else {
             if !supported(&current, &progress.answers) {
@@ -425,8 +425,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut answers = super::super::default_answers(Some(InterfaceLanguage::Ko));
-        answers["usage_guard"]["enforcement_enabled"] = json!(true);
-        answers["usage_guard"]["midway"]["enabled"] = json!(true);
+        answers["usage_monitor"]["monitor_enabled"] = json!(true);
+        answers["usage_monitor"]["midway"]["enabled"] = json!(true);
         let record = store.new_progress("usage-monitor".into(), answers).unwrap();
         let conversation = Conversation {
             record,
@@ -465,11 +465,11 @@ mod tests {
                         "explicit"
                     };
                     assert_eq!(
-                        progress.answers["preference_decisions"]["/usage_guard/midway/enabled"]
+                        progress.answers["preference_decisions"]["/usage_monitor/midway/enabled"]
                             ["origin"],
                         origin
                     );
-                    assert_eq!(progress.answers["usage_guard"]["enforcement_enabled"], true);
+                    assert_eq!(progress.answers["usage_monitor"]["monitor_enabled"], true);
                 }
             }
         }
@@ -517,7 +517,7 @@ mod tests {
             |_| { Ok(json!({"enabled":true,"activation":"awaiting-first-observation"})) }
         )
         .is_err());
-        progress.answers["usage_guard"]["stop_remaining_percent"] = json!(35);
+        progress.answers["usage_monitor"]["stop_remaining_percent"] = json!(35);
         assert!(finish_using(
             Path::new("user-root"),
             &serde_json::to_vec(&progress.answers).unwrap(),
@@ -659,7 +659,7 @@ mod tests {
             .is_err()
         );
         progress.answers["preference_decisions"] =
-            json!({"/usage_guard/midway/enabled":{"decided_at":123}});
+            json!({"/usage_monitor/midway/enabled":{"decided_at":123}});
         bind_file_using(
             None,
             &mut progress,
@@ -728,7 +728,7 @@ mod tests {
     fn a_disabled_v2_policy_never_reactivates_a_stale_enabled_registration() {
         let (_root, store, mut progress) = fixture();
         let mut previous = progress.answers.clone();
-        previous["usage_guard"]["enforcement_enabled"] = json!(false);
+        previous["usage_monitor"]["monitor_enabled"] = json!(false);
         let previous = serde_json::to_vec(&previous).unwrap();
         let mut stale = preview(true);
         stale["activation_binding"]["previous"]["enabled"] = json!(true);

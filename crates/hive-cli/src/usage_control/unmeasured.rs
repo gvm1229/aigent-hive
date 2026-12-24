@@ -10,7 +10,7 @@
 //! line keep holding. The desktop app has the `get_usage` tool, so it keeps asking for a relay.
 use super::{ActionResult, AutoView};
 use crate::run::FileSnapshot;
-use crate::usage_guard_tools::{judge_stored, korean, load_config, now, reading};
+use crate::usage_tools::{judge_stored, korean, load_config, now, reading};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -71,13 +71,13 @@ fn text(cause: Cause, korean: bool) -> String {
     format!("{line} ({reason}).")
 }
 
-/// The setup where the notice can matter: protection on, Claude selected and no
+/// The setup where the notice can matter: the usage monitor on, Claude selected and no
 /// recent reading from any screen.
 fn relevant(user_root: &Path) -> Option<UserSetupConfig> {
     let config = load_config(user_root)?;
     let measured = reading::read(user_root, "claude")
         .is_some_and(|reading| !reading.limits.is_empty() && reading.age(now()) <= RECENT_SECONDS);
-    (config.usage_guard.enabled
+    (config.usage_monitor.enabled
         && config.selected_hosts.contains(&SelectedHost::Claude)
         && !measured)
         .then_some(config)
@@ -202,7 +202,7 @@ pub(super) fn open_slots(
         return;
     };
     if data["host_scope"] != "claude"
-        || data["guard_enabled"] == false
+        || data["threshold_enabled"] == false
         || !data["auto"].is_object()
         || !matches!(
             data["observation_cause"].as_str(),
@@ -262,7 +262,7 @@ pub(super) fn start_notice(user_root: Option<&Path>, result: &ActionResult) -> O
     claim(&user_root, "first-use").then(|| text(cause, korean(&config)))
 }
 
-/// After a direct `hive usage enforce` where nothing can measure. A recent reading from another
+/// After a direct `hive usage check` where nothing can measure. A recent reading from another
 /// screen keeps this quiet; the notice then comes with the first automatic start.
 pub(super) fn first_use(user_root: Option<&Path>, result: &mut ActionResult) {
     if user_root.and_then(relevant).is_none() {

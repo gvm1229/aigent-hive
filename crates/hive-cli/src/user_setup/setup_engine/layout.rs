@@ -300,7 +300,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-context-description" => ("추가 배경", "More background"),
         "user-hosts" => ("사용할 앱", "Apps"),
         "user-update-check" => ("새 버전 확인", "Update check"),
-        "usage-enforcement" => ("사용량 보호", "Usage protection"),
+        "usage-monitor-enabled" => ("사용량 모니터", "Usage monitor"),
         "usage-warnings" => ("사용량 안내", "Usage notices"),
         "usage-threshold" | "project-threshold" => ("잔여량 기준", "Remaining-quota threshold"),
         "usage-project-overrides" => ("프로젝트별 기준", "Project thresholds"),
@@ -312,17 +312,24 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "usage-wrap-up-finish" => ("마무리 알림 시점", "Wrap-up point"),
         "usage-wrap-up-paid" => ("유료 사용 알림", "Paid-usage reminder"),
         "usage-wrap-up-apps" => ("마무리 알림을 받을 앱", "Apps with the reminder"),
-        "usage-monitor" => ("실행 중 감시", "Usage monitoring"),
-        "user-monitor-activation" => ("감시 등록", "Monitor registration"),
-        "user-monitor-withdrawal" => ("감시 동의 철회", "Monitor consent withdrawal"),
+        "usage-monitor" => ("백그라운드 측정", "Background measurement"),
+        "user-monitor-activation" => (
+            "백그라운드 측정 등록",
+            "Background measurement registration",
+        ),
+        "user-monitor-withdrawal" => (
+            "백그라운드 측정 동의 철회",
+            "Background measurement consent withdrawal",
+        ),
         "codexbar-fallback" => ("CodexBar 대체 조회", "CodexBar fallback"),
         "discord-enabled" => ("Discord 알림", "Discord notices"),
         "discord-layout" => ("Discord 채널 배치", "Discord channel layout"),
         "discord-channel" => ("Discord 기본 채널", "Discord default channel"),
         "discord-review" => ("Discord 채널 확인", "Discord channel check"),
-        "discord-channel-usage-guard" => {
-            ("Discord 사용량 보호 채널", "Discord usage-guard channel")
-        }
+        "discord-channel-usage-monitor" => (
+            "Discord 사용량 모니터 채널",
+            "Discord usage-monitor channel",
+        ),
         "discord-channel-loop" => ("Discord 반복 작업 채널", "Discord loop channel"),
         "discord-channel-decision" => ("Discord 결정 질문 채널", "Discord decision channel"),
         "discord-channel-mediation" => ("Discord 팀 중재 채널", "Discord mediation channel"),

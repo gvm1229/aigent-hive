@@ -172,7 +172,8 @@ The split into two session roles is permanent.
 
 ## Progress report after each task
 
-When a task is complete, the agent of that session (orchestrator or worker) reads the plan items
+A worker reports when its task is complete. The orchestrator reports at the end of every turn,
+wake-up turns and turns with no merge included (maintainer, 2026-12-24). Each reads the plan items
 for the current version in `docs/plans/active/` and reports progress toward the next stable
 release to the user.
 

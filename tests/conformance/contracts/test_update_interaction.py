@@ -109,7 +109,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
             "selected_hosts":["antigravity"],"skills":{"mode":"all"},"update_check":{"enabled":False},
             "judge_invocation":"explicit","preference_decisions":{},
-            "usage_guard":{"enforcement_enabled":False,"warnings_enabled":False,"stop_remaining_percent":20,
+            "usage_monitor":{"monitor_enabled":False,"warnings_enabled":False,"stop_remaining_percent":20,
                 "preflight":{"threshold_enabled":False,"reset_enabled":False,"zero_quota_enabled":False,"observation_failure":"warn"},
                 "midway":{"enabled":False,"threshold_enabled":False,"reset_enabled":False,"zero_quota_enabled":False,"observation_failure":"warn"}}}),encoding="utf-8")
         foreign = self.setup_user_root / ".gemini/GEMINI.md"
@@ -253,12 +253,12 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
 
 def minimal_answers(hosts: list[str]) -> dict:
     """User setup answers with every optional feature off."""
-    return {"schema_version": 2, "interface_language": "en",
+    return {"schema_version": 3, "interface_language": "en",
         "wiki": {"enabled": False, "language": "en", "backend": "markdown"},
         "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
         "selected_hosts": hosts, "skills": {"mode": "all"}, "update_check": {"enabled": False},
         "judge_invocation": "explicit", "preference_decisions": {},
-        "usage_guard": {"enforcement_enabled": False, "warnings_enabled": False, "stop_remaining_percent": 20,
+        "usage_monitor": {"monitor_enabled": False, "warnings_enabled": False, "stop_remaining_percent": 20,
             "preflight": {"threshold_enabled": False, "reset_enabled": False, "zero_quota_enabled": False,
                           "observation_failure": "warn"},
             "midway": {"enabled": False, "threshold_enabled": False, "reset_enabled": False,

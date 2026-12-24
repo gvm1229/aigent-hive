@@ -11,7 +11,7 @@ aliases: ["project fact storage", "remember --scope"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:a8d4bb1a186d5a5b3ffb8438143f91111967d2ca8dcacb2bf7091e35047068a1"
   - "repo:crates/hive-cli/src/knowledge/remember/project_scope.rs#sha256:5c1d8e7f678b37954fc843b3494ba96c428e6a4da69d5ad6220d17d985c0a503"
-  - "repo:crates/hive-cli/src/notice.rs#sha256:d11b9ebff8ddb926395d0902bb019c6dd4ad03fc5c7a66f90d09346b2fb1cf3e"
+  - "repo:crates/hive-cli/src/notice.rs#sha256:413767b9b01a2be38e950b67dced52fff291a53d85a86395522becf7754154d6"
 links: [project-knowledge-storage-policy, remember-scope-required]
 reviewed_revision: "git:56d9fc5d144fa00af4185c9320e78b2f991a8533"
 status: active

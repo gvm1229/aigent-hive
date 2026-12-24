@@ -40,7 +40,7 @@ EXPECTED_SKILLS = frozenset(
         "prompt-refine",
         "research-best-practices",
         "knowledge-recall",
-        "usage-guard",
+        "usage-monitor",
         "ship",
         "amend-directive",
         "user-setup",
@@ -162,26 +162,26 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn(expected, text)
 
     def test_skills_check_before_reporting_a_missing_source(self) -> None:
-        """OV170-183 (decision 36): orchestrator and usage-guard name the paths checked before a "missing"."""
+        """OV170-183 (decision 36): orchestrator and usage-monitor name the paths checked before a "missing"."""
         orchestrator = " ".join((SKILL_ROOT / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("Before calling a source or capability missing, check host tools (deferred too), "
                       "CLI help, hook and status-line fields and docs; name them.", orchestrator)
-        control = " ".join((SKILL_ROOT / "usage-guard/references/control.md").read_text(encoding="utf-8").split())
+        control = " ".join((SKILL_ROOT / "usage-monitor/references/control.md").read_text(encoding="utf-8").split())
         boundaries = control.split("## Boundaries detail", 1)[1]
         self.assertIn("Before reporting that a usage source or capability is missing, check host tools", boundaries)
         self.assertIn("report the result's `basis` as given.", boundaries)
         for root in (ROOT / "harness/plugins/aigent-hive/skills",
                      ROOT / "harness/template/.claude/skills",
                      ROOT / "harness/template/.agents/skills"):
-            for relative in ("orchestrator/SKILL.md", "usage-guard/references/control.md"):
+            for relative in ("orchestrator/SKILL.md", "usage-monitor/references/control.md"):
                 self.assertEqual((root / relative).read_bytes(), (SKILL_ROOT / relative).read_bytes(),
                                  f"{root}/{relative}")
 
-    def test_usage_guard_core_stays_short_and_names_its_detail_sections(self) -> None:
+    def test_usage_monitor_core_stays_short_and_names_its_detail_sections(self) -> None:
         # OV160-008: whitespace word count of the whole SKILL.md, as `wc -w` measures it.
-        core = (SKILL_ROOT / "usage-guard/SKILL.md").read_text(encoding="utf-8")
+        core = (SKILL_ROOT / "usage-monitor/SKILL.md").read_text(encoding="utf-8")
         self.assertLessEqual(len(core.split()), 500)
-        details = (SKILL_ROOT / "usage-guard/references/control.md").read_text(encoding="utf-8")
+        details = (SKILL_ROOT / "usage-monitor/references/control.md").read_text(encoding="utf-8")
         headings = {line[3:] for line in details.splitlines() if line.startswith("## ")}
         for section in (
             "Target and policy",
@@ -292,9 +292,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "`start_session` with a local target",
                 "never a cloud session, cloud scheduled task or cloud-agent issue",
                 "the user calls `orchestrator-cloud` for those",
-                # OV170-262: the commanding session reports progress as a percentage.
-                "After each confirmed merge or finished task, wake-up turns too, report plan progress as "
-                '"63% (24/38)" and the biggest one left.',
+                # OV170-262, amended 2026-12-24: every turn ends with progress as a percentage.
+                "End every turn, wake-up turns and turns with no merge too, by reporting plan progress as "
+                '"63% (24/38)" and the biggest item left.',
                 # OV170-265: the commanding session coordinates every other live session of the project.
                 "When another live session commands, ask the user once whether command moves here; if not, work alone",
                 "it confirmed it stopped commanding; then send its workers their new tickets",
@@ -305,6 +305,10 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 # OV170-266: a background command, not the model, looks for new sessions.
                 "keep a background `hive session slot watch` armed: it looks every 60 seconds without model use",
                 "run `--once` each pass",
+                # OV170-263 (OT-6): the desktop app keeps its own title, so the session renames itself.
+                "If the app can rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "
+                '"self"`), put `[orchestrator] ` before your own title once; leave it if already there',
+                "Codex and Antigravity titles stay unchanged",
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
@@ -385,7 +389,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "Use only when the user explicitly asks for overclock in the current message",
             "never infer it from urgency, speed, or a large backlog",
             "Never turn it on yourself, never renew an ended one",
-            "It never lifts the usage guard or the disk floor",
+            "It never lifts the usage monitor or the disk floor",
             "Never retry with other options to get around a refusal",
             "run `hive overclock renew` at least every 10 minutes",
             "Antigravity does not start automatic workers yet",

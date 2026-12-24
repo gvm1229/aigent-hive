@@ -23,7 +23,7 @@ pub const SLOT_LEDGER_DIRECTORY: &str = ".hive/runtime/orchestrator";
 /// setup chose no other limit (OV170-187): a setup without the answer keeps this.
 pub const DEFAULT_WRITING_SLOTS: u8 = 3;
 /// The record's own ceiling (slot numbers are `u8`): the capacity under "no limit" in the user
-/// setup (OV170-187). Every claim still stops at the slots usage protection allows now.
+/// setup (OV170-187). Every claim still stops at the slots the usage monitor allows now.
 pub const UNLIMITED_WRITING_SLOTS: u8 = u8::MAX;
 /// A folder that is not a Git repository has no worktrees: one writing worker.
 pub const NON_GIT_WRITING_SLOTS: u8 = 1;
@@ -389,8 +389,8 @@ pub fn parse_generation_folder(name: &str) -> Option<u32> {
 }
 
 /// The writing slots of one repository (OV170-187). `limit` is the user's setting: `Some(n)` for
-/// a number, `None` for "no limit". A folder without Git keeps its single slot. Usage
-/// protection's allowed slots are checked separately on every claim, so the slots that may be
+/// a number, `None` for "no limit". A folder without Git keeps its single slot. The usage
+/// monitor's allowed slots are checked separately on every claim, so the slots that may be
 /// taken now are the smaller of the two.
 #[must_use]
 pub fn writing_capacity(git: bool, limit: Option<u8>) -> u8 {

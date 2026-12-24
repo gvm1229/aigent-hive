@@ -1,7 +1,7 @@
-"""Usage-guard notices never open a window on any OS (OV170-053).
+"""Usage-monitor notices never open a window on any OS (OV170-053).
 
-Hive 0.17.0 removed the Windows PowerShell notice window. Usage-guard alerts go to Discord
-only. This static check covers Windows, macOS and Linux sources of the usage guard, the
+Hive 0.17.0 removed the Windows PowerShell notice window. Usage-monitor alerts go to Discord
+only. This static check covers Windows, macOS and Linux sources of the usage monitor, the
 Discord path and the session hooks. No monitor, app interruption, or installation runs.
 """
 from __future__ import annotations
@@ -13,8 +13,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "crates/hive-cli/src"
 
-# Every usage-guard path: monitor, halt control, sensors, Discord delivery, session hooks.
-USAGE_GUARD_SOURCES = (
+# Every usage-monitor path: monitor, halt control, sensors, Discord delivery, session hooks.
+USAGE_MONITOR_SOURCES = (
     [SRC / "usage_monitor.rs", SRC / "usage_control.rs", SRC / "usage.rs", SRC / "discord.rs",
      SRC / "workspace/hooks.rs", SRC / "project_upgrade/sync.rs"]
     + sorted((SRC / "usage_monitor").rglob("*"))
@@ -36,15 +36,15 @@ UI_PATTERNS = {
 }
 
 
-class UsageGuardHasNoWindow(unittest.TestCase):
+class UsageMonitorHasNoWindow(unittest.TestCase):
     def test_notice_window_assets_and_preview_tools_are_gone(self):
         for relative in ["crates/hive-cli/src/usage_monitor/notice.ps1",
                          "scripts/preview-usage-notice.ps1",
                          "scripts/qualify-usage-notice.py"]:
             self.assertFalse((ROOT / relative).exists(), relative)
 
-    def test_no_usage_guard_source_spawns_a_ui_on_any_os(self):
-        files = [path for path in USAGE_GUARD_SOURCES if path.is_file()]
+    def test_no_usage_monitor_source_spawns_a_ui_on_any_os(self):
+        files = [path for path in USAGE_MONITOR_SOURCES if path.is_file()]
         self.assertGreater(len(files), 20)
         for system, patterns in UI_PATTERNS.items():
             for path in files:
@@ -70,11 +70,11 @@ class UsageGuardHasNoWindow(unittest.TestCase):
         self.assertNotIn("WindowStyle", body)
 
     def test_monitor_notices_use_the_discord_path(self):
-        notice = (SRC / "usage_guard_tools/notice.rs").read_text(encoding="utf-8")
+        notice = (SRC / "usage_tools/notice.rs").read_text(encoding="utf-8")
         self.assertIn("crate::discord::notify_content(", notice)
         monitor = (SRC / "usage_monitor.rs").read_text(encoding="utf-8")
         self.assertNotIn("platform::notify", monitor)
-        self.assertIn("usage_guard_tools::record_reading_and_notify(", monitor)
+        self.assertIn("usage_tools::record_reading_and_notify(", monitor)
 
 
 if __name__ == "__main__":

@@ -100,7 +100,7 @@ if(-not $rejected){throw 'Foreign task accepted'}
         script = self.adapter_functions().replace("exit 1", "throw")
         fixture = r"""
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
-$task=[pscustomobject]@{Description='Aigent Hive version-bound Codex usage protection';
+$task=[pscustomobject]@{Description='Aigent Hive version-bound Codex usage monitor';
  Actions=@([pscustomobject]@{Execute='owned';Arguments='owned'});
  Principal=[pscustomobject]@{UserId=$identity.User.Value;LogonType=3;RunLevel=0};
  Settings=[pscustomobject]@{Enabled=$true};State='Running'}
@@ -117,11 +117,26 @@ $request=[pscustomobject]@{operation='OP';task_name='AigentHive-UsageMonitor-012
                 if operation != "inspect-task":
                     self.assertTrue(result["reused"])
 
-    def test_scheduler_replay_preserves_disabled_foreign_owner_and_elevated_tasks(self):
+    def test_a_task_an_earlier_hive_registered_is_still_owned(self):
+        """OV170-255: the older description marks an owned task only when Hive names it."""
         script = self.adapter_functions().replace("exit 1", "throw")
         fixture = r"""
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $task=[pscustomobject]@{Description='Aigent Hive version-bound Codex usage protection';
+ Actions=@([pscustomobject]@{Execute='owned';Arguments='owned'});
+ Principal=[pscustomobject]@{UserId=$identity.User.Value;LogonType=3;RunLevel=0};
+ Settings=[pscustomobject]@{Enabled=$true};State='Running'}
+function Get-ScheduledTask {$task}
+$request=[pscustomobject]@{operation='inspect-task';task_name='AigentHive-UsageMonitor-0123456789abcdef';executable='owned';arguments='owned';former_task_description=FORMER}
+"""
+        for former, owned in [("'Aigent Hive version-bound Codex usage protection'", True), ("$null", False)]:
+            self.assertEqual(self.powershell(fixture.replace("FORMER", former) + script)["owned"], owned)
+
+    def test_scheduler_replay_preserves_disabled_foreign_owner_and_elevated_tasks(self):
+        script = self.adapter_functions().replace("exit 1", "throw")
+        fixture = r"""
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+$task=[pscustomobject]@{Description='Aigent Hive version-bound Codex usage monitor';
  Actions=@([pscustomobject]@{Execute='owned';Arguments='owned'});
  Principal=[pscustomobject]@{UserId=$identity.User.Value;LogonType=3;RunLevel=0};
  Settings=[pscustomobject]@{Enabled=$true};State='Ready'}
@@ -171,7 +186,7 @@ class NoExternalStop(unittest.TestCase):
                 self.assertNotIn(word, text, f"{path.name} can end a foreign process")
 
     def test_no_shipped_hook_answer_ends_a_turn_or_blocks_a_request(self):
-        hook = (ROOT / "crates/hive-cli/src/usage_guard_tools/hook.rs").read_text(encoding="utf-8")
+        hook = (ROOT / "crates/hive-cli/src/usage_tools/hook.rs").read_text(encoding="utf-8")
         for word in ('"continue"', '"block"', '"terminate"', '"decision": "deny"'):
             self.assertNotIn(word, hook)
         # The one refusal is the start of a new subagent or session.

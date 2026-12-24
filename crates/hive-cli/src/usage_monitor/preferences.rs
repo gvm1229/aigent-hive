@@ -22,7 +22,7 @@ pub(super) fn enabled(root: &PinnedTarget) -> Result<bool, AdapterError> {
     let config = crate::user_setup::parse_and_validate_installed_config(&bytes)
         .map_err(|failure| error(failure.message()))?;
     let enabled = config
-        .usage_guard
+        .usage_monitor
         .policy
         .as_ref()
         .is_none_or(|policy| policy.effective_midway().enabled);

@@ -73,7 +73,7 @@ Do not ask about these:
 - Never write a consumer harness into the Hive source workspace.
 - Never activate an optional Skill without explicit approval.
 - Never activate a Skill whose consent payload or digest fails validation.
-- Never claim persistent completion, subagents, or usage enforcement when the selected host does not expose the required capability.
+- Never claim persistent completion, subagents, or the automatic work limit when the selected host does not expose the required capability.
 - Never silently switch from a host-native, explicitly selected external, or legacy-pinned owner to another orchestration layer.
 - Never offer or install data-integrity hooks without a supported host-native hook surface and exact user consent, or while an explicit external compatibility owner is active.
 - Never treat `best-effort`, `unsupported`, or `unverified` as supported.

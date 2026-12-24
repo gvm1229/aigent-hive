@@ -143,7 +143,7 @@ const fn legacy_schema() -> u32 {
     1
 }
 fn legacy_questions() -> Vec<String> {
-    vec!["usage-enforcement".into(), "usage-warnings".into()]
+    vec!["usage-monitor-enabled".into(), "usage-warnings".into()]
 }
 
 pub(super) struct ProgressSnapshot {
@@ -168,6 +168,36 @@ pub(super) struct ProgressStore {
     catalog_digest: String,
     /// Derived files set aside during this store's life (OV170-088); `load()` reports them.
     set_aside: std::cell::RefCell<Vec<crate::user_install::backup::Quarantined>>,
+}
+
+/// Progress an earlier Hive left keeps its answers under the current names (OV170-255).
+fn use_current_names(scope: PreferenceScope, progress: &mut SetupProgress) {
+    use hive_core::usage_name_migration as names;
+    if scope == PreferenceScope::Project {
+        names::project_answers(&mut progress.answers);
+        return;
+    }
+    names::user_setup(&mut progress.answers);
+    progress.step = names::question_id(&progress.step).to_owned();
+    progress.answered_questions = std::mem::take(&mut progress.answered_questions)
+        .into_iter()
+        .map(|(id, revision)| (names::question_id(&id).to_owned(), revision))
+        .collect();
+    progress.question_bindings = std::mem::take(&mut progress.question_bindings)
+        .into_iter()
+        .map(|(id, mut binding)| {
+            binding.key = names::settings_pointer(&binding.key);
+            (names::question_id(&id).to_owned(), binding)
+        })
+        .collect();
+    if let Some(migration) = &mut progress.legacy_migration {
+        for id in &mut migration.questions {
+            *id = names::question_id(id).to_owned();
+        }
+        if migration.from_schema == 2 {
+            migration.from_schema = super::USER_SETUP_VERSION;
+        }
+    }
 }
 
 impl ProgressStore {
@@ -299,12 +329,13 @@ impl ProgressStore {
     }
 
     fn parse_scoped(&self, bytes: &[u8]) -> Result<SetupProgress, (&'static str, String)> {
-        let progress: SetupProgress = serde_yaml::from_slice(bytes).map_err(|error| {
+        let mut progress: SetupProgress = serde_yaml::from_slice(bytes).map_err(|error| {
             (
                 "document",
                 format!("invalid scoped setup progress: {error}"),
             )
         })?;
+        use_current_names(self.binding.scope, &mut progress);
         if let Some(field) = self.mismatched_field(&progress) {
             return Err((
                 field,
@@ -777,11 +808,11 @@ impl ProgressStore {
         self.validate_operation_bindings(progress)?;
         if progress.legacy_migration.as_ref().is_some_and(|migration| {
             self.binding.scope != PreferenceScope::User
-                || !matches!(migration.from_schema, 1 | 2)
+                || !(1..=super::USER_SETUP_VERSION).contains(&migration.from_schema)
                 || migration
                     .questions
                     .iter()
-                    .any(|id| !matches!(id.as_str(), "usage-enforcement" | "usage-warnings"))
+                    .any(|id| !matches!(id.as_str(), "usage-monitor-enabled" | "usage-warnings"))
                 || !valid_hash(&migration.migration_id)
                 || (migration.monitor_choice.enabled && !migration.monitor_choice.configured)
                 || (migration.monitor_choice.config_digest != "absent"
@@ -1020,19 +1051,19 @@ mod tests {
         let root = crate::test_tempdir();
         let prior = serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":{"enabled":true,"stop_remaining_percent":5}})).unwrap();
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"enabled":true,"stop_remaining_percent":5}})).unwrap();
         let path = root.path().join(USER_SETUP_RELATIVE);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, &prior).unwrap();
         let mut config = super::super::parse_and_validate_installed_config(&prior).unwrap();
-        config.schema_version = 2;
-        config.usage_guard.policy = Some(hive_core::preferences::UsageProtection::default());
-        config.usage_guard.popup_enabled = Some(false);
+        config.schema_version = super::super::USER_SETUP_VERSION;
+        config.usage_monitor.policy = Some(hive_core::preferences::UsageMonitorPolicy::default());
+        config.usage_monitor.popup_enabled = Some(false);
         let desired = super::super::canonical_config(&config).unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = store
             .new_progress(
-                "usage-enforcement".into(),
+                "usage-monitor-enabled".into(),
                 serde_json::to_value(config).unwrap(),
             )
             .unwrap();
@@ -1437,7 +1468,7 @@ mod tests {
         assert!(store
             .new_progress(
                 "profile".to_owned(),
-                json!({"usage_guard":{"token":"hidden"}})
+                json!({"usage_monitor":{"token":"hidden"}})
             )
             .is_err());
         let path = root.path().join(&store.relative);

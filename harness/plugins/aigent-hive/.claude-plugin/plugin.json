@@ -64,7 +64,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "hive usage-guard hook --host claude --event UserPromptSubmit --stdin-json 2>/dev/null || true",
+            "command": "hive usage monitor hook --host claude --event UserPromptSubmit --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive session title-hook --stdin-json 2>/dev/null || true",
             "timeout": 10
           }
         ]
@@ -96,7 +105,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "hive usage-guard hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true",
+            "command": "hive usage monitor hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true",
             "timeout": 10
           }
         ]

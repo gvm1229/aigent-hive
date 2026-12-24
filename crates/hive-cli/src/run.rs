@@ -2,7 +2,7 @@ use super::{emit_action_result, ActionResult, Evidence};
 mod auto_handoff;
 pub(crate) mod policy_review;
 use crate::usage::{
-    qualify_and_dispatch_snapshot, AutomaticDispatchError, SensorError, UsageGuardEvidence,
+    qualify_and_dispatch_snapshot, AutomaticDispatchError, SensorError, UsageMonitorEvidence,
     UsageObservation,
 };
 use cap_fs_ext::{
@@ -16,7 +16,7 @@ use hive_core::run::{
     ContinuationState, DispatchBrief, DispatchContractError, Host, OwnerBinding, OwnerContinuity,
     ResolvedOwner, RunPlan, RunState, RunStatus, RunStatusDocument, SupportLevel,
 };
-use hive_core::usage_guard::{UsageSnapshot, UsageWindow, DEFAULT_QUOTA_POOL};
+use hive_core::usage_policy::{UsageSnapshot, UsageWindow, DEFAULT_QUOTA_POOL};
 use hive_core::{ensure_consumer_target, sha256_digest, validate_project_relative};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -2234,7 +2234,7 @@ fn installed_usage_config(
         "antigravity" => Host::Antigravity,
         _ => {
             return Err(AdapterError::Safety(
-                "configured Hive usage protection is required for automatic dispatch".to_owned(),
+                "automatic dispatch requires a configured Hive usage monitor".to_owned(),
             ))
         }
     };
@@ -2643,13 +2643,13 @@ fn resume_inner(
     let mut unmeasured_notice = None;
     let mut usage_evidence = None;
     let mut usage_next_action = None;
-    let (briefs, usage_guard) = 'dispatch: {
+    let (briefs, usage_monitor) = 'dispatch: {
         if !dispatchable {
             break 'dispatch (
                 Vec::new(),
                 json!({
                     "dispatch_intent": arguments.dispatch_intent.as_str(),
-                    "enforced": false,
+                    "evaluated": false,
                     "outcome": "not_applicable",
                     "evidence_digest": null,
                     "window": null,
@@ -2661,7 +2661,7 @@ fn resume_inner(
                 prepare_role_dispatch_briefs(&plan, &status, &roles, &capability)?,
                 json!({
                     "dispatch_intent": "manual",
-                    "enforced": false,
+                    "evaluated": false,
                     "outcome": "not_requested",
                     "evidence_digest": null,
                     "window": null,
@@ -2738,7 +2738,7 @@ fn resume_inner(
                 Vec::new(),
                 json!({
                     "dispatch_intent": "automatic",
-                    "enforced": false,
+                    "evaluated": false,
                     "outcome": "already_issued",
                     "evidence_digest": null,
                     "window": null,
@@ -2773,7 +2773,7 @@ fn resume_inner(
                     account: requested_account_digest,
                 },
                 |snapshot| {
-                    // Reject malformed/foreign history before shared enforcement can write runtime state.
+                    // Reject malformed/foreign history before the shared check can write runtime state.
                     if installed.policy_schema_version == 1 {
                         history = Some(read_usage_history(&target, &snapshot.account_digest)?);
                     }
@@ -2794,7 +2794,7 @@ fn resume_inner(
                     usage_failure = Some((code, reason));
                     break 'dispatch (
                         Vec::new(),
-                        json!({"dispatch_intent":"automatic","enforced":false,"outcome":outcome,
+                        json!({"dispatch_intent":"automatic","evaluated":false,"outcome":outcome,
                         "evidence_digest":null,"window":null,"configured_threshold_percent":configured_threshold,
                         "history":"not_sampled","authorization_id":null,"role_id":role_id,"host_scope":installed.primary_host,
                         "session_id_digest":sha256_digest(session_id.as_bytes()),"process_id":process_id}),
@@ -2840,7 +2840,7 @@ fn resume_inner(
                     .data
                     .as_ref()
                     .and_then(|data| data["selected_window"].as_str());
-                usage_evidence = preflight.snapshot().map(|snapshot| UsageGuardEvidence {
+                usage_evidence = preflight.snapshot().map(|snapshot| UsageMonitorEvidence {
                     digest: snapshot.evidence_digest(),
                     window: snapshot.selected_window_label(),
                 });
@@ -2848,7 +2848,7 @@ fn resume_inner(
                 usage_failure = Some((preflight.result.code, preflight.result.message.clone()));
                 break 'dispatch (
                     Vec::new(),
-                    json!({"dispatch_intent":"automatic","enforced":false,"outcome":"unknown",
+                    json!({"dispatch_intent":"automatic","evaluated":false,"outcome":"unknown",
                     "evidence_digest":evidence_digest,"window":window,"configured_threshold_percent":configured_threshold,
                     "history":history_state,"authorization_id":null,"role_id":role_id,"host_scope":installed.primary_host,
                     "session_id_digest":sha256_digest(session_id.as_bytes()),"process_id":process_id,
@@ -2875,8 +2875,8 @@ fn resume_inner(
                 let window = preflight
                     .snapshot()
                     .map(crate::usage::NormalizedSnapshot::selected_window_label);
-                let enforced = preflight.snapshot().is_some();
-                usage_evidence = preflight.snapshot().map(|snapshot| UsageGuardEvidence {
+                let evaluated = preflight.snapshot().is_some();
+                usage_evidence = preflight.snapshot().map(|snapshot| UsageMonitorEvidence {
                     digest: snapshot.evidence_digest(),
                     window: snapshot.selected_window_label(),
                 });
@@ -2899,15 +2899,15 @@ fn resume_inner(
                     vec![brief],
                     json!({
                         "dispatch_intent": "automatic",
-                        "enforced": enforced,
-                        "outcome": if preflight.result.code == "hive.usage-observation-warning" {"observation-unavailable"} else if enforced {"authorized"} else {"disabled"},
+                        "evaluated": evaluated,
+                        "outcome": if preflight.result.code == "hive.usage-observation-warning" {"observation-unavailable"} else if evaluated {"authorized"} else {"disabled"},
                         "policy_evaluated": true,
-                        "enforcement_enabled": preflight.result.code != "hive.usage-disabled",
+                        "monitor_enabled": preflight.result.code != "hive.usage-disabled",
                         "observation_required": preflight.result.data.as_ref().is_some_and(|data| data["observation_required"] == true),
                         "evidence_digest": evidence_digest,
                         "window": window,
                         "configured_threshold_percent": configured_threshold,
-                        "history": if enforced {"session-policy-baseline"} else {"not_sampled"},
+                        "history": if evaluated {"session-policy-baseline"} else {"not_sampled"},
                         "authorization_id": authorization_id,
                         "role_id": role_id,
                         "host_scope": installed.primary_host,
@@ -2931,7 +2931,7 @@ fn resume_inner(
                     )
                 })?;
             // A refilled limit starts a new history; it never holds the run back.
-            let previous_snapshots = if hive_core::usage_guard::detect_usage_reset(
+            let previous_snapshots = if hive_core::usage_policy::detect_usage_reset(
                 &snapshot.core_snapshots(),
                 &previous_snapshots,
             )
@@ -2980,9 +2980,9 @@ fn resume_inner(
                     let briefs = vec![brief];
                     let data = json!({
                         "dispatch_intent": "automatic",
-                        "enforced": true,
+                        "evaluated": true,
                         "policy_evaluated": true,
-                        "enforcement_enabled": true,
+                        "monitor_enabled": true,
                         "observation_required": true,
                         "outcome": "authorized",
                         "evidence_digest": evidence.digest,
@@ -3013,7 +3013,7 @@ fn resume_inner(
                     let failure = resume_usage_failure(error);
                     let data = json!({
                         "dispatch_intent": "automatic",
-                        "enforced": false,
+                        "evaluated": false,
                         "outcome": failure.outcome,
                         "evidence_digest": failure.evidence.as_ref().map(|item| item.digest.as_str()),
                         "window": failure.evidence.as_ref().map(|item| item.window),
@@ -3061,7 +3061,7 @@ fn resume_inner(
         "evidence": evidence_data,
         "dispatch_briefs": briefs,
         "recovery_only": !dispatchable || usage_failure.is_some(),
-        "usage_guard": usage_guard,
+        "usage_monitor": usage_monitor,
         "spawned": false
     });
     let state_blocked = matches!(
@@ -3082,7 +3082,7 @@ fn resume_inner(
             if arguments.dispatch_intent == DispatchIntent::Automatic {
                 "automatic dispatch data prepared without spawning".to_owned()
             } else {
-                "manual unenforced dispatch data prepared without spawning".to_owned()
+                "manual unevaluated dispatch data prepared without spawning".to_owned()
             },
         )
     } else {
@@ -3156,7 +3156,7 @@ struct ResumeUsageFailure {
     code: &'static str,
     message: String,
     outcome: &'static str,
-    evidence: Option<UsageGuardEvidence>,
+    evidence: Option<UsageMonitorEvidence>,
     next_action: Option<String>,
 }
 
@@ -3599,7 +3599,7 @@ mod tests {
         fs::write(
             target.join(".hive/config/harness.toml"),
             format!(
-                "schema_version = 1\nharness_version = \"{version}\"\nsource_release_version = \"{version}\"\nprimary_host = \"codex\"\nusage_guard_enabled = {enabled}\ncodexbar_fallback_enabled = {fallback_enabled}\nusage_stop_remaining_percent = 20\n"
+                "schema_version = 1\nharness_version = \"{version}\"\nsource_release_version = \"{version}\"\nprimary_host = \"codex\"\nusage_monitor_enabled = {enabled}\ncodexbar_fallback_enabled = {fallback_enabled}\nusage_stop_remaining_percent = 20\n"
             ),
         )
         .expect("usage config");
@@ -3940,7 +3940,7 @@ mod tests {
         write_usage_config(&target, false, false);
         let session_digest = sha256_digest(b"codex\0fixture-session");
         let control_path = target
-            .join(".hive/runtime/usage-guard/sessions")
+            .join(".hive/runtime/usage-readings/sessions")
             .join(session_digest.strip_prefix("sha256:").expect("digest"))
             .join("control.json");
         fs::create_dir_all(control_path.parent().expect("control parent")).expect("control dir");
@@ -3948,7 +3948,7 @@ mod tests {
             control_path,
             serde_json::to_vec(&json!({
                 "schema_version": 1, "host_scope": "codex", "session_id_digest": session_digest,
-                "process_id": 4242, "guard_enabled": false, "zero_quota_guard_disabled": true,
+                "process_id": 4242, "threshold_enabled": false, "zero_quota_disabled": true,
                 "revision": 1,
             }))
             .expect("control bytes"),
@@ -3977,11 +3977,11 @@ mod tests {
             threshold: None,
         };
 
-        let first = resume(&arguments).expect("disabled guard should bypass sensor dispatch");
+        let first = resume(&arguments).expect("disabled monitor should bypass sensor dispatch");
         assert_eq!(first.status, "success");
         let first_data = first.data.expect("resume data");
-        assert_eq!(first_data["usage_guard"]["enforced"], json!(false));
-        assert_eq!(first_data["usage_guard"]["outcome"], json!("disabled"));
+        assert_eq!(first_data["usage_monitor"]["evaluated"], json!(false));
+        assert_eq!(first_data["usage_monitor"]["outcome"], json!("disabled"));
         assert_eq!(
             first_data["dispatch_briefs"].as_array().map(Vec::len),
             Some(1)
@@ -3992,7 +3992,7 @@ mod tests {
         assert_eq!(replay.status, "blocked");
         let replay_data = replay.data.expect("replay data");
         assert_eq!(
-            replay_data["usage_guard"]["outcome"],
+            replay_data["usage_monitor"]["outcome"],
             json!("already_issued")
         );
         assert_eq!(
@@ -4006,19 +4006,19 @@ mod tests {
         let (_temp, target, _capability) = setup_run();
         let pinned = super::PinnedTarget::open(&target).expect("target");
         let account = sha256_digest(b"history-account");
-        let mut snapshot = hive_core::usage_guard::UsageSnapshot {
+        let mut snapshot = hive_core::usage_policy::UsageSnapshot {
             schema_version: 1,
             sensor_id: "test".to_owned(),
             sensor_version: "1".to_owned(),
             host_scope: "codex".to_owned(),
             account_scope_digest: account.clone(),
             quota_pool: None,
-            quota_window: hive_core::usage_guard::UsageWindow::Session,
+            quota_window: hive_core::usage_policy::UsageWindow::Session,
             remaining_percent: 50.0,
             measured_at_unix_seconds: 100,
             expires_at_unix_seconds: 200,
             resets_at_unix_seconds: 300,
-            source_confidence: hive_core::usage_guard::SourceConfidence::High,
+            source_confidence: hive_core::usage_policy::SourceConfidence::High,
             recovery_signal: None,
         };
         let (path, before, _, _) =
@@ -4030,7 +4030,7 @@ mod tests {
         assert_eq!(record["schema_version"], json!(1));
         assert_eq!(record["snapshot"]["schema_version"], json!(1));
         let mut windows = vec![snapshot.clone()];
-        snapshot.quota_window = hive_core::usage_guard::UsageWindow::Weekly;
+        snapshot.quota_window = hive_core::usage_policy::UsageWindow::Weekly;
         snapshot.remaining_percent = 0.0;
         windows.push(snapshot);
         let (_, before, _, _) = super::read_usage_history(&pinned, &account).expect("single read");

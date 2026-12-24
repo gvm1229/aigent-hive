@@ -6,7 +6,7 @@
 use super::{auto_mode, read_claude_capture, relay, InstalledUsageConfig, SessionBinding};
 use crate::run::PinnedTarget;
 use crate::usage::{self, NormalizedSnapshot, SensorError};
-use hive_core::usage_guard::UsageSnapshot;
+use hive_core::usage_policy::UsageSnapshot;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The windows of this session's last readings that crossed the user's line and have not reset

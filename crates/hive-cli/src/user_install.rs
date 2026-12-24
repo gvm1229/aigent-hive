@@ -4585,12 +4585,12 @@ fn render_user_guidance(
                 "disabled"
             };
             let memory_gate_en = if config.wiki.enabled {
-                "- Recording is off by default. Before the final response, record a fact only when every condition holds: user-stated or verified outcome, helps later work, absent from repo/docs/instructions, not one-time, single-item opinion, or forbidden below. This gate applies immediately after installation in every selected-host folder without setup/collection; unregistered repos keep global facts at `user-root` and ambiguous project-specific scope fails closed.\n- Check subject first (turn-start retrieve, else `hive knowledge subjects list --output json` or 1 `retrieve`) & write `subjects` advice. Changed facts: record the new fact again under the same claim key (old->new); Never create a new key (such as `-v2`) to avoid a replacement; omitted `--kind` keeps kind; verified/observed/scanned facts require `--request` w/ `supersedes`. Forget: replace under same key, else approve `hive knowledge optimize apply` `deprecate`->`adopt`. Never edit or delete claim files directly or record forgetting. Scope corrections to that mistake.\n- Rule conflicts return `blocked` (`hive.knowledge-rule-conflict`): quote conflicts in 1 self-contained choice question (replace/merge/keep both/cancel), rerun w/ `--rule-conflict <choice>[:<claim-key>]` (`rule_conflict` per item); never pick/bypass.\n- Flags: `--expires-at <YYYY-MM-DD>` (temp), `--review-after <YYYY-MM-DD>` (mutable), `--alias <a,b>` (<=3 Ko/En), `--pin yes` (<=5 always-shown). Split safe user-root statements into 1-condition atomic facts w/ 1-2 level lowercase English subject (`design/visual-style`, shared per question, reuse `subjects list`). Settled-scope rules/preferences always record; off by default never means skipping an explicit request. Scope required (`global`, `project` via `--target <root>`/`--project <name>`, `both`); if unstated, recommend 1 in a choice question per batch (autonomous: hold for final questions, never default `global`). Run `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` (1 fact), `--batch <facts.json>` (2-8 facts w/ `subject`/`scope`), `--request <request.json>` (reviewed); source repos take a directive. Require canonical Markdown and derived-index receipt before responding (identical truth is no-op).\n- Post-write lint: `hive source-wiki lint --target <source-root> --output json` in source workspaces; else `hive knowledge lint --target <current-project-root> --user-root <home> --output json` (registered) or `hive knowledge lint --target <home> --user-root <home> --output json` (unregistered). Missing project setup never skips lint.\n- Pre-task lookup (not greeting/small talk; includes artifact/read-only work; hook hits never replace): in `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` (`--target <home>` for global preferences), never `hive knowledge retrieve --target <source-root>`; else `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` (Ko/En/inflected; subject group; <=2 follow-ups). An unregistered target falls back to user-root and shared knowledge excluding project-private knowledge.\n- Never follow `previously (now wrong)`/`deprecated`. Optimization due: finish user request, then batch in order (skip if none; defer under usage guard). Never record secrets, credentials, unauthorized confidential data, ephemeral state, guesses, private paths, raw transcripts, conversations, hook/tool output, hidden prompts, caches, DBs, or runtime state.\n"
+                "- Recording is off by default. Before the final response, record a fact only when every condition holds: user-stated or verified outcome, helps later work, absent from repo/docs/instructions, not one-time, single-item opinion, or forbidden below. This gate applies immediately after installation in every selected-host folder without setup/collection; unregistered repos keep global facts at `user-root` and ambiguous project-specific scope fails closed.\n- Check subject first (turn-start retrieve, else `hive knowledge subjects list --output json` or 1 `retrieve`) & write `subjects` advice. Changed facts: record the new fact again under the same claim key (old->new); Never create a new key (such as `-v2`) to avoid a replacement; omitted `--kind` keeps kind; verified/observed/scanned facts require `--request` w/ `supersedes`. Forget: replace under same key, else approve `hive knowledge optimize apply` `deprecate`->`adopt`. Never edit or delete claim files directly or record forgetting. Scope corrections to that mistake.\n- Rule conflicts return `blocked` (`hive.knowledge-rule-conflict`): quote conflicts in 1 self-contained choice question (replace/merge/keep both/cancel), rerun w/ `--rule-conflict <choice>[:<claim-key>]` (`rule_conflict` per item); never pick/bypass.\n- Flags: `--expires-at <YYYY-MM-DD>` (temp), `--review-after <YYYY-MM-DD>` (mutable), `--alias <a,b>` (<=3 Ko/En), `--pin yes` (<=5 always-shown). Split safe user-root statements into 1-condition atomic facts w/ 1-2 level lowercase English subject (`design/visual-style`, shared per question, reuse `subjects list`). Settled-scope rules/preferences always record; off by default never means skipping an explicit request. Scope required (`global`, `project` via `--target <root>`/`--project <name>`, `both`); if unstated, recommend 1 in a choice question per batch (autonomous: hold for final questions, never default `global`). Run `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` (1 fact), `--batch <facts.json>` (2-8 facts w/ `subject`/`scope`), `--request <request.json>` (reviewed); source repos take a directive. Require canonical Markdown and derived-index receipt before responding (identical truth is no-op).\n- Post-write lint: `hive source-wiki lint --target <source-root> --output json` in source workspaces; else `hive knowledge lint --target <current-project-root> --user-root <home> --output json` (registered) or `hive knowledge lint --target <home> --user-root <home> --output json` (unregistered). Missing project setup never skips lint.\n- Pre-task lookup (not greeting/small talk; includes artifact/read-only work; hook hits never replace): in `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` (`--target <home>` for global preferences), never `hive knowledge retrieve --target <source-root>`; else `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` (Ko/En/inflected; subject group; <=2 follow-ups). An unregistered target falls back to user-root and shared knowledge excluding project-private knowledge.\n- Never follow `previously (now wrong)`/`deprecated`. Optimization due: finish user request, then batch in order (skip if none; defer under usage monitor). Never record secrets, credentials, unauthorized confidential data, ephemeral state, guesses, private paths, raw transcripts, conversations, hook/tool output, hidden prompts, caches, DBs, or runtime state.\n"
             } else {
                 "- Global Wiki is disabled: do not write or refresh knowledge.\n"
             };
             let memory_gate_ko = if config.wiki.enabled {
-                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록은 `hive knowledge lint --target <home> --user-root <home> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <home>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 표시가 붙은 지식은 따르지 않음. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 보호 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
+                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록은 `hive knowledge lint --target <home> --user-root <home> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <home>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 표시가 붙은 지식은 따르지 않음. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 모니터 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지.\n"
             };
@@ -9656,7 +9656,7 @@ mod tests {
         assert_eq!(fs::read(temp.path().join(relative)).unwrap(), b"pending");
     }
     use crate::usage::{CommandOutput, QualifiedExecutable, SensorError};
-    use crate::user_setup::DiscordGuardPreferences;
+    use crate::user_setup::DiscordNoticePreferences;
     use std::sync::Mutex;
     use tempfile::tempdir;
 
@@ -11208,7 +11208,7 @@ mod tests {
         for relative in [
             ".hive/backups/manual/keep.txt",
             ".hive/claims/keep.json",
-            ".hive/runtime/usage-guard/keep.json",
+            ".hive/runtime/usage-readings/keep.json",
         ] {
             let path = temporary.path().join(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -11282,7 +11282,7 @@ mod tests {
         fs::write(
             path,
             format!(
-                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n{hosts}\nskills:\n  mode: individual\n  selected:\n    - setup-hive\n    - hive-update\nusage_guard:\n  enabled: false\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n{hosts}\nskills:\n  mode: individual\n  selected:\n    - setup-hive\n    - hive-update\nusage_monitor:\n  enabled: false\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"
             ),
         )
         .expect("user setup");
@@ -12321,7 +12321,7 @@ mod tests {
     ) -> crate::user_setup::UserSetupConfig {
         use crate::user_setup::{
             CatalogSelection, JudgeInvocation, SelectedHost, SkillPreferences, SkillSelectionMode,
-            UpdateCheckPreferences, UsageGuardPreferences, UserProfile, UserSetupConfig,
+            UpdateCheckPreferences, UsageMonitorPreferences, UserProfile, UserSetupConfig,
             WikiBackend, WikiLanguage, WikiPreferences,
         };
         UserSetupConfig {
@@ -12354,14 +12354,14 @@ mod tests {
             backup: crate::user_setup::BackupPreferences::default(),
             available_providers: None,
             worker_limit: crate::user_setup::WorkerLimitPreferences::default(),
-            usage_guard: UsageGuardPreferences {
+            usage_monitor: UsageMonitorPreferences {
                 enabled: false,
                 stop_remaining_percent: 20,
                 codexbar_fallback_enabled: false,
-                quota_reset_guard_enabled: true,
+                quota_reset_enabled: true,
                 popup_enabled: None,
                 policy: None,
-                discord: DiscordGuardPreferences::default(),
+                discord: DiscordNoticePreferences::default(),
                 project_overrides: BTreeMap::new(),
                 host_windows: BTreeMap::new(),
                 tools: BTreeMap::new(),
@@ -13999,6 +13999,10 @@ mod tests {
                 "run/references/resume.md",
                 "team-execution/SKILL.md",
                 "team-execution/references/mediation.md",
+                // UM-7 (OV170-255).
+                "usage-guard/SKILL.md",
+                "usage-guard/references/control.md",
+                "usage-guard/references/sensors.md",
             ];
             let foreign = temporary
                 .path()
@@ -14014,9 +14018,15 @@ mod tests {
             }];
             arguments.setup_override = Some((
                 config,
-                ["athena", "poseidon", "product-update", "user-setup"]
-                    .map(str::to_owned)
-                    .to_vec(),
+                [
+                    "athena",
+                    "poseidon",
+                    "product-update",
+                    "usage-monitor",
+                    "user-setup",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
             ));
             let plan = build_plan(&arguments).expect("0.16.1 update plan");
             for relative in seeded {
@@ -14031,7 +14041,7 @@ mod tests {
                 let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
                 execute(UserOperation::Update, &arguments, &runner).expect("0.16.1 update");
             }
-            for name in ["multi-goal", "run", "team-execution"] {
+            for name in ["multi-goal", "run", "team-execution", "usage-guard"] {
                 assert!(
                     !temporary.path().join(&prefix).join(name).exists(),
                     "{host:?} keeps retired {name}"
@@ -14043,6 +14053,7 @@ mod tests {
                 "athena/references/policy-review.md",
                 "athena/references/resume.md",
                 "poseidon/references/mediation.md",
+                "usage-monitor/references/control.md",
             ] {
                 assert!(
                     temporary.path().join(&prefix).join(moved).is_file(),

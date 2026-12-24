@@ -71,9 +71,9 @@ pub(super) fn complete(
             .collect::<Vec<_>>()
     });
     let monitor = crate::usage_monitor::setup_status(root);
-    let policy = saved.usage_guard.policy.as_ref().map(|policy| json!({
-        "scope":"user-defaults","schema_version":2,"enforcement_enabled":policy.enforcement_enabled,
-        "warnings_enabled":policy.warnings_enabled,"stop_remaining_percent":saved.usage_guard.stop_remaining_percent,
+    let policy = saved.usage_monitor.policy.as_ref().map(|policy| json!({
+        "scope":"user-defaults","schema_version":2,"monitor_enabled":policy.monitor_enabled,
+        "warnings_enabled":policy.warnings_enabled,"stop_remaining_percent":saved.usage_monitor.stop_remaining_percent,
         "preflight":policy.effective_preflight(),"midway":policy.effective_midway(),
         "session_overrides_evaluated":false,"project_overrides_evaluated":false,"authorizes_dispatch":false
     }));
@@ -104,10 +104,10 @@ pub(super) fn complete(
     data["settings_schema"] = json!(saved.schema_version);
     data["interface_language"] = json!(saved.interface_language);
     data["selected_hosts"] = json!(saved.selected_hosts);
-    // OV170-165: only the protection policy itself. Notification channels and an empty
+    // OV170-165: only the usage monitor policy itself. Notification channels and an empty
     // project override table stay behind `settings_command`, so the machine result keeps
     // real room under its 8 KiB budget for the update notes that follow.
-    let mut stored = json!(saved.usage_guard);
+    let mut stored = json!(saved.usage_monitor);
     if let Some(stored) = stored.as_object_mut() {
         stored.retain(|key, value| match key.as_str() {
             "discord" | "popup_enabled" | "codexbar_fallback_enabled" => false,

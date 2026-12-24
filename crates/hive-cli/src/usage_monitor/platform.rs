@@ -60,7 +60,14 @@ pub(super) fn command(script: &str) -> Result<Command, AdapterError> {
 pub(super) fn call(request: &Value, timeout: Duration) -> Result<Value, AdapterError> {
     // Name the failed step without copying native error text into durable state.
     let operation = adapter_operation(request);
-    call_inner(request, timeout).map_err(|failure| labelled(&failure, operation))
+    let mut request = request.clone();
+    if let Some(fields) = request.as_object_mut() {
+        fields.insert(
+            "former_task_description".to_owned(),
+            hive_core::usage_name_migration::FORMER_TASK_DESCRIPTION.into(),
+        );
+    }
+    call_inner(&request, timeout).map_err(|failure| labelled(&failure, operation))
 }
 
 fn adapter_operation(request: &Value) -> &'static str {

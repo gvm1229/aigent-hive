@@ -1,10 +1,10 @@
-//! `auto` through `hive usage enforce`, `hive usage status` and the automatic
+//! `auto` through `hive usage check`, `hive usage status` and the automatic
 //! dispatch gate (OV170-165, plan tests 9, 10, 33, 36, 37, 46, 48, 59 and 80).
 
 use super::super::tests::{installed_config, write_global_config};
 use super::super::{
-    authorize_automatic_dispatch, bind_session, claude_capture_path, enforce, status, AdapterError,
-    AutomaticKind, AutomaticRequest, EnforceArguments, ParsedBinding, StatusArguments,
+    authorize_automatic_dispatch, bind_session, check, claude_capture_path, status, AdapterError,
+    AutomaticKind, AutomaticRequest, CheckArguments, ParsedBinding, StatusArguments,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -47,7 +47,7 @@ pub(crate) fn fixture(project_override: Option<u8>) -> Fixture {
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
     config["selected_hosts"] = json!(["claude"]);
     if let Some(percent) = project_override {
-        config["usage_guard"]["project_overrides"] = json!({ "project-a": percent });
+        config["usage_monitor"]["project_overrides"] = json!({ "project-a": percent });
     }
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     let config_dir = project.path().join(".hive/config");
@@ -145,8 +145,8 @@ fn capture_windows(root: &Path, windows: &[Value], now: u64) {
     fs::write(path, serde_json::to_vec(&capture).unwrap()).unwrap();
 }
 
-pub(crate) fn arguments(fixture: &Fixture) -> EnforceArguments {
-    EnforceArguments {
+pub(crate) fn arguments(fixture: &Fixture) -> CheckArguments {
+    CheckArguments {
         target: fixture.project.path().into(),
         binding: ParsedBinding {
             session_id: SESSION.into(),
@@ -190,7 +190,7 @@ fn healthy_auto_reports_slots_and_lets_automatic_work_start() {
         fixture.project.path(),
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
     );
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-allowed");
     let data = result.data.unwrap();
     assert!(data.get("mode").is_none() && data.get("mode_source").is_none());
@@ -214,7 +214,7 @@ fn weekly_floor_lets_direct_work_continue_and_stops_automatic_work() {
         fixture.project.path(),
         &[("session", 300, 90.0, 60), ("weekly", 10_080, 4.0, 120)],
     );
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.exit_code, 0);
     assert_eq!(result.code, "hive.usage-allowed");
     let data = result.data.unwrap();
@@ -237,7 +237,7 @@ fn low_short_limit_near_reset_waits_for_the_reset() {
         fixture.project.path(),
         &[("session", 300, 10.0, 20), ("weekly", 10_080, 80.0, 120)],
     );
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-allowed");
     let data = result.data.unwrap();
     assert_eq!(data["auto"]["state"], "wait-reset");
@@ -263,7 +263,7 @@ fn low_short_limit_near_reset_waits_for_the_reset() {
 #[test]
 fn a_missing_measurement_stops_only_automatic_work() {
     let fixture = fixture(None);
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-observation-warning");
     assert_eq!(result.exit_code, 0);
     // OV170-172: a Claude session without a local measurement needs a fresh relay.
@@ -283,7 +283,7 @@ fn a_stale_measurement_stops_only_automatic_work() {
         &[("session", 300, 80.0, 600), ("weekly", 10_080, 80.0, 6_000)],
         600,
     );
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-observation-warning");
     assert_eq!(result.exit_code, 0);
     // OV170-172: a Claude session without a local measurement needs a fresh relay.
@@ -303,7 +303,7 @@ fn exhausted_limit_in_auto_reports_the_reset_and_stops_only_automatic_work() {
         fixture.project.path(),
         &[("session", 300, 0.0, 90), ("weekly", 10_080, 60.0, 6_000)],
     );
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.exit_code, 0);
     assert_eq!(result.code, "hive.usage-allowed");
     let data = result.data.unwrap();
@@ -342,7 +342,7 @@ fn um_11_and_um_12_the_check_advises_without_blocking_and_only_from_a_current_va
                 ("weekly", 10_080, weekly.0, weekly.1),
             ],
         );
-        let result = enforce(&arguments(&fixture)).unwrap();
+        let result = check(&arguments(&fixture)).unwrap();
         assert_eq!((result.code, result.exit_code), ("hive.usage-allowed", 0));
         let data = result.data.unwrap();
         assert_eq!(data["auto"]["state"], state);
@@ -360,7 +360,7 @@ fn um_11_and_um_12_the_check_advises_without_blocking_and_only_from_a_current_va
                 age,
             );
         }
-        let result = enforce(&arguments(&fixture)).unwrap();
+        let result = check(&arguments(&fixture)).unwrap();
         assert_eq!(result.exit_code, 0);
         assert!(result.data.unwrap().get("auto_notice").is_none());
         assert!(status_data(&fixture).get("auto_notice").is_none());
@@ -387,7 +387,7 @@ fn um_2_automatic_work_starts_nothing_at_or_below_the_threshold() {
                 ("weekly", 10_080, weekly, 120),
             ],
         );
-        let result = enforce(&arguments(&fixture)).unwrap();
+        let result = check(&arguments(&fixture)).unwrap();
         assert_eq!(
             (result.code, result.exit_code),
             ("hive.usage-allowed", 0),
@@ -408,13 +408,13 @@ fn a_stored_stop_choice_is_ignored() {
         let fixture = fixture(None);
         let path = fixture.user.path().join(".hive/config/user-setup.yml");
         let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-        config["usage_guard"]["mode"] = json!(mode);
+        config["usage_monitor"]["mode"] = json!(mode);
         fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
         capture(
             fixture.project.path(),
             &[("session", 300, 0.0, 60), ("weekly", 10_080, 0.0, 120)],
         );
-        let result = enforce(&arguments(&fixture)).unwrap();
+        let result = check(&arguments(&fixture)).unwrap();
         assert_eq!((result.code, result.exit_code), ("hive.usage-allowed", 0));
         assert!(automatic(&fixture).is_err());
     }
@@ -428,7 +428,7 @@ fn project_threshold_raises_the_weekly_floor() {
         fixture.project.path(),
         &[("session", 300, 90.0, 60), ("weekly", 10_080, 30.0, 120)],
     );
-    let data = enforce(&arguments(&fixture)).unwrap().data.unwrap();
+    let data = check(&arguments(&fixture)).unwrap().data.unwrap();
     assert_eq!(data["auto"]["effective"]["weekly_floor_percent"], 40);
     assert_eq!(data["auto"]["effective"]["weekly_floor_source"], "project");
     assert_eq!(data["auto"]["reason_code"], "hive.usage-auto-weekly-floor");
@@ -450,7 +450,7 @@ fn status_data(fixture: &Fixture) -> Value {
     .unwrap()
 }
 
-/// A gateway account has only the spend limit. The guarded session and weekly windows are not
+/// A gateway account has only the spend limit. The checked session and weekly windows are not
 /// required of a provider pool and the policy accepts the capture;
 /// `auto` judges the spend pool alone and, its length being unknown, never as plentiful.
 #[test]
@@ -458,8 +458,8 @@ fn a_gateway_spend_limit_alone_is_judged_as_its_own_pool_in_auto() {
     let fixture = fixture(None);
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["host_windows"] = json!({"claude": {"five_hour_limit": true,
-        "guard": "both", "five_hour_stop_remaining_percent": 20,
+    config["usage_monitor"]["host_windows"] = json!({"claude": {"five_hour_limit": true,
+        "windows": "both", "five_hour_stop_remaining_percent": 20,
         "weekly_stop_remaining_percent": 20}});
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     let received = now();
@@ -471,7 +471,7 @@ fn a_gateway_spend_limit_alone_is_judged_as_its_own_pool_in_auto() {
         ],
         received,
     );
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-allowed");
     let data = result.data.unwrap();
     assert_eq!(data["auto"]["windows"][0]["quota_pool"], "spend-limit");
@@ -479,19 +479,19 @@ fn a_gateway_spend_limit_alone_is_judged_as_its_own_pool_in_auto() {
     assert_eq!(data["auto"]["allowed_slots"], 2, "{data}");
     assert_eq!(status_data(&fixture)["auto"]["allowed_slots"], 2);
     assert_eq!(
-        enforce(&arguments(&fixture)).unwrap().code,
+        check(&arguments(&fixture)).unwrap().code,
         "hive.usage-allowed"
     );
 }
 
 /// A capture read at its expiry second: the sensor's `>` lets it through, the policy's `<=`
-/// rejects it, and `auto` follows the policy in `enforce` and in `status` alike.
+/// rejects it, and `auto` follows the policy in `check` and in `status` alike.
 #[test]
 fn a_capture_at_its_expiry_second_never_opens_automatic_slots() {
     let fixture = fixture(None);
     let windows = [("session", 300, 80.0, 600), ("weekly", 10_080, 80.0, 6_000)];
     capture_aged(fixture.project.path(), &windows, 120);
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_ne!(result.code, "hive.usage-allowed");
     let data = result.data.unwrap();
     assert_eq!(data["auto"]["allowed_slots"], 0, "{data}");
@@ -551,7 +551,7 @@ fn twenty_four_terminal_claude_shows_per_model_limits_as_unknown() {
         fixture.project.path(),
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
     );
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-allowed");
     let data = result.data.clone().unwrap();
     let auto = &data["auto"];
