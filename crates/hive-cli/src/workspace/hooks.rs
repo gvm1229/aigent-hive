@@ -250,7 +250,8 @@ pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Opt
 }
 
 /// Add the stopped-usage-monitor line (#484, OV170-230) and the hosts the last update skipped
-/// (OV170-260) or whose program is too old (OV170-248). Inside a `.hive/` project the project-sync hook names them, so this hook stays
+/// (OV170-260) or whose program is too old (OV170-248). Inside a `.hive/` project the
+/// project-sync hook names them, so this hook stays
 /// quiet there to avoid saying it twice.
 fn with_monitor_line(text: Option<String>, input: &Value, user_root: &Path) -> Option<String> {
     let line = cwd(input)
