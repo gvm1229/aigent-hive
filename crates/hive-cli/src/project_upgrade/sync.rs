@@ -975,7 +975,7 @@ fn convert(
 }
 
 /// A merge, rebase, cherry-pick or revert in progress in the project's Git repository.
-fn merge_in_progress(target: &Path) -> bool {
+pub(super) fn merge_in_progress(target: &Path) -> bool {
     git(target, &["rev-parse", "--absolute-git-dir"]).is_some_and(|git_dir| {
         let git_dir = PathBuf::from(git_dir);
         [
@@ -1002,7 +1002,7 @@ const HOST_FILES: [&str; 6] = [
 
 /// Copy the project's `.hive/`, its Hive-managed files and its host files, byte for byte,
 /// before any change. Returns the backup folder.
-fn back_up_project(
+pub(super) fn back_up_project(
     target: &Path,
     managed: &[String],
     backup_root: &Path,
@@ -1144,7 +1144,10 @@ fn default_answers(target: &Path) -> String {
 /// Render this Hive's project files into a disposable folder from the project's own answers.
 /// The render uses a disposable user root holding only a copy of the user's settings, so the
 /// disposable folder is never registered as a project.
-fn render_fresh(target: &Path, user_root: &Path) -> Result<(tempfile::TempDir, PathBuf), String> {
+pub(super) fn render_fresh(
+    target: &Path,
+    user_root: &Path,
+) -> Result<(tempfile::TempDir, PathBuf), String> {
     render_fresh_in(target, user_root, &std::env::temp_dir())
 }
 
@@ -1175,7 +1178,10 @@ fn render_fresh_in(
         .unwrap_or_else(|_| DEFAULT_USER_SETTINGS.as_bytes().to_vec());
     std::fs::write(settings.join("user-setup.yml"), user_settings)
         .map_err(|error| error.to_string())?;
-    let saved = std::fs::read(target.join(".hive/setup-answers.yml")).ok();
+    // An upgrade can stop while it holds the answers file in its claim folder (OV170-307).
+    let saved = std::fs::read(target.join(".hive/setup-answers.yml"))
+        .ok()
+        .or_else(|| super::repair::claimed_answers(target));
     let mut attempts = Vec::new();
     if let Some(saved) = saved {
         attempts.push(saved);
@@ -1225,7 +1231,7 @@ fn unstage_settings(stage: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-fn relative_files(root: &Path) -> Vec<PathBuf> {
+pub(super) fn relative_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
@@ -1317,7 +1323,7 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
 }
 
 /// A base ledger without its package binding, with its digest recomputed.
-fn untrusted_base(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn untrusted_base(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut value: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let object = value
         .as_object_mut()
@@ -1396,6 +1402,18 @@ impl Rollback {
         }
         self.folders.extend(folders);
         Ok(())
+    }
+
+    /// Keep one file's exact bytes even inside a [`NAMES_ONLY`] folder (OV170-307).
+    pub(super) fn hold(&mut self, file: &str) -> std::io::Result<()> {
+        match std::fs::read(self.target.join(file)) {
+            Ok(bytes) => {
+                self.files.insert(PathBuf::from(file), Some(bytes));
+                Ok(())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Put every covered file back to its bytes, remove files and folders added since.
@@ -1549,7 +1567,7 @@ fn record_kept_overrides(
 /// `sync_as`, with the range a project without `project.toml` takes (the first-run migration
 /// passes this Hive's range; a session start passes `None` and keeps the base's range).
 #[allow(clippy::too_many_lines)]
-fn sync_with(
+pub(super) fn sync_with(
     target: &Path,
     to_package: &str,
     range_when_missing: Option<Range>,
@@ -2222,6 +2240,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         failed.action = ACTION;
         failed
     });
+    let mut result = result;
+    super::repair::point_to_repair(&parsed.target, &mut result);
     match parsed.hook {
         Hook::None => {
             super::emit(&result);

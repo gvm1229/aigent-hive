@@ -1,0 +1,15 @@
+{
+  "about": "SB-54: every cloud database gives these answers to these calls, in this order. The database size is left out of the probe.",
+  "steps": [
+    {"push": [{"path": "a", "collection_id": "user-root", "content": "한글\n'\"\\", "sha256": "sha256:x", "base_version": 0, "deleted": false, "computer_id": "computer-1"}, {"path": "b", "collection_id": "user-root", "content": "x", "sha256": "sha256:x", "base_version": 0, "deleted": false, "computer_id": "computer-1"}], "answer": [{"path": "a", "status": "stored", "version": 1}, {"path": "b", "status": "stored", "version": 2}]},
+    {"pull": 0, "answer": [{"path": "a", "collection_id": "user-root", "content": "한글\n'\"\\", "sha256": "sha256:x", "version": 1, "deleted": false}, {"path": "b", "collection_id": "user-root", "content": "x", "sha256": "sha256:x", "version": 2, "deleted": false}]},
+    {"push": [{"path": "a", "collection_id": "user-root", "content": "x", "sha256": "sha256:x", "base_version": 0, "deleted": false, "computer_id": "computer-1"}, {"path": "b", "collection_id": "user-root", "content": "new", "sha256": "sha256:x", "base_version": 2, "deleted": false, "computer_id": "computer-1"}, {"path": "b", "collection_id": "user-root", "content": "again", "sha256": "sha256:x", "base_version": 2, "deleted": false, "computer_id": "computer-1"}, {"path": "c", "collection_id": "user-root", "content": "x", "sha256": "sha256:x", "base_version": 5, "deleted": false, "computer_id": "computer-1"}], "answer": [{"path": "a", "status": "conflict"}, {"path": "b", "status": "stored", "version": 3}, {"path": "b", "status": "conflict"}, {"path": "c", "status": "conflict"}]},
+    {"push": [{"path": "d", "collection_id": "user-root", "content": "x", "sha256": "sha256:x", "base_version": 0, "deleted": false, "computer_id": "computer-1"}, {"path": "d", "collection_id": "user-root", "content": "twice", "sha256": "sha256:x", "base_version": 4, "deleted": false, "computer_id": "computer-1"}], "answer": [{"path": "d", "status": "stored", "version": 4}, {"path": "d", "status": "stored", "version": 5}]},
+    {"push": [{"path": "a", "collection_id": "user-root", "content": "", "sha256": "sha256:x", "base_version": 1, "deleted": true, "computer_id": "computer-1"}], "answer": [{"path": "a", "status": "stored", "version": 6}]},
+    {"push": [{"path": "a", "collection_id": "user-root", "content": "x", "sha256": "sha256:x", "base_version": 1, "deleted": false, "computer_id": "computer-1"}], "answer": [{"path": "a", "status": "conflict"}]},
+    {"pull": 0, "answer": [{"path": "b", "collection_id": "user-root", "content": "new", "sha256": "sha256:x", "version": 3, "deleted": false}, {"path": "d", "collection_id": "user-root", "content": "twice", "sha256": "sha256:x", "version": 5, "deleted": false}, {"path": "a", "collection_id": "user-root", "content": "", "sha256": "sha256:x", "version": 6, "deleted": true}]},
+    {"pull": 5, "answer": [{"path": "a", "collection_id": "user-root", "content": "", "sha256": "sha256:x", "version": 6, "deleted": true}]},
+    {"pull": 99, "answer": []},
+    {"probe": null, "answer": {"schema_version": 1, "min_client_schema": 1, "last_version": 6}}
+  ]
+}

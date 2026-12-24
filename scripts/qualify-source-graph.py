@@ -259,7 +259,9 @@ def qualify(args, binary, target, repository, corpus_path, corpus_digest, exact,
         or report["current_canonical_changed"]
         or report["question_corpus_changed"]
         or current_lint["data"]["error_count"] != 0
-        or current_lint["data"]["warning_count"] != 0
+        # Between releases a source digest may be older than its file. release.yml checks all
+        # of them before a build (docs/facts/README.md, OV170-297).
+        or any(issue["code"] != "source-digest-mismatch" for issue in current_lint["data"]["issues"])
         or frozen_lint["data"]["error_count"] != 0
         or frozen_lint["data"]["warning_count"] != 0
         or report["scope"] != "source"

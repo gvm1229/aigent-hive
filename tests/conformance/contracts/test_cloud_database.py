@@ -17,6 +17,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 CLOUD = ROOT / "crates/hive-cli/src/knowledge/cloud"
+# The MongoDB program and the Hive side of it answer the same file in their Rust tests (SB-54).
+CASES = ROOT / "tests/fixtures/cloud/same-results.json"
 SUFFIX = ".exe" if os.name == "nt" else ""
 # Supabase creates these roles and grants new objects in `public` to them by default.
 SUPABASE_ROLES = """
@@ -260,23 +262,24 @@ class NeonDatabase(SharedChecks, DatabaseServer):
 
 @unittest.skipUnless(PROGRAMS or MUST_RUN, NO_SERVER)
 class SameResults(DatabaseServer):
-    def test_both_providers_answer_the_same_input_alike(self):
-        """SB-20."""
-        answers = {}
+    def test_both_providers_answer_the_shared_cases_alike(self):
+        """SB-20, SB-54."""
+        steps = json.loads(CASES.read_text(encoding="utf-8"))["steps"]
         for kind in (SupabaseDatabase, NeonDatabase):
-            with self.subTest(provider=kind.provider):
-                store = kind("test_changes_conflicts_and_deletions")
-                store.host, store.port = self.host, self.port
-                store.new_database(f"same_{kind.provider}")
-                store.install()
-                answers[kind.provider] = [
-                    store.push(change("a", content="한글\n'"), change("b")),
-                    store.push(change("a", 0), change("b", 2, "new"), change("c", 5)),
-                    store.push(change("a", 1, "", deleted=True)),
-                    store.pull(), store.pull(3), store.pull(99),
-                    {key: value for key, value in store.probe().items() if key != "database_bytes"}]
-        self.assertEqual(answers["supabase"], answers["neon"])
-        self.assertEqual(len(answers["neon"][3]), 2)
+            store = kind("test_changes_conflicts_and_deletions")
+            store.host, store.port = self.host, self.port
+            store.new_database(f"same_{kind.provider}")
+            store.install()
+            for number, step in enumerate(steps):
+                with self.subTest(provider=kind.provider, step=number):
+                    if "push" in step:
+                        answer = store.push(*step["push"])
+                    elif "pull" in step:
+                        answer = store.pull(step["pull"])
+                    else:
+                        answer = store.probe()
+                        self.assertGreater(answer.pop("database_bytes"), 0)
+                    self.assertEqual(answer, step["answer"])
 
 
 if __name__ == "__main__":

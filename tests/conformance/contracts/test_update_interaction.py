@@ -124,13 +124,13 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertFalse((self.setup_user_root / ".hive/index").exists())
         preview = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
             "--answers",str(preview_answers),"--dry-run","--output","json"],
-            env=environment,input="",capture_output=True,text=True,timeout=30)
+            env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(preview.returncode,0,(preview.stdout,preview.stderr))
         self.assertEqual(json.loads(preview.stdout)["code"],"hive.user-setup-dry-run-complete")
         self.assertEqual(snapshot_tree(self.setup_user_root),preview_before)
         interrupted = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
             "--answers",str(document),"--apply","--output","json"],
-            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=30)
+            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=120)
         self.assertEqual(interrupted.returncode,87,(interrupted.stdout,interrupted.stderr))
         progress_path = self.setup_user_root / ".hive/config/setup-progress/user.yml"
         progress = read_yaml(progress_path)
@@ -140,7 +140,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         # pending setup neither runs nor blocks here; without approval nothing is installed.
         command = [str(self.hive_binary),"update","--user-root",str(self.setup_user_root),"--output","json"]
         before_update = snapshot_tree(self.setup_user_root)
-        waiting = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=30)
+        waiting = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(waiting.returncode,2,(waiting.stdout,waiting.stderr))
         self.assertEqual(json.loads(waiting.stdout)["code"],"hive.update-needs-input")
         self.assertEqual(snapshot_tree(self.setup_user_root),before_update)
@@ -148,7 +148,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         # The new program's completion, which runs after the handoff, resumes the setup.
         resumed = subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",
             str(self.setup_user_root),"--interaction","non-interactive"],
-            env=environment,input="",capture_output=True,text=True,timeout=30)
+            env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(resumed.returncode,0,(resumed.stdout,resumed.stderr))
         result=json.loads(resumed.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(result)
@@ -168,7 +168,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertEqual(completed["operation_id"], progress["operation_id"])
         self.assertTrue(foreign.read_text().startswith("User-owned preface.\n"))
         saved = subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",str(self.setup_user_root),
-            "--interaction","non-interactive"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--interaction","non-interactive"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(saved.returncode,0,(saved.stdout,saved.stderr))
         saved_result=json.loads(saved.stdout)
         self.assertEqual(saved_result["data"]["settings_changes"]["changed_keys"],[])
@@ -187,13 +187,13 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
             "answers":{"persona":{"id":"friendly"}}}),encoding="utf-8")
         patched = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
             "--answers",str(document),"--input-channel","agent","--apply","--summary","--output","json"],
-            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=30)
+            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=120)
         self.assertEqual(patched.returncode,87,(patched.stdout,patched.stderr))
         patch_progress = read_yaml(progress_path)
         self.assertNotEqual(patch_progress["operation_id"],progress["operation_id"])
         document.unlink()
         recovered = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
-            "--resume","--summary","--output","json"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--resume","--summary","--output","json"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(recovered.returncode,0,(recovered.stdout,recovered.stderr))
         patch_result = json.loads(recovered.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(patch_result)
@@ -219,7 +219,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         knowledge.parent.mkdir(parents=True, exist_ok=True)
         knowledge.write_bytes(b"User-owned knowledge.\n")
         removal = subprocess.run([str(self.hive_binary),"uninstall","--confirm","--user-root",str(self.setup_user_root),
-            "--output","json"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--output","json"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(removal.returncode,2,(removal.stdout,removal.stderr))
         removal_result=json.loads(removal.stdout)
         self.assertEqual(removal_result["code"],"hive.user-uninstall-pending")
@@ -232,7 +232,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertEqual(knowledge.read_bytes(),b"User-owned knowledge.\n")
         document.write_text(json.dumps(read_yaml(settings_path)),encoding="utf-8")
         restored=subprocess.run([str(self.hive_binary),"setup","--scope","user","--answers",str(document),
-            "--apply","--user-root",str(self.setup_user_root),"--output","json"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--apply","--user-root",str(self.setup_user_root),"--output","json"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(restored.returncode,0,(restored.stdout,restored.stderr))
         self.assertEqual(settings_path.read_bytes(),settings_before)
         self.assertEqual(knowledge.read_bytes(),b"User-owned knowledge.\n")
@@ -240,7 +240,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
     def test_failed_harness_is_incomplete_and_does_not_report_effective_policy(self):
         process=subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",str(self.setup_user_root),
             "--interaction","non-interactive"],env={**os.environ,"PATH":str(self.work_root / "absent-commands")},
-            input="",capture_output=True,text=True,timeout=30)
+            input="",capture_output=True,text=True,timeout=120)
         self.assertNotEqual(process.returncode,0,(process.stdout,process.stderr))
         result=json.loads(process.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(result)

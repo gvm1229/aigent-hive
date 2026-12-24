@@ -5,9 +5,14 @@
 //! may read, and only after the user agreed. The key never enters a setting, a backup, a
 //! command argument, an error or a log.
 
+use super::store::CloudError;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use std::path::Path;
 
 const SERVICE: &str = "aigent-hive-cloud";
+/// Every computer has its own database user, named after this and its random identifier.
+pub(super) const ROLE_PREFIX: &str = "hive_sync_";
 
 /// Text that must never be shown. `Debug` hides it and nothing can serialize it.
 pub(crate) struct Secret(String);
@@ -26,6 +31,27 @@ impl std::fmt::Debug for Secret {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("<hidden>")
     }
+}
+
+/// Name of the database user of one computer. It goes into SQL text and addresses, so only
+/// lowercase letters and digits may pass.
+pub(super) fn role_name(computer_id: &str) -> Result<String, CloudError> {
+    let valid = (8..=40).contains(&computer_id.len())
+        && computer_id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+    if valid {
+        Ok(format!("{ROLE_PREFIX}{computer_id}"))
+    } else {
+        Err(CloudError::InvalidTarget)
+    }
+}
+
+/// 192 random bits. The fixed start satisfies Neon's rule for mixed kinds of characters.
+pub(super) fn new_password() -> Result<String, CloudError> {
+    let mut random = [0_u8; 24];
+    getrandom::fill(&mut random).map_err(|_| CloudError::Database)?;
+    Ok(format!("Hv7-{}", URL_SAFE_NO_PAD.encode(random)))
 }
 
 /// Why the store could not answer. It never carries the key.
