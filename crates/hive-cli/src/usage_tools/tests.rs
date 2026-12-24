@@ -793,6 +793,51 @@ fn a_crossing_counts_until_its_reset_and_an_old_healthy_value_never_does() {
     }
 }
 
+/// OV170-240 A1: Claude Code may leave out one limit on its own. That gap does not undo a
+/// crossing measured before, and an omitted value above the line is not kept as if it were new.
+#[test]
+fn a_reading_that_leaves_out_a_limit_keeps_only_its_crossing() {
+    let root = all_hosts();
+    let send = |_: bool, _: Option<&str>, _: &str| NotificationOutcome::Sent;
+    let partial = |tool: &str, at: u64| {
+        ToolReading::new(tool, "test", at).with_limit(Limit::FiveHour, 60.0, NOW + 7_200)
+    };
+    let weekly = |tool: &str| {
+        reading::read(root.path(), tool)
+            .unwrap()
+            .limit(Limit::Weekly)
+            .map(|value| value.remaining_percent)
+    };
+    store(root.path(), &claude_reading(60, 50.0, 12.0));
+    record_with(root.path(), &partial("claude", NOW), NOW, send);
+    assert_eq!(weekly("claude"), Some(12.0));
+    // A subagent start is still held back for the measured weekly value.
+    let held = decide(
+        Event::ClaudePreToolUse,
+        &tool_call("Agent"),
+        root.path(),
+        NOW,
+    );
+    assert!(held["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .is_some_and(|reason| reason.contains("hive.usage-auto-weekly-floor")));
+    // After the weekly reset nothing is kept.
+    let reset = NOW + 86_400;
+    record_with(root.path(), &partial("claude", reset), reset, send);
+    assert_eq!(weekly("claude"), None);
+    // A healthy value and other tools are not kept.
+    let healthy = root_with(&["claude"], "");
+    store(healthy.path(), &claude_reading(60, 50.0, 70.0));
+    record_with(healthy.path(), &partial("claude", NOW), NOW, send);
+    let kept = reading::read(healthy.path(), "claude").unwrap();
+    assert!(kept.limit(Limit::Weekly).is_none());
+    let codex =
+        ToolReading::new("codex", "test", NOW - 60).with_limit(Limit::Weekly, 12.0, NOW + 86_400);
+    store(root.path(), &codex);
+    record_with(root.path(), &partial("codex", NOW), NOW, send);
+    assert_eq!(weekly("codex"), None);
+}
+
 /// OV170-240 A2: `rate_limits` in the hook input is read as it is. Without it, or with a shape
 /// Hive does not know, the hook answers from the stored reading as before.
 #[test]
@@ -1035,4 +1080,63 @@ fn a_far_reset_is_named_as_the_30_day_limit() {
     )
     .unwrap();
     assert!(advice.line().starts_with("The 30-day limit has 70% left"));
+}
+
+/// ST-1 and ST-9 (OV170-247): the orchestrator's start without a ticket is refused whatever the
+/// usage settings are, by a denial that leaves the turn running.
+#[test]
+fn ov170_247_the_slot_check_refuses_whatever_the_usage_settings_are() {
+    let project = tempfile::tempdir().unwrap();
+    let project = hive_core::normalize_platform_root(project.path());
+    let generation = project.join(".hive/runtime/orchestrator/generations/gen-0001");
+    fs::create_dir_all(&generation).unwrap();
+    fs::write(
+        generation.join("owner.json"),
+        json!({
+            "schema_version": 1, "generation": 1, "host": "claude", "session_id": "hook-session",
+            "process_id": 1, "started_at_unix_seconds": NOW, "reason": "first",
+            "previous_generation": null,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut start = tool_call("mcp__ccd_session__start_session");
+    start["cwd"] = json!(project);
+    start["tool_input"] = json!({"initiation": "user_asked", "prompt": "Write the parser"});
+    let mut offered = start.clone();
+    offered["tool_input"] = json!({"proposal_id": "p-1"});
+
+    let no_setup = tempfile::tempdir().unwrap();
+    let mut roots = vec![no_setup];
+    for (from, to) in [
+        ("", ""),
+        ("  enabled: true\n  stop", "  enabled: false\n  stop"),
+        ("percent: 20\n", "percent: 20\n  mode: hard-cap\n"),
+    ] {
+        let root = all_hosts();
+        let path = root.path().join(reading::SETUP_PATH);
+        let setup = fs::read_to_string(&path).unwrap();
+        assert!(setup.contains(from), "{from}");
+        // Discord notices need the monitor, so the setup without it has none.
+        let setup = setup.split("  discord:").next().unwrap();
+        fs::write(&path, setup.replacen(from, to, 1)).unwrap();
+        assert!(load_config(root.path()).is_some(), "{to}");
+        roots.push(root);
+    }
+    for root in &roots {
+        let answer = decide(Event::ClaudePreToolUse, &start, root.path(), NOW);
+        let output = &answer["hookSpecificOutput"];
+        assert_eq!(output["permissionDecision"], "deny", "{answer}");
+        let reason = output["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.contains("hive.slot-ticket-required"), "{reason}");
+        assert!(reason.contains("hive session slot claim"), "{reason}");
+        assert!(answer.get("continue").is_none(), "{answer}");
+        // A picked proposal goes on, and its line joins the usage notice in one message.
+        let answer = decide(Event::ClaudePreToolUse, &offered, root.path(), NOW);
+        assert!(!stops(&answer), "{answer}");
+        assert!(answer["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("proposal"));
+    }
 }

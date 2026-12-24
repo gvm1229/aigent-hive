@@ -43,6 +43,17 @@ Finish with execution order, final integration checks, scoped completion criteri
 handoff state. Store detailed step records in concern-owned fragments; keep the root index small.
 Use existing plan IDs and avoid counting the same acceptance assertion twice.
 
+## State lines
+
+Format: [plan state](../../../docs/guides/plan-state.md).
+
+- `depends:` lists items that must be complete before work can start. `completes-after:` lists items
+  needed only before the checkbox is ticked. Put an ID in one of them, never both.
+- When a PR merges and only a real check remains, the commander sets the item to
+  `awaiting-external-evidence` with `owner` and that check in one line as `reason`. In open items
+  that need only the merged code, the commander moves its ID from `depends:` to `completes-after:`.
+- `python scripts/plan-ready.py` shows which items can start now and what the others wait for.
+
 ## Unknowns and execution discipline
 
 - Resolve material unknowns before handing off dependent implementation. If investigation is

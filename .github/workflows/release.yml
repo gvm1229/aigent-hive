@@ -66,6 +66,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # Pull requests run only related tests: the full run of this exact commit is the proof
+      # that every test passes (OV170-287). A run that failed, or has not finished, stops here.
+      - name: Require the passed full CI run of this exact commit for a test candidate
+        if: ${{ inputs.channel == 'test' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/develop-full-run.py require --sha "$GITHUB_SHA"
       - name: Require new completed product bytes for a test candidate
         env:
           ACCEPTANCE_RUN_ID: ${{ inputs.acceptance_run_id }}
