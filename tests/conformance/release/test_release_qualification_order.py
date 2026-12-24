@@ -127,8 +127,8 @@ class ReleaseQualificationOrderContract(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         for required in (
             "Classify tracked change risk",
-            "scope=product",
-            "cargo test --workspace --all-targets --all-features --locked",
+            "scripts/ci/classify-changes.py",
+            "cargo test ${{ needs.changes.outputs.rust_packages }} --all-targets --all-features --locked",
             "Run complete named conformance inventory",
             "Require the risk-matched verification result",
         ):
