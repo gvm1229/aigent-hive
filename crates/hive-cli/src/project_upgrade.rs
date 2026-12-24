@@ -43,6 +43,7 @@ const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
 mod protection;
 mod reconfiguration;
 mod registry;
+pub(crate) mod repair;
 mod skill_merge;
 mod store;
 mod sync;
@@ -4593,6 +4594,78 @@ mod tests {
         assert!(!needs_first_run(&project));
         assert!(!folder.exists());
         assert!(!project.join(JOURNAL_PATH).exists());
+    }
+
+    /// OV170-307: one judgement for every place that names a stopped project. An upgrade that
+    /// recovery finishes is not a stall; the three states it cannot finish are.
+    #[test]
+    fn a_stall_is_only_what_recovery_cannot_finish() {
+        use repair::{project_stall, ProjectStall, StallReason};
+        let temporary = tempdir().unwrap();
+        let root = temporary.path();
+        let (first, second) = (
+            ".agents/directives/first.md",
+            ".agents/directives/second.md",
+        );
+        fs::create_dir_all(root.join(".agents/directives")).unwrap();
+        fs::write(root.join(first), b"before\n").unwrap();
+        assert_eq!(project_stall(root), None);
+        write_modify_journal(root, first, b"before\n", b"after\n");
+        assert_eq!(project_stall(root), None);
+        interrupt_before_publication(root, first, b"after\n");
+        assert_eq!(project_stall(root), None);
+
+        fs::write(root.join(first), b"edited\n").unwrap();
+        let stall = |reason, files: &[&str]| {
+            Some(ProjectStall {
+                reason,
+                files: files.iter().map(|path| (*path).to_owned()).collect(),
+            })
+        };
+        assert_eq!(
+            project_stall(root),
+            stall(StallReason::UserEdited, &[first])
+        );
+        fs::write(root.join(JOURNAL_PATH), b"{broken").unwrap();
+        assert_eq!(project_stall(root), stall(StallReason::JournalDamaged, &[]));
+        fs::remove_file(root.join(JOURNAL_PATH)).unwrap();
+        assert_eq!(
+            project_stall(root),
+            None,
+            "no installed record names a file"
+        );
+
+        // A record of an earlier test package that some files no longer match.
+        let entry = |path: &str| BaseFile {
+            path: path.to_owned(),
+            kind: "directive".to_owned(),
+            content_digest: sha256_digest(b"recorded\n"),
+            content: "recorded\n".to_owned(),
+        };
+        write_test_package_ledger(root, vec![entry(first), entry(second)]);
+        fs::write(root.join(second), b"recorded\n").unwrap();
+        assert_eq!(
+            project_stall(root),
+            stall(StallReason::HalfApplied, &[first])
+        );
+        fs::write(root.join(first), b"recorded\n").unwrap();
+        assert_eq!(project_stall(root), None);
+    }
+
+    /// The installed record an earlier test package of this product leaves in the old layout.
+    fn write_test_package_ledger(root: &Path, files: Vec<BaseFile>) {
+        let mut ledger = BaseLedger {
+            schema_version: 1,
+            product_version: env!("CARGO_PKG_VERSION").to_owned(),
+            package_version: Some(format!("{}-test.1", env!("CARGO_PKG_VERSION"))),
+            files,
+            ledger_digest: String::new(),
+        };
+        let mut value = serde_json::to_value(&ledger).unwrap();
+        value.as_object_mut().unwrap().remove("ledger_digest");
+        ledger.ledger_digest = sha256_digest(&serde_json_canonicalizer::to_vec(&value).unwrap());
+        fs::create_dir_all(root.join(".hive/config")).unwrap();
+        fs::write(root.join(BASE_PATH), canonical_json(&ledger).unwrap()).unwrap();
     }
 
     #[test]
