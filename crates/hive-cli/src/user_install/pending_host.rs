@@ -316,9 +316,87 @@ fn line(host: &str, entry: &Value, korean: bool) -> String {
     }
 }
 
-/// The [`lines`] of every pending host as one text, for a session start.
+/// A host whose Hive files are older than this program: an update installed the program but did
+/// not finish, or only the program was replaced (OV170-306).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Behind {
+    pub(crate) host: SelectedHost,
+    pub(crate) installed: String,
+}
+
+/// The exact version of the Hive files installed for `host`: its package note, else the version
+/// in the plugin copy, which packages without that note also wrote, else the product version.
+pub(crate) fn installed_version(root: &Dir, host: SelectedHost) -> Option<String> {
+    let product = installed_release(root, host).ok().flatten()?;
+    let of_product = |version: &String| {
+        version
+            .strip_prefix(&product)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    };
+    installed_package(root, host)
+        .or_else(|| plugin_copy_version(root, host).filter(of_product))
+        .or(Some(product))
+}
+
+fn plugin_copy_version(root: &Dir, host: SelectedHost) -> Option<String> {
+    let manifest = match host {
+        // The Codex manifest keeps the product version; the Claude one beside it is exact.
+        SelectedHost::Codex | SelectedHost::Claude => ".claude-plugin/plugin.json",
+        SelectedHost::Antigravity => "plugin.json",
+    };
+    let bytes = super::read_user_setup_file(root, &source(host).join(manifest), LIMIT).ok()??;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    value["version"].as_str().map(str::to_owned)
+}
+
+/// Hosts whose installed Hive files are older than this program. It only compares versions that
+/// installs already recorded, and writes nothing. A host the last update skipped has its own
+/// report.
+pub(crate) fn behind(user_root: &Path) -> Vec<Behind> {
+    behind_as(user_root, PACKAGE_VERSION)
+}
+
+fn behind_as(user_root: &Path, program: &str) -> Vec<Behind> {
+    let Ok(root) = open(user_root) else {
+        return Vec::new();
+    };
+    let skipped = read_marker(&root).map_or(Value::Null, |(_, marker)| marker);
+    [
+        SelectedHost::Codex,
+        SelectedHost::Claude,
+        SelectedHost::Antigravity,
+    ]
+    .into_iter()
+    .filter(|host| !skipped["hosts"][name(*host)].is_object())
+    .filter_map(|host| {
+        let installed = installed_version(&root, host)?;
+        crate::project_upgrade::is_older_package(&installed, program)
+            .then_some(Behind { host, installed })
+    })
+    .collect()
+}
+
+/// The unfinished update in one line: what is old, and the command that finishes it.
+pub(crate) fn unfinished_line(behind: &[Behind], korean: bool) -> Option<String> {
+    if behind.is_empty() {
+        return None;
+    }
+    let hosts = behind
+        .iter()
+        .map(|entry| format!("{} {}", name(entry.host), entry.installed))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(if korean {
+        format!("Aigent Hive: 갱신이 끝나지 않았습니다. 지금 Hive: {PACKAGE_VERSION}, 앱에 남은 옛 Hive 파일: {hosts}. 마무리: 터미널에서 `hive update`, AI 에이전트는 사용자 승인 뒤 `hive update --non-interactive --confirm`")
+    } else {
+        format!("Aigent Hive: an update did not finish. This Hive: {PACKAGE_VERSION}; older Hive files left in: {hosts}. To finish, run `hive update` in a terminal; an AI agent, after the user approves, runs `hive update --non-interactive --confirm`")
+    })
+}
+
+/// The [`lines`] of every pending host and an unfinished update as one text, for a session start.
 pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
-    let lines = lines(&Value::Object(report(user_root)), korean);
+    let mut lines = lines(&Value::Object(report(user_root)), korean);
+    lines.extend(unfinished_line(&behind(user_root), korean));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -524,7 +602,7 @@ mod tests {
         assert!(park(base, SelectedHost::Antigravity, "silent", "retry").unwrap());
         clear(base, SelectedHost::Codex).unwrap();
         clear(base, SelectedHost::Antigravity).unwrap();
-        assert_eq!(notice(base, true), None);
+        assert!(lines(&Value::Object(report(base)), true).is_empty());
     }
 
     #[test]
@@ -561,5 +639,102 @@ mod tests {
             pending(base),
             vec![(SelectedHost::Antigravity, "missing".into())]
         );
+    }
+
+    /// The files one install leaves: the ownership record, the plugin copy and, from
+    /// 0.17.0-test.29 on, the package note.
+    fn installed(home: &Path, host: SelectedHost, product: &str, copy: &str, note: Option<&str>) {
+        let write = |path: PathBuf, value: Value| {
+            let path = home.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, value.to_string()).unwrap();
+        };
+        let record = json!({"product_version": product});
+        write(
+            PathBuf::from(format!(".hive/install/{}.json", name(host))),
+            record.clone(),
+        );
+        let manifest = if host == SelectedHost::Antigravity {
+            "plugin.json"
+        } else {
+            ".claude-plugin/plugin.json"
+        };
+        write(source(host).join(manifest), json!({"version": copy}));
+        if let Some(note) = note {
+            let digest = crate::user_install::sha256_digest(record.to_string().as_bytes());
+            write(
+                PathBuf::from(PACKAGES),
+                json!({"schema_version": 1, "hosts": {name(host):
+                    {"package_version": note, "record_digest": digest}}}),
+            );
+        }
+    }
+
+    /// OV170-306: a stopped update is seen from versions the installs already recorded, also
+    /// between two tests of one product version, and nothing is written.
+    #[test]
+    fn an_unfinished_update_is_seen_from_the_recorded_versions() {
+        let old = "0.17.0-test.28";
+        for (product, copy, note, program, expected) in [
+            // A stable release stopped at a question.
+            ("0.16.1", "0.16.1", None, "0.17.0", Some("0.16.1")),
+            ("0.16.1", "0.16.1", None, "0.17.0-dev", Some("0.16.1")),
+            // Two tests of one product version: by the plugin copy, then by the note.
+            ("0.17.0", old, None, "0.17.0-test.29", Some(old)),
+            ("0.17.0", old, Some(old), "0.17.0-test.30", Some(old)),
+            ("0.17.0", old, None, "0.17.0", Some(old)),
+            // Finished, newer than this program, or not comparable.
+            ("0.17.0", old, None, old, None),
+            ("0.17.0", "0.17.0", None, "0.17.0", None),
+            ("0.17.0", "0.17.0", None, "0.17.0-test.30", None),
+            ("0.17.0", "0.17.0-test.30", None, "0.17.0-test.29", None),
+            ("0.17.0", old, None, "0.17.0-dev", None),
+            ("0.17.0", "0.17.0-dev", None, "0.17.0-test.30", None),
+            ("0.17.0", "changed by hand", None, "0.17.0-test.30", None),
+        ] {
+            for host in [
+                SelectedHost::Codex,
+                SelectedHost::Claude,
+                SelectedHost::Antigravity,
+            ] {
+                let home = crate::test_tempdir();
+                installed(home.path(), host, product, copy, note);
+                let found = behind_as(home.path(), program);
+                let versions = found
+                    .iter()
+                    .map(|entry| (entry.host, entry.installed.as_str()))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    versions,
+                    expected
+                        .map(|version| (host, version))
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    "{host:?} {product} {copy} {note:?} -> {program}"
+                );
+                assert!(!home.path().join(MARKER).exists());
+            }
+        }
+        assert_eq!(behind_as(crate::test_tempdir().path(), "0.17.0"), []);
+    }
+
+    /// A host the update skipped keeps its own report; the unfinished line does not repeat it.
+    #[test]
+    fn a_skipped_host_is_not_also_an_unfinished_update() {
+        let home = crate::test_tempdir();
+        installed(home.path(), SelectedHost::Codex, "0.16.1", "0.16.1", None);
+        installed(home.path(), SelectedHost::Claude, "0.16.1", "0.16.1", None);
+        park(home.path(), SelectedHost::Codex, "silent", "retry").unwrap();
+        let left = behind_as(home.path(), "0.17.0");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].host, SelectedHost::Claude);
+        let line = unfinished_line(&left, true).unwrap();
+        assert!(line.contains("갱신이 끝나지 않았습니다"), "{line}");
+        assert!(line.contains("claude 0.16.1"), "{line}");
+        assert!(
+            line.contains("`hive update --non-interactive --confirm`"),
+            "{line}"
+        );
+        assert_eq!(unfinished_line(&[], true), None);
     }
 }
