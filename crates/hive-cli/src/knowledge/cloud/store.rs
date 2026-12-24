@@ -24,6 +24,8 @@ pub(crate) enum CloudError {
     Restricted,
     /// The service answered with another error status.
     Service(u16),
+    /// The database refused the call for another reason.
+    Database,
     TimedOut,
     Offline,
     /// The server certificate could not be trusted.
@@ -48,6 +50,7 @@ impl CloudError {
             Self::Paused => "hive.cloud-paused",
             Self::Restricted => "hive.cloud-restricted",
             Self::Service(_) => "hive.cloud-service-error",
+            Self::Database => "hive.cloud-database-error",
             Self::TimedOut => "hive.cloud-timed-out",
             Self::Offline => "hive.cloud-offline",
             Self::Untrusted => "hive.cloud-untrusted",
