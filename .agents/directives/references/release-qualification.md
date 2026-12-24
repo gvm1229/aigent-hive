@@ -2,29 +2,30 @@
 
 ## Release Qualification Ordering
 
-- Treat a successful `Release candidate` workflow as a private artifact-generation result only.
-  It is not a published public test. A public test exists only after the separate publication
-  workflow succeeds with that exact successful candidate run ID, and independent registry and
-  GitHub Release checks confirm the requested version.
+- Treat a successful `Release candidate` workflow as private artifact-generation result only.
+  A public test exists only after the separate publication workflow succeeds with that exact
+  candidate run ID, and independent registry and GitHub Release checks confirm the requested version.
 - Keep the candidate run ID, publication run ID, exact source SHA, package version, registry tag,
-  and GitHub Release tag together in the release evidence. Never infer any of them from a workflow
-  name, requested dispatch input, or a successful build job.
+  and GitHub Release tag together in the release evidence. Never infer them from a workflow
+  name, dispatch input or a successful build job.
 - A release workflow that runs a script which reads a historical Git tag or commit must use a full
-  checkout history (`fetch-depth: 0`). Test this requirement at the workflow level. A shallow
+  checkout history (`fetch-depth: 0`). Test this at the workflow level. A shallow
   checkout failure must stop before artifact upload or registry publication; repair the workflow
   and use the next permitted numbered public test when product, package, installer, metadata, or
   acceptance bytes changed.
 - Before reporting a numbered public test as complete, independently query the exact npm package
-  version and channel tag plus the exact GitHub prerelease tag. Verify that `latest` remains
-  unchanged for a test-channel publication. Report a failed candidate as unpublished, even when a
+  version and channel tag plus the exact GitHub prerelease tag. Verify that a test publication
+  leaves `latest` unchanged. Report a failed candidate as unpublished, even when a
   dispatch used a numbered test version.
+- The `docs/test-release-intent.json` PR ends with `python scripts/repin-fact-sources.py`;
+  `release.yml` checks it.
 - Never publish or install a stable version as exploratory, regression, acceptance, performance,
   or final release testing. Stable publication is a terminal distribution action, not a test lane.
 - Before a protected `main` stable candidate: reconcile active plans to zero incomplete in-scope
   items (except a future-version candidate explicitly deferred by ID), and publish and accept a
   uniquely numbered public test version from the qualified `develop` commit. A local build, candidate
   artifact, CI result, or prior stable install never replaces that test. Stable publication cannot
-  create missing qualification evidence or be described as testing.
+  create missing qualification evidence.
 - Order is real-client test, then publication (OV170-068). `Release candidate` job
   `windows-candidate-check` runs `scripts/qualify-real-host-clients.py` on the run's Windows npm
   package in a throwaway root with real host CLIs, no sign-in; publication needs its receipt

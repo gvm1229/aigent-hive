@@ -9,7 +9,7 @@ summary: "0.10.0 source graph의 Source Wiki FTS·근거 있는 Markdown edge �
 tags: [graph, knowledge, qualification, v0-10]
 aliases: ["source graph 수용", "source 관계 자격 검증"]
 sources:
-  - "repo:.github/workflows/release.yml#sha256:1ddf7287c079192cfc22acade2594c245d1193c9417316aaf1ab4644714348d3"
+  - "repo:.github/workflows/release.yml#sha256:7d74f7f91cec40e39c3b6d1037cb84f19efc5e5753ff90de8d72838e20d2d8bd"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:fts_hit_ids#sha256:a02c6630ca27778e57eb401057dd880c830b08c3969d8b4fda87773cb112221a"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_graph#sha256:0b14cfa299b13d3ae8079100be310eec8218b9490b7439be8fdcf0970f527e8d"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_source_graph#sha256:24125410484657c12696c964749b4156e483fbf56f3ef95d0acb034976c75df7"
