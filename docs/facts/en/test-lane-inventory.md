@@ -10,7 +10,7 @@ tags: [release, test, verification]
 aliases: ["conformance lanes", "test inventory"]
 sources:
   - "repo:docs/guides/test-cleanup.md#sha256:ff6a2ce93c809bf773968f020f432235b43e0ee07a0251a78708839fe3332272"
-  - "repo:docs/guides/test-lanes.md#sha256:626693d07deaaf79bde89db640f6e09f0654f417d99cbaf57823fc9cd162012e"
+  - "repo:docs/guides/test-lanes.md#sha256:2599d9e47bd70fc9428317015790859188ec1414122dc71d5868d704d60e4d5f"
   - "repo:scripts/test-lanes.py#sha256:8e25bd910be7c4557fab7a170011398407afb40f6944e079923e265bb2753545"
   - "repo:scripts/test_artifacts.py#sha256:07b6644f90e9133eb624eb7089a287bd2a1e41faffbb695105ee2c1cfcb857a7"
   - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:f9eac25428b7ea5843deca04746f91f7c69af871f757e6a7d208457c34998a6f"

@@ -9,7 +9,7 @@ summary: "호스트 훅의 규칙 전달과 도메인 검증·최종 변경 지�
 tags: [architecture, hooks, policy]
 aliases: []
 sources:
-  - "repo:docs/research/project-policy-enforcement-2026-09-18.md#sha256:0abd7c3992bfa2ac3859a472bb48d624651bba994e817a83e7fe51f93b481311"
+  - "repo:docs/research/project-policy-enforcement-2026-09-18.md#sha256:ba556de29711aee708a64773033088374616e8062c3b76aade4b68ddcaf66597"
 links: [artifact-boundaries, foundation-refactor]
 reviewed_revision: "git:23a94c06874fd65f8cdb0151f8512caed88fd792"
 status: active

@@ -10,7 +10,7 @@
 
 ## 1. macOS에서 일어난 일
 
-환경: Claude 데스크톱 앱 Code 탭(Claude Code 2.1.354), Hive 소스 저장소(`hive-source.json`이 있는 이 저장소), 사용량 보호 `auto`, 5시간 한도 3–4%·주간 23% 사용. 시각은 모두 KST.
+환경: Claude 데스크톱 앱 Code 탭(Claude Code 2.1.354), Hive 소스 저장소(`hive-source.json`이 있는 이 저장소), 사용량 모니터 `auto`, 5시간 한도 3–4%·주간 23% 사용. 시각은 모두 KST.
 
 | 시각 | 판 | 한 일 | 결과 |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ macOS에서도 네 번째 작업자는 실제 확인 0회. 수정(#554)은 시�
 ## 3. Windows에 대해 지금 아는 것
 
 - 2026-12-16: Windows 데스크톱 앱에서도 상태 줄 미실행 1회 확인([OV170-244 기록](OV170-244.md))
-- 2026-12-21: Windows 데스크톱 앱, 시험판 24번에서 하위 에이전트·새 세션 시작이 `hive.usage-unknown-automatic`으로 거부. 그래서 Claude 사용량 보호를 `auto`에서 `hard-cap`으로 임시 변경([재현 기록](../../plans/active/usage-measurement-and-variability-audit.md) 2.3)
+- 2026-12-21: Windows 데스크톱 앱, 시험판 24번에서 하위 에이전트·새 세션 시작이 `hive.usage-unknown-automatic`으로 거부.([재현 기록](../../plans/active/usage-measurement-and-variability-audit.md) 2.3)
 - overclock 코드는 2026-12-21 02:34에 `develop`에 병합, 시험판 24번부터 포함. 그전의 여러 작업자 실행은 이 기능과 무관
 - Windows에서 overclock이 성공한 시각·판·폴더·명령 결과: 이 세션에는 기록 없음
 
@@ -57,7 +57,6 @@ macOS에서도 네 번째 작업자는 실제 확인 0회. 수정(#554)은 시�
 | --- | --- | --- |
 | A. 터미널에서 실행 | 상태 줄의 직접 측정에는 2명 제한 없음 | 당시 터미널 세션, `sensor_id`가 `claude-statusline`인 측정 파일, `measurement_cap: null` |
 | B. Hive 자리 예약 없이 작업자 시작 | 숫자 상한은 `hive session slot claim`만 검사. 24번의 지휘 Skill은 소스 저장소에서 코드가 검사하지 않는 손글씨 폴더 장부를 안내 | 작업자 세션은 4개 이상인데 `claim` 기록 없음, `.agents/work/orchestrator/slots/slot-N/task.md`만 존재 |
-| C. `hard-cap`이 다른 막힘을 제거 | 훅의 시작 거부가 사라져 overclock 덕분으로 오해할 가능성. 전달 측정의 2명 제한은 `hard-cap`에서도 유지 | 설정 변경 직후부터 시작 성공, B와 같은 `claim` 부재 |
 | D. Codex로 지휘 | Codex는 Hive의 직접 측정 대상이라 전달 제한 부재 | 지휘 기록의 `host`가 `codex` |
 | E. 클라우드 세션 사용 | 클라우드 작업자는 이 PC의 자리 예약과 무관 | 작업자가 클라우드 세션 또는 `cloud-worker` 이슈 |
 | F. 켜기 성공만 확인 | 작업자가 2명 이하이면 제한에 도달 불가 | 끝 기록의 `peak_workers`가 2 이하 |
@@ -73,7 +72,7 @@ macOS에서도 네 번째 작업자는 실제 확인 0회. 수정(#554)은 시�
 
 ```powershell
 hive --version
-hive usage-guard status --output json
+hive usage monitor status --output json
 hive overclock status --target <저장소> --user-root $HOME --output json
 hive session slot status --target <저장소> --user-root $HOME --output json
 ```
@@ -85,7 +84,7 @@ hive session slot status --target <저장소> --user-root $HOME --output json
 4. 자리 기록 읽기: 같은 폴더의 `generations`, `slots`, `done`과 손글씨 장부 `.agents\work\orchestrator\slots\`
 5. 세션 기록에서 실제 명령 찾기. Claude는 `$HOME\.claude\projects\`, Codex는 `$HOME\.codex\sessions\`의 `.jsonl`. 문서를 읽은 내용이 아닌 **실행한 명령과 그 답**만 증거로 사용
    - 찾을 말: `overclock on`, `hive.overclock-on`, `hive.overclock-blocked`, `session slot claim`, `hive.slot-claimed`, `hive.slot-usage-limit`, `measurement_cap`
-6. 그 시각의 작업자 세션 수, 종류(로컬·하위 에이전트·클라우드), `hive` 판, 사용량 보호 방식을 한 표로 정리
+6. 그 시각의 작업자 세션 수, 종류(로컬·하위 에이전트·클라우드), `hive` 판, 사용량 모니터 방식을 한 표로 정리
 
 기록만으로 4절의 후보가 정해지면 5.2는 생략 가능.
 
@@ -118,7 +117,7 @@ Get-Content usage.json -Raw -Encoding UTF8 | & $H usage relay --host claude --so
 & $H session slot claim --target $C --user-root $HOME --host claude --session-id <id> --process-id <pid> --generation 1 --task compare-1 --size small --difficulty standard --model claude-opus-5-6 --output json
 ```
 
-5. 켜진 상태의 `overclock status`에서 `data.workers`의 `measurement_cap`, `effective_cap`, `usage_guard_state` 기록
+5. 켜진 상태의 `overclock status`에서 `data.workers`의 `measurement_cap`, `effective_cap`, `usage_monitor_state` 기록
 6. 끄기: `& $H overclock off --target $C --user-root $HOME --output json`
 
 macOS에서 확인한 값: `measurement_cap` 2, 세 번째 예약 `hive.slot-usage-limit`. 단, macOS는 실제 저장소와 `auto` 방식이었고 작업 크기는 `large`.
@@ -133,7 +132,7 @@ macOS에서 확인한 값: `measurement_cap` 2, 세 번째 예약 `hive.slot-usa
 
 ### 5.3 지킬 것
 
-- 실제 저장소의 자리·세대·overclock 기록 수정 금지, 사용량 보호 방식 변경 금지. 다른 값이 필요하면 유지관리자에게 질문
+- 실제 저장소의 자리·세대·overclock 기록 수정 금지, 사용량 모니터 방식 변경 금지. 다른 값이 필요하면 유지관리자에게 질문
 - 실제 저장소에서 overclock 켜기 금지. 위 재현은 복제 폴더 안에서만
 - 대화 원문, 토큰, 개인 경로를 보고서에 옮기기 금지. 명령, 결과 코드, 시각, 숫자만 기록
 - 코드 수정 금지. 결함을 찾으면 재현 방법과 함께 보고
@@ -151,7 +150,7 @@ macOS에서 확인한 값: `measurement_cap` 2, 세 번째 예약 `hive.slot-usa
 | Hive 판 | 시험판 25번 | |
 | 앱과 지휘 호스트 | 데스크톱 앱, Claude | |
 | 폴더 종류 | Hive 소스 저장소 | |
-| 사용량 보호 방식 | `auto` | |
+| 사용량 모니터 방식 | `auto` | |
 | 측정 종류 | 에이전트 전달 | |
 | `overclock on` 결과 코드 | `hive.overclock-on` | |
 | `measurement_cap` | 2 | |

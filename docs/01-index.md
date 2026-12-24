@@ -81,8 +81,7 @@ current catalog.
 | [선택형 의미 검색](guides/vector-search.md) | 질문별 검색 선택과 승인형 설치·복구 |
 | [Branching](guides/branching-rules.md) | `develop`·`main` integration |
 | [Commit](guides/commit-rules.md) | Task별 independent commit |
-| [Installed usage guard](guides/installed-usage-guard.md) | 설치본 단일 정책의 source 적용 |
-| [사용량 보호와 직접 중단 비교](research/usage-guard-stop-comparison.md) | 과거 표시·다음 실행 차단과0.13.0 실행 취소의 차이 |
+| [Installed usage monitor](guides/usage-monitor.md) | 설치본 단일 정책의 source 적용 |
 | [Judge attestation](guides/ed25519-judge-attestations.md) | External signature ceremony |
 | [Release·update](guides/release-update.md) | Update·candidate·publication procedure |
 | [Code signing policy](guides/code-signing-policy.md) | 무료 platform signing 상태·privacy·검증 경계 |
@@ -103,8 +102,8 @@ current catalog.
 | [`0.14.2`](releases/0.14.2.md) | 큰 감시 실행 파일 정리 복구 |
 | [`0.14.1`](releases/0.14.1.md) | 임계값 기록·지식 연결 수정, 감시 실행 파일 정리, 저장 공간 보고 |
 | [`0.14.0`](releases/0.14.0.md) | 모델 없는 터미널 설정·재개·자료 보존 제거 |
-| [`0.13.2`](releases/0.13.2.md) | 정식 게시 보류·기능 호환/소진 보호 개발 기록 |
-| [`0.13.1`](releases/0.13.1.md) | 하한 직접 중단·조회 회복·보존 갱신 보정 |
+| [`0.13.2`](releases/0.13.2.md) | 정식 게시 보류·기능 호환 개발 기록 |
+| [`0.13.1`](releases/0.13.1.md) | 조회 회복·보존 갱신 보정 |
 | [`0.13.0`](releases/0.13.0.md) | 선택형 Windows Codex 실행 중단·알림 전용 창 |
 | [Release 안내](releases/README.md) | 제품 버전별 출시 안내 MOC |
 | [`0.11.1`](releases/0.11.1.md) | Codex 기본 스킬 중복 정리·Windows Claude 전역 설치 수정 |
@@ -117,14 +116,13 @@ current catalog.
 | [`0.10.1`](releases/0.10.1.md) | 일반 harness migration·사용량 기준 즉시 재평가 |
 | [`0.10.3`](releases/0.10.3.md) | 전역 `hive update` 수렴·새 질문 대기와 자동 재개·지침 품질 개선 |
 
-## 세션 중단 0.13.0 관련 문서
+## 0.13.0 관련 문서
 
 - [정식 출시 확인](research/stable-release-0.13.0.md)
 - [공개 시험 수용](research/public-test-0.13.0.md)·[정식 출시 실행](plans/0.13.0-stable-release.md)
 - [0.13.0 출시 검증](research/release-0.13.0.md)
 - [0.13.0 출시 노트](releases/0.13.0.md)·[승인한 구독 안내](releases/0.13.0.subscriber.ko.md)
-- [과거 재개 차단 재현](research/codex-resume-lock-reference.md)·[초기 중단 조사](research/reset-stop-0.12.1.md)
-- [중단 경계 결정](decisions/reset-stop-boundary.md)·[안내 창 검증 계획](plans/validation/usage-stop-notice-0.12.1.md)
+- [없앤 중단 기능의 결정](decisions/reset-stop-boundary.md)·[사용량 모니터 결정](decisions/ADR-0032-usage-monitor-only.md)
 - [이전 0.11.1 출시 실행](plans/0.11.1-stable-release.md)
 
 ## Research
@@ -232,7 +230,7 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 - [구현 가능성 조사](research/followup-feasibility-0.11.2.md)
 - [구현과 Windows 검증 범위](research/implementation-evidence-0.11.2.md)
 - [`0.12.0`](releases/0.12.0.md)·[승인된 완료 기능 안내문](releases/0.12.0.subscriber.ko.md)·[이전 0.11.2 초안](releases/0.11.2.md)
-- [기본 활성 0% 보호 구현](plans/usage-zero-guard-0.12.0.md)·[0.12.0 검증](research/implementation-evidence-0.12.0.md)
+- [0.12.0 검증](research/implementation-evidence-0.12.0.md)
 - [Linux 격리 검증 순서](plans/linux-qualification-0.12.0.md)
 - [승인 뒤 실제 호스트 검증](plans/host-acceptance-0.12.0.md)
 - [시험판 출처와 안정판 호환성 분리](archive/plans/release-provenance-0.12.0.md)
@@ -263,25 +261,19 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 - [0.12.0 섹션 공지 실제 전송](../tests/results/discord-sectioned-notification-0.12.0.md)
 - [0.12.0 명사형 안내문 수정 초안](releases/0.12.0.subscriber.concise-preview.ko.md)
 
-## 0.13.1 사용량 보호 보정
+## 0.13.1 사용량 모니터 보정
 
 - [공개 시험 수용](research/public-test-0.13.1.md)·[정식 실행](plans/0.13.1-stable-release.md)
-- [현재 앱 수용](research/usage-current-app-0.13.1.md)·[초기화 비교 기준](research/usage-preflight-baseline-0.13.1.md)
 - [0.13.1 정식 공개 확인](research/stable-release-0.13.1.md)·[공개 파일 검증](../tests/results/release-0.13.1-stable.md)
 
-- [초기화 비교 계획](archive/plans/usage-baseline-0.13.1.md)·[갱신 보정 계획](archive/plans/usage-upgrade-0.13.1.md)·[반복 갱신 검증](research/usage-upgrade-repeat-0.13.1.md)
+- [갱신 보정 계획](archive/plans/usage-upgrade-0.13.1.md)·[반복 갱신 검증](research/usage-upgrade-repeat-0.13.1.md)
 - [개발 설치 복구 계획](archive/plans/developer-install-recovery.md)·[추가 지시 보존 결정](decisions/steering-preservation.md)
 
-## 0.13.2 호환·소진 보호
+## 0.13.2 기능 호환
 
-- [승인 구현 계획](archive/plans/usage-compatibility-0.13.2.md)·[현재 앱 실제 중단 검증](research/usage-compatibility-0.13.2.md)
 - [출시 범위 검토본](releases/0.13.2.md)·[미발송 구독자 안내 초안](releases/0.13.2.subscriber.ko.md)
-
-## 0.13.2 기능 호환·0% 보호
-
-- [기본 비활성화 계획·출시 보류](archive/plans/usage-default-off-0.13.2.md)·[현재 선택](decisions/reset-stop-boundary.md#0132-기본-비활성화-설계)
-- [공개 시험 수용](research/public-test-0.13.2.md)·[실제 중단 검증](research/usage-compatibility-0.13.2.md)
-- [정식 게시·로컬 적용](plans/0.13.2-stable-release.md)·[승인 범위](archive/plans/usage-compatibility-0.13.2.md)
+- [공개 시험 수용](research/public-test-0.13.2.md)
+- [정식 게시·로컬 적용](plans/0.13.2-stable-release.md)
 
 ## 0.14.0 대화형 CLI
 

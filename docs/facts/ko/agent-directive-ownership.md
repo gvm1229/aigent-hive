@@ -9,9 +9,9 @@ summary: "Source·소비자 작업 규칙군의 단일 정본 연결, 새 versio
 tags: [directives, routing, v0-10]
 aliases: ["Directive 최적화"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:f0e3e1b8bfdb01097a5ce9d3bb3dd0be7289ab97847e3c7883e758b11183fcd0"
+  - "repo:.agents/directives/01-behavior.md#sha256:e373145454c116628fad86ece324ce5603415c4c4d0337ea2a24bf686f4cf4fb"
   - "repo:.agents/directives/04-documentation-state.md#sha256:715c005a7e7a7efe022f5215ba8c8d33b6066bbc2193bdb18ec8a0bb32b98851"
-  - "repo:AGENTS.md#sha256:85b11c085ad1d628f31a034144c3dd5ab78080decff76f1d1473fd0a71730a41"
+  - "repo:AGENTS.md#sha256:45bd721f13f5694c6ce375330a96f35c4c46b6a75a1648a03cf76bf27b31c1a9"
   - "repo:docs/architecture/agent-directive-ownership.md#sha256:c9ba6d31d4274da731672541cee9360104cb1d4e2ffd4d5e4eb09ab54714cab7"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
   - "repo:scripts/check-agent-directives.py#sha256:5d43b581164cedd62ae75c0355a54d0a1c57ce3b0a5c23f56c8a8fd6b7b85684"

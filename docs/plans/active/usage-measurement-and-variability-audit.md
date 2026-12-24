@@ -26,7 +26,7 @@ Lauren Tan(poteto)의 발표 "All Code Is Slop (Except Mine)"(AI Engineer Code S
 | 종류 | 누가 맡나 | 예 |
 | --- | --- | --- |
 | 사실(근거): 남은 사용량, 파일 상태, 버전, 서명, 백업 위치, 바뀐 항목 목록 | 코드. 실패하면 "모름"이라고 정직하게 답함 | 사용량 측정, 거래 기록 |
-| 경계(안전선): 덮어쓰기 전 백업, 자동 작업 허가, 하한 | 코드. 우회 불가 | 사용량 보호 훅, 사전 백업 |
+| 경계(안전선): 덮어쓰기 전 백업, 자동 작업 허가, 하한 | 코드. 우회 불가 | 사용량 모니터 훅, 사전 백업 |
 | 판단: 여러 상태를 합치기, 사용자 뜻 해석, 경우의 수가 열려 있는 일 | AI 에이전트. 단 입력은 코드가 만든 사실만 씀 | Q4 백업 복원, Q5 옛 자료 이전(ADR-0031) |
 
 한 줄 규칙: **근거는 굳게, 판단은 무르게**(Hard ground, soft judgment). 판단의 코드 고정 금지. 이 규칙을 어기는 잘못 두 가지와 연결 결함 한 가지에 각각 이름 부여.
@@ -60,11 +60,11 @@ Lauren Tan(poteto)의 발표 "All Code Is Slop (Except Mine)"(AI Engineer Code S
 
 ### 2.3 이 PC에서 확인한 결함 3개(2026-12-21)
 
-1. 훅은 `~/.hive/runtime/usage-guard/tools/claude.json`만 읽는다([reading.rs](../../../crates/hive-cli/src/usage_tools/reading.rs)). relay는 프로젝트의 `.hive/runtime/usage-guard/targets/.../relayed/`에 쓴다. 서로 다른 곳이라 relay를 해도 훅이 못 본다. 데스크톱 앱에는 상태 줄이 없어서 훅이 읽는 파일 자체가 부재.
+1. 훅은 `~/.hive/runtime/usage-readings/tools/claude.json`만 읽는다([reading.rs](../../../crates/hive-cli/src/usage_tools/reading.rs)). relay는 프로젝트의 `.hive/runtime/usage-readings/targets/.../relayed/`에 쓴다. 서로 다른 곳이라 relay를 해도 훅이 못 본다. 데스크톱 앱에는 상태 줄이 없어서 훅이 읽는 파일 자체가 부재.
 2. `hive usage authorize`와 `hive usage exception`이 [main.rs](../../../crates/hive-cli/src/main.rs)의 연결 목록에 빠져 있어 실행되지 않는다("usage requires the check or probe-native action").
 3. `hive usage session --action disable`은 "성공"이라고 답하지만, 훅의 `decide()`는 세션 설정 무시.
 
-결과: 데스크톱 앱에서는 사용량이 넉넉해도 하위 에이전트·새 세션 시작이 늘 차단. 임시 조치로 Claude 보호 방식을 `hard-cap`으로 바꿔 둠(되돌리기: `hive usage-guard set --mode auto --tool claude`, 백업 `F:\hive-backups\2026-12-21-usage-guard-mode\`).
+결과: 데스크톱 앱에서는 사용량이 넉넉해도 하위 에이전트·새 세션 시작이 늘 차단.
 
 ## 3. 새 설계: 기록 없이 코드가 직접 재기
 
@@ -151,12 +151,11 @@ C1의 사실(공개 자료 기준, 공식 문서 없음):
 ## 4. 유지관리자 결정(2026-12-21)
 
 - **D1. API 규칙의 뜻: 결정 완료.** "제공자 API 금지" 규칙의 대상은 돈이 드는 API 크레딧뿐. 사용자는 구독형 AI만 쓰고 API 크레딧에는 돈을 내지 않으려는 의도. C1은 모델을 부르지 않고 구독 로그인으로 읽기만 하므로 사용자와 모든 Hive 사용자에게 비용 0. 그래서 허용. 전역 Hive 지식 `provider-api-paid-credits-only`로 기록. 고칠 것: 지침 원문을 오해 없게 바꿈(3.4의 6번)
-- **D2. 사용량 보호의 성격: 결정 완료.** 사용량 보호는 돕는 기능. 어떤 사용자의 일도 막으면 안 되고, 제한하는 기능으로 느껴져서도 안 되는 기능. 유지관리자 말: 막힐 때마다 끄고 싶어지는데, 이는 Hive 사용자에게도 자신에게도 원하지 않는 상태. 필요하면 처음부터 재작성. 전역 Hive 지식 `usage-guard-never-hinders`로 기록
+- **D2. 사용량 모니터의 성격: 결정 완료.** 사용량 모니터는 돕는 기능. 어떤 사용자의 일도 막으면 안 되고, 제한하는 기능으로 느껴져서도 안 되는 기능. 유지관리자 말: 막힐 때마다 끄고 싶어지는데, 이는 Hive 사용자에게도 자신에게도 원하지 않는 상태. 필요하면 처음부터 재작성. 전역 Hive 지식에 기록
 
-- **D4. C1 금지: 결정됨(2026-12-21, D3를 뒤집음).** 위험이 있으면 Anthropic 규칙이 바뀌기 전까지 금지. 근거와 대안은 4.3. 전역 Hive 지식 `usage-guard-never-hinders`에 합쳐 기록, `provider-api-paid-credits-only`는 "돈이 안 들어도 약관 위험이 있으면 별도로 금지"로 고침. 3.1의 C1 행, 3.2·3.2.1의 C1 대책, 3.4의 2번, 4.1의 측정 원천 행, 4.2의 C1 근거는 이 결정으로 무효
+- **D4. C1 금지: 결정됨(2026-12-21, D3를 뒤집음).** 위험이 있으면 Anthropic 규칙이 바뀌기 전까지 금지. 근거와 대안은 4.3. 전역 Hive 지식에 합쳐 기록, `provider-api-paid-credits-only`는 "돈이 안 들어도 약관 위험이 있으면 별도로 금지"로 고침. 3.1의 C1 행, 3.2·3.2.1의 C1 대책, 3.4의 2번, 4.1의 측정 원천 행, 4.2의 C1 근거는 이 결정으로 무효
 - **D5. relay: 결정됨(2026-12-22), 축소해 남김.** 데스크톱 앱에서 토큰 없이 쓸 수 있는 원천이 relay뿐이라서. Agent SDK 사용량 신호도 검토했으나 거절: 배포 제품에서 구독 로그인 사용은 약관상 금지 쪽, 한 번 잴 때마다 모델 호출로 구독 사용량 소모, 지침 `02-architecture.md`(모델 프로세스 실행 금지)·`05-security-safety.md`(모델 제공자 SDK 금지)와 충돌. 범위는 4.3의 A4
 - **D6. 잴 수 없는 환경의 자동 작업자: 결정됨(2026-12-23), 통과.** 플러그인 모드도 상태 줄도 값을 주지 못하는 Claude 환경(예: 오래된 Claude Code, `disableAllHooks`)에서 작업자 자리 예약과 `hive usage authorize`를 한 번 알린 뒤 통과. 작업자 수 상한은 그대로. 이유: 그 환경에는 숫자를 전달할 도구가 없어 풀 방법이 없음(D2). 구현: OV170-246
-- **D7. `hard-cap`의 정지 기간: 결정됨(2026-12-23), 초기화까지.** 선을 넘은 값은 그 한도의 초기화 시각까지 유효하며 직접 시킨 일도 멈춤. 선 안쪽의 새 측정값이 들어오면 바로 해제. 이유: 사용자가 직접 고른 "모두 멈춤"의 보존. `auto`에서는 직접 시킨 일 통과 유지. 구현: #556
 - **D3(무효, D4로 대체). C1 사용: 결정됨(2026-12-21), 기본으로 사용.** 유지관리자 판단: 같은 방식을 쓰는 CodexBar(steipete)가 매일 널리 쓰이고 지금까지 Anthropic의 제재가 알려진 바 없음. Hive는 claude.ai 토큰을 가로채지 않음(사용자 PC의 Claude Code가 이미 가진 토큰을 그 PC 안에서 읽기만 함). 그래서 CodexBar와 같은 방식으로 감
   - CodexBar 방식([docs/claude.md](https://github.com/steipete/CodexBar/blob/main/docs/claude.md)): `GET https://api.anthropic.com/api/oauth/usage`, 머리글 `Authorization: Bearer`·`anthropic-beta: oauth-2025-04-20`, 토큰 찾는 순서 `~/.claude/.credentials.json` → macOS 키체인 `Claude Code-credentials`, 키체인 허락 창은 기본 "사용자가 직접 할 때만"
   - Hive는 CodexBar보다 좁게: 토큰 갱신 안 함(CodexBar는 갱신함), 토큰 저장·복사 안 함, `claude-cli` 흉내 User-Agent 안 씀, claude.ai 쿠키·웹 주소 안 씀, `claude` CLI를 몰래 실행 안 함
@@ -193,7 +192,7 @@ C1의 사실(공개 자료 기준, 공식 문서 없음):
 
 | 원천 | 사용량 % | 초기화 시각 | 데스크톱 앱 | 판정 |
 | --- | --- | --- | --- | --- |
-| 상태 줄 입력 `rate_limits.five_hour/seven_day.used_percentage`, `resets_at` | 있음 | 있음 | 안 돌아감(이 PC: `statusLine` 설정이 있는데도 `~/.hive/runtime/usage-guard/tools/claude.json` 없음) | 터미널의 주 원천으로 유지. Pro·Max·Ultra에서만, 첫 응답 뒤에만 |
+| 상태 줄 입력 `rate_limits.five_hour/seven_day.used_percentage`, `resets_at` | 있음 | 있음 | 안 돌아감(이 PC: `statusLine` 설정이 있는데도 `~/.hive/runtime/usage-readings/tools/claude.json` 없음) | 터미널의 주 원천으로 유지. Pro·Max·Ultra에서만, 첫 응답 뒤에만 |
 | 훅 입력 공통 필드 | 없음(`context_window`는 있으나 `rate_limits` 없음) | 없음 | 훅은 돎 | 지금은 사용 불가. 필드가 생기면 바로 읽게 미리 탐지(A2) |
 | `StopFailure` 훅의 `error: rate_limit` | 없음(429 뒤에만) | 없음 | 돎 | 사후 신호뿐. 선택(A3) |
 | OpenTelemetry | 토큰·비용만 | 없음 | — | 사용 불가 |

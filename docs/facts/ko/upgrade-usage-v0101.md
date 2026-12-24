@@ -18,10 +18,10 @@ sources:
   - "repo:crates/hive-render/src/lib.rs#fn:historical_project_upgrade_candidate_in#sha256:9097888b561211ab262d470a8d437b9e1f22b46ac0c89dabf542c4fc77133323"
   - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:295367ae57095a31a6395f0f36705cb13d5be7753f92c3103c2d354c60887e35"
   - "repo:crates/hive-render/src/lib.rs#fn:project_upgrade_candidate_impl#sha256:31343a7be38268a6aea530d88626944dfc911700abffa0b6e301142dcaab6aab"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:89adc9098c04e8d08b88926a8a1b340eca2ae0a869b2dc4c21cbe3dc700c1da7"
+  - "repo:docs/guides/usage-monitor.md#sha256:63ba8c4a8b798c6340439bcc461825cd4554d95e3bed220eed8f23af576941fa"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
-links: [historical-project-base-coverage, installed-usage-guard, skill-retirement-migration, usage-guard-thresholds]
+links: [historical-project-base-coverage, usage-monitor-targets, skill-retirement-migration, usage-thresholds]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
 ---
@@ -32,4 +32,3 @@ status: active
 - Skill 선택: 선언된 merge만 통합, duplicate·unknown ID·tamper 거부
 - `0.9.5`: `iterative-execution|ralph-loop` → `verified-workflow` 1개
 - 공통 등록표: project·user exact digest, 생성형 공개 시험판 overlay chain, 동결 `v0.10.0` bytes
-- Usage halt: 정책 digest 결합과 threshold 변경 때 same-session 재검사. `0.17.0`에서 제거

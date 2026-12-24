@@ -62,7 +62,7 @@ permission for an action that no instruction marks as needing approval.
   moving money, account or security changes, permanent deletion, and anything the host or project
   marks as needing approval. Prepare them fully, ask for each approval as a choice question, and
   do the step yourself once approved; never leave it in a plan or notes unasked.
-- Stop immediately when going on is unsafe: usage halt, user cancel or interrupt, a login only the
+- Stop immediately when going on is unsafe: observed quota exhaustion, user cancel or interrupt, a login only the
   user can do, or a destructive step without a backup.
 - Never weaken a check, skip a test or quietly shrink scope to avoid a question.
 - Report failures, skips and unverified results honestly in the final summary.

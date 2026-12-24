@@ -17,6 +17,6 @@ status: active
 
 # Automatic dispatch guard
 
-`hive usage enforce`: 새 automatic dispatch 직전 session-bound preflight. Exit success의
+`hive usage check`: 새 automatic dispatch 직전 session-bound preflight. Exit success의
 단독 dispatch 권한 없음. 별도 durable-run resume에서 exact brief 1개의 authorization
 1개 발급·소비 필요.
