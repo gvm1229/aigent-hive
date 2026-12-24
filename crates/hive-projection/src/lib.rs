@@ -27,7 +27,7 @@ const KNOWLEDGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/skills/knowledge-capture/SKILL.md");
 const KNOWLEDGE_QUERY: &[u8] = include_bytes!("../../../harness/skills/knowledge-recall/SKILL.md");
 const KNOWLEDGE_MANAGE: &[u8] = include_bytes!("../../../harness/skills/knowledge-manage/SKILL.md");
-const USAGE_GUARD: &[u8] = include_bytes!("../../../harness/skills/usage-guard/SKILL.md");
+const USAGE_MONITOR: &[u8] = include_bytes!("../../../harness/skills/usage-monitor/SKILL.md");
 const ADVISOR: &[u8] = include_bytes!("../../../harness/skills/advisor/SKILL.md");
 const UPDATE_HARNESS: &[u8] = include_bytes!("../../../harness/skills/product-update/SKILL.md");
 const MIGRATE_HARNESS: &[u8] =
@@ -403,6 +403,7 @@ pub fn retired_builtin_skill_names() -> Result<BTreeMap<String, String>, Project
         "team-execution",
         "multi-goal",
         "run",
+        "usage-guard",
     ]);
     if lifecycle_names != required_lifecycle {
         return Err(ProjectionError::new(
@@ -1394,9 +1395,18 @@ pub fn historical_localized_builtin_artifacts(
 /// Korean display names and descriptions published through `0.15.3` for Skills that were
 /// merged or reworded by the `0.16.0` consolidation.
 /// Korean text that 0.16.x shipped before 0.17.0 swapped the Apollon and Demeter roles
-/// (OV170-015). Installed 0.16.x Korean projections must still authenticate for update.
+/// (OV170-015) and renamed the usage monitor (OV170-255). Installed 0.16.x Korean projections
+/// must still authenticate for update.
 fn pre_0_17_korean_skill_text(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name {
+        "usage-guard" => (
+            "사용량 보호 관리",
+            "사용량 보호 기준과 현재 세션의 안전 상태를 확인하거나 바꿉니다.",
+        ),
+        "aither" => (
+            "아이테르",
+            "(aither) 사용량을 확인하고 사용량 보호 기준을 관리. 사용자가 aither, 아이테르, Aether, 에테르 중 하나를 부를 때만 사용.",
+        ),
         "apollon" => (
             "아폴론",
             "(apollon) 글을 쓰고 다듬으며 요청문과 프롬프트를 정리. 사용자가 apollon, 아폴론, Apollo, 아폴로 중 하나를 부를 때만 사용.",
@@ -1563,11 +1573,11 @@ fn localized_skill_text(
             "작업 저장·인계·재개",
             "(run) 기존 Hive 작업의 진행 상황 저장, 역할 인계 기록, 중단 뒤 재개. 옛 이름 run-checkpoint·run-handoff·run-resume.",
         ),
-        "usage-guard" => (
+        "usage-monitor" => (
             "Manage usage",
-            "Inspect or adjust usage safeguards for the current session.",
-            "사용량 보호 관리",
-            "사용량 보호 기준과 현재 세션의 안전 상태를 확인하거나 바꿉니다.",
+            "Inspect or adjust usage monitor settings for the current session.",
+            "사용량 모니터 관리",
+            "사용량 모니터 기준과 현재 세션의 안전 상태를 확인하거나 바꿉니다.",
         ),
         "advisor" => (
             "Read-Only Advisor (advisor)",
@@ -1742,14 +1752,14 @@ fn add_skill_resources(files: &mut BTreeMap<String, Vec<u8>>, host: Host, name: 
                 include_bytes!("../../../harness/skills/amend-directive/references/transplant.md"),
             ),
         ],
-        "usage-guard" => &[
+        "usage-monitor" => &[
             (
                 "references/control.md",
-                include_bytes!("../../../harness/skills/usage-guard/references/control.md"),
+                include_bytes!("../../../harness/skills/usage-monitor/references/control.md"),
             ),
             (
                 "references/sensors.md",
-                include_bytes!("../../../harness/skills/usage-guard/references/sensors.md"),
+                include_bytes!("../../../harness/skills/usage-monitor/references/sensors.md"),
             ),
         ],
         "knowledge-recall" => &[(
@@ -1911,8 +1921,8 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
         "knowledge-manage" => Some(include_bytes!(
             "../../../harness/skills/knowledge-manage/agents/openai.yaml"
         )),
-        "usage-guard" => Some(include_bytes!(
-            "../../../harness/skills/usage-guard/agents/openai.yaml"
+        "usage-monitor" => Some(include_bytes!(
+            "../../../harness/skills/usage-monitor/agents/openai.yaml"
         )),
         "advisor" => Some(include_bytes!(
             "../../../harness/skills/advisor/agents/openai.yaml"
@@ -2005,7 +2015,7 @@ fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 34] {
         ("knowledge-capture", KNOWLEDGE_CAPTURE),
         ("knowledge-recall", KNOWLEDGE_QUERY),
         ("knowledge-manage", KNOWLEDGE_MANAGE),
-        ("usage-guard", USAGE_GUARD),
+        ("usage-monitor", USAGE_MONITOR),
         ("advisor", ADVISOR),
         ("product-update", UPDATE_HARNESS),
         ("project-transition", MIGRATE_HARNESS),
@@ -2696,7 +2706,7 @@ fn action_for_skill(skill: &str) -> Option<LogicalAction> {
         | "orchestrator-cloud"
         | "overclock"
         | "wrap-up"
-        | "usage-guard"
+        | "usage-monitor"
         | "ship"
         | "amend-directive" => Some(LogicalAction::RunWork),
         "product-update" | "project-transition" | "project-refresh" => {
@@ -3509,7 +3519,7 @@ description: Inspect one local file without changing it.
                 "humanize-kor",
                 "prompt-refine",
                 "product-update",
-                "usage-guard",
+                "usage-monitor",
                 "knowledge-manage",
             ] {
                 assert!(first
@@ -3548,7 +3558,7 @@ description: Inspect one local file without changing it.
         let selected = vec![
             "user-setup".to_owned(),
             "product-update".to_owned(),
-            "usage-guard".to_owned(),
+            "usage-monitor".to_owned(),
         ];
 
         let projection =
@@ -3565,10 +3575,10 @@ description: Inspect one local file without changing it.
             ".agents/skills/user-setup/scripts/resolve-hive.ps1",
             ".agents/skills/product-update/SKILL.md",
             ".agents/skills/product-update/agents/openai.yaml",
-            ".agents/skills/usage-guard/SKILL.md",
-            ".agents/skills/usage-guard/agents/openai.yaml",
-            ".agents/skills/usage-guard/references/control.md",
-            ".agents/skills/usage-guard/references/sensors.md",
+            ".agents/skills/usage-monitor/SKILL.md",
+            ".agents/skills/usage-monitor/agents/openai.yaml",
+            ".agents/skills/usage-monitor/references/control.md",
+            ".agents/skills/usage-monitor/references/sensors.md",
             ".hive/config/active-skills.yml",
         ]);
         assert_eq!(
@@ -3586,12 +3596,12 @@ description: Inspect one local file without changing it.
                 .iter()
                 .map(|skill| skill.name.as_str())
                 .collect::<Vec<_>>(),
-            ["product-update", "usage-guard", "user-setup"]
+            ["product-update", "usage-monitor", "user-setup"]
         );
         for (name, expected_implicit) in [
             ("user-setup", true),
             ("product-update", true),
-            ("usage-guard", true),
+            ("usage-monitor", true),
         ] {
             let metadata = std::str::from_utf8(
                 projection
@@ -3874,6 +3884,8 @@ description: Inspect one local file without changing it.
             ("run-checkpoint", "athena"),
             ("run-handoff", "athena"),
             ("run-resume", "athena"),
+            // OV170-255.
+            ("usage-guard", "usage-monitor"),
         ];
         let all = embedded_catalog().expect("catalog").skills;
         for (old, owner) in retired {
@@ -4296,9 +4308,9 @@ description: Inspect one local file without changing it.
                 include_bytes!("../../../harness/skills/project-transition/SKILL.md").as_slice(),
             ),
             (
-                "usage-guard",
-                USAGE_GUARD,
-                include_bytes!("../../../harness/skills/usage-guard/SKILL.md").as_slice(),
+                "usage-monitor",
+                USAGE_MONITOR,
+                include_bytes!("../../../harness/skills/usage-monitor/SKILL.md").as_slice(),
             ),
         ];
         assert_projected_builtin_sources(expected);

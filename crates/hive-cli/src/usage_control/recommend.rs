@@ -5,12 +5,12 @@
 //! they asked for goes on. Without a current value there is no advice.
 
 use super::auto_mode::{judge_measured, required_windows, AutoView};
-use crate::usage_guard_tools::reading::{Limit, ToolReading};
-use crate::user_setup::{SelectedHost, UsageGuardPreferences};
-use hive_core::usage_guard::auto::{
+use crate::usage_tools::reading::{Limit, ToolReading};
+use crate::user_setup::{SelectedHost, UsageMonitorPreferences};
+use hive_core::usage_policy::auto::{
     AutoBlock, AutoDecision, AutoState, AutoWindow, Cadence, Pace, WindowEvaluation,
 };
-use hive_core::usage_guard::UNKNOWN_RESET_UNIX_SECONDS;
+use hive_core::usage_policy::UNKNOWN_RESET_UNIX_SECONDS;
 
 const WEEK_MINUTES: u32 = 10_080;
 const MONTH_MINUTES: u32 = 43_200;
@@ -173,14 +173,14 @@ pub(crate) fn recommend(decision: &AutoDecision, now: u64, korean: bool) -> Opti
 /// The advice for one tool's stored reading. A missing or old reading, a limit without a current
 /// reset time or a limit this host should report but did not gives none.
 pub(crate) fn recommend_reading(
-    guard: &UsageGuardPreferences,
+    prefs: &UsageMonitorPreferences,
     tool: SelectedHost,
     reading: Option<&ToolReading>,
     now: u64,
     korean: bool,
 ) -> Option<Recommendation> {
-    let reading = reading.filter(|reading| guard.projection_enabled() && !reading.stale(now))?;
-    let view = AutoView::from_preferences(guard, tool.as_str(), None, None);
+    let reading = reading.filter(|reading| prefs.projection_enabled() && !reading.stale(now))?;
+    let view = AutoView::from_preferences(prefs, tool.as_str(), None, None);
     let mut windows = Vec::new();
     for limit in Limit::ALL {
         let Some(value) = reading.limit(limit) else {

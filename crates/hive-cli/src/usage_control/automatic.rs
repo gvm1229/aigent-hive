@@ -6,7 +6,7 @@
 //! and measurement digest, valid for [`PERMIT_SECONDS`]. [`consume_automatic_permit`] spends it
 //! once; a changed policy, a passed minute, another session or a second use is refused.
 //!
-//! Rules on top of `hive usage enforce` (decision 32, design 7th round):
+//! Rules on top of `hive usage check` (decision 32, design 7th round):
 //! - Without a measurement (`hive.usage-observation-warning`) a run resume and a loop warn and
 //!   go on, as in every stable release; every other kind is refused, and so is every kind when
 //!   the measurement is damaged.
@@ -32,7 +32,7 @@ use super::{
 use crate::run::{FileSnapshot, PinnedTarget};
 use crate::usage;
 use hive_core::sha256_digest;
-use hive_core::usage_guard::relay::MeasurementTrust;
+use hive_core::usage_policy::relay::MeasurementTrust;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -145,10 +145,10 @@ pub(crate) struct PermitRecord {
     pub(crate) process_id: u32,
     pub(crate) policy_digest: String,
     pub(crate) measurement_digest: String,
-    /// The session-guard digest of the same check (policy and control records).
+    /// The session-policy digest of the same check (policy and control records).
     pub(crate) session_guard_digest: String,
     pub(crate) usage_code: String,
-    /// What `auto` allows; `None` when the user switched protection off.
+    /// What `auto` allows; `None` when the user switched the usage monitor off.
     pub(crate) allowed_slots: Option<u8>,
     /// `local`, `agent-relayed`, or `unmeasured` where nothing can measure (OV170-246).
     pub(crate) measurement_trust: Option<String>,
@@ -410,7 +410,7 @@ fn judge(
     }
     let goes_on = result.data.as_ref().is_some_and(|data| {
         // A damaged or foreign measurement is not a missing one.
-        data["guard_enabled"] == false
+        data["threshold_enabled"] == false
             || (request.kind.goes_on_unmeasured() && data["missing_measurement"] == true)
     });
     if result.code == "hive.usage-allowed" || (unmeasured && !goes_on) {
@@ -439,7 +439,7 @@ fn judge(
             | "hive.usage-observation-warning"
     ) {
         return Err(AdapterError::Safety(
-            "automatic dispatch requires configured current usage protection".to_owned(),
+            "automatic dispatch requires a current usage check".to_owned(),
         ));
     }
     if unmeasured && !goes_on && !unmeasurable {
@@ -464,7 +464,7 @@ fn judge(
     })
 }
 
-/// What the usage guard says for overclock (OV170-197): its stop, its slots and the
+/// What the usage monitor says for overclock (OV170-197): its automatic work limit, its slots and the
 /// measurement-trust limit that overclock keeps.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UsageView {
@@ -473,7 +473,7 @@ pub(crate) struct UsageView {
     pub(crate) stop: Option<(String, String)>,
     /// The `auto` state, such as `normal` or `small-only`; `None` without one.
     pub(crate) state: Option<String>,
-    /// The slots usage protection allows without overclock.
+    /// The slots the usage monitor allows without overclock.
     pub(crate) slots: Option<u8>,
     /// The measurement-trust limit: unknown pace or the structural exception.
     pub(crate) measurement_cap: Option<u8>,
@@ -539,7 +539,7 @@ impl AutomaticAuthorization {
     }
 }
 
-/// Overclock keeps these limits (design "사용량 보호와의 관계"): the structural exception's
+/// Overclock keeps these limits (design "사용량 모니터와의 관계"): the structural exception's
 /// cap, `unknown_pace_slots` when a limit's length is unknown, and the usual worker limit where
 /// nothing can measure (OV170-246). The smallest applies; `None`
 /// when none does. A relayed measurement adds none (OV170-244): the automatic check already
@@ -953,7 +953,7 @@ pub(crate) fn automatic_check_host(
     let config = read_effective_config(target, Some(user_root), None)?;
     if !config.target_class.is_configured()
         || config.preflight_disabled()
-        || config.enforcement_disabled()
+        || config.monitor_disabled()
     {
         return Ok(None);
     }

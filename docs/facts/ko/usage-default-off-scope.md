@@ -9,7 +9,7 @@ summary: "0.14.0 CLI 구현의 제한된 근거와 전체 운영체제·모델·
 tags: [guard, planning, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-core/src/preferences.rs#sha256:5d6906b407dfb17bab2214734cb0139e9ddd1685080d4fea4790c05cc3a542bf"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:adc3011d646b49d7bea956a3d5be720cf10ffbaad9feb7024fa16acf062556d7"
   - "repo:docs/decisions/interactive-cli-0.14.0.md#sha256:40e381b151d7da2535c5c2c0a956202e26edb23567a081f4782b6c420939baf7"
   - "repo:docs/plans/0.14.0-implementation.md#sha256:6156945bf5ddefbe7269030560097b261f3324ee77ae54b36df1940c80fb2160"
   - "repo:docs/research/cli-usage-settings-0.14.0.md#sha256:034834557a9dbd3d17cefec428610f01d8ee6b506510faa8ef2c03de2ca71cea"

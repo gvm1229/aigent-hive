@@ -76,7 +76,7 @@ question at once, and a step waiting only for a merge is the worker's or your ow
   refuses, is silent or unreachable, keep workers off its files and tell the user. Between passes
   keep a background `hive session slot watch` armed: it looks every 60 seconds without model use and
   ends on a new one; act, then rearm. If background ends cannot wake you, run `--once` each pass.
-- Writing slots: `claim` enforces the user's cap (default 3), cut by project and usage protection.
+- Writing slots: `claim` applies the user's cap (default 3), cut by project and by the usage monitor.
   Plus up to 2 uncounted read-only helpers. Never run `hive overclock on`; only the overclock Skill
   does, at the user's explicit request. While it is on, renew the lease as the overclock Skill says.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core logic

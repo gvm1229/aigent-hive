@@ -3,7 +3,7 @@
 //! target in `run.json` is moved into the past instead of waiting five hours.
 use super::*;
 use crate::usage_control::AutoView;
-use hive_core::usage_guard::auto::{WeeklyFloor, DEFAULT_AUTO_SETTINGS};
+use hive_core::usage_policy::auto::{WeeklyFloor, DEFAULT_AUTO_SETTINGS};
 
 struct Project {
     root: tempfile::TempDir,

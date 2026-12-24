@@ -1,6 +1,6 @@
 ---
 name: orchestrator-cloud
-description: "(orchestrator-cloud) Command worker sessions that run in the cloud: give each independent task to a cloud session or a task issue a cloud agent picks up, under the same worker cap, slot record, model table, usage protection and merge review as orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog."
+description: "(orchestrator-cloud) Command worker sessions that run in the cloud: give each independent task to a cloud session or a task issue a cloud agent picks up, under the same worker cap, slot record, model table, usage monitor and merge review as orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog."
 ---
 
 # Orchestrator (cloud)
@@ -38,7 +38,7 @@ run and claims no receipt or exactly-once launch.
 
 - Slots: `hive session slot claim` before every launch and `confirm-launch` after it, under the
   same worker cap. Cloud and local workers share one slot record and one cap.
-- Usage protection: the same `claim` decisions, refusals and lowered tiers; cloud sessions spend the
+- Usage monitor: the same `claim` decisions, refusals and lowered tiers; cloud sessions spend the
   same plan. On `hive.usage-relay-required`, do what `next_action` says, then `claim` again.
 - Models: `hive roster models` per task; pass its model and effort where the cloud tool takes one,
   and say so when it does not.

@@ -9,14 +9,14 @@ summary: "0.17.0부터 초기화는 알림만 전송, 재시작·만료 이전�
 tags: [reset, session, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:fdf9a1e086ed1bdd0baebfe5645cf72323af8ae90385bac456024c03ef72efe0"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:observe_usage#sha256:9925d28125da9d9d93f5cdf0043566bf937999851b08540bc4a5e9bc2f4c2d22"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:check_captured_inner#sha256:ddc723efa57e2f294d052ccbb5190aca3e4d5a4e9f541d1f4bf2d966c914a5ed"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:observe_usage#sha256:c02963bbacc6749edc29c30248ac9980fc7aaf8668cc6dd0f36ce84aeb968ff3"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:0a3f704f9f28d054b55b05efc81766ed8247e686f3f2054b618c2516792b6aa4"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observation_gap_monotonic#sha256:9c654546e8092c568a6d3c5029a7eb53edac2e9425f516963fb4ecdd3b762531"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observe_confirmed#sha256:0e27c3d8497d5cbdef2fbbe9ad91663a5a8303779cfaa5e3dea446784270d68d"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:record_query_after_start#sha256:565d6457a66bdd21eb6718113aef117711928616b7348b0de63804cec6bf0fb8"
-  - "repo:crates/hive-core/src/usage_guard.rs#fn:detect_usage_reset#sha256:8a0c5ee9bfbcda062387b8880dfb7aaf5495db6084ed4ab96e766d863c0d27f5"
-  - "repo:crates/hive-core/src/usage_guard.rs#fn:official_recovery_signal#sha256:9be3db1cbda479edb89c17cbafb26b2b0d92c2e8a046fe3ff478ec05516b7364"
+  - "repo:crates/hive-core/src/usage_policy.rs#fn:detect_usage_reset#sha256:8a0c5ee9bfbcda062387b8880dfb7aaf5495db6084ed4ab96e766d863c0d27f5"
+  - "repo:crates/hive-core/src/usage_policy.rs#fn:official_recovery_signal#sha256:9be3db1cbda479edb89c17cbafb26b2b0d92c2e8a046fe3ff478ec05516b7364"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:3dce4e8783d5cfe01ec514a83ec58ff158a994ca4d0bda548fd6763ae7c3a52f"
   - "repo:docs/guides/installed-usage-guard.md#sha256:89adc9098c04e8d08b88926a8a1b340eca2ae0a869b2dc4c21cbe3dc700c1da7"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"

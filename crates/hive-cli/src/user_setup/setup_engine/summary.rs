@@ -211,21 +211,21 @@ pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult
             "sensor_queries",
         ],
     );
-    let guard = stored
-        .get("usage_guard")
+    let prefs = stored
+        .get("usage_monitor")
         .or_else(|| data.get("stored_usage_policy"))
-        .or_else(|| data.get("usage_guard"))
+        .or_else(|| data.get("usage_monitor"))
         .unwrap_or(&Value::Null);
     summary["stored_usage_policy"] = pick(
-        guard,
+        prefs,
         &[
-            "enforcement_enabled",
+            "monitor_enabled",
             "warnings_enabled",
             "stop_remaining_percent",
             "preflight",
             "midway",
             "enabled",
-            "quota_reset_guard_enabled",
+            "quota_reset_enabled",
         ],
     );
     result.changed_paths.clear();

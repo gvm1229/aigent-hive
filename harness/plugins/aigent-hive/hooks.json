@@ -55,7 +55,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "hive usage-guard hook --host antigravity --event PreToolUse --stdin-json",
+            "command": "hive usage monitor hook --host antigravity --event PreToolUse --stdin-json",
             "timeout": 10
           }
         ]

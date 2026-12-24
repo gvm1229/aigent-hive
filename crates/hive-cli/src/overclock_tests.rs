@@ -141,8 +141,8 @@ fn oc_2_overclock_lifts_the_setting_and_auto_count_limits() {
     let repo = ready();
     let on = turn_on(&repo, &[]);
     assert_eq!(on["data"]["workers"]["setting_cap"], 3, "{on}");
-    assert_eq!(on["data"]["workers"]["usage_guard_state"], "large-now");
-    assert_eq!(on["data"]["workers"]["usage_guard_slots"], 3);
+    assert_eq!(on["data"]["workers"]["usage_monitor_state"], "large-now");
+    assert_eq!(on["data"]["workers"]["usage_monitor_slots"], 3);
     assert!(on["data"]["workers"]["measurement_cap"].is_null(), "{on}");
     assert!(on["data"]["workers"]["effective_cap"].is_null(), "{on}");
     assert_eq!(claims(&repo, 1, 6), ["hive.slot-claimed"; 6]);
@@ -163,7 +163,7 @@ fn oc_2a_the_pacing_slot_count_is_lifted() {
     assert_eq!(code(&small("w-1")), "hive.slot-claimed");
     assert_eq!(code(&small("w-2")), "hive.slot-usage-limit");
     let on = turn_on(&repo, &[]);
-    assert_eq!(on["data"]["workers"]["usage_guard_state"], "defer-large");
+    assert_eq!(on["data"]["workers"]["usage_monitor_state"], "defer-large");
     assert_eq!(code(&small("w-2")), "hive.slot-claimed");
 }
 
@@ -224,7 +224,7 @@ fn oc_2f_overclock_lifts_the_three_slots_of_a_fresh_relay() {
     forget_local_measurement(&repo);
     relay(&repo, *START);
     let on = turn_on(&repo, &[]);
-    assert_eq!(on["data"]["workers"]["usage_guard_slots"], 3, "{on}");
+    assert_eq!(on["data"]["workers"]["usage_monitor_slots"], 3, "{on}");
     assert!(on["data"]["workers"]["measurement_cap"].is_null(), "{on}");
     assert!(on["data"]["workers"]["effective_cap"].is_null(), "{on}");
     for task in ["w-1", "w-2", "w-3", "w-4", "w-5"] {
@@ -454,7 +454,7 @@ fn oc_9_and_10_the_disk_floor_and_a_failed_measurement_end_it() {
 }
 
 #[test]
-fn oc_11_every_usage_guard_stop_ends_it() {
+fn oc_11_every_usage_monitor_stop_ends_it() {
     // The auto stop state (wait-reset) is OC-2c.
     for (windows, refusal) in [
         (

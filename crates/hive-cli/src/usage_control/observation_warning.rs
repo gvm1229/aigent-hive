@@ -1,7 +1,7 @@
 //! A failed or missing measurement warns and never blocks (OV160-013 U1, ADR-0032).
 use super::{
-    capture_failure::CaptureFailure, missing_window_labels, ActionResult, EnforcementTrace,
-    Evidence, InstalledUsageConfig, SessionBinding, TurnObservation,
+    capture_failure::CaptureFailure, missing_window_labels, ActionResult, Evidence,
+    InstalledUsageConfig, PolicyTrace, SessionBinding, TurnObservation,
 };
 use hive_core::sha256_digest;
 use serde_json::json;
@@ -10,7 +10,7 @@ pub(super) fn result(
     config: &InstalledUsageConfig,
     binding: &SessionBinding,
     observation: &TurnObservation,
-    trace: &EnforcementTrace,
+    trace: &PolicyTrace,
 ) -> ActionResult {
     ActionResult {
         schema_version: 1,
@@ -27,9 +27,9 @@ pub(super) fn result(
         }],
         next_action: None,
         data: Some(
-            json!({"policy_schema_version":2,"policy_evaluated":true,"enforcement_enabled":true,
-            "guard_enabled":config.policy.is_some() || config.guard_enabled,
-            "enforced":false,"observation_required":true,"observation_available":false,"observation_failure":"warn",
+            json!({"policy_schema_version":2,"policy_evaluated":true,"monitor_enabled":true,
+            "threshold_enabled":config.policy.is_some() || config.threshold_enabled,
+            "evaluated":false,"observation_required":true,"observation_available":false,"observation_failure":"warn",
             "attempted_at":observation.measured_at,"host_scope":binding.host_scope,"session_id_digest":binding.session_digest,
             "process_id":binding.process_id,"threshold_remaining_percent":config.threshold,"policy_digest":trace.policy_digest,
             "scope":"automatic-dispatch-preflight","authorizes_dispatch":false}),

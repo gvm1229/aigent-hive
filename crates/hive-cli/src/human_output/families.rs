@@ -119,16 +119,16 @@ fn monitor_details(data: &Value, language: InterfaceLanguage, out: &mut String) 
         (_, true) => "알 수 없음",
         (other, false) => other,
     };
-    let running = label_for(ko, "감시 프로그램 실행 중", "Monitor running");
-    let verified = label_for(ko, "실제 감시 확인", "Monitoring verified");
+    let running = label_for(ko, "백그라운드 측정 실행 중", "Background measurement running");
+    let verified = label_for(ko, "실제 측정 확인", "Measurement verified");
     let reading = label_for(ko, "사용량 읽기 상태", "Usage reading");
+    let tools = crate::usage_tools::status_summary(&data["usage_tools"], ko);
+    if !tools.is_empty() {
+        let _ = write!(out, "\n{tools}");
+    }
     let _ = write!(out, "\n{running}: {}", yes_no(&data["controller_alive"]));
     let _ = write!(out, "\n{verified}: {}", yes_no(&data["monitoring_verified"]));
     let _ = write!(out, "\n{reading}: {health}");
-    let reminder = &data["wrap_up_reminder"]["claude"];
-    if let Some(line) = crate::usage_monitor::reminder::status_line(reminder, ko) {
-        let _ = write!(out, "\nClaude Code {line}");
-    }
 }
 
 fn effective_settings(settings: &Value, language: InterfaceLanguage, out: &mut String) {
@@ -156,10 +156,10 @@ fn effective_settings(settings: &Value, language: InterfaceLanguage, out: &mut S
             format!("{} ({})", on_off(&settings["wiki_enabled"]), text("wiki_language")),
         ),
         (
-            label_for(ko, "사용량 보호", "Usage protection"),
+            label_for(ko, "사용량 모니터", "Usage monitor"),
             format!(
                 "{} ({} {}%)",
-                on_off(&settings["usage_guard_enabled"]),
+                on_off(&settings["usage_monitor_enabled"]),
                 if counts_used {
                     label_for(ko, "사용한 양 기준", "stop at used")
                 } else {
@@ -456,7 +456,7 @@ fn storage_name(category: &str, ko: bool) -> &'static str {
         ("index", false) => "Search index",
         ("knowledge", true) => "저장한 지식",
         ("knowledge", false) => "Saved knowledge",
-        ("monitor-binaries", true) => "사용량 감시 프로그램",
+        ("monitor-binaries", true) => "백그라운드 측정 프로그램",
         ("monitor-binaries", false) => "Usage monitor programs",
         ("backups", true) => "백업",
         ("backups", false) => "Backups",

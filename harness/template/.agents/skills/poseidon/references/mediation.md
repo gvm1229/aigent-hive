@@ -83,7 +83,7 @@ The policy file names the message and, under `policy`, binds the role, provider,
   receipt. A reviewer on the builder's provider runs in a fresh context; another provider the
   user selected is preferred when the reviewer resolves there. No flow stops for lack of one.
 - `hive msg flow status|advance --flow <id>` reads or moves a flow from Hive records only.
-- Creating a step is automatic work: in a Hive project with usage protection, `flow start`,
+- Creating a step is automatic work: in a Hive project with the usage monitor on, `flow start`,
   `flow advance`, `flow requeue` and `msg ack` need `--session-id <id> --process-id <pid>` of the
   host session. Without them, or when the usage check refuses, nothing is queued; report the
   code and retry `flow advance` with the session once usage allows it.

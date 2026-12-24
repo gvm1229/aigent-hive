@@ -906,6 +906,20 @@ pub(crate) fn before_roster_rename(user_root: &Path) -> Result<Option<PathBuf>, 
         .map_err(|error| error.message().to_owned())
 }
 
+/// A verified copy of the user settings taken before Hive moves them to the current usage
+/// monitor names (OV170-255).
+pub(crate) fn before_usage_names(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "usage-names",
+                vec![PathBuf::from(".hive/config/user-setup.yml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
 /// A verified copy taken before Hive edits one host settings file after the user's approval.
 pub(crate) fn before_host_settings_change(
     user_root: &Path,
@@ -1065,7 +1079,7 @@ mod tests {
     fn a_default_restore_leaves_state_and_product_files_alone() {
         let (_temporary, user, root) = seeded();
         let stale = [
-            ".hive/runtime/usage-guard/halt.json",
+            ".hive/runtime/usage-readings/halt.json",
             ".hive/claims/old.json",
             ".hive/guides/guide.md",
         ];

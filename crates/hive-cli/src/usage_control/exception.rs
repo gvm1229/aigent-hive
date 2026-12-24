@@ -10,13 +10,13 @@
 //! and every report names the "사용량 미확인 상태" (usage unconfirmed) state.
 //!
 //! The verdict uses only what the host reported: the `measurement_class` that
-//! `hive usage enforce` derives from the sensor (`no-measurement-target`). A temporary failure,
+//! `hive usage check` derives from the sensor (`no-measurement-target`). A temporary failure,
 //! an old measurement or an unconfirmed environment (Team, Enterprise, Antigravity IDE) is never
 //! an exception, and neither is a desktop subscription account, which relays real values.
 //!
 //! The record lives under the user root (`.hive/runtime/usage-exceptions/`), bound to the host
 //! session, its process and the policy digest. It ends on expiry (12 hours by default,
-//! `usage_guard.structural_exception_hours` 1–24), a policy change, a measurement that arrives,
+//! `usage_monitor.structural_exception_hours` 1–24), a policy change, a measurement that arrives,
 //! or `hive usage exception revoke`. A damaged or missing record grants nothing.
 
 use super::{
@@ -223,8 +223,8 @@ impl Caller<'_> {
 }
 
 fn hours(user_root: &Path) -> u8 {
-    crate::usage_guard_tools::load_config(user_root)
-        .and_then(|config| config.usage_guard.structural_exception_hours)
+    crate::usage_tools::load_config(user_root)
+        .and_then(|config| config.usage_monitor.structural_exception_hours)
         .filter(|hours| (1..=24).contains(hours))
         .unwrap_or(DEFAULT_HOURS)
 }
@@ -266,14 +266,14 @@ fn ended_reason(
     None
 }
 
-/// Send one `usage-guard` route notice; the outcome is reported, never retried.
+/// Send one `usage-monitor` route notice; the outcome is reported, never retried.
 fn notify(
     config: &InstalledUsageConfig,
     event: StructuralExceptionEvent,
     record: &ExceptionRecord,
     reason: &str,
 ) -> &'static str {
-    let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
+    let (enabled, channel) = config.discord_route(DiscordCategory::UsageMonitor);
     crate::discord::notify_content(
         enabled,
         channel,

@@ -235,7 +235,7 @@ fn with_model_family(host: &str, answer: &select::Answer) -> Value {
     } else {
         &answer.model.value
     };
-    if let Some(family) = hive_core::usage_guard::auto::model_family(host, model) {
+    if let Some(family) = hive_core::usage_policy::auto::model_family(host, model) {
         value["model_family"] = json!(family);
     }
     value

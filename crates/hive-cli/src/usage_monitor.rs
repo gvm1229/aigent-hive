@@ -46,7 +46,7 @@ const CONFIG: &str = ".hive/runtime/usage-monitor/config.json";
 const STATE: &str = ".hive/runtime/usage-monitor/state.json";
 const STARTUP: &str = ".hive/runtime/usage-monitor/startup.json";
 
-const HELP: &str = "hive usage monitor preview|enable|disable|status --user-root <dir> [--confirm <preview-digest>] [--output json]\n";
+const HELP: &str = "hive usage monitor preview|enable|disable --user-root <dir> [--confirm <preview-digest>] [--output json]\n";
 
 // Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
 // long-running monitor must ignore instead of failing.
@@ -335,12 +335,15 @@ pub(crate) fn quiesce_for_uninstall(
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.is_empty() || args == ["--help"] {
-        print!("{HELP}{}", reminder::USAGE);
+        print!("{}{HELP}{}", crate::usage_tools::USAGE, reminder::USAGE);
         return ExitCode::SUCCESS;
     }
     match args[0].as_str() {
         "remind" => return reminder::remind(&args[1..]),
         "continue" => return reminder::go_on(&args[1..]),
+        "hook" => return crate::usage_tools::run_hook(&args[1..]),
+        "set" => return emit_action_result(&crate::usage_tools::run_set(&args[1..])),
+        "status" => return emit_action_result(&run_status(&args[1..])),
         _ => {}
     }
     let result = parse_and_run(args);
@@ -352,13 +355,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             "usage monitor command completed",
             Some(data),
         ),
-        Err(e) => response(
-            e.status(),
-            e.exit_code(),
-            "hive.usage-monitor-blocked",
-            e.message(),
-            None,
-        ),
+        Err(e) => failed(&e, None),
     };
     if result.exit_code == 0
         && matches!(args.first().map(String::as_str), Some("enable" | "disable"))
@@ -400,13 +397,32 @@ fn response(
 
 fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
     let action = args.first().map_or("", String::as_str);
-    if !matches!(action, "preview" | "enable" | "disable" | "status" | "run") {
+    if !matches!(action, "preview" | "enable" | "disable" | "run") {
         return Err(AdapterError::Input(HELP.into()));
     }
-    let mut root = None;
     let mut confirm = None;
+    let root = monitor_root(&args[1..], &mut confirm)?;
+    if (action == "enable") != confirm.is_some() {
+        return Err(error("monitor confirmation does not match action"));
+    }
+    root.read_required(Path::new(".hive/config/user-setup.yml"), 65536)?;
+    match action {
+        "preview" => preview(root.requested_path()),
+        "enable" => enable(&root, confirm.as_deref().unwrap_or_default()),
+        "disable" => disable(&root),
+        "run" => controller(&root),
+        _ => unreachable!(),
+    }
+}
+
+/// The user root the options name, and the `--confirm` value if there is one.
+fn monitor_root(
+    args: &[String],
+    confirm: &mut Option<String>,
+) -> Result<PinnedTarget, AdapterError> {
+    let mut root = None;
     let mut output = false;
-    let mut index = 1;
+    let mut index = 0;
     while index < args.len() {
         let option = args[index].as_str();
         let value = args
@@ -414,7 +430,7 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
             .ok_or_else(|| AdapterError::Input("missing monitor option value".into()))?;
         match option {
             "--user-root" if root.is_none() => root = Some(PathBuf::from(value)),
-            "--confirm" if confirm.is_none() => confirm = Some(value.as_str()),
+            "--confirm" if confirm.is_none() => *confirm = Some(value.clone()),
             "--output" if !output && value == "json" => output = true,
             _ => {
                 return Err(AdapterError::Input(
@@ -424,24 +440,68 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
         }
         index += 2;
     }
-    if (action == "enable") != confirm.is_some() {
-        return Err(error("monitor confirmation does not match action"));
-    }
     let root_path = match root {
         Some(path) => path,
         None => crate::user_install::resolve_user_root_path().map_err(AdapterError::Input)?,
     };
     crate::user_install::reject_dot_hive_user_root(&root_path).map_err(AdapterError::Input)?;
-    let root = PinnedTarget::open_usage(&root_path)?;
-    root.read_required(Path::new(".hive/config/user-setup.yml"), 65536)?;
-    match action {
-        "preview" => preview(root.requested_path()),
-        "status" => monitor_status(&root),
-        "enable" => enable(&root, confirm.unwrap_or_default()),
-        "disable" => disable(&root),
-        "run" => controller(&root),
-        _ => unreachable!(),
+    PinnedTarget::open_usage(&root_path)
+}
+
+/// `hive usage monitor status`: each tool's reading and floors, and the background measurement.
+/// Damaged background records fail the command but never hide the tools' part.
+fn run_status(args: &[String]) -> ActionResult {
+    let refresh = args.iter().any(|argument| argument == "--refresh");
+    let rest = args
+        .iter()
+        .filter(|argument| *argument != "--refresh")
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut confirm = None;
+    let root = match monitor_root(&rest, &mut confirm) {
+        Ok(root) if confirm.is_none() => root,
+        Ok(_) => return failed(&error("monitor confirmation does not match action"), None),
+        Err(failure) => return failed(&failure, None),
+    };
+    let tools = crate::usage_tools::report(root.requested_path(), refresh);
+    if tools["configured"] != true {
+        let mut result = response(
+            "success",
+            0,
+            "hive.usage-monitor-not-configured",
+            if crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko {
+                "전역 Hive 설정이 없어 사용량을 확인할 도구가 없음"
+            } else {
+                "no global Hive setup, so there is no tool whose usage Hive checks"
+            },
+            Some(json!({ "usage_tools": tools })),
+        );
+        result.next_action = Some("hive setup --scope user --section usage".to_owned());
+        return result;
     }
+    match monitor_status(&root) {
+        Ok(mut data) => {
+            data["usage_tools"] = tools;
+            response(
+                "success",
+                0,
+                "hive.usage-monitor-complete",
+                "usage monitor command completed",
+                Some(data),
+            )
+        }
+        Err(failure) => failed(&failure, Some(json!({ "usage_tools": tools }))),
+    }
+}
+
+fn failed(failure: &AdapterError, data: Option<Value>) -> ActionResult {
+    response(
+        failure.status(),
+        failure.exit_code(),
+        "hive.usage-monitor-failed",
+        failure.message(),
+        data,
+    )
 }
 
 fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
@@ -508,7 +568,7 @@ fn codex_usage_windows(root: &PinnedTarget) -> Value {
         .flatten()
         .and_then(|bytes| crate::user_setup::parse_and_validate_installed_config(&bytes).ok())
         .map_or(Value::Null, |config| {
-            crate::usage_control::host_window_summary(&config.usage_guard, "codex")
+            crate::usage_control::host_window_summary(&config.usage_monitor, "codex")
         })
 }
 
@@ -1024,11 +1084,7 @@ fn record_sample(
 ) -> (bool, bool) {
     // Its store and any Discord notice run on their own thread, never delaying the heartbeat.
     let reading = measured.snapshots.as_ref().ok().and_then(|snapshots| {
-        crate::usage_guard_tools::reading::from_core_snapshots(
-            "codex",
-            "codex-app-server",
-            snapshots,
-        )
+        crate::usage_tools::reading::from_core_snapshots("codex", "codex-app-server", snapshots)
     });
     let result = with_state(root, |state| {
         state.query_elapsed_ms = Some(elapsed);
@@ -1038,7 +1094,7 @@ fn record_sample(
     if let Some(reading) = reading {
         let user_root = root.requested_path().to_path_buf();
         thread::spawn(move || {
-            crate::usage_guard_tools::record_reading_and_notify(&user_root, &reading);
+            crate::usage_tools::record_reading_and_notify(&user_root, &reading);
         });
     }
     result
@@ -1271,14 +1327,14 @@ mod tests {
     }
 
     fn opted_in_user_policy() -> Value {
-        let mut guard = serde_json::to_value(hive_core::preferences::UsageProtection::from_legacy(
-            true, true, true,
-        ))
+        let mut prefs = serde_json::to_value(
+            hive_core::preferences::UsageMonitorPolicy::from_legacy(true, true, true),
+        )
         .unwrap();
-        guard["stop_remaining_percent"] = json!(20);
+        prefs["stop_remaining_percent"] = json!(20);
         json!({"schema_version":2,"interface_language":"en","wiki":{"language":"en"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":guard})
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":prefs})
     }
 
     #[test]
@@ -1289,8 +1345,8 @@ mod tests {
         let mut config = opted_in_user_policy();
         let root = PinnedTarget::open_usage(directory.path()).unwrap();
         for (master, midway) in [(false, true), (true, false)] {
-            config["usage_guard"]["enforcement_enabled"] = json!(master);
-            config["usage_guard"]["midway"]["enabled"] = json!(midway);
+            config["usage_monitor"]["monitor_enabled"] = json!(master);
+            config["usage_monitor"]["midway"]["enabled"] = json!(midway);
             std::fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
             assert!(usage_policy_disabled(&root).unwrap());
             assert_eq!(
@@ -1300,7 +1356,7 @@ mod tests {
             assert!(enable(&root, "unconfirmed").is_err());
             assert!(!directory.path().join(".hive/runtime").exists());
         }
-        config["usage_guard"]["midway"]["enabled"] = json!(true);
+        config["usage_monitor"]["midway"]["enabled"] = json!(true);
         std::fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
         assert!(!usage_policy_disabled(&root).unwrap());
         std::fs::write(&path, "broken: policy").unwrap();

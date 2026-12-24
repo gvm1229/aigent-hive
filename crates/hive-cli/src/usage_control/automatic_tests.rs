@@ -4,7 +4,7 @@
 use super::super::auto_mode::tests::{
     arguments, capture, capture_aged, fixture, now, Fixture, SESSION,
 };
-use super::super::{enforce, relay};
+use super::super::{check, relay};
 use super::*;
 use std::fs;
 
@@ -76,7 +76,7 @@ fn owner<'a>(
 fn set_stop_percent(fixture: &Fixture, percent: u8) {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["stop_remaining_percent"] = json!(percent);
+    config["usage_monitor"]["stop_remaining_percent"] = json!(percent);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 
@@ -86,7 +86,7 @@ fn set_stop_percent(fixture: &Fixture, percent: u8) {
 #[test]
 fn forty_nine_a_missing_measurement_warns_old_paths_and_refuses_the_others() {
     let fixture = fixture(None);
-    let direct = enforce(&arguments(&fixture)).unwrap();
+    let direct = check(&arguments(&fixture)).unwrap();
     assert_eq!(direct.code, "hive.usage-observation-warning");
     let mut issued = 0;
     for kind in AutomaticKind::ALL {
@@ -132,14 +132,14 @@ fn um_2_every_kind_is_refused_at_a_threshold() {
 fn fifty_a_typed_request_pass_never_covers_its_delegation() {
     let fixture = fixture(None);
     capture(fixture.project.path(), HEALTHY);
-    let direct = enforce(&arguments(&fixture)).unwrap();
+    let direct = check(&arguments(&fixture)).unwrap();
     assert_eq!(direct.code, "hive.usage-allowed");
     assert_eq!(permits(&fixture), 0, "a typed request issues no permit");
     let first = authorize(&fixture, AutomaticKind::Delegation, "handoff-1").unwrap();
     assert!(first.permit.is_some());
     assert_eq!(permits(&fixture), 1);
     capture_aged(fixture.project.path(), HEALTHY, 121);
-    let direct = enforce(&arguments(&fixture)).unwrap();
+    let direct = check(&arguments(&fixture)).unwrap();
     assert_eq!(direct.code, "hive.usage-observation-warning");
     assert_eq!(
         refusal_code(authorize(&fixture, AutomaticKind::Delegation, "handoff-2")),

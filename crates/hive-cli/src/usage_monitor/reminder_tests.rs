@@ -20,7 +20,7 @@ fn home_with(language: &str, reminder: &str) -> tempfile::TempDir {
     fs::write(
         config.join("user-setup.yml"),
         format!(
-            "schema_version: 1\ninterface_language: {language}\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\n  - antigravity\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n{reminder}"
+            "schema_version: 1\ninterface_language: {language}\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\n  - antigravity\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n{reminder}"
         ),
     )
     .unwrap();
@@ -371,7 +371,7 @@ fn ui_6_korean_and_english_wording() {
         en.contains("2.5% left") && en.contains("end this turn"),
         "{en}"
     );
-    for tool in crate::usage_guard_tools::TOOLS {
+    for tool in crate::usage_tools::TOOLS {
         for (paid, ko_words, en_words) in [
             (Some(true), "쓰이는 중", "are being used now"),
             (None, "쓰일 수 있음", "may be in use now"),

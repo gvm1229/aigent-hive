@@ -1,11 +1,11 @@
 //! Read v1 selections without changing their meaning; write the selected policy version.
 
-use super::{DiscordGuardPreferences, SelectedHost};
-use crate::usage_guard_tools::reading::Limit;
+use super::{DiscordNoticePreferences, SelectedHost};
+use crate::usage_tools::reading::Limit;
 use hive_core::preferences::{
-    HostUsageWindows, MidwayPreferences, PreflightPreferences, ToolUsageLimits, UsageProtection,
+    HostUsageWindows, MidwayPreferences, PreflightPreferences, ToolUsageLimits, UsageMonitorPolicy,
 };
-use hive_core::usage_guard::auto::{
+use hive_core::usage_policy::auto::{
     AutoOverrides, AutoSettings, FloorSource, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -14,15 +14,15 @@ use std::collections::BTreeMap;
 // Each bool is a stored setting with its own wire key, not a state machine.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct UsageGuardPreferences {
+pub(crate) struct UsageMonitorPreferences {
     // These two fields retain the original v1 declarations. V2 callers use the policy methods.
     pub(crate) enabled: bool,
-    pub(crate) quota_reset_guard_enabled: bool,
-    pub(crate) policy: Option<UsageProtection>,
+    pub(crate) quota_reset_enabled: bool,
+    pub(crate) policy: Option<UsageMonitorPolicy>,
     pub(crate) stop_remaining_percent: u8,
     pub(crate) codexbar_fallback_enabled: bool,
     pub(crate) popup_enabled: Option<bool>,
-    pub(crate) discord: DiscordGuardPreferences,
+    pub(crate) discord: DiscordNoticePreferences,
     pub(crate) project_overrides: BTreeMap<String, u8>,
     /// Per-host window choices. A host without an entry keeps the single legacy threshold.
     pub(crate) host_windows: BTreeMap<SelectedHost, HostUsageWindows>,
@@ -78,9 +78,9 @@ struct WirePreferences {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     popup_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    quota_reset_guard_enabled: Option<bool>,
+    quota_reset_enabled: Option<bool>,
     #[serde(default)]
-    discord: DiscordGuardPreferences,
+    discord: DiscordNoticePreferences,
     #[serde(default)]
     project_overrides: BTreeMap<String, u8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -88,7 +88,7 @@ struct WirePreferences {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tools: BTreeMap<SelectedHost, ToolUsageLimits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    enforcement_enabled: Option<bool>,
+    monitor_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     warnings_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,24 +109,24 @@ struct WirePreferences {
     wrap_up_reminder: Option<WrapUpReminder>,
 }
 
-impl<'de> Deserialize<'de> for UsageGuardPreferences {
+impl<'de> Deserialize<'de> for UsageMonitorPreferences {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = WirePreferences::deserialize(deserializer)?;
         let policy = match (
-            wire.enforcement_enabled,
+            wire.monitor_enabled,
             wire.warnings_enabled,
             wire.preflight,
             wire.midway,
         ) {
             (None, None, None, None) => None,
-            (Some(enforcement_enabled), Some(warnings_enabled), Some(preflight), Some(midway)) => {
-                if wire.enabled.is_some() || wire.quota_reset_guard_enabled.is_some() {
+            (Some(monitor_enabled), Some(warnings_enabled), Some(preflight), Some(midway)) => {
+                if wire.enabled.is_some() || wire.quota_reset_enabled.is_some() {
                     return Err(serde::de::Error::custom(
                         "usage preferences cannot mix v1 flags with a v2 policy",
                     ));
                 }
-                Some(UsageProtection {
-                    enforcement_enabled,
+                Some(UsageMonitorPolicy {
+                    monitor_enabled,
                     warnings_enabled,
                     preflight,
                     midway,
@@ -139,8 +139,8 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             }
         };
         if let Some(slots) = wire.relayed_max_slots {
-            hive_core::usage_guard::relay::validate_relayed_max_slots(slots).map_err(|_| {
-                serde::de::Error::custom("usage_guard.relayed_max_slots must be 1, 2 or 3")
+            hive_core::usage_policy::relay::validate_relayed_max_slots(slots).map_err(|_| {
+                serde::de::Error::custom("usage_monitor.relayed_max_slots must be 1, 2 or 3")
             })?;
         }
         if wire
@@ -148,7 +148,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             .is_some_and(|hours| !(1..=24).contains(&hours))
         {
             return Err(serde::de::Error::custom(
-                "usage_guard.structural_exception_hours must be 1 to 24",
+                "usage_monitor.structural_exception_hours must be 1 to 24",
             ));
         }
         if let Some(auto) = &wire.auto {
@@ -163,7 +163,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             .any(|percent| !(1..=99).contains(percent))
         }) {
             return Err(serde::de::Error::custom(
-                "usage_guard.wrap_up_reminder percentages must be 1 to 99",
+                "usage_monitor.wrap_up_reminder percentages must be 1 to 99",
             ));
         }
         let popup_enabled = wire
@@ -171,7 +171,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             .or_else(|| policy.is_some().then_some(false));
         Ok(Self {
             enabled: wire.enabled.unwrap_or(false),
-            quota_reset_guard_enabled: wire.quota_reset_guard_enabled.unwrap_or(true),
+            quota_reset_enabled: wire.quota_reset_enabled.unwrap_or(true),
             policy,
             stop_remaining_percent: wire.stop_remaining_percent,
             codexbar_fallback_enabled: wire.codexbar_fallback_enabled,
@@ -188,25 +188,19 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
     }
 }
 
-impl Serialize for UsageGuardPreferences {
+impl Serialize for UsageMonitorPreferences {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         WirePreferences {
             enabled: self.policy.is_none().then_some(self.enabled),
             stop_remaining_percent: self.stop_remaining_percent,
             codexbar_fallback_enabled: self.codexbar_fallback_enabled,
             popup_enabled: self.popup_enabled,
-            quota_reset_guard_enabled: self
-                .policy
-                .is_none()
-                .then_some(self.quota_reset_guard_enabled),
+            quota_reset_enabled: self.policy.is_none().then_some(self.quota_reset_enabled),
             discord: self.discord.clone(),
             project_overrides: self.project_overrides.clone(),
             host_windows: self.host_windows.clone(),
             tools: self.tools.clone(),
-            enforcement_enabled: self
-                .policy
-                .as_ref()
-                .map(|policy| policy.enforcement_enabled),
+            monitor_enabled: self.policy.as_ref().map(|policy| policy.monitor_enabled),
             warnings_enabled: self.policy.as_ref().map(|policy| policy.warnings_enabled),
             preflight: self.policy.as_ref().map(|policy| policy.preflight.clone()),
             midway: self.policy.as_ref().map(|policy| policy.midway.clone()),
@@ -219,12 +213,12 @@ impl Serialize for UsageGuardPreferences {
     }
 }
 
-impl UsageGuardPreferences {
+impl UsageMonitorPreferences {
     /// The legacy projection flag represents the overall v2 choice, not one check.
     pub(crate) fn projection_enabled(&self) -> bool {
         self.policy
             .as_ref()
-            .map_or(self.enabled, |policy| policy.enforcement_enabled)
+            .map_or(self.enabled, |policy| policy.monitor_enabled)
     }
     pub(crate) fn threshold_enabled(&self) -> bool {
         self.policy.as_ref().map_or(self.enabled, |policy| {
@@ -236,7 +230,7 @@ impl UsageGuardPreferences {
         self.wrap_up_reminder.clone().unwrap_or_default()
     }
 
-    /// Whether the saved thresholds limit automatic work: protection and a threshold check are on.
+    /// Whether the saved thresholds limit automatic work: the monitor and a threshold check are on.
     pub(crate) fn thresholds_enabled(&self) -> bool {
         self.projection_enabled()
             && (self.threshold_enabled()
@@ -252,8 +246,8 @@ impl UsageGuardPreferences {
         if !self.thresholds_enabled() {
             return None;
         }
-        let tool = crate::usage_guard_tools::parse_tool(host)?;
-        crate::usage_guard_tools::effective_limits(self, tool)
+        let tool = crate::usage_tools::parse_tool(host)?;
+        crate::usage_tools::effective_limits(self, tool)
             .floor(limit)
             .map(|percent| percent.max(project_raise.unwrap_or(0)))
     }
@@ -263,7 +257,7 @@ impl UsageGuardPreferences {
         self.threshold(host, Limit::FiveHour, project_raise)
     }
 
-    /// One host's `auto` settings: defaults, then `usage_guard.auto`, then the tool's own.
+    /// One host's `auto` settings: defaults, then `usage_monitor.auto`, then the tool's own.
     pub(crate) fn auto_settings(&self, host: &str) -> AutoSettings {
         let global = DEFAULT_AUTO_SETTINGS.with(&self.auto.unwrap_or_default());
         self.tool_auto(host)
@@ -335,42 +329,42 @@ mod tests {
 
     #[test]
     fn predecessor_roundtrip_keeps_flat_policy_and_defaults() {
-        let guard: UsageGuardPreferences = serde_json::from_value(json!({
+        let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
             "enabled":false,"stop_remaining_percent":5
         }))
         .unwrap();
-        assert!(!guard.threshold_enabled());
-        assert_eq!(guard.popup_enabled, None);
-        let saved = serde_json::to_value(&guard).unwrap();
+        assert!(!prefs.threshold_enabled());
+        assert_eq!(prefs.popup_enabled, None);
+        let saved = serde_json::to_value(&prefs).unwrap();
         assert_eq!(saved["enabled"], false);
-        assert_eq!(saved["quota_reset_guard_enabled"], true);
-        assert!(saved.get("enforcement_enabled").is_none());
+        assert_eq!(saved["quota_reset_enabled"], true);
+        assert!(saved.get("monitor_enabled").is_none());
     }
 
     #[test]
     fn v2_roundtrip_keeps_dormant_selections_without_flat_aliases() {
-        let mut policy = UsageProtection::from_legacy(true, true, true);
-        policy.enforcement_enabled = false;
+        let mut policy = UsageMonitorPolicy::from_legacy(true, true, true);
+        policy.monitor_enabled = false;
         let mut value = serde_json::to_value(&policy).unwrap();
         value["stop_remaining_percent"] = json!(5);
-        let guard: UsageGuardPreferences = serde_json::from_value(value).unwrap();
-        assert!(!guard.threshold_enabled());
-        assert_eq!(guard.popup_enabled, Some(false));
-        let saved = serde_json::to_value(&guard).unwrap();
+        let prefs: UsageMonitorPreferences = serde_json::from_value(value).unwrap();
+        assert!(!prefs.threshold_enabled());
+        assert_eq!(prefs.popup_enabled, Some(false));
+        let saved = serde_json::to_value(&prefs).unwrap();
         assert!(saved.get("enabled").is_none());
-        assert!(saved.get("quota_reset_guard_enabled").is_none());
+        assert!(saved.get("quota_reset_enabled").is_none());
         assert_eq!(saved["preflight"]["threshold_enabled"], true);
         assert_eq!(saved["midway"]["enabled"], true);
         assert_eq!(saved["popup_enabled"], false);
         assert_eq!(
-            serde_json::from_value::<UsageGuardPreferences>(saved).unwrap(),
-            guard
+            serde_json::from_value::<UsageMonitorPreferences>(saved).unwrap(),
+            prefs
         );
     }
 
     #[test]
     fn auto_settings_round_trip_and_the_strictest_weekly_floor_applies() {
-        let guard: UsageGuardPreferences = serde_json::from_value(json!({
+        let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
             "enabled": true, "stop_remaining_percent": 10,
             "auto": {"pace_margin": 0.15, "weekly_floor_percent": 7},
             "tools": {"codex": {"five_hour_remaining_percent": 20,
@@ -380,40 +374,40 @@ mod tests {
         }))
         .unwrap();
         let floor = |percent, source| WeeklyFloor { percent, source };
-        assert_eq!(guard.auto_settings("claude").pace_margin.get(), 15);
-        assert_eq!(guard.auto_settings("claude").weekly_floor_percent, 0);
+        assert_eq!(prefs.auto_settings("claude").pace_margin.get(), 15);
+        assert_eq!(prefs.auto_settings("claude").weekly_floor_percent, 0);
         assert_eq!(
-            guard.weekly_floor("codex", None),
+            prefs.weekly_floor("codex", None),
             floor(30, FloorSource::Tool)
         );
         // The saved weekly threshold is stricter than this tool's `auto` floor of 0.
         assert_eq!(
-            guard.weekly_floor("claude", None),
+            prefs.weekly_floor("claude", None),
             floor(20, FloorSource::Tool)
         );
         assert_eq!(
-            guard.auto_weekly_floor("claude"),
+            prefs.auto_weekly_floor("claude"),
             floor(0, FloorSource::Tool)
         );
         assert_eq!(
-            guard.weekly_floor("antigravity", None),
+            prefs.weekly_floor("antigravity", None),
             floor(10, FloorSource::User)
         );
-        assert_eq!(guard.five_hour_threshold("claude", None), Some(15));
+        assert_eq!(prefs.five_hour_threshold("claude", None), Some(15));
         // OV170-165 test 36: a project threshold of 40 raises both.
         assert_eq!(
-            guard.weekly_floor("claude", Some(40)),
+            prefs.weekly_floor("claude", Some(40)),
             floor(40, FloorSource::Project)
         );
-        assert_eq!(guard.five_hour_threshold("claude", Some(40)), Some(40));
-        let saved = serde_json::to_value(&guard).unwrap();
+        assert_eq!(prefs.five_hour_threshold("claude", Some(40)), Some(40));
+        let saved = serde_json::to_value(&prefs).unwrap();
         assert_eq!(saved["auto"]["pace_margin"], 0.15);
         assert_eq!(
-            serde_json::from_value::<UsageGuardPreferences>(saved).unwrap(),
-            guard
+            serde_json::from_value::<UsageMonitorPreferences>(saved).unwrap(),
+            prefs
         );
-        // With protection off only the `auto` floor is left.
-        let mut off = guard;
+        // With the monitor off only the `auto` floor is left.
+        let mut off = prefs;
         off.enabled = false;
         assert_eq!(
             off.weekly_floor("antigravity", None),
@@ -426,33 +420,33 @@ mod tests {
     /// global or per tool, is never written, so the settings file stays as it was.
     #[test]
     fn an_empty_auto_layer_is_never_written() {
-        let guard: UsageGuardPreferences = serde_json::from_value(json!({
+        let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
             "enabled": true, "stop_remaining_percent": 20, "auto": {},
             "tools": {"codex": {"five_hour_remaining_percent": 20,
                 "weekly_remaining_percent": 20, "auto": {}}}
         }))
         .unwrap();
-        let saved = serde_json::to_value(&guard).unwrap();
+        let saved = serde_json::to_value(&prefs).unwrap();
         assert!(saved.get("auto").is_none(), "{saved}");
         assert!(saved["tools"]["codex"].get("auto").is_none(), "{saved}");
-        assert_eq!(guard.auto, None);
-        assert_eq!(guard.tools[&SelectedHost::Codex].auto, None);
+        assert_eq!(prefs.auto, None);
+        assert_eq!(prefs.tools[&SelectedHost::Codex].auto, None);
     }
 
     #[test]
     fn wrap_up_reminder_choices_round_trip_and_an_absent_one_is_never_written() {
-        let guard: UsageGuardPreferences =
+        let prefs: UsageMonitorPreferences =
             serde_json::from_value(json!({"stop_remaining_percent": 20})).unwrap();
-        assert_eq!(guard.wrap_up_reminder(), WrapUpReminder::default());
-        let saved = serde_json::to_value(&guard).unwrap();
+        assert_eq!(prefs.wrap_up_reminder(), WrapUpReminder::default());
+        let saved = serde_json::to_value(&prefs).unwrap();
         assert!(saved.get("wrap_up_reminder").is_none(), "{saved}");
         // One changed key keeps the other defaults.
-        let guard: UsageGuardPreferences = serde_json::from_value(json!({
+        let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
             "stop_remaining_percent": 20,
             "wrap_up_reminder": {"slow_down_remaining_percent": 30}
         }))
         .unwrap();
-        let reminder = guard.wrap_up_reminder();
+        let reminder = prefs.wrap_up_reminder();
         assert_eq!(reminder.slow_down_remaining_percent, 30);
         assert_eq!(reminder.wrap_up_remaining_percent, 3);
         assert!(reminder.early_enabled && reminder.paid_enabled);
@@ -464,7 +458,7 @@ mod tests {
             json!({"unknown": true}),
         ] {
             assert!(
-                serde_json::from_value::<UsageGuardPreferences>(json!({
+                serde_json::from_value::<UsageMonitorPreferences>(json!({
                     "stop_remaining_percent": 20, "wrap_up_reminder": refused
                 }))
                 .is_err(),
@@ -484,7 +478,7 @@ mod tests {
             json!({"weekly_floor": 5}),
         ] {
             assert!(
-                serde_json::from_value::<UsageGuardPreferences>(json!({
+                serde_json::from_value::<UsageMonitorPreferences>(json!({
                     "stop_remaining_percent": 20, "auto": auto
                 }))
                 .is_err(),
@@ -495,12 +489,12 @@ mod tests {
 
     #[test]
     fn mixed_or_partial_policies_are_not_interpreted_as_legacy() {
-        let mut value = serde_json::to_value(UsageProtection::default()).unwrap();
+        let mut value = serde_json::to_value(UsageMonitorPolicy::default()).unwrap();
         value["stop_remaining_percent"] = json!(20);
         value["enabled"] = json!(false);
-        assert!(serde_json::from_value::<UsageGuardPreferences>(value.clone()).is_err());
+        assert!(serde_json::from_value::<UsageMonitorPreferences>(value.clone()).is_err());
         value.as_object_mut().unwrap().remove("enabled");
         value.as_object_mut().unwrap().remove("midway");
-        assert!(serde_json::from_value::<UsageGuardPreferences>(value).is_err());
+        assert!(serde_json::from_value::<UsageMonitorPreferences>(value).is_err());
     }
 }

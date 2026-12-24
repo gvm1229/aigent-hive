@@ -226,7 +226,7 @@ skills:
   mode: all
 update_check:
   enabled: true
-usage_guard:
+usage_monitor:
   enabled: true
   stop_remaining_percent: 20
   codexbar_fallback_enabled: false

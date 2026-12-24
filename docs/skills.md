@@ -25,8 +25,8 @@
 | `humanize-kor` | 의미·수치·인용·링크를 보존하는 기존 한국어 text 윤문과 긴 한국어 초안의 작성 규칙 | 번역투가 있는 한국어 문서의 보수적 윤문 |
 | `autonomous-workflow` | 중간 질문 없이 끝까지 진행, 진짜 질문은 마지막에 한 번 | 자리를 비운 동안 작업 끝내기 |
 | `orchestrator` | 독립 작업을 이 컴퓨터의 로컬 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 병합이 없는 차례와 알림으로 깨어난 차례를 포함해 매 차례 끝에 진행률을 "63% (24/38)"처럼 보고. 같은 프로젝트의 다른 활성 세션에 메시지를 보내 작업 범위와 병합 순서를 조율(그 세션을 멈추지 않음). 새 세션은 `hive session slot watch`가 60초마다 사용량 없이 확인. 다른 지휘 세션이 있으면 지휘를 옮길지 한 번 질문. 클라우드 세션 시작 없음. Claude Code에서 직접 부르면 세션 제목 앞에 `[orchestrator]` 표시(CLI는 훅, 데스크톱 앱은 앱의 이름 변경 도구). Codex·Antigravity는 훅 출력에 세션 이름 항목이 없어 표시 없음. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
-| `orchestrator-cloud` | 사용자가 부를 때만 독립 작업을 클라우드 세션·작업 이슈로 넘김. 자리 상한·사용량 보호·모델 표·병합 검토 규칙은 `orchestrator`와 동일 | "orchestrator-cloud로 클라우드에서 돌려 줘" 명시 요청 |
-| `overclock` | 사용자가 명시 요청할 때만 지휘 세션의 작업자 상한을 잠시 해제(`hive overclock`). 사용량 보호 멈춤·디스크 보호는 유지. [사용 안내](#overclock-잠깐-작업자-더-띄우기) | 급한 작업이 많을 때 overclock 명시 요청 |
+| `orchestrator-cloud` | 사용자가 부를 때만 독립 작업을 클라우드 세션·작업 이슈로 넘김. 자리 상한·사용량 모니터·모델 표·병합 검토 규칙은 `orchestrator`와 동일 | "orchestrator-cloud로 클라우드에서 돌려 줘" 명시 요청 |
+| `overclock` | 사용자가 명시 요청할 때만 지휘 세션의 작업자 상한을 잠시 해제(`hive overclock`). 자동 작업 제한·디스크 보호는 유지. [사용 안내](#overclock-잠깐-작업자-더-띄우기) | 급한 작업이 많을 때 overclock 명시 요청 |
 | `wrap-up` | 세션 마무리. 새 일은 시작하지 않고 도는 작업을 끝까지 마친 뒤 결과 보존, 다음 세션용 인계 작성, 닫아도 안전한지 판정. 끝에 새 세션에 붙여 넣을 프롬프트 제공(기본 영어) | "세션 마무리해 줘", 다른 AI 세션으로 넘기기 전 |
 | `custom-subagent-create` | Codex·Claude custom subagent profile 추천·동의·생성 | 구현·검증 역할의 제한된 profile 생성 |
 | `knowledge-manage` | 기존 Hive 지식의 검사·색인 재생성·명시 정리, 검토된 지식의 전역 공유, 컴퓨터 간 이전 | Wiki link 검사, 배포 규칙 전역 공유, 새 컴퓨터로 지식 이전 |
@@ -34,10 +34,10 @@
 | `prompt-refine` | 실행 전 승인용 prompt 정리·개선 | Codex 실행용 prompt 개선 |
 | `research-best-practices` | 공식 자료 중심의 최신 모범 사례 조사 | Rust 자동 update 모범 사례 조사 |
 | `knowledge-recall` | 현재 질문·작업에 도움 되는 Hive 지식의 제한 조회 | 기존 출시 결정 검색 |
-| `usage-guard` | 전역·project별 사용량 보호 상태·사용자 선택 기준 관리 | 특정 project의 조기 중지 한도 설정 |
+| `usage-monitor` | 전역·project별 사용량 모니터 상태·사용자 선택 기준 관리 | 특정 project의 조기 중지 한도 설정 |
 | `ship` | 저장소 규칙을 읽고 변경을 독립 관심사별로 검증·commit·선택적 push | 큰 변경을 기능·문서·release commit으로 분리 |
 | `amend-directive` | 전역·project·Hive source의 사용자 수정 가능 agent behavior 변경 | Setup의 사소한 승인 질문 금지 |
-| `user-setup` | 언어·Wiki·host·Skill·사용량 보호 전역 설정 | 전역 Aigent Hive 설정 변경 |
+| `user-setup` | 언어·Wiki·host·Skill·사용량 모니터 전역 설정 | 전역 Aigent Hive 설정 변경 |
 | `project-transition` | 구조·major version이 다른 프로젝트 이관 | Project의 다음 major 형식 이관 |
 | `product-update` | 설치된 Aigent Hive 자체 갱신 | Aigent Hive 최신 stable update |
 | `project-refresh` | 사용자 수정을 보존하는 project Hive 파일 갱신 | Project의 current Hive format refresh |
@@ -49,7 +49,7 @@
 | `eileithyia` | 사용자나 프로젝트의 Hive를 설정하고 업데이트를 설치 | 에일레이티이아 호출 |
 | `poseidon` | 여러 작업의 역할을 배정하고 작업 간 인계를 기록 | 포세이돈 호출 |
 | `demeter` | 글을 쓰고 다듬으며 요청문과 프롬프트를 정리 | 데메테르 호출 |
-| `aither` | 사용량을 확인하고 사용량 보호 기준을 관리 | 아이테르 호출 |
+| `aither` | 사용량을 확인하고 사용량 모니터 기준을 관리 | 아이테르 호출 |
 | `hades` | Hive가 만든 임시 파일을 알아서 정리하고 저장 공간을 측정하며 정리할 파일을 미리 보여 줌 | 하데스 호출 |
 | `aphrodite` | 웹 화면을 디자인하고 디자인 Skill끼리 부딪히는 지시를 정리하며 원본에 맞춰 갱신 | 아프로디테 호출 |
 
@@ -74,11 +74,11 @@
 - 맡긴 일이 끝났을 때
 - 사용자가 껐을 때
 - 디스크 여유 공간이 전체의 10% 아래로 내려갔을 때
-- 사용량 보호가 멈추라고 했을 때
+- 자동 작업 제한에 닿았을 때
 - 지휘 세션이 30분 동안 "아직 일하는 중" 신호를 보내지 않았을 때
 - 다른 지휘 세션이 일을 넘겨받았을 때
 
-overclock이 켜져 있어도 사용량 보호의 "멈춤"과 디스크 보호는 그대로 적용. 풀리는 것은 작업자 수의 숫자 제한뿐.
+overclock이 켜져 있어도 사용량 모니터의 자동 작업 제한과 디스크 보호는 그대로 적용. 풀리는 것은 작업자 수의 숫자 제한뿐.
 Claude 데스크톱 앱에서 AI가 옮겨 적은 사용량에 걸리는 제한(기본 3명)도 함께 해제. 단, 새 작업자마다 바로 전에 잰 사용량 필요.
 끝나도 이미 일하는 작업자는 계속 진행, 새 작업자만 다시 원래 수까지.
 켜고 끈 시각과 꺼진 이유의 기록 위치: `.hive/runtime/orchestrator/overclock-history/`.
@@ -107,7 +107,7 @@ Claude 데스크톱 앱에서 AI가 옮겨 적은 사용량에 걸리는 제한(
 
 - `auto-setup-project` + `setup-project` → `project-setup`: 동일 목적의 질문 방식 통합
 - `manage-wiki` + `maintain-knowledge` → `knowledge-manage`: thin router와 실제 관리 작업 통합(`0.16.0` 이전 이름 `knowledge-maintain`)
-- `hive-usage-guard` + `manage-usage` → `usage-guard`: 단일 설정·정책 resolver
+- `hive-usage-guard` + `manage-usage` + `usage-guard` → `usage-monitor`: 단일 설정·정책 resolver
 - `hive-commit` + source Git workflow → `ship`: universal workflow와 저장소별 규칙 분리
 - `hive-directive-amend` → `amend-directive`: 사용자 수정 가능 behavior와 immutable safety 경계 분리
 - `source-review` 제거: Wiki 조회와 기본 read-only repository inspection으로 분리

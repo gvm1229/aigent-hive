@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 
-const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki: {enabled: true, language: both}\nprofile: {contexts: [web-developer]}\npersona: {id: balanced}\nselected_hosts: [codex, claude, antigravity]\nskills: {mode: all}\nusage_guard: {enabled: true, stop_remaining_percent: 20, codexbar_fallback_enabled: true, discord: {enabled: false}}\n";
+const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki: {enabled: true, language: both}\nprofile: {contexts: [web-developer]}\npersona: {id: balanced}\nselected_hosts: [codex, claude, antigravity]\nskills: {mode: all}\nusage_monitor: {enabled: true, stop_remaining_percent: 20, codexbar_fallback_enabled: true, discord: {enabled: false}}\n";
 
 struct Fixture {
     _temporary: tempfile::TempDir,

@@ -40,7 +40,7 @@
 - 비활성 선택은 비활성 유지. Codex 미실행 시 새 제어부의 대기 상태만 확인, 정상 관측 완료로 오표시 금지
 - `status`: 설정과 실제 실행 생존·버전·관측 경로·실패 원인·공백·전환 결과 구분
 - 명시적 다시 켜기에는 새 관측 대기 시작, 예전 정상 관측만으로 정상 감시 판정 금지. 비정상 재시작·갱신의 기존 관측 공백 유지, 개발판·시험판을 포함한 실제 실행 버전 표시
-- 자연어 감시 해제는 [기존 Skill](../../harness/skills/usage-guard/SKILL.md)의 `disable` 대행. 일반 하한 해제와 구분, 비프로젝트 폴더도 허용, 사용자 PowerShell 입력 불필요
+- 자연어 감시 해제는 [기존 Skill](https://github.com/gvm1229/aigent-hive/blob/c480fb773/harness/skills/usage-guard/SKILL.md)의 `disable` 대행. 일반 하한 해제와 구분, 비프로젝트 폴더도 허용, 사용자 PowerShell 입력 불필요
 
 ## 현재 검증
 

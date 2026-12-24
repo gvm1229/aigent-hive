@@ -213,7 +213,7 @@ mod tests {
     fn plain(text: &str) {
         assert!(text.lines().count() <= 5, "{text}");
         for word in [
-            "감시기",
+            "백그라운드 측정",
             "감지기",
             "사건",
             "incident",

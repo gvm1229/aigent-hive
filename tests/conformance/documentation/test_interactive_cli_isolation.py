@@ -244,14 +244,14 @@ class ModelProjectReceipt(unittest.TestCase):
         note = b"Synthetic user note. Preserve exactly.\n"
         (user / "README.txt").write_bytes(note)
         (user / ".hive/config/user-setup.yml").write_text(json.dumps({
-            "interface_language": "ko", "usage_guard": {"enforcement_enabled": False},
+            "interface_language": "ko", "usage_monitor": {"monitor_enabled": False},
             "preference_decisions": {"/interface_language": {"input_channel": "agent", "decided_at": None}},
         }), encoding="utf-8")
         (user / "progress.yml").write_text(json.dumps({"operation_id": "fixed", "phase": "complete"}), encoding="utf-8")
         (self.trial / "events.jsonl").write_text(json.dumps({"operation": "hive", "arguments": ["--resume"],
             "exit_code": 0, "hive_input_bytes": 42}), encoding="utf-8")
         config = {"setup_scope": "user", "user_before": {}, "expected_apply_count": 0,
-            "expected_values": {"/interface_language": "ko", "/usage_guard/enforcement_enabled": False},
+            "expected_values": {"/interface_language": "ko", "/usage_monitor/monitor_enabled": False},
             "agent_fields": ["/interface_language"], "progress_relative": "user/progress.yml",
             "operation_id": "fixed", "preserved_files": {"user/README.txt": hashlib.sha256(note).hexdigest()}}
         result = self.recorder.collect(self.trial, config, {"status": "completed"})
@@ -330,7 +330,7 @@ class ModelProjectReceipt(unittest.TestCase):
     def test_explicit_section_detail_is_separate_from_bounded_question_and_summary(self):
         log = self.trial / "events.jsonl"
         for flags, bounded in [(["--describe", "--section", "usage"], True),
-                               (["--describe", "--question", "usage-enforcement"], False),
+                               (["--describe", "--question", "usage-monitor-enabled"], False),
                                (["--show", "--summary"], False), (["--apply", "--summary"], False)]:
             log.write_text(json.dumps({"operation": "hive", "arguments": flags,
                 "exit_code": 0, "hive_input_bytes": 10063}), encoding="utf-8")

@@ -60,7 +60,7 @@ Lauren Tan(poteto)의 발표 "All Code Is Slop (Except Mine)"(AI Engineer Code S
 
 ### 2.3 이 PC에서 확인한 결함 3개(2026-12-21)
 
-1. 훅은 `~/.hive/runtime/usage-guard/tools/claude.json`만 읽는다([reading.rs](../../../crates/hive-cli/src/usage_guard_tools/reading.rs)). relay는 프로젝트의 `.hive/runtime/usage-guard/targets/.../relayed/`에 쓴다. 서로 다른 곳이라 relay를 해도 훅이 못 본다. 데스크톱 앱에는 상태 줄이 없어서 훅이 읽는 파일 자체가 부재.
+1. 훅은 `~/.hive/runtime/usage-guard/tools/claude.json`만 읽는다([reading.rs](../../../crates/hive-cli/src/usage_tools/reading.rs)). relay는 프로젝트의 `.hive/runtime/usage-guard/targets/.../relayed/`에 쓴다. 서로 다른 곳이라 relay를 해도 훅이 못 본다. 데스크톱 앱에는 상태 줄이 없어서 훅이 읽는 파일 자체가 부재.
 2. `hive usage authorize`와 `hive usage exception`이 [main.rs](../../../crates/hive-cli/src/main.rs)의 연결 목록에 빠져 있어 실행되지 않는다("usage requires the check or probe-native action").
 3. `hive usage session --action disable`은 "성공"이라고 답하지만, 훅의 `decide()`는 세션 설정 무시.
 

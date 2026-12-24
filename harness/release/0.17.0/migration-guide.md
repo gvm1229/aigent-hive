@@ -185,24 +185,24 @@ check in order.
   `hive msg prune apply --confirm <approval-digest> --target <project> --user-root <home>`.
   Undo with `hive msg prune restore --archive <archive-id> --target <project> --user-root <home>`.
 
-### 3.10 Usage-guard alerts move to Discord (OV170-053)
+### 3.10 Usage notices move to Discord (OV170-053)
 
-- Automatic: `hive update` replaces the Windows usage-monitor scheduled task. The old
+- Automatic: `hive update` replaces the Windows background measurement task. The old
   `powershell.exe -WindowStyle Hidden` action is removed by its exact saved form; the new
-  action starts the monitor with `conhost.exe --headless`, so no console window appears.
-- Hive no longer opens a notice window for the usage guard on any OS. Interruptions are sent as
-  Discord usage-guard notices. Check `hive usage monitor status --user-root <home>`: when
-  `usage_guard_notice.undelivered` is set, Discord is not configured or delivery failed.
+  action starts the measurement with `conhost.exe --headless`, so no console window appears.
+- Hive no longer opens a notice window for usage on any OS. Reached thresholds and quota resets are
+  sent as Discord notices. `hive usage monitor status --user-root <home>` shows the current
+  readings and thresholds.
 - If the user wants these alerts and Discord usage notices are off, tell the user and point
   to `hive setup --scope user --section notifications`.
 
 ### 3.11 One Discord bot replaces the webhook
 
-- What changed: Hive uses one Discord bot for every Discord purpose (usage-guard alerts,
+- What changed: Hive uses one Discord bot for every Discord purpose (usage monitor notices,
   mediation notices, autonomous-loop decisions) and no webhook. The token is always read from the
   user environment variable `HIVE_DISCORD_BOT_TOKEN`; the user never chooses a variable name.
   The settings hold only plain channel IDs, which are not secrets.
-- Automatic: a saved `usage_guard.discord.webhook_url_env` and its choice record are dropped
+- Automatic: a saved `usage_monitor.discord.webhook_url_env` and its choice record are dropped
   when Hive reads the settings. Discord stays enabled, and alerts report
   `channel-not-configured` until a channel ID is saved. A project `harness.toml` that still has
   `discord_webhook_url_env` is accepted and the value is ignored until the next project sync.
@@ -217,15 +217,15 @@ check in order.
 
 ### 3.12 Discord channels follow the user's layout (OV170-060)
 
-- What changed: Hive imposes no channel layout. The user setting `usage_guard.discord` holds one
+- What changed: Hive imposes no channel layout. The user setting `usage_monitor.discord` holds one
   default channel (`default_channel_id`) and, with `layout: split`, an own channel for each
   category given one (`category_channels.<category>`; no entry means the default).
-  Categories: `usage-guard` (halt notices, missing-measurement warnings, usage-monitor alerts), `loop` (autonomous-loop
+  Categories: `usage-monitor` (reached thresholds and quota resets), `loop` (autonomous-loop
   status), `decision` (questions answered by an emoji reaction) and `mediation` (`hive msg`
   notices). A category goes to its own channel when set, else to the default. An autonomous loop's
   `decision_channel.channel_id` is now optional and, when set, still wins for that loop. With no
   channel at all the outcome is `channel-not-configured` and Discord is not called.
-- Automatic: a saved single `usage_guard.discord.channel_id` (and its choice record) moves to
+- Automatic: a saved single `usage_monitor.discord.channel_id` (and its choice record) moves to
   `default_channel_id` when Hive reads the settings, so every message keeps arriving where it
   did. Nothing is split out automatically.
 - Agent action: none required. If the user wants separate channels, point to
@@ -234,10 +234,10 @@ check in order.
   Discord calls with `HIVE_DISCORD_BOT_TOKEN`), so the user picks instead of typing IDs. Each kind
   offers "Default" first, and a summary is confirmed before saving. Without the token, network or
   a visible channel it asks for channel IDs. Agents and answer files set the IDs directly.
-  Example: default `#sessions` for loop, decision and mediation messages, and only usage-guard
-  alerts in `#usage-guard`. Test each route with
-  `hive discord test --category <usage-guard|loop|decision|mediation>`.
-- Decision answerers (OV170-074): new optional user key `usage_guard.discord.allowed_user_ids`
+  Example: default `#sessions` for loop, decision and mediation messages, and only usage
+  notices in `#usage-monitor`. Test each route with
+  `hive discord test --category <usage-monitor|loop|decision|mediation>`.
+- Decision answerers (OV170-074): new optional user key `usage_monitor.discord.allowed_user_ids`
   (0 to 8 unique Discord user IDs, absent while empty, removed when Discord is turned off). An
   autonomous loop's `decision_channel.allowed_user_ids` is now optional; without it the saved list
   answers, and with neither `hive loop ask` reports `hive.loop-decision-users-not-configured`
@@ -248,8 +248,8 @@ check in order.
 - Message separator: every Hive Discord message now starts with one heavy line
   (`━━━━━━━━━━━━━━━━━━━━━━━━`) so consecutive messages are easy to tell apart. Nothing to do.
 - No-reply choice and waiting time (OV170-075): two new optional user keys.
-  `usage_guard.discord.no_reply_mode` is `auto`, `manual` or `independent` (absent means
-  `auto`), and `usage_guard.discord.decision_wait_seconds` is 60 to 86400 (absent means 1800).
+  `usage_monitor.discord.no_reply_mode` is `auto`, `manual` or `independent` (absent means
+  `auto`), and `usage_monitor.discord.decision_wait_seconds` is 60 to 86400 (absent means 1800).
   Both are removed when Discord is turned off. Setup asks them after "Decision answerer" as
   "When nobody answers" and "Waiting time" (30 minutes, 1 hour, 4 hours, 24 hours or typed
   minutes). An existing setup without them keeps the old behaviour: each loop's own
@@ -296,21 +296,25 @@ check in order.
   user the reason; the user renames the table by hand. Never edit message, flow or decision
   records.
 
-### 3.14 Usage protection modes (OV170-165)
+### 3.14 The usage guard becomes the usage monitor (OV170-254, OV170-255)
 
-- What changed: `usage_guard.mode` is `auto` (new installs) or `hard-cap`. `auto` sets how many
-  automatic tasks may start and how large they are; typed requests continue with a notice.
-  `hard-cap` is the fixed remaining-percent floor of earlier releases.
-- Automatic: a setup without `usage_guard.mode` keeps `hard-cap` and its stored floors
-  (`mode_source: pending-question`). A terminal `hive update` asks the mode question once; any
-  other update only adds `usage_guard.mode_question_pending: true` and reports
-  `data.usage_mode_question_pending`. Nothing else changes until the user answers.
-- Agent action: when `usage_mode_question_pending` is set, tell the user once and offer
-  `hive setup --scope user --section usage` or `hive usage-guard set --mode auto|hard-cap`. Never
-  choose for the user and never edit the file.
-- Before a downgrade below 0.17.0: remove `mode`, `auto` and `mode_question_pending` from
-  `usage_guard` (and `mode`, `auto` from `usage_guard.tools.<tool>`); older releases refuse the
-  unknown keys.
+- What changed: Hive measures usage, tells the user when a threshold or a quota reset is reached
+  and starts no new automatic work at or below it. It never stops a running session or work the
+  user asks for. `hive usage-guard status|set|hook` is `hive usage monitor status|set|hook`,
+  `hive usage enforce` is `hive usage check`, and the Skill `usage-guard` is `usage-monitor`. An
+  old command does not run; it prints one line with the current name.
+- Automatic: `hive update`, or the first ordinary command after another kind of install, backs up
+  `~/.hive/config/user-setup.yml` and stores it as `schema_version: 3` with `usage_guard` renamed
+  to `usage_monitor`. Saved thresholds stay the notice threshold and the automatic-work floor.
+  Discord channel IDs and choice records stay. Saved choices to stop work are dropped. A project's
+  `harness.toml` keys `usage_guard_enabled` and `discord_guard_enabled` become
+  `usage_monitor_enabled` and `discord_notice_enabled` at the next project sync or upgrade.
+  Unedited copies of the old Skill are removed; an edited copy stays.
+- Agent action: use the new names in scripts and instructions the user owns, after showing the
+  user each change. If the command reports that the rename did not finish, the settings still
+  apply; show the reason and run `hive update` with the user's approval.
+- Before a downgrade below 0.17.0: restore the backed-up settings file. Older releases refuse
+  `schema_version: 3`.
 
 ## Step 4. Project-level migrations
 

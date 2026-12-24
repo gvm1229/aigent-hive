@@ -149,9 +149,9 @@ fn storage_preview_and_session_changes_report_outcomes_without_rewriting_user_te
     assert!(output.contains("위치: active"));
     assert!(output.contains("--confirm"));
     let session = json!({"action":"ControlUsageSession","status":"success","exit_code":0,
-        "data":{"guard_enabled":false,"session_recheck_required":true}});
+        "data":{"threshold_enabled":false,"session_recheck_required":true}});
     let output = render(&session, InterfaceLanguage::Ko, "usage");
-    assert!(output.contains("일반 사용량 보호: 아니요"));
+    assert!(output.contains("남은 사용량 기준 확인: 아니요"));
     assert!(output.contains("다음 단계:"));
     let page = json!({"action":"ReadKnowledge","status":"success","exit_code":0,"data":{"body":"prepared"}});
     assert!(render(&page, InterfaceLanguage::Ko, "knowledge").contains("내용: prepared"));

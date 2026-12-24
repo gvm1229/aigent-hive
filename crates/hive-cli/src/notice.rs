@@ -362,7 +362,7 @@ fn discord_user_items(data: &Value) -> Vec<Item> {
                 Outcome::Done
             };
             Item::new(
-                format!("usage_guard.discord.allowed_user_ids: {id}"),
+                format!("usage_monitor.discord.allowed_user_ids: {id}"),
                 outcome,
             )
         })

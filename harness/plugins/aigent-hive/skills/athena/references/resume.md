@@ -13,14 +13,14 @@ Preserve existing owner pins, including legacy 0.8.x external owners, without mi
 1. Run `hive run resume --help`. If unavailable, report the installed release as unsupported. Do not reconstruct resume behavior manually.
 2. Obtain a fresh normalized capability-resolution JSON from the active host adapter. Do not inspect `.omx/`, `.omc/`, plugin caches, session state, or host-global configuration.
 3. Choose one explicit dispatch intent:
-   - Manual recovery is the default and does not claim usage enforcement.
+   - Manual recovery is the default and does not claim a usage check.
    - Automatic continuation requires the exact current host session ID, positive process ID,
      and one active role. Obtain the binding from the host; never invent or transfer it.
      Supply the user root so the CLI applies the shared global/project policy. Supply an
      exposed account digest, or omit it only for one unambiguous sensed account. Omit
      `--threshold`, or pass the identical effective value; never expose a raw account identity.
 4. Run exactly one recovery command. Automatic mode performs the shared usage preflight itself;
-   do not precede it with a second `usage enforce` sample for the same dispatch.
+   do not precede it with a second `usage check` sample for the same dispatch.
 
    Manual:
 
@@ -36,15 +36,15 @@ Preserve existing owner pins, including legacy 0.8.x external owners, without mi
 
 5. Require a schema-valid result bound to the exact PLAN, STATUS revision, active role documents, shared role handoff entries, evidence bytes, immutable owner evidence, and requested dispatch intent.
 6. Handle the result without hidden transitions:
-   - For manual `executing` or `verifying`, return prepare-only briefs as unenforced manual recovery data. Do not describe them as usage-authorized.
+   - For manual `executing` or `verifying`, return prepare-only briefs as unevaluated manual recovery data. Do not describe them as usage-authorized.
    - For automatic `executing` or `verifying`, return briefs only when
-     `data.usage_guard.policy_evaluated=true` and a current authorization ID accompany exactly
+     `data.usage_monitor.policy_evaluated=true` and a current authorization ID accompany exactly
      one brief for the exact role. Require the sanitized evidence or policy-binding digest.
-     `enforced=true` and `outcome=authorized` mean an observation was used; require its selected
-     window. `outcome=disabled`, `enforced=false`, `observation_required=false` mean the CLI
-     evaluated disabled checks. `enforcement_enabled=false` identifies the v2 master opt-out.
+     `evaluated=true` and `outcome=authorized` mean an observation was used; require its selected
+     window. `outcome=disabled`, `evaluated=false`, `observation_required=false` mean the CLI
+     evaluated disabled checks. `monitor_enabled=false` identifies the v2 master opt-out.
      A successful v2 warning policy may return `outcome=observation-unavailable` without an
-     observation. Do not enable protection or invent a window to make these valid results fit.
+     observation. Do not turn on a check or invent a window to make these valid results fit.
    - Treat `history=absent` as a truthful first sample with no monotonic comparison. A later
      sample must use the Hive-owned history. Missing, malformed, symlinked, or integrity-invalid
      config/history required by the selected policy is fail-closed. A v2 master opt-out does not
@@ -67,7 +67,7 @@ Preserve existing owner pins, including legacy 0.8.x external owners, without mi
 - Keep the simple-question path isolated; do not read this reference for self-contained quick-answers.
 - Never write STATUS.md, PLAN.md, role files, handoffs, evidence, configuration, or foreign
   runtime bytes. Automatic mode may atomically write only bounded, sanitized
-  `.hive/runtime/usage-guard/` halt state, `.hive/runtime/usage-history/*.json`, and
+  `.hive/runtime/usage-readings/` records, `.hive/runtime/usage-history/*.json`, and
   `.hive/runtime/dispatch-authorizations/*.json`, plus selected warning deduplication records
   under `.hive/runtime/usage-notices/`;
   manual mode writes nothing.

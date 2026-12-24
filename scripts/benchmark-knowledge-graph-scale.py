@@ -44,7 +44,7 @@ selected_hosts: [codex]
 skills:
   mode: individual
   selected: [knowledge-capture]
-usage_guard:
+usage_monitor:
   enabled: false
   stop_remaining_percent: 20
   codexbar_fallback_enabled: false

@@ -1,13 +1,13 @@
 //! Watch the usage values Claude Code and Antigravity already handed to Hive (OV170-251).
 //!
 //! The monitor measures Codex itself. For the other tools it only supervises the last value in
-//! `.hive/runtime/usage-guard/tools/<tool>.json`: it never contacts a provider, starts a host
+//! `.hive/runtime/usage-readings/tools/<tool>.json`: it never contacts a provider, starts a host
 //! program or opens a login file. A value older than 15 minutes is shown, never announced.
 //! What the monitor cannot do for a tool is said with its reason in `hive usage monitor status`.
 use super::{now, POLL_SECONDS};
 use crate::discord::NotificationOutcome;
-use crate::usage_guard_tools::{
-    self as guard,
+use crate::usage_tools::{
+    self as tools,
     reading::{self, Limit, ToolReading},
     Verdict,
 };
@@ -33,8 +33,8 @@ pub(super) fn watch(user_root: &Path) -> Watch {
     let (stop, stopped) = mpsc::channel::<()>();
     let user_root: PathBuf = user_root.to_path_buf();
     thread::spawn(move || loop {
-        check(&user_root, now(), guard::notify_stored);
-        guard::notify_passed_resets(&user_root, now());
+        check(&user_root, now(), tools::notify_stored);
+        tools::notify_passed_resets(&user_root, now());
         match stopped.recv_timeout(Duration::from_secs(WATCH_SECONDS)) {
             Err(RecvTimeoutError::Timeout) => {}
             Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
@@ -82,15 +82,15 @@ pub(super) fn report(user_root: &Path) -> Value {
 }
 
 fn report_at(user_root: &Path, at: u64) -> Value {
-    let Some(config) = guard::load_config(user_root) else {
+    let Some(config) = tools::load_config(user_root) else {
         return json!([]);
     };
-    let korean = guard::korean(&config);
-    json!(guard::TOOLS
+    let korean = tools::korean(&config);
+    json!(tools::TOOLS
         .into_iter()
         .map(|tool| {
             let selected = config.selected_hosts.contains(&tool);
-            let floors = guard::effective_limits(&config.usage_guard, tool);
+            let floors = tools::effective_limits(&config.usage_monitor, tool);
             let value = reading::read(user_root, tool.as_str());
             let state = state(selected, value.as_ref(), &floors, at);
             let limits: Vec<Value> = Limit::ALL
@@ -123,14 +123,14 @@ fn report_at(user_root: &Path, at: u64) -> Value {
 fn state(
     selected: bool,
     value: Option<&ToolReading>,
-    floors: &guard::EffectiveLimits,
+    floors: &tools::EffectiveLimits,
     at: u64,
 ) -> &'static str {
     match value {
         _ if !selected => "not-selected",
         None => "no-value",
         Some(value) if value.stale(at) => "stale",
-        Some(value) => match guard::evaluate(floors, Some(value), at) {
+        Some(value) => match tools::evaluate(floors, Some(value), at) {
             Verdict::Below(_) => "below-floor",
             Verdict::Above => "above-floor",
             Verdict::Unknown(_) => "unknown",
@@ -146,10 +146,10 @@ fn summary(
     at: u64,
     korean: bool,
 ) -> String {
-    let name = guard::tool_name(tool);
+    let name = tools::tool_name(tool);
     let Some(value) = value.filter(|_| state != "not-selected") else {
         return match (state, korean) {
-            ("not-selected", true) => format!("{name}: 설정에서 고르지 않아 감시하지 않음"),
+            ("not-selected", true) => format!("{name}: 설정에서 고르지 않아 측정하지 않음"),
             ("not-selected", false) => format!("{name}: not watched; not selected in setup"),
             (_, true) => format!("{name}: 아직 받은 값 없음"),
             (_, false) => format!("{name}: no value received yet"),
@@ -196,7 +196,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             path,
-            "schema_version: 1\ninterface_language: ko\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\n  - antigravity\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {}\n  discord:\n    enabled: true\n    default_channel_id: '100000000000000001'\n    request_privacy: summary\n    message_fields:\n      - project\n",
+            "schema_version: 1\ninterface_language: ko\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\n  - antigravity\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {}\n  discord:\n    enabled: true\n    default_channel_id: '100000000000000001'\n    request_privacy: summary\n    message_fields:\n      - project\n",
         )
         .unwrap();
         root
@@ -212,7 +212,7 @@ mod tests {
     fn pass(root: &Path) -> Vec<String> {
         let sent = RefCell::new(Vec::new());
         check(root, NOW, |root, value, at| {
-            guard::notify_stored_with(root, value, at, |_, _, text| {
+            tools::notify_stored_with(root, value, at, |_, _, text| {
                 sent.borrow_mut().push(text.to_owned());
                 NotificationOutcome::Sent
             })
@@ -253,7 +253,7 @@ mod tests {
     fn the_hook_and_the_monitor_never_announce_the_same_crossing_twice() {
         let crossing = value("claude", 60, 12.0, NOW + 3_600);
         let hook = |root: &Path| {
-            guard::record_with_for_test(root, &crossing, NOW, |_, _, _| NotificationOutcome::Sent)
+            tools::record_with_for_test(root, &crossing, NOW, |_, _, _| NotificationOutcome::Sent)
         };
         let root = user_root();
         assert!(hook(root.path()).is_some());

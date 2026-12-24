@@ -6,7 +6,7 @@
 //! plain channel IDs (OV170-060): one default channel and, for each message category the user
 //! split out, its own channel. Hive imposes no layout. Channel IDs are not secrets. Interactive
 //! setup may list the bot's channels by name with read-only calls (`channels`). Delivery is best
-//! effort: guard enforcement remains fail-closed even when Discord is unavailable.
+//! effort: the check of automatic work stays closed even when Discord is unavailable.
 
 pub(crate) mod bot;
 pub(crate) mod channels;
@@ -32,7 +32,7 @@ Inspect the host-owned Discord inbound continuation boundary.
 
 USAGE:
     hive discord inbound --host codex|claude|antigravity [--output json]
-    hive discord test --category usage-guard|loop|decision|mediation|orchestrator [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
+    hive discord test --category usage-monitor|loop|decision|mediation|orchestrator [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
     hive discord test --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]
     hive discord bot-check [--output json]
     hive discord register [--channel-id <CHANNEL_ID>] [--timeout <seconds>] [--user-root <dir>] [--language en|ko] [--output json]
@@ -41,7 +41,7 @@ Hive uses one Discord bot for every Discord purpose. Its token is always read fr
 the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive never
 asks for a variable name. Channel IDs are plain IDs, not secrets.
 
-Message categories: usage-guard (reached thresholds, usage resets and runs held
+Message categories: usage-monitor (reached thresholds, usage resets and runs held
 back at a threshold), loop (autonomous-loop status), decision (questions answered
 by an emoji reaction) and mediation (hive msg notices). Each category goes to the
 channel you chose for it in setup, otherwise to the default channel. A loop whose
@@ -68,13 +68,13 @@ register learns who answers those decision questions: the bot posts one message 
 saved decision channel (else the default channel, or --channel-id), adds a check-mark
 reaction and waits up to --timeout seconds (default 120, 10 to 600) for the first person
 who is not the bot to press it. That user ID is saved as
-usage_guard.discord.allowed_user_ids, which a loop uses when its scorecard lists no
+usage_monitor.discord.allowed_user_ids, which a loop uses when its scorecard lists no
 decision_channel.allowed_user_ids. Someone else in the channel could press first, so the
 found ID is always shown. With no saved channel it refuses before calling Discord.
 
 Setup also saves what a decision question does when nobody answers in time
-(usage_guard.discord.no_reply_mode: auto, manual or independent) and the longest wait
-(usage_guard.discord.decision_wait_seconds, 60 to 86400, default 1800). With manual,
+(usage_monitor.discord.no_reply_mode: auto, manual or independent) and the longest wait
+(usage_monitor.discord.decision_wait_seconds, 60 to 86400, default 1800). With manual,
 all loop work holds until the answer; hive loop wait watches the message without a
 model, and hive loop resume continues a loop paused by the deadline with the answer
 given in the AI agent session. See hive loop --help.
@@ -263,7 +263,7 @@ pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_
             "⏹️ **Aigent Hive 사용량 미확인 예외 종료**\n자동 작업 허용이 끝났습니다(이유: {}). 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}",
             match notice.reason {
                 "expired" => "허용 시간 만료",
-                "policy-changed" => "사용량 보호 설정 변경",
+                "policy-changed" => "사용량 모니터 설정 변경",
                 "measured" => "사용량 측정값 도착",
                 other => other,
             }
@@ -359,7 +359,7 @@ pub(crate) struct DiscordRoutes {
 }
 
 impl DiscordRoutes {
-    pub(crate) fn from_preferences(discord: &crate::user_setup::DiscordGuardPreferences) -> Self {
+    pub(crate) fn from_preferences(discord: &crate::user_setup::DiscordNoticePreferences) -> Self {
         Self {
             enabled: discord.enabled,
             channels: DiscordCategory::ALL
@@ -414,7 +414,7 @@ pub(crate) fn saved_routes(user_root: &Path) -> Result<DiscordRoutes, String> {
     let config = crate::user_setup::load_operational_config(&root)
         .map_err(|error| error.message().to_owned())?;
     Ok(config.map_or_else(DiscordRoutes::default, |config| {
-        DiscordRoutes::from_preferences(&config.usage_guard.discord)
+        DiscordRoutes::from_preferences(&config.usage_monitor.discord)
     }))
 }
 
@@ -480,7 +480,7 @@ struct TestArguments {
     fields: Vec<String>,
 }
 
-const TEST_USAGE: &str = "Discord test requires --category usage-guard|loop|decision|mediation|orchestrator [--user-root <dir>] or --channel-id <CHANNEL_ID>, then [--language en|ko] [--fields <field,...>] [--output json]";
+const TEST_USAGE: &str = "Discord test requires --category usage-monitor|loop|decision|mediation|orchestrator [--user-root <dir>] or --channel-id <CHANNEL_ID>, then [--language en|ko] [--fields <field,...>] [--output json]";
 
 /// Turn `--category <key>` into that category's saved channel ID (its own, else the default).
 /// No saved ID refuses the test before any network call and names the setup command.
@@ -643,7 +643,7 @@ fn register_result(
         }
         Err(message) => return refuse(missing, "setup-missing", message),
     };
-    let discord = &config.usage_guard.discord;
+    let discord = &config.usage_monitor.discord;
     if !discord.enabled {
         return refuse(
             "hive.discord-register-disabled",
@@ -763,7 +763,7 @@ fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
             "--channel-id" => channel_id = Some(value.clone()),
             "--category" => {
                 category = Some(DiscordCategory::parse(value).ok_or_else(|| {
-                    "Discord test --category must be usage-guard, loop, decision or mediation"
+                    "Discord test --category must be usage-monitor, loop, decision or mediation"
                         .to_owned()
                 })?);
             }
@@ -1084,7 +1084,7 @@ pub(crate) fn notify_content(
 
 /// [`notify_content`] with an injected variable lookup and transport (OV170-053).
 ///
-/// The usage monitor sends its usage-guard notices through this path so tests can use a fake
+/// The usage monitor sends its notices through this path so tests can use a fake
 /// sender. Production callers pass [`std::env::var`] and [`https_transport`].
 pub(crate) fn notify_content_with<R, F>(
     enabled: bool,
@@ -1508,20 +1508,21 @@ mod tests {
     /// category's own channel when split out, else the default. Nothing saved never sends.
     #[test]
     fn test_command_resolves_each_category_route_before_any_network_call() {
-        use crate::user_setup::{DiscordGuardPreferences, DiscordLayout};
+        use crate::user_setup::{DiscordLayout, DiscordNoticePreferences};
         let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
-        let mut saved = DiscordGuardPreferences {
+        let mut saved = DiscordNoticePreferences {
             enabled: true,
             layout: DiscordLayout::Split,
             default_channel_id: Some("100000000000000001".to_owned()),
-            ..DiscordGuardPreferences::default()
+            ..DiscordNoticePreferences::default()
         };
-        saved
-            .category_channels
-            .insert(DiscordCategory::UsageGuard, "200000000000000002".to_owned());
+        saved.category_channels.insert(
+            DiscordCategory::UsageMonitor,
+            "200000000000000002".to_owned(),
+        );
         let routes = DiscordRoutes::from_preferences(&saved);
         for (category, expected) in [
-            ("usage-guard", "200000000000000002"),
+            ("usage-monitor", "200000000000000002"),
             ("loop", "100000000000000001"),
             ("decision", "100000000000000001"),
             ("mediation", "100000000000000001"),
@@ -1755,7 +1756,7 @@ mod tests {
         std::fs::write(
             config.join("user-setup.yml"),
             format!(
-                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: {enabled}\n{channel}    request_privacy: summary\n    message_fields:\n      - project\n"
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: {enabled}\n{channel}    request_privacy: summary\n    message_fields:\n      - project\n"
             ),
         )
         .unwrap();
@@ -1888,11 +1889,11 @@ mod tests {
             value["notice_markdown"]
                 .as_str()
                 .unwrap()
-                .contains("usage\\_guard.discord.allowed\\_user\\_ids: 111111111111111111")
+                .contains("usage\\_monitor.discord.allowed\\_user\\_ids: 111111111111111111")
                 || value["notice_markdown"]
                     .as_str()
                     .unwrap()
-                    .contains("usage_guard.discord.allowed_user_ids: 111111111111111111"),
+                    .contains("usage_monitor.discord.allowed_user_ids: 111111111111111111"),
             "{line}"
         );
         // The same person again changes nothing.

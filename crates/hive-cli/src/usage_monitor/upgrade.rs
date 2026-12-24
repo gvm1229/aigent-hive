@@ -163,9 +163,9 @@ fn policy_disables_monitor(root: &PinnedTarget) -> Result<bool, AdapterError> {
     let settings = crate::user_setup::parse_and_validate_installed_config(&bytes)
         .map_err(|failure| error(failure.message()))?;
     Ok(settings
-        .usage_guard
+        .usage_monitor
         .policy
-        .is_some_and(|policy| !policy.enforcement_enabled || !policy.midway.enabled))
+        .is_some_and(|policy| !policy.monitor_enabled || !policy.midway.enabled))
 }
 
 pub(super) fn stage(root: &PinnedTarget, config: &Configuration) -> Result<(), AdapterError> {
@@ -1369,20 +1369,20 @@ mod tests {
             let mut old: Configuration = load(&root, CONFIG).unwrap().unwrap();
             restore_owned_launcher(&mut old);
             write(&root, CONFIG, &old).unwrap();
-            let policy = hive_core::preferences::UsageProtection {
-                enforcement_enabled: master,
+            let policy = hive_core::preferences::UsageMonitorPolicy {
+                monitor_enabled: master,
                 midway: hive_core::preferences::MidwayPreferences {
                     enabled: midway,
                     ..Default::default()
                 },
                 ..Default::default()
             };
-            let mut guard = serde_json::to_value(policy).unwrap();
-            guard["stop_remaining_percent"] = json!(20);
-            guard["popup_enabled"] = json!(false);
+            let mut prefs = serde_json::to_value(policy).unwrap();
+            prefs["stop_remaining_percent"] = json!(20);
+            prefs["popup_enabled"] = json!(false);
             let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"language":"ko"},
                 "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-                "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":guard});
+                "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":prefs});
             let path = root.requested_path().join(".hive/config/user-setup.yml");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -1865,16 +1865,16 @@ mod tests {
         assert_eq!(outcome["state"], "kept-off");
         assert_eq!(outcome["restored"], false);
         // The saved settings file turns monitoring off even when the answers did not say so.
-        let policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: false,
+        let policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: false,
             ..Default::default()
         };
-        let mut guard = serde_json::to_value(policy).unwrap();
-        guard["stop_remaining_percent"] = json!(20);
-        guard["popup_enabled"] = json!(false);
+        let mut prefs = serde_json::to_value(policy).unwrap();
+        prefs["stop_remaining_percent"] = json!(20);
+        prefs["popup_enabled"] = json!(false);
         let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"language":"ko"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":guard});
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":prefs});
         let path = root.requested_path().join(".hive/config/user-setup.yml");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();

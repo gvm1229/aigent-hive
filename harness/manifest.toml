@@ -168,12 +168,12 @@ ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
-pattern = ".agents/skills/usage-guard/references/control.md"
+pattern = ".agents/skills/usage-monitor/references/control.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
-pattern = ".agents/skills/usage-guard/references/sensors.md"
+pattern = ".agents/skills/usage-monitor/references/sensors.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
@@ -188,12 +188,12 @@ ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
-pattern = ".claude/skills/usage-guard/references/control.md"
+pattern = ".claude/skills/usage-monitor/references/control.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
-pattern = ".claude/skills/usage-guard/references/sensors.md"
+pattern = ".claude/skills/usage-monitor/references/sensors.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 

@@ -112,6 +112,9 @@
     ".agents/skills/usage-guard/SKILL.md",
     ".agents/skills/usage-guard/references/control.md",
     ".agents/skills/usage-guard/references/sensors.md",
+    ".agents/skills/usage-monitor/SKILL.md",
+    ".agents/skills/usage-monitor/references/control.md",
+    ".agents/skills/usage-monitor/references/sensors.md",
     ".agents/skills/user-setup/SKILL.md",
     ".agents/skills/verified-workflow/SKILL.md",
     ".agents/skills/wrap-up/SKILL.md"
@@ -241,6 +244,7 @@
     "ship",
     "team-execution",
     "usage-guard",
+    "usage-monitor",
     "user-setup",
     "verified-workflow",
     "wrap-up"

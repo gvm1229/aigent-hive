@@ -16,7 +16,7 @@ pub enum FloorKind {
     LoopBudget,
     /// A project threshold (`hive usage threshold --target`).
     ProjectThreshold,
-    /// The `auto` weekly floor (`usage_guard.auto.weekly_floor_percent`), long limits only.
+    /// The `auto` weekly floor (`usage_monitor.auto.weekly_floor_percent`), long limits only.
     WeeklyFloor,
 }
 
