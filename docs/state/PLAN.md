@@ -48,7 +48,7 @@
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197`, `OV170-244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
-| [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293` | orchestrator 규칙 보완 |
+| [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293`, `OV170-311` | orchestrator 규칙 보완 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 모니터 auto 방식 |
 | [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258` | 사용량 모니터 전환 |
