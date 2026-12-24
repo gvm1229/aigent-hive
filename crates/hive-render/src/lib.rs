@@ -3929,7 +3929,6 @@ fn load_answers(path: &Path) -> Result<(SetupAnswers, JsonValue), RenderError> {
 fn parse_answers(bytes: &[u8]) -> Result<(SetupAnswers, JsonValue), RenderError> {
     let mut value: JsonValue = serde_yaml::from_slice(bytes)
         .map_err(|error| RenderError::Input(format!("invalid setup answer YAML: {error}")))?;
-    hive_core::usage_name_migration::project_answers(&mut value);
     let object = value
         .as_object_mut()
         .ok_or_else(|| RenderError::Input("setup answers must be an object".to_owned()))?;
@@ -7378,10 +7377,9 @@ fn effective_preferences_from_harness(
 fn read_installed_answers<T: TargetRead + ?Sized>(target: &T) -> Result<SetupAnswers, RenderError> {
     let relative = Path::new(".hive/setup-answers.yml");
     let bytes = read_target_required(target, relative, "setup answers").map_err(as_verification)?;
-    let mut value: JsonValue = serde_yaml::from_slice(&bytes).map_err(|error| {
+    let value: JsonValue = serde_yaml::from_slice(&bytes).map_err(|error| {
         RenderError::Verification(format!("invalid installed setup answers: {error}"))
     })?;
-    hive_core::usage_name_migration::project_answers(&mut value);
     validate_schema_instance(SETUP_SCHEMA, &value, "installed setup answers")
         .map_err(as_verification)?;
     serde_json::from_value(value).map_err(|error| {

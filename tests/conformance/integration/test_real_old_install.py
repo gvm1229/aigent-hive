@@ -76,7 +76,7 @@ persona:
 selected_hosts: [codex]
 skills:
   mode: all
-usage_monitor:
+usage_guard:
   enabled: true
   stop_remaining_percent: 20
   codexbar_fallback_enabled: false

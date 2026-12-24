@@ -263,7 +263,7 @@ else:
         defaults = description["data"]["expedited_defaults"]
         self.assertIsInstance(defaults, dict)
         self.assertEqual(defaults["interface_language"], "en")
-        self.assertEqual(defaults["schema_version"], 2)
+        self.assertEqual(defaults["schema_version"], 3)
         self.assertEqual(defaults["persona"], {"id": "balanced"})
         self.assertEqual(defaults["skills"], {"mode": "all"})
         self.assertFalse(defaults["usage_monitor"]["monitor_enabled"])

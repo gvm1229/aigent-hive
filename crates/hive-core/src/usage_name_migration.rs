@@ -182,6 +182,9 @@ pub fn stored_user_setup(text: &str) -> Result<Option<String>, String> {
 }
 
 /// Bring the references a project's saved answers keep to user settings to the current names.
+///
+/// Only a new project setup does this. A sync or upgrade leaves the protected answers file as
+/// it is: the reference records where a value came from and is not followed there.
 pub fn project_answers(value: &mut Value) {
     let Some(records) = value
         .get_mut("preference_decisions")

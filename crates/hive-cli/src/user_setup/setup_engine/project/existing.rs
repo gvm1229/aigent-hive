@@ -166,6 +166,7 @@ pub(super) fn answers(bytes: &[u8]) -> Result<Value, SetupError> {
     hive_core::usage_name_migration::project_answers(&mut original);
     let mut answers = hive_render::normalized_project_answers(bytes)
         .map_err(|error| SetupError::Verification(error.to_string()))?;
+    hive_core::usage_name_migration::project_answers(&mut answers);
     let mut decisions: PreferenceDecisions = serde_json::from_value(
         answers
             .get("preference_decisions")

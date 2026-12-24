@@ -110,6 +110,9 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
                 assert updated[key] == sorted(expected), (version, "undeclared skill selection change")
                 continue
             if key not in ("harness_version", "source_release_version", "project_skill_policy_version"):
+                # OV170-255: the usage monitor's settings keep their values under new names.
+                key = {"usage_guard_enabled": "usage_monitor_enabled",
+                       "discord_guard_enabled": "discord_notice_enabled"}.get(key, key)
                 assert updated[key] == value, (version, "preference changed", key)
         assert not invoke("--apply")["changed_paths"] and snapshot(target) == after
         rows.append({"source_version": version, "fixture_sha256": manifest["sha256"],
