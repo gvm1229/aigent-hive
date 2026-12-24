@@ -50,7 +50,10 @@ unsafe_code = "forbid"
 all = "warn"
 pedantic = "warn"
 
-# Dev and test builds only (release is unchanged): tests hash the whole unoptimized test
-# binary (over 400 MB) many times, which took minutes per test with an unoptimized SHA-256.
-[profile.dev.package.sha2]
+# Dev and test builds only (release is unchanged). Dependencies are compiled optimized: the
+# tests start an unoptimized `hive` thousands of times and hash the whole test binary (over
+# 400 MB) many times, and most of that time is spent in dependency code (SHA-256, YAML, JSON
+# schema, regular expressions). The workspace crates stay unoptimized, so a rebuild after an
+# edit is as fast as before; the dependency build is cached in CI (OV170-288).
+[profile.dev.package."*"]
 opt-level = 3
