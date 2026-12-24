@@ -581,6 +581,19 @@ class Cell:
         return record
 
 
+def failure_trace(record, work: Path, limit: int = 400) -> list[str]:
+    """Job-log lines for a failed run: every command with its exit number and the end of its
+    output. The receipt holds the same; a session that cannot download artifacts reads these."""
+    lines = [f"  {key}: {record[key]}" for key in ("update_attempts", "blocked_by_design") if key in record]
+    for event in record["events"]:
+        command = " ".join(Path(part).name if "/" in part or "\\" in part else part for part in event["command"])
+        tail = (event["stderr_tail"].strip() or event["stdout_tail"].strip())[-limit:]
+        for path in (str(work), str(work).replace("\\", "/")):
+            tail = tail.replace(path, "<work>")
+        lines.append(f"  {command[:200]} -> exit {event['exit_code']}: {tail!r}")
+    return lines
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scope", choices=matrix.SCOPES, required=True)
@@ -645,6 +658,8 @@ def main(argv=None) -> int:
                 record = cell.run_one(run, index)
                 records.append(record)
                 print(f"{run.id}: {record['status']} {record.get('reason') or ''} {record['violations'][:3]}", flush=True)
+                if record["status"] == "fail":
+                    print("\n".join(failure_trace(record, args.work)), flush=True)
         tag_at_end = test_tag()
         if args.registry == "public-test" and tag_at_end != tag_at_start:
             problems.append(f"npm test tag moved from {tag_at_start} to {tag_at_end} during the job")

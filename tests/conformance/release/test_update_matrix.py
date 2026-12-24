@@ -267,6 +267,18 @@ class HostAxisCell(unittest.TestCase):
             native.unlink()
             self.assertFalse(cell.candidate_installed(run, {"native": native}))
 
+    def test_a_failed_run_prints_each_command_with_its_exit_number_and_output_end(self):
+        work = Path(tempfile.gettempdir()) / "matrix-work"
+        record = {"update_attempts": 2, "events": [
+            {"command": [str(work / "bin" / "hive"), "update", "--confirm"], "exit_code": 3,
+             "stdout_tail": "", "stderr_tail": f"conflict at {work}/home/.hive\n"},
+            {"command": ["node", "npx-cli.js", "-y", "aigent-hive@test", "update"], "exit_code": 0,
+             "stdout_tail": "done\n", "stderr_tail": ""}]}
+        self.assertEqual(run_cell.failure_trace(record, work), [
+            "  update_attempts: 2",
+            "  hive update --confirm -> exit 3: 'conflict at <work>/home/.hive'",
+            "  node npx-cli.js -y aigent-hive@test update -> exit 0: 'done'"])
+
     def recovery(self, *, marked: bool, recovers: bool, state: str = "host-removed"):
         cell = self.cell()
         calls, reinstalled = [], []
