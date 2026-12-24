@@ -5,7 +5,7 @@ use super::{
 };
 use hive_core::host_requirements::{minimum, Host, HostFeature, HostVersion, Surface};
 use hive_core::sha256_digest;
-use hive_core::usage_guard::{RecoverySignal, UNKNOWN_RESET_UNIX_SECONDS};
+use hive_core::usage_policy::{RecoverySignal, UNKNOWN_RESET_UNIX_SECONDS};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -665,7 +665,7 @@ const MAX_MODEL_TEXT: usize = 128;
 ///
 /// - No map, or only `codex`: no per-model limit, the reading is unchanged.
 /// - Each bucket is normalized like the account limit and recorded in key order. It never
-///   joins the account windows, the guard decision or the evidence digest; consumers that
+///   joins the account windows, the threshold decision or the evidence digest; consumers that
 ///   choose a model (OV170-168) read it from here.
 /// - A bucket Hive cannot read is still recorded, with its reason and no windows, so that limit
 ///   is unknown rather than plenty (design decision 26). It does not fail the account reading.
@@ -942,7 +942,7 @@ mod tests {
     use super::{await_response, normalize, parse_version, read_bounded_line};
     use crate::usage::{parse_strict_native_json, SensorError};
     use hive_core::sha256_digest;
-    use hive_core::usage_guard::RecoverySignal;
+    use hive_core::usage_policy::RecoverySignal;
     use serde_json::json;
     use std::io::Cursor;
     #[cfg(unix)]
@@ -1269,14 +1269,14 @@ mod tests {
 
     fn core_decision(
         snapshot: &crate::usage::NormalizedSnapshot,
-    ) -> hive_core::usage_guard::UsageDecision {
-        let policy = hive_core::usage_guard::UsagePolicy::new(
+    ) -> hive_core::usage_policy::UsageDecision {
+        let policy = hive_core::usage_policy::UsagePolicy::new(
             snapshot.sensor_id.clone(),
             snapshot.sensor_version.clone(),
             snapshot.provider.clone(),
             snapshot.account_digest.clone(),
         );
-        hive_core::usage_guard::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
+        hive_core::usage_policy::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
     }
 
     fn read_spend(
@@ -1288,7 +1288,7 @@ mod tests {
     // Plan test 74 (1/4): a capped `individualLimit` becomes its own provider window.
     #[test]
     fn seventy_four_capped_spend_limit_is_its_own_window() {
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        use hive_core::usage_policy::{UsageDecision, UsageWindow};
         // Next to the cadence windows.
         let capped = read_spend(&spend_response(
             true,
@@ -1366,7 +1366,7 @@ mod tests {
     // uncapped limit.
     #[test]
     fn seventy_four_spend_control_reached_stops() {
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        use hive_core::usage_policy::{UsageDecision, UsageWindow};
         for limit in [individual("50", 60), individual("unlimited", 100)] {
             let stopped = read_spend(&spend_response(
                 true,
@@ -1551,7 +1551,7 @@ mod tests {
     #[test]
     fn seventy_five_null_or_new_duration_is_an_unknown_cadence_window() {
         use super::{UNKNOWN_CADENCE_POOLS, UNKNOWN_RESET_AT};
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        use hive_core::usage_policy::{UsageDecision, UsageWindow};
         // A 1,440-minute primary next to the weekly window: kept, not WrongWindows.
         let snapshot = read_windows(
             unknown_window(&json!(1_440), &json!(3_000)),
@@ -1627,7 +1627,7 @@ mod tests {
     #[test]
     fn seventy_five_null_reset_time_is_unknown_not_stale() {
         use super::UNKNOWN_RESET_AT;
-        use hive_core::usage_guard::{UsageDecision, UNKNOWN_RESET_UNIX_SECONDS};
+        use hive_core::usage_policy::{UsageDecision, UNKNOWN_RESET_UNIX_SECONDS};
         for minutes in [json!(300), json!(null)] {
             let snapshot = read_windows(unknown_window(&minutes, &json!(null)), json!(null), None)
                 .expect("a null reset time is kept");
@@ -1694,7 +1694,8 @@ mod tests {
         let mut later = allowed.core_snapshots();
         later[0].measured_at_unix_seconds += 1;
         assert!(
-            hive_core::usage_guard::detect_usage_reset(&later, &blocked.core_snapshots()).is_some()
+            hive_core::usage_policy::detect_usage_reset(&later, &blocked.core_snapshots())
+                .is_some()
         );
         // Without the account signal (older protocol) a rise is never a recovery.
         let old = read_windows(
@@ -1707,7 +1708,7 @@ mod tests {
         low[0].remaining_percent = 1.0;
         let mut high = old.core_snapshots();
         high[0].measured_at_unix_seconds += 1;
-        assert!(hive_core::usage_guard::detect_usage_reset(&high, &low).is_none());
+        assert!(hive_core::usage_policy::detect_usage_reset(&high, &low).is_none());
     }
 
     #[test]

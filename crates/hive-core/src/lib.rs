@@ -44,7 +44,8 @@ pub mod slot_ledger;
 pub mod state_registry;
 pub mod sub_functions;
 pub mod token_accounting;
-pub mod usage_guard;
+pub mod usage_name_migration;
+pub mod usage_policy;
 pub mod workspace;
 
 /// Validate a JSON value against one embedded Draft 2020-12 schema.
@@ -392,7 +393,9 @@ fn is_hive_skill_projection_portable(path: &str) -> bool {
     {
         return matches!(
             (parts[2], parts[4]),
-            ("usage-guard", "control.md" | "sensors.md")
+            // `usage-guard` was renamed in 0.17.0 (OV170-255); kept so authenticated upgrades
+            // can remove it.
+            ("usage-monitor" | "usage-guard", "control.md" | "sensors.md")
                 | (
                     "project-setup",
                     "advanced-setup.md" | "directive-recovery.md" | "structured-choices.md"

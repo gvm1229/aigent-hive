@@ -120,7 +120,7 @@ class DevCheckTest(unittest.TestCase):
             ],
         )
         self.assertNotIn(
-            "HIVE_WINDOWS_SOURCE_USAGE_GUARD_SUBSET",
+            "HIVE_WINDOWS_SOURCE_USAGE_MONITOR_SUBSET",
             environments[0],
         )
 
@@ -145,7 +145,7 @@ class DevCheckTest(unittest.TestCase):
 
         self.assertEqual(len(commands), 1)
         self.assertNotIn(
-            "HIVE_WINDOWS_SOURCE_USAGE_GUARD_SUBSET",
+            "HIVE_WINDOWS_SOURCE_USAGE_MONITOR_SUBSET",
             environments[0],
         )
         self.assertEqual(

@@ -32,15 +32,15 @@ the folder only when the user asks: `--section backup`, `--backup-dir <path>|def
 `hive storage backup move`.
 
 Per-host usage questions repeat once for each selected app, in the stored app order, only when
-usage protection is on. Ask them in this order for one app before the next app: (1) whether the
-subscription has a 5-hour limit; (2) only after yes, which limits to guard: 5-hour only, weekly
-only, or both; without a 5-hour limit, guard weekly only and skip this question; (3) one
-remaining-percent threshold from 0 to 99 for a single guarded limit, or two separate thresholds
+usage monitor is on. Ask them in this order for one app before the next app: (1) whether the
+subscription has a 5-hour limit; (2) only after yes, which limits to check: 5-hour only, weekly
+only, or both; without a 5-hour limit, check weekly only and skip this question; (3) one
+remaining-percent threshold from 0 to 99 for a single checked limit, or two separate thresholds
 for both. Antigravity reports provider quota pools (5-hour and weekly pools such as `gemini-5h`,
-`3p-5h`, `gemini-weekly`, `3p-weekly`): ask whether the plan has a 5-hour limit and guard the
-selected windows just like other hosts (older weekly-only `five_hour_limit: false`, `guard: weekly`
+`3p-5h`, `gemini-weekly`, `3p-weekly`): ask whether the plan has a 5-hour limit and check the
+selected windows just like other hosts (older weekly-only `five_hour_limit: false`, `windows: weekly`
 configs remain valid and apply one threshold to every pool). Name the app in each question. The keys are
-`/usage_guard/host_windows/<host>/{five_hour_limit,guard,five_hour_stop_remaining_percent,weekly_stop_remaining_percent}`
+`/usage_monitor/host_windows/<host>/{five_hour_limit,windows,five_hour_stop_remaining_percent,weekly_stop_remaining_percent}`
 and the concrete question IDs end with `-<host>`. Never answer for another app or reuse one app's
 answer for another.
 

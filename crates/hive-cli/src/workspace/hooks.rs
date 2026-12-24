@@ -281,7 +281,7 @@ fn joined(text: Option<String>, line: Option<String>) -> Option<String> {
 /// `.hive/` project gets it from the project-sync hook.
 fn usage_advice_line(input: &Value, user_root: &Path, host: SelectedHost) -> Option<String> {
     cwd(input).filter(|cwd| crate::project_upgrade::project_root(cwd).is_none())?;
-    crate::usage_guard_tools::session_start_line(user_root, host, crate::usage_guard_tools::now())
+    crate::usage_tools::session_start_line(user_root, host, crate::usage_tools::now())
 }
 
 pub(crate) fn antigravity_session_start(

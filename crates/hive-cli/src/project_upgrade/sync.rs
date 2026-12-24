@@ -1114,7 +1114,7 @@ persona:
 selected_hosts: [codex]
 skills:
   mode: all
-usage_guard:
+usage_monitor:
   enabled: true
   stop_remaining_percent: 20
   codexbar_fallback_enabled: true
@@ -2144,7 +2144,7 @@ fn usage_advice_line(hook: Hook) -> Option<String> {
         Hook::Antigravity => SelectedHost::Antigravity,
     };
     let user_root = crate::user_install::resolve_user_root_path().ok()?;
-    crate::usage_guard_tools::session_start_line(&user_root, host, crate::usage_guard_tools::now())
+    crate::usage_tools::session_start_line(&user_root, host, crate::usage_tools::now())
 }
 
 fn hook_line(target: &Path, result: &ProjectResult, hook: Hook) -> Option<String> {

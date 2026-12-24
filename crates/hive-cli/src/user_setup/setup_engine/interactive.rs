@@ -381,7 +381,7 @@ fn route_pending_to_agent(
         result.message.clone_from(&(if language == InterfaceLanguage::En {
             "Monitor withdrawal review is pending. An AI agent previews it with --review --dry-run and confirms with --review-answers; a person can continue in a terminal."
         } else {
-            "감시 종료 검토가 아직 끝나지 않았습니다. AI 에이전트는 --review --dry-run으로 미리 보고 --review-answers로 확인하며, 사람은 터미널에서 이어서 진행할 수 있습니다."
+            "백그라운드 측정 종료 검토가 아직 끝나지 않았습니다. AI 에이전트는 --review --dry-run으로 미리 보고 --review-answers로 확인하며, 사람은 터미널에서 이어서 진행할 수 있습니다."
         })
         .to_owned());
     }
@@ -541,7 +541,7 @@ fn retire_incompatible_draft<R: BufRead, W: Write>(
     let archive = store.abandon_draft(snapshot)?;
     *snapshot = store.load()?;
     terminal.say(
-        &format!("저장된 미완료 설정은 그 뒤 설정 파일이나 질문 목록이 바뀌어 이어서 진행할 수 없습니다. 아직 적용하지 않은 답안이므로 현재 설정 파일은 그대로 두고, 미완료 답안은 {archive}에 보관했습니다. 현재 설정에서 다시 시작합니다. 새 상시 감시는 다시 \"예\"라고 답하기 전에는 등록하지 않습니다."),
+        &format!("저장된 미완료 설정은 그 뒤 설정 파일이나 질문 목록이 바뀌어 이어서 진행할 수 없습니다. 아직 적용하지 않은 답안이므로 현재 설정 파일은 그대로 두고, 미완료 답안은 {archive}에 보관했습니다. 현재 설정에서 다시 시작합니다. 새 백그라운드 측정는 다시 \"예\"라고 답하기 전에는 등록하지 않습니다."),
         &format!("The saved unfinished setup can no longer continue because the settings file or the question list changed after it started. It was never applied, so the current settings file is unchanged and the unfinished answers were kept at {archive}. Setup starts again from the current settings. New monitoring is not registered unless you answer yes again."),
     )
 }
@@ -581,7 +581,7 @@ fn discard_pending(
         0,
         "hive.setup-pending-discarded",
         language,
-        "아직 적용하지 않은 미완료 설정을 보관하고 정리했습니다. 설정 파일은 바뀌지 않았고 상시 감시도 켜지지 않았습니다.",
+        "아직 적용하지 않은 미완료 설정을 보관하고 정리했습니다. 설정 파일은 바뀌지 않았고 백그라운드 측정도 켜지지 않았습니다.",
         "The unapplied unfinished setup was kept as a copy and cleared. The settings file was not changed and monitoring was not turned on.",
         Some(json!({"operation_id":operation_id,"archived_draft":archive,"settings_changed":false})),
         None,
@@ -1409,7 +1409,7 @@ fn registered_overrides(
     if values.is_empty() {
         return Ok(true);
     }
-    let threshold = answers["usage_guard"]["stop_remaining_percent"]
+    let threshold = answers["usage_monitor"]["stop_remaining_percent"]
         .as_u64()
         .ok_or_else(|| SetupError::Input("global threshold must be selected first".into()))?;
     if values
@@ -1604,7 +1604,7 @@ fn preview_apply<R: BufRead, W: Write>(
     }
     super::monitor_stop::bind(root, &mut progress.record)?;
     if progress.monitor_stop.is_some() {
-        terminal.say("Hive가 등록한 상시 감시를 해제하고 종료를 확인합니다. 지난 사용량 기록은 보존합니다.",
+        terminal.say("Hive가 등록한 백그라운드 측정를 해제하고 종료를 확인합니다. 지난 사용량 기록은 보존합니다.",
             "Remove the owned Hive monitor registration and confirm that it stopped. Keep usage history.")?;
     }
     if !super::index_rebuild::collect(root, root_cap, store, progress, terminal)? {
@@ -1670,7 +1670,7 @@ fn completed_result(
         .filter(|report| report["runtime_verification"] == "unverified");
     let (ko, en) = if unverified.is_some() {
         (
-            "Hive 전역 설정 적용 완료. 사용량 감시 작동은 확인하지 못함, 다시 시도 명령 안내",
+            "Hive 전역 설정 적용 완료. 백그라운드 측정 작동은 확인하지 못함, 다시 시도 명령 안내",
             "Hive user setup applied; usage monitor unverified, retry command shown",
         )
     } else {
@@ -1817,18 +1817,18 @@ fn inspect_settings<R: BufRead, W: Write>(
         .transpose()?
         .flatten();
     let policy = config
-        .and_then(|c| c.usage_guard.policy.as_ref())
+        .and_then(|c| c.usage_monitor.policy.as_ref())
         .or_else(|| {
             migration
                 .as_ref()
-                .and_then(|preview| preview.candidate.usage_guard.policy.as_ref())
+                .and_then(|preview| preview.candidate.usage_monitor.policy.as_ref())
         });
     let usage_windows = config.map_or_else(Vec::new, |config| {
         config
             .selected_hosts
             .iter()
             .map(|host| {
-                crate::usage_control::host_window_summary(&config.usage_guard, host.as_str())
+                crate::usage_control::host_window_summary(&config.usage_monitor, host.as_str())
             })
             .collect::<Vec<_>>()
     });
@@ -1853,8 +1853,8 @@ fn inspect_settings<R: BufRead, W: Write>(
         }
         display_monitor(&monitor, terminal)?;
         if !crate::display_options::quiet() && !manual_commands.is_empty() {
-            terminal.say("경고는 이미 확인한 사용량을 이용하며 추가로 조회하지 않습니다. 보호를 바꾸지 않고 사용량을 직접 확인하려면 다음 명령을 실행하세요.",
-                "Warnings reuse existing measurements without extra queries. To read usage without changing protection, run one of these commands:")?;
+            terminal.say("경고는 이미 확인한 사용량을 이용하며 추가로 조회하지 않습니다. 설정을 바꾸지 않고 사용량을 직접 확인하려면 다음 명령을 실행하세요.",
+                "Warnings reuse existing measurements without extra queries. To read usage without changing your settings, run one of these commands:")?;
             for command in &manual_commands {
                 let command = command.strip_suffix(" --output json").unwrap_or(command);
                 terminal.say(command, command)?;
@@ -1896,31 +1896,31 @@ pub(super) fn display_monitor<R: BufRead, W: Write>(
         _ => ("확인 못함", "unverified"),
     };
     terminal.say(
-        &format!("감시 저장 선택: {saved_ko}"),
+        &format!("백그라운드 측정 저장 선택: {saved_ko}"),
         &format!("Saved monitoring selection: {saved_en}"),
     )?;
     terminal.say(
-        &format!("확인한 감시 실행 상태: {state_ko}"),
+        &format!("확인한 백그라운드 측정 상태: {state_ko}"),
         &format!("Observed monitor state: {state_en}"),
     )?;
     if monitor["controller_state"] != "not-configured" {
         terminal.say(
-            "사용량 보호 알림: Discord로만 전송, 창 없음",
-            "Usage-guard alerts: Discord only, no window",
+            "사용량 모니터 알림: Discord로만 전송, 창 없음",
+            "Usage-monitor alerts: Discord only, no window",
         )?;
         if monitor["notice"]["undelivered"] == true {
             terminal.say(
-                "Discord로 보내지 못한 사용량 보호 알림 있음. Discord 사용량 알림 설정 필요",
-                "A usage-guard alert did not reach Discord. Set up Discord usage notices",
+                "Discord로 보내지 못한 사용량 모니터 알림 있음. Discord 사용량 알림 설정 필요",
+                "A usage-monitor alert did not reach Discord. Set up Discord usage notices",
             )?;
         }
     }
     if monitor["controller_state"] == "running" {
         terminal.say(
             if monitor["monitoring_verified"] == true {
-                "감시 관측·제어: 정상 확인"
+                "백그라운드 측정과 제어: 정상 확인"
             } else {
-                "감시 관측·제어: 확인 못함"
+                "백그라운드 측정과 제어: 확인 못함"
             },
             if monitor["monitoring_verified"] == true {
                 "Observation and control: verified"
@@ -2121,7 +2121,7 @@ mod tests {
             user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
                 .unwrap();
         user_setup::validate_registered_project_overrides(&config, root.path()).unwrap();
-        assert_eq!(config.usage_guard.project_overrides["known-project"], 40);
+        assert_eq!(config.usage_monitor.project_overrides["known-project"], 40);
         assert_eq!(
             String::from_utf8(terminal.writer)
                 .unwrap()
@@ -2241,10 +2241,10 @@ mod tests {
         let config =
             user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
                 .unwrap();
-        assert_eq!(config.usage_guard.popup_enabled, Some(false));
-        assert!(config.usage_guard.discord.enabled);
+        assert_eq!(config.usage_monitor.popup_enabled, Some(false));
+        assert!(config.usage_monitor.discord.enabled);
         // "One channel" asks only the default channel ID; no variable name is ever asked.
-        let discord = &config.usage_guard.discord;
+        let discord = &config.usage_monitor.discord;
         assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
         assert_eq!(
             discord.default_channel_id.as_deref(),
@@ -2270,19 +2270,19 @@ mod tests {
         assert!(asked.contains("HIVE_DISCORD_BOT_TOKEN"), "{asked}");
         assert!(!asked.contains("environment variable name"), "{asked}");
         assert_eq!(
-            config.usage_guard.discord.request_privacy,
+            config.usage_monitor.discord.request_privacy,
             user_setup::DiscordRequestPrivacy::RawPrompt
         );
         assert_eq!(
-            progress.answers["usage_guard"]["discord"]["message_fields"],
+            progress.answers["usage_monitor"]["discord"]["message_fields"],
             json!(["remaining-usage", "host"])
         );
         assert_eq!(
-            progress.answers["preference_decisions"]["/usage_guard/discord/request_privacy"]
+            progress.answers["preference_decisions"]["/usage_monitor/discord/request_privacy"]
                 ["origin"],
             "explicit"
         );
-        assert!(!config.usage_guard.policy.unwrap().enforcement_enabled);
+        assert!(!config.usage_monitor.policy.unwrap().monitor_enabled);
         assert!(!root.path().join(user_setup::USER_SETUP_RELATIVE).exists());
         let mut disable = Terminal {
             reader: Cursor::new(b"no\nno\n"),
@@ -2297,11 +2297,11 @@ mod tests {
             &mut disable
         )
         .unwrap());
-        assert!(progress.answers["usage_guard"]["discord"]
+        assert!(progress.answers["usage_monitor"]["discord"]
             .get("default_channel_id")
             .is_none());
         assert!(progress.answers["preference_decisions"]
-            .get("/usage_guard/discord/default_channel_id")
+            .get("/usage_monitor/discord/default_channel_id")
             .is_none());
         assert!(!String::from_utf8(disable.writer)
             .unwrap()
@@ -2367,7 +2367,7 @@ mod tests {
             InterfaceLanguage::Ko,
         );
         assert_eq!(
-            answers["usage_guard"]["discord"]["allowed_user_ids"],
+            answers["usage_monitor"]["discord"]["allowed_user_ids"],
             json!([REGISTERED])
         );
         assert!(screen.contains("반응으로 등록(권장)"), "{screen}");
@@ -2377,17 +2377,18 @@ mod tests {
             "{screen}"
         );
         assert_eq!(
-            answers["preference_decisions"]["/usage_guard/discord/allowed_user_ids"]["question_id"],
+            answers["preference_decisions"]["/usage_monitor/discord/allowed_user_ids"]
+                ["question_id"],
             "discord-decision-user"
         );
         // Enter on the next two screens keeps the recommended choices (OV170-075).
-        assert_eq!(answers["usage_guard"]["discord"]["no_reply_mode"], "auto");
+        assert_eq!(answers["usage_monitor"]["discord"]["no_reply_mode"], "auto");
         assert_eq!(
-            answers["usage_guard"]["discord"]["decision_wait_seconds"],
+            answers["usage_monitor"]["discord"]["decision_wait_seconds"],
             1800
         );
         assert_eq!(
-            answers["preference_decisions"]["/usage_guard/discord/no_reply_mode"]["origin"],
+            answers["preference_decisions"]["/usage_monitor/discord/no_reply_mode"]["origin"],
             "accepted-default"
         );
     }
@@ -2402,13 +2403,13 @@ mod tests {
             b"no\nyes\n1\n123456789012345678\n\n\n2\n<\n3\n5\n<\n5\n0\n90\n\n1\n1\n",
             InterfaceLanguage::Ko,
         );
-        let discord = &answers["usage_guard"]["discord"];
+        let discord = &answers["usage_monitor"]["discord"];
         assert_eq!(discord["no_reply_mode"], "independent");
         assert_eq!(discord["decision_wait_seconds"], 5400);
         for (key, id) in [
-            ("/usage_guard/discord/no_reply_mode", "discord-no-reply"),
+            ("/usage_monitor/discord/no_reply_mode", "discord-no-reply"),
             (
-                "/usage_guard/discord/decision_wait_seconds",
+                "/usage_monitor/discord/decision_wait_seconds",
                 "discord-decision-wait",
             ),
         ] {
@@ -2455,10 +2456,10 @@ mod tests {
             InterfaceLanguage::En,
         );
         assert!(!screen.contains("When nobody answers"), "{screen}");
-        assert!(answers["usage_guard"]["discord"]
+        assert!(answers["usage_monitor"]["discord"]
             .get("no_reply_mode")
             .is_none());
-        assert!(answers["usage_guard"]["discord"]
+        assert!(answers["usage_monitor"]["discord"]
             .get("decision_wait_seconds")
             .is_none());
     }
@@ -2473,7 +2474,7 @@ mod tests {
             InterfaceLanguage::En,
         );
         assert_eq!(
-            answers["usage_guard"]["discord"]["allowed_user_ids"],
+            answers["usage_monitor"]["discord"]["allowed_user_ids"],
             json!([REGISTERED, "222222222222222222"])
         );
         assert!(
@@ -2500,22 +2501,22 @@ mod tests {
             b"no\nyes\n1\n123456789012345678\n\n2\n\n\n\n1\n1\n",
             InterfaceLanguage::En,
         );
-        assert!(skipped["usage_guard"]["discord"]
+        assert!(skipped["usage_monitor"]["discord"]
             .get("allowed_user_ids")
             .is_none());
         assert!(
-            skipped["preference_decisions"]["/usage_guard/discord/allowed_user_ids"].is_object()
+            skipped["preference_decisions"]["/usage_monitor/discord/allowed_user_ids"].is_object()
         );
     }
 
     #[test]
     fn turning_discord_off_drops_the_saved_answerer() {
-        let mut answers = json!({"usage_guard": {"discord": {
+        let mut answers = json!({"usage_monitor": {"discord": {
             "enabled": true, "allowed_user_ids": [REGISTERED], "no_reply_mode": "manual",
             "decision_wait_seconds": 3600}},
-            "preference_decisions": {"/usage_guard/discord/allowed_user_ids": {},
-                "/usage_guard/discord/no_reply_mode": {},
-                "/usage_guard/discord/decision_wait_seconds": {}}});
+            "preference_decisions": {"/usage_monitor/discord/allowed_user_ids": {},
+                "/usage_monitor/discord/no_reply_mode": {},
+                "/usage_monitor/discord/decision_wait_seconds": {}}});
         let mut answered = std::collections::BTreeMap::from([
             ("discord-decision-user".to_owned(), 1),
             ("discord-no-reply".to_owned(), 1),
@@ -2528,19 +2529,19 @@ mod tests {
             .find(|q| q.id == "discord-enabled")
             .unwrap();
         super::super::discord_channels::settle(&mut answers, &mut answered, enabled, &json!(false));
-        assert!(answers["usage_guard"]["discord"]
+        assert!(answers["usage_monitor"]["discord"]
             .get("allowed_user_ids")
             .is_none());
         assert!(answers["preference_decisions"]
-            .get("/usage_guard/discord/allowed_user_ids")
+            .get("/usage_monitor/discord/allowed_user_ids")
             .is_none());
         for key in ["no_reply_mode", "decision_wait_seconds"] {
             assert!(
-                answers["usage_guard"]["discord"].get(key).is_none(),
+                answers["usage_monitor"]["discord"].get(key).is_none(),
                 "{key}"
             );
             assert!(answers["preference_decisions"]
-                .get(format!("/usage_guard/discord/{key}"))
+                .get(format!("/usage_monitor/discord/{key}"))
                 .is_none());
         }
         assert!(answered.is_empty());
@@ -2578,7 +2579,7 @@ mod tests {
     fn five_channels() -> Result<Vec<crate::discord::channels::ListedChannel>, BotError> {
         Ok([
             ("100000000000000001", "sessions"),
-            ("200000000000000002", "usage-guard"),
+            ("200000000000000002", "usage-monitor"),
             ("300000000000000003", "loops"),
             ("400000000000000004", "decisions"),
             ("500000000000000005", "mediation"),
@@ -2604,10 +2605,10 @@ mod tests {
         progress
     }
 
-    fn saved_discord(progress: &Conversation) -> user_setup::DiscordGuardPreferences {
+    fn saved_discord(progress: &Conversation) -> user_setup::DiscordNoticePreferences {
         user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
             .unwrap()
-            .usage_guard
+            .usage_monitor
             .discord
     }
 
@@ -2647,11 +2648,11 @@ mod tests {
 
     #[test]
     fn discord_maintainer_layout_needs_one_pick_beyond_the_default() {
-        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageMonitor};
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = notification_progress(&store);
-        // Split, #sessions as default, #usage-guard for alerts, Enter keeps the default for
+        // Split, #sessions as default, #usage-monitor for alerts, Enter keeps the default for
         // the other three kinds, confirm the summary.
         let screen = notifications(
             &store,
@@ -2674,16 +2675,20 @@ mod tests {
             "{screen}"
         );
         assert!(
-            screen.contains("usage-guard alerts → #usage-guard\n  everything else → #sessions"),
+            screen
+                .contains("usage monitor notices → #usage-monitor\n  everything else → #sessions"),
             "{screen}"
         );
         let discord = saved_discord(&progress);
         assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
-        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(
+            discord.channel_for(UsageMonitor),
+            Some("200000000000000002")
+        );
         for category in [Loop, Decision, Mediation] {
             assert_eq!(discord.channel_for(category), Some(SESSIONS));
         }
-        // Only usage-guard alerts store a channel of their own; a default pick stores nothing
+        // Only usage monitor notices store a channel of their own; a default pick stores nothing
         // and a resumed setup does not ask it again.
         assert_eq!(discord.category_channels.len(), 1);
         let catalog = catalog().unwrap();
@@ -2697,9 +2702,9 @@ mod tests {
 
     #[test]
     fn discord_split_can_use_four_channels_or_group_kinds_without_retyping_ids() {
-        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageMonitor};
         // Choices in the category questions: 1 Default, 2 #sessions (already the default),
-        // 3 #usage-guard, 4 #loops, 5 #decisions, 6 #mediation, 7 Enter a channel ID.
+        // 3 #usage-monitor, 4 #loops, 5 #decisions, 6 #mediation, 7 Enter a channel ID.
         for (name, picks, expected, summary) in [
             (
                 "split-all-four",
@@ -2737,7 +2742,7 @@ mod tests {
             save_transcript(name, &screen);
             assert!(screen.contains(summary), "{screen}");
             let discord = saved_discord(&progress);
-            for (category, id) in [UsageGuard, Loop, Decision, Mediation].into_iter().zip(expected) {
+            for (category, id) in [UsageMonitor, Loop, Decision, Mediation].into_iter().zip(expected) {
                 assert_eq!(discord.channel_for(category), Some(id), "{name}");
             }
             // No ID was typed: every pick was a number.
@@ -2747,11 +2752,11 @@ mod tests {
 
     #[test]
     fn discord_listing_failure_falls_back_to_ids_without_blocking_setup() {
-        use user_setup::DiscordCategory::{Decision, Loop, UsageGuard};
+        use user_setup::DiscordCategory::{Decision, Loop, UsageMonitor};
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = notification_progress(&store);
-        // Split, type the default ID, usage-guard: "Enter a channel ID" then its ID, others
+        // Split, type the default ID, usage-monitor: "Enter a channel ID" then its ID, others
         // keep the default, confirm.
         let screen = notifications(
             &store,
@@ -2774,11 +2779,14 @@ mod tests {
         );
         assert!(screen.contains("2. Enter a channel ID"), "{screen}");
         assert!(
-            screen.contains("usage-guard alerts → channel ID 200000000000000002"),
+            screen.contains("usage monitor notices → channel ID 200000000000000002"),
             "{screen}"
         );
         let discord = saved_discord(&progress);
-        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(
+            discord.channel_for(UsageMonitor),
+            Some("200000000000000002")
+        );
         assert_eq!(discord.channel_for(Loop), Some(SESSIONS));
         assert_eq!(discord.channel_for(Decision), Some(SESSIONS));
     }
@@ -2788,7 +2796,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = notification_progress(&store);
-        // Split with #usage-guard, reopen the layout from the summary, choose one channel,
+        // Split with #usage-monitor, reopen the layout from the summary, choose one channel,
         // Enter keeps #sessions, confirm.
         let screen = notifications(
             &store,
@@ -2818,10 +2826,10 @@ mod tests {
         assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
         assert!(discord.category_channels.is_empty());
         assert!(progress.answers["preference_decisions"]
-            .get("/usage_guard/discord/category_channels/usage-guard")
+            .get("/usage_monitor/discord/category_channels/usage-monitor")
             .is_none());
         assert!(progress.answers["preference_decisions"]
-            .get("/usage_guard/discord/category_channels/loop")
+            .get("/usage_monitor/discord/category_channels/loop")
             .is_none());
     }
 
@@ -2830,7 +2838,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = notification_progress(&store);
-        // Popup no, Discord yes, one channel, #usage-guard by mistake, `<` at the summary
+        // Popup no, Discord yes, one channel, #usage-monitor by mistake, `<` at the summary
         // returns to the default channel, #sessions, confirm, privacy and fields.
         let screen = notifications(
             &store,
@@ -2855,13 +2863,13 @@ mod tests {
 
     #[test]
     fn going_back_from_split_to_one_channel_and_forward_again_asks_the_right_questions() {
-        use user_setup::DiscordCategory::{Loop, UsageGuard};
+        use user_setup::DiscordCategory::{Loop, UsageMonitor};
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = notification_progress(&store);
         // Split, #sessions, then `<` twice from the first kind back to the layout, one channel,
         // Enter keeps #sessions, confirm. At privacy `<` reopens the summary; change the
-        // layout to split, keep the default, #usage-guard for alerts, Enter for the rest.
+        // layout to split, keep the default, #usage-monitor for alerts, Enter for the rest.
         let screen = notifications(
             &store,
             &mut progress,
@@ -2887,7 +2895,10 @@ mod tests {
         );
         let discord = saved_discord(&progress);
         assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
-        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(
+            discord.channel_for(UsageMonitor),
+            Some("200000000000000002")
+        );
         assert_eq!(discord.channel_for(Loop), Some(SESSIONS));
         assert_eq!(discord.category_channels.len(), 1);
     }
@@ -2971,7 +2982,7 @@ mod tests {
         )
         .unwrap());
         assert_eq!(
-            progress.answers.pointer("/usage_guard/discord/enabled"),
+            progress.answers.pointer("/usage_monitor/discord/enabled"),
             Some(&json!(true))
         );
         assert_eq!(
@@ -3004,7 +3015,7 @@ mod tests {
             progress.answers["selected_hosts"] = json!(hosts);
             progress.setup_mode = Some("custom".into());
             progress.selected_section = Some("usage".into());
-            // Protection on, then defaults for notices, threshold and project thresholds.
+            // The monitor on, then defaults for notices, threshold and project thresholds.
             let input = format!("yes\n\n\n\n{host_answers}{}", "\n".repeat(20));
             let mut terminal = Terminal {
                 reader: Cursor::new(input.into_bytes()),
@@ -3037,15 +3048,15 @@ mod tests {
             assert!(screen
                 .lines()
                 .all(|line| super::super::layout::width(line) <= 80));
-            assert_eq!(progress.answers["usage_guard"]["tools"], expected);
+            assert_eq!(progress.answers["usage_monitor"]["tools"], expected);
             let config = user_setup::parse_and_validate_config(
                 &serde_json::to_vec(&progress.answers).unwrap(),
             )
             .unwrap();
-            assert_eq!(config.usage_guard.tools.len(), hosts.len());
+            assert_eq!(config.usage_monitor.tools.len(), hosts.len());
             assert_eq!(
                 progress.answers["preference_decisions"]
-                    ["/usage_guard/tools/claude/weekly_remaining_percent"]["origin"],
+                    ["/usage_monitor/tools/claude/weekly_remaining_percent"]["origin"],
                 "explicit"
             );
         }
@@ -3179,7 +3190,7 @@ mod tests {
         let mut stored = fresh_answers();
         stored["schema_version"] = json!(1);
         stored["interface_language"] = json!("ko");
-        stored["usage_guard"] = json!({"enabled":false,"stop_remaining_percent":5});
+        stored["usage_monitor"] = json!({"enabled":false,"stop_remaining_percent":5});
         let bytes = serde_json::to_vec(&stored).unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3204,7 +3215,7 @@ mod tests {
             data["effective_usage"]["preflight"]["zero_quota_enabled"],
             true
         );
-        assert_eq!(data["migration_preview"]["candidate"]["schema_version"], 2);
+        assert_eq!(data["migration_preview"]["candidate"]["schema_version"], 3);
         assert_eq!(
             data["actual_monitor_state"]["controller_state"],
             "not-configured"
@@ -3229,8 +3240,8 @@ mod tests {
         let mut stored = fresh_answers();
         stored["interface_language"] = json!("en");
         stored["selected_hosts"] = json!(["codex", "claude"]);
-        stored["usage_guard"]["host_windows"] = json!({
-            "codex":{"five_hour_limit":false,"guard":"weekly","weekly_stop_remaining_percent":12}});
+        stored["usage_monitor"]["host_windows"] = json!({
+            "codex":{"five_hour_limit":false,"windows":"weekly","weekly_stop_remaining_percent":12}});
         let bytes = serde_json::to_vec(&stored).unwrap();
         user_setup::parse_and_validate_config(&bytes).unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
@@ -3265,8 +3276,8 @@ mod tests {
         display_preview(&stored, &mut text).unwrap();
         let screen = String::from_utf8(text.writer).unwrap();
         assert!(!screen.contains("Codex · Weekly threshold"));
-        stored["usage_guard"]["enforcement_enabled"] = json!(true);
-        stored["usage_guard"]["tools"] = json!({
+        stored["usage_monitor"]["monitor_enabled"] = json!(true);
+        stored["usage_monitor"]["tools"] = json!({
             "codex":{"five_hour_remaining_percent":15,"weekly_remaining_percent":12}});
         let mut text = Terminal {
             reader: Cursor::new(b""),
@@ -3327,15 +3338,15 @@ mod tests {
         let config =
             user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
                 .unwrap();
-        assert_eq!(config.schema_version, 2);
+        assert_eq!(config.schema_version, 3);
         assert_eq!(config.interface_language, InterfaceLanguage::En);
-        assert!(!config.usage_guard.policy.unwrap().enforcement_enabled);
+        assert!(!config.usage_monitor.policy.unwrap().monitor_enabled);
         assert_eq!(
             config.preference_decisions["/selected_hosts"].origin,
             DecisionOrigin::Explicit
         );
         assert_eq!(
-            config.preference_decisions["/usage_guard/enforcement_enabled"].origin,
+            config.preference_decisions["/usage_monitor/monitor_enabled"].origin,
             DecisionOrigin::Default
         );
         assert!(!root.path().join(user_setup::USER_SETUP_RELATIVE).exists());

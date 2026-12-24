@@ -131,7 +131,7 @@ public static class SetupConsoleFixture {
                     if(step.Success && step.Groups[1].Value!=last) {
                         last=step.Groups[1].Value;
                         if(resumeUpdate && last=="user-language") throw new InvalidOperationException("saved language asked twice");
-                        Send(input,publicUpdate && last=="usage-enforcement" ? "yes\r" : publicUpdate && last=="usage-warnings" ? "no\r" : quickLanguage!=null ? (last=="user-language" ? (quickLanguage=="ko" ? "1\r" : "2\r") : "\r") : resumeUpdate ? "\r" : last=="user-section" ? "1\r" : last=="user-mode" ? "2\r" : "\r");
+                        Send(input,publicUpdate && last=="usage-monitor-enabled" ? "yes\r" : publicUpdate && last=="usage-warnings" ? "no\r" : quickLanguage!=null ? (last=="user-language" ? (quickLanguage=="ko" ? "1\r" : "2\r") : "\r") : resumeUpdate ? "\r" : last=="user-section" ? "1\r" : last=="user-mode" ? "2\r" : "\r");
                         answered++;
                     }
                 }
@@ -198,7 +198,7 @@ public static class SetupConsoleFixture {
                                 if(parentExit) { helper.Kill(); }
                                 else if(!hold) Send(input,new string((char)26,1)+"\r");
                                 stopped=true;
-                            } else { Send(input,publicUpdate && last=="usage-enforcement" ? "yes\r" : publicUpdate && last=="usage-warnings" ? "no\r" : last=="user-language" ? "1\r" : "\r"); answered++; }
+                            } else { Send(input,publicUpdate && last=="usage-monitor-enabled" ? "yes\r" : publicUpdate && last=="usage-warnings" ? "no\r" : last=="user-language" ? "1\r" : "\r"); answered++; }
                         }
                     }
                     if(helper!=null && helper.HasExited) {
@@ -285,7 +285,7 @@ public static class SetupConsoleFixture {
                 if(review) return ReviewAll(child,input,args);
                 string progress=Path.Combine(args[1],".hive/config/setup-progress/user.yml");
                 WaitStep(child,progress,"user-language"); Send(input,"1\r");
-                WaitStep(child,progress,"usage-enforcement"); Thread.Sleep(100);
+                WaitStep(child,progress,"usage-monitor-enabled"); Thread.Sleep(100);
                 if(args[3]=="ctrl-c") { if(!GenerateConsoleCtrlEvent(0,0)) return 22; }
                 else if(args[3]=="eof") { Send(input,new string((char)26,1)+"\r"); }
                 else return 26;
@@ -463,7 +463,7 @@ class SetupConsoleInterruptConformance(Phase1CliTestCase):
         progress_path = root / ".hive/config/setup-progress/user.yml"
         progress = read_yaml(progress_path)
         self.assertEqual(progress["answers"]["interface_language"], "ko")
-        self.assertNotIn("usage-enforcement", progress["answered_questions"])
+        self.assertNotIn("usage-monitor-enabled", progress["answered_questions"])
         self.assertFalse((root / ".hive/config/user-setup.yml").exists())
         resumed = subprocess.run(
             [str(self.hive_binary), "setup", "--scope", "user", "--resume", "--non-interactive",
@@ -474,7 +474,7 @@ class SetupConsoleInterruptConformance(Phase1CliTestCase):
         self.assertEqual(resumed.returncode, 2, resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout)["status"], "needs-input")
         self.assertEqual(read_yaml(progress_path)["answers"]["interface_language"], "ko")
-        self.assertNotIn("usage-enforcement", read_yaml(progress_path)["answered_questions"])
+        self.assertNotIn("usage-monitor-enabled", read_yaml(progress_path)["answered_questions"])
         return root, progress_path
 
 

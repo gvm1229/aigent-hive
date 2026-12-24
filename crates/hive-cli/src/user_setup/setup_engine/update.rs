@@ -702,8 +702,8 @@ fn finish_result<R: BufRead, W: Write>(
             json!(selected == Route::PreserveDraft);
         super::update_summary::complete(root, before, prior_version, &saved, &mut result)?;
         result.message = match terminal.language {
-            InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 보호 선택을 보존했으며 선택 질문은 보류했습니다."},
-            InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
+            InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 사용량 모니터 선택을 보존했으며 선택 질문은 보류했습니다."},
+            InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Your usage monitor choice was kept; optional questions remain."},
         }.into();
         if saved.backup.mode.is_none() {
             // OV170-189: no terminal answered the one-time backup question; it waits. Only a
@@ -859,7 +859,7 @@ mod tests {
     fn existing() -> UserSetupConfig {
         user_setup::parse_and_validate_installed_config(&serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":{"enabled":false,"stop_remaining_percent":5}})).unwrap()).unwrap()
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"enabled":false,"stop_remaining_percent":5}})).unwrap()).unwrap()
     }
 
     /// OV170-189 (d): a setup made before 0.17.0 has no backup answer. A terminal update asks
@@ -1202,7 +1202,7 @@ mod tests {
         progress.phase = ProgressPhase::Applying;
         progress
             .answered_questions
-            .insert("usage-enforcement".into(), 1);
+            .insert("usage-monitor-enabled".into(), 1);
         earlier.save(&earlier.load().unwrap(), &progress).unwrap();
         earlier.record_applying(&progress).unwrap();
 
@@ -1268,7 +1268,7 @@ mod tests {
     }
 
     /// The PC state after a 0.17.0-test.14 update failed midway (an Antigravity plugin move was
-    /// denied), anonymized: progress mid-apply at `usage-enforcement` with saved answers, and a
+    /// denied), anonymized: progress mid-apply at `usage-monitor-enabled` with saved answers, and a
     /// `recoverable-failure` record without `package_version` whose intent digest that build
     /// computed over its own `target_id` form (device-bound, before U5 re-binding). Returns the
     /// store, the saved settings, the record path and the saved progress answers.
@@ -1284,7 +1284,7 @@ mod tests {
         let store = ProgressStore::open(root, None).unwrap();
         let mut progress = legacy::transition_progress(root, &store, &config).unwrap();
         progress.phase = ProgressPhase::Applying;
-        progress.step = "usage-enforcement".into();
+        progress.step = "usage-monitor-enabled".into();
         progress.setup_mode = Some("custom".into());
         progress.answers["preference_decisions"] = json!({"/interface_language": {
             "changed_in_version": "0.15.2", "decided_at": 1_794_741_780_u64,
@@ -1618,7 +1618,7 @@ mod tests {
         let (store, original) = stale_legacy_progress(answered.path(), |progress| {
             progress
                 .answered_questions
-                .insert("usage-enforcement".into(), 1);
+                .insert("usage-monitor-enabled".into(), 1);
         });
         assert!(!retire(answered.path(), &store, &original));
         assert!(store.load().unwrap().progress.is_some());
@@ -1755,11 +1755,11 @@ mod tests {
     }
 
     // #407 결함 12 재현: `preserve_draft` hands the saved v1 bytes to the strict parser, so a
-    // `skills.mode: all` setup without `usage_guard.stop_remaining_percent` (0.8.0) fails.
+    // `skills.mode: all` setup without `usage_monitor.stop_remaining_percent` (0.8.0) fails.
     #[test]
     fn issue_407_defect_12_preserve_draft_accepts_an_installed_v1_setup() {
         let root = tempfile::tempdir().unwrap();
-        let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_guard:\n  enabled: false\n";
+        let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n";
         user_setup::parse_and_validate_installed_config(bytes)
             .expect("precondition: the installed setup is valid");
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);

@@ -12,13 +12,13 @@
     "persona",
     "selected_hosts",
     "skills",
-    "usage_guard"
+    "usage_monitor"
   ],
   "properties": {
     "schema_version": {
       "enum": [
         1,
-        2
+        3
       ]
     },
     "interface_language": {
@@ -78,7 +78,7 @@
     "host_updates": {
       "$ref": "#/$defs/host_updates"
     },
-    "usage_guard": {
+    "usage_monitor": {
       "type": "object"
     },
     "preference_decisions": {
@@ -200,7 +200,7 @@
         "prompt-refine",
         "research-best-practices",
         "knowledge-recall",
-        "usage-guard",
+        "usage-monitor",
         "ship",
         "amend-directive",
         "humanize-kor",
@@ -340,7 +340,7 @@
       }
     },
     "worker_limit": {
-      "description": "Writing workers an orchestrator runs at once (OV170-187). Absent means 3; usage protection's allowed slots still apply.",
+      "description": "Writing workers an orchestrator runs at once (OV170-187). Absent means 3; usage monitor's allowed slots still apply.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -373,7 +373,7 @@
       ],
       "default": "forbid"
     },
-    "usage_guard": {
+    "usage_monitor": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -403,12 +403,12 @@
           "default": 12
         },
         "auto": {
-          "$ref": "#/$defs/usage_guard_auto"
+          "$ref": "#/$defs/usage_monitor_auto"
         },
         "wrap_up_reminder": {
           "$ref": "#/$defs/usage_wrap_up_reminder"
         },
-        "quota_reset_guard_enabled": {
+        "quota_reset_enabled": {
           "type": "boolean",
           "default": true
         },
@@ -441,13 +441,13 @@
             "additionalProperties": false,
             "required": [
               "five_hour_limit",
-              "guard"
+              "windows"
             ],
             "properties": {
               "five_hour_limit": {
                 "type": "boolean"
               },
-              "guard": {
+              "windows": {
                 "enum": [
                   "five-hour",
                   "weekly",
@@ -484,7 +484,7 @@
             "properties": {
               "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
               "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
-              "auto": { "$ref": "#/$defs/usage_guard_auto" }
+              "auto": { "$ref": "#/$defs/usage_monitor_auto" }
             }
           },
           "default": {}
@@ -512,7 +512,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "usage-guard": {
+                "usage-monitor": {
                   "type": "string",
                   "pattern": "^[0-9]{17,20}$"
                 },
@@ -695,7 +695,7 @@
         "stop_remaining_percent"
       ]
     },
-    "usage_guard_auto": {
+    "usage_monitor_auto": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -858,7 +858,7 @@
         "$ref": "#/$defs/preference_decision"
       }
     },
-    "usage_guard_v2": {
+    "usage_monitor_v3": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -884,7 +884,7 @@
           "default": 12
         },
         "auto": {
-          "$ref": "#/$defs/usage_guard_auto"
+          "$ref": "#/$defs/usage_monitor_auto"
         },
         "wrap_up_reminder": {
           "$ref": "#/$defs/usage_wrap_up_reminder"
@@ -918,13 +918,13 @@
             "additionalProperties": false,
             "required": [
               "five_hour_limit",
-              "guard"
+              "windows"
             ],
             "properties": {
               "five_hour_limit": {
                 "type": "boolean"
               },
-              "guard": {
+              "windows": {
                 "enum": [
                   "five-hour",
                   "weekly",
@@ -961,7 +961,7 @@
             "properties": {
               "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
               "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
-              "auto": { "$ref": "#/$defs/usage_guard_auto" }
+              "auto": { "$ref": "#/$defs/usage_monitor_auto" }
             }
           },
           "default": {}
@@ -989,7 +989,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "usage-guard": {
+                "usage-monitor": {
                   "type": "string",
                   "pattern": "^[0-9]{17,20}$"
                 },
@@ -1146,7 +1146,7 @@
             }
           ]
         },
-        "enforcement_enabled": {
+        "monitor_enabled": {
           "type": "boolean"
         },
         "warnings_enabled": {
@@ -1225,7 +1225,7 @@
       },
       "required": [
         "stop_remaining_percent",
-        "enforcement_enabled",
+        "monitor_enabled",
         "warnings_enabled",
         "preflight",
         "midway"
@@ -1246,15 +1246,15 @@
       },
       "then": {
         "properties": {
-          "usage_guard": {
-            "$ref": "#/$defs/usage_guard"
+          "usage_monitor": {
+            "$ref": "#/$defs/usage_monitor"
           }
         }
       },
       "else": {
         "properties": {
-          "usage_guard": {
-            "$ref": "#/$defs/usage_guard_v2"
+          "usage_monitor": {
+            "$ref": "#/$defs/usage_monitor_v3"
           }
         }
       }

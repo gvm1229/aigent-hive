@@ -564,21 +564,21 @@ mod tests {
     fn question_conditions_do_not_infer_an_unanswered_opt_in() {
         let mut q = question(InputKind::Boolean);
         q.when.push(Condition {
-            key: "/usage_guard/enforcement_enabled".to_owned(),
+            key: "/usage_monitor/monitor_enabled".to_owned(),
             equals: Some(json!(true)),
             any_of: Vec::new(),
         });
         assert!(!q.applicable(&json!({})));
-        assert!(!q.applicable(&json!({"usage_guard":{"enforcement_enabled":false}})));
-        assert!(q.applicable(&json!({"usage_guard":{"enforcement_enabled":true}})));
+        assert!(!q.applicable(&json!({"usage_monitor":{"monitor_enabled":false}})));
+        assert!(q.applicable(&json!({"usage_monitor":{"monitor_enabled":true}})));
         q.when = vec![Condition {
-            key: "/guard".to_owned(),
+            key: "/windows".to_owned(),
             equals: None,
             any_of: vec![json!("weekly"), json!("both")],
         }];
         assert!(!q.applicable(&json!({})));
-        assert!(!q.applicable(&json!({"guard":"five-hour"})));
-        assert!(q.applicable(&json!({"guard":"both"})));
+        assert!(!q.applicable(&json!({"windows":"five-hour"})));
+        assert!(q.applicable(&json!({"windows":"both"})));
     }
 
     #[test]

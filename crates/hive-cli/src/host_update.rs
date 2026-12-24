@@ -11,7 +11,7 @@
 //! screens are listed as unknown and raise no notice.
 
 use crate::run::FileSnapshot;
-use crate::usage_guard_tools::{korean, load_config, now, reading};
+use crate::usage_tools::{korean, load_config, now, reading};
 use crate::user_install::parse_three_part_version;
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use crate::{emit_action_result, ActionResult};
@@ -82,7 +82,7 @@ impl Facts {
                 .copied()
                 .map(core_host)
                 .collect(),
-            usage_on: config.usage_guard.enabled,
+            usage_on: config.usage_monitor.enabled,
             claude_status_line: claude
                 .as_ref()
                 .is_some_and(|claude| claude.status_line_connected),

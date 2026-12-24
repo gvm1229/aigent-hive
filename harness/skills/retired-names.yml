@@ -25,7 +25,7 @@ retired_names:
   hive-run-resume: athena
   hive-simple-question: quick-answer
   hive-update: product-update
-  hive-usage-guard: usage-guard
+  hive-usage-guard: usage-monitor
   hive-wiki: knowledge-manage
   import-repository-knowledge: knowledge-capture
   iterative-execution: autonomous-workflow
@@ -37,7 +37,7 @@ retired_names:
   knowledge-scan: knowledge-capture
   knowledge-transfer: knowledge-manage
   maintain-knowledge: knowledge-manage
-  manage-usage: usage-guard
+  manage-usage: usage-monitor
   manage-wiki: knowledge-manage
   migrate-project: project-transition
   multi-goal: orchestrator
@@ -60,6 +60,7 @@ retired_names:
   team-execution: orchestrator
   update-hive: product-update
   upgrade-project: project-refresh
+  usage-guard: usage-monitor
   verified-workflow: autonomous-workflow
   verify-package: advisor
 lifecycle:
@@ -82,3 +83,4 @@ lifecycle:
   - { retired_name: team-execution, introduced_in: 0.9.3, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: orchestrator, transition_kind: merge }
   - { retired_name: multi-goal, introduced_in: 0.9.3, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: orchestrator, transition_kind: merge }
   - { retired_name: run, introduced_in: 0.16.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: athena, transition_kind: merge }
+  - { retired_name: usage-guard, introduced_in: 0.9.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: usage-monitor, transition_kind: rename }

@@ -1,7 +1,7 @@
 //! The last rejected Claude status-line capture (OV160-013 U3).
 //!
 //! The status-line wrapper must never break the host display, so a capture error has no visible
-//! output there. This record keeps the reason in the user root, where `usage enforce` and
+//! output there. This record keeps the reason in the user root, where `usage check` and
 //! `usage status` can name it as the cause of a missing measurement. Raw stdin is never kept.
 use super::{AdapterError, PinnedTarget, USER_CONFIG_PATH};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use serde_json::json;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const RECORD_PATH: &str = ".hive/runtime/usage-guard/claude/capture-failure.json";
+const RECORD_PATH: &str = ".hive/runtime/usage-readings/claude/capture-failure.json";
 const MAX_RECORD_BYTES: usize = 4096;
 const MAX_MESSAGE_CHARS: usize = 300;
 

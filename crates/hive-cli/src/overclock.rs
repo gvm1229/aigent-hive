@@ -311,7 +311,7 @@ pub(super) struct Checks<'a> {
     /// Measure the disk floor for the target and the user root.
     pub(super) disk: bool,
     pub(super) user_root: Option<&'a Path>,
-    /// The usage guard's stop, when the caller judged it.
+    /// The usage monitor's automatic work limit, when the caller judged it.
     pub(super) usage_stop: Option<String>,
     /// Renew the lease for this generation when it is the switch's.
     pub(super) renew: Option<u32>,
@@ -415,7 +415,7 @@ pub(super) fn evaluate(record: &Record<'_>, checks: &Checks<'_>) -> Result<Evalu
     })
 }
 
-/// End a switch that is on because the usage guard or the disk floor refused a claim.
+/// End a switch that is on because the usage monitor or the disk floor refused a claim.
 pub(super) fn end_for_refusal(
     record: &Record<'_>,
     switch: &Switch,
@@ -563,7 +563,7 @@ fn failure(
     }
 }
 
-/// The usage guard as the current orchestrator sees it; `None` without an owner record.
+/// The usage monitor as the current orchestrator sees it; `None` without an owner record.
 fn usage_of(record: &Record<'_>, arguments: &Arguments) -> Result<Option<UsageView>, String> {
     let Some(owner) = record.current()?.and_then(|current| current.owner) else {
         return Ok(None);
@@ -653,8 +653,8 @@ fn data(view: &View<'_>) -> Value {
             "running": view.workers,
             "setting_cap": view.limit.limit,
             "effective_cap": effective_cap,
-            "usage_guard_state": view.usage.and_then(|usage| usage.state.clone()),
-            "usage_guard_slots": usage_slots,
+            "usage_monitor_state": view.usage.and_then(|usage| usage.state.clone()),
+            "usage_monitor_slots": usage_slots,
             "measurement_cap": measurement_cap,
             "disk_free_percent": view.disk,
         },
@@ -966,7 +966,7 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
             Action::On,
             "hive.overclock-blocked-usage",
             format!("{code}: {reason}"),
-            "wait until the usage guard allows automatic work; overclock never passes its stop",
+            "wait until the usage monitor allows automatic work; overclock never passes that limit",
         ));
     }
     let limit = worker_limit(record.checkout, user_root)?;
@@ -1091,7 +1091,7 @@ fn condition_lines(overclock: &Value, workers: &Value, korean: bool) -> Vec<Stri
     let disk = workers["disk_free_percent"]
         .as_u64()
         .map_or_else(|| "?".to_owned(), |percent| percent.to_string());
-    let usage = usage_words(&workers["usage_guard_state"], korean);
+    let usage = usage_words(&workers["usage_monitor_state"], korean);
     let task = overclock["task_id"].as_str();
     let lease = LEASE_SECONDS / 60;
     if korean {
@@ -1107,7 +1107,9 @@ fn condition_lines(overclock: &Value, workers: &Value, korean: bool) -> Vec<Stri
             ),
             "- 사용자가 끌 때: hive overclock off".to_owned(),
             format!("- 디스크 여유 공간이 전체의 10% 아래로 내려갈 때(지금 {disk}%)"),
-            format!("- 사용량 보호의 정지 판정(속도 조절 숫자는 풀리지만 정지선은 그대로. 지금 상태: {usage})"),
+            format!(
+                "- 자동 작업 제한(속도 조절 숫자는 풀리지만 기준선은 그대로. 지금 상태: {usage})"
+            ),
             format!("- 지휘 세션이 {lease}분 동안 살아 있다는 신호를 보내지 않을 때"),
             "- 지휘 세션이 바뀔 때".to_owned(),
         ]
@@ -1124,7 +1126,7 @@ fn condition_lines(overclock: &Value, workers: &Value, korean: bool) -> Vec<Stri
             ),
             "- you turn it off: hive overclock off".to_owned(),
             format!("- free disk space falls below 10% of the drive (now {disk}%)"),
-            format!("- the usage guard says stop (its pacing slot count is lifted, its stop line is not; now: {usage})"),
+            format!("- the automatic work limit (the pacing slot count is lifted, the threshold is not; now: {usage})"),
             format!("- the orchestrator sends no keep-alive for {lease} minutes"),
             "- another orchestrator takes over".to_owned(),
         ]

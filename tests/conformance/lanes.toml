@@ -26,12 +26,12 @@ modules = [
 
 [lanes.security]
 owner = "platform-safety"
-contract = "installed usage guard and hostile ownership boundaries"
+contract = "installed usage monitor and hostile ownership boundaries"
 release_gate = true
 modules = [
   "tests.conformance.security.test_ownership_hostile",
   "tests.conformance.security.test_setup_security",
-  "tests.conformance.security.test_usage_guard",
+  "tests.conformance.security.test_usage_monitor",
 ]
 
 [lanes.contract]

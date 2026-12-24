@@ -1,6 +1,6 @@
 //! Bounded, owned observation workers. They never attach to or signal desktop processes.
 use crate::usage::MonitorSensor;
-use hive_core::usage_guard::UsageSnapshot;
+use hive_core::usage_policy::UsageSnapshot;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};

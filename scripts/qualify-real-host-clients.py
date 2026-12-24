@@ -125,7 +125,7 @@ def answers(path: Path, hosts: list[str]) -> Path:
         "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: en\n"
         "  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\n"
         f"selected_hosts:\n{selected}\nskills:\n  mode: all\nupdate_check:\n  enabled: false\n"
-        "usage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n"
+        "usage_monitor:\n  enabled: true\n  stop_remaining_percent: 20\n"
         "  codexbar_fallback_enabled: false\n  discord:\n    enabled: false\n"
         "    request_privacy: summary\n    message_fields:\n      - remaining-usage\n"
         "      - project\n      - request\n      - progress\n      - host\n      - resume\n"

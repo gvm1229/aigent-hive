@@ -111,7 +111,7 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   new work. Preserve existing external owner pins as historical provenance without migration.
 - The host owns model, subagent, and Judge launches. Hive prepares declarative envelopes and typed
   receipts; `spawned=false` is mandatory.
-- In Hive-enabled mode, require the installed session-bound `hive usage enforce` contract
+- In Hive-enabled mode, require the installed session-bound `hive usage check` contract
   immediately before automatic dispatch. Exit `0` is only preflight; dispatch still requires one authorized `hive run resume`
   brief. CLI-confirmed disabled preflight checks need no sensing. This result never authorizes dispatch.
 - Missing or unverified capability returns truthful unsupported or `dispatch-uncertain` without a

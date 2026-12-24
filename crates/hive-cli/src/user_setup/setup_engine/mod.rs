@@ -68,22 +68,22 @@ pub(super) fn catalog() -> Result<QuestionCatalog, SetupError> {
 }
 
 pub(in crate::user_setup) fn default_answers(language: Option<InterfaceLanguage>) -> Value {
-    let mut guard = serde_json::to_value(hive_core::preferences::UsageProtection::default())
+    let mut prefs = serde_json::to_value(hive_core::preferences::UsageMonitorPolicy::default())
         .expect("typed usage policy");
-    guard["stop_remaining_percent"] = json!(super::EXPEDITED_DEFAULT_USAGE_THRESHOLD);
-    guard["codexbar_fallback_enabled"] = json!(false);
-    guard["popup_enabled"] = json!(false);
-    guard["discord"] =
-        serde_json::to_value(super::DiscordGuardPreferences::default()).expect("typed notices");
-    guard["project_overrides"] = json!({});
+    prefs["stop_remaining_percent"] = json!(super::EXPEDITED_DEFAULT_USAGE_THRESHOLD);
+    prefs["codexbar_fallback_enabled"] = json!(false);
+    prefs["popup_enabled"] = json!(false);
+    prefs["discord"] =
+        serde_json::to_value(super::DiscordNoticePreferences::default()).expect("typed notices");
+    prefs["project_overrides"] = json!({});
     let wiki_language = if language == Some(InterfaceLanguage::Ko) {
         "ko"
     } else {
         "en"
     };
-    let mut answers = json!({"schema_version":2,"wiki":{"enabled":true,"language":wiki_language,"backend":"markdown"},
+    let mut answers = json!({"schema_version":crate::user_setup::USER_SETUP_VERSION,"wiki":{"enabled":true,"language":wiki_language,"backend":"markdown"},
         "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],
-        "skills":{"mode":"all"},"update_check":{"enabled":false},"judge_invocation":"explicit","ai_coauthor":"forbid","browser":{"target":"default-browser","reuse_active_tab":true},"design":{"bundle":"recommended"},"usage_guard":guard,"preference_decisions":{}});
+        "skills":{"mode":"all"},"update_check":{"enabled":false},"judge_invocation":"explicit","ai_coauthor":"forbid","browser":{"target":"default-browser","reuse_active_tab":true},"design":{"bundle":"recommended"},"usage_monitor":prefs,"preference_decisions":{}});
     if let Some(language) = language {
         answers["interface_language"] = json!(language);
     }
@@ -342,18 +342,18 @@ mod tests {
 
     #[test]
     fn description_keeps_unanswered_defaults_separate_from_stored_choices() {
-        let current = json!({"usage_guard":{"enforcement_enabled":true},
-            "preference_decisions":{"/usage_guard/enforcement_enabled":{"origin":"explicit"}}});
+        let current = json!({"usage_monitor":{"monitor_enabled":true},
+            "preference_decisions":{"/usage_monitor/monitor_enabled":{"origin":"explicit"}}});
         let data = section_data(PreferenceScope::User, "usage", Some(&current)).unwrap();
-        let guard = data
+        let prefs = data
             .as_array()
             .unwrap()
             .iter()
-            .find(|q| q["question"]["id"] == "usage-enforcement")
+            .find(|q| q["question"]["id"] == "usage-monitor-enabled")
             .unwrap();
-        assert_eq!(guard["current"], true);
-        assert_eq!(guard["question"]["default"], false);
-        assert_eq!(guard["source"], "explicit");
+        assert_eq!(prefs["current"], true);
+        assert_eq!(prefs["question"]["default"], false);
+        assert_eq!(prefs["source"], "explicit");
     }
 
     #[test]

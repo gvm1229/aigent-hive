@@ -5,8 +5,8 @@ use serde_json::json;
 use std::path::Path;
 
 fn wanted(answers: &serde_json::Value) -> bool {
-    answers["usage_guard"]["enforcement_enabled"] == true
-        && answers["usage_guard"]["midway"]["enabled"] == true
+    answers["usage_monitor"]["monitor_enabled"] == true
+        && answers["usage_monitor"]["midway"]["enabled"] == true
 }
 
 pub(super) fn bind(root: &Path, progress: &mut SetupProgress) -> Result<(), SetupError> {
@@ -62,7 +62,7 @@ pub(super) fn describe(
     result: &mut crate::ActionResult,
 ) -> Result<(), SetupError> {
     if config
-        .usage_guard
+        .usage_monitor
         .policy
         .as_ref()
         .is_none_or(|p| p.effective_midway().enabled)
@@ -108,8 +108,8 @@ mod tests {
         store.save(&store.load().unwrap(), &progress).unwrap();
         assert!(bind_using(&mut progress, || Ok(selected(false))).is_err());
         assert_eq!(progress.monitor_stop, Some(selected(true)));
-        progress.answers["usage_guard"]["enforcement_enabled"] = json!(true);
-        progress.answers["usage_guard"]["midway"]["enabled"] = json!(true);
+        progress.answers["usage_monitor"]["monitor_enabled"] = json!(true);
+        progress.answers["usage_monitor"]["midway"]["enabled"] = json!(true);
         assert!(validate_intent(&progress).is_err());
         bind_using(&mut progress, || {
             panic!("keeping monitoring must not prepare a stop")

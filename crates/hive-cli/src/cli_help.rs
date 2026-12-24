@@ -270,6 +270,7 @@ const USAGE_OPTIONS: &[&str] = &[
     "--account-digest",
     "--action",
     "--apply",
+    "--auto",
     "--confirm",
     "--confirm-install",
     "--confirm-session-disable",
@@ -277,10 +278,12 @@ const USAGE_OPTIONS: &[&str] = &[
     "--event",
     "--host",
     "--kind",
+    "--limit",
     "--pass-through",
     "--permit",
     "--preview",
     "--process-id",
+    "--refresh",
     "--remaining-percent",
     "--request",
     "--run",
@@ -294,6 +297,7 @@ const USAGE_OPTIONS: &[&str] = &[
     "--target-from-stdin",
     "--task-id",
     "--threshold",
+    "--tool",
     "--user-root",
     "--window",
 ];
@@ -557,22 +561,18 @@ pub(crate) const COMMANDS: &[Command] = &[
         &[], UNINSTALL_OPTIONS, &["hive uninstall --dry-run"]),
     command("release", Group::Update, "내려받은 릴리스 묶음 검증", "Verify a downloaded release bundle",
         &["verify"], &["--bundle"], &["hive release verify --bundle <release-dir>"]),
-    command("usage", Group::Diagnose, "사용량 확인과 사용량 보호", "Check usage and the usage guard",
-        &["check", "probe-native", "monitor", "show", "enforce", "status", "threshold", "session",
+    command("usage", Group::Diagnose, "사용량 확인과 사용량 모니터", "Check usage and the usage monitor",
+        &["check", "probe-native", "monitor", "show", "status", "threshold", "session",
           "capture", "statusline", "relay", "summarize-tokens", "fallback-install", "authorize",
           "exception"],
         USAGE_OPTIONS,
         &["hive usage threshold --user-root <home> --remaining-percent 20",
           "hive usage monitor status --user-root <home>",
+          "hive usage monitor set --tool claude --limit weekly --threshold 15",
+          "hive usage monitor set --auto weekly_floor_percent=10",
           "hive usage monitor continue --session <id>",
           "hive usage status --target . --session-id <id> --process-id <pid>",
           "hive usage show --host codex --user-root <home>"]),
-    command("usage-guard", Group::Diagnose, "도구별·한도별 사용량 보호 상태와 하한", "Per-tool, per-limit usage guard status and floors",
-        &["status", "set", "hook"],
-        &["--auto", "--event", "--host", "--limit", "--refresh", "--stdin-json", "--threshold", "--tool", "--user-root"],
-        &["hive usage-guard status",
-          "hive usage-guard set --auto weekly_floor_percent=10",
-          "hive usage-guard set --tool claude --limit weekly --threshold 15"]),
     command("storage", Group::Diagnose, "Hive 저장 공간 측정", "Measure Hive storage",
         &["backup", "home", "worktree", "scratch"],
         &["--base", "--confirm", "--date", "--dry-run", "--host", "--id", "--idle-hours", "--move",
@@ -645,6 +645,34 @@ pub(crate) fn find(name: &str) -> Option<&'static Command> {
 pub(crate) const MOVED_TO_ADVANCED: &[&str] = &["route", "prompt"];
 
 /// Explains a retired top-level command and exits 2 without running it.
+/// A command this Hive renamed does not run: one line names the current one. An old host hook
+/// ends with 1, which no host reads as "stop this call".
+pub(crate) fn renamed_command(arguments: &[String]) -> Option<ExitCode> {
+    let (old, new) = hive_core::usage_name_migration::retired_command(arguments)?;
+    let hook = arguments.get(1).is_some_and(|action| action == "hook");
+    let message = if crate::human_output::language() == InterfaceLanguage::Ko {
+        format!("{old} 명령의 이름이 {new}(으)로 바뀜")
+    } else {
+        format!("{old} is now {new}")
+    };
+    if hook || !crate::human_output::machine() {
+        eprintln!("{message}");
+        return Some(ExitCode::from(if hook { 1 } else { 2 }));
+    }
+    Some(crate::emit_action_result(&crate::ActionResult {
+        schema_version: 1,
+        action: "UnknownAction",
+        status: "error",
+        exit_code: 2,
+        code: "hive.command-renamed",
+        message,
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(new.clone()),
+        data: Some(serde_json::json!({"retired_command": old, "replacement": new})),
+    }))
+}
+
 pub(crate) fn moved_command(arguments: &[String]) -> Option<ExitCode> {
     let name = arguments.first()?.as_str();
     if !MOVED_TO_ADVANCED.contains(&name) {
@@ -1212,22 +1240,22 @@ const KNOWLEDGE_HELP: Detailed = Detailed {
 #[rustfmt::skip]
 const USAGE_HELP: Detailed = Detailed {
     title: "hive usage",
-    summary: ("사용량 확인과 사용량 보호", "check usage and the usage guard"),
-    about: ("AI 도구 사용량을 확인하고, 남은 양이 기준보다 적으면 작업을 멈춤.\n하위 명령: show, status, threshold, session, monitor, enforce,\ncheck, probe-native, capture, relay, summarize-tokens, fallback-install",
-            "Checks AI tool usage and stops work when too little remains.\nSubcommands: show, status, threshold, session, monitor, enforce,\ncheck, probe-native, capture, relay, summarize-tokens, fallback-install"),
+    summary: ("사용량 확인과 사용량 모니터", "check usage and the usage monitor"),
+    about: ("AI 도구 사용량을 확인하고, 남은 양이 기준보다 적으면 알림.\nHive의 자동 작업만 새로 시작하지 않으며, 직접 시킨 일은 그대로 진행.\n하위 명령: show, status, threshold, session, monitor, check,\nprobe-native, capture, relay, summarize-tokens, fallback-install",
+            "Checks AI tool usage and tells you when little remains.\nOnly new Hive automatic work is held back; work you ask for goes on.\nSubcommands: show, status, threshold, session, monitor, check,\nprobe-native, capture, relay, summarize-tokens, fallback-install"),
     required: &[
         ("--user-root <폴더>", "사용자 폴더 (show, threshold, monitor)", "User folder (show, threshold, monitor)"),
-        ("--target <폴더>", "프로젝트 폴더 (status, enforce, session)", "Project folder (status, enforce, session)"),
-        ("--session-id <id>", "현재 세션 id (status, enforce, session)", "Current session id (same)"),
+        ("--target <폴더>", "프로젝트 폴더 (status, check, session)", "Project folder (status, check, session)"),
+        ("--session-id <id>", "현재 세션 id (status, check, session)", "Current session id (same)"),
         ("--process-id <번호>", "현재 프로세스 번호 (위와 같음)", "Current process id (same)"),
     ],
     optional: &[
         ("--host <호스트>", "codex, claude, antigravity 중 하나", "One of codex, claude, antigravity"),
-        ("--window <five-hour|weekly|all>", "호스트별 보호 창", "Per-host guarded window"),
+        ("--window <five-hour|weekly|all>", "호스트별로 확인할 한도", "Limit to check, per host"),
         ("--stop-used-percent <1..100>", "사용한 비율 기준 (호스트별)", "Used-percent threshold (per host)"),
         ("--stop-remaining-percent <0..99>", "남은 비율 기준 (호스트별)", "Remaining-percent threshold (per host)"),
         ("--confirm", "사용한 비율 50 미만 확인", "Confirm a used value below 50"),
-        ("--remaining-percent <0..99>", "모든 보호 한도의 남은 양 기준 % (threshold)", "Threshold %, all guarded limits (threshold)"),
+        ("--remaining-percent <0..99>", "확인하는 모든 한도의 남은 양 기준 % (threshold)", "Threshold %, all checked limits (threshold)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
     examples: &["hive usage threshold --user-root <home> --remaining-percent 20",

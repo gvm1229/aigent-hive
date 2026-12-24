@@ -21,7 +21,7 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
         UserDirectiveLanguage::Ko => {
             "- `all todos`, `until completion`, `do not stop` 또는 같은 요청: Agent 소유 작업 잔존 시 계속 진행. 진행 보고를 closure로 사용 금지.\n\
 - 전체 Goal·task의 `blocked` 전 독립 Agent 소유 criterion `0건` 확인. 일부 host·fixture·시험·stale reference·증거 결손 우회 뒤 나머지 지속.\n\
-- 중단 허용: 사용자 수동 해결 blocker, 호스트·Codex restart, 사용량 보호 차단, 모든 criterion 완료. 사용자 cancel·interrupt 우선.\n\
+- 중단 허용: 사용자 수동 해결 blocker, 호스트·Codex restart, 사용량 소진, 모든 criterion 완료. 사용자 cancel·interrupt 우선.\n\
 - 할당량 소진 확인은 종료 정리·지식 기록보다 우선. 이후 체크포인트·지식 저장·검사·Git·정리·인계 도구 호출 금지, 짧은 중단 안내만 허용. 새 요청의 정상 사용량 확인 뒤 해당 작업 재개.\n\
 - 남은 작업 분류: `agent-owned|awaiting-user-authority|awaiting-external-evidence|blocked`. 인계 전 안전한 Agent 소유 작업 완료.\n\
 - 사용자에게 넘기기 과잉 금지: 명령·단계는 Agent가 직접 실행. 예외는 (a) 사용자 본인의 자격 증명·로그인·2단계 인증, (b) 꺼진 컴퓨터·장치·Agent가 조작 못 하는 화면 같은 물리·외부 행동, (c) 지침이 승인 필요로 적은 행동뿐. (c)는 바로 선택형 질문으로 승인을 받은 뒤 Agent가 실행하고, 승인을 계획·메모에 묻어 두기 금지. 안전장치가 막은 단계도 예외 아님: 우회 금지, 원인과 근본 해결 방법을 선택형으로 한 번 질문. 그 뒤 권한·명령이 바뀌었으면 막혔다고 말하기 전 재시도. 병합만 기다리는 단계는 사용자 할 일이 아닌 병합 뒤 Agent의 후속 작업.\n\

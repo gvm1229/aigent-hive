@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Native usage direction and supported guarded windows for each host.
+/// Native usage direction and supported checked windows for each host.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UsageDirection {
     Used,
@@ -103,12 +103,12 @@ pub struct MidwayPreferences {
     pub observation_failure: MidwayFailure,
 }
 
-/// Version-2 protection controls, separate from thresholds and integrations.
+/// Usage monitor choices since setup version 2, separate from thresholds and integrations.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct UsageProtection {
+pub struct UsageMonitorPolicy {
     /// Master opt-in. False dominates every stored sub-selection.
-    pub enforcement_enabled: bool,
+    pub monitor_enabled: bool,
     /// Non-blocking notices based only on observations obtained elsewhere.
     pub warnings_enabled: bool,
     /// Checks before dispatch.
@@ -117,10 +117,10 @@ pub struct UsageProtection {
     pub midway: MidwayPreferences,
 }
 
-impl Default for UsageProtection {
+impl Default for UsageMonitorPolicy {
     fn default() -> Self {
         Self {
-            enforcement_enabled: false,
+            monitor_enabled: false,
             warnings_enabled: true,
             preflight: PreflightPreferences::default(),
             midway: MidwayPreferences::default(),
@@ -128,15 +128,15 @@ impl Default for UsageProtection {
     }
 }
 
-impl UsageProtection {
+impl UsageMonitorPolicy {
     /// Preserve v1 behavior without guessing whether its stored flags were explicit choices.
     ///
-    /// `monitor_enabled` must come from a validated monitor configuration. A damaged or
+    /// `background` must come from a validated monitor configuration. A damaged or
     /// unavailable configuration cannot be represented as `false` by the caller.
     #[must_use]
-    pub fn from_legacy(threshold: bool, reset: bool, monitor_enabled: bool) -> Self {
+    pub fn from_legacy(threshold: bool, reset: bool, background: bool) -> Self {
         Self {
-            enforcement_enabled: true,
+            monitor_enabled: true,
             warnings_enabled: false,
             preflight: PreflightPreferences {
                 threshold_enabled: threshold,
@@ -145,11 +145,11 @@ impl UsageProtection {
                 observation_failure: PreflightFailure::Block,
             },
             midway: MidwayPreferences {
-                enabled: monitor_enabled,
-                threshold_enabled: monitor_enabled && threshold,
-                reset_enabled: monitor_enabled,
-                zero_quota_enabled: monitor_enabled,
-                observation_failure: if monitor_enabled {
+                enabled: background,
+                threshold_enabled: background && threshold,
+                reset_enabled: background,
+                zero_quota_enabled: background,
+                observation_failure: if background {
                     MidwayFailure::Stop
                 } else {
                     MidwayFailure::Warn
@@ -161,7 +161,7 @@ impl UsageProtection {
     /// Read the effective dispatch policy without changing stored choices.
     #[must_use]
     pub fn effective_preflight(&self) -> PreflightPreferences {
-        if self.enforcement_enabled {
+        if self.monitor_enabled {
             self.preflight.clone()
         } else {
             PreflightPreferences::default()
@@ -171,7 +171,7 @@ impl UsageProtection {
     /// Read the effective monitor policy without activating its stored selection.
     #[must_use]
     pub fn effective_midway(&self) -> MidwayPreferences {
-        if self.enforcement_enabled && self.midway.enabled {
+        if self.monitor_enabled && self.midway.enabled {
             self.midway.clone()
         } else {
             MidwayPreferences::default()
@@ -186,10 +186,10 @@ impl UsageProtection {
     }
 }
 
-/// Quota windows that one host's protection checks.
+/// Quota windows that Hive checks for one host.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum GuardedWindows {
+pub enum CheckedWindows {
     /// Only the 5-hour rolling window.
     FiveHour,
     /// Only the weekly window.
@@ -204,27 +204,30 @@ pub enum GuardedWindows {
 pub struct HostUsageWindows {
     /// Whether the host subscription has a 5-hour limit.
     pub five_hour_limit: bool,
-    /// Windows that protection checks. Without a 5-hour limit only `weekly` is valid.
-    pub guard: GuardedWindows,
-    /// Remaining-percent floor for the 5-hour window, present only when it is guarded.
+    /// Windows that Hive checks. Without a 5-hour limit only `weekly` is valid.
+    pub windows: CheckedWindows,
+    /// Remaining-percent floor for the 5-hour window, present only when it is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub five_hour_stop_remaining_percent: Option<u8>,
-    /// Remaining-percent floor for the weekly window, present only when it is guarded.
+    /// Remaining-percent floor for the weekly window, present only when it is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly_stop_remaining_percent: Option<u8>,
 }
 
 impl HostUsageWindows {
-    /// Whether the 5-hour window is guarded.
+    /// Whether the 5-hour window is checked.
     #[must_use]
-    pub const fn five_hour_guarded(&self) -> bool {
-        matches!(self.guard, GuardedWindows::FiveHour | GuardedWindows::Both)
+    pub const fn five_hour_checked(&self) -> bool {
+        matches!(
+            self.windows,
+            CheckedWindows::FiveHour | CheckedWindows::Both
+        )
     }
 
-    /// Whether the weekly window is guarded.
+    /// Whether the weekly window is checked.
     #[must_use]
-    pub const fn weekly_guarded(&self) -> bool {
-        matches!(self.guard, GuardedWindows::Weekly | GuardedWindows::Both)
+    pub const fn weekly_checked(&self) -> bool {
+        matches!(self.windows, CheckedWindows::Weekly | CheckedWindows::Both)
     }
 
     /// Reject a selection that the setup questions cannot produce.
@@ -232,19 +235,19 @@ impl HostUsageWindows {
     /// # Errors
     /// Returns a message without echoing the stored values.
     pub fn validate(&self) -> Result<(), String> {
-        if !self.five_hour_limit && self.guard != GuardedWindows::Weekly {
-            return Err("a host without a 5-hour limit can guard only the weekly window".into());
+        if !self.five_hour_limit && self.windows != CheckedWindows::Weekly {
+            return Err("a host without a 5-hour limit can check only the weekly window".into());
         }
-        let matches = |guarded: bool, threshold: Option<u8>| {
-            threshold.map_or(!guarded, |value| guarded && value <= 99)
+        let matches = |checked: bool, threshold: Option<u8>| {
+            threshold.map_or(!checked, |value| checked && value <= 99)
         };
         if !matches(
-            self.five_hour_guarded(),
+            self.five_hour_checked(),
             self.five_hour_stop_remaining_percent,
-        ) || !matches(self.weekly_guarded(), self.weekly_stop_remaining_percent)
+        ) || !matches(self.weekly_checked(), self.weekly_stop_remaining_percent)
         {
             return Err(
-                "each guarded usage window needs one threshold from 0 to 99, and only guarded windows have one"
+                "each checked usage window needs one threshold from 0 to 99, and only checked windows have one"
                     .into(),
             );
         }
@@ -263,20 +266,20 @@ pub struct ToolUsageLimits {
     pub five_hour_remaining_percent: u8,
     /// Floor for the weekly limit, 0–99.
     pub weekly_remaining_percent: u8,
-    /// This tool's own `auto` settings over `usage_guard.auto`, such as its weekly floor.
+    /// This tool's own `auto` settings over `usage_monitor.auto`, such as its weekly floor.
     #[serde(
         default,
-        skip_serializing_if = "crate::usage_guard::auto::AutoOverrides::is_absent",
-        deserialize_with = "crate::usage_guard::auto::AutoOverrides::read_layer"
+        skip_serializing_if = "crate::usage_policy::auto::AutoOverrides::is_absent",
+        deserialize_with = "crate::usage_policy::auto::AutoOverrides::read_layer"
     )]
-    pub auto: Option<crate::usage_guard::auto::AutoOverrides>,
+    pub auto: Option<crate::usage_policy::auto::AutoOverrides>,
 }
 
 impl ToolUsageLimits {
     /// Default floors: 20% left for both limits.
     pub const DEFAULT_PERCENT: u8 = 20;
 
-    /// Reject values the setup questions and `hive usage-guard set` cannot produce.
+    /// Reject values the setup questions and `hive usage monitor set` cannot produce.
     ///
     /// # Errors
     /// Returns a message without echoing the stored values.
@@ -546,16 +549,16 @@ mod tests {
     #[test]
     fn host_windows_accept_only_question_shaped_selections() {
         let both: HostUsageWindows = serde_json::from_value(json!({"five_hour_limit":true,
-            "guard":"both","five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10}))
+            "windows":"both","five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10}))
         .unwrap();
         assert!(both.validate().is_ok());
-        assert!(both.five_hour_guarded() && both.weekly_guarded());
+        assert!(both.five_hour_checked() && both.weekly_checked());
         for invalid in [
-            json!({"five_hour_limit":false,"guard":"five-hour","five_hour_stop_remaining_percent":5}),
-            json!({"five_hour_limit":true,"guard":"both","weekly_stop_remaining_percent":5}),
-            json!({"five_hour_limit":true,"guard":"weekly","weekly_stop_remaining_percent":5,
+            json!({"five_hour_limit":false,"windows":"five-hour","five_hour_stop_remaining_percent":5}),
+            json!({"five_hour_limit":true,"windows":"both","weekly_stop_remaining_percent":5}),
+            json!({"five_hour_limit":true,"windows":"weekly","weekly_stop_remaining_percent":5,
                 "five_hour_stop_remaining_percent":5}),
-            json!({"five_hour_limit":false,"guard":"weekly","weekly_stop_remaining_percent":100}),
+            json!({"five_hour_limit":false,"windows":"weekly","weekly_stop_remaining_percent":100}),
         ] {
             let windows: HostUsageWindows = serde_json::from_value(invalid).unwrap();
             assert!(windows.validate().is_err());
@@ -564,9 +567,9 @@ mod tests {
 
     #[test]
     fn fresh_policy_never_senses_or_interrupts_for_notices() {
-        let policy = UsageProtection::default();
+        let policy = UsageMonitorPolicy::default();
         assert!(policy.warnings_enabled);
-        assert!(!policy.enforcement_enabled);
+        assert!(!policy.monitor_enabled);
         assert!(!policy.observation_required());
         assert_eq!(
             policy.effective_preflight(),
@@ -576,8 +579,8 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_legacy_opt_out_does_not_erase_independent_zero_protection() {
-        let policy = UsageProtection::from_legacy(false, true, false);
+    fn ordinary_legacy_opt_out_does_not_erase_the_used_up_limit_check() {
+        let policy = UsageMonitorPolicy::from_legacy(false, true, false);
         assert_eq!(
             policy.preflight,
             PreflightPreferences {
@@ -600,7 +603,7 @@ mod tests {
             (true, true, true),
         ] {
             for monitor in [false, true] {
-                let policy = UsageProtection::from_legacy(threshold, reset, monitor);
+                let policy = UsageMonitorPolicy::from_legacy(threshold, reset, monitor);
                 assert_eq!(policy.preflight.reset_enabled, expected_reset);
                 assert_eq!(policy.midway.reset_enabled, monitor);
                 assert_eq!(policy.midway.zero_quota_enabled, monitor);
@@ -611,9 +614,9 @@ mod tests {
 
     #[test]
     fn master_opt_out_dominates_every_legacy_selection_without_losing_it() {
-        let mut policy = UsageProtection::from_legacy(true, true, true);
+        let mut policy = UsageMonitorPolicy::from_legacy(true, true, true);
         let saved = policy.clone();
-        policy.enforcement_enabled = false;
+        policy.monitor_enabled = false;
         assert!(!policy.observation_required());
         assert_eq!(policy.effective_midway(), MidwayPreferences::default());
         assert_eq!(
@@ -626,9 +629,9 @@ mod tests {
 
     #[test]
     fn each_preflight_reason_can_require_sensing_without_a_floor() {
-        let mut policy = UsageProtection {
-            enforcement_enabled: true,
-            ..UsageProtection::default()
+        let mut policy = UsageMonitorPolicy {
+            monitor_enabled: true,
+            ..UsageMonitorPolicy::default()
         };
         policy.preflight.reset_enabled = true;
         assert!(policy.observation_required());
@@ -639,12 +642,12 @@ mod tests {
 
     #[test]
     fn strict_policies_cannot_be_confused_between_layers() {
-        let mut value = serde_json::to_value(UsageProtection::default()).unwrap();
+        let mut value = serde_json::to_value(UsageMonitorPolicy::default()).unwrap();
         value["preflight"]["observation_failure"] = json!("stop");
-        assert!(serde_json::from_value::<UsageProtection>(value).is_err());
-        let mut value = serde_json::to_value(UsageProtection::default()).unwrap();
+        assert!(serde_json::from_value::<UsageMonitorPolicy>(value).is_err());
+        let mut value = serde_json::to_value(UsageMonitorPolicy::default()).unwrap();
         value["midway"]["observation_failure"] = json!("block");
-        assert!(serde_json::from_value::<UsageProtection>(value).is_err());
+        assert!(serde_json::from_value::<UsageMonitorPolicy>(value).is_err());
     }
 
     #[test]
@@ -683,7 +686,7 @@ mod tests {
         }
         assert!(!decision.matches_declaration(&json!(false)).unwrap());
         assert!(!decision
-            .matches_declaration(&json!({"inherit": {"scope":"user", "key":"/usage_guard"}}))
+            .matches_declaration(&json!({"inherit": {"scope":"user", "key":"/usage_monitor"}}))
             .unwrap());
     }
 
@@ -748,7 +751,7 @@ mod tests {
     #[test]
     fn project_pointer_can_inherit_a_differently_named_parent_setting() {
         let decision = PreferenceDecision::new(
-            &inheritance_declaration("/usage_guard/stop_remaining_percent").unwrap(),
+            &inheritance_declaration("/usage_monitor/stop_remaining_percent").unwrap(),
             DecisionOrigin::Inherited,
             PreferenceInput::Terminal,
             PreferenceScope::Project,
@@ -766,7 +769,7 @@ mod tests {
         let encoded = serde_json::to_value(&records).unwrap();
         assert_eq!(
             encoded["/usage_stop_remaining_percent"]["inherited_from"]["key"],
-            "/usage_guard/stop_remaining_percent"
+            "/usage_monitor/stop_remaining_percent"
         );
         records
             .get_mut("/usage_stop_remaining_percent")

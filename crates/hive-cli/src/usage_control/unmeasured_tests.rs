@@ -1,9 +1,9 @@
 //! OV170-240 A5: only an environment that cannot measure says so, once at setup and once at
 //! first use.
 use super::super::auto_mode::tests::{arguments, capture, capture_aged, fixture, Fixture, SESSION};
-use super::super::{automatic, enforce};
+use super::super::{automatic, check};
 use super::*;
-use crate::usage_guard_tools::reading::{Limit, ToolReading};
+use crate::usage_tools::reading::{Limit, ToolReading};
 use std::fs;
 
 const LINE: &str = "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음";
@@ -37,11 +37,9 @@ fn stored_reading(fixture: &Fixture, age: u64) {
     assert!(reading::write(fixture.user.path(), &stored).unwrap());
 }
 
-/// A direct `hive usage enforce` from the shell of `caller`.
-fn enforce_from(fixture: &Fixture, caller: Option<&str>) -> ActionResult {
-    from_shell(caller.map(terminal), || {
-        enforce(&arguments(fixture)).unwrap()
-    })
+/// A direct `hive usage check` from the shell of `caller`.
+fn check_from(fixture: &Fixture, caller: Option<&str>) -> ActionResult {
+    from_shell(caller.map(terminal), || check(&arguments(fixture)).unwrap())
 }
 
 fn terminal(session: &str) -> ClaudeShell {
@@ -122,12 +120,12 @@ fn setup_stays_quiet_where_something_measures_or_nothing_is_known() {
 #[test]
 fn first_use_says_it_once_and_work_continues() {
     let fixture = korean_fixture();
-    let first = enforce_from(&fixture, Some(SESSION));
+    let first = check_from(&fixture, Some(SESSION));
     assert_eq!(first.exit_code, 0, "{}", first.message);
     let line = notice(&first).expect("shown at first use");
     assert!(line.starts_with(LINE), "{line}");
     assert!(first.message.contains(LINE), "{}", first.message);
-    assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
+    assert!(notice(&check_from(&fixture, Some(SESSION))).is_none());
     // Setup and first use each have their own single notice.
     settings(&fixture, BLOCKED);
     assert!(setup(&fixture).is_some());
@@ -139,20 +137,20 @@ fn first_use_stays_quiet_without_proof_that_nothing_measures() {
     // Outside this session's own shell a missing value proves nothing.
     for caller in [None, Some("another-session")] {
         assert!(
-            notice(&enforce_from(&fixture, caller)).is_none(),
+            notice(&check_from(&fixture, caller)).is_none(),
             "{caller:?}"
         );
     }
     // Another screen measured lately.
     stored_reading(&fixture, 3_600);
-    assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
+    assert!(notice(&check_from(&fixture, Some(SESSION))).is_none());
     // The plugin or the status line gave this session a value.
     let measured = korean_fixture();
     capture(
         measured.project.path(),
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
     );
-    assert!(notice(&enforce_from(&measured, Some(SESSION))).is_none());
+    assert!(notice(&check_from(&measured, Some(SESSION))).is_none());
 }
 
 /// OV170-246 (decision D6): where nothing can measure, every kind of automatic work gets a
@@ -179,15 +177,15 @@ fn automatic_work_passes_with_one_notice_where_nothing_can_measure() {
         }
     }
     assert_eq!(notices, 1);
-    assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
+    assert!(notice(&check_from(&fixture, Some(SESSION))).is_none());
 }
 
-/// Another screen's reading keeps `enforce` quiet, so the first automatic start says it.
+/// Another screen's reading keeps `check` quiet, so the first automatic start says it.
 #[test]
 fn a_reading_from_another_screen_moves_the_notice_to_the_first_start() {
     let fixture = korean_fixture();
     stored_reading(&fixture, 3_600);
-    assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
+    assert!(notice(&check_from(&fixture, Some(SESSION))).is_none());
     let shell = Some(terminal(SESSION));
     assert!(notice(&authorize_from(&fixture, shell.clone(), "slot")).is_some());
     assert!(notice(&authorize_from(&fixture, shell, "slot")).is_none());
@@ -210,7 +208,7 @@ fn automatic_work_still_asks_for_a_measurement_where_one_can_come() {
     }
     // The notice would be untrue there, and requested work goes on without it.
     let fixture = korean_fixture();
-    let direct = from_shell(Some(desktop), || enforce(&arguments(&fixture)).unwrap());
+    let direct = from_shell(Some(desktop), || check(&arguments(&fixture)).unwrap());
     assert_eq!(direct.exit_code, 0);
     assert!(notice(&direct).is_none());
 
@@ -261,7 +259,7 @@ fn a_measured_value_past_the_line_still_refuses_in_a_terminal() {
             let refused = authorize_from(fixture, Some(terminal(SESSION)), kind.as_str());
             assert_eq!(refused.code, "hive.usage-auto-weekly-floor", "{kind:?}");
         }
-        let direct = enforce_from(fixture, Some(SESSION));
+        let direct = check_from(fixture, Some(SESSION));
         assert_eq!(direct.exit_code, 0);
         assert!(notice(&direct).is_none());
     }

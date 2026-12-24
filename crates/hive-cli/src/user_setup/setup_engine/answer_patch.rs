@@ -52,7 +52,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Option<Value>, SetupError> {
                 .into(),
         ));
     }
-    Ok(Some(patch.answers))
+    let mut answers = patch.answers;
+    hive_core::usage_name_migration::user_setup(&mut answers);
+    Ok(Some(answers))
 }
 
 pub(super) fn merge(base: &mut Value, supplied: &Value) -> Result<(), SetupError> {

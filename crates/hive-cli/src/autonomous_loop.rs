@@ -24,7 +24,7 @@ use hive_core::autonomous_loop::{
 };
 use hive_core::roster::Roster;
 use hive_core::sha256_digest;
-use hive_core::usage_guard::auto::{AutoDecision, AutoState, AutoWindow, FloorSource};
+use hive_core::usage_policy::auto::{AutoDecision, AutoState, AutoWindow, FloorSource};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -92,7 +92,7 @@ decision_channel.allowed_user_ids is optional too: without it, the people saved 
 hive discord register answer; with nobody saved, ask reports users-not-configured and
 never calls Discord.
 
-No answer in time (saved in setup as usage_guard.discord.no_reply_mode):
+No answer in time (saved in setup as usage_monitor.discord.no_reply_mode):
   auto (default)  the agent that starts the loop chooses per loop with
                   decision_channel.on_timeout: \"pause\" for important or irreversible
                   decisions, \"independent-work\" otherwise (absent = independent-work).
@@ -1216,12 +1216,12 @@ fn readings_at(user_root: &Path, now: u64) -> Vec<UsageReading> {
                         // A limit without a reported reset time has none (OV170-177).
                         resets_at: unsigned(&snapshot["resets_at_unix_seconds"]).filter(|at| {
                             i64::try_from(*at).ok()
-                                != Some(hive_core::usage_guard::UNKNOWN_RESET_UNIX_SECONDS)
+                                != Some(hive_core::usage_policy::UNKNOWN_RESET_UNIX_SECONDS)
                         }),
                         // An unreadable signal is never read as "no signal": it stays unknown.
                         recovery_signal: snapshot.get("recovery_signal").map(|value| {
                             serde_json::from_value(value.clone())
-                                .unwrap_or(hive_core::usage_guard::RecoverySignal::Unknown)
+                                .unwrap_or(hive_core::usage_policy::RecoverySignal::Unknown)
                         }),
                     })
             })
@@ -1577,7 +1577,7 @@ mod review_fix_tests {
 
     #[test]
     fn monitor_readings_carry_the_official_recovery_signal() {
-        use hive_core::usage_guard::RecoverySignal;
+        use hive_core::usage_policy::RecoverySignal;
         let user = tempfile::tempdir().unwrap();
         let state = user.path().join(".hive/runtime/usage-monitor");
         std::fs::create_dir_all(&state).unwrap();

@@ -12,7 +12,7 @@ sources:
   - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
   - "repo:.github/workflows/release.yml#sha256:18c44204dff1dbdc0145097f86393aa56be685ff172c0478f8f074143a515ec6"
   - "repo:scripts/check-test-release-gate.py#sha256:71655538ac3e730983ff9cc76bb1f30d904ddac5e22895daedeef29b7ba3cfcd"
-  - "repo:scripts/qualify-real-host-clients.py#sha256:8d10caa3f430f98f4ded56117add8e36ddd7523f9946ed8a4a390f7352848a78"
+  - "repo:scripts/qualify-real-host-clients.py#sha256:95b8e49d6d668a330ab235fe4e83d810b5db5e3315082c92d1af0c5bba19c766"
 links: [automatic-test-release-gate, release-verification]
 reviewed_revision: "git:4f1ec88842fa290c9e6fa40de3394b6624b06076"
 status: active

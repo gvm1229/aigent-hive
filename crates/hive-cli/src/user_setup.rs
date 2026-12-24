@@ -33,7 +33,7 @@ mod progress_store;
 mod projection_journal;
 mod setup_engine;
 mod usage_preferences;
-pub(crate) use usage_preferences::{UsageGuardPreferences, WrapUpReminder};
+pub(crate) use usage_preferences::{UsageMonitorPreferences, WrapUpReminder};
 
 pub(crate) fn run_apply_worker() -> ExitCode {
     setup_engine::run_apply_worker()
@@ -102,6 +102,10 @@ pub(crate) fn update_with_terminal<R: std::io::BufRead, W: std::io::Write>(
     setup_engine::update_with_terminal(root, reader, writer, budget, hosts)
 }
 
+/// The user setup `schema_version` this Hive writes; v1 is read but kept as written.
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) const USER_SETUP_VERSION: u32 =
+    hive_core::usage_name_migration::USER_SETUP_VERSION as u32;
 const USER_SETUP_RELATIVE: &str = ".hive/config/user-setup.yml";
 const USER_FEATURE_ANSWERS_RELATIVE: &str = ".hive/config/user-feature-answers.yml";
 const USER_PROJECTION_MANIFEST_RELATIVE: &str = ".hive/install/user-projection.json";
@@ -311,7 +315,7 @@ pub(crate) struct SkillPreferences {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DiscordGuardPreferences {
+pub(crate) struct DiscordNoticePreferences {
     #[serde(default)]
     pub(crate) enabled: bool,
     /// One channel for every Hive Discord message, or a channel chosen for each category.
@@ -325,7 +329,7 @@ pub(crate) struct DiscordGuardPreferences {
     /// Own channel ID per category, only with the `split` layout. A category without an entry
     /// uses the default channel, so which categories are split out is exactly this map's keys.
     /// Always written (possibly empty) so setup can store one category's answer at
-    /// `/usage_guard/discord/category_channels/<category>`.
+    /// `/usage_monitor/discord/category_channels/<category>`.
     #[serde(default)]
     pub(crate) category_channels: BTreeMap<DiscordCategory, String>,
     #[serde(default)]
@@ -364,7 +368,7 @@ pub(crate) enum DiscordDashboardSwitch {
     Off,
 }
 
-impl DiscordGuardPreferences {
+impl DiscordNoticePreferences {
     /// The saved channel for one category: its own channel with the `split` layout, else the
     /// default channel. `None` means `channel-not-configured`. Ignores the enabled switch.
     pub(crate) fn channel_for(&self, category: DiscordCategory) -> Option<&str> {
@@ -375,7 +379,7 @@ impl DiscordGuardPreferences {
     }
 }
 
-impl Default for DiscordGuardPreferences {
+impl Default for DiscordNoticePreferences {
     fn default() -> Self {
         Self {
             enabled: false,
@@ -410,7 +414,7 @@ pub(crate) enum DiscordLayout {
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum DiscordCategory {
     /// Reached thresholds, usage resets and runs held back at a threshold.
-    UsageGuard,
+    UsageMonitor,
     /// Autonomous-loop status notifications.
     Loop,
     /// Decision questions answered by tapping an emoji reaction.
@@ -423,7 +427,7 @@ pub(crate) enum DiscordCategory {
 
 impl DiscordCategory {
     pub(crate) const ALL: [Self; 5] = [
-        Self::UsageGuard,
+        Self::UsageMonitor,
         Self::Loop,
         Self::Decision,
         Self::Mediation,
@@ -432,7 +436,7 @@ impl DiscordCategory {
 
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
-            Self::UsageGuard => "usage-guard",
+            Self::UsageMonitor => "usage-monitor",
             Self::Loop => "loop",
             Self::Decision => "decision",
             Self::Mediation => "mediation",
@@ -449,8 +453,8 @@ impl DiscordCategory {
     /// Plain name shown in setup questions and the channel summary.
     pub(crate) const fn label(self, korean: bool) -> &'static str {
         match (self, korean) {
-            (Self::UsageGuard, true) => "사용량 보호 알림",
-            (Self::UsageGuard, false) => "usage-guard alerts",
+            (Self::UsageMonitor, true) => "사용량 모니터 알림",
+            (Self::UsageMonitor, false) => "usage monitor notices",
             (Self::Loop, true) => "반복 작업 알림",
             (Self::Loop, false) => "loop notifications",
             (Self::Decision, true) => "반응으로 답하는 결정 질문",
@@ -558,7 +562,7 @@ pub(crate) enum WorkerLimitMode {
     Default,
     /// The number in `count`.
     Custom,
-    /// No number of its own: usage protection's allowed slots alone bound it.
+    /// No number of its own: the usage monitor's allowed slots alone bound it.
     Unlimited,
 }
 
@@ -733,7 +737,7 @@ pub(crate) struct UserSetupConfig {
     /// Hosts whose program update Hive no longer asks about (OV170-248); absent for none.
     #[serde(default, skip_serializing_if = "HostUpdatePreferences::is_default")]
     pub(crate) host_updates: HostUpdatePreferences,
-    pub(crate) usage_guard: UsageGuardPreferences,
+    pub(crate) usage_monitor: UsageMonitorPreferences,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) preference_decisions: hive_core::preferences::PreferenceDecisions,
 }
@@ -1391,7 +1395,7 @@ fn describe_result() -> Result<ActionResult, SetupError> {
         .collect();
     let expedited_defaults = setup_engine::default_answers(Some(InterfaceLanguage::En));
     let mut example = expedited_defaults.clone();
-    example["usage_guard"]["stop_remaining_percent"] = json!("<user-chosen-integer-0-to-99>");
+    example["usage_monitor"]["stop_remaining_percent"] = json!("<user-chosen-integer-0-to-99>");
     Ok(ActionResult {
         schema_version: 1,
         action: "DescribeHiveUserSetup",
@@ -1533,9 +1537,13 @@ fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupE
     let result = match arguments.action {
         ProgressAction::Save { step, answers } => {
             let answer_bytes = read_bounded_regular(&answers, MAX_ANSWERS_BYTES)?;
-            let answers: JsonValue = serde_yaml::from_slice(&answer_bytes).map_err(|error| {
-                SetupError::Input(format!("invalid setup progress YAML: {error}"))
-            })?;
+            let mut answers: JsonValue =
+                serde_yaml::from_slice(&answer_bytes).map_err(|error| {
+                    SetupError::Input(format!("invalid setup progress YAML: {error}"))
+                })?;
+            if store.binding.scope == hive_core::preferences::PreferenceScope::User {
+                hive_core::usage_name_migration::user_setup(&mut answers);
+            }
             let mut progress = if let Some(progress) = &snapshot.progress {
                 progress.clone()
             } else {
@@ -1637,9 +1645,11 @@ fn clear_progress(store: &progress_store::ProgressStore) -> Result<ActionResult,
 }
 
 fn parse_progress_file(bytes: &[u8]) -> Result<UserSetupProgress, SetupError> {
-    let progress: UserSetupProgress = serde_yaml::from_slice(bytes).map_err(|error| {
+    let mut progress: UserSetupProgress = serde_yaml::from_slice(bytes).map_err(|error| {
         SetupError::Verification(format!("invalid user setup progress: {error}"))
     })?;
+    hive_core::usage_name_migration::user_setup(&mut progress.answers);
+    progress.step = hive_core::usage_name_migration::question_id(&progress.step).to_owned();
     if progress.schema_version != 1 {
         return Err(SetupError::Verification(
             "unsupported user setup progress schema".to_owned(),
@@ -1906,7 +1916,7 @@ fn execute_answers(
     }
     // Answers that are the installed setup itself bring nothing new: they are read the way an
     // installed setup is, so an older valid setup (for example 0.8.0 `skills.mode: all` without
-    // `usage_guard.stop_remaining_percent`) is never refused for its own bytes (#407 defect 12).
+    // `usage_monitor.stop_remaining_percent`) is never refused for its own bytes (#407 defect 12).
     let installed_answers = existing.as_deref() == Some(answer_bytes);
     let config = if installed_answers {
         parse_and_validate_installed_config(answer_bytes)?
@@ -2774,6 +2784,7 @@ fn parse_and_validate_config_inner(
 ) -> Result<UserSetupConfig, SetupError> {
     let mut value: JsonValue = serde_yaml::from_slice(bytes)
         .map_err(|error| SetupError::Input(format!("invalid user setup YAML: {error}")))?;
+    hive_core::usage_name_migration::user_setup(&mut value);
     let migrated_skills = migrate_legacy_recommended_skill_selection(&mut value)?;
     if migrated_skills && !allow_legacy_recommended {
         return Err(SetupError::Input(
@@ -2809,15 +2820,15 @@ fn parse_and_validate_config_inner(
 /// choice records, never written again.
 fn drop_removed_stop_choices(value: &mut JsonValue) {
     let mut paths = Vec::new();
-    if let Some(guard) = value
-        .get_mut("usage_guard")
+    if let Some(prefs) = value
+        .get_mut("usage_monitor")
         .and_then(JsonValue::as_object_mut)
     {
         for key in ["mode", "mode_question_pending"] {
-            guard.remove(key);
-            paths.push(format!("/usage_guard/{key}"));
+            prefs.remove(key);
+            paths.push(format!("/usage_monitor/{key}"));
         }
-        for (name, tool) in guard
+        for (name, tool) in prefs
             .get_mut("tools")
             .and_then(JsonValue::as_object_mut)
             .into_iter()
@@ -2827,7 +2838,7 @@ fn drop_removed_stop_choices(value: &mut JsonValue) {
                 if let Some(tool) = tool.as_object_mut() {
                     tool.remove(key);
                 }
-                paths.push(format!("/usage_guard/tools/{name}/{key}"));
+                paths.push(format!("/usage_monitor/tools/{name}/{key}"));
             }
         }
     }
@@ -2845,7 +2856,7 @@ fn drop_removed_stop_choices(value: &mut JsonValue) {
 /// `channel-not-configured` until the user saves a channel ID.
 fn migrate_legacy_discord_webhook(value: &mut JsonValue) {
     if let Some(discord) = value
-        .pointer_mut("/usage_guard/discord")
+        .pointer_mut("/usage_monitor/discord")
         .and_then(JsonValue::as_object_mut)
     {
         discord.remove("webhook_url_env");
@@ -2854,7 +2865,7 @@ fn migrate_legacy_discord_webhook(value: &mut JsonValue) {
         .get_mut("preference_decisions")
         .and_then(JsonValue::as_object_mut)
     {
-        records.remove("/usage_guard/discord/webhook_url_env");
+        records.remove("/usage_monitor/discord/webhook_url_env");
     }
 }
 
@@ -2863,10 +2874,12 @@ fn migrate_legacy_discord_webhook(value: &mut JsonValue) {
 /// none is kept while Discord is off. Enabled without a default channel is the valid
 /// `not-configured` state.
 fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError> {
-    let discord = &config.usage_guard.discord;
+    let discord = &config.usage_monitor.discord;
     let input = |message: String| Err(SetupError::Input(message));
-    if !(config.schema_version == 2 || config.usage_guard.projection_enabled()) && discord.enabled {
-        return input("Discord usage notification requires the usage guard to be enabled".into());
+    if !(config.schema_version == USER_SETUP_VERSION || config.usage_monitor.projection_enabled())
+        && discord.enabled
+    {
+        return input("Discord usage notification requires the usage monitor to be enabled".into());
     }
     let saved = discord
         .default_channel_id
@@ -2910,7 +2923,7 @@ pub(crate) const DASHBOARD_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 10..=
 
 /// The saved slot dashboard switch and edit interval (OV170-169): only while Discord is on, and
 /// the interval from 10 seconds to one hour.
-fn validate_discord_dashboard(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+fn validate_discord_dashboard(discord: &DiscordNoticePreferences) -> Result<(), SetupError> {
     if !discord.enabled
         && (discord.dashboard.is_some() || discord.dashboard_min_interval_seconds.is_some())
     {
@@ -2933,7 +2946,7 @@ fn validate_discord_dashboard(discord: &DiscordGuardPreferences) -> Result<(), S
 
 /// The saved no-reply mode and waiting time (OV170-075): only while Discord is on, and the
 /// waiting time from 60 seconds to 24 hours.
-fn validate_discord_no_reply(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+fn validate_discord_no_reply(discord: &DiscordNoticePreferences) -> Result<(), SetupError> {
     use hive_core::loop_decision::{MAX_DECISION_TIMEOUT_SECONDS, MIN_DECISION_TIMEOUT_SECONDS};
     if !discord.enabled
         && (discord.no_reply_mode.is_some() || discord.decision_wait_seconds.is_some())
@@ -2954,7 +2967,7 @@ fn validate_discord_no_reply(discord: &DiscordGuardPreferences) -> Result<(), Se
 
 /// The saved decision answerers (OV170-074): 0 to 8 unique Discord user IDs, only while Discord
 /// is on.
-fn validate_discord_allowed_users(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+fn validate_discord_allowed_users(discord: &DiscordNoticePreferences) -> Result<(), SetupError> {
     let users = &discord.allowed_user_ids;
     if users.is_empty() {
         return Ok(());
@@ -2986,10 +2999,10 @@ fn validate_discord_allowed_users(discord: &DiscordGuardPreferences) -> Result<(
 /// split categories out later. Nothing is lost or guessed. A value already under the new key
 /// wins.
 fn migrate_legacy_discord_channel(value: &mut JsonValue) {
-    const LEGACY: &str = "/usage_guard/discord/channel_id";
-    const CURRENT: &str = "/usage_guard/discord/default_channel_id";
+    const LEGACY: &str = "/usage_monitor/discord/channel_id";
+    const CURRENT: &str = "/usage_monitor/discord/default_channel_id";
     let Some(discord) = value
-        .pointer_mut("/usage_guard/discord")
+        .pointer_mut("/usage_monitor/discord")
         .and_then(JsonValue::as_object_mut)
     else {
         return;
@@ -3014,22 +3027,22 @@ fn migrate_legacy_discord_channel(value: &mut JsonValue) {
 }
 
 fn migrate_legacy_missing_usage_threshold(value: &mut JsonValue) {
-    let Some(usage_guard) = value
-        .get_mut("usage_guard")
+    let Some(usage_monitor) = value
+        .get_mut("usage_monitor")
         .and_then(JsonValue::as_object_mut)
     else {
         return;
     };
-    usage_guard
+    usage_monitor
         .entry("stop_remaining_percent".to_owned())
         .or_insert_with(|| JsonValue::from(LEGACY_080_USAGE_THRESHOLD));
-    if let Some(legacy) = usage_guard.remove("reset_booster_enabled") {
-        usage_guard
-            .entry("quota_reset_guard_enabled".to_owned())
+    if let Some(legacy) = usage_monitor.remove("reset_booster_enabled") {
+        usage_monitor
+            .entry("quota_reset_enabled".to_owned())
             .or_insert(legacy);
     }
-    usage_guard
-        .entry("quota_reset_guard_enabled".to_owned())
+    usage_monitor
+        .entry("quota_reset_enabled".to_owned())
         .or_insert_with(|| JsonValue::Bool(true));
 }
 
@@ -3149,7 +3162,7 @@ fn legacy_recommended_skill_set(suite: &str) -> Option<&'static [&'static str]> 
             "knowledge-scan",
             "run-checkpoint",
             "run-resume",
-            "usage-guard",
+            "usage-monitor",
             "product-update",
             "project-refresh",
         ]),
@@ -3170,7 +3183,7 @@ fn legacy_recommended_skill_set(suite: &str) -> Option<&'static [&'static str]> 
             "run-resume",
             "run-handoff",
             "package-review",
-            "usage-guard",
+            "usage-monitor",
             "product-update",
             "project-refresh",
         ]),
@@ -3186,7 +3199,7 @@ fn legacy_recommended_skill_set(suite: &str) -> Option<&'static [&'static str]> 
             "knowledge-recall",
             "knowledge-maintain",
             "knowledge-scan",
-            "usage-guard",
+            "usage-monitor",
             "product-update",
         ]),
         _ => None,
@@ -3316,12 +3329,23 @@ fn validate_optional_groups(config: &UserSetupConfig) -> Result<(), SetupError> 
     validate_worker_limit(&config.worker_limit)
 }
 
+/// Each host's own thresholds.
+fn validate_host_limits(config: &UserSetupConfig) -> Result<(), SetupError> {
+    for limits in config.usage_monitor.tools.values() {
+        limits.validate().map_err(SetupError::Input)?;
+    }
+    for windows in config.usage_monitor.host_windows.values() {
+        windows.validate().map_err(SetupError::Input)?;
+    }
+    Ok(())
+}
+
 fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
     validate_optional_groups(config)?;
-    if !matches!(config.schema_version, 1 | 2) {
-        return Err(SetupError::Input(
-            "user setup schema_version must be 1 or 2".to_owned(),
-        ));
+    if !matches!(config.schema_version, 1 | USER_SETUP_VERSION) {
+        return Err(SetupError::Input(format!(
+            "user setup schema_version must be 1, 2 or {USER_SETUP_VERSION}"
+        )));
     }
     validate_user_profile(&config.profile)?;
     validate_custom_selection(&config.persona, "persona")?;
@@ -3360,49 +3384,45 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
-    if !(0..=99).contains(&config.usage_guard.stop_remaining_percent) {
+    if !(0..=99).contains(&config.usage_monitor.stop_remaining_percent) {
         return Err(SetupError::Input(
-            "usage guard stop_remaining_percent must be between 0 and 99".to_owned(),
+            "usage monitor stop_remaining_percent must be between 0 and 99".to_owned(),
         ));
     }
-    for (project_identity, threshold) in &config.usage_guard.project_overrides {
+    for (project_identity, threshold) in &config.usage_monitor.project_overrides {
         if project_identity.trim().is_empty()
             || project_identity.trim() != project_identity
             || project_identity.len() > 160
             || project_identity.contains(['\r', '\n', '\0'])
         {
             return Err(SetupError::Input(
-                "usage guard project override requires a stable non-path project identity"
+                "usage monitor project override requires a stable non-path project identity"
                     .to_owned(),
             ));
         }
         if !(0..=99).contains(threshold) {
             return Err(SetupError::Input(
-                "usage guard project override must be between 0 and 99".to_owned(),
+                "usage monitor project override must be between 0 and 99".to_owned(),
             ));
         }
-        if *threshold < config.usage_guard.stop_remaining_percent {
+        if *threshold < config.usage_monitor.stop_remaining_percent {
             return Err(SetupError::Input(
-                "usage guard project override cannot be lower than the global threshold".to_owned(),
+                "usage monitor project override cannot be lower than the global threshold"
+                    .to_owned(),
             ));
         }
     }
-    for limits in config.usage_guard.tools.values() {
-        limits.validate().map_err(SetupError::Input)?;
-    }
-    for windows in config.usage_guard.host_windows.values() {
-        windows.validate().map_err(SetupError::Input)?;
-    }
+    validate_host_limits(config)?;
     if config.schema_version == 1
-        && !config.usage_guard.projection_enabled()
-        && config.usage_guard.codexbar_fallback_enabled
+        && !config.usage_monitor.projection_enabled()
+        && config.usage_monitor.codexbar_fallback_enabled
     {
         return Err(SetupError::Input(
-            "codexbar_fallback_enabled must be false when the usage guard is disabled".to_owned(),
+            "codexbar_fallback_enabled must be false when the usage monitor is disabled".to_owned(),
         ));
     }
     validate_discord_channels(config)?;
-    let discord = &config.usage_guard.discord;
+    let discord = &config.usage_monitor.discord;
     if discord.message_fields.is_empty()
         || discord
             .message_fields
@@ -3423,23 +3443,23 @@ fn validate_registered_project_overrides(
     config: &UserSetupConfig,
     user_root: &Path,
 ) -> Result<(), SetupError> {
-    if config.usage_guard.project_overrides.is_empty() {
+    if config.usage_monitor.project_overrides.is_empty() {
         return Ok(());
     }
     let registry =
         hive_wiki::shared::load_project_registry_metadata(user_root).map_err(|error| {
             SetupError::Input(format!(
-                "usage guard project overrides require a valid registered-project list: {error}"
+                "usage monitor project overrides require a valid registered-project list: {error}"
             ))
         })?;
-    for project_identity in config.usage_guard.project_overrides.keys() {
+    for project_identity in config.usage_monitor.project_overrides.keys() {
         if !registry
             .projects
             .iter()
             .any(|project| project.id == *project_identity)
         {
             return Err(SetupError::Input(format!(
-                "usage guard project override is not a registered project identity: {project_identity}"
+                "usage monitor project override is not a registered project identity: {project_identity}"
             )));
         }
     }
@@ -3553,10 +3573,10 @@ fn host_deselections(
         .collect::<Vec<_>>();
     if removed.contains(&SelectedHost::Codex)
         && desired
-            .usage_guard
+            .usage_monitor
             .policy
             .as_ref()
-            .is_some_and(|policy| policy.enforcement_enabled && policy.midway.enabled)
+            .is_some_and(|policy| policy.monitor_enabled && policy.midway.enabled)
     {
         return Err(SetupError::Input(
             "turn off Codex background monitoring before deselecting Codex".into(),
@@ -3749,8 +3769,8 @@ fn resolve_skills(
             )
         });
     }
-    if config.usage_guard.projection_enabled() {
-        selected.insert("usage-guard".to_owned());
+    if config.usage_monitor.projection_enabled() {
+        selected.insert("usage-monitor".to_owned());
     }
     let dependencies: BTreeMap<&str, &[String]> = catalog
         .skill_dependencies
@@ -4644,7 +4664,7 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         InterfaceLanguage::En => {
             let capture = if config.wiki.enabled {
                 "- Hive knowledge is the memory: write every fact you would otherwise keep in the host's own memory (auto-memory, memory files, saved memories) as Hive Markdown knowledge instead, and never keep a second copy in host memory. Record it in the current project's Hive knowledge when the project uses Hive; use the global user-root knowledge only when the fact applies beyond one project. When no Hive knowledge destination fits (a project-specific fact in a folder without `.hive/`), say so without suggesting `.hive/` setup unless the user asks; only then may host memory keep it.
-- Recording is off by default. Before the final response, record a fact only when every condition holds: the user stated it or a completed, verified outcome showed it; it will help a later task; the repository, its documents and the instructions do not already say it; it is not a one-time instruction (today only, this time) or an opinion about one item; and the never-record rule below allows it. This user-level gate applies immediately after installation in every selected-host folder; no project setup or attached collection is required. An unregistered repository's user-global fact stays at `user-root`; ambiguous project-specific scope fails closed.\n- Before recording, check the stored facts on the same subject: the turn-start retrieve is enough when it covered the subject; otherwise run `hive knowledge subjects list --user-root <home> --output json` or one `hive knowledge retrieve` with the subject and key words, and read the `subjects` advice in the write result. When a stored fact changed, record the new fact again under the same claim key: Hive replaces the old fact and shows old fact → new fact. Never create a new key (such as `-v2`) to avoid a replacement. An omitted `--kind` keeps the stored kind; a verified, observed or scanned fact changes only through a strict `--request` with `supersedes`. When the user asks to forget a fact, record its replacement under the same claim key if there is one; otherwise retire it only after the user approves: a `deprecate` decision in a `hive knowledge optimize apply` review file, then `adopt` the draft. Never edit or delete claim files directly, and never record that a fact was forgotten. Record a correction only for the mistake it corrects; never widen it into a broad permanent ban.\n- For an explicit safe user-root statement, split it into atomic facts with one condition each and give every fact one subject of one or two lowercase English levels, such as `design/visual-style`; facts that answer the same later question share a subject, and an existing subject from `hive knowledge subjects list --user-root <home> --output json` is reused. A lasting preference or rule (from now on, always, never, remember) that meets these conditions is always recorded before the final response; off by default never means skipping an explicit request. Every write names a scope: `global` (all projects), `project` (this project only: `--target <root>`, or `--project <name>` from the catalog) or `both`; unless the user said where, recommend one in one choice question per batch; an autonomous run holds the save for the final questions, never defaulting to global. Run `hive knowledge remember --user-root <home> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` once for one fact, or `hive knowledge remember --user-root <home> --batch <facts.json> --output json` once for two to eight facts, each with its `subject` and `scope`; use `--request <request.json>` only for reviewed artifacts. A Hive source repository takes a directive instead. Require the canonical Markdown and derived-index receipt before the final response; identical current truth is a no-op.\n- After a successful knowledge write, use `hive source-wiki lint --target <source-root> --output json` only for a valid source workspace. Otherwise use `hive knowledge lint --target <current-project-root> --user-root <home> --output json` for an enabled registered project, or `hive knowledge lint --target <home> --user-root <home> --output json` when the current project is unregistered. Missing project setup never skips lint.\n- Before every task except a greeting or small talk, in a valid `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` for source knowledge (and `--target <home>` for user-global preferences), never consumer `hive knowledge retrieve --target <source-root>`; otherwise run one bounded `hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`, adding `--expansions \"<term,term>\"` for Korean, English and inflected key words; claim hits arrive with their whole subject group, and at most two follow-up lookups with new key words are allowed when hits are insufficient. An unregistered target falls back to user-root and shared knowledge while excluding project-private knowledge. Work that produces an artifact (document, HTML, PDF, design, writing, or code) always qualifies. A session scope that forbids edits or limits work to reading is not a reason to skip retrieval, because retrieval changes no knowledge (it only counts lookups on this PC). In Claude Code, the top matches the Hive plugin hook adds to each prompt automatically do not replace this targeted lookup.\n- A `previously (now wrong)` or `deprecated` knowledge line is a retired, wrong record: never follow it.\n- When session start or `hive update --check` says knowledge optimization is due, first finish the user's request, then run it in one batch in the given order at the end of that response; skip it in a session with no user request; defer under usage guard.\n- Never record a secret, credential, confidential item without current-action authorization, ephemeral status, ambiguous inference, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, or runtime state.\n"
+- Recording is off by default. Before the final response, record a fact only when every condition holds: the user stated it or a completed, verified outcome showed it; it will help a later task; the repository, its documents and the instructions do not already say it; it is not a one-time instruction (today only, this time) or an opinion about one item; and the never-record rule below allows it. This user-level gate applies immediately after installation in every selected-host folder; no project setup or attached collection is required. An unregistered repository's user-global fact stays at `user-root`; ambiguous project-specific scope fails closed.\n- Before recording, check the stored facts on the same subject: the turn-start retrieve is enough when it covered the subject; otherwise run `hive knowledge subjects list --user-root <home> --output json` or one `hive knowledge retrieve` with the subject and key words, and read the `subjects` advice in the write result. When a stored fact changed, record the new fact again under the same claim key: Hive replaces the old fact and shows old fact → new fact. Never create a new key (such as `-v2`) to avoid a replacement. An omitted `--kind` keeps the stored kind; a verified, observed or scanned fact changes only through a strict `--request` with `supersedes`. When the user asks to forget a fact, record its replacement under the same claim key if there is one; otherwise retire it only after the user approves: a `deprecate` decision in a `hive knowledge optimize apply` review file, then `adopt` the draft. Never edit or delete claim files directly, and never record that a fact was forgotten. Record a correction only for the mistake it corrects; never widen it into a broad permanent ban.\n- For an explicit safe user-root statement, split it into atomic facts with one condition each and give every fact one subject of one or two lowercase English levels, such as `design/visual-style`; facts that answer the same later question share a subject, and an existing subject from `hive knowledge subjects list --user-root <home> --output json` is reused. A lasting preference or rule (from now on, always, never, remember) that meets these conditions is always recorded before the final response; off by default never means skipping an explicit request. Every write names a scope: `global` (all projects), `project` (this project only: `--target <root>`, or `--project <name>` from the catalog) or `both`; unless the user said where, recommend one in one choice question per batch; an autonomous run holds the save for the final questions, never defaulting to global. Run `hive knowledge remember --user-root <home> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` once for one fact, or `hive knowledge remember --user-root <home> --batch <facts.json> --output json` once for two to eight facts, each with its `subject` and `scope`; use `--request <request.json>` only for reviewed artifacts. A Hive source repository takes a directive instead. Require the canonical Markdown and derived-index receipt before the final response; identical current truth is a no-op.\n- After a successful knowledge write, use `hive source-wiki lint --target <source-root> --output json` only for a valid source workspace. Otherwise use `hive knowledge lint --target <current-project-root> --user-root <home> --output json` for an enabled registered project, or `hive knowledge lint --target <home> --user-root <home> --output json` when the current project is unregistered. Missing project setup never skips lint.\n- Before every task except a greeting or small talk, in a valid `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` for source knowledge (and `--target <home>` for user-global preferences), never consumer `hive knowledge retrieve --target <source-root>`; otherwise run one bounded `hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`, adding `--expansions \"<term,term>\"` for Korean, English and inflected key words; claim hits arrive with their whole subject group, and at most two follow-up lookups with new key words are allowed when hits are insufficient. An unregistered target falls back to user-root and shared knowledge while excluding project-private knowledge. Work that produces an artifact (document, HTML, PDF, design, writing, or code) always qualifies. A session scope that forbids edits or limits work to reading is not a reason to skip retrieval, because retrieval changes no knowledge (it only counts lookups on this PC). In Claude Code, the top matches the Hive plugin hook adds to each prompt automatically do not replace this targeted lookup.\n- A `previously (now wrong)` or `deprecated` knowledge line is a retired, wrong record: never follow it.\n- When session start or `hive update --check` says knowledge optimization is due, first finish the user's request, then run it in one batch in the given order at the end of that response; skip it in a session with no user request; defer under usage monitor.\n- Never record a secret, credential, confidential item without current-action authorization, ephemeral status, ambiguous inference, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, or runtime state.\n"
             } else {
                 "- Global Wiki is disabled: do not write or refresh knowledge; preserve canonical Markdown until an explicit deletion request.\n"
             };
@@ -4656,7 +4676,7 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         InterfaceLanguage::Ko => {
             let capture = if config.wiki.enabled {
                 "- Hive 지식이 기억 저장소: 앱 자체 기억(자동 기억·기억 파일·저장된 기억)에 남길 사실은 Hive Markdown 지식으로 기록하고 앱 기억에 중복 저장 금지. Hive를 쓰는 프로젝트의 사실은 그 프로젝트 지식에 기록, 한 프로젝트를 넘어 적용되는 사실만 전역 user-root 지식에 기록. 맞는 Hive 지식 위치가 없으면(`.hive/` 없는 폴더의 프로젝트 전용 사실) 사용자가 요청하지 않는 한 `.hive/` 설정을 권유하지 않고 이를 알리며, 그때만 앱 기억에 보관 허용.
-- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자가 말했거나 완료·검증된 결과가 보여 준 사실, 나중 작업에 도움, 저장소·문서·지침에 아직 없음, 오늘만·이번만 같은 일회성 지시나 한 건에 대한 의견이 아님, 아래 기록 금지 규칙에 해당하지 않음. 이 사용자 범위 절차는 설치 직후 선택 호스트의 모든 폴더에 적용하며 프로젝트 설정·연결 collection 불필요. 미등록 repository의 사용자 전역 사실은 `user-root`에 유지하고, 모호한 project 범위는 안전하게 중단.\n- 기록 전 같은 주제의 저장된 사실 확인: 턴 시작 조회가 그 주제를 다뤘으면 그 결과로 충분하고, 아니면 `hive knowledge subjects list --user-root <home> --output json` 또는 주제·핵심어로 `hive knowledge retrieve` 1회 실행, 기록 결과의 `subjects` 안내 확인. 저장된 사실이 바뀌었으면 새 사실을 같은 claim key로 다시 기록하며, Hive가 옛 사실을 교체하고 이전 사실 → 새 사실로 표시. 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind`를 생략하면 저장된 종류 유지, 검증·관찰·검사로 들어온 사실은 `supersedes`를 담은 엄격 `--request`로만 변경. 사실을 잊어 달라는 요청은 대신할 사실이 있으면 같은 claim key로 다시 기록해 교체하고, 없으면 `hive knowledge optimize apply` 검토 파일의 `deprecate`로 제안본을 만들고 사용자 승인 뒤 `adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 그 실수 범위로만 기록하고 넓은 영구 금지로 확대 금지.\n- 안전한 명시적 user-root 사용자 발화는 조건 하나씩의 원자 사실로 나누고, 각 사실에 `design/visual-style`처럼 소문자 영어 1–2단계 주제 부여. 나중에 같은 질문에 답할 사실은 같은 주제를 쓰고, `hive knowledge subjects list --user-root <home> --output json`의 기존 주제를 재사용. 조건을 채운 지속 선호·규칙(앞으로·항상·금지·기억)은 최종 응답 전 빠짐없이 기록하며, 기록 안 함이 기본이라도 명시 요청은 놓치지 않음. 모든 기록은 범위 필수: `global`(전체)·`project`(이 프로젝트만, `--target <root>` 또는 목록의 `--project <이름>`)·`both`. 사용자가 말하지 않았으면 권장안을 붙여 묶음당 선택형 질문 1회, 자율 진행이면 전역에 넣지 말고 보류해 마지막 질문에 포함. 사실 1개는 `hive knowledge remember --user-root <home> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` 1회, 사실 2–8개는 사실마다 `subject`·`scope`를 담은 `hive knowledge remember --user-root <home> --batch <facts.json> --output json` 1회 우선 실행. 검토 artifact는 `--request <request.json>`, Hive 소스 저장소는 지침에. 최종 응답 전 canonical Markdown과 derived-index receipt 확인, 동일한 현재 truth는 no-op.\n- 지식 기록 성공 뒤 유효한 source workspace에서만 `hive source-wiki lint --target <source-root> --output json` 실행. 그 밖에는 등록된 project에서 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록 project에서 `hive knowledge lint --target <home> --user-root <home> --output json` 실행. 프로젝트 설정이 없어도 lint 실행.\n- 인사·잡담을 뺀 모든 작업 전 유효한 `hive-source.json` workspace에서는 소스 지식에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`를 사용(전역 선호만 `--target <home>`), 소비자 `hive knowledge retrieve --target <source-root>` 금지. 그 밖에는 `hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`을 1회 실행하고 한국어·영어·어형 핵심어는 `--expansions \"<term,term>\"`으로 전달. 주제가 있는 사실은 같은 주제 묶음으로 반환되며, 부족하면 새 핵심어로 후속 조회 최대 2회. 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백. 문서·HTML·PDF·디자인·글·코드 같은 결과물을 만드는 작업은 항상 해당. 수정 금지·읽기 전용 같은 세션 범위 제한도 조회 생략 사유가 아님(조회는 지식 불변, 횟수·날짜만 기록). Claude Code에서 Hive 플러그인 훅이 요청마다 자동으로 덧붙이는 상위 결과는 핵심어를 넣은 이 조회를 대신하지 않음.\n- `previously (now wrong)`·`deprecated` 줄은 틀린 기록: 따르기 금지.\n- 지식 정리 기한 안내: 사용자 요청 처리 뒤 일괄 실행, 사용자 없는 세션·사용량 보호 중이면 미룸.\n- 현재 action 승인 없는 secret·credential·confidential 항목, ephemeral 상태, 모호한 추론, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, runtime state는 기록 금지.\n"
+- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자가 말했거나 완료·검증된 결과가 보여 준 사실, 나중 작업에 도움, 저장소·문서·지침에 아직 없음, 오늘만·이번만 같은 일회성 지시나 한 건에 대한 의견이 아님, 아래 기록 금지 규칙에 해당하지 않음. 이 사용자 범위 절차는 설치 직후 선택 호스트의 모든 폴더에 적용하며 프로젝트 설정·연결 collection 불필요. 미등록 repository의 사용자 전역 사실은 `user-root`에 유지하고, 모호한 project 범위는 안전하게 중단.\n- 기록 전 같은 주제의 저장된 사실 확인: 턴 시작 조회가 그 주제를 다뤘으면 그 결과로 충분하고, 아니면 `hive knowledge subjects list --user-root <home> --output json` 또는 주제·핵심어로 `hive knowledge retrieve` 1회 실행, 기록 결과의 `subjects` 안내 확인. 저장된 사실이 바뀌었으면 새 사실을 같은 claim key로 다시 기록하며, Hive가 옛 사실을 교체하고 이전 사실 → 새 사실로 표시. 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind`를 생략하면 저장된 종류 유지, 검증·관찰·검사로 들어온 사실은 `supersedes`를 담은 엄격 `--request`로만 변경. 사실을 잊어 달라는 요청은 대신할 사실이 있으면 같은 claim key로 다시 기록해 교체하고, 없으면 `hive knowledge optimize apply` 검토 파일의 `deprecate`로 제안본을 만들고 사용자 승인 뒤 `adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 그 실수 범위로만 기록하고 넓은 영구 금지로 확대 금지.\n- 안전한 명시적 user-root 사용자 발화는 조건 하나씩의 원자 사실로 나누고, 각 사실에 `design/visual-style`처럼 소문자 영어 1–2단계 주제 부여. 나중에 같은 질문에 답할 사실은 같은 주제를 쓰고, `hive knowledge subjects list --user-root <home> --output json`의 기존 주제를 재사용. 조건을 채운 지속 선호·규칙(앞으로·항상·금지·기억)은 최종 응답 전 빠짐없이 기록하며, 기록 안 함이 기본이라도 명시 요청은 놓치지 않음. 모든 기록은 범위 필수: `global`(전체)·`project`(이 프로젝트만, `--target <root>` 또는 목록의 `--project <이름>`)·`both`. 사용자가 말하지 않았으면 권장안을 붙여 묶음당 선택형 질문 1회, 자율 진행이면 전역에 넣지 말고 보류해 마지막 질문에 포함. 사실 1개는 `hive knowledge remember --user-root <home> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` 1회, 사실 2–8개는 사실마다 `subject`·`scope`를 담은 `hive knowledge remember --user-root <home> --batch <facts.json> --output json` 1회 우선 실행. 검토 artifact는 `--request <request.json>`, Hive 소스 저장소는 지침에. 최종 응답 전 canonical Markdown과 derived-index receipt 확인, 동일한 현재 truth는 no-op.\n- 지식 기록 성공 뒤 유효한 source workspace에서만 `hive source-wiki lint --target <source-root> --output json` 실행. 그 밖에는 등록된 project에서 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록 project에서 `hive knowledge lint --target <home> --user-root <home> --output json` 실행. 프로젝트 설정이 없어도 lint 실행.\n- 인사·잡담을 뺀 모든 작업 전 유효한 `hive-source.json` workspace에서는 소스 지식에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`를 사용(전역 선호만 `--target <home>`), 소비자 `hive knowledge retrieve --target <source-root>` 금지. 그 밖에는 `hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`을 1회 실행하고 한국어·영어·어형 핵심어는 `--expansions \"<term,term>\"`으로 전달. 주제가 있는 사실은 같은 주제 묶음으로 반환되며, 부족하면 새 핵심어로 후속 조회 최대 2회. 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백. 문서·HTML·PDF·디자인·글·코드 같은 결과물을 만드는 작업은 항상 해당. 수정 금지·읽기 전용 같은 세션 범위 제한도 조회 생략 사유가 아님(조회는 지식 불변, 횟수·날짜만 기록). Claude Code에서 Hive 플러그인 훅이 요청마다 자동으로 덧붙이는 상위 결과는 핵심어를 넣은 이 조회를 대신하지 않음.\n- `previously (now wrong)`·`deprecated` 줄은 틀린 기록: 따르기 금지.\n- 지식 정리 기한 안내: 사용자 요청 처리 뒤 일괄 실행, 사용자 없는 세션·사용량 모니터 중이면 미룸.\n- 현재 action 승인 없는 secret·credential·confidential 항목, ephemeral 상태, 모호한 추론, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, runtime state는 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지. 명시적 삭제 요청 전까지 canonical Markdown을 보존.\n"
             };
@@ -4769,13 +4789,13 @@ pub(crate) struct UsageThresholdUpdate {
     pub(crate) current: u8,
     pub(crate) changed_paths: Vec<String>,
     pub(crate) config_bytes: Vec<u8>,
-    /// Hosts whose per-host guarded windows now use the requested threshold.
+    /// Hosts whose per-host checked windows now use the requested threshold.
     pub(crate) host_windows_updated: Vec<String>,
 }
 
 /// Update the authenticated global usage threshold while keeping the user projection manifest
 /// bound to the new canonical preferences. The value replaces the single legacy threshold and
-/// the threshold of every guarded window of every host with per-host window choices, so one
+/// the threshold of every checked window of every host with per-host window choices, so one
 /// command never leaves a host on an older floor. Project-local thresholds are intentionally
 /// outside this path.
 #[allow(clippy::too_many_lines)]
@@ -4798,17 +4818,17 @@ pub(crate) fn set_operational_usage_threshold(
     })?;
     let mut config = parse_and_validate_installed_config(&prior_bytes)
         .map_err(|error| error.message().to_owned())?;
-    let previous = config.usage_guard.stop_remaining_percent;
+    let previous = config.usage_monitor.stop_remaining_percent;
     let host_windows_updated: Vec<String> = config
-        .usage_guard
+        .usage_monitor
         .host_windows
         .keys()
-        .chain(config.usage_guard.tools.keys())
+        .chain(config.usage_monitor.tools.keys())
         .map(|host| host.as_str().to_owned())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let windows_match = config.usage_guard.host_windows.values().all(|windows| {
+    let windows_match = config.usage_monitor.host_windows.values().all(|windows| {
         [
             windows.five_hour_stop_remaining_percent,
             windows.weekly_stop_remaining_percent,
@@ -4816,7 +4836,7 @@ pub(crate) fn set_operational_usage_threshold(
         .into_iter()
         .flatten()
         .all(|threshold| threshold == remaining_percent)
-    }) && config.usage_guard.tools.values().all(|limits| {
+    }) && config.usage_monitor.tools.values().all(|limits| {
         limits.five_hour_remaining_percent == remaining_percent
             && limits.weekly_remaining_percent == remaining_percent
     });
@@ -4830,7 +4850,7 @@ pub(crate) fn set_operational_usage_threshold(
         });
     }
     if let Some((project, threshold)) = config
-        .usage_guard
+        .usage_monitor
         .project_overrides
         .iter()
         .find(|(_, threshold)| **threshold < remaining_percent)
@@ -4839,13 +4859,13 @@ pub(crate) fn set_operational_usage_threshold(
             "global threshold {remaining_percent} would exceed the saved project override for {project} ({threshold})"
         ));
     }
-    config.usage_guard.stop_remaining_percent = remaining_percent;
+    config.usage_monitor.stop_remaining_percent = remaining_percent;
     // Per-tool floors (OV170-053 fix 3) follow the same global change for both limits.
-    for limits in config.usage_guard.tools.values_mut() {
+    for limits in config.usage_monitor.tools.values_mut() {
         limits.five_hour_remaining_percent = remaining_percent;
         limits.weekly_remaining_percent = remaining_percent;
     }
-    for windows in config.usage_guard.host_windows.values_mut() {
+    for windows in config.usage_monitor.host_windows.values_mut() {
         for threshold in [
             &mut windows.five_hour_stop_remaining_percent,
             &mut windows.weekly_stop_remaining_percent,
@@ -4943,7 +4963,7 @@ pub(crate) struct DiscordUsersUpdate {
     pub(crate) changed_paths: Vec<String>,
 }
 
-/// Save `usage_guard.discord.allowed_user_ids` in the authenticated user setup, replacing the
+/// Save `usage_monitor.discord.allowed_user_ids` in the authenticated user setup, replacing the
 /// whole list, with the same publish, reload and rollback path as the usage threshold. The same
 /// list already saved changes nothing. Discord notices must be on.
 pub(crate) fn set_discord_allowed_users(
@@ -4962,20 +4982,20 @@ pub(crate) fn set_discord_allowed_users(
     })?;
     let mut config = parse_and_validate_installed_config(&prior_bytes)
         .map_err(|error| error.message().to_owned())?;
-    if !config.usage_guard.discord.enabled {
+    if !config.usage_monitor.discord.enabled {
         return Err(
             "Discord notices are off; turn them on with hive setup --scope user --section notifications"
                 .to_owned(),
         );
     }
-    let previous = config.usage_guard.discord.allowed_user_ids.clone();
+    let previous = config.usage_monitor.discord.allowed_user_ids.clone();
     if previous == users {
         return Ok(DiscordUsersUpdate {
             previous,
             changed_paths: Vec::new(),
         });
     }
-    config.usage_guard.discord.allowed_user_ids = users.to_vec();
+    config.usage_monitor.discord.allowed_user_ids = users.to_vec();
     let changed_paths =
         publish_changed_user_config(user_root, &root, &prior_bytes, config, "Discord user")?;
     Ok(DiscordUsersUpdate {
@@ -5076,10 +5096,10 @@ pub(crate) fn set_host_update_question(
     publish_changed_user_config(user_root, &root, &prior_bytes, config, "host update answer")
 }
 
-/// Result of one `hive usage-guard set` change (OV170-053 fix 3).
+/// Result of one `hive usage monitor set` change (OV170-053 fix 3).
 #[derive(Debug)]
-pub(crate) struct ToolGuardUpdate {
-    /// The tool's floors before the change, as the guard read them.
+pub(crate) struct ToolFloorUpdate {
+    /// The tool's floors before the change, as Hive read them.
     pub(crate) previous: hive_core::preferences::ToolUsageLimits,
     /// The stored values after the change.
     pub(crate) current: hive_core::preferences::ToolUsageLimits,
@@ -5087,16 +5107,16 @@ pub(crate) struct ToolGuardUpdate {
     pub(crate) changed_paths: Vec<String>,
 }
 
-/// Store one tool's floor under `usage_guard.tools`; `five_hour` selects the limit. Only the
-/// changed tool gets an entry; its other limit keeps the value the guard read before (from
+/// Store one tool's floor under `usage_monitor.tools`; `five_hour` selects the limit. Only the
+/// changed tool gets an entry; its other limit keeps the value Hive read before (from
 /// `host_windows` or the single legacy threshold), so nothing is lost. Same publish, reload and
 /// rollback path as the global threshold.
-pub(crate) fn set_tool_guard(
+pub(crate) fn set_tool_floor(
     user_root: &Path,
     tool: SelectedHost,
     five_hour: bool,
     percent: u8,
-) -> Result<ToolGuardUpdate, String> {
+) -> Result<ToolFloorUpdate, String> {
     if percent > 99 {
         return Err("usage floor must be between 0 and 99".to_owned());
     }
@@ -5108,7 +5128,7 @@ pub(crate) fn set_tool_guard(
         MAX_USER_SETUP_BYTES,
     )?
     .ok_or_else(|| {
-        "global Hive setup is required before changing the usage guard; run hive setup --scope user --section usage".to_owned()
+        "global Hive setup is required before changing the usage monitor; run hive setup --scope user --section usage".to_owned()
     })?;
     let mut config = parse_and_validate_installed_config(&prior_bytes)
         .map_err(|error| error.message().to_owned())?;
@@ -5118,37 +5138,37 @@ pub(crate) fn set_tool_guard(
             tool.as_str()
         ));
     }
-    let previous = crate::usage_guard_tools::stored_or_migrated(&config.usage_guard, tool);
+    let previous = crate::usage_tools::stored_or_migrated(&config.usage_monitor, tool);
     let mut current = previous;
     if five_hour {
         current.five_hour_remaining_percent = percent;
     } else {
         current.weekly_remaining_percent = percent;
     }
-    if config.usage_guard.tools.get(&tool) == Some(&current) {
-        return Ok(ToolGuardUpdate {
+    if config.usage_monitor.tools.get(&tool) == Some(&current) {
+        return Ok(ToolFloorUpdate {
             previous,
             current,
             changed_paths: Vec::new(),
         });
     }
-    config.usage_guard.tools.insert(tool, current);
+    config.usage_monitor.tools.insert(tool, current);
     let changed_paths =
-        publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage guard")?;
-    Ok(ToolGuardUpdate {
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage monitor")?;
+    Ok(ToolFloorUpdate {
         previous,
         current,
         changed_paths,
     })
 }
 
-/// Result of one `hive usage-guard set --auto` change.
+/// Result of one `hive usage monitor set --auto` change.
 #[derive(Debug)]
 pub(crate) struct UsageAutoUpdate {
     /// The stored `auto` layer before the change.
-    pub(crate) previous: hive_core::usage_guard::auto::AutoOverrides,
+    pub(crate) previous: hive_core::usage_policy::auto::AutoOverrides,
     /// The same after the change.
-    pub(crate) current: hive_core::usage_guard::auto::AutoOverrides,
+    pub(crate) current: hive_core::usage_policy::auto::AutoOverrides,
     /// Empty when the same value was already stored.
     pub(crate) changed_paths: Vec<String>,
 }
@@ -5170,7 +5190,7 @@ pub(crate) fn set_usage_auto(
         MAX_USER_SETUP_BYTES,
     )?
     .ok_or_else(|| {
-        "global Hive setup is required before changing the usage guard; run hive setup --scope user --section usage".to_owned()
+        "global Hive setup is required before changing the usage monitor; run hive setup --scope user --section usage".to_owned()
     })?;
     let mut config = parse_and_validate_installed_config(&prior_bytes)
         .map_err(|error| error.message().to_owned())?;
@@ -5182,25 +5202,25 @@ pub(crate) fn set_usage_auto(
             ));
         }
     }
-    let guard = &mut config.usage_guard;
+    let prefs = &mut config.usage_monitor;
     let previous = match tool {
-        Some(tool) => guard.tools.get(&tool).and_then(|limits| limits.auto),
-        None => guard.auto,
+        Some(tool) => prefs.tools.get(&tool).and_then(|limits| limits.auto),
+        None => prefs.auto,
     }
     .unwrap_or_default();
     let mut encoded = serde_json::to_value(previous)
         .map_err(|error| format!("cannot encode auto settings: {error}"))?;
     encoded[key] = value.clone();
-    let current: hive_core::usage_guard::auto::AutoOverrides = serde_json::from_value(encoded)
+    let current: hive_core::usage_policy::auto::AutoOverrides = serde_json::from_value(encoded)
         .map_err(|_| format!("unknown auto setting or wrong value type: {key}"))?;
     current.validate()?;
     match tool {
         Some(tool) => {
-            let mut limits = crate::usage_guard_tools::stored_or_migrated(guard, tool);
+            let mut limits = crate::usage_tools::stored_or_migrated(prefs, tool);
             limits.auto = Some(current);
-            guard.tools.insert(tool, limits);
+            prefs.tools.insert(tool, limits);
         }
-        None => guard.auto = Some(current),
+        None => prefs.auto = Some(current),
     }
     if canonical_config(&config).map_err(|error| error.message().to_owned())? == prior_bytes {
         return Ok(UsageAutoUpdate {
@@ -5216,6 +5236,39 @@ pub(crate) fn set_usage_auto(
         current,
         changed_paths,
     })
+}
+
+/// Store a v2 user setup under the current usage monitor names (OV170-255), after a verified
+/// backup. Returns the backup folder, or `None` when the stored file already has them, is a v1
+/// file kept as written, or is not there. A file this Hive cannot read stays as it is.
+pub(crate) fn store_current_usage_names(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let Some(prior_bytes) = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&prior_bytes)
+        .map_err(|_| "the user setup is not UTF-8 text".to_owned())?;
+    if hive_core::usage_name_migration::stored_user_setup(text)?.is_none() {
+        return Ok(None);
+    }
+    let config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    let backup = super::user_install::backup::before_usage_names(user_root)?
+        .ok_or_else(|| "the settings backup is missing; nothing was changed".to_owned())?;
+    publish_changed_user_config(
+        user_root,
+        &root,
+        &prior_bytes,
+        config,
+        "usage monitor settings",
+    )?;
+    Ok(Some(backup))
 }
 
 /// Publish one changed user setup with its projection: reconcile choice records, validate,
@@ -5334,32 +5387,32 @@ pub(crate) fn set_operational_host_usage_threshold(
         "antigravity" => SelectedHost::Antigravity,
         _ => return Err("unknown usage host".to_owned()),
     };
-    let legacy_threshold = config.usage_guard.stop_remaining_percent;
-    let windows = config.usage_guard.host_windows.get_mut(&selected).ok_or_else(|| {
+    let legacy_threshold = config.usage_monitor.stop_remaining_percent;
+    let windows = config.usage_monitor.host_windows.get_mut(&selected).ok_or_else(|| {
         format!("no per-window usage settings exist for {host}; run hive setup --scope user --section usage first")
     })?;
-    let five_hour_guarded = windows.five_hour_guarded();
-    let weekly_guarded = windows.weekly_guarded();
+    let five_hour_checked = windows.five_hour_checked();
+    let weekly_checked = windows.weekly_checked();
     let mut targets = Vec::new();
     if window == "all" || window == "five-hour" {
-        if five_hour_guarded {
+        if five_hour_checked {
             targets.push(&mut windows.five_hour_stop_remaining_percent);
         } else if window == "five-hour" {
-            return Err(format!("{host} has no guarded five-hour window; run hive setup --scope user --section usage"));
+            return Err(format!("{host} has no checked five-hour window; run hive setup --scope user --section usage"));
         }
     }
     if window == "all" || window == "weekly" {
-        if weekly_guarded {
+        if weekly_checked {
             targets.push(&mut windows.weekly_stop_remaining_percent);
         } else if window == "weekly" {
             return Err(format!(
-                "{host} has no guarded weekly window; run hive setup --scope user --section usage"
+                "{host} has no checked weekly window; run hive setup --scope user --section usage"
             ));
         }
     }
     if targets.is_empty() {
         return Err(format!(
-            "{host} has no guarded window to update; run hive setup --scope user --section usage"
+            "{host} has no checked window to update; run hive setup --scope user --section usage"
         ));
     }
     let previous = (*targets[0]).unwrap_or(legacy_threshold);
@@ -5487,25 +5540,25 @@ pub(crate) fn project_preferences(user_root: &Path) -> Result<GlobalProjectPrefe
         persona_id: config.persona.id,
         persona_custom_description: config.persona.custom_description,
         selected_project_skills,
-        usage_guard_enabled: config.usage_guard.projection_enabled(),
-        codexbar_fallback_enabled: config.usage_guard.projection_enabled()
-            && config.usage_guard.codexbar_fallback_enabled,
-        discord_guard_enabled: config.usage_guard.projection_enabled()
-            && config.usage_guard.discord.enabled,
+        usage_monitor_enabled: config.usage_monitor.projection_enabled(),
+        codexbar_fallback_enabled: config.usage_monitor.projection_enabled()
+            && config.usage_monitor.codexbar_fallback_enabled,
+        discord_notice_enabled: config.usage_monitor.projection_enabled()
+            && config.usage_monitor.discord.enabled,
         discord_channel_id: config
-            .usage_guard
+            .usage_monitor
             .discord
-            .channel_for(DiscordCategory::UsageGuard)
+            .channel_for(DiscordCategory::UsageMonitor)
             .map(str::to_owned),
         discord_message_fields: config
-            .usage_guard
+            .usage_monitor
             .discord
             .message_fields
             .into_iter()
             .map(DiscordMessageField::as_str)
             .map(str::to_owned)
             .collect(),
-        usage_stop_remaining_percent: config.usage_guard.stop_remaining_percent,
+        usage_stop_remaining_percent: config.usage_monitor.stop_remaining_percent,
     })
 }
 
@@ -5622,7 +5675,7 @@ fn success(
             "resolved_skills": resolved_skills,
             "update_check": config.update_check,
             "judge_invocation": config.judge_invocation,
-            "usage_guard": config.usage_guard,
+            "usage_monitor": config.usage_monitor,
             "user_projection": {
                 "paths": projection_reports,
             },
@@ -5933,7 +5986,7 @@ skills:
   mode: individual
   selected:
     - user-setup
-usage_guard:
+usage_monitor:
   enabled: false
   stop_remaining_percent: 20
   codexbar_fallback_enabled: false
@@ -5945,11 +5998,11 @@ usage_guard:
     fn v2_config_value() -> JsonValue {
         let mut value = serde_json::to_value(valid_config()).unwrap();
         value["schema_version"] = json!(2);
-        let guard = value["usage_guard"].as_object_mut().unwrap();
-        guard.remove("enabled");
-        guard.remove("quota_reset_guard_enabled");
-        guard.extend(
-            serde_json::to_value(hive_core::preferences::UsageProtection::default())
+        let prefs = value["usage_monitor"].as_object_mut().unwrap();
+        prefs.remove("enabled");
+        prefs.remove("quota_reset_enabled");
+        prefs.extend(
+            serde_json::to_value(hive_core::preferences::UsageMonitorPolicy::default())
                 .unwrap()
                 .as_object()
                 .unwrap()
@@ -5975,14 +6028,14 @@ usage_guard:
         .unwrap();
         value["preference_decisions"] = json!({"/wiki/enabled": decision});
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
-        assert!(!config.usage_guard.threshold_enabled());
+        assert!(!config.usage_monitor.threshold_enabled());
         let stored = canonical_config(&config).unwrap();
         let restored = parse_and_validate_installed_config(&stored).unwrap();
         assert_eq!(restored, config);
         assert_eq!(restored.preference_decisions["/wiki/enabled"], decision);
         let stored: JsonValue = serde_yaml::from_slice(&stored).unwrap();
-        assert!(stored["usage_guard"].get("enabled").is_none());
-        assert_eq!(stored["usage_guard"]["enforcement_enabled"], false);
+        assert!(stored["usage_monitor"].get("enabled").is_none());
+        assert_eq!(stored["usage_monitor"]["monitor_enabled"], false);
     }
 
     /// Stop choices of earlier 0.17.0 tests are read without an error, change nothing and are
@@ -5993,17 +6046,17 @@ usage_guard:
             DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
         };
         let mut plain = v2_config_value();
-        plain["usage_guard"]["tools"] = json!({"codex": {
+        plain["usage_monitor"]["tools"] = json!({"codex": {
             "five_hour_remaining_percent": 20, "weekly_remaining_percent": 25}});
         let expected =
             parse_and_validate_installed_config(&serde_json::to_vec(&plain).unwrap()).unwrap();
         for mode in ["auto", "hard-cap"] {
             let mut old = plain.clone();
-            let guard = &mut old["usage_guard"];
-            guard["mode"] = json!(mode);
-            guard["mode_question_pending"] = json!(true);
-            guard["tools"]["codex"]["mode"] = json!(mode);
-            guard["tools"]["codex"]["desktop_stop"] = json!(true);
+            let prefs = &mut old["usage_monitor"];
+            prefs["mode"] = json!(mode);
+            prefs["mode_question_pending"] = json!(true);
+            prefs["tools"]["codex"]["mode"] = json!(mode);
+            prefs["tools"]["codex"]["desktop_stop"] = json!(true);
             let record = |value: JsonValue| {
                 PreferenceDecision::new(
                     &value,
@@ -6016,15 +6069,15 @@ usage_guard:
                 .unwrap()
             };
             old["preference_decisions"] = json!({
-                "/usage_guard/mode": record(json!(mode)),
-                "/usage_guard/tools/codex/desktop_stop": record(json!(true)),
+                "/usage_monitor/mode": record(json!(mode)),
+                "/usage_monitor/tools/codex/desktop_stop": record(json!(true)),
             });
             let config =
                 parse_and_validate_installed_config(&serde_json::to_vec(&old).unwrap()).unwrap();
             assert_eq!(config, expected);
             let saved: JsonValue =
                 serde_yaml::from_slice(&canonical_config(&config).unwrap()).unwrap();
-            assert!(saved["usage_guard"].get("mode").is_none(), "{saved}");
+            assert!(saved["usage_monitor"].get("mode").is_none(), "{saved}");
             assert!(!saved.to_string().contains("desktop_stop"), "{saved}");
         }
     }
@@ -6042,13 +6095,13 @@ usage_guard:
     #[test]
     fn version_two_keeps_saved_integration_choices_while_master_is_off() {
         let mut value = v2_config_value();
-        value["usage_guard"]["codexbar_fallback_enabled"] = json!(true);
-        value["usage_guard"]["discord"]["enabled"] = json!(true);
-        value["usage_guard"]["discord"]["channel_id"] = json!("123456789012345678");
+        value["usage_monitor"]["codexbar_fallback_enabled"] = json!(true);
+        value["usage_monitor"]["discord"]["enabled"] = json!(true);
+        value["usage_monitor"]["discord"]["channel_id"] = json!("123456789012345678");
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
-        assert!(!config.usage_guard.threshold_enabled());
-        assert!(config.usage_guard.codexbar_fallback_enabled);
-        assert!(config.usage_guard.discord.enabled);
+        assert!(!config.usage_monitor.threshold_enabled());
+        assert!(config.usage_monitor.codexbar_fallback_enabled);
+        assert!(config.usage_monitor.discord.enabled);
     }
 
     #[test]
@@ -6057,8 +6110,8 @@ usage_guard:
             DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
         };
         let mut value = v2_config_value();
-        value["usage_guard"]["discord"]["enabled"] = json!(true);
-        value["usage_guard"]["discord"]["channel_id"] = json!("123456789012345678");
+        value["usage_monitor"]["discord"]["enabled"] = json!(true);
+        value["usage_monitor"]["discord"]["channel_id"] = json!("123456789012345678");
         let record = PreferenceDecision::new(
             &json!("123456789012345678"),
             DecisionOrigin::Explicit,
@@ -6068,14 +6121,14 @@ usage_guard:
             Some(100),
         )
         .unwrap();
-        value["preference_decisions"]["/usage_guard/discord/channel_id"] =
+        value["preference_decisions"]["/usage_monitor/discord/channel_id"] =
             serde_json::to_value(record).unwrap();
         let bytes = serde_json::to_vec(&value).unwrap();
         for config in [
             parse_and_validate_config(&bytes).unwrap(),
             parse_and_validate_installed_config(&bytes).unwrap(),
         ] {
-            let discord = &config.usage_guard.discord;
+            let discord = &config.usage_monitor.discord;
             assert_eq!(discord.layout, DiscordLayout::Single);
             assert_eq!(
                 discord.default_channel_id.as_deref(),
@@ -6086,12 +6139,12 @@ usage_guard:
                 assert_eq!(discord.channel_for(category), Some("123456789012345678"));
             }
             assert_eq!(
-                config.preference_decisions["/usage_guard/discord/default_channel_id"].origin,
+                config.preference_decisions["/usage_monitor/discord/default_channel_id"].origin,
                 DecisionOrigin::Explicit
             );
             assert!(!config
                 .preference_decisions
-                .contains_key("/usage_guard/discord/channel_id"));
+                .contains_key("/usage_monitor/discord/channel_id"));
             let saved = String::from_utf8(canonical_config(&config).unwrap()).unwrap();
             assert!(
                 saved.contains("default_channel_id: '123456789012345678'"),
@@ -6100,18 +6153,18 @@ usage_guard:
             assert!(!saved.contains(" channel_id:"), "{saved}");
         }
         // A value already saved under the new key wins over a stale legacy key.
-        value["usage_guard"]["discord"]["default_channel_id"] = json!("876543210987654321");
+        value["usage_monitor"]["discord"]["default_channel_id"] = json!("876543210987654321");
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!(
-            config.usage_guard.discord.default_channel_id.as_deref(),
+            config.usage_monitor.discord.default_channel_id.as_deref(),
             Some("876543210987654321")
         );
     }
 
     fn discord_with(layout: DiscordLayout, split: &[(DiscordCategory, &str)]) -> UserSetupConfig {
         let mut config = valid_config();
-        config.usage_guard.enabled = true;
-        let discord = &mut config.usage_guard.discord;
+        config.usage_monitor.enabled = true;
+        let discord = &mut config.usage_monitor.discord;
         discord.enabled = true;
         discord.layout = layout;
         discord.default_channel_id = Some("100000000000000001".to_owned());
@@ -6125,28 +6178,34 @@ usage_guard:
 
     #[test]
     fn discord_routes_each_category_to_its_own_channel_or_the_default() {
-        use DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        use DiscordCategory::{Decision, Loop, Mediation, UsageMonitor};
         const DEFAULT: &str = "100000000000000001";
         // One channel: every category goes to the default.
         let single = discord_with(DiscordLayout::Single, &[]);
         validate_config_semantics(&single).unwrap();
         for category in DiscordCategory::ALL {
             assert_eq!(
-                single.usage_guard.discord.channel_for(category),
+                single.usage_monitor.discord.channel_for(category),
                 Some(DEFAULT)
             );
         }
-        // Partial split: only usage-guard alerts leave the default channel.
-        let partial = discord_with(DiscordLayout::Split, &[(UsageGuard, "200000000000000002")]);
+        // Partial split: only usage monitor notices leave the default channel.
+        let partial = discord_with(
+            DiscordLayout::Split,
+            &[(UsageMonitor, "200000000000000002")],
+        );
         validate_config_semantics(&partial).unwrap();
-        let discord = &partial.usage_guard.discord;
-        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        let discord = &partial.usage_monitor.discord;
+        assert_eq!(
+            discord.channel_for(UsageMonitor),
+            Some("200000000000000002")
+        );
         for category in [Loop, Decision, Mediation] {
             assert_eq!(discord.channel_for(category), Some(DEFAULT));
         }
         // Full split: five channels in total.
         let ids = [
-            (UsageGuard, "200000000000000002"),
+            (UsageMonitor, "200000000000000002"),
             (Loop, "300000000000000003"),
             (Decision, "400000000000000004"),
             (Mediation, "500000000000000005"),
@@ -6154,26 +6213,29 @@ usage_guard:
         let full = discord_with(DiscordLayout::Split, &ids);
         validate_config_semantics(&full).unwrap();
         for (category, id) in ids {
-            assert_eq!(full.usage_guard.discord.channel_for(category), Some(id));
+            assert_eq!(full.usage_monitor.discord.channel_for(category), Some(id));
         }
         // Split with no category given its own channel still sends everything to the default;
         // nothing set at all is `not-configured`.
         let mut missing = discord_with(DiscordLayout::Split, &[]);
         validate_config_semantics(&missing).unwrap();
-        assert_eq!(missing.usage_guard.discord.channel_for(Loop), Some(DEFAULT));
-        missing.usage_guard.discord.default_channel_id = None;
-        assert_eq!(missing.usage_guard.discord.channel_for(Loop), None);
+        assert_eq!(
+            missing.usage_monitor.discord.channel_for(Loop),
+            Some(DEFAULT)
+        );
+        missing.usage_monitor.discord.default_channel_id = None;
+        assert_eq!(missing.usage_monitor.discord.channel_for(Loop), None);
     }
 
     #[test]
     fn discord_channel_layout_rejects_inconsistent_or_named_values() {
-        use DiscordCategory::{Loop, UsageGuard};
+        use DiscordCategory::{Loop, UsageMonitor};
         let named = discord_with(
             DiscordLayout::Split,
-            &[(UsageGuard, "HIVE_DISCORD_BOT_TOKEN")],
+            &[(UsageMonitor, "HIVE_DISCORD_BOT_TOKEN")],
         );
         let error = validate_config_semantics(&named).expect_err("named value refused");
-        assert!(error.message().contains("category_channels.usage-guard"));
+        assert!(error.message().contains("category_channels.usage-monitor"));
         // One channel for everything keeps no per-category channel.
         let single = discord_with(DiscordLayout::Single, &[(Loop, "300000000000000003")]);
         let error = validate_config_semantics(&single).expect_err("single keeps no split");
@@ -6181,14 +6243,17 @@ usage_guard:
             .message()
             .contains("category_channels.loop needs layout: split"));
         let mut off = discord_with(DiscordLayout::Single, &[]);
-        off.usage_guard.discord.enabled = false;
+        off.usage_monitor.discord.enabled = false;
         let error = validate_config_semantics(&off).expect_err("disabled keeps no channel");
         assert!(error.message().contains("default_channel_id"));
         // The saved shape round-trips through the schema and the parser.
-        let full = discord_with(DiscordLayout::Split, &[(UsageGuard, "200000000000000002")]);
+        let full = discord_with(
+            DiscordLayout::Split,
+            &[(UsageMonitor, "200000000000000002")],
+        );
         let bytes = canonical_config(&full).unwrap();
         let parsed = parse_and_validate_config(&bytes).unwrap();
-        assert_eq!(parsed.usage_guard.discord, full.usage_guard.discord);
+        assert_eq!(parsed.usage_monitor.discord, full.usage_monitor.discord);
     }
 
     #[test]
@@ -6197,8 +6262,8 @@ usage_guard:
             DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
         };
         let mut value = v2_config_value();
-        value["usage_guard"]["discord"]["enabled"] = json!(true);
-        value["usage_guard"]["discord"]["webhook_url_env"] = json!("HIVE_DISCORD_WEBHOOK_URL");
+        value["usage_monitor"]["discord"]["enabled"] = json!(true);
+        value["usage_monitor"]["discord"]["webhook_url_env"] = json!("HIVE_DISCORD_WEBHOOK_URL");
         let record = PreferenceDecision::new(
             &json!("HIVE_DISCORD_WEBHOOK_URL"),
             DecisionOrigin::Explicit,
@@ -6208,23 +6273,23 @@ usage_guard:
             Some(100),
         )
         .unwrap();
-        value["preference_decisions"]["/usage_guard/discord/webhook_url_env"] =
+        value["preference_decisions"]["/usage_monitor/discord/webhook_url_env"] =
             serde_json::to_value(record).unwrap();
         let bytes = serde_json::to_vec(&value).unwrap();
         for config in [
             parse_and_validate_config(&bytes).unwrap(),
             parse_and_validate_installed_config(&bytes).unwrap(),
         ] {
-            assert!(config.usage_guard.discord.enabled);
-            assert!(config.usage_guard.discord.default_channel_id.is_none());
+            assert!(config.usage_monitor.discord.enabled);
+            assert!(config.usage_monitor.discord.default_channel_id.is_none());
             assert!(!config
                 .preference_decisions
-                .contains_key("/usage_guard/discord/webhook_url_env"));
+                .contains_key("/usage_monitor/discord/webhook_url_env"));
             let saved = String::from_utf8(canonical_config(&config).unwrap()).unwrap();
             assert!(!saved.contains("webhook"), "{saved}");
         }
         // The webhook name never becomes a channel; a token-like or named value is refused.
-        value["usage_guard"]["discord"]["channel_id"] = json!("HIVE_DISCORD_BOT_TOKEN");
+        value["usage_monitor"]["discord"]["channel_id"] = json!("HIVE_DISCORD_BOT_TOKEN");
         assert!(parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).is_err());
     }
 
@@ -6235,7 +6300,7 @@ usage_guard:
         };
         let mut value = v2_config_value();
         let decision = PreferenceDecision::new(
-            &value["usage_guard"]["stop_remaining_percent"],
+            &value["usage_monitor"]["stop_remaining_percent"],
             DecisionOrigin::Explicit,
             PreferenceInput::Terminal,
             PreferenceScope::User,
@@ -6243,12 +6308,12 @@ usage_guard:
             Some(100),
         )
         .unwrap();
-        value["preference_decisions"] = json!({"/usage_guard/stop_remaining_percent": decision});
-        value["usage_guard"]["stop_remaining_percent"] = json!(45);
+        value["preference_decisions"] = json!({"/usage_monitor/stop_remaining_percent": decision});
+        value["usage_monitor"]["stop_remaining_percent"] = json!(45);
         let bytes = serde_json::to_vec(&value).unwrap();
         let config = parse_and_validate_installed_config(&bytes).unwrap();
-        assert_eq!(config.usage_guard.stop_remaining_percent, 45);
-        let record = &config.preference_decisions["/usage_guard/stop_remaining_percent"];
+        assert_eq!(config.usage_monitor.stop_remaining_percent, 45);
+        let record = &config.preference_decisions["/usage_monitor/stop_remaining_percent"];
         assert_eq!(record.origin, DecisionOrigin::ExternalChange);
         assert_eq!(record.decided_at, None);
         assert!(record.matches_declaration(&json!(45)).unwrap());
@@ -6285,7 +6350,7 @@ usage_guard:
         };
         let choice = |threshold: u8, origin| {
             let mut value = v2_config_value();
-            value["usage_guard"]["stop_remaining_percent"] = json!(threshold);
+            value["usage_monitor"]["stop_remaining_percent"] = json!(threshold);
             let decision = PreferenceDecision::new(
                 &json!(threshold),
                 origin,
@@ -6295,7 +6360,8 @@ usage_guard:
                 Some(100),
             )
             .unwrap();
-            value["preference_decisions"] = json!({"/usage_guard/stop_remaining_percent":decision});
+            value["preference_decisions"] =
+                json!({"/usage_monitor/stop_remaining_percent":decision});
             let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
             canonical_config(&config).unwrap()
         };
@@ -6327,8 +6393,8 @@ usage_guard:
                 .unwrap();
         assert_eq!(stored, winner);
         let config = parse_and_validate_installed_config(&stored).unwrap();
-        assert_eq!(config.usage_guard.stop_remaining_percent, 35);
-        let decision = &config.preference_decisions["/usage_guard/stop_remaining_percent"];
+        assert_eq!(config.usage_monitor.stop_remaining_percent, 35);
+        let decision = &config.preference_decisions["/usage_monitor/stop_remaining_percent"];
         assert_eq!(decision.origin, DecisionOrigin::AcceptedDefault);
         assert!(decision.matches_declaration(&json!(35)).unwrap());
     }
@@ -6348,13 +6414,13 @@ usage_guard:
             None,
         )
         .unwrap();
-        value["preference_decisions"] = json!({"/usage_guard/stop_remaining_percent":decision});
-        value["preference_decisions"]["/usage_guard/stop_remaining_percent"]["scope"] =
+        value["preference_decisions"] = json!({"/usage_monitor/stop_remaining_percent":decision});
+        value["preference_decisions"]["/usage_monitor/stop_remaining_percent"]["scope"] =
             json!("project");
         assert!(parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).is_err());
-        value["preference_decisions"]["/usage_guard/stop_remaining_percent"]["scope"] =
+        value["preference_decisions"]["/usage_monitor/stop_remaining_percent"]["scope"] =
             json!("user");
-        value["preference_decisions"]["/usage_guard/stop_remaining_percent"]["decided_at"] =
+        value["preference_decisions"]["/usage_monitor/stop_remaining_percent"]["decided_at"] =
             json!(100);
         assert!(parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).is_err());
     }
@@ -6384,16 +6450,16 @@ usage_guard:
     }
 
     #[test]
-    fn version_two_projection_keeps_reset_only_protection_and_masks_dormant_integrations() {
+    fn version_two_projection_keeps_reset_only_choice_and_masks_dormant_integrations() {
         let root = crate::test_tempdir();
         let cap = super::super::user_install::open_user_root_for_setup(root.path()).unwrap();
         let mut value = v2_config_value();
-        value["usage_guard"]["enforcement_enabled"] = json!(true);
-        value["usage_guard"]["preflight"]["reset_enabled"] = json!(true);
-        value["usage_guard"]["codexbar_fallback_enabled"] = json!(true);
+        value["usage_monitor"]["monitor_enabled"] = json!(true);
+        value["usage_monitor"]["preflight"]["reset_enabled"] = json!(true);
+        value["usage_monitor"]["codexbar_fallback_enabled"] = json!(true);
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
-        assert!(!config.usage_guard.threshold_enabled());
-        assert!(config.usage_guard.projection_enabled());
+        assert!(!config.usage_monitor.threshold_enabled());
+        assert!(config.usage_monitor.projection_enabled());
         let stored = canonical_config(&config).unwrap();
         super::super::user_install::replace_user_setup_file(
             &cap,
@@ -6403,9 +6469,9 @@ usage_guard:
         )
         .unwrap();
         let projected = project_preferences(root.path()).unwrap();
-        assert!(projected.usage_guard_enabled);
+        assert!(projected.usage_monitor_enabled);
         assert!(projected.codexbar_fallback_enabled);
-        value["usage_guard"]["enforcement_enabled"] = json!(false);
+        value["usage_monitor"]["monitor_enabled"] = json!(false);
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
         super::super::user_install::replace_user_setup_file(
             &cap,
@@ -6415,13 +6481,13 @@ usage_guard:
         )
         .unwrap();
         let projected = project_preferences(root.path()).unwrap();
-        assert!(!projected.usage_guard_enabled);
+        assert!(!projected.usage_monitor_enabled);
         assert!(!projected.codexbar_fallback_enabled);
         assert!(
             load_operational_config(&cap)
                 .unwrap()
                 .unwrap()
-                .usage_guard
+                .usage_monitor
                 .codexbar_fallback_enabled
         );
     }
@@ -6505,7 +6571,7 @@ usage_guard:
     }
 
     #[test]
-    fn described_quick_defaults_match_terminal_defaults_and_never_enable_usage_enforcement() {
+    fn described_quick_defaults_match_terminal_defaults_and_never_enable_the_usage_monitor() {
         let data = describe_result().unwrap().data.unwrap();
         let defaults = &data["expedited_defaults"];
         assert_eq!(
@@ -6513,28 +6579,28 @@ usage_guard:
             setup_engine::default_answers(Some(InterfaceLanguage::En))
         );
         let config = parse_and_validate_config(&serde_json::to_vec(defaults).unwrap()).unwrap();
-        assert_eq!(config.schema_version, 2);
-        let policy = config.usage_guard.policy.as_ref().unwrap();
-        assert!(!policy.enforcement_enabled);
+        assert_eq!(config.schema_version, 3);
+        let policy = config.usage_monitor.policy.as_ref().unwrap();
+        assert!(!policy.monitor_enabled);
         assert!(policy.warnings_enabled);
         for layer in ["preflight", "midway"] {
             for flag in ["threshold_enabled", "reset_enabled", "zero_quota_enabled"] {
-                assert_eq!(defaults["usage_guard"][layer][flag], false);
+                assert_eq!(defaults["usage_monitor"][layer][flag], false);
             }
             assert_eq!(
-                defaults["usage_guard"][layer]["observation_failure"],
+                defaults["usage_monitor"][layer]["observation_failure"],
                 "warn"
             );
         }
-        assert_eq!(defaults["usage_guard"]["midway"]["enabled"], false);
+        assert_eq!(defaults["usage_monitor"]["midway"]["enabled"], false);
         assert_eq!(
-            data["answer_template"]["usage_guard"]["enforcement_enabled"],
+            data["answer_template"]["usage_monitor"]["monitor_enabled"],
             false
         );
         assert!(!data["answer_template_notice"]
             .as_str()
             .unwrap()
-            .contains("protection is recommended"));
+            .contains("usage monitor is recommended"));
         for language in [InterfaceLanguage::En, InterfaceLanguage::Ko] {
             let defaults = setup_engine::default_answers(Some(language));
             let config =
@@ -6947,6 +7013,154 @@ usage_guard:
         }
     }
 
+    /// UM-7 (OV170-255): an unedited `usage-guard` copy goes, an edited one stays. A copy from
+    /// before the ownership record goes by its bytes; from 0.14.0 on the record lists each file
+    /// and every release's bytes authenticate.
+    #[test]
+    fn um_7_only_an_unedited_old_usage_skill_is_removed() {
+        let config = valid_config();
+        let catalog = parse_and_validate_catalog().expect("catalog");
+        let skills = resolve_skills(&config, &catalog).expect("skill closure");
+        let answers = canonical_config(&config).expect("answers");
+        let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../harness");
+        let edit = |bytes: &[u8]| [bytes, b"\n# my note\n"].concat();
+        let published =
+            fs::read(harness.join("project-bases/0.9.5/skills/usage-guard/SKILL.md")).unwrap();
+        for (bytes, stays) in [(published.clone(), false), (edit(&published), true)] {
+            let temporary = tempfile::tempdir().unwrap();
+            let copy = temporary.path().join(".agents/skills/usage-guard/SKILL.md");
+            fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            fs::write(&copy, &bytes).unwrap();
+            let root =
+                super::super::user_install::open_user_root_for_setup(temporary.path()).unwrap();
+            apply_user_projection(&root, &config, &skills, &answers).unwrap();
+            assert_eq!(copy.exists(), stays);
+            if stays {
+                assert_eq!(fs::read(&copy).unwrap(), bytes);
+            }
+        }
+        for version in ["0.14.0", "0.15.3", "0.16.1"] {
+            for file in ["SKILL.md", "references/control.md", "references/sensors.md"] {
+                let relative = Path::new("skills/usage-guard").join(file);
+                let bytes = fs::read(
+                    harness
+                        .join("user-bases")
+                        .join(version)
+                        .join("plugins/aigent-hive")
+                        .join(&relative),
+                )
+                .unwrap();
+                let path = Path::new(".agents").join(&relative);
+                let authentic = |bytes: &[u8]| {
+                    super::super::user_install::authentic_historical_user_skill(
+                        version, &path, bytes,
+                    )
+                };
+                assert!(authentic(&bytes), "{version} {file}");
+                assert!(!authentic(&edit(&bytes)), "{version} edited {file}");
+            }
+        }
+    }
+
+    /// Settings files real releases wrote (the U3 corpus), by file name.
+    fn stored_settings(name: &str) -> Vec<u8> {
+        fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/schema-corpus/user-setup/v2")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    const RELEASED_SETTINGS: [&str; 3] = [
+        "0.14.0-thresholds.yml",
+        "0.16.1-host-windows.yml",
+        "0.17.0-test.28-discord-channels.yml",
+    ];
+
+    /// UM-5 (OV170-255): the old thresholds are the notice threshold and the automatic-work
+    /// floor, and no choice or Discord channel is lost.
+    #[test]
+    fn um_5_released_settings_keep_thresholds_channels_and_choices() {
+        let floors = |name: &str| {
+            let config = parse_and_validate_installed_config(&stored_settings(name)).unwrap();
+            assert_eq!(config.schema_version, USER_SETUP_VERSION, "{name}");
+            let monitor = &config.usage_monitor;
+            assert!(monitor.projection_enabled() && monitor.threshold_enabled());
+            let notice = crate::usage_tools::effective_limits(monitor, SelectedHost::Codex);
+            // The same numbers hold back automatic work.
+            assert_eq!(monitor.five_hour_threshold("codex", None), notice.five_hour);
+            assert_eq!(
+                Some(monitor.weekly_floor("codex", None).percent),
+                notice.weekly
+            );
+            (notice.five_hour, notice.weekly)
+        };
+        assert_eq!(floors(RELEASED_SETTINGS[0]), (Some(17), Some(17)));
+        assert_eq!(floors(RELEASED_SETTINGS[1]), (Some(12), Some(34)));
+        assert_eq!(floors(RELEASED_SETTINGS[2]), (Some(12), Some(36)));
+        for name in RELEASED_SETTINGS {
+            let bytes = stored_settings(name);
+            let old: JsonValue = serde_yaml::from_slice(&bytes).unwrap();
+            let config = parse_and_validate_installed_config(&bytes).unwrap();
+            for (key, record) in old["preference_decisions"].as_object().unwrap() {
+                if key.ends_with("webhook_url_env") {
+                    continue;
+                }
+                let key = hive_core::usage_name_migration::settings_pointer(key);
+                let kept = &config.preference_decisions[&key];
+                assert_eq!(json!(kept.origin), record["origin"], "{name} {key}");
+                assert_eq!(json!(kept.decided_at), record["decided_at"], "{name} {key}");
+            }
+        }
+        let discord = parse_and_validate_installed_config(&stored_settings(RELEASED_SETTINGS[2]))
+            .unwrap()
+            .usage_monitor
+            .discord;
+        let channel = |category| discord.channel_for(category);
+        assert_eq!(
+            channel(DiscordCategory::UsageMonitor),
+            Some("100000000000000002")
+        );
+        assert_eq!(channel(DiscordCategory::Loop), Some("100000000000000003"));
+        assert_eq!(
+            channel(DiscordCategory::Decision),
+            Some("100000000000000001")
+        );
+    }
+
+    /// UM-5 and UM-6 (OV170-255): the file is backed up as it was, then stored once.
+    #[test]
+    fn um_6_the_settings_file_moves_once_after_a_backup() {
+        for name in RELEASED_SETTINGS {
+            let temporary = tempfile::tempdir().unwrap();
+            let user = temporary.path().canonicalize().unwrap();
+            let path = user.join(USER_SETUP_RELATIVE);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let before = stored_settings(name);
+            fs::write(&path, &before).unwrap();
+            let read_before = parse_and_validate_installed_config(&before).unwrap();
+
+            let backup = store_current_usage_names(&user).unwrap().expect(name);
+            let copy = user.join(&backup).join("files").join(USER_SETUP_RELATIVE);
+            assert_eq!(fs::read(&copy).unwrap(), before, "{name}");
+            let after = fs::read(&path).unwrap();
+            let text = String::from_utf8(after.clone()).unwrap();
+            assert!(text.starts_with("schema_version: 3\n"), "{name}");
+            for old in ["guard", "enforce"] {
+                assert!(!text.contains(old), "{name}: {old}");
+            }
+            assert_eq!(
+                parse_and_validate_installed_config(&after).unwrap(),
+                read_before,
+                "{name}"
+            );
+
+            assert_eq!(store_current_usage_names(&user).unwrap(), None, "{name}");
+            assert_eq!(fs::read(&path).unwrap(), after, "{name}");
+        }
+    }
+
     #[test]
     fn user_projection_preserves_a_modified_or_foreign_retired_name() {
         let temporary = tempfile::tempdir().expect("temporary user root");
@@ -7196,7 +7410,7 @@ selected_hosts:
 skills:
   mode: recommended
   recommended_suite: web-developer
-usage_guard:
+usage_monitor:
   stop_remaining_percent: 20
 ";
         let error = parse_and_validate_config(legacy).expect_err("new quick-answer rejects suite");
@@ -7205,7 +7419,10 @@ usage_guard:
         let migrated =
             parse_and_validate_installed_config(legacy).expect("existing setting migration");
         assert_eq!(migrated.skills.mode, SkillSelectionMode::Individual);
-        assert!(migrated.skills.selected.contains(&"usage-guard".to_owned()));
+        assert!(migrated
+            .skills
+            .selected
+            .contains(&"usage-monitor".to_owned()));
         assert!(!migrated
             .skills
             .selected
@@ -7236,7 +7453,7 @@ skills:
     - setup-hive
     - hive-knowledge-capture
     - ai-slop-cleaner
-usage_guard:
+usage_monitor:
   stop_remaining_percent: 20
 ";
         let config = parse_and_validate_config(legacy).expect("legacy individual selection");
@@ -7270,7 +7487,7 @@ skills:
   mode: individual
   selected:
     - user-setup
-usage_guard:
+usage_monitor:
   stop_remaining_percent: 20
 "
             .as_bytes(),
@@ -7310,7 +7527,7 @@ skills:
   mode: individual
   selected:
     - quick-answer
-usage_guard:
+usage_monitor:
   stop_remaining_percent: 20
 "
             .as_bytes(),
@@ -7342,25 +7559,25 @@ skills:
   mode: individual
   selected:
     - user-setup
-usage_guard:
+usage_monitor:
   stop_remaining_percent: 20
 ",
         )
         .expect("defaults");
 
         assert!(config.wiki.enabled);
-        assert!(!config.usage_guard.enabled);
-        assert_eq!(config.usage_guard.stop_remaining_percent, 20);
-        assert!(!config.usage_guard.codexbar_fallback_enabled);
-        assert!(config.usage_guard.quota_reset_guard_enabled);
-        assert!(!config.usage_guard.discord.enabled);
-        assert!(config.usage_guard.discord.default_channel_id.is_none());
+        assert!(!config.usage_monitor.enabled);
+        assert_eq!(config.usage_monitor.stop_remaining_percent, 20);
+        assert!(!config.usage_monitor.codexbar_fallback_enabled);
+        assert!(config.usage_monitor.quota_reset_enabled);
+        assert!(!config.usage_monitor.discord.enabled);
+        assert!(config.usage_monitor.discord.default_channel_id.is_none());
         assert_eq!(
-            config.usage_guard.discord.request_privacy,
+            config.usage_monitor.discord.request_privacy,
             DiscordRequestPrivacy::Summary
         );
         assert_eq!(
-            config.usage_guard.discord.message_fields,
+            config.usage_monitor.discord.message_fields,
             default_discord_message_fields()
         );
     }
@@ -7384,7 +7601,7 @@ skills:
   mode: individual
   selected:
     - user-setup
-usage_guard: {}
+usage_monitor: {}
 ",
         )
         .expect_err("new setup rejects an omitted threshold");
@@ -7398,7 +7615,7 @@ usage_guard: {}
         let answers = user_root.path().join("answers.yml");
         std::fs::write(
             &answers,
-            "interface_language: ko\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 37\n",
+            "interface_language: ko\nusage_monitor:\n  enabled: true\n  stop_remaining_percent: 37\n",
         )
         .expect("write answers");
         let save = parse_progress(&[
@@ -7434,7 +7651,7 @@ usage_guard: {}
 
         std::fs::write(
             &answers,
-            "usage_guard:\n  webhook_url: https://discord.example/webhook\n",
+            "usage_monitor:\n  webhook_url: https://discord.example/webhook\n",
         )
         .expect("write forbidden answers");
         let rejected = parse_progress(&[
@@ -7517,7 +7734,7 @@ usage_guard: {}
         let temporary = tempfile::tempdir().expect("temporary user root");
         let mut config = valid_config();
         config
-            .usage_guard
+            .usage_monitor
             .project_overrides
             .insert("not-registered".to_owned(), 30);
 
@@ -7532,25 +7749,26 @@ usage_guard: {}
     #[test]
     fn discord_usage_notification_requires_guard_and_a_plain_channel_id() {
         let mut config = valid_config();
-        config.usage_guard.enabled = true;
-        config.usage_guard.discord.enabled = true;
-        config.usage_guard.discord.default_channel_id = None;
+        config.usage_monitor.enabled = true;
+        config.usage_monitor.discord.enabled = true;
+        config.usage_monitor.discord.default_channel_id = None;
         validate_config_semantics(&config).expect("enabled without a channel is not-configured");
-        config.usage_guard.discord.default_channel_id = Some("123456789012345678".to_owned());
-        config.usage_guard.discord.request_privacy = DiscordRequestPrivacy::RawPrompt;
+        config.usage_monitor.discord.default_channel_id = Some("123456789012345678".to_owned());
+        config.usage_monitor.discord.request_privacy = DiscordRequestPrivacy::RawPrompt;
         validate_config_semantics(&config).expect("enabled Discord notification");
 
-        config.usage_guard.discord.default_channel_id = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        config.usage_monitor.discord.default_channel_id =
+            Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
         let error = validate_config_semantics(&config).expect_err("invalid channel ID rejected");
         assert!(error.message().contains("channel_id"));
 
-        config.usage_guard.discord.default_channel_id = Some("123456789012345678".to_owned());
-        config.usage_guard.enabled = false;
-        let error = validate_config_semantics(&config).expect_err("guard dependency rejected");
-        assert!(error.message().contains("usage guard"));
+        config.usage_monitor.discord.default_channel_id = Some("123456789012345678".to_owned());
+        config.usage_monitor.enabled = false;
+        let error = validate_config_semantics(&config).expect_err("monitor dependency rejected");
+        assert!(error.message().contains("usage monitor"));
 
-        config.usage_guard.enabled = true;
-        config.usage_guard.discord.message_fields = vec![
+        config.usage_monitor.enabled = true;
+        config.usage_monitor.discord.message_fields = vec![
             DiscordMessageField::Project,
             DiscordMessageField::RemainingUsage,
         ];
@@ -7559,7 +7777,7 @@ usage_guard: {}
             .expect("UTF-8 config");
         assert!(canonical.contains("message_fields:\n    - project\n    - remaining-usage"));
 
-        config.usage_guard.discord.message_fields.clear();
+        config.usage_monitor.discord.message_fields.clear();
         let error = validate_config_semantics(&config).expect_err("empty fields rejected");
         assert!(error.message().contains("message_fields"));
     }
@@ -7588,7 +7806,7 @@ skills:
   mode: individual
   selected:
     - user-setup
-usage_guard:
+usage_monitor:
   stop_remaining_percent: 20
 ",
         )
@@ -7616,7 +7834,7 @@ skills:
   selected:
     - knowledge-capture
     - knowledge-manage
-usage_guard:
+usage_monitor:
   enabled: true
   stop_remaining_percent: 20
 ",
@@ -7626,7 +7844,7 @@ usage_guard:
 
         assert_eq!(
             resolve_skills(&config, &catalog).expect("closure"),
-            ["usage-guard", "user-setup"]
+            ["usage-monitor", "user-setup"]
         );
     }
 
@@ -7660,14 +7878,14 @@ usage_guard:
     }
 
     #[test]
-    fn disabled_usage_guard_preserves_an_explicitly_selected_control_skill() {
+    fn disabled_usage_monitor_preserves_an_explicitly_selected_control_skill() {
         let mut config = valid_config();
-        config.skills.selected = vec!["usage-guard".to_owned()];
+        config.skills.selected = vec!["usage-monitor".to_owned()];
         let catalog = parse_and_validate_catalog().expect("catalog");
 
         assert_eq!(
             resolve_skills(&config, &catalog).expect("closure"),
-            ["usage-guard", "user-setup"]
+            ["usage-monitor", "user-setup"]
         );
     }
 
@@ -7699,16 +7917,16 @@ usage_guard:
     }
 
     #[test]
-    fn disabled_usage_guard_rejects_codexbar_fallback() {
+    fn disabled_usage_monitor_rejects_codexbar_fallback() {
         let mut config = valid_config();
-        config.usage_guard.codexbar_fallback_enabled = true;
+        config.usage_monitor.codexbar_fallback_enabled = true;
 
         let error =
-            validate_config_semantics(&config).expect_err("disabled guard cannot use fallback");
+            validate_config_semantics(&config).expect_err("disabled monitor cannot use fallback");
 
         assert_eq!(
             error.message(),
-            "codexbar_fallback_enabled must be false when the usage guard is disabled"
+            "codexbar_fallback_enabled must be false when the usage monitor is disabled"
         );
     }
 
@@ -8049,8 +8267,8 @@ usage_guard:
     fn project_preferences_bridge_preserves_codexbar_fallback_consent() {
         let temporary = tempfile::tempdir().expect("temporary user root");
         let mut config = valid_config();
-        config.usage_guard.enabled = true;
-        config.usage_guard.codexbar_fallback_enabled = true;
+        config.usage_monitor.enabled = true;
+        config.usage_monitor.codexbar_fallback_enabled = true;
         let relative = temporary.path().join(USER_SETUP_RELATIVE);
         fs::create_dir_all(relative.parent().expect("config parent")).expect("config directory");
         fs::write(&relative, canonical_config(&config).expect("config bytes"))
@@ -8058,7 +8276,7 @@ usage_guard:
 
         let preferences = project_preferences(temporary.path()).expect("project preferences");
 
-        assert!(preferences.usage_guard_enabled);
+        assert!(preferences.usage_monitor_enabled);
         assert!(preferences.codexbar_fallback_enabled);
     }
 
@@ -8066,8 +8284,8 @@ usage_guard:
     fn global_usage_threshold_update_keeps_projection_binding_current() {
         let temporary = tempfile::tempdir().expect("temporary user root");
         let mut config = valid_config();
-        config.usage_guard.enabled = true;
-        config.usage_guard.stop_remaining_percent = 20;
+        config.usage_monitor.enabled = true;
+        config.usage_monitor.stop_remaining_percent = 20;
         let bytes = canonical_config(&config).expect("config bytes");
         let config_path = temporary.path().join(USER_SETUP_RELATIVE);
         fs::create_dir_all(config_path.parent().expect("config parent")).expect("config directory");
@@ -8090,7 +8308,7 @@ usage_guard:
         let installed = load_operational_config(&root)
             .expect("load updated config")
             .expect("updated config");
-        assert_eq!(installed.usage_guard.stop_remaining_percent, 5);
+        assert_eq!(installed.usage_monitor.stop_remaining_percent, 5);
         validate_user_projection(&root, &installed, &skills, &update.config_bytes)
             .expect("updated projection binding");
     }
@@ -8103,8 +8321,8 @@ usage_guard:
         for origin in [DecisionOrigin::Explicit, DecisionOrigin::LegacyUnknown] {
             let temporary = tempfile::tempdir().expect("temporary user root");
             let mut config = valid_config();
-            config.usage_guard.enabled = true;
-            config.usage_guard.stop_remaining_percent = 20;
+            config.usage_monitor.enabled = true;
+            config.usage_monitor.stop_remaining_percent = 20;
             let decided_at = (origin == DecisionOrigin::Explicit).then_some(100);
             let threshold = PreferenceDecision::new(
                 &json!(20),
@@ -8124,9 +8342,10 @@ usage_guard:
                 Some(100),
             )
             .expect("unrelated decision");
-            config
-                .preference_decisions
-                .insert("/usage_guard/stop_remaining_percent".to_owned(), threshold);
+            config.preference_decisions.insert(
+                "/usage_monitor/stop_remaining_percent".to_owned(),
+                threshold,
+            );
             config
                 .preference_decisions
                 .insert("/wiki/enabled".to_owned(), unrelated.clone());
@@ -8152,8 +8371,9 @@ usage_guard:
                 let installed = load_operational_config(&root)
                     .expect("load updated config")
                     .expect("updated config");
-                assert_eq!(installed.usage_guard.stop_remaining_percent, target);
-                let record = &installed.preference_decisions["/usage_guard/stop_remaining_percent"];
+                assert_eq!(installed.usage_monitor.stop_remaining_percent, target);
+                let record =
+                    &installed.preference_decisions["/usage_monitor/stop_remaining_percent"];
                 assert_eq!(record.origin, DecisionOrigin::ExternalChange);
                 assert_eq!(record.decided_at, None);
                 assert!(record.matches_declaration(&json!(target)).expect("digest"));

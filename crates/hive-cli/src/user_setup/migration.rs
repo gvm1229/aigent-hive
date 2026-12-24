@@ -4,7 +4,7 @@
 use super::{SetupError, UserSetupConfig};
 use crate::usage_monitor::SavedMonitorChoice;
 use hive_core::preferences::{
-    DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope, UsageProtection,
+    DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope, UsageMonitorPolicy,
 };
 use hive_core::sha256_digest;
 use serde::Serialize;
@@ -24,7 +24,7 @@ pub(super) fn inspect(
     root: &Path,
     config: &UserSetupConfig,
 ) -> Result<Option<Preview>, SetupError> {
-    if config.schema_version == 2 {
+    if config.schema_version == super::USER_SETUP_VERSION {
         return Ok(None);
     }
     let choice = crate::usage_monitor::inspect_saved_choice(root)
@@ -34,11 +34,11 @@ pub(super) fn inspect(
 
 pub(super) fn pending_questions(config: &UserSetupConfig) -> Vec<&'static str> {
     if config.schema_version == 1 {
-        return vec!["usage-enforcement", "usage-warnings"];
+        return vec!["usage-monitor-enabled", "usage-warnings"];
     }
     [
-        ("usage-enforcement", "/usage_guard/enforcement_enabled"),
-        ("usage-warnings", "/usage_guard/warnings_enabled"),
+        ("usage-monitor-enabled", "/usage_monitor/monitor_enabled"),
+        ("usage-warnings", "/usage_monitor/warnings_enabled"),
     ]
     .into_iter()
     .filter_map(|(id, key)| {
@@ -69,7 +69,7 @@ pub(super) fn review(root: &Path, config: &UserSetupConfig) -> Result<Preview, S
             item.backup
         );
     }
-    if config.schema_version != 2 {
+    if config.schema_version != super::USER_SETUP_VERSION {
         return prepare(config, monitor_choice);
     }
     let source =
@@ -99,14 +99,14 @@ pub(super) fn prepare(
     let source_digest =
         hive_core::preferences::declaration_digest(&source).map_err(SetupError::Internal)?;
     let mut candidate = config.clone();
-    candidate.schema_version = 2;
-    candidate.usage_guard.policy = Some(UsageProtection::from_legacy(
-        config.usage_guard.enabled,
-        config.usage_guard.quota_reset_guard_enabled,
+    candidate.schema_version = super::USER_SETUP_VERSION;
+    candidate.usage_monitor.policy = Some(UsageMonitorPolicy::from_legacy(
+        config.usage_monitor.enabled,
+        config.usage_monitor.quota_reset_enabled,
         monitor_choice.enabled,
     ));
     // The predecessor showed a popup for its opted-in monitor. Preserve that effect only.
-    candidate.usage_guard.popup_enabled = Some(monitor_choice.enabled);
+    candidate.usage_monitor.popup_enabled = Some(monitor_choice.enabled);
     let mut value = serde_json::to_value(&candidate)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
     value
@@ -122,9 +122,9 @@ pub(super) fn prepare(
             .pointer(key)
             .is_some_and(|declaration| decision.matches_declaration(declaration).unwrap_or(false))
     });
-    if let Some(choice) = config.preference_decisions.get("/usage_guard/enabled") {
+    if let Some(choice) = config.preference_decisions.get("/usage_monitor/enabled") {
         candidate.preference_decisions.insert(
-            "/usage_guard/preflight/threshold_enabled".to_owned(),
+            "/usage_monitor/preflight/threshold_enabled".to_owned(),
             choice.clone(),
         );
     }
@@ -136,7 +136,7 @@ pub(super) fn prepare(
         }
         let mut decision = PreferenceDecision::new(
             &declaration,
-            if key == "/usage_guard/warnings_enabled" {
+            if key == "/usage_monitor/warnings_enabled" {
                 DecisionOrigin::Default
             } else {
                 DecisionOrigin::LegacyUnknown
@@ -171,7 +171,7 @@ pub(super) fn prepare(
         source_digest,
         monitor_choice,
         candidate,
-        pending_questions: vec!["usage-enforcement", "usage-warnings"],
+        pending_questions: vec!["usage-monitor-enabled", "usage-warnings"],
     })
 }
 
@@ -197,7 +197,7 @@ mod tests {
         super::super::parse_and_validate_installed_config(&serde_json::to_vec(&json!({
             "schema_version":1,"interface_language":"en","wiki":{"language":"both"},
             "profile":{"contexts":["web-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],
-            "skills":{"mode":"all"},"usage_guard":{"enabled":threshold,"quota_reset_guard_enabled":reset,
+            "skills":{"mode":"all"},"usage_monitor":{"enabled":threshold,"quota_reset_enabled":reset,
             "stop_remaining_percent":5,"project_overrides":{"kept-project":40}}
         })).unwrap()).unwrap()
     }
@@ -217,8 +217,8 @@ mod tests {
             let old = legacy(threshold, reset);
             let preview = prepare(&old, choice(monitor)).unwrap();
             let next = preview.candidate;
-            let policy = next.usage_guard.policy.as_ref().unwrap();
-            assert!(policy.enforcement_enabled);
+            let policy = next.usage_monitor.policy.as_ref().unwrap();
+            assert!(policy.monitor_enabled);
             assert!(!policy.warnings_enabled);
             assert_eq!(policy.preflight.threshold_enabled, threshold);
             assert_eq!(policy.preflight.reset_enabled, threshold && reset);
@@ -231,10 +231,10 @@ mod tests {
             assert_eq!(policy.midway.threshold_enabled, monitor && threshold);
             assert_eq!(policy.midway.reset_enabled, monitor);
             assert_eq!(policy.midway.zero_quota_enabled, monitor);
-            assert_eq!(next.usage_guard.stop_remaining_percent, 5);
+            assert_eq!(next.usage_monitor.stop_remaining_percent, 5);
             assert_eq!(
-                next.usage_guard.project_overrides,
-                old.usage_guard.project_overrides
+                next.usage_monitor.project_overrides,
+                old.usage_monitor.project_overrides
             );
             assert_eq!(next.profile, old.profile);
             assert_eq!(next.wiki, old.wiki);
@@ -243,7 +243,7 @@ mod tests {
                 .values()
                 .all(|record| record.decided_at.is_none() && record.question_id.is_none()));
             assert_eq!(
-                next.preference_decisions["/usage_guard/preflight/zero_quota_enabled"].origin,
+                next.preference_decisions["/usage_monitor/preflight/zero_quota_enabled"].origin,
                 DecisionOrigin::LegacyUnknown
             );
             assert_eq!(preview.pending_questions.len(), 2);
@@ -254,7 +254,7 @@ mod tests {
     fn existing_explicit_choices_and_same_migration_identity_are_preserved() {
         let mut old = legacy(true, false);
         old.preference_decisions.insert(
-            "/usage_guard/enabled".into(),
+            "/usage_monitor/enabled".into(),
             PreferenceDecision::new(
                 &json!(true),
                 DecisionOrigin::Explicit,
@@ -270,13 +270,13 @@ mod tests {
         assert_eq!(first.migration_id, second.migration_id);
         assert_eq!(first.candidate, second.candidate);
         let mapped =
-            &first.candidate.preference_decisions["/usage_guard/preflight/threshold_enabled"];
+            &first.candidate.preference_decisions["/usage_monitor/preflight/threshold_enabled"];
         assert_eq!(mapped.origin, DecisionOrigin::Explicit);
         assert_eq!(mapped.decided_at, Some(100));
         assert!(!first
             .candidate
             .preference_decisions
-            .contains_key("/usage_guard/enabled"));
+            .contains_key("/usage_monitor/enabled"));
         assert!(inspect(Path::new("unused"), &first.candidate)
             .unwrap()
             .is_none());

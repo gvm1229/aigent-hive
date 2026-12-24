@@ -19,7 +19,7 @@ use std::io::{BufRead, Write};
 
 /// The catalog question this step answers.
 pub(super) const ID: &str = "discord-decision-user";
-const DISCORD: &str = "/usage_guard/discord";
+const DISCORD: &str = "/usage_monitor/discord";
 const REACT: &str = "react";
 const ENTER_ID: &str = "enter-id";
 const SKIP: &str = "skip";
@@ -240,14 +240,14 @@ mod tests {
 
     #[test]
     fn the_registration_channel_is_the_decision_channel_else_the_default() {
-        let mut answers = json!({"usage_guard": {"discord": {
+        let mut answers = json!({"usage_monitor": {"discord": {
             "layout": "single", "default_channel_id": "100000000000000001",
             "category_channels": {"decision": "400000000000000004"}}}});
         assert_eq!(
             decision_channel(&answers).as_deref(),
             Some("100000000000000001")
         );
-        answers["usage_guard"]["discord"]["layout"] = json!("split");
+        answers["usage_monitor"]["discord"]["layout"] = json!("split");
         assert_eq!(
             decision_channel(&answers).as_deref(),
             Some("400000000000000004")

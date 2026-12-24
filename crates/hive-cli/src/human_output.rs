@@ -51,7 +51,10 @@ pub(crate) fn machine_protocol(arguments: &[String]) -> bool {
             | (Some("discord"), Some("inbound"))
     ) || (first == Some("usage")
         && second == Some("monitor")
-        && arguments.get(2).map(String::as_str) == Some("remind"))
+        && matches!(
+            arguments.get(2).map(String::as_str),
+            Some("remind" | "hook")
+        ))
 }
 
 /// Scans, validations, previews and dry runs list paths that would change, not paths that did.
@@ -304,7 +307,7 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
             language,
             &format!("확인 완료. 남은 사용량 기준은 이미 {after}%입니다. 변경한 설정이 없습니다."),
             &format!(
-                "Success. Hive usage guard threshold is already {after}%. No settings changed."
+                "Success. Hive usage monitor threshold is already {after}%. No settings changed."
             ),
         )
     } else {
@@ -312,7 +315,9 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
         choose(
             language,
             &format!("변경 완료. 남은 사용량 기준을 {before}%에서 {after}%로 바꿨습니다."),
-            &format!("Success. Hive usage guard threshold {direction} from {before}% to {after}%."),
+            &format!(
+                "Success. Hive usage monitor threshold {direction} from {before}% to {after}%."
+            ),
         )
     };
     // The stored number counts down; say what it means on Claude's screen, which counts up.
@@ -338,8 +343,8 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
         ));
         text.push_str(&choose(
             language,
-            "\n기준 보호가 켜져 있을 때 전역과 프로젝트 중 더 높은 남은 사용량 기준을 적용합니다.",
-            "\nWhen threshold protection is enabled, it uses the higher of the global and project thresholds.",
+            "\n기준 확인이 켜져 있을 때 전역과 프로젝트 중 더 높은 남은 사용량 기준을 적용합니다.",
+            "\nWhen the threshold check is on, it uses the higher of the global and project thresholds.",
         ));
     }
     if data["session_recheck_required"] == true {
@@ -754,9 +759,9 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
     let (ko, en) = match key {
         "enabled" => ("사용 여부", "Enabled"),
         "active" => ("실제 동작 여부", "Active"),
-        "guard_enabled" => ("일반 사용량 보호", "General usage protection"),
-        // Distinct from the saved switch: whether protection is actually being applied now.
-        "enforcement_enabled" => ("사용량 보호 적용 중", "Usage protection applied now"),
+        "threshold_enabled" => ("남은 사용량 기준 확인", "Threshold check"),
+        // Distinct from the saved switch: whether the threshold is actually being applied now.
+        "monitor_enabled" => ("사용량 모니터 적용 중", "Usage monitor applied now"),
         "mode" => ("동작", "Mode"),
         "candidates" => ("대상 후보", "Candidates"),
         "removed" => ("제거한 항목", "Removed items"),
@@ -793,9 +798,9 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "to_version" => ("갱신 버전", "Updated version"),
         "previous" | "before" => ("변경 전", "Before"),
         "current" | "after" => ("변경 후", "After"),
-        "controller_state" => ("감시 실행 상태", "Monitor process state"),
-        "controller_alive" => ("감시 실행 중", "Monitor process running"),
-        "monitoring_verified" => ("실제 감시 확인", "Monitoring verified"),
+        "controller_state" => ("백그라운드 측정 상태", "Background measurement state"),
+        "controller_alive" => ("백그라운드 측정 실행 중", "Background measurement running"),
+        "monitoring_verified" => ("실제 측정 확인", "Measurement verified"),
         "saved_enabled" | "verified_saved_selection" => {
             ("저장된 사용 선택", "Saved enabled selection")
         }

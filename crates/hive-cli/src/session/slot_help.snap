@@ -32,7 +32,7 @@ the Hive source repository, .agents/work/orchestrator/record/), so
 every worktree shares one copy: at most 3 writing workers per repository,
 or the user setup's worker_limit read from --user-root (a project's
 .hive/setup-answers.yml may lower it), 1 in a folder without Git. claim
-also stops at the slots usage protection allows now: the auto number, or
+also stops at the slots the usage monitor allows now: the auto number, or
 3 otherwise, so "unlimited" reaches exactly that. Under auto it also
 refuses a task without --size small while only small tasks may start,
 defers a --hard task while tiers are lowered (an easy one gets the next

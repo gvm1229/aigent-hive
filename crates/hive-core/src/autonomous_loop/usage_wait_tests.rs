@@ -1,7 +1,7 @@
 //! OV170-167: the `auto-wait-reset` pause, the corrected resume threshold and the three loop
 //! floors (plan tests 19–21, 62, 63; test 23's real reset is proven here with shifted times).
 use super::*;
-use crate::usage_guard::RecoverySignal;
+use crate::usage_policy::RecoverySignal;
 
 fn digest(seed: &str) -> String {
     sha256_digest(seed.as_bytes())

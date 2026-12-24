@@ -31,8 +31,8 @@ use std::io::{BufRead, Write};
 /// Lists the channels the bot can post to; production reads Discord, tests pass a fake.
 pub(super) type ChannelSource = fn() -> Result<Vec<ListedChannel>, BotError>;
 
-const DISCORD: &str = "/usage_guard/discord";
-const DEFAULT_KEY: &str = "/usage_guard/discord/default_channel_id";
+const DISCORD: &str = "/usage_monitor/discord";
+const DEFAULT_KEY: &str = "/usage_monitor/discord/default_channel_id";
 const LAYOUT: &str = "discord-layout";
 const DEFAULT: &str = "discord-channel";
 const CATEGORY_PREFIX: &str = "discord-channel-";
@@ -555,7 +555,7 @@ mod tests {
     fn listed() -> Vec<ListedChannel> {
         [
             ("100000000000000001", "sessions"),
-            ("200000000000000002", "usage-guard"),
+            ("200000000000000002", "usage-monitor"),
         ]
         .into_iter()
         .map(|(id, name)| ListedChannel {
@@ -568,29 +568,29 @@ mod tests {
 
     #[test]
     fn summary_names_each_own_channel_then_everything_else() {
-        let mut answers = json!({"usage_guard": {"discord": {
+        let mut answers = json!({"usage_monitor": {"discord": {
             "layout": "split", "default_channel_id": "100000000000000001",
-            "category_channels": {"usage-guard": "200000000000000002"}}}});
+            "category_channels": {"usage-monitor": "200000000000000002"}}}});
         assert_eq!(
             summary_lines(&answers, &listed(), false),
             [
-                "usage-guard alerts → #usage-guard",
+                "usage monitor notices → #usage-monitor",
                 "everything else → #sessions"
             ]
         );
         assert_eq!(
             summary_lines(&answers, &listed(), true),
             [
-                "사용량 보호 알림 → #usage-guard",
+                "사용량 모니터 알림 → #usage-monitor",
                 "그 밖의 모든 메시지 → #sessions"
             ]
         );
         // An ID typed by hand is shown as the ID; one channel for everything is one line.
-        answers["usage_guard"]["discord"]["category_channels"]["loop"] =
+        answers["usage_monitor"]["discord"]["category_channels"]["loop"] =
             json!("300000000000000003");
         assert!(summary_lines(&answers, &listed(), false)
             .contains(&"loop notifications → channel ID 300000000000000003".to_owned()));
-        answers["usage_guard"]["discord"]["layout"] = json!("single");
+        answers["usage_monitor"]["discord"]["layout"] = json!("single");
         assert_eq!(
             summary_lines(&answers, &listed(), false),
             ["all Hive Discord messages → #sessions"]
@@ -629,14 +629,14 @@ mod tests {
 
     #[test]
     fn category_choice_offers_default_first_and_keeps_chosen_channels_marked() {
-        let mut answers = json!({"usage_guard": {"discord": {
+        let mut answers = json!({"usage_monitor": {"discord": {
             "layout": "split", "default_channel_id": "100000000000000001",
             "category_channels": {}}}});
         // The default channel stays in the list, marked, instead of disappearing.
         assert_eq!(
             presented_labels(
-                "discord-channel-usage-guard",
-                Some(DiscordCategory::UsageGuard),
+                "discord-channel-usage-monitor",
+                Some(DiscordCategory::UsageMonitor),
                 &answers,
                 false
             ),
@@ -646,12 +646,12 @@ mod tests {
                     "100000000000000001",
                     "#sessions (Home) (already chosen: default)"
                 ),
-                ("200000000000000002", "#usage-guard (Home)"),
+                ("200000000000000002", "#usage-monitor (Home)"),
                 ("enter-id", "Enter a channel ID"),
             ])
         );
         // A channel chosen for another kind is marked with that kind; its own pick is not.
-        answers["usage_guard"]["discord"]["category_channels"]["usage-guard"] =
+        answers["usage_monitor"]["discord"]["category_channels"]["usage-monitor"] =
             json!("200000000000000002");
         assert_eq!(
             presented_labels(
@@ -664,18 +664,18 @@ mod tests {
                 ("100000000000000001", "#sessions (Home) (이미 선택: 기본)"),
                 (
                     "200000000000000002",
-                    "#usage-guard (Home) (이미 선택: 사용량 보호 알림)"
+                    "#usage-monitor (Home) (이미 선택: 사용량 모니터 알림)"
                 ),
             ])[..]
         );
         assert_eq!(
             presented_labels(
-                "discord-channel-usage-guard",
-                Some(DiscordCategory::UsageGuard),
+                "discord-channel-usage-monitor",
+                Some(DiscordCategory::UsageMonitor),
                 &answers,
                 false
             )[2],
-            pairs(&[("200000000000000002", "#usage-guard (Home)")])[0]
+            pairs(&[("200000000000000002", "#usage-monitor (Home)")])[0]
         );
         // The default question marks channels already chosen for a kind.
         assert_eq!(
@@ -684,7 +684,7 @@ mod tests {
                 ("100000000000000001", "#sessions (Home)"),
                 (
                     "200000000000000002",
-                    "#usage-guard (Home) (already chosen: usage-guard alerts)"
+                    "#usage-monitor (Home) (already chosen: usage monitor notices)"
                 ),
             ])[..]
         );
@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn chosen_channels_use_a_colour_on_a_decorated_terminal_and_words_everywhere() {
-        let answers = json!({"usage_guard": {"discord": {
+        let answers = json!({"usage_monitor": {"discord": {
             "layout": "split", "default_channel_id": "100000000000000001"}}});
         layout::force_decoration(true);
         let labels = presented_labels(
@@ -709,7 +709,7 @@ mod tests {
             "\u{1b}[35m#sessions (Home) (already chosen: default)\u{1b}[0m"
         );
         // Unchosen channels stay plain, and colour codes take no columns when wrapping.
-        assert_eq!(labels[2].1, "#usage-guard (Home)");
+        assert_eq!(labels[2].1, "#usage-monitor (Home)");
         assert_eq!(
             layout::width(&labels[1].1),
             layout::width("#sessions (Home) (already chosen: default)")

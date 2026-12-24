@@ -11,7 +11,7 @@ project_skill_groups:
   - id: coordination
     skills: [poseidon, orchestrator, orchestrator-cloud, overclock, wrap-up]
   - id: management
-    skills: [eileithyia, aither, hades, amend-directive, product-update, project-refresh, project-setup, project-transition, usage-guard]
+    skills: [eileithyia, aither, hades, amend-directive, product-update, project-refresh, project-setup, project-transition, usage-monitor]
 mandatory_skills: []
 skill_dependencies:
   - { skill: quick-answer, requires: [] }
@@ -24,7 +24,7 @@ skill_dependencies:
   - { skill: prompt-refine, requires: [] }
   - { skill: research-best-practices, requires: [] }
   - { skill: knowledge-recall, requires: [] }
-  - { skill: usage-guard, requires: [] }
+  - { skill: usage-monitor, requires: [] }
   - { skill: ship, requires: [] }
   - { skill: amend-directive, requires: [] }
   - { skill: project-transition, requires: [product-update] }
@@ -43,7 +43,7 @@ skill_dependencies:
   - { skill: eileithyia, requires: [project-setup] }
   - { skill: poseidon, requires: [orchestrator, orchestrator-cloud, overclock, wrap-up] }
   - { skill: demeter, requires: [humanize-kor] }
-  - { skill: aither, requires: [usage-guard] }
+  - { skill: aither, requires: [usage-monitor] }
   - { skill: hades, requires: [] }
   - { skill: design-curate, requires: [] }
   - { skill: aphrodite, requires: [design-curate] }

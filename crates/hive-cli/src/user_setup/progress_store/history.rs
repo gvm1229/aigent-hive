@@ -1,6 +1,7 @@
 //! Durable, bounded lifecycle evidence. Answers and free-form text are represented by hashes.
 use super::{ProgressPhase, ProgressStore, SetupError, SetupProgress, TargetBinding};
 use crate::user_install::read_user_setup_file;
+use crate::user_setup::USER_SETUP_VERSION;
 use cap_fs_ext::DirExt;
 use hive_core::preferences::declaration_digest;
 use serde::{Deserialize, Serialize};
@@ -57,7 +58,7 @@ impl MigrationSummary {
         progress.legacy_migration.as_ref().map(|migration| Self {
             migration_id: migration.migration_id.clone(),
             from_schema: migration.from_schema,
-            to_schema: progress.answer_schema_version,
+            to_schema: USER_SETUP_VERSION,
             policy_version: env!("CARGO_PKG_VERSION").into(),
         })
     }
@@ -66,8 +67,9 @@ impl MigrationSummary {
 fn valid_migration(receipt: &Receipt) -> bool {
     receipt.migration.as_ref().is_none_or(|migration| {
         super::valid_hash(&migration.migration_id)
-            && matches!(migration.from_schema, 1 | 2)
-            && migration.to_schema == 2
+            && (1..=USER_SETUP_VERSION).contains(&migration.from_schema)
+            // A record an earlier Hive completed names the version it wrote then.
+            && matches!(migration.to_schema, 2 | USER_SETUP_VERSION)
             && migration.policy_version == receipt.product_version
     })
 }
@@ -659,7 +661,7 @@ mod tests {
 
     fn migration_progress(store: &ProgressStore) -> SetupProgress {
         let mut progress = store
-            .new_progress("usage-enforcement".into(), json!({}))
+            .new_progress("usage-monitor-enabled".into(), json!({}))
             .unwrap();
         progress.legacy_migration = Some(super::super::LegacyMigration {
             migration_id: hive_core::sha256_digest(b"legacy selection"),
@@ -669,7 +671,7 @@ mod tests {
                 config_digest: "absent".into(),
             },
             from_schema: 1,
-            questions: vec!["usage-enforcement".into(), "usage-warnings".into()],
+            questions: vec!["usage-monitor-enabled".into(), "usage-warnings".into()],
         });
         progress.phase = ProgressPhase::Applying;
         store.save(&store.load().unwrap(), &progress).unwrap();
@@ -688,7 +690,7 @@ mod tests {
         assert_eq!(
             record["migration"],
             json!({"migration_id":progress.legacy_migration.as_ref().unwrap().migration_id,
-            "from_schema":1,"to_schema":2,"policy_version":env!("CARGO_PKG_VERSION")})
+            "from_schema":1,"to_schema":3,"policy_version":env!("CARGO_PKG_VERSION")})
         );
         for (key, value) in [
             ("migration_id", json!(hive_core::sha256_digest(b"other"))),
@@ -841,7 +843,7 @@ mod tests {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = store
-            .new_progress("usage-enforcement".into(), json!({}))
+            .new_progress("usage-monitor-enabled".into(), json!({}))
             .unwrap();
         progress.legacy_migration = Some(super::super::LegacyMigration {
             migration_id: hive_core::sha256_digest(b"migration"),
@@ -851,7 +853,7 @@ mod tests {
                 config_digest: hive_core::sha256_digest(b"monitor"),
             },
             from_schema: 1,
-            questions: vec!["usage-enforcement".into(), "usage-warnings".into()],
+            questions: vec!["usage-monitor-enabled".into(), "usage-warnings".into()],
         });
         progress.phase = ProgressPhase::Applying;
         store.save(&store.load().unwrap(), &progress).unwrap();

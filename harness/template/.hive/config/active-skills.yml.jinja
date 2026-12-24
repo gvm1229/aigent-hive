@@ -28,7 +28,7 @@ skills:
 {% if 'aither' in selected_project_skills -%}
 - name: aither
   source_type: built-in
-  content_digest: sha256:fe015c73e938652b75064bec89d4f6ac8dd730daea7021dbd7dd7c4d4f5dda50
+  content_digest: sha256:11c90767df74e94c10a7c9bb6f15e22e4999d14320d4863044696787b8bb321c
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -194,7 +194,7 @@ skills:
 {% if 'knowledge-recall' in selected_project_skills -%}
 - name: knowledge-recall
   source_type: built-in
-  content_digest: sha256:7d4e1aea9f3ea5cdf8a1d098a59eec202e351a29dc1b9f9236f0ed3eff118f78
+  content_digest: sha256:70d92748489ef7af15631411fa265e8c6ac35e9f90c7c6db5e1e6704f2c826a5
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -205,7 +205,7 @@ skills:
 {% if 'orchestrator' in selected_project_skills -%}
 - name: orchestrator
   source_type: built-in
-  content_digest: sha256:2181eb0fb0fde3fcd228e0c3c9eb1d5e66d6b1f7bead1b1f3fce6066654fa65c
+  content_digest: sha256:94c9e80d77e24d3ca0eb52fe11c5e42e9745a5794058fedb917ddf18ccde456e
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -218,7 +218,7 @@ skills:
 {% if 'orchestrator-cloud' in selected_project_skills -%}
 - name: orchestrator-cloud
   source_type: built-in
-  content_digest: sha256:c9f90e5fb655047696d0788f1ceb1db323e7e6bfb7b82552db3482ce9c06bddb
+  content_digest: sha256:21e6ec7cef27723d6f83543f65da7bd10ef65315d593ebb4ff7eb4bbb6d6814e
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -231,7 +231,7 @@ skills:
 {% if 'overclock' in selected_project_skills -%}
 - name: overclock
   source_type: built-in
-  content_digest: sha256:c57bea0b9cd68c31cda3262c7dabdbbd0d0a5af02db65dc696c3a7d8a89295a5
+  content_digest: sha256:9d2e33abf83783ad94b9a3339d270de9df170c7453134b4579a7bd5d46beac46
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -243,7 +243,7 @@ skills:
 {% if 'poseidon' in selected_project_skills -%}
 - name: poseidon
   source_type: built-in
-  content_digest: sha256:2782ae9f4191ed92aad5554105cd51ddd9393f1c99ddf6fa138f9df172ce0f6c
+  content_digest: sha256:283e121e79a3b758096ec53a586b686922d95f7bd8617f3681fb66943d6bf293
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -335,10 +335,10 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'usage-guard' in selected_project_skills -%}
-- name: usage-guard
+{% if 'usage-monitor' in selected_project_skills -%}
+- name: usage-monitor
   source_type: built-in
-  content_digest: sha256:6a123ab2b8f443e6d2b50b8c70974d34784dc1a1e81bdb2c367354fab077f11b
+  content_digest: sha256:6a1b2dd0b736fa7035db61179604ac9462532be84910ab175931b3860acfb71f
   side_effect_class: project-write
   capabilities:
   - filesystem-read

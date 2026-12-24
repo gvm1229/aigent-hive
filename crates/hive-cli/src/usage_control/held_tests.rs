@@ -1,7 +1,7 @@
 //! OV170-240 A1: a measured value past the user's line stays valid until its window resets.
 use super::super::auto_mode::tests::{arguments, capture_aged, fixture, now, Fixture, SESSION};
 use super::super::{
-    authorize_automatic_dispatch, enforce, AdapterError, AutomaticKind, AutomaticRequest,
+    authorize_automatic_dispatch, check, AdapterError, AutomaticKind, AutomaticRequest,
 };
 use crate::ActionResult;
 use std::fs;
@@ -30,10 +30,10 @@ fn authorize(fixture: &Fixture) -> Result<bool, String> {
     }
 }
 
-fn check(windows: &[Window], age: u64) -> (Fixture, ActionResult) {
+fn check_with(windows: &[Window], age: u64) -> (Fixture, ActionResult) {
     let fixture = fixture(None);
     capture_aged(fixture.project.path(), windows, age);
-    let result = enforce(&arguments(&fixture)).unwrap();
+    let result = check(&arguments(&fixture)).unwrap();
     (fixture, result)
 }
 
@@ -41,7 +41,7 @@ fn check(windows: &[Window], age: u64) -> (Fixture, ActionResult) {
 fn auto_keeps_a_weekly_floor_crossing_until_its_reset() {
     // Measured two hours ago; the weekly window resets in ten hours, the 5-hour one has reset.
     let windows = [("session", 300, 80.0, 60), ("weekly", 10_080, 3.0, 720)];
-    let (fixture, result) = check(&windows, 2 * HOUR);
+    let (fixture, result) = check_with(&windows, 2 * HOUR);
     // The typed request continues; only automatic work stops, for the measured reason.
     assert_eq!(result.code, "hive.usage-allowed", "{}", result.message);
     let data = result.data.as_ref().unwrap();
@@ -61,7 +61,7 @@ fn auto_keeps_a_weekly_floor_crossing_until_its_reset() {
 #[test]
 fn auto_keeps_a_used_up_limit_until_its_reset() {
     let windows = [("session", 300, 0.0, 240), ("weekly", 10_080, 70.0, 7_200)];
-    let (fixture, result) = check(&windows, 2 * HOUR);
+    let (fixture, result) = check_with(&windows, 2 * HOUR);
     assert_eq!(result.code, "hive.usage-allowed", "{}", result.message);
     let refused = authorize(&fixture).expect_err("automatic work stops");
     assert!(
@@ -77,7 +77,7 @@ fn an_old_value_above_the_line_or_past_its_reset_is_not_kept() {
         // Both windows have reset since.
         [("session", 300, 0.0, 60), ("weekly", 10_080, 0.0, 90)],
     ] {
-        let (_fixture, result) = check(&windows, 2 * HOUR);
+        let (_fixture, result) = check_with(&windows, 2 * HOUR);
         assert_eq!(result.code, "hive.usage-observation-warning", "{windows:?}");
         assert_eq!(
             result.data.as_ref().unwrap()["observation_cause"],
@@ -89,7 +89,7 @@ fn an_old_value_above_the_line_or_past_its_reset_is_not_kept() {
 #[test]
 fn a_threshold_crossing_holds_automatic_work_until_the_reset() {
     let windows = [("session", 300, 12.0, 240), ("weekly", 10_080, 70.0, 7_200)];
-    let (fixture, result) = check(&windows, 2 * HOUR);
+    let (fixture, result) = check_with(&windows, 2 * HOUR);
     assert_eq!((result.code, result.exit_code), ("hive.usage-allowed", 0));
     let refused = authorize(&fixture).expect_err("automatic work stops");
     assert!(
@@ -128,9 +128,9 @@ fn a_relayed_crossing_is_kept_too_and_a_newer_reading_replaces_a_kept_one() {
 #[test]
 fn no_other_usage_answer_asks_for_a_relay() {
     let fixture = fixture(None);
-    let enforced = enforce(&arguments(&fixture)).unwrap();
-    assert_eq!(enforced.code, "hive.usage-observation-warning");
-    let shown = serde_json::to_string(&enforced).unwrap();
+    let evaluated = check(&arguments(&fixture)).unwrap();
+    assert_eq!(evaluated.code, "hive.usage-observation-warning");
+    let shown = serde_json::to_string(&evaluated).unwrap();
     let refused = authorize(&fixture).expect_err("no measurement");
     assert!(
         refused.starts_with("hive.usage-relay-required"),
