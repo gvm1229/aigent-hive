@@ -122,6 +122,9 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - 클라우드 컨테이너의 HTTPS 프록시 인증서를 `hive`가 믿지 않아 `hive update`의 npm 조회가 `invalid peer certificate: UnknownIssuer`로 실패(`SSL_CERT_FILE` 무시). GitHub 실행기·실제 PC에는 없는 제약
 - 옛 릴리스 태그가 없는 clone에서는 `tests/conformance/release`의 `test_historical_project_bases`·`test_project_base_coverage` 6건이 변경과 무관하게 실패
 
+- 클라우드 세션은 GitHub Actions 묶음(artifact) 내려받기 불가(저장소 호스트가 허용 목록 밖). 갱신 행렬 영수증 대신 작업 기록(`gh api repos/<소유자>/<저장소>/actions/jobs/<번호>/logs`)의 실행별 한 줄과 판정 작업의 요약 표로 진단
+- 갱신 행렬을 `test-release` 범위로 시작하는 방법(`request.py --start-nightly`는 `nightly`만): 요청 파일 `.github/update-matrix-request.json` 하나만 더한 커밋을 `test/update-matrix-run/<이름>`으로 푸시. 같은 시험판의 `nightly`는 표시 묶음이 생긴 뒤 조용히 건너뜀
+
 ## Claude Code 클라우드 세션 권한
 
 [`.claude/settings.json`](../../.claude/settings.json): 이 저장소만 연 Claude Code 세션의 공용 권한 설정.
