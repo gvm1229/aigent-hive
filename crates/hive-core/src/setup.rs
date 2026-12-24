@@ -626,3 +626,5 @@ mod tests {
         assert!(catalog.validate().is_err());
     }
 }
+
+// CI measurement
