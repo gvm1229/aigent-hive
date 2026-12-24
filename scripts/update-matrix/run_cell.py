@@ -331,10 +331,12 @@ class Cell:
                 record["update_attempts"] = 2
                 code, *_ = self.invoke(record, command, env, work)
             blocked = matrix.expected_old_update_block(self.args.version, run.state)
+            stopped = code != 0
             if blocked is None:
                 blocked = matrix.old_updater_refused_own_leftovers(run.state, code,
                                                                    self.old_program_kept(run, ctx))
-            if code != 0 and blocked:
+                stopped = blocked is not None
+            if stopped and blocked:
                 record["blocked_by_design"] = blocked
                 damaged = [str(p) for p, data in ctx["sentinels"].items() if not p.is_file() or p.read_bytes() != data]
                 if damaged:

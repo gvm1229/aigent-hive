@@ -101,7 +101,10 @@ class VersionPlan(unittest.TestCase):
         self.assertIsNotNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 5, True))
         # The candidate was installed: its failure is the new release's and still fails.
         self.assertIsNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 5, False))
-        self.assertIsNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 0, True))
+        # A refusal that exits 0 counts too while the old program is still installed
+        # (0.13.1 Windows direct updater, run 51522050474).
+        self.assertIsNotNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 0, True))
+        self.assertIsNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 0, False))
         for state in matrix.STALE_STATES + (matrix.CLEAN,):
             if state != "crash-leftovers":
                 self.assertIsNone(matrix.old_updater_refused_own_leftovers(state, 2, True))
