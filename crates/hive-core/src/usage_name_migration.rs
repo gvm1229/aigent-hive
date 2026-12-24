@@ -18,11 +18,28 @@ pub const USER_SETUP_VERSION: u64 = 3;
 pub const FORMER_TASK_DESCRIPTION: &str = "Aigent Hive version-bound Codex usage protection";
 
 const GROUP: (&str, &str) = ("usage_guard", "usage_monitor");
-const FIELDS: [(&str, &str); 2] = [
+const FIELDS: [(&str, &str); 3] = [
     ("enforcement_enabled", "monitor_enabled"),
     ("quota_reset_guard_enabled", "quota_reset_enabled"),
+    // The saved percentage never stops work, so its name no longer says so (OV170-302).
+    ("stop_remaining_percent", "threshold_remaining_percent"),
 ];
-const HOST_WINDOW: (&str, &str) = ("guard", "windows");
+const HOST_WINDOW: [(&str, &str); 3] = [
+    ("guard", "windows"),
+    (
+        "five_hour_stop_remaining_percent",
+        "five_hour_threshold_remaining_percent",
+    ),
+    (
+        "weekly_stop_remaining_percent",
+        "weekly_threshold_remaining_percent",
+    ),
+];
+/// Options of `hive usage threshold`.
+const OPTIONS: [(&str, &str); 2] = [
+    ("--stop-used-percent", "--threshold-used-percent"),
+    ("--stop-remaining-percent", "--threshold-remaining-percent"),
+];
 const DISCORD_CATEGORY: (&str, &str) = ("usage-guard", "usage-monitor");
 const QUESTIONS: [(&str, &str); 2] = [
     ("usage-enforcement", "usage-monitor-enabled"),
@@ -78,8 +95,11 @@ pub fn settings_pointer(key: &str) -> String {
         *field = renamed;
     }
     let group = parts.get(1).cloned().unwrap_or_default();
-    if group == "host_windows" && parts.get(3).is_some_and(|part| part == HOST_WINDOW.0) {
-        HOST_WINDOW.1.clone_into(&mut parts[3]);
+    if group == "host_windows" {
+        if let Some(field) = parts.get_mut(3) {
+            let renamed = current_name(&HOST_WINDOW, field).to_owned();
+            *field = renamed;
+        }
     }
     if group == "discord" && parts.get(3).is_some_and(|part| part == DISCORD_CATEGORY.0) {
         DISCORD_CATEGORY.1.clone_into(&mut parts[3]);
@@ -98,7 +118,9 @@ fn rename_group(group: &mut Map<String, Value>) {
         .flat_map(Map::values_mut)
         .filter_map(Value::as_object_mut)
     {
-        rename(windows, HOST_WINDOW);
+        for field in HOST_WINDOW {
+            rename(windows, field);
+        }
     }
     if let Some(channels) = group
         .get_mut("discord")
@@ -247,6 +269,19 @@ pub fn retired_command(arguments: &[String]) -> Option<(String, String)> {
     }
 }
 
+/// The current option for an older one of `hive usage threshold`. The older one does not run.
+#[must_use]
+pub fn retired_option(arguments: &[String]) -> Option<(&'static str, &'static str)> {
+    if arguments.first().map(String::as_str) != Some("usage")
+        || arguments.get(1).map(String::as_str) != Some("threshold")
+    {
+        return None;
+    }
+    OPTIONS
+        .into_iter()
+        .find(|(old, _)| arguments.iter().any(|argument| argument == old))
+}
+
 /// Move the measurement records under `root` to the current folder. A record that already exists
 /// there is newer and wins. Returns whether an older folder was there.
 ///
@@ -328,12 +363,15 @@ mod tests {
         assert!(value.get("usage_guard").is_none());
         let (before, after) = (&old["usage_guard"], &value["usage_monitor"]);
         assert_eq!(after["monitor_enabled"], true);
-        for same in ["stop_remaining_percent", "project_overrides", "tools"] {
+        assert_eq!(after["threshold_remaining_percent"], 17);
+        for same in ["project_overrides", "tools"] {
             assert_eq!(after[same], before[same], "{same}");
         }
         let windows = &after["host_windows"]["codex"];
         assert_eq!(windows["windows"], "both");
-        assert_eq!(windows["five_hour_stop_remaining_percent"], 12);
+        assert_eq!(windows["five_hour_threshold_remaining_percent"], 12);
+        assert_eq!(windows["weekly_threshold_remaining_percent"], 34);
+        assert!(!value.to_string().contains("stop_remaining"), "{value}");
         assert_eq!(
             after["discord"]["category_channels"],
             json!({"usage-monitor": "100000000000000002", "loop": "100000000000000003"})
@@ -397,7 +435,29 @@ mod tests {
         assert_eq!(
             value,
             json!({"schema_version": 1, "usage_monitor": {"enabled": true,
-                "quota_reset_enabled": false, "stop_remaining_percent": 9}})
+                "quota_reset_enabled": false, "threshold_remaining_percent": 9}})
+        );
+    }
+
+    #[test]
+    fn old_threshold_options_name_the_current_one() {
+        let ask = |text: &str| {
+            let arguments = text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+            retired_option(&arguments).map(|(_, new)| new)
+        };
+        assert_eq!(
+            ask("usage threshold --host claude --window weekly --stop-used-percent 80"),
+            Some("--threshold-used-percent")
+        );
+        assert_eq!(
+            ask("usage threshold --stop-remaining-percent 20"),
+            Some("--threshold-remaining-percent")
+        );
+        assert_eq!(ask("usage threshold --threshold-used-percent 80"), None);
+        assert_eq!(ask("usage check --stop-used-percent 80"), None);
+        assert_eq!(
+            settings_pointer("/usage_guard/host_windows/codex/weekly_stop_remaining_percent"),
+            "/usage_monitor/host_windows/codex/weekly_threshold_remaining_percent"
         );
     }
 
@@ -419,7 +479,7 @@ mod tests {
         assert!(matches!(project_harness(&current), Cow::Borrowed(_)));
 
         let old = "/usage_guard/stop_remaining_percent";
-        let new = "/usage_monitor/stop_remaining_percent";
+        let new = "/usage_monitor/threshold_remaining_percent";
         let digest = |key| declaration_digest(&inheritance_declaration(key).unwrap()).unwrap();
         let mut answers = json!({"preference_decisions": {"/usage_stop_remaining_percent":
             {"value_digest": digest(old), "inherited_from": {"scope": "user", "key": old}}}});

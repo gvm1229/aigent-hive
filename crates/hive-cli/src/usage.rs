@@ -1108,7 +1108,7 @@ where
         &snapshot.provider,
         account_digest,
     )
-    .with_stop_remaining_percent(threshold_percent)
+    .with_threshold_remaining_percent(threshold_percent)
     .map_err(|_| AutomaticDispatchError::InvalidPolicy)?;
     let evaluated_at_unix_seconds =
         i64::try_from(unix_seconds(sampled_at).map_err(AutomaticDispatchError::Sensor)?)
@@ -2252,7 +2252,7 @@ mod tests {
             Some("antigravity-claude-gpt")
         );
         let policy = UsagePolicy::new("codexbar", "0.45.2", "antigravity", account_digest())
-            .with_stop_remaining_percent(10)
+            .with_threshold_remaining_percent(10)
             .expect("threshold should be valid");
         assert!(matches!(
             evaluate_usage(
@@ -2927,7 +2927,7 @@ mod tests {
         )
         .expect("fixture should normalize");
         let policy = UsagePolicy::new("codexbar", "0.45.2", "codex", account_digest())
-            .with_stop_remaining_percent(10)
+            .with_threshold_remaining_percent(10)
             .expect("threshold should be valid");
         assert!(matches!(
             evaluate_usage(
@@ -2982,7 +2982,7 @@ mod tests {
         )
         .expect("fractional percentage should normalize");
         let policy = UsagePolicy::new("codexbar", "0.45.2", "codex", account_digest())
-            .with_stop_remaining_percent(10)
+            .with_threshold_remaining_percent(10)
             .expect("threshold should be valid");
 
         assert!(matches!(

@@ -11301,7 +11301,7 @@ mod tests {
         fs::write(
             path,
             format!(
-                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n{hosts}\nskills:\n  mode: individual\n  selected:\n    - setup-hive\n    - hive-update\nusage_monitor:\n  enabled: false\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n{hosts}\nskills:\n  mode: individual\n  selected:\n    - setup-hive\n    - hive-update\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"
             ),
         )
         .expect("user setup");
@@ -12376,7 +12376,7 @@ mod tests {
             host_updates: crate::user_setup::HostUpdatePreferences::default(),
             usage_monitor: UsageMonitorPreferences {
                 enabled: false,
-                stop_remaining_percent: 20,
+                threshold_remaining_percent: 20,
                 codexbar_fallback_enabled: false,
                 quota_reset_enabled: true,
                 popup_enabled: None,

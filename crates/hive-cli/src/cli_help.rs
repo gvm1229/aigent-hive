@@ -294,8 +294,8 @@ const USAGE_OPTIONS: &[&str] = &[
     "--session-id",
     "--source",
     "--stdin-json",
-    "--stop-remaining-percent",
-    "--stop-used-percent",
+    "--threshold-remaining-percent",
+    "--threshold-used-percent",
     "--target",
     "--target-from-stdin",
     "--task-id",
@@ -649,13 +649,21 @@ pub(crate) fn find(name: &str) -> Option<&'static Command> {
 pub(crate) const MOVED_TO_ADVANCED: &[&str] = &["route", "prompt"];
 
 /// Explains a retired top-level command and exits 2 without running it.
-/// A command this Hive renamed does not run: one line names the current one. An old host hook
+/// A command or option this Hive renamed does not run: one line names the current one. An old host hook
 /// ends with 1, which no host reads as "stop this call".
 pub(crate) fn renamed_command(arguments: &[String]) -> Option<ExitCode> {
-    let (old, new) = hive_core::usage_name_migration::retired_command(arguments)?;
-    let hook = arguments.get(1).is_some_and(|action| action == "hook");
+    use hive_core::usage_name_migration::{retired_command, retired_option};
+    let (old, new, option) = match retired_command(arguments) {
+        Some((old, new)) => (old, new, false),
+        None => {
+            let (old, new) = retired_option(arguments)?;
+            (old.to_owned(), new.to_owned(), true)
+        }
+    };
+    let hook = !option && arguments.get(1).is_some_and(|action| action == "hook");
     let message = if crate::human_output::language() == InterfaceLanguage::Ko {
-        format!("{old} 명령의 이름이 {new}(으)로 바뀜")
+        let kind = if option { "옵션" } else { "명령" };
+        format!("{old} {kind}의 이름이 {new}(으)로 바뀜")
     } else {
         format!("{old} is now {new}")
     };
@@ -1256,14 +1264,14 @@ const USAGE_HELP: Detailed = Detailed {
     optional: &[
         ("--host <호스트>", "codex, claude, antigravity 중 하나", "One of codex, claude, antigravity"),
         ("--window <five-hour|weekly|all>", "호스트별로 확인할 한도", "Limit to check, per host"),
-        ("--stop-used-percent <1..100>", "사용한 비율 기준 (호스트별)", "Used-percent threshold (per host)"),
-        ("--stop-remaining-percent <0..99>", "남은 비율 기준 (호스트별)", "Remaining-percent threshold (per host)"),
+        ("--threshold-used-percent <1..100>", "사용한 비율 기준 (호스트별)", "Used-percent threshold (per host)"),
+        ("--threshold-remaining-percent <0..99>", "남은 비율 기준 (호스트별)", "Remaining-percent threshold (per host)"),
         ("--confirm", "사용한 비율 50 미만 확인", "Confirm a used value below 50"),
         ("--remaining-percent <0..99>", "확인하는 모든 한도의 남은 양 기준 % (threshold)", "Threshold %, all checked limits (threshold)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
     examples: &["hive usage threshold --user-root <home> --remaining-percent 20",
-                "hive usage threshold --user-root <home> --host claude --window weekly --stop-used-percent 80",
+                "hive usage threshold --user-root <home> --host claude --window weekly --threshold-used-percent 80",
                 "hive usage monitor status --user-root <home>"],
 };
 

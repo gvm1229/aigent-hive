@@ -15,7 +15,7 @@ sources:
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
   - "repo:harness/directives/03-session-coordination.md#sha256:bdef62f4f837e3c0c84a794a9f4c7bca1b8947a92b5b3ea66ff8314bb2c7dfec"
   - "repo:harness/skills/project-setup/SKILL.md#sha256:ad2307e6387895093ec35c534617e2b5569575892ac905cf2bf56b8dc64ad66c"
-  - "repo:tests/conformance/integration/test_project_lifecycle.py#sha256:3135395916ae9508281946ee2a2ac3b268f7c899d9c7ed9be6c60cb6340c8d63"
+  - "repo:tests/conformance/integration/test_project_lifecycle.py#sha256:5fbc7cc45a61e1f159f7f636b9b20c377510a13e5098bf7b279041dc423c65c6"
 links: [knowledge-preservation, project-onboarding]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

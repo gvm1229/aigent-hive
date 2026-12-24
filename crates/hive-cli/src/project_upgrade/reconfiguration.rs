@@ -110,7 +110,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path,serde_json::to_vec(&json!({"schema_version":1,"interface_language":"en","wiki":{"enabled":true,"language":"both"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],"skills":{"mode":"all"},
-            "usage_monitor":{"enabled":false,"stop_remaining_percent":20,"codexbar_fallback_enabled":false,"discord":{"enabled":false}}})).unwrap()).unwrap();
+            "usage_monitor":{"enabled":false,"threshold_remaining_percent":20,"codexbar_fallback_enabled":false,"discord":{"enabled":false}}})).unwrap()).unwrap();
         crate::user_setup::project_preferences(root).unwrap()
     }
 

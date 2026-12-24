@@ -77,15 +77,17 @@ fn migrated_default(answers: &Value, host: &str, template: &str) -> Option<Value
     let prefs = &answers["usage_monitor"];
     let older = match template {
         FIVE_HOUR_THRESHOLD if host == PROVIDER_ONLY_HOST => {
-            &prefs["host_windows"][host]["weekly_stop_remaining_percent"]
+            &prefs["host_windows"][host]["weekly_threshold_remaining_percent"]
         }
-        FIVE_HOUR_THRESHOLD => &prefs["host_windows"][host]["five_hour_stop_remaining_percent"],
-        WEEKLY_THRESHOLD => &prefs["host_windows"][host]["weekly_stop_remaining_percent"],
+        FIVE_HOUR_THRESHOLD => {
+            &prefs["host_windows"][host]["five_hour_threshold_remaining_percent"]
+        }
+        WEEKLY_THRESHOLD => &prefs["host_windows"][host]["weekly_threshold_remaining_percent"],
         _ => return None,
     };
     older
         .as_u64()
-        .or_else(|| prefs["stop_remaining_percent"].as_u64())
+        .or_else(|| prefs["threshold_remaining_percent"].as_u64())
         .map(Value::from)
 }
 
@@ -206,10 +208,10 @@ mod tests {
     #[test]
     fn per_tool_floors_start_from_older_values_losslessly() {
         let answers = json!({"selected_hosts":["claude","codex","antigravity"],
-            "usage_monitor":{"monitor_enabled":true,"stop_remaining_percent":10,
+            "usage_monitor":{"monitor_enabled":true,"threshold_remaining_percent":10,
                 "host_windows":{
-                    "claude":{"five_hour_limit":true,"windows":"weekly","weekly_stop_remaining_percent":30},
-                    "antigravity":{"five_hour_limit":false,"windows":"weekly","weekly_stop_remaining_percent":40}}}});
+                    "claude":{"five_hour_limit":true,"windows":"weekly","weekly_threshold_remaining_percent":30},
+                    "antigravity":{"five_hour_limit":false,"windows":"weekly","weekly_threshold_remaining_percent":40}}}});
         let defaults: Vec<(String, Option<Value>)> = usage_questions(&answers)
             .into_iter()
             .map(|q| (q.id, q.default))

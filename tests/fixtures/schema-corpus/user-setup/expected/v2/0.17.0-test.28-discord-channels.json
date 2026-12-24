@@ -233,7 +233,7 @@
       "scope": "user",
       "value_digest": "sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
     },
-    "/usage_monitor/host_windows/codex/five_hour_stop_remaining_percent": {
+    "/usage_monitor/host_windows/codex/five_hour_threshold_remaining_percent": {
       "changed_in_version": "{product}",
       "decided_at": 1798068686,
       "input_channel": "answers-file",
@@ -244,7 +244,7 @@
       "scope": "user",
       "value_digest": "sha256:6b51d431df5d7f141cbececcf79edf3dd861c3b4069f0b11661a3eefacbba918"
     },
-    "/usage_monitor/host_windows/codex/weekly_stop_remaining_percent": {
+    "/usage_monitor/host_windows/codex/weekly_threshold_remaining_percent": {
       "changed_in_version": "{product}",
       "decided_at": 1798068686,
       "input_channel": "answers-file",
@@ -398,7 +398,7 @@
       "scope": "user",
       "value_digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
     },
-    "/usage_monitor/stop_remaining_percent": {
+    "/usage_monitor/threshold_remaining_percent": {
       "changed_in_version": "{product}",
       "decided_at": 1798068679,
       "input_channel": "answers-file",
@@ -495,8 +495,8 @@
     "host_windows": {
       "codex": {
         "five_hour_limit": true,
-        "five_hour_stop_remaining_percent": 12,
-        "weekly_stop_remaining_percent": 34,
+        "five_hour_threshold_remaining_percent": 12,
+        "weekly_threshold_remaining_percent": 34,
         "windows": "both"
       }
     },
@@ -516,7 +516,7 @@
       "zero_quota_enabled": true
     },
     "project_overrides": {},
-    "stop_remaining_percent": 17,
+    "threshold_remaining_percent": 17,
     "tools": {
       "codex": {
         "five_hour_remaining_percent": 12,

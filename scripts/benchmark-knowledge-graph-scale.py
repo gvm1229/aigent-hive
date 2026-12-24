@@ -46,7 +46,7 @@ skills:
   selected: [knowledge-capture]
 usage_monitor:
   enabled: false
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: false
 ''', encoding='utf-8', newline='\n')
     report = {'schema_version': 1, 'host': sys.platform, 'chunks_requested': 50000, 'canonical_documents': 500,

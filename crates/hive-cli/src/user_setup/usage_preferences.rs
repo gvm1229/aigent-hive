@@ -19,7 +19,7 @@ pub(crate) struct UsageMonitorPreferences {
     pub(crate) enabled: bool,
     pub(crate) quota_reset_enabled: bool,
     pub(crate) policy: Option<UsageMonitorPolicy>,
-    pub(crate) stop_remaining_percent: u8,
+    pub(crate) threshold_remaining_percent: u8,
     pub(crate) codexbar_fallback_enabled: bool,
     pub(crate) popup_enabled: Option<bool>,
     pub(crate) discord: DiscordNoticePreferences,
@@ -76,7 +76,7 @@ impl Default for WrapUpReminder {
 struct WirePreferences {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     enabled: Option<bool>,
-    stop_remaining_percent: u8,
+    threshold_remaining_percent: u8,
     #[serde(default)]
     codexbar_fallback_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,7 +181,7 @@ impl<'de> Deserialize<'de> for UsageMonitorPreferences {
             enabled: wire.enabled.unwrap_or(false),
             quota_reset_enabled: wire.quota_reset_enabled.unwrap_or(true),
             policy,
-            stop_remaining_percent: wire.stop_remaining_percent,
+            threshold_remaining_percent: wire.threshold_remaining_percent,
             codexbar_fallback_enabled: wire.codexbar_fallback_enabled,
             popup_enabled,
             discord: wire.discord,
@@ -202,7 +202,7 @@ impl Serialize for UsageMonitorPreferences {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         WirePreferences {
             enabled: self.policy.is_none().then_some(self.enabled),
-            stop_remaining_percent: self.stop_remaining_percent,
+            threshold_remaining_percent: self.threshold_remaining_percent,
             codexbar_fallback_enabled: self.codexbar_fallback_enabled,
             popup_enabled: self.popup_enabled,
             quota_reset_enabled: self.policy.is_none().then_some(self.quota_reset_enabled),
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn predecessor_roundtrip_keeps_flat_policy_and_defaults() {
         let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
-            "enabled":false,"stop_remaining_percent":5
+            "enabled":false,"threshold_remaining_percent":5
         }))
         .unwrap();
         assert!(!prefs.threshold_enabled());
@@ -372,7 +372,7 @@ mod tests {
         let mut policy = UsageMonitorPolicy::from_legacy(true, true, true);
         policy.monitor_enabled = false;
         let mut value = serde_json::to_value(&policy).unwrap();
-        value["stop_remaining_percent"] = json!(5);
+        value["threshold_remaining_percent"] = json!(5);
         let prefs: UsageMonitorPreferences = serde_json::from_value(value).unwrap();
         assert!(!prefs.threshold_enabled());
         assert_eq!(prefs.popup_enabled, Some(false));
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn auto_settings_round_trip_and_the_strictest_weekly_floor_applies() {
         let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
-            "enabled": true, "stop_remaining_percent": 10,
+            "enabled": true, "threshold_remaining_percent": 10,
             "auto": {"pace_margin": 0.15, "weekly_floor_percent": 7},
             "tools": {"codex": {"five_hour_remaining_percent": 20,
                 "weekly_remaining_percent": 25, "auto": {"weekly_floor_percent": 30}},
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn an_empty_auto_layer_is_never_written() {
         let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
-            "enabled": true, "stop_remaining_percent": 20, "auto": {},
+            "enabled": true, "threshold_remaining_percent": 20, "auto": {},
             "tools": {"codex": {"five_hour_remaining_percent": 20,
                 "weekly_remaining_percent": 20, "auto": {}}}
         }))
@@ -462,13 +462,13 @@ mod tests {
     #[test]
     fn wrap_up_reminder_choices_round_trip_and_an_absent_one_is_never_written() {
         let prefs: UsageMonitorPreferences =
-            serde_json::from_value(json!({"stop_remaining_percent": 20})).unwrap();
+            serde_json::from_value(json!({"threshold_remaining_percent": 20})).unwrap();
         assert_eq!(prefs.wrap_up_reminder(), WrapUpReminder::default());
         let saved = serde_json::to_value(&prefs).unwrap();
         assert!(saved.get("wrap_up_reminder").is_none(), "{saved}");
         // One changed key keeps the other defaults.
         let prefs: UsageMonitorPreferences = serde_json::from_value(json!({
-            "stop_remaining_percent": 20,
+            "threshold_remaining_percent": 20,
             "wrap_up_reminder": {"slow_down_remaining_percent": 30}
         }))
         .unwrap();
@@ -485,7 +485,7 @@ mod tests {
         ] {
             assert!(
                 serde_json::from_value::<UsageMonitorPreferences>(json!({
-                    "stop_remaining_percent": 20, "wrap_up_reminder": refused
+                    "threshold_remaining_percent": 20, "wrap_up_reminder": refused
                 }))
                 .is_err(),
                 "{refused}"
@@ -505,7 +505,7 @@ mod tests {
         ] {
             assert!(
                 serde_json::from_value::<UsageMonitorPreferences>(json!({
-                    "stop_remaining_percent": 20, "auto": auto
+                    "threshold_remaining_percent": 20, "auto": auto
                 }))
                 .is_err(),
                 "{auto}"
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn mixed_or_partial_policies_are_not_interpreted_as_legacy() {
         let mut value = serde_json::to_value(UsageMonitorPolicy::default()).unwrap();
-        value["stop_remaining_percent"] = json!(20);
+        value["threshold_remaining_percent"] = json!(20);
         value["enabled"] = json!(false);
         assert!(serde_json::from_value::<UsageMonitorPreferences>(value.clone()).is_err());
         value.as_object_mut().unwrap().remove("enabled");

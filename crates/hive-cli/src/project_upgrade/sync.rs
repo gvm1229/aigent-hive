@@ -1116,7 +1116,7 @@ skills:
   mode: all
 usage_monitor:
   enabled: true
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: true
   discord:
     enabled: false

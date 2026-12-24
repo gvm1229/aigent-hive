@@ -338,7 +338,7 @@ questions:
     revision: 1
     scope: "user"
     section: "usage"
-    key: "/usage_monitor/stop_remaining_percent"
+    key: "/usage_monitor/threshold_remaining_percent"
     input: "integer"
     prompt: {"ko":"잔여량 기준을 0부터 99 사이 정수로 입력해 주세요.","en":"Enter a remaining-quota threshold from 0 to 99."}
     help: {"ko":"","en":""}
