@@ -82,7 +82,12 @@ fn adapter_operation(request: &Value) -> &'static str {
 }
 
 /// The only timeout texts `call_inner` builds; `is_timeout` reads these same constants.
-const ADAPTER_TIMED_OUT: &str = "Windows monitor adapter timed out";
+#[cfg(windows)]
+pub(super) const ADAPTER_TIMED_OUT: &str = "Windows monitor adapter timed out";
+#[cfg(target_os = "macos")]
+pub(super) const ADAPTER_TIMED_OUT: &str = "macOS monitor adapter timed out";
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(super) const ADAPTER_TIMED_OUT: &str = "Linux monitor adapter timed out";
 const OUTPUT_TIMED_OUT: &str = "adapter output timed out";
 
 fn label(message: &str, operation: &str) -> String {
@@ -162,7 +167,19 @@ mod operation_label_tests {
     }
 }
 
+/// The digest a preview binds its consent to: the adapter this computer uses.
+pub(super) fn adapter_digest() -> String {
+    if cfg!(windows) {
+        hive_core::sha256_digest(SCRIPT.as_bytes())
+    } else {
+        hive_core::sha256_digest(super::os::format_identity().as_bytes())
+    }
+}
+
 fn call_inner(request: &Value, timeout: Duration) -> Result<Value, AdapterError> {
+    if !cfg!(windows) {
+        return super::os::call(request, timeout);
+    }
     let mut child = command(SCRIPT)?
         .spawn()
         .map_err(|_| failure("cannot start Windows monitor adapter"))?;
