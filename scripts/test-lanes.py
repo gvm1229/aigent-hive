@@ -25,7 +25,7 @@ TEST_ROOT = ROOT / "tests" / "conformance"
 TIMES = TEST_ROOT / "lane-times.json"
 UNLISTED_SECONDS = 5.0
 # A module above this time runs as several parallel pieces of about this length.
-PIECE_SECONDS = 45.0
+PIECE_SECONDS = 20.0
 UNITTEST_SHARD = ROOT / "scripts" / "ci" / "unittest-shard.py"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))

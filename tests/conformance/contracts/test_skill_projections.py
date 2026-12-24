@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from tests.conformance.support.harness import (
+    BLOCKED_SECONDS,
     FIXTURE_ROOT,
     Phase1CliTestCase,
     read_project_settings,
@@ -471,7 +472,7 @@ class Phase3FallbackHookExclusions(Phase3ProjectionTestCase):
                 check=False,
                 text=True,
                 capture_output=True,
-                timeout=2.0,
+                timeout=BLOCKED_SECONDS,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"inert hook read current input FIFO: {error}")
