@@ -227,7 +227,18 @@
   ],
   "tests.conformance.contracts.test_cloud_database": [
    "crates/hive-cli/src/knowledge/cloud/*.sql",
-   "tests/conformance/contracts/test_cloud_database.py"
+   "tests/conformance/contracts/test_cloud_database.py",
+   "tests/fixtures/cloud/*"
+  ],
+  "tests.conformance.contracts.test_cloud_mongodb": [
+   ".github/workflows/release-publish.yml",
+   ".github/workflows/release.yml",
+   "Cargo.lock",
+   "Cargo.toml",
+   "crates/hive-cli/src/knowledge/cloud/mongodb_program.rs",
+   "crates/hive-cloud-mongodb/*",
+   "tests/conformance/contracts/test_cloud_mongodb.py",
+   "tests/fixtures/cloud/*"
   ],
   "tests.conformance.contracts.test_dev_install_recovery": [
    "scripts/recover-dev-install.py",
@@ -4582,6 +4593,7 @@
    ".gitignore",
    "README.md",
    "crates/hive-cli/*",
+   "crates/hive-cloud-mongodb/src/problem.rs",
    "crates/hive-core/*",
    "crates/hive-projection/*",
    "crates/hive-render/*",
@@ -4650,6 +4662,7 @@
    "schemas/user-setup-catalog.schema.json",
    "schemas/user-setup.schema.json",
    "tests/fixtures/*",
+   "tests/fixtures/cloud/*",
    "tests/fixtures/handoff-forms/*",
    "tests/fixtures/host-handler/*",
    "tests/fixtures/judge/*",
@@ -4980,6 +4993,7 @@
   "tests.conformance.contracts.test_action_result_contracts",
   "tests.conformance.contracts.test_capabilities",
   "tests.conformance.contracts.test_cli_exit_contract",
+  "tests.conformance.contracts.test_cloud_mongodb",
   "tests.conformance.contracts.test_directive_context",
   "tests.conformance.contracts.test_host_reference",
   "tests.conformance.contracts.test_host_requirements",

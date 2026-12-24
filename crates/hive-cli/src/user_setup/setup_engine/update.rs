@@ -407,6 +407,9 @@ fn complete_bound<R: BufRead, W: Write>(
             let saved = config.as_ref().expect("saved configuration");
             let answered = with_backup_answer(&root, saved, mode, legacy_parent, terminal)?;
             let base = answered.as_ref().unwrap_or(saved);
+            if mode == InteractionMode::Terminal && legacy_parent.is_none() {
+                terminal.finishing_update()?;
+            }
             let prior = existing.as_deref();
             apply_saved(&root, cap, &store, &snapshot, base, prior, legacy_parent)
         }

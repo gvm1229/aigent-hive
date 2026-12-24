@@ -4,11 +4,9 @@
 //! password is used. The only addresses are `ep-….neon.tech`, and no error carries the
 //! password, the address or the server's own text.
 
-use super::credential::Secret;
+use super::credential::{new_password, role_name, Secret, ROLE_PREFIX};
 use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome};
 use super::wire;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
 use hive_wiki::bundle_store::cloud_apply::CloudUpload;
 use hive_wiki::cloud_sync::CloudItem;
 use serde::de::DeserializeOwned;
@@ -30,7 +28,6 @@ pub(crate) const INSTALL_SQL: &str = concat!(include_str!("schema.sql"), include
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(60);
 const HOST_SUFFIX: &str = ".neon.tech";
-const ROLE_PREFIX: &str = "hive_sync_";
 const MAX_PART_LENGTH: usize = 253;
 
 /// One Neon project, reached with the role of this computer.
@@ -153,26 +150,6 @@ impl NeonOwner {
         )?;
         Ok(found.as_deref() == Some("true"))
     }
-}
-
-/// The name goes into SQL text, so only lowercase letters and digits may pass.
-fn role_name(computer_id: &str) -> Result<String, CloudError> {
-    let valid = (8..=40).contains(&computer_id.len())
-        && computer_id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
-    if valid {
-        Ok(format!("{ROLE_PREFIX}{computer_id}"))
-    } else {
-        Err(CloudError::InvalidTarget)
-    }
-}
-
-/// 192 random bits. The fixed start satisfies Neon's rule for mixed kinds of characters.
-fn new_password() -> Result<String, CloudError> {
-    let mut random = [0_u8; 24];
-    getrandom::fill(&mut random).map_err(|_| CloudError::Database)?;
-    Ok(format!("Hv7-{}", URL_SAFE_NO_PAD.encode(random)))
 }
 
 /// The parts of a connection string that Hive uses. Every other setting in it is ignored, so

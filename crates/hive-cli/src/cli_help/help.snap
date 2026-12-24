@@ -148,6 +148,7 @@ hive update: Hive 갱신 또는 새 버전 확인
   --channel stable|test        갱신 채널 (기본 stable)
   --confirm                    소프트웨어 갱신만 승인
                                설정 질문에는 답하지 않음
+                               AI 에이전트는 --non-interactive와 함께
   --interactive                터미널에서 질문 (JSON과 함께 불가)
   --non-interactive            입력을 기다리지 않음
   --check                      설치 없이 새 버전만 확인
@@ -156,7 +157,7 @@ hive update: Hive 갱신 또는 새 버전 확인
 
 예시
   hive update
-  hive update --channel test --confirm
+  hive update --non-interactive --confirm
   hive update --check
 
 전체 형식
@@ -584,6 +585,7 @@ Optional
   --channel stable|test        Update channel (default stable)
   --confirm                    Accept only the software update
                                Does not answer setup questions
+                               AI agents add --non-interactive
   --interactive                Ask in the terminal (not with JSON)
   --non-interactive            Never wait for input
   --check                      Only check for a newer version
@@ -592,7 +594,7 @@ Optional
 
 Examples
   hive update
-  hive update --channel test --confirm
+  hive update --non-interactive --confirm
   hive update --check
 
 Full syntax

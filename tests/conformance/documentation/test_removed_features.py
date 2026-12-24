@@ -43,6 +43,7 @@ EXCEPTIONS = {
     r"docs/research/(?!overhaul/)[^/]*0\.(?:9|1[0-6])(?:\.\d+)?[-.]": "test records of published versions",
     r"docs/research/overhaul/stage-4-command-coverage\.md$": "command output record of 0.15",
     r"docs/research/overhaul/OV170-255\.md$": "table of old and new names for the settings migration",
+    r"docs/research/overhaul/OV170-test29-local\.md$": "record of the update that renamed the setting and its folder",
     r"docs/plans/active/0\.17\.0-usage-monitor\.md$": "the plan that defines the removal",
     # Agents here run the installed test build 28, which still has the old command.
     r"\.agents/directives/07-installed-usage-guard\.md$": "until test build 29 is installed",

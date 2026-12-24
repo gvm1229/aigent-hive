@@ -7,7 +7,8 @@ members = [
   "crates/hive-update",
   "crates/hive-wiki",
 ]
-exclude = ["vendor/process-wrap-9.1.0"]
+# The MongoDB program has its own lock file, so its driver can never reach the Hive binary.
+exclude = ["crates/hive-cloud-mongodb", "vendor/process-wrap-9.1.0"]
 resolver = "2"
 
 [patch.crates-io]

@@ -931,14 +931,17 @@ fn convert(
     if matches!(outcome, Err(UpdateError::RecoveryRequired(_))) {
         // A journal left by an interrupted project upgrade: finish it, then convert.
         let recovered = open_target_capability(target).and_then(|dir| super::recover(&dir));
-        if recovered.is_ok() {
-            outcome = sync_with(
-                target,
-                env!("HIVE_PACKAGE_VERSION"),
-                Some(Range::of(global)),
-                true,
-            );
+        if let Err(error) = recovered {
+            return FirstRun::Failed {
+                reason: format!("finishing the interrupted project upgrade failed: {error}"),
+            };
         }
+        outcome = sync_with(
+            target,
+            env!("HIVE_PACKAGE_VERSION"),
+            Some(Range::of(global)),
+            true,
+        );
     }
     match outcome {
         Ok(result)
