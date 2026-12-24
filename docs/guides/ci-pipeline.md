@@ -1,31 +1,58 @@
 # CI 구성과 속도
 
-`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 속도 계획](../plans/active/0.17.0-ci-speed.md), [이전 단축 계획](../archive/plans/ci-speed-up.md).
+`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 속도 계획](../plans/active/0.17.0-ci-speed.md), [관련 시험 선택 기록](../research/overhaul/OV170-287.md), [이전 단축 계획](../archive/plans/ci-speed-up.md).
+
+## 실행 시점
+
+| 시점 | 실행하는 시험 |
+| --- | --- |
+| `develop`으로 가는 PR | 바뀐 파일과 관련된 시험만 |
+| `main`으로 가는 PR | 전체 |
+| `develop`·`main` push | 전체. 커밋마다 따로 실행 |
+| 번호 시험판 제작(`release.yml`) | 같은 커밋의 `develop` 전체 실행 통과 확인 뒤 시작 |
 
 ## 변경 분류
 
-`Classify tracked change risk` 작업이 `scripts/ci/classify-changes.py`로 두 값 출력.
+`Classify tracked change risk` 작업이 `scripts/ci/classify-changes.py`로 실행할 작업과 시험을 결정. `ci.yml`은 그 출력만 사용.
 
-| 값 | 의미 |
+| 출력 | 의미 |
 | --- | --- |
-| `scope=documentation` | 빌드가 읽지 않는 사람용 문서만 변경. 문서 lane만 실행 |
-| `scope=product` | 그 밖의 변경. Linux Rust·적합성·Copier 실행 |
-| `platform=full` | Windows 작업과 운영체제 간 이전 실행(`Conformance (Windows …)`, `Platform smoke`, `Platform unit tests`, `Transfer …`) |
-| `platform=skip` | 모든 제품 경로가 분류기의 Linux 전용 목록에 속할 때만 생략 |
+| `scope` | `documentation`(빌드가 읽지 않는 사람용 문서만 변경) 또는 `product` |
+| `platform` | `full`이면 Windows 작업 포함. `skip`은 모든 제품 경로가 Linux 전용 목록에 속할 때만 |
+| `selection` | `all`(전체) 또는 `related`(관련 시험만) |
+| `conformance`·`windows` | Python 시험 작업의 목록. 작업마다 모듈 이름과 조각 번호 |
+| `rust`·`rust_packages`, `unit`·`unit_packages` | Linux·Windows Rust 시험의 조각과 패키지 |
+| `copier`·`smoke`·`transfer` | Copier, Windows 화면·삭제 확인, 운영체제 간 이전의 실행 여부 |
 
-- push(main·develop): 항상 `product`·`full`
+- 연결 표: `tests/conformance/test-links.json`. 시험 모듈·Rust 패키지·특별 작업마다 읽는 경로를 기록
+- `cli_modules`: `hive` 빌드가 필요한 모듈. 나머지만 선택되면 빌드 생략
+- `no_linked_module`: 연결된 Python 모듈이 없음을 확인한 경로
 - 제품 Markdown: `harness/`·`crates/`·`vendor/`·`tests/fixtures/`·`schemas/`·`packaging/` 아래 파일과 crate가 `include_str!`·`include_bytes!`로 읽는 파일
-- Linux 전용 목록: `.agents/`·`docs/`·`website/`, `ci.yml` 밖의 작업 파일, 검사·출시용 스크립트, Windows CI와 맥 검사에서 실행하지 않는 Python 적합성 시험
-- 목록 밖 새 경로: 항상 `full`. 새 스크립트·시험을 Windows CI에서 실행하지 않는다면 목록 추가와 `tests/conformance/release/test_ci_pipeline.py` 시험 추가 필요
+
+전체 실행으로 바뀌는 경우:
+
+- 연결 표에 없는 경로. `crates/` 안의 새 폴더·파일 포함
+- 시험 도우미(`tests/conformance/support/`), 실행기(`scripts/ci/`, `scripts/test-lanes.py` 등), `.github/`, Cargo 설정과 잠금 파일, 도구 버전 파일
+- 판정 중의 모든 오류
+
+연결 표를 바꾸는 PR은 이전 표와 새 표를 함께 적용. 연결 삭제와 그 시험의 생략이 한 PR에서 함께 일어나는 일 방지.
+
+### 시험이나 파일을 추가할 때
+
+- 새 시험 모듈: `lanes.toml`에 배정하고 `test-links.json`의 `modules`에 읽는 경로 추가. `hive`를 실행하면 `cli_modules`에도 추가. 빠지면 `test_ci_pipeline.py` 실패
+- 새 폴더나 파일: 전체 실행으로 충분. 이후 PR을 빠르게 하려면 관련 모듈의 경로에 추가
+- Windows CI에서 실행하지 않는 새 스크립트·시험: 분류기의 Linux 전용 목록에 추가
+- `develop` 전체 실행에서만 실패한 시험: 원인 파일과 시험의 연결을 표에 추가
 
 ## 병합 관문
 
-필수 검사 `Protected merge gate`(main 규칙) 하나. 판정:
+필수 검사 `Protected merge gate`(main 규칙) 하나. 분류기가 고른 작업은 성공, 고르지 않은 작업은 `skipped`여야 통과. 고른 작업의 실패·취소·생략, 고르지 않은 작업의 실행, 분류 작업의 실패는 모두 관문 실패.
 
-- `documentation`: 문서 lane 성공 필요
-- `product`: Rust·Linux 적합성·Copier 성공 필요
-- `full`: Windows 작업 성공 필요
-- `skip`: Windows 작업 결과가 모두 `skipped`일 때만 통과. 생략 대상 작업의 실행·실패·취소는 관문 실패
+## `develop` 전체 실행의 실패 알림
+
+- `Report the develop full run` 작업이 `develop-full-run` 표시가 붙은 이슈 하나를 생성하거나 갱신. 내용은 커밋, 실행 주소, 실패한 작업
+- 최신 `develop` 커밋의 전체 실행 통과 때 자동 종료
+- 이슈가 열린 동안 시험판 게시 금지. `release.yml`은 해당 커밋의 전체 통과가 없거나 실행 중이면 중단(`scripts/ci/develop-full-run.py require`)
 
 ## macOS 검사
 
@@ -47,6 +74,8 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 - Rust 캐시: `Swatinem/rust-cache`. 의존성만 저장, 작업 공간 crate는 매번 빌드. main·develop push만 저장, PR은 읽기만 해서 PR 캐시의 공용 캐시 밀어내기 방지
 - 작업 분할: 시험을 여러 작업에 나누고, 작업 안에서도 4개 프로세스로 동시 실행
 
+전체 실행의 조각. 관련 시험만 실행할 때는 선택된 모듈의 시간 합에 맞춰 분류기가 조각 수를 결정.
+
 | 작업 | 조각 | 나누는 방법 |
 | --- | ---: | --- |
 | `Conformance (Linux · contract)` | 4 | `scripts/test-lanes.py --shard`, 모듈 단위 |
@@ -56,8 +85,8 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 | `Platform unit tests (windows-latest)` | 3 | 위와 동일 |
 
 - 긴 모듈: 약 20초 길이의 조각으로 나눠 같은 작업 안에서 동시에 실행(`scripts/ci/unittest-shard.py`). 조각의 시험 수 합이 모듈 전체와 다르면 실패
-- 누락 방지: `tests/conformance/release/test_ci_pipeline.py`가 `ci.yml`의 조각 합과 대장 전체를 비교하고, 병합 관문이 모든 작업을 기다리는지 확인
-- 동시 작업 수: 제품 변경의 첫 작업 20개. GitHub 무료 계정의 동시 실행 한도와 같은 값. 조각을 늘리면 대기가 생기므로 다른 조각을 줄여 합계 유지
+- 누락 방지: `tests/conformance/release/test_ci_pipeline.py`가 전체 실행의 조각 합과 대장 전체를 비교하고, 병합 관문이 모든 작업을 기다리는지 확인
+- 동시 작업 수: 전체 실행의 첫 작업 20개. GitHub 무료 계정의 동시 실행 한도와 같은 값. 조각을 늘리면 대기가 생기므로 다른 조각을 줄여 합계 유지
 
 ## 실행기 미할당 재실행
 

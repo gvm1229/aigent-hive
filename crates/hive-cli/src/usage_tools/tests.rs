@@ -1036,3 +1036,62 @@ fn a_far_reset_is_named_as_the_30_day_limit() {
     .unwrap();
     assert!(advice.line().starts_with("The 30-day limit has 70% left"));
 }
+
+/// ST-1 and ST-9 (OV170-247): the orchestrator's start without a ticket is refused whatever the
+/// usage settings are, by a denial that leaves the turn running.
+#[test]
+fn ov170_247_the_slot_check_refuses_whatever_the_usage_settings_are() {
+    let project = tempfile::tempdir().unwrap();
+    let project = hive_core::normalize_platform_root(project.path());
+    let generation = project.join(".hive/runtime/orchestrator/generations/gen-0001");
+    fs::create_dir_all(&generation).unwrap();
+    fs::write(
+        generation.join("owner.json"),
+        json!({
+            "schema_version": 1, "generation": 1, "host": "claude", "session_id": "hook-session",
+            "process_id": 1, "started_at_unix_seconds": NOW, "reason": "first",
+            "previous_generation": null,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut start = tool_call("mcp__ccd_session__start_session");
+    start["cwd"] = json!(project);
+    start["tool_input"] = json!({"initiation": "user_asked", "prompt": "Write the parser"});
+    let mut offered = start.clone();
+    offered["tool_input"] = json!({"proposal_id": "p-1"});
+
+    let no_setup = tempfile::tempdir().unwrap();
+    let mut roots = vec![no_setup];
+    for (from, to) in [
+        ("", ""),
+        ("  enabled: true\n  stop", "  enabled: false\n  stop"),
+        ("percent: 20\n", "percent: 20\n  mode: hard-cap\n"),
+    ] {
+        let root = all_hosts();
+        let path = root.path().join(reading::SETUP_PATH);
+        let setup = fs::read_to_string(&path).unwrap();
+        assert!(setup.contains(from), "{from}");
+        // Discord notices need the monitor, so the setup without it has none.
+        let setup = setup.split("  discord:").next().unwrap();
+        fs::write(&path, setup.replacen(from, to, 1)).unwrap();
+        assert!(load_config(root.path()).is_some(), "{to}");
+        roots.push(root);
+    }
+    for root in &roots {
+        let answer = decide(Event::ClaudePreToolUse, &start, root.path(), NOW);
+        let output = &answer["hookSpecificOutput"];
+        assert_eq!(output["permissionDecision"], "deny", "{answer}");
+        let reason = output["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.contains("hive.slot-ticket-required"), "{reason}");
+        assert!(reason.contains("hive session slot claim"), "{reason}");
+        assert!(answer.get("continue").is_none(), "{answer}");
+        // A picked proposal goes on, and its line joins the usage notice in one message.
+        let answer = decide(Event::ClaudePreToolUse, &offered, root.path(), NOW);
+        assert!(!stops(&answer), "{answer}");
+        assert!(answer["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("proposal"));
+    }
+}
