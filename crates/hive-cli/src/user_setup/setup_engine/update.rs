@@ -382,7 +382,10 @@ fn complete_bound<R: BufRead, W: Write>(
         restart.questions,
         mode,
     );
-    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent.is_some())?;
+    let hosts = config
+        .as_ref()
+        .map(|config| config.selected_hosts.as_slice());
+    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent.is_some(), hosts)?;
     let before = super::update_summary::baseline(&root, config.as_ref());
     let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
@@ -430,11 +433,14 @@ fn complete_bound<R: BufRead, W: Write>(
 
 /// OV170-309: before any setting or host changes, list what the user changed in Hive's own
 /// installed files, so the update always ends with the program, settings and hosts in step.
+/// A selected host whose app holds its files open is recorded as pending here (OV170-340); the
+/// apply that follows tries it once more and otherwise leaves it to a later command.
 fn settle_user_edits(
     root: &Path,
     cap: &cap_std::fs::Dir,
     selected: Route,
     legacy_parent: bool,
+    hosts: Option<&[user_setup::SelectedHost]>,
 ) -> Result<Vec<Recovered>, SetupError> {
     // These routes only ask or report, so they change nothing.
     if selected == Route::NeedsInput || (legacy_parent && selected == Route::PreserveDraft) {
@@ -446,7 +452,13 @@ fn settle_user_edits(
     } else {
         Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
     };
-    user_edits::settle(root, cap).map_err(SetupError::Conflict)
+    let settled = user_edits::settle(root, cap).map_err(SetupError::Conflict)?;
+    for host in settled.held {
+        if hosts.is_none_or(|hosts| hosts.contains(&host)) {
+            user_setup::park_held_host(root, host).map_err(SetupError::Conflict)?;
+        }
+    }
+    Ok(settled.recovered)
 }
 
 /// How the update restarts after an unfinished operation it cannot resume.
