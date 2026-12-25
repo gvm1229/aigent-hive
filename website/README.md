@@ -7,7 +7,8 @@ Aigent Hive 소개와 업데이트 전후 대화 비교를 담은 단일 HTML �
 | 경로 | 역할 |
 | --- | --- |
 | `src/index.html` | 정본 페이지. 로고 자리 `{{HIVE_LOGO}}` 포함 |
-| `build.py` | 로고 원본 byte를 data URI로 한 번 내장해 `dist/index.html` 생성 |
+| `src/multiple-computers.html` | "여러 컴퓨터에서 쓰기" 페이지의 틀. 본문은 `docs/guides/multiple-computers.md`와 `.en.md`를 만들 때 삽입, 한국어·영어만 지원 |
+| `build.py` | 로고 원본 byte를 data URI로 내장하고 안내서를 HTML로 바꿔 `dist/index.html`과 `dist/multiple-computers.html` 생성 |
 | `dist/` | 생성 결과, Git 추적 제외 |
 
 ## 만들기와 확인
@@ -60,13 +61,13 @@ python3 website/build.py
 | 항목 | 값 | 이유 |
 | --- | --- | --- |
 | Root Directory | `website` | 소개 사이트만 배포 |
-| 바깥 파일 포함 | 켬(기본값) | `build.py`가 `docs/assets/branding`의 로고 읽기 |
+| 바깥 파일 포함 | 켬(기본값) | `build.py`가 `docs/assets/branding`의 로고와 `docs/guides`의 안내서 읽기 |
 | Framework | 없음 | 정적 파일 한 개 |
 | 설치 명령 | 없음 | 패키지 설치 불필요 |
 | 만들기 명령 | `python3 build.py` | `dist/index.html` 생성 |
 | 결과 폴더 | `dist` | 생성 결과 위치 |
 | 배포 브랜치 | `main`만 | 다른 브랜치는 배포 기록 생성 없음 |
-| 건너뛰기 | 사이트 파일·로고 변경 없음 | 불필요한 빌드와 취소 기록 감소 |
+| 건너뛰기 | 사이트 파일·로고·안내서 변경 없음 | 불필요한 빌드와 취소 기록 감소 |
 
 무료 요금제 보호를 위한 대시보드 설정(파일로 지정 불가):
 

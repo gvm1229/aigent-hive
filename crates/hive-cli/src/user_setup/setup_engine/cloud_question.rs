@@ -253,13 +253,14 @@ fn ask<R: BufRead, W: Write>(
 #[cfg(test)]
 pub(in crate::user_setup) fn in_a_terminal(
     root: &Path,
+    language: InterfaceLanguage,
     input: &str,
     start: &mut dyn FnMut(bool, &str) -> (bool, String),
 ) -> String {
     let mut terminal = Terminal {
         reader: io::Cursor::new(input.as_bytes().to_vec()),
         writer: Vec::new(),
-        language: InterfaceLanguage::En,
+        language,
     };
     let mut start =
         |_: &Path, answer, service: &str| start(answer == CloudCopyAnswer::OtherComputer, service);

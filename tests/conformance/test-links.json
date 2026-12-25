@@ -2882,6 +2882,16 @@
    "scripts/check-markdown-links.py",
    "tests/conformance/documentation/test_markdown_links.py"
   ],
+  "tests.conformance.documentation.test_multiple_computers_guide": [
+   "crates/hive-cli/src/cli_help[./]*",
+   "crates/hive-cli/src/user_setup.rs",
+   "docs/assets/branding/hive-logo-mark.png",
+   "docs/guides/multiple-computers.en.md",
+   "docs/guides/multiple-computers.md",
+   "tests/conformance/documentation/test_multiple_computers_guide.py",
+   "website/build.py",
+   "website/src/multiple-computers.html"
+  ],
   "tests.conformance.documentation.test_plan_ready": [
    "scripts/check-plan-state.py",
    "scripts/plan-ready.py",
@@ -4796,6 +4806,8 @@
    "crates/hive-update/*",
    "crates/hive-wiki/*",
    "docs/decisions/host-memory-off.md",
+   "docs/guides/multiple-computers.en.md",
+   "docs/guides/multiple-computers.md",
    "docs/readme/README.ko.md",
    "docs/research/overhaul/OVX-002-inputs.json",
    "harness/LICENSE",

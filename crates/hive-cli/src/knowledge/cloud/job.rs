@@ -22,6 +22,9 @@ pub(super) struct Choice {
     pub(super) command: Option<String>,
 }
 
+/// The guides on GitHub, in the state of the published version.
+const GUIDES: &str = "https://github.com/gvm1229/aigent-hive/blob/main/docs/guides/";
+
 /// Why a command ended before its work was done.
 #[derive(Debug)]
 pub(super) enum Stop {
@@ -226,6 +229,16 @@ impl Job<'_> {
             next,
             choices: Vec::new(),
         }
+    }
+
+    /// Where the guide for several computers is. The screens also name the steps themselves, so
+    /// nobody needs the internet to go on (OV170-282).
+    pub(super) fn guide_line(&self) -> String {
+        format!(
+            "{}: {GUIDES}{}",
+            self.say("자세한 안내", "Full guide"),
+            self.say("multiple-computers.md", "multiple-computers.en.md")
+        )
     }
 
     pub(super) fn cancel(&self) -> Choice {

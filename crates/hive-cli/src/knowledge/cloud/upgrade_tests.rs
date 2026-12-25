@@ -9,17 +9,18 @@ use std::path::PathBuf;
 fn update(computer: &mut Computer, input: &str) -> (String, Vec<KnowledgeResult>) {
     let root = computer.root.path().to_owned();
     let mut results = Vec::new();
-    let shown = cloud_copy_in_a_terminal(&root, input, &mut |join, service| {
-        let result = computer.run(&if join {
-            format!("join {service}")
-        } else {
-            format!("connect --provider {service}")
+    let shown =
+        cloud_copy_in_a_terminal(&root, InterfaceLanguage::En, input, &mut |join, service| {
+            let result = computer.run(&if join {
+                format!("join {service}")
+            } else {
+                format!("connect --provider {service}")
+            });
+            let went_on = matches!(result.exit_code, 0 | 2);
+            let screen = human(&serde_json::to_value(&result).unwrap(), false).unwrap();
+            results.push(result);
+            (went_on, screen)
         });
-        let went_on = matches!(result.exit_code, 0 | 2);
-        let screen = human(&serde_json::to_value(&result).unwrap(), false).unwrap();
-        results.push(result);
-        (went_on, screen)
-    });
     (shown, results)
 }
 
