@@ -19,13 +19,15 @@ Obey these rules in every step.
    (see "Refusal codes").
 3. Never delete `.hive/project.toml` after Hive created it. From 0.17.0 it holds the project's
    setup answers and approvals.
-4. Never approve on the user's behalf. Only the user may:
-   - supply `--approve-protected <digest>` to `hive project upgrade`;
-   - supply `--confirm <digest>` to a preview that changes host settings, the project registry,
+4. Never approve on the user's behalf. Only the user decides, in their own message or their answer to
+   your question:
+   - `--approve-protected <digest>` for `hive project upgrade`;
+   - `--confirm <digest>` for a preview that changes host settings, the project registry,
      the message archive or the home folder;
-   - approve the update itself (an agent then passes `--non-interactive --confirm`);
-   - answer a session workspace folder question.
-   Show the preview, give the exact command, and wait for the user.
+   - the update itself (you then pass `--non-interactive --confirm`);
+   - a session workspace folder question.
+   Show the preview, ask, and wait. After the user approves that exact preview, run the command with
+   its digest yourself; never hand it to the user. A changed preview needs a new approval.
 5. Never run `claude -p`, never call a model provider API, and never ask for or store provider
    credentials. Never route automated work to Gemini or Antigravity.
 6. Keep foreign bytes. Do not change text outside Hive marker blocks, user files, `.omx/`,
@@ -117,11 +119,11 @@ check in order.
   a place where plugin code is blocked. Both change `~/.claude/settings.json`, so both need
   the user's consent.
 - Automatic: nothing is applied without a confirmed preview.
-- Commands (the agent runs only `preview` and shows the result):
+- Commands (before approval the agent runs only `preview` and shows the result):
   - `hive setup --scope user --section tools --claude-browser-deny preview`
   - `hive setup --scope user --section usage --claude-statusline preview`
-- The user decides. Only the user runs or explicitly approves
-  `... apply --confirm <approval_digest>` or `... revert --confirm <approval_digest>`.
+- The user decides. After the user approves the preview, run
+  `... apply --confirm <approval_digest>` or `... revert --confirm <approval_digest>` yourself.
 - If the user changed the browser choice, Hive refuses a new apply until the old entries are
   reverted. Report it; do not edit the settings file.
 
@@ -359,8 +361,8 @@ Do these steps in each project that has a `.hive/` folder.
 4. Apply: `hive project upgrade --target . --apply --output json`.
    - If the result is `hive.project-sync-needs-review` with exit code 3, the update changes a
      file that holds answers or approvals. Show the user `protected_changes` and
-     `protected_approval_digest`. Only the user may approve it with
-     `hive project upgrade --target . --apply --approve-protected <digest>`.
+     `protected_approval_digest`. Ask the user. After their approval, run
+     `hive project upgrade --target . --apply --approve-protected <digest>` yourself.
 5. Record and move: `hive project sync --target . --output json`. It creates `project.toml` and
    `project.lock` when they are missing and moves the old settings files (4.5).
    `data.created` and `data.moved_settings` list what changed.
@@ -441,9 +443,10 @@ Other notes:
   `data.protected_changes` and `data.protection_classes`, and writes nothing.
 - New schema keys and declared migrations of `.hive/setup-answers.yml` pass without approval.
   Changing or removing an existing answer needs approval.
-- Only the user may approve, with
-  `hive project upgrade --target . --apply --approve-protected <digest>`. The digest is
-  `data.protected_approval_digest` from the dry run or the refused apply. Never pass it yourself.
+- Only the user may approve. After they approve the changes you showed, run
+  `hive project upgrade --target . --apply --approve-protected <digest>` yourself. The digest is
+  `data.protected_approval_digest` from the dry run or the refused apply. Never pass it before that
+  approval.
 
 ### 4.7 Verify a project (OV170-041, OV170-045)
 
@@ -557,5 +560,5 @@ Tell the user:
 1. the old and new versions;
 2. the result code of each step;
 3. the files that changed and still need a commit;
-4. every point that waits for the user's approval, with the exact command;
+4. every point that waits for the user's approval, asked as a question;
 5. anything you could not verify.

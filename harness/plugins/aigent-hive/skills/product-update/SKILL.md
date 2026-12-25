@@ -61,7 +61,7 @@ activation logic in shell or host instructions.
 4. Stop and ask the user at every approval point: the approval of the update itself,
    `--approve-protected <digest>`, every `--confirm <digest>` preview, the browser and status-line
    settings, a session workspace folder answer, and a raised `[hive] range`.
-   Never supply an approval yourself.
+   Supply a digest only after the user approves that exact preview, then run the command yourself.
 
 ## Merge the user's changed Hive files
 

@@ -176,11 +176,11 @@
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
-      "text": "warns, goes on). Allow exact controls, consented fallback, same-binding threshold recheck or fresh"
+      "text": "`hive.usage-policy-changed`: rerun. Work the user asks for is never refused, also at 0% left;"
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
-      "text": "or policy-change authority; retain v1 safeguards. No per-tool recheck (slot-fill reads aside)"
+      "text": "automatic starts follow `hive usage authorize` and the user's go-ahead"
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
@@ -604,23 +604,27 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "needing approval. **An approval covers its repeats:** when the user already approved an action in"
+      "text": "needing approval. **An approval covers its repeats:** only while this Skill is active, when the"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "risk, such as restoring the same approved state, do it without asking, then log and report it. Ask"
+      "text": "user already approved an action in this session, in their own message or answer, and it is needed"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "instruction says to approve per version, such as a stable release, is never a repeat. Prepare"
+      "text": "approved state, do it without asking, then log and report it. Ask again when the action, target or"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "every other one fully, ask for each approval as a choice question at the end of the stage, or at"
+      "text": "risk changes. A new payment or message, and anything an instruction says to approve per version,"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "once when it blocks all later work, and do the step yourself once approved; never leave it in a"
+      "text": "such as a stable release, is never a repeat. Prepare every other one fully, ask for each approval"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "step yourself once approved; never leave it in a plan or notes unasked."
     },
     {
       "path": ".agents/skills/draft-devlog/SKILL.md",
@@ -684,7 +688,7 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "exactly-once claim. Approval-gated steps stay gated. Before calling a source or capability missing,"
+      "text": "exactly-once claim. Approval-gated steps stay gated: a relayed approval only informs a worker, so do that"
     },
     {
       "path": ".agents/skills/update-summary/SKILL.md",

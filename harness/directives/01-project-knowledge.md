@@ -10,9 +10,10 @@
   below. With Wiki disabled, say so and suggest enabling it; only then may host memory keep the fact.
 - Use the configured user-root shared SQLite index as a disposable projection. A project-local
   `.hive/index/hive.sqlite3` belongs only to historical compatibility, not current setup.
-- When the installed harness reports Wiki enabled, run agent-reviewed task-fact autocapture before
-  the final response for material work that created or substantially revised reusable knowledge.
-- Capture a bounded outcome, tool or project used, creation or acceptance criteria, and
+- When the installed harness reports Wiki enabled, apply the user-level memory gate (the
+  `knowledge-capture` Skill) before the final response. Recording is off by default, also after
+  material work: capture only a fact that meets every condition of that gate.
+- For such a fact, capture a bounded outcome, tool or project used, creation or acceptance criteria, and
   originating request summary from the current authorized task and reviewed Git-suitable
   artifacts. Preserve exact request text only after explicit retention intent and safety review.
 - Use `hive knowledge ingest` and the installed schema; identical input is an idempotent no-op.

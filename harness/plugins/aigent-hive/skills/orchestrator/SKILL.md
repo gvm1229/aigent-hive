@@ -106,15 +106,15 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   turn started by an automated event (worker notice) cannot start a session, and Remote Control hides the
   fallback card. So in user-started turns start every ready task up to the cap; leave no slot for later.
 ## 6. Retries and documents
-One worker session does one task. Another task always starts in a new session, never a finished or
-idle one: a mix breaks context, branch and slot record. Revive a session only for its same task
-(plan item ID, branch and PR), and then before a new one. No new session possible this turn: claim
-the slot, tell the user in one line, start next user turn. At most 2 extra runs per task (`claim
---retry`), then record it blocked. [Details, retry rules](references/worker-sessions.md). You decide
-shared document edits (plans, state, facts); one documentation worker writes them, PR by PR. Feature
-PRs write only own record files.
+One worker session does one task. Another task always starts in a new session, never a finished or idle
+one: a mix breaks context, branch and slot record. Revive a session only for its same task (plan item ID,
+branch and PR), and then before a new one. No new session possible this turn: claim the slot, tell the user
+in one line, start next user turn. At most 2 extra runs per task (`claim --retry`), then record it blocked.
+[Details, retry rules](references/worker-sessions.md). You decide shared document edits (plans, state,
+facts); one documentation worker writes them, PR by PR. Feature PRs write only own record files.
 ## 7. Other Skills, loops and boundaries
-`hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers
-and steps: open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or
-exactly-once claim. Approval-gated steps stay gated. Before calling a source or capability missing,
-check host tools (deferred too), CLI help, hook and status-line fields and docs; name them.
+`hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers and
+steps: open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or
+exactly-once claim. Approval-gated steps stay gated: a relayed approval only informs a worker, so do that
+step yourself. Before calling a source or capability missing, check host tools (deferred too), CLI help,
+hook and status-line fields and docs; name them.
