@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::session::slot::tests::{
-    code, forget_local_measurement, hive_project, repo, run_at, Repo, START,
+    code, forget_local_measurement, hive_project, repo, run_at, Repo, START, WORKER_MODEL,
 };
 use crate::usage_control::{write_test_capture, TEST_SESSION};
 use crate::user_setup::InterfaceLanguage;
@@ -65,6 +65,8 @@ fn claim_at(repo: &Repo, generation: u32, task: &str, now: u64) -> Value {
             &generation,
             "--task",
             task,
+            "--model",
+            WORKER_MODEL,
         ],
         now,
     )
@@ -86,6 +88,8 @@ fn claim_with(repo: &Repo, task: &str, more: &[&str]) -> Value {
         "1",
         "--task",
         task,
+        "--model",
+        WORKER_MODEL,
     ];
     words.extend_from_slice(more);
     run_at("claim", &repo.main, &words, *START)
@@ -212,6 +216,8 @@ fn owner_claim(repo: &Repo, task: &str) -> Value {
         "1",
         "--task",
         task,
+        "--model",
+        WORKER_MODEL,
     ];
     run_at("claim", &repo.main, &words, *START)
 }
@@ -391,6 +397,8 @@ fn oc_7_a_takeover_ends_overclock_and_the_new_orchestrator_cannot_renew_it() {
             "2",
             "--task",
             "w-4",
+            "--model",
+            WORKER_MODEL,
         ],
         *START,
     );

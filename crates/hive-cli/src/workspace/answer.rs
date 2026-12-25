@@ -4,7 +4,7 @@
 //! every session asks again. Claude Code runs plugin hooks outside that sandbox as the user, so
 //! the `PostToolUse` hook of the question tool saves the answer instead. No permission widens:
 //! the hook saves only a choice the user picked in the question Hive itself wrote for this
-//! session's folder. The exact question sentence and the three labels are the mark; the answer is
+//! session's folder. The exact question sentence and the three labels with their descriptions are the mark; the answer is
 //! read only from the tool result, because the agent writes the tool input.
 
 use super::hooks::{hook_context, pending_record, store_record};
@@ -42,11 +42,11 @@ fn question_text(folder: &Path, korean: bool) -> String {
     }
 }
 
-/// The question object the agent copies into the question tool.
-pub(super) fn question(folder: &Path, korean: bool) -> Value {
+/// What Hive says about one choice.
+fn description(folder: &Path, choice: FolderChoice, korean: bool) -> String {
     let workspace = folder.join(WORKSPACE_DIR);
     let workspace = workspace.display();
-    let describe = |choice| match (choice, korean) {
+    match (choice, korean) {
         (FolderChoice::Workspace, true) => {
             format!("새 파일은 {workspace} 안에 만들고, 원래 있던 파일은 제자리에서 고칩니다.")
         }
@@ -61,7 +61,11 @@ pub(super) fn question(folder: &Path, korean: bool) -> Value {
         (FolderChoice::Project, false) => {
             "Treated as a project: work always happens in place.".to_owned()
         }
-    };
+    }
+}
+
+/// The question object the agent copies into the question tool.
+pub(super) fn question(folder: &Path, korean: bool) -> Value {
     let options: Vec<Value> = CHOICES
         .into_iter()
         .map(|choice| {
@@ -70,7 +74,7 @@ pub(super) fn question(folder: &Path, korean: bool) -> Value {
                 (FolderChoice::Workspace, false) => " (Recommended)",
                 _ => "",
             };
-            json!({"label": format!("{}{mark}", label(choice, korean)), "description": describe(choice)})
+            json!({"label": format!("{}{mark}", label(choice, korean)), "description": description(folder, choice, korean)})
         })
         .collect();
     json!({
@@ -130,11 +134,17 @@ fn marked_answer(input: &Value, folder: &Path) -> Option<Answer> {
     if asked["multiSelect"].as_bool() == Some(true) {
         return None;
     }
-    // The user must have seen exactly Hive's three choices.
+    // The user must have seen exactly Hive's three choices, each with Hive's own description and
+    // nothing else that could explain it another way (OV170-335).
     let options = asked["options"].as_array()?;
     let shown = |choice| {
         options
             .iter()
+            .filter(|option| option["preview"].as_str().is_none_or(str::is_empty))
+            .filter(|option| {
+                option["description"].as_str().map(str::trim)
+                    == Some(description(folder, choice, korean).as_str())
+            })
             .filter_map(|option| choice_of(option["label"].as_str()?, korean))
             .any(|label| label == choice)
     };
@@ -215,7 +225,7 @@ pub(super) fn ask_text(
     let command = format!("hive workspace set --target \"{shown}\" workspace|direct|project");
     let (ask, save) = if question_hook {
         (
-            format!("ask the user once with `{QUESTION_TOOL}`, copying this question and its option labels word for word: {}", question(folder, korean)),
+            format!("ask the user once with `{QUESTION_TOOL}`, copying this question, its option labels and their descriptions word for word: {}", question(folder, korean)),
             format!("A Hive hook saves the picked option and reports it next to the tool result. Without that report, save the answer with `{command}`, once."),
         )
     } else {

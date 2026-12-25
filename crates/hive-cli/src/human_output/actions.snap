@@ -586,6 +586,18 @@ SyncCloudKnowledge
 ko: 지식 클라우드 동기화 처리 완료.
 en: Success. Knowledge cloud sync processed.
 
+ShowCloudConflicts
+ko: 지식 클라우드 충돌 확인 완료.
+en: Success. Knowledge cloud conflicts inspected.
+
+ResolveCloudConflict
+ko: 지식 클라우드 충돌 선택 처리 완료.
+en: Success. Knowledge cloud choice processed.
+
+SetCloudAutoSync
+ko: 지식 클라우드 자동 동기화 설정 완료.
+en: Success. Knowledge cloud automatic sync setting processed.
+
 DisconnectCloudKnowledge
 ko: 지식 클라우드 연결 해제 처리 완료.
 en: Success. Knowledge cloud disconnection processed.

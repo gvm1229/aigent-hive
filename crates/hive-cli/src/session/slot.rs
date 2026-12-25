@@ -417,6 +417,10 @@ fn require(action: Action, parsed: &Arguments) -> Result<(), String> {
             if parsed.task.is_none() {
                 return missing("--task");
             }
+            // A slot is a worker's, and its model is what keeps tier 1 out (OV170-335).
+            if parsed.model.is_none() {
+                return missing("--model");
+            }
             Ok(())
         }
         Action::ConfirmLaunch | Action::Verify | Action::Update => {
@@ -1673,7 +1677,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         now: record.now,
     };
     // Checked before anything is reserved or spent.
-    if let Some(refusal) = choice.top_tier()? {
+    if let Some(refusal) = choice.top_tier() {
         return Ok(refusal);
     }
     let attempt = match record.find_task(task_id)? {
@@ -2042,7 +2046,7 @@ fn auto_report(bundle: &Value) -> String {
 }
 
 /// A worker's model as `claim` and `update --model` judge it: both use the same two rules
-/// (OV170-329). An empty model is no choice and passes.
+/// (OV170-329).
 struct ModelChoice<'a> {
     action: Action,
     target: &'a Path,
@@ -2057,18 +2061,15 @@ struct ModelChoice<'a> {
 
 impl ModelChoice<'_> {
     /// OV170-312: a slot is a worker's, and no worker runs on tier 1.
-    fn top_tier(&self) -> Result<Option<SessionResult>, String> {
-        let Some(user_root) = self.user_root.filter(|_| !self.model.is_empty()) else {
-            return Ok(None);
-        };
-        Ok(crate::roster_models::top_tier_worker(
-            user_root,
+    fn top_tier(&self) -> Option<SessionResult> {
+        crate::roster_models::top_tier_worker(
+            self.user_root,
             self.target,
             self.host,
             self.model,
             self.difficulty,
             i64::try_from(self.now).unwrap_or(i64::MAX),
-        )?
+        )
         .map(|message| {
             refused(
                 self.action,
@@ -2076,7 +2077,7 @@ impl ModelChoice<'_> {
                 message,
                 "claim the task with a model below tier 1 and start the worker on it",
             )
-        }))
+        })
     }
 
     /// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
@@ -2149,7 +2150,7 @@ fn changed_model_refusal(
         difficulty: task.difficulty.as_deref(),
         now: record.now,
     };
-    if let Some(refusal) = choice.top_tier()? {
+    if let Some(refusal) = choice.top_tier() {
         return Ok(Some(refusal));
     }
     let bundle = automatic_bundle(&AutomaticRequest {

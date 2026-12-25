@@ -97,6 +97,9 @@ check in order.
   `hive.user-update-complete-after-preserving-reinstall`).
 - Verify: `hive install --scope user --hosts <hosts> --validate --output json` must return
   `hive.user-install-valid` or `hive.user-install-multi-host-valid`. Also run `hive doctor`.
+- If it exits 5 with `hive.user-install-unverified` or `hive.user-install-multi-host-unverified`,
+  a selected host was not checked. This is not a pass. Follow its one `next_action`, then verify
+  again.
 - If validation reports drift: run `hive update --scope user --hosts <hosts> --dry-run`, show the
   plan to the user, then `hive update --scope user --hosts <hosts> --apply`.
 - If a user install was interrupted: `hive install --scope user --hosts <hosts> --recover`.

@@ -171,7 +171,7 @@ pub(crate) struct AutomaticAuthorization {
 }
 
 impl AutomaticAuthorization {
-    /// Recheck the measurement, then spend the permit. Called right before the work starts.
+    /// Recheck the policy and session, then spend the permit. Called right before the work starts.
     pub(crate) fn spend(&self) -> Result<PermitRecord, AdapterError> {
         let permit = self.permit.as_ref().ok_or_else(|| {
             AdapterError::Safety("blocked preflight cannot authorize dispatch".to_owned())

@@ -8,7 +8,9 @@
 
 use super::{HostModel, HostTable, ModelTable, EFFORTS};
 use crate::roster::Roster;
+use crate::usage_policy::auto::model_family;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const ROLES: [&str; 3] = ["orchestrator", "worker", "advisor"];
 pub const DIFFICULTIES: [&str; 3] = ["standard", "light", "trivial"];
@@ -462,11 +464,12 @@ impl PolicyNames {
 }
 
 /// The tier only the commanding session runs on.
-const TOP_TIER: u8 = 1;
+pub const TOP_TIER: u8 = 1;
 
 /// The table entry a session model ID names. Hosts also report an ID with a bracketed suffix
 /// (`model[1m]`) or in the host's `id_template` form (`model-effort`).
-fn session_entry<'t>(host: &'t HostTable, session: &str) -> Option<&'t HostModel> {
+#[must_use]
+pub fn session_entry<'t>(host: &'t HostTable, session: &str) -> Option<&'t HostModel> {
     let id = session.split('[').next().unwrap_or(session).trim();
     host.models.iter().find(|model| {
         let templated = host.id_template.as_ref().is_some_and(|template| {
@@ -483,6 +486,48 @@ fn session_entry<'t>(host: &'t HostTable, session: &str) -> Option<&'t HostModel
                 .flatten()
                 .any(|name| name.eq_ignore_ascii_case(id))
     })
+}
+
+/// The host and table entry of a model, whichever host's table lists it (OV170-335). `own` is
+/// looked at first, so a model two hosts offer is judged by the host that would run it.
+#[must_use]
+pub fn find_model<'t>(
+    hosts: &'t BTreeMap<String, HostTable>,
+    own: &str,
+    model: &str,
+) -> Option<(&'t str, &'t HostModel)> {
+    let listed = |name: &str| {
+        hosts
+            .get_key_value(name)
+            .and_then(|(name, host)| Some((name.as_str(), session_entry(host, model)?)))
+    };
+    listed(own).or_else(|| hosts.keys().find_map(|name| listed(name)))
+}
+
+/// The host whose table puts `model` on tier 1. A Claude version no table lists counts as tier 1
+/// when its whole family is: a table names only the newest version of each family.
+#[must_use]
+pub fn top_tier_host<'t>(
+    hosts: &'t BTreeMap<String, HostTable>,
+    own: &str,
+    model: &str,
+) -> Option<&'t str> {
+    if let Some((host, entry)) = find_model(hosts, own, model) {
+        return (entry.tier == TOP_TIER).then_some(host);
+    }
+    let id = model.trim().to_ascii_lowercase();
+    let family = id
+        .starts_with("claude-")
+        .then(|| model_family("claude", &id))??;
+    let (host, table) = hosts.get_key_value("claude")?;
+    let mut tiers = table
+        .models
+        .iter()
+        .filter(|entry| model_family("claude", &entry.model).as_ref() == Some(&family))
+        .map(|entry| entry.tier)
+        .peekable();
+    tiers.peek()?;
+    tiers.all(|tier| tier == TOP_TIER).then_some(host.as_str())
 }
 
 /// No agent but the commanding session inherits a tier 1 model (OV170-312). The refusal names
