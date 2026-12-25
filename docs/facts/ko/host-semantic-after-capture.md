@@ -10,7 +10,7 @@ tags: [graph, knowledge, provenance]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/knowledge/semantic_graph.rs#sha256:b2401742bd4e50fbf838b1080deda29b437ac64f1725fbc4a9370fce002b166e"
-  - "repo:crates/hive-wiki/src/semantic_graph.rs#sha256:211c9a8cee0dd8217be535dcdc4c355d4fd50442693f90fd22945674b153adad"
+  - "repo:crates/hive-wiki/src/semantic_graph.rs#sha256:2dbb8f1b668f4b24d0c41d7b56569db93e7d8911b0170bdabf9c7ad753a4f613"
   - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:b78e4cbcd2390337e8749d59e0ca372d41d266b0ab380a850d9258991cbc2dd4"
   - "repo:tests/results/semantic-host-0.11.2.json#sha256:b8e9e8f9e987993f82ed584c2dea46e6b8d70ca0ab51f86b55b48b435ccdaaac"
 links: [knowledge-storage, source-graph-public-qualification]
