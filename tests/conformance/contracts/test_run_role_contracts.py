@@ -1758,32 +1758,30 @@ class Phase4Contracts(unittest.TestCase):
                 )
 
                 self.assertFalse(sensor_log.exists())
-                if case == "stale":
-                    # OV160-013 U1: an old capture is a missing measurement; work continues with a warning.
-                    self.assertEqual(resumed.returncode, 0, resume_payload)
-                    self.assertEqual(
-                        resume_payload["data"]["usage_monitor"]["outcome"],
-                        "observation-unavailable",
-                    )
-                    continue
-                self.assertEqual(resumed.returncode, 3, resume_payload)
-                self.assertTrue(resume_payload["code"].startswith("hive.usage-"), resume_payload)
-                self.assertEqual(
-                    resume_payload["data"]["dispatch_briefs"],
-                    [],
-                )
-                self.assertEqual(
-                    resume_payload["data"]["usage_monitor"]["outcome"],
-                    "unknown",
-                )
-                self.assertFalse(sensor_log.exists())
-                self.assertEqual(resume_payload["changed_paths"], [])
+                # OV170-329: a damaged, foreign or old capture is an unknown measurement; work
+                # continues with a warning and the capture never counts as a value.
+                self.assertEqual(resumed.returncode, 0, resume_payload)
+                self.assertEqual(resume_payload["code"], "hive.run-resume-prepared")
+                self.assertEqual(len(resume_payload["data"]["dispatch_briefs"]), 1)
+                usage_monitor = resume_payload["data"]["usage_monitor"]
+                self.assertEqual(usage_monitor["outcome"], "observation-unavailable")
+                self.assertEqual(usage_monitor["notice"]["kind"], "observation-unavailable")
                 after = snapshot_tree(target)
                 for path, value in before.items():
                     self.assertEqual(after[path], value)
-                # Only the record that the warning was shown once is new.
-                for path in after.keys() - before.keys():
-                    self.assertTrue(path.startswith(".hive/runtime/usage-notices"), path)
+                # New are only the shown warning, the one-use permit, the authorization and
+                # the lock file their writes share.
+                allowed = tuple(
+                    f".hive/runtime/{name}"
+                    for name in (
+                        ".publish.lock",
+                        "usage-notices",
+                        "usage-permits",
+                        "dispatch-authorizations",
+                    )
+                )
+                added = after.keys() - before.keys()
+                self.assertEqual([p for p in sorted(added) if not p.startswith(allowed)], [])
 
     def test_claude_automatic_resume_allowlisted_errors_fallback_once(
         self,

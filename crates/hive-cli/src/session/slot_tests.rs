@@ -1677,10 +1677,12 @@ fn go_on(home: &Path, session: &str, at: u64) {
 
 fn claim_at(repo: &Repo, task: &str, more: &[&str], at: u64) -> Value {
     let home = repo.home.to_str().unwrap();
+    // A claim names its model (OV170-335): a tier 2 one of the built-in table.
+    let model = crate::roster_models::built_in_names(2).remove(0).1;
     let words = [
         &["--host", "claude", "--session-id", TEST_SESSION][..],
         &["--process-id", "1", "--user-root", home][..],
-        &["--generation", "1", "--task", task][..],
+        &["--generation", "1", "--task", task, "--model", &model][..],
         more,
     ]
     .concat();

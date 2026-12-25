@@ -1064,7 +1064,22 @@ else:
 
         generic_directive = user_root / ".agents/directives/00-hive-user.md"
         generic_bytes = generic_directive.read_bytes()
-        generic_directive.write_bytes(generic_bytes + b"\nlocal tamper\n")
+        # OV170-325: a line the user added is kept content, not drift; a deleted file is drift.
+        generic_directive.write_bytes(generic_bytes + b"\nlocal line\n")
+        kept_generic, kept_generic_result = self.invoke(
+            "setup",
+            "--scope",
+            "user",
+            "--answers",
+            str(reduced),
+            "--user-root",
+            str(user_root),
+            "--validate",
+            environment=environment,
+        )
+        self.assertEqual(kept_generic.returncode, 0, kept_generic.stderr)
+        self.assertEqual(kept_generic_result["code"], "hive.user-setup-valid")
+        generic_directive.unlink()
         invalid_generic, invalid_generic_result = self.invoke(
             "setup",
             "--scope",
