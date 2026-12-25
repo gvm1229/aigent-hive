@@ -1328,7 +1328,6 @@ class ConcurrentInstalls(HistoricalHandoffRuns):
             for run in runs:
                 code, result = run.result()
                 self.assertEqual(code, 0, result)
-        self.assert_settled(root)
 
     def assert_settled(self, root: Path) -> None:
         self.assertEqual(list((root / ".hive").rglob(".hive-user-claim-*")), [])
@@ -1344,8 +1343,10 @@ class ConcurrentInstalls(HistoricalHandoffRuns):
         self.assertEqual(code, 0, result)
         self.assertEqual(snapshot_tree(root), {}, "a preview creates nothing")
         self.together(root, [self.INSTALL] * 3)
+        self.assert_settled(root)
         plugins = snapshot_tree(root / ".hive/marketplaces")
         self.together(root, [self.INSTALL])
+        self.assert_settled(root)
         self.assertEqual(snapshot_tree(root / ".hive/marketplaces"), plugins)
 
     def test_an_update_finishes_among_installs_and_session_starts(self) -> None:
@@ -1381,6 +1382,8 @@ class ConcurrentInstalls(HistoricalHandoffRuns):
                 done.append(True)
             for run in running:
                 self.assertGreater(run.result(), 0)
+        # Only now: a session start that still runs holds the lock for a moment itself.
+        self.assert_settled(root)
         source = root / ".hive/marketplaces/claude/plugins/aigent-hive/skills/product-update/SKILL.md"
         self.assertEqual(source.read_bytes(), edited, "the change of the user is kept")
 
@@ -1400,6 +1403,7 @@ class ConcurrentInstalls(HistoricalHandoffRuns):
             process.kill()
             process.wait()
         self.together(root, [self.INSTALL, self.INSTALL])
+        self.assert_settled(root)
 
 
 class UninstallFinishesOverDamagedRecords(HistoricalHandoffRuns):
