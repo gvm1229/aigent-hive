@@ -1,8 +1,9 @@
+mod support;
+
 use serde_json::Value;
 use std::{
     fs,
     path::Path,
-    process::Command,
     time::{Duration, SystemTime},
 };
 
@@ -20,7 +21,7 @@ fn old_file(root: &Path, relative: &str, days: u64) -> std::path::PathBuf {
 }
 
 fn run(root: &Path, arguments: &[&str]) -> (bool, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_hive"))
+    let output = support::hive()
         .args(arguments)
         .arg("--user-root")
         .arg(root)

@@ -114,7 +114,9 @@ class Cell:
                "NPM_CONFIG_AUDIT": "false", "NPM_CONFIG_FUND": "false", "NPM_CONFIG_UPDATE_NOTIFIER": "false",
                "NPM_CONFIG_REGISTRY": PUBLIC, "NPM_CONFIG_CACHE": str(self.args.npm_cache),
                "HIVE_TEST_HOST_LOG": str(work / "host.jsonl"), "HIVE_PUBLIC_FIXTURE_ROOT": str(work),
-               "HIVE_BROWSER_DETECT": "off"}
+               "HIVE_BROWSER_DETECT": "off",
+               # A candidate has the published bytes; this keeps it inside the cell (OV170-323).
+               "HIVE_USER_ROOT_FENCE": str(work)}
         for key, relative in {"HOME": "home", "USERPROFILE": "home", "APPDATA": "home/AppData/Roaming",
                               "LOCALAPPDATA": "home/AppData/Local", "CODEX_HOME": "home/.codex",
                               "CLAUDE_CONFIG_DIR": "home/.claude", "GEMINI_CLI_HOME": "home",

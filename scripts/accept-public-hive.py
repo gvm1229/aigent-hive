@@ -15,6 +15,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_home
+
 
 SUPPORT_FILES = (
     ".hive/setup-answers.yml",
@@ -118,13 +121,10 @@ def copy_project_fixture(source: Path, destination: Path) -> tuple[dict[str, str
 
 def scoped_environment(test_root: Path) -> dict[str, str]:
     environment = os.environ.copy()
+    isolated_home.enter(test_root, fence=test_root, variables=environment)
     codex_root = test_root / ".codex"
     codex_root.mkdir(exist_ok=True)
     environment["CODEX_HOME"] = str(codex_root)
-    if os.name == "nt":
-        environment["USERPROFILE"] = str(test_root)
-    else:
-        environment["HOME"] = str(test_root)
     return environment
 
 
@@ -323,4 +323,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))
