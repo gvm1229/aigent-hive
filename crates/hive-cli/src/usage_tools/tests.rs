@@ -2,7 +2,7 @@
 //! Temporary folders only; fake Discord sender; no real host, network or user folder.
 use super::hook::{decide, Event};
 use super::notice::record_with;
-use super::reading::{self, Limit, ToolReading};
+use super::reading::{self, Limit, LimitReading, ToolReading};
 use super::*;
 use crate::discord::NotificationOutcome;
 use serde_json::{json, Value};
@@ -41,7 +41,7 @@ fn claude_reading(age: u64, five_hour: f64, weekly: f64) -> ToolReading {
 }
 
 fn store(root: &std::path::Path, stored: &ToolReading) {
-    assert!(reading::write(root, stored).unwrap());
+    assert!(reading::write(root, stored, NOW).unwrap());
 }
 
 fn preferences_of(root: &std::path::Path) -> crate::user_setup::UsageMonitorPreferences {
@@ -1051,6 +1051,7 @@ fn um_12_without_a_current_value_there_is_no_recommendation() {
         );
     }
     // A floor notice whose advice cannot be judged keeps its plain last line.
+    fs::remove_dir_all(root.path().join(".hive/runtime")).unwrap();
     let mut sent = Vec::new();
     record_with(
         root.path(),
@@ -1298,4 +1299,355 @@ fn ov170_247_the_slot_check_refuses_whatever_the_usage_settings_are() {
             .unwrap()
             .contains("proposal"));
     }
+}
+
+// ---- OV170-332: an older value never wins, one notice per period, a refill is a reset ----
+
+const WEEK_END: u64 = NOW + 400_000;
+
+fn weekly(left: f64, at: u64) -> ToolReading {
+    ToolReading::new("claude", "claude-statusline", at).with_limit(Limit::Weekly, left, WEEK_END)
+}
+
+/// Record `value` as it arrives at `now` and return the texts it sent.
+fn arrives(root: &std::path::Path, value: &ToolReading, now: u64) -> Vec<String> {
+    let mut sent = Vec::new();
+    record_with(root, value, now, |_, _, text| {
+        sent.push(text.to_owned());
+        NotificationOutcome::Sent
+    });
+    sent
+}
+
+/// One pass of the background monitor. It keeps nothing in memory, so every pass is a restart.
+fn monitor_pass(root: &std::path::Path, now: u64) -> Vec<String> {
+    let mut sent = Vec::new();
+    if let Some(value) = reading::read(root, "claude") {
+        notify_stored_with(root, &value, now, |_, _, text| {
+            sent.push(text.to_owned());
+            NotificationOutcome::Sent
+        });
+    }
+    notify_passed_resets_with(root, now, |_, _, text| {
+        sent.push(text.to_owned());
+        NotificationOutcome::Sent
+    });
+    sent
+}
+
+fn weekly_left(root: &std::path::Path) -> f64 {
+    let stored = reading::read(root, "claude").unwrap();
+    stored.limit(Limit::Weekly).unwrap().remaining_percent
+}
+
+#[test]
+#[allow(clippy::float_cmp)]
+fn ov170_332_an_earlier_measurement_neither_replaces_a_newer_one_nor_sends() {
+    let root = all_hosts();
+    let quiet = Vec::<String>::new();
+    assert_eq!(arrives(root.path(), &weekly(50.0, NOW), NOW), quiet);
+    // Another session hands over what it measured ten minutes ago.
+    assert_eq!(
+        arrives(root.path(), &weekly(13.0, NOW - 600), NOW + 5),
+        quiet
+    );
+    assert_eq!(weekly_left(root.path()), 50.0);
+    assert_eq!(monitor_pass(root.path(), NOW + 6), quiet);
+    // The same second: a little more use counts, a jump up or down proves nothing.
+    assert_eq!(arrives(root.path(), &weekly(49.0, NOW), NOW + 7), quiet);
+    assert_eq!(weekly_left(root.path()), 49.0);
+    for unproven in [13.0, 100.0, 50.0] {
+        assert_eq!(arrives(root.path(), &weekly(unproven, NOW), NOW + 8), quiet);
+        assert_eq!(weekly_left(root.path()), 49.0);
+    }
+    // A desktop relay only stores its value; an older status line after it is still old.
+    reading::write(root.path(), &weekly(48.0, NOW + 60), NOW + 60).unwrap();
+    assert_eq!(
+        arrives(root.path(), &weekly(12.0, NOW + 30), NOW + 61),
+        quiet
+    );
+    assert_eq!(weekly_left(root.path()), 48.0);
+    // A stored time from a wrong clock does not hold back real values.
+    let ahead = NOW + 100_000;
+    reading::write(root.path(), &weekly(47.0, ahead), ahead).unwrap();
+    assert_eq!(
+        arrives(root.path(), &weekly(46.0, NOW + 90), NOW + 90),
+        quiet
+    );
+    assert_eq!(weekly_left(root.path()), 46.0);
+}
+
+#[test]
+fn ov170_332_repeated_crossings_and_monitor_restarts_send_one_notice() {
+    let root = all_hosts();
+    let mut sent = Vec::new();
+    for (step, left) in [21.0, 20.0, 21.0, 20.0, 23.0, 17.0, 24.0, 13.0]
+        .into_iter()
+        .enumerate()
+    {
+        let now = NOW + 60 * step as u64;
+        sent.extend(arrives(root.path(), &weekly(left, now), now));
+        sent.extend(monitor_pass(root.path(), now + 1));
+    }
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("weekly usage: 20% left"), "{sent:?}");
+}
+
+/// The record of 0.17.0-test.29 is taken over, and an unknown field of a later build stays
+/// harmless: neither sends the same notice again.
+#[test]
+fn ov170_332_the_record_survives_a_reinstall() {
+    let root = all_hosts();
+    let path = root
+        .path()
+        .join(".hive/runtime/usage-readings/tools/notices.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        json!({"schema_version": 2, "later_build": true, "tools": {"claude": {
+            "crossed": {"weekly": WEEK_END}, "later_build": 1,
+            "seen": {"weekly": {"remaining_percent": 20.0, "resets_at": WEEK_END}},
+            "outcome": "sent"}}})
+        .to_string(),
+    )
+    .unwrap();
+    let quiet = Vec::<String>::new();
+    assert_eq!(arrives(root.path(), &weekly(22.0, NOW), NOW), quiet);
+    assert_eq!(
+        arrives(root.path(), &weekly(17.0, NOW + 60), NOW + 60),
+        quiet
+    );
+    assert_eq!(monitor_pass(root.path(), NOW + 61), quiet);
+}
+
+#[test]
+fn ov170_332_a_refill_with_the_same_reset_time_is_said_once_and_rearms() {
+    let root = all_hosts();
+    let mut now = NOW;
+    let mut next = |left: f64| {
+        now += 60;
+        let mut sent = arrives(root.path(), &weekly(left, now), now);
+        sent.extend(monitor_pass(root.path(), now + 1));
+        sent
+    };
+    let quiet = Vec::<String>::new();
+    assert_eq!(next(13.0).len(), 1);
+    assert_eq!(
+        next(100.0),
+        ["✅ **Claude weekly usage was reset**\n100% is left now."]
+    );
+    assert_eq!(next(99.0), quiet);
+    assert_eq!(next(25.0), quiet);
+    let low = next(19.0);
+    assert_eq!(low.len(), 1, "{low:?}");
+    assert!(low[0].contains("19% left"), "{low:?}");
+    // Small rises are rounding: neither a reset nor a new notice.
+    assert_eq!(next(23.0), quiet);
+    assert_eq!(next(18.0), quiet);
+    // A refill above the floor counts from ten points; one that stays below the floor does not.
+    assert_eq!(next(40.0).len(), 1);
+    assert_eq!(next(49.0), quiet);
+    assert_eq!(next(59.0).len(), 1);
+    assert_eq!(next(2.0).len(), 1);
+    assert_eq!(next(15.0), quiet);
+}
+
+#[test]
+fn ov170_332_a_real_period_change_sends_a_reset_and_allows_the_next_notice() {
+    let root = all_hosts();
+    assert_eq!(arrives(root.path(), &weekly(15.0, NOW), NOW).len(), 1);
+    let renewed = |left: f64, at: u64| {
+        ToolReading::new("claude", "claude-statusline", at).with_limit(
+            Limit::Weekly,
+            left,
+            WEEK_END + 604_800,
+        )
+    };
+    let at = WEEK_END + 100;
+    let reset = arrives(root.path(), &renewed(98.0, at), at);
+    assert_eq!(reset.len(), 1);
+    assert!(reset[0].contains("was reset"), "{reset:?}");
+    assert_eq!(
+        arrives(root.path(), &renewed(20.0, at + 900), at + 900).len(),
+        1
+    );
+    let again = arrives(root.path(), &renewed(18.0, at + 960), at + 960);
+    assert_eq!(again, Vec::<String>::new());
+}
+
+/// Two accounts, or two model pools, reporting side by side: one notice for each period.
+#[test]
+fn ov170_332_two_periods_side_by_side_do_not_repeat_their_notices() {
+    let root = all_hosts();
+    let mut low = 0;
+    for step in 0..6 {
+        let now = NOW + 60 * step;
+        let (left, reset) = if step % 2 == 0 {
+            (12.0, WEEK_END)
+        } else {
+            (15.0, WEEK_END + 90_000)
+        };
+        let value = ToolReading::new("claude", "claude-statusline", now).with_limit(
+            Limit::Weekly,
+            left,
+            reset,
+        );
+        low += arrives(root.path(), &value, now)
+            .iter()
+            .filter(|text| text.contains("% left**"))
+            .count();
+    }
+    assert_eq!(low, 2);
+    // One account at its floor and one well above it: one notice and one start, not one a turn.
+    let root = all_hosts();
+    let mut sent = Vec::new();
+    for step in 0..6 {
+        let now = NOW + 60 * step;
+        let (left, reset) = if step % 2 == 0 {
+            (12.0, WEEK_END)
+        } else {
+            (80.0, WEEK_END + 90_000)
+        };
+        let value = ToolReading::new("claude", "claude-statusline", now).with_limit(
+            Limit::Weekly,
+            left,
+            reset,
+        );
+        sent.extend(arrives(root.path(), &value, now));
+    }
+    assert_eq!(sent.len(), 2, "{sent:?}");
+}
+
+/// Session status lines as Claude Code sends them, through the measuring-time record.
+struct Sessions<'a>(&'a std::path::Path);
+
+impl Sessions<'_> {
+    /// `api_s` and `running_s` are the session's own totals at `now`.
+    fn draws(
+        &self,
+        session: &str,
+        left: Option<f64>,
+        api_s: u64,
+        running_s: u64,
+        now: u64,
+    ) -> Vec<String> {
+        let mut value = left.map_or_else(
+            || ToolReading::new("claude", "claude-statusline", now),
+            |left| weekly(left, now),
+        );
+        value.observed_at_unix_seconds = measured::observed_at(
+            self.0,
+            "claude",
+            session,
+            measured::SessionClock {
+                api_ms: Some(api_s * 1000),
+                running_ms: Some(running_s * 1000),
+            },
+            &value.limits,
+            now * 1000,
+        );
+        if value.limits.is_empty() {
+            return Vec::new();
+        }
+        arrives(self.0, &value, now)
+    }
+}
+
+/// The real PC on 2026-12-25 (KST): four weekly notices, the last one false, and no reset.
+#[test]
+#[allow(clippy::float_cmp)]
+fn ov170_332_the_reported_day_sends_one_notice_and_one_reset() {
+    let root = all_hosts();
+    let sessions = Sessions(root.path());
+    let at = |hour: u64, minute: u64| NOW + (hour * 60 + minute) * 60;
+    let mut sent = Vec::new();
+    // Session A stops at 21% and session B at 13%; both stay open and keep drawing.
+    sent.extend(sessions.draws("a", None, 0, 1, at(11, 0)));
+    sent.extend(sessions.draws("b", None, 0, 1, at(11, 0)));
+    sent.extend(sessions.draws("a", Some(21.0), 10, 3_900, at(12, 5)));
+    sent.extend(sessions.draws("b", Some(20.0), 10, 3_960, at(12, 6)));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    sent.extend(sessions.draws("a", Some(21.0), 10, 4_500, at(12, 15)));
+    sent.extend(monitor_pass(root.path(), at(12, 16)));
+    sent.extend(sessions.draws("b", Some(20.0), 20, 4_740, at(12, 19)));
+    sent.extend(sessions.draws("a", Some(21.0), 10, 10_000, at(13, 50)));
+    sent.extend(sessions.draws("b", Some(17.0), 30, 10_500, at(13, 55)));
+    sent.extend(sessions.draws("b", Some(13.0), 40, 20_000, at(16, 36)));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    // The reset ticket: the desktop relay stores 100% with the same reset time.
+    reading::write(
+        root.path(),
+        &weekly(100.0, at(16, 40) + 49),
+        at(16, 40) + 49,
+    )
+    .unwrap();
+    // B draws its old value again. An answer that began before the ticket ends after it.
+    sent.extend(sessions.draws("b", Some(13.0), 40, 20_300, at(16, 41)));
+    sent.extend(sessions.draws("b", Some(13.0), 240, 20_400, at(16, 42)));
+    // A session this record never saw proves nothing newer than its own start.
+    sent.extend(sessions.draws("old", Some(13.0), 500, 30_000, at(16, 42)));
+    sent.extend(monitor_pass(root.path(), at(16, 42) + 1));
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].contains("20% left"), "{sent:?}");
+    assert_eq!(
+        sent[1],
+        "✅ **Claude weekly usage was reset**\n100% is left now."
+    );
+    assert_eq!(weekly_left(root.path()), 100.0);
+    // B's next answer is new, and a session started now counts at once.
+    sent.extend(sessions.draws("b", Some(99.0), 250, 20_500, at(16, 45)));
+    assert_eq!(weekly_left(root.path()), 99.0);
+    sent.extend(sessions.draws("new", Some(98.0), 5, 30, at(16, 47)));
+    assert_eq!(weekly_left(root.path()), 98.0);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+}
+
+/// A limit the host dropped is no new measurement of the other one.
+#[test]
+fn ov170_332_a_dropped_limit_does_not_make_the_rest_new() {
+    let root = all_hosts();
+    let draw = |value: &ToolReading, api: Option<u64>, now: u64| {
+        measured::observed_at(
+            root.path(),
+            "claude",
+            "one",
+            measured::SessionClock {
+                api_ms: api,
+                running_ms: Some(1_000),
+            },
+            &value.limits,
+            now * 1000,
+        )
+    };
+    let both = claude_reading(0, 5.0, 13.0);
+    let only_weekly = weekly(13.0, NOW).limits["weekly"];
+    let mut dropped = both.clone();
+    dropped.limits.remove("five-hour");
+    assert_eq!(draw(&both, Some(10_000), NOW), NOW - 1);
+    assert_eq!(draw(&dropped, Some(10_000), NOW + 600), NOW - 1);
+    assert_eq!(draw(&both, Some(10_000), NOW + 601), NOW - 1);
+    assert_eq!(draw(&both, Some(12_000), NOW + 700), NOW + 698);
+    // Without an API time an unchanged value counts until another session disagrees.
+    assert_eq!(draw(&both, None, NOW + 800), NOW + 800);
+    let mut other = both.clone();
+    other.observed_at_unix_seconds = NOW + 805;
+    other.limits.insert(
+        "weekly".to_owned(),
+        LimitReading {
+            remaining_percent: 100.0,
+            ..only_weekly
+        },
+    );
+    store(root.path(), &other);
+    assert_eq!(draw(&both, None, NOW + 810), NOW + 800);
+    // Only digests are kept, never the session ID.
+    let text = fs::read_to_string(
+        root.path()
+            .join(".hive/runtime/usage-readings/tools/claude-sessions.json"),
+    )
+    .unwrap();
+    assert!(
+        text.contains("sha256:") && !text.contains("\"one\""),
+        "{text}"
+    );
 }
