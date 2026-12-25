@@ -272,6 +272,13 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
             "\n다음 단계: 삭제 예정 파일을 확인하고, 삭제를 원할 때 --dry-run을 --confirm으로 바꾸세요.",
             "\nNext: inspect the proposed files. To approve removal, replace --dry-run with --confirm."));
     }
+    // The ticket is shown only once, so it leads the output where cut lines cannot lose it.
+    if value["code"] == "hive.slot-claimed" {
+        if let Some(ticket) = data["ticket"].as_str() {
+            let label = choose(language, "예약표", "Ticket");
+            output = format!("{label}: {ticket}\n{output}");
+        }
+    }
     output
 }
 

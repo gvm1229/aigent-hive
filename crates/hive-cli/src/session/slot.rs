@@ -41,6 +41,9 @@ pub(crate) const USAGE: &str = include_str!("slot_help.snap");
 #[path = "slot_context.rs"]
 pub(crate) mod context;
 
+#[path = "slot_branch.rs"]
+mod branch;
+
 #[path = "slot_dashboard.rs"]
 mod dashboard;
 
@@ -61,6 +64,7 @@ pub(super) const DONE: &str = "done";
 const OWNER_FILE: &str = "owner.json";
 const TASK_FILE: &str = "task.json";
 const INDEX_FILE: &str = "index.jsonl";
+const OWNER_RELEASES_FILE: &str = "owner-releases.jsonl";
 pub(super) const MAX_RECORD_BYTES: u64 = 16 * 1024;
 const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
 /// How long a command waits for another command holding the record lock.
@@ -121,6 +125,7 @@ struct Arguments {
     hard: bool,
     previous_owner_ended: bool,
     once: bool,
+    worker_ended: bool,
 }
 
 pub(super) fn run(arguments: &[String]) -> ExitCode {
@@ -229,6 +234,11 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--session-id",
             "--generation",
             "--slot",
+            "--process-id",
+            "--task",
+            "--worker",
+            "--worker-ended",
+            "--user-root",
             "--output",
         ],
         Action::Watch => &[
@@ -284,12 +294,13 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
         }
         if matches!(
             option,
-            "--retry" | "--hard" | "--previous-owner-ended" | "--once"
+            "--retry" | "--hard" | "--previous-owner-ended" | "--once" | "--worker-ended"
         ) {
             let flag = match option {
                 "--retry" => &mut parsed.retry,
                 "--hard" => &mut parsed.hard,
                 "--once" => &mut parsed.once,
+                "--worker-ended" => &mut parsed.worker_ended,
                 _ => &mut parsed.previous_owner_ended,
             };
             if *flag {
@@ -431,22 +442,43 @@ fn require(action: Action, parsed: &Arguments) -> Result<(), String> {
                 if parsed.host.is_some()
                     || parsed.session_id.is_some()
                     || parsed.generation.is_some()
+                    || parsed.process_id.is_some()
+                    || parsed.task.is_some()
+                    || parsed.worker.is_some()
+                    || parsed.worker_ended
                 {
                     return Err(
-                        "session slot release with --ticket takes no --host, --session-id or --generation"
+                        "session slot release with --ticket takes no --host, --session-id, --process-id, --generation, --task, --worker or --worker-ended"
                             .to_owned(),
                     );
                 }
                 Ok(())
             }
-            (None, Some(_)) => {
-                if parsed.outcome.is_some() || parsed.pull_request.is_some() {
+            (None, Some(_)) if parsed.task.is_none() && parsed.outcome.is_none() => {
+                if parsed.pull_request.is_some() || parsed.worker.is_some() || parsed.worker_ended {
                     return Err(
-                        "session slot release --slot records never-started; it takes no --outcome or --pull-request"
+                        "session slot release --slot without --task clears a folder that has no record; it takes no --pull-request, --worker or --worker-ended"
                             .to_owned(),
                     );
                 }
                 identity(false)
+            }
+            // The owner returns a recorded reservation whose ticket is lost (OV170-317).
+            (None, Some(_)) => {
+                identity(true)?;
+                if parsed.task.is_none() {
+                    return missing("--task");
+                }
+                if parsed.outcome.is_none() {
+                    return missing("--outcome");
+                }
+                if !parsed.worker_ended {
+                    return Err(
+                        "missing required option --worker-ended: first confirm in the host session list that no worker of this reservation is still running, or stop it"
+                            .to_owned(),
+                    );
+                }
+                Ok(())
             }
             _ => Err("session slot release needs either --ticket or --slot".to_owned()),
         },
@@ -1267,6 +1299,7 @@ fn act(
         Action::ConfirmLaunch | Action::Verify | Action::Update => {
             with_ticket(record, action, arguments)
         }
+        Action::Release if arguments.task.is_some() => release_as_owner(record, arguments),
         Action::Release if arguments.slot.is_some() => release_orphan(record, arguments),
         Action::Release => with_ticket(record, action, arguments),
         Action::Watch => Err("the watch runs without the record lock".to_owned()),
@@ -1533,6 +1566,10 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
         "{}/{GENERATIONS}/{folder}/{OWNER_FILE}",
         record.checkout.ledger()
     ));
+    // The same session keeps its overclock: the orchestrator did not change (OV170-317).
+    if owner.reason == "same-session" {
+        changed.extend(super::overclock::carry_to_generation(record, latest, next)?);
+    }
     let next_action = (!tickets.is_empty()).then(|| {
         "record the carried-over worktrees as \"transferred from <session> gen N\" in your session record before removing any, then reconcile each slot with host sessions, `git worktree list`, branches and pull requests".to_owned()
     });
@@ -1650,7 +1687,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 Action::Claim,
                 "hive.slot-task-reserved",
                 format!("task {task_id} already holds a slot"),
-                "do not start it again; check its slot with `hive session slot status`",
+                "do not start it again; check its slot with `hive session slot status`. If its ticket is lost and no worker of it runs, the owner releases it with `release --slot <n> --task <id> --outcome <o> --worker-ended` and its owner options, then claims again",
             ))
         }
         TaskRecord::Done(done) if arguments.retry && done.outcome == Outcome::Failed => {
@@ -2245,9 +2282,21 @@ fn release(
             traces.push(format!("worktree {worktree}"));
         }
     }
+    let pull_request = arguments
+        .pull_request
+        .clone()
+        .or_else(|| task.pull_request.clone());
+    // A finished task's merged branch does not hold the slot (OV170-317).
+    let mut kept_branch = None;
     if let Some(branch) = &task.branch {
         if record.checkout.branch_exists(branch) {
-            traces.push(format!("branch {branch}"));
+            let merged = (outcome == Outcome::Done && pull_request.is_some())
+                .then(|| branch::merged_into(record.checkout, branch))
+                .flatten();
+            match merged {
+                Some(base) => kept_branch = Some((branch.clone(), base)),
+                None => traces.push(format!("branch {branch}")),
+            }
         }
     }
     if outcome == Outcome::NeverStarted {
@@ -2285,7 +2334,7 @@ fn release(
                 task.task_id,
                 traces.join(", ")
             ),
-            "remove the worktree (it is kept if it holds changes) and delete the branch, check `git worktree list`, then release again",
+            "remove the worktree (it is kept if it holds changes) and delete the branch, check `git worktree list`, then release again. A branch of a merged pull request does not hold a `done` release once `git fetch --prune` shows its commits in origin/develop or origin/main and no origin branch of its name",
         ));
     }
     let done = DoneRecord {
@@ -2296,14 +2345,19 @@ fn release(
         attempt: task.attempt,
         outcome,
         finished_at_unix_seconds: record.now,
-        pull_request: arguments
-            .pull_request
-            .clone()
-            .or_else(|| task.pull_request.clone()),
+        pull_request,
         worker: task.worker.clone(),
     };
     let mut changed = record.finish(&done)?;
     changed.push(record.remove_slot(task.slot)?);
+    let mut data = json!({"slot": task.slot, "task_id": task.task_id, "outcome": outcome.as_str()});
+    let mut next = None;
+    if let Some((branch, base)) = kept_branch {
+        next = Some(format!(
+            "local branch {branch} was kept: all its commits are in {base} and origin has no branch of that name. Delete it with `git branch -d {branch}` once no worktree has it checked out"
+        ));
+        data["kept_branch"] = json!(branch);
+    }
     Ok(result(
         Action::Release,
         "hive.slot-released",
@@ -2314,8 +2368,101 @@ fn release(
             outcome.as_str()
         ),
         changed,
-        None,
-        json!({"slot": task.slot, "task_id": task.task_id, "outcome": outcome.as_str()}),
+        next,
+        data,
+    ))
+}
+
+/// OV170-317: the owner of the current generation returns a recorded reservation without its
+/// ticket, of this or an older generation. The record cannot see whether a worker runs, so the
+/// caller names the slot, its task and its recorded worker and states that the worker ended.
+fn release_as_owner(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    if let Err(refusal) = check_owner(record, Action::Release, arguments)? {
+        return Ok(refusal);
+    }
+    let process_id = record
+        .current()?
+        .and_then(|current| current.owner)
+        .map(|owner| owner.process_id);
+    if process_id != arguments.process_id {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-not-owner",
+            "the current generation was taken by another process of this session".to_owned(),
+            "run `hive session slot takeover` from this process first; the same session keeps its slots and overclock",
+        ));
+    }
+    let slot = arguments.slot.unwrap_or_default();
+    let task = record
+        .slot_entries()?
+        .into_iter()
+        .find(|entry| entry.slot == slot)
+        .and_then(|entry| entry.task.ok().flatten());
+    let Some(task) = task else {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-not-held",
+            format!("slot {slot} holds no readable reservation"),
+            "check `hive session slot status`",
+        ));
+    };
+    if arguments.task.as_deref() != Some(task.task_id.as_str()) {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-task-mismatch",
+            format!("slot {slot} holds task {}, not the named one", task.task_id),
+            "check `hive session slot status` and name the slot's own task",
+        ));
+    }
+    if arguments.worker != task.worker {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-worker-mismatch",
+            task.worker.as_ref().map_or_else(
+                || format!("slot {slot} records no worker; leave out --worker"),
+                |worker| format!("slot {slot} records worker {worker}"),
+            ),
+            "confirm that the recorded worker ended, then name it with --worker",
+        ));
+    }
+    let mut answer = release(record, &task, arguments)?;
+    if answer.exit_code == 0 {
+        answer
+            .changed_paths
+            .push(note_owner_release(record, &task, arguments)?);
+    }
+    Ok(answer)
+}
+
+/// One line per release without a ticket, beside the finished records. A separate file, so an
+/// older Hive still reads every finished record.
+fn note_owner_release(
+    record: &Record<'_>,
+    task: &SlotTask,
+    arguments: &Arguments,
+) -> Result<String, String> {
+    let line = json!({
+        "task_id": task.task_id,
+        "slot": task.slot,
+        "generation": task.generation,
+        "state": task.state.as_str(),
+        "worker": task.worker,
+        "outcome": arguments.outcome.map(Outcome::as_str),
+        "released_by_session": arguments.session_id,
+        "released_at_unix_seconds": record.now,
+    });
+    let mut options = OpenOptions::new();
+    options.append(true).create(true).follow(FollowSymlinks::No);
+    let mut file = record
+        .done
+        .open_with(OWNER_RELEASES_FILE, &options)
+        .map_err(|error| format!("cannot open {DONE}/{OWNER_RELEASES_FILE}: {error}"))?;
+    file.write_all(format!("{line}\n").as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("cannot write {DONE}/{OWNER_RELEASES_FILE}: {error}"))?;
+    Ok(format!(
+        "{}/{DONE}/{OWNER_RELEASES_FILE}",
+        record.checkout.ledger()
     ))
 }
 
@@ -2353,7 +2500,7 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
                 "slot {slot} has a reservation record or is still being written ({})",
                 recovery.as_str()
             ),
-            "release a recorded reservation with its ticket",
+            "release a recorded reservation with its ticket, or as its owner with --task, --outcome and --worker-ended",
         ));
     }
     let done = DoneRecord {
@@ -2389,3 +2536,7 @@ pub(super) mod tests;
 #[cfg(test)]
 #[path = "slot_source_tests.rs"]
 pub(super) mod source_tests;
+
+#[cfg(test)]
+#[path = "slot_reclaim_tests.rs"]
+mod reclaim_tests;

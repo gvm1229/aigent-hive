@@ -942,3 +942,15 @@ fn overclock_names_why_a_folder_without_hive_has_no_record() {
     assert!(korean.contains("다음 단계"), "{korean}");
     assert!(!base.join(".hive").exists());
 }
+
+#[test]
+fn oc_29_the_same_sessions_takeover_keeps_overclock_on() {
+    let repo = ready();
+    let first = repo.takeover(crate::usage_control::TEST_SESSION, 1, false);
+    assert_eq!(code(&first), "hive.slot-generation-taken", "{first}");
+    turn_on(&repo, &[]);
+    let taken = repo.takeover(crate::usage_control::TEST_SESSION, 2, false);
+    assert_eq!(code(&taken), "hive.slot-generation-taken", "{taken}");
+    assert_eq!(taken["data"]["overclock"]["state"], "on", "{taken}");
+    assert!(switch_path(&repo).exists());
+}
