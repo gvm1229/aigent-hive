@@ -55,6 +55,9 @@ struct Reply {
     /// OV170-068: hosts isolated as unverified, with their short reasons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unverified: Option<Vec<(user_setup::SelectedHost, String)>>,
+    /// OV170-345: the report of a monitor that is not confirmed running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    monitor: Option<serde_json::Value>,
 }
 
 pub(in crate::user_setup) fn run() -> ExitCode {
@@ -62,7 +65,13 @@ pub(in crate::user_setup) fn run() -> ExitCode {
     let reply = match result {
         Ok(result) => {
             let unverified = user_setup::unverified_hosts(&result);
+            let monitor = result
+                .data
+                .as_ref()
+                .and_then(|data| data.get("monitor_activation"))
+                .cloned();
             Reply {
+                monitor,
                 schema_version: 1,
                 phase: "validated".into(),
                 exit_code: 0,
@@ -80,6 +89,7 @@ pub(in crate::user_setup) fn run() -> ExitCode {
                 message: result.message,
                 changed_paths: Vec::new(),
                 unverified: None,
+                monitor: None,
             }
         }
     };
@@ -300,6 +310,7 @@ pub(super) fn apply(
         user_setup::mark_unverified_hosts(&mut result, &unverified);
         result.message = base;
     }
+    super::monitor_start::report_unverified(&mut result, reply.monitor);
     Ok(result)
 }
 
