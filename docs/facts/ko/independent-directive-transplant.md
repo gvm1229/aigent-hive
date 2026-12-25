@@ -9,7 +9,7 @@ summary: "지침의 독립 이식"
 tags: [directive, project, skill]
 aliases: []
 sources:
-  - "repo:harness/directives/00-project-harness.md#sha256:30bbf72de80de94519f6581c0f37b11f888ed3d6b1b562a3afc7add0802d54cc"
+  - "repo:harness/directives/00-project-harness.md#sha256:2709b9210f7b208c6cdc0ce2797c630cd98cc26bc214aecaa417af54315ffc34"
   - "repo:harness/skills/amend-directive/SKILL.md#sha256:47a488e35389c4cc8835388cccb0df06d7844e6947ce51bf0b3c58166425eef9"
   - "repo:harness/skills/amend-directive/references/transplant.md#sha256:ccf62ac92693760e2b7267679880edb41c55439fb7668dac36db470cfccf3b12"
 links: [agent-directive-ownership, codex-skill-delivery]
