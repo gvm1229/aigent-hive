@@ -148,12 +148,13 @@ fn a_folder_that_is_not_a_project_is_judged_by_the_user_setup() {
         "../../tests/fixtures/schema-corpus/user-setup/v2/0.17.0-test.28-discord-channels.yml",
     ))
     .unwrap()
-    .replace("- codex\nskills:", "- codex\n- claude\nskills:")
-    .replace(
-        "discord:\n    enabled: true",
-        "discord:\n    enabled: false",
-    );
-    assert!(released.contains("- claude\n") && released.contains("discord:\n    enabled: false"));
+    .replace("\r\n", "\n")
+    .replace("- codex\nskills:", "- codex\n- claude\nskills:");
+    // No Discord here: the crossing below must not try to send anything.
+    let (before, after) = released.split_once("  discord:\n").unwrap();
+    let (_, after) = after.split_once("  project_overrides:").unwrap();
+    let released = format!("{before}  project_overrides:{after}");
+    assert!(released.contains("- claude\n"));
     std::fs::write(&settings, released).unwrap();
     let status = ["usage", "monitor", "status", "--output", "json"];
     assert!(hive(&root, &status).status.success());
