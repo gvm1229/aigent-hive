@@ -140,6 +140,13 @@ impl GoAhead {
             {
                 let until = self.crossed.entry(name.to_owned()).or_insert(held.until);
                 *until = held.until.max(*until);
+                // Without a stored reading `any_until` was a guess; the refusal knew the reset.
+                if limit == Limit::FiveHour && held.until < self.any_until {
+                    if self.paid_until == self.any_until {
+                        self.paid_until = held.until;
+                    }
+                    self.any_until = held.until;
+                }
             }
         }
         self.refills = refills;
@@ -352,6 +359,49 @@ pub(crate) fn model_may_start(
     {
         // Without the note a go-ahead still covers every limit until the 5-hour reset.
         let _ = reminder::note_model_limit(&root, session, limit, now);
+    }
+    false
+}
+
+/// An account limit whose pace holds a claim back (OV170-334).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PacedLimit {
+    /// `None` when nobody knows its length.
+    pub(crate) limit: Option<Limit>,
+    pub(crate) resets_at: u64,
+    pub(crate) used_up: bool,
+}
+
+/// Whether the user lets a claim start although the pace of `paced` holds it back. Without a
+/// limit, such as at the monitor's own maximum of slots, only a go-ahead for every limit counts.
+/// A refusal is noted like a crossed line, so a later go-ahead covers each limit until its reset.
+pub(crate) fn paced_may_start(
+    user_root: Option<&Path>,
+    session: &str,
+    host: &str,
+    paced: &[PacedLimit],
+    now: u64,
+) -> bool {
+    if read(user_root, session, now).is_some_and(|choices| {
+        if paced.is_empty() {
+            return choices.lets_start(None, false, now);
+        }
+        paced
+            .iter()
+            .all(|held| choices.lets_start(held.limit, held.used_up, now))
+    }) {
+        return true;
+    }
+    if let Some(root) = user_root
+        .map(Path::to_path_buf)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())
+    {
+        let held = paced
+            .iter()
+            .filter_map(|held| Some((held.limit?, held.resets_at)))
+            .collect::<Vec<_>>();
+        // Without the note a go-ahead still covers every limit until the 5-hour reset.
+        let _ = note_limits(&root, session, host, &held, now);
     }
     false
 }

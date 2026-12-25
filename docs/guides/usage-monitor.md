@@ -55,7 +55,8 @@ hive usage monitor continue --session <세션 ID> [--host claude|codex|antigravi
 - 범위: 그 세션만, 모든 폴더에서 사용 가능. 걸린 한도(모델별 한도와 프로젝트가 높인 기준에 걸린 한도 포함)는 그 초기화까지, 나머지는 5시간 한도의 초기화까지(시각을 모르면 5시간)
 - 효과: 하위 에이전트·세션 시작 훅과 `hive usage authorize` 통과(`hive.usage-user-go-ahead`), 하한 안내와 마무리 알림 중단
 - 다 쓴 한도: 유료 사용이 될 수 있어 한 번 더 확인. 사용자가 그래도 진행하라고 하면 `--paid-ok`
-- 통과하지 않는 것: 디스크 여유 공간 확인, 지휘 세션의 자리 예약
+- 자리 예약(`hive session slot claim`)도 같은 허락으로 통과(OV170-334): 자리 수 줄임 `hive.slot-usage-limit`, 큰 작업 `hive.slot-task-too-large`, 어려운 작업 미룸 `hive.slot-task-deferred`, 모델별 한도 `hive.slot-model-limit`. 거부 답의 `data.held_by`에 걸린 한도·남은 양·초기화 시각, `data.go_ahead_command`에 실행할 명령 표시. 허락한 작업은 난이도를 낮추지 않고 처음 요청한 대로 시작(`data.user_go_ahead`)
+- 통과하지 않는 것: 디스크 여유 공간 확인, 사용자가 정한 작업자 수 상한, 지휘 세션 하나 규칙, 1단계 모델의 작업자 사용 금지, 구독 한도가 없는 계정의 자리 상한
 
 ## 제안과 제한 끄기
 
