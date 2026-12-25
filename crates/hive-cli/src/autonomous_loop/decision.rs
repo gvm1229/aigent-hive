@@ -135,7 +135,7 @@ fn request_channel(
 
 /// Whose reactions answer a new request (OV170-074): the loop's own
 /// `decision_channel.allowed_user_ids` when the scorecard lists any, otherwise the user's saved
-/// `usage_guard.discord.allowed_user_ids` (only while Discord is on). Empty means
+/// `usage_monitor.discord.allowed_user_ids` (only while Discord is on). Empty means
 /// `users-not-configured`: Discord is never called.
 fn request_users(
     channel: &DecisionChannel,

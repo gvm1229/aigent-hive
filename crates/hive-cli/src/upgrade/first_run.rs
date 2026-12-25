@@ -2,14 +2,21 @@
 //!
 //! An older Hive reaches this program three ways: a handoff from the old `hive update`, a plain
 //! `npm install -g`, or `npx`. Whichever command runs first finds the older installation (an
-//! installed host manifest older than this product, a `pending` marker from an interrupted
+//! installed host manifest older than this product, a host copy left by an earlier numbered test
+//! of the same product (OV170-299), a `pending` marker from an interrupted
 //! run, or old structure left in a registered project after the markers were lost), finishes the user-level update without questions, then moves every project registered
 //! in `~/.hive/config/projects.yml` to this Hive's structure. `~/.hive/migrations/<version>.done`
 //! is written only after everything succeeded; until then the `pending` marker makes the next
 //! command resume. Output is one short line on stderr, so JSON on stdout stays unchanged.
-use crate::project_upgrade::{first_run_project, needs_first_run, FirstRunProject};
+use crate::project_upgrade::repair::{project_stall, report_line};
+use crate::project_upgrade::{
+    first_run_project, mediation_tracked, needs_first_run, FirstRunProject,
+};
+use crate::session::{process_liveness, Liveness};
+use crate::user_install::pending_host::{self, Behind};
 use crate::user_setup::InterfaceLanguage;
 use serde_json::json;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -18,8 +25,11 @@ const REGISTRY: &str = ".hive/config/projects.yml";
 const MAX_REGISTRY_BYTES: u64 = 1024 * 1024;
 /// Turns the first-run migration off for one process (`off`).
 pub(crate) const SWITCH: &str = "HIVE_FIRST_RUN_MIGRATION";
-/// A lock older than this belongs to a run that died; the next command takes over.
+/// A lock that names no process (an older Hive wrote it empty) belongs to a run that died once
+/// it is this old; the next command takes over.
 const STALE_LOCK: Duration = Duration::from_mins(30);
+/// No run takes this long, so a live process with the lock's number is another one.
+const LONGEST_RUN: Duration = Duration::from_hours(24);
 /// After a failed attempt, commands wait this long before trying again.
 const RETRY_AFTER: Duration = Duration::from_mins(10);
 
@@ -66,13 +76,20 @@ fn read_only_flag(argument: &str) -> bool {
 
 /// OV170-100: commands that only look never write migration state or convert projects:
 /// `doctor`/`check-target`, and the per-prompt hooks `knowledge prompt-context` and
-/// `usage-guard hook` (OV170-053 fix 3), which must stay fast and side-effect free.
+/// `usage monitor hook` (OV170-053 fix 3), which must stay fast and side-effect free.
 fn read_only(arguments: &[String]) -> bool {
     let first = arguments.first().map(String::as_str);
     let second = arguments.get(1).map(String::as_str);
     matches!(first, Some("doctor" | "check-target"))
         || (first == Some("knowledge") && second == Some("prompt-context"))
-        || (first == Some("usage-guard") && second == Some("hook"))
+        // Both run around tool calls: the start check of a subagent and, after every tool
+        // batch, the wrap-up reminder (OV170-258).
+        || (first == Some("usage")
+            && second == Some("monitor")
+            && matches!(
+                arguments.get(2).map(String::as_str),
+                Some("remind" | "hook")
+            ))
         // The end-of-turn save writes its own handoff record only (OV170-239).
         || (first == Some("run")
             && second == Some("auto-handoff")
@@ -124,6 +141,43 @@ fn older_installation(root: &Path) -> Option<String> {
     older.then_some(installed)
 }
 
+/// One host copy and its exact version, for the report and the done marker.
+fn host_label(entry: &Behind) -> String {
+    format!("{} {}", entry.host.as_str(), entry.installed)
+}
+
+/// What the last run that refreshed the hosts could not move, from whichever marker it wrote.
+fn hosts_left(root: &Path) -> serde_json::Value {
+    ["done", "pending"]
+        .iter()
+        .filter_map(|suffix| read_marker(&marker(root, suffix)))
+        .map(|value| value["hosts_left"].clone())
+        .find(|left| !left.is_null())
+        .unwrap_or_default()
+}
+
+/// OV170-299: hosts whose Hive plugin copy is older than this exact package, also between two
+/// numbered tests of one product version, where the done marker already exists. Copies that a
+/// finished run of this package left behind are not tried again, so no command repeats it.
+fn stale_hosts(root: &Path) -> Vec<Behind> {
+    let behind = pending_host::behind(root);
+    if behind.is_empty() {
+        return behind;
+    }
+    let left = hosts_left(root);
+    if left["package_version"] != env!("HIVE_PACKAGE_VERSION") {
+        return behind;
+    }
+    behind
+        .into_iter()
+        .filter(|entry| {
+            !left["hosts"]
+                .as_array()
+                .is_some_and(|hosts| hosts.contains(&json!(host_label(entry))))
+        })
+        .collect()
+}
+
 /// `MAJOR.MINOR.PATCH`, ignoring a package suffix such as `-test.2`.
 fn release(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.split(['-', '+']).next()?.split('.');
@@ -143,15 +197,20 @@ pub(crate) fn before_command(arguments: &[String]) {
         return;
     }
     migrate_before(arguments, kind);
+    if kind == Kind::Run {
+        rename_usage_settings(arguments, false);
+    }
     if kind == Kind::Run && !monitor_command(arguments) {
         refresh_monitor(arguments);
     }
 }
 
-/// `hive usage monitor …` (including the scheduled `run`) never replaces its own monitor.
+/// `hive usage monitor …` (including the scheduled `run`) never replaces the background
+/// measurement it manages. `set` only changes a setting, so it does.
 fn monitor_command(arguments: &[String]) -> bool {
     arguments.first().map(String::as_str) == Some("usage")
         && arguments.get(1).map(String::as_str) == Some("monitor")
+        && arguments.get(2).map(String::as_str) != Some("set")
 }
 
 /// Automatic monitor replacement runs only in a release build: a developer or test build must
@@ -187,14 +246,14 @@ fn monitor_line(
         Ok(Some(result)) => {
             let version = result["version"].as_str().unwrap_or(product());
             Some(if ko {
-                format!("Hive 사용량 감시기를 {version}(으)로 교체하고 예약 작업을 다시 시작함")
+                format!("Hive 백그라운드 측정를 {version}(으)로 교체하고 예약 작업을 다시 시작함")
             } else {
                 format!("Hive replaced the usage monitor with {version} and restarted its scheduled task")
             })
         }
         Err(failure) => Some(if ko {
             format!(
-                "Hive 사용량 감시기 교체 미완료({}). 확인: `hive usage monitor status`, 다시 시도: `hive update`",
+                "Hive 백그라운드 측정 교체 미완료({}). 확인: `hive usage monitor status`, 다시 시도: `hive update`",
                 failure.message()
             )
         } else {
@@ -220,11 +279,18 @@ fn migrate_before(arguments: &[String], kind: Kind) {
         // forever (#407 defect 9). With nothing pending it returns at once.
         crate::user_setup::retry_pending_hosts(&root);
     }
-    if marker(&root, "done").exists() {
+    // A command that defers the work (setup, install, hooks) stays fast and reads no copy.
+    let stale = if kind == Kind::Run {
+        stale_hosts(&root)
+    } else {
+        Vec::new()
+    };
+    if stale.is_empty() && marker(&root, "done").exists() {
         // A done marker written over leftover old structure (0.17.0-test.15/16) heals itself:
         // only the current project is checked, with `stat` calls, and only an ordinary command
         // converts it. `hive update` checks every registered project (`after_command`).
         if kind == Kind::Run {
+            clear_leftovers(&root);
             if let Some(project) = current_project(arguments) {
                 if needs_first_run(&project) && !same_folder(&project, &root) {
                     // The registered spelling, so the done marker lists it as `update` does.
@@ -239,7 +305,8 @@ fn migrate_before(arguments: &[String], kind: Kind) {
         }
         return;
     }
-    let older = older_installation(&root);
+    let older =
+        older_installation(&root).or_else(|| stale.first().map(|entry| entry.installed.clone()));
     let pending = marker(&root, "pending");
     if older.is_none() && !pending.exists() {
         // The markers are derived state: if they were lost, leftover old project structure
@@ -281,7 +348,8 @@ fn migrate_before(arguments: &[String], kind: Kind) {
         // A finished run left projects behind. A command elsewhere does not redo the whole
         // migration: only the projects waiting for a merge (checked every run) and, after the
         // retry wait, the current project when it failed. `hive update` retries everything.
-        Some(left) if !user_failed => {
+        // An older host copy no run tried yet does not wait for those projects.
+        Some(left) if !user_failed && stale.is_empty() => {
             let left = projects_in(left);
             let mut subset: Vec<PathBuf> = previous
                 .as_ref()
@@ -309,7 +377,7 @@ fn migrate_before(arguments: &[String], kind: Kind) {
                 run(&root, false, true, Some(&subset));
             }
         }
-        _ if recently_failed(&pending) => {}
+        _ if (user_failed || stale.is_empty()) && recently_failed(&pending) => {}
         _ => run(&root, older.is_some(), true, None),
     }
 }
@@ -359,17 +427,74 @@ pub(crate) fn after_command(arguments: &[String], succeeded: bool) {
         return;
     }
     migrate_after(arguments);
+    rename_usage_settings(arguments, true);
     refresh_monitor(arguments);
-    // OV170-053 fix 3: Codex Desktop stop over codex-ipc is off by default for every install;
-    // the update report says so once, with the command that turns it on. Like the monitor
-    // refresh, only a release build writes its once-only marker in a resolved user folder.
-    if !AUTOMATIC_MONITOR_REFRESH {
+}
+
+/// OV170-255: stored settings and measurement records move to the usage monitor's current
+/// names. It does not depend on the done marker, so an earlier 0.17.0 test build is covered
+/// too. Every reader takes both forms, so a failure loses nothing and never fails the command;
+/// it is tried again on an update or after the retry wait.
+fn rename_usage_settings(arguments: &[String], update: bool) {
+    // Like the monitor refresh: a developer build never rewrites a real user folder it merely
+    // happens to resolve.
+    if cfg!(debug_assertions) && !arguments.iter().any(|argument| argument == "--user-root") {
         return;
     }
-    if let Some(line) = user_root(arguments)
-        .and_then(|root| crate::usage_guard_tools::desktop_stop_update_line(&root))
-    {
-        eprintln!("{line}");
+    let Some(root) = user_root(arguments) else {
+        return;
+    };
+    if !root.join(".hive").is_dir() {
+        return;
+    }
+    let current = current_project(arguments);
+    for folder in std::iter::once(&root).chain(&current) {
+        // Only measurement records: what cannot move now is measured again.
+        let _ = hive_core::usage_name_migration::runtime_folder(folder);
+    }
+    let failure = marker(&root, "usage-names");
+    if !update && recently_failed(&failure) {
+        return;
+    }
+    let settings = std::fs::read_to_string(root.join(".hive/config/user-setup.yml"));
+    if !settings.is_ok_and(|text| hive_core::usage_name_migration::may_need_rename(&text)) {
+        return;
+    }
+    // Another command, such as a status line, may already be at it.
+    let Some(_lock) = lock(&root) else {
+        return;
+    };
+    let ko = crate::human_output::language() == InterfaceLanguage::Ko;
+    match crate::user_setup::store_current_usage_names(&root) {
+        Ok(moved) => {
+            let _ = std::fs::remove_file(&failure);
+            if let Some(backup) = moved {
+                let backup = backup.display();
+                eprintln!(
+                    "{}",
+                    if ko {
+                        format!("Hive 설정의 사용량 항목을 새 이름(usage_monitor)으로 이전함(백업: {backup})")
+                    } else {
+                        format!("Hive moved the usage settings to their current name, usage_monitor (backup: {backup})")
+                    }
+                );
+            }
+        }
+        Err(reason) => {
+            let _ = write_marker(
+                &root,
+                "usage-names",
+                &json!({"schema_version": 1, "status": "failed", "reason": reason}),
+            );
+            eprintln!(
+                "{}",
+                if ko {
+                    format!("Hive 설정의 사용량 항목 이름 이전 미완료({reason}). 설정은 그대로 적용되며 `hive update` 때 다시 시도")
+                } else {
+                    format!("Hive did not rename the usage settings ({reason}). They still apply; `hive update` tries again")
+                }
+            );
+        }
     }
 }
 
@@ -413,6 +538,40 @@ impl Drop for Lock {
     }
 }
 
+/// Whether the run that holds this lock is over. A process that cannot be checked, or a lock
+/// without a process number, counts as over only after [`STALE_LOCK`].
+fn abandoned(path: &Path) -> bool {
+    let owner = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    let limit = match owner.map(process_liveness) {
+        Some(Liveness::Dead) => return true,
+        // The system gives a dead run's number to another process sooner or later.
+        Some(Liveness::Live) => LONGEST_RUN,
+        _ => STALE_LOCK,
+    };
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age > limit)
+}
+
+/// This version is done, so a `started` note or a lock beside its done marker was left by a run
+/// that was killed (OV170-328). A run that is still going holds the lock and keeps both.
+fn clear_leftovers(root: &Path) {
+    let pending = marker(root, "pending");
+    let started = read_marker(&pending).is_some_and(|value| value["status"] == "started");
+    if !started && !marker(root, "lock").exists() {
+        return;
+    }
+    if let Some(_lock) = lock(root) {
+        if started {
+            let _ = std::fs::remove_file(pending);
+        }
+    }
+}
+
 fn lock(root: &Path) -> Option<Lock> {
     let path = marker(root, "lock");
     std::fs::create_dir_all(path.parent()?).ok()?;
@@ -422,14 +581,13 @@ fn lock(root: &Path) -> Option<Lock> {
             .create_new(true)
             .open(&path)
         {
-            Ok(_) => return Some(Lock(path)),
+            Ok(mut file) => {
+                // Without the number the lock still works, with the wait of an empty one.
+                let _ = write!(file, "{}", std::process::id());
+                return Some(Lock(path));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let stale = std::fs::metadata(&path)
-                    .and_then(|meta| meta.modified())
-                    .ok()
-                    .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-                    .is_some_and(|age| age > STALE_LOCK);
-                if !stale || std::fs::remove_file(&path).is_err() {
+                if !abandoned(&path) || std::fs::remove_file(&path).is_err() {
                     return None;
                 }
             }
@@ -471,7 +629,7 @@ pub(crate) fn registered_projects(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn today() -> String {
+pub(crate) fn today() -> String {
     let days = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() / 86_400);
@@ -482,6 +640,8 @@ fn today() -> String {
 #[derive(Debug, Default)]
 struct Outcome {
     user_updated: bool,
+    /// Host copies older than this package when the user level started (`claude 0.17.0-test.1`).
+    hosts_before: Vec<String>,
     user_failure: Option<String>,
     migrated: Vec<PathBuf>,
     /// A merge, rebase or cherry-pick is in progress; converts on a later run by itself.
@@ -567,6 +727,13 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
         carry_left_projects(root, subset, user_level, &mut outcome);
     }
     let projects = converted_projects(root, &outcome, outcome.complete());
+    // Only a run that refreshed the hosts knows what it left; any other keeps the record.
+    let hosts_left = if outcome.user_updated {
+        json!({"package_version": env!("HIVE_PACKAGE_VERSION"),
+            "hosts": pending_host::behind(root).iter().map(host_label).collect::<Vec<_>>()})
+    } else {
+        hosts_left(root)
+    };
     if outcome.complete() {
         // Listed once: a later run over a finished root keeps the earlier record, silently.
         let old_formats = if finished_before {
@@ -579,7 +746,7 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
         let written = write_marker(
             root,
             "done",
-            &json!({"schema_version": 1, "version": product(),
+            &json!({"schema_version": 1, "version": product(), "hosts_left": hosts_left,
                 "projects_migrated": projects.len(), "projects": projects,
                 "skill_changes": skill_change_record(&outcome),
                 "old_formats": old_formats}),
@@ -616,13 +783,21 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
             "pending",
             &json!({"schema_version": 1, "to_version": product(), "status": status,
                 "user_failure": outcome.user_failure, "failed": failed,
+                "hosts_left": hosts_left,
                 "waiting_for_merge": outcome.waiting, "remaining": outcome.remaining,
                 "untried": outcome.untried, "pending_projects": pending_projects,
                 "migrated": projects, "skill_changes": skill_change_record(&outcome)}),
         );
     }
-    if let Some(line) = report(&outcome, crate::human_output::language(), report_always) {
+    let language = crate::human_output::language();
+    if let Some(line) = report(&outcome, language, report_always) {
         eprintln!("{line}");
+    }
+    // A host this run could not refresh (closed app, locked folder) is named with its next step.
+    if outcome.user_updated {
+        if let Some(line) = pending_host::notice(root, language == InterfaceLanguage::Ko) {
+            eprintln!("{line}");
+        }
     }
 }
 
@@ -678,6 +853,7 @@ fn carry_left_projects(root: &Path, subset: &[PathBuf], user_level: bool, outcom
 fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
     let mut outcome = Outcome::default();
     if user_level {
+        outcome.hosts_before = pending_host::behind(root).iter().map(host_label).collect();
         let result = crate::user_setup::first_run_update(root);
         if result.exit_code == 0 {
             outcome.user_updated = true;
@@ -796,6 +972,24 @@ fn skill_changes(project: &Path) -> Vec<String> {
         .collect()
 }
 
+/// OV170-313: converted projects whose mediation records Git already tracks.
+fn tracked_mediation_part(projects: &[PathBuf], ko: bool) -> Option<String> {
+    let names = projects
+        .iter()
+        .filter(|project| mediation_tracked(project))
+        .map(|project| project.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.is_empty() {
+        return None;
+    }
+    Some(if ko {
+        format!("{names}의 .hive/mediation/ 파일이 이미 Git에 추적 중이라 .gitignore로 숨겨지지 않음: 추적 해제 여부를 사용자에게 질문(Hive는 Git을 바꾸지 않음)")
+    } else {
+        format!("Git already tracks files under .hive/mediation/ in {names}, which .gitignore cannot hide: ask the user whether to untrack them (Hive changed nothing in Git)")
+    })
+}
+
 /// One part per converted project whose chosen Skills the rename table moved or dropped.
 fn skill_change_parts(outcome: &Outcome, ko: bool) -> Vec<String> {
     let mut parts = Vec::new();
@@ -839,6 +1033,16 @@ fn old_format_part(files: &[super::old_formats::OldFormat], ko: bool) -> Option<
     })
 }
 
+/// The command that finishes a failed user update. `@latest` is older than a numbered test, so a
+/// test package, already installed, finishes with its own update.
+fn next_command(package: &str) -> &'static str {
+    if package.contains("-test") {
+        "hive update --non-interactive --confirm"
+    } else {
+        super::RESCUE_COMMAND
+    }
+}
+
 /// One short line, or nothing when an update finished with nothing more to move. No line asks
 /// the user to do anything except the rescue command when the user level itself failed; the
 /// old-format part only names an optional prompt (ADR-0031).
@@ -846,12 +1050,25 @@ fn old_format_part(files: &[super::old_formats::OldFormat], ko: bool) -> Option<
 fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Option<String> {
     let ko = language == InterfaceLanguage::Ko;
     let version = product();
-    let rescue = super::RESCUE_COMMAND;
     if let Some(failure) = &outcome.user_failure {
-        return Some(if ko {
-            format!("Hive {version} 첫 실행 이전 미완료: 사용자 설정 갱신 실패({failure}). 다음: {rescue}")
+        let rescue = next_command(env!("HIVE_PACKAGE_VERSION"));
+        let hosts = if outcome.hosts_before.is_empty() {
+            String::new()
+        } else if ko {
+            format!(
+                " 앱에 남은 옛 Hive 파일: {}.",
+                outcome.hosts_before.join(", ")
+            )
         } else {
-            format!("Hive {version} first-run migration incomplete: the user update failed ({failure}). Next: {rescue}")
+            format!(
+                " Older Hive files left in: {}.",
+                outcome.hosts_before.join(", ")
+            )
+        };
+        return Some(if ko {
+            format!("Hive {version} 첫 실행 이전 미완료: 사용자 설정 갱신 실패({failure}).{hosts} 다음: {rescue}")
+        } else {
+            format!("Hive {version} first-run migration incomplete: the user update failed ({failure}).{hosts} Next: {rescue}")
         });
     }
     let backup = outcome.backup.as_ref().map_or_else(String::new, |path| {
@@ -893,6 +1110,7 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
         });
     }
     parts.extend(skill_change_parts(outcome, ko));
+    parts.extend(tracked_mediation_part(&outcome.migrated, ko));
     if let Some(project) = outcome.remaining.first() {
         parts.push(if ko {
             format!(
@@ -919,7 +1137,18 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
             )
         });
     }
-    if let Some((project, reason)) = outcome.failed.first() {
+    // Every stopped project gets its path and command; other failures retry by themselves.
+    let (stopped, failed): (Vec<_>, Vec<_>) = outcome
+        .failed
+        .iter()
+        .map(|(project, reason)| (project, reason, project_stall(project)))
+        .partition(|(_, _, stall)| stall.is_some());
+    for (project, _, stall) in &stopped {
+        if let Some(stall) = stall {
+            parts.push(report_line(project, stall, ko));
+        }
+    }
+    if let Some((project, reason, _)) = failed.first() {
         parts.push(if ko {
             format!(
                 "{} 변환 실패({reason}), 다음 Hive 실행 때 다시 시도",
@@ -972,7 +1201,8 @@ mod tests {
             "doctor",
             "check-target --target .",
             "knowledge prompt-context --stdin-json",
-            "usage-guard hook --host claude --event PreToolUse --stdin-json",
+            "usage monitor hook --host claude --event PreToolUse --stdin-json",
+            "usage monitor remind --host claude --event PostToolBatch --stdin-json",
             "usage monitor status --help",
         ] {
             assert_eq!(classify(&args(read_only)), Kind::Skip, "{read_only}");
@@ -1127,6 +1357,182 @@ mod tests {
         )
         .unwrap();
         assert!(recently_failed(&marker(root.path(), "pending")));
+    }
+
+    #[test]
+    fn a_dead_runs_lock_is_taken_over_and_a_live_or_new_empty_one_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let path = marker(root.path(), "lock");
+        drop(lock(root.path()).unwrap());
+        // No system gives out this number (Windows numbers are multiples of four). Starting and
+        // ending a real process here would let it inherit another test's lock for a moment.
+        let dead = 999_999_997_u32;
+        std::fs::write(&path, dead.to_string()).unwrap();
+        let held = lock(root.path()).expect("a dead run's lock");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            std::process::id().to_string()
+        );
+        // This process lives, so its lock stays; so does an empty one younger than the wait.
+        assert!(lock(root.path()).is_none());
+        drop(held);
+        std::fs::write(&path, "").unwrap();
+        assert!(lock(root.path()).is_none());
+        let old = |age: Duration| {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(SystemTime::now() - age)
+                .unwrap();
+        };
+        old(STALE_LOCK + Duration::from_secs(60));
+        assert!(lock(root.path()).is_some());
+        // A live process that got a dead run's number does not hold the lock forever.
+        std::fs::write(&path, std::process::id().to_string()).unwrap();
+        old(STALE_LOCK + Duration::from_secs(60));
+        assert!(lock(root.path()).is_none());
+        old(LONGEST_RUN + Duration::from_secs(60));
+        assert!(lock(root.path()).is_some());
+    }
+
+    #[test]
+    fn a_started_note_beside_the_done_marker_is_cleared_unless_a_run_is_going() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".hive")).unwrap();
+        let command: Vec<String> = [
+            "knowledge",
+            "status",
+            "--user-root",
+            &root.path().display().to_string(),
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let write = |suffix: &str, status: &str| {
+            write_marker(root.path(), suffix, &json!({"status": status})).unwrap();
+        };
+        write("done", "done");
+        write("pending", "started");
+        let going = lock(root.path()).unwrap();
+        migrate_before(&command, Kind::Run);
+        assert!(marker(root.path(), "pending").exists());
+        drop(going);
+        migrate_before(&command, Kind::Run);
+        assert!(!marker(root.path(), "pending").exists());
+        assert!(!marker(root.path(), "lock").exists());
+        // A failed run's note keeps its own retry.
+        write("pending", "failed");
+        migrate_before(&command, Kind::Run);
+        assert!(marker(root.path(), "pending").exists());
+    }
+
+    /// The files an install of an earlier numbered test of this product leaves for one host.
+    fn earlier_test(root: &Path) -> String {
+        let older = format!("{}-test.1", product());
+        let write = |path: &str, value: serde_json::Value| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, value.to_string()).unwrap();
+        };
+        write(
+            ".hive/install/claude.json",
+            json!({"product_version": product()}),
+        );
+        write(
+            ".hive/marketplaces/claude/plugins/aigent-hive/.claude-plugin/plugin.json",
+            json!({"version": older}),
+        );
+        older
+    }
+
+    /// OV170-299: after `npm install -g` between two tests of one product version, the done
+    /// marker of that product does not hide the older host copy. A failed refresh names the
+    /// host and the next command, and waits before the next try.
+    #[test]
+    fn an_earlier_test_copy_starts_the_update_although_the_product_is_done() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let older = earlier_test(root);
+        write_marker(root, "done", &json!({"schema_version": 1})).unwrap();
+        assert_eq!(older_installation(root), None, "same product version");
+        let stale = stale_hosts(root);
+        assert_eq!(
+            stale.iter().map(host_label).collect::<Vec<_>>(),
+            vec![format!("claude {older}")]
+        );
+        let command = |text: &str| {
+            let mut command = args(text);
+            command.extend(["--user-root".to_owned(), root.display().to_string()]);
+            command
+        };
+        // Hooks and setup leave it to an ordinary command, without writing.
+        migrate_before(&command("setup --apply"), Kind::Defer);
+        assert!(marker(root, "done").exists() && !marker(root, "pending").exists());
+        // This root has no saved settings, so the update cannot finish: nothing says done.
+        migrate_before(&command("project list"), Kind::Run);
+        assert!(!marker(root, "done").exists());
+        let pending = marker(root, "pending");
+        assert!(read_marker(&pending).unwrap()["user_failure"].is_string());
+        assert!(recently_failed(&pending));
+        // A project an earlier run left behind does not hold the host copies back.
+        write_marker(
+            root,
+            "pending",
+            &json!({"status": "failed", "user_failure": null, "pending_projects": ["/w/left"]}),
+        )
+        .unwrap();
+        migrate_before(&command("project list"), Kind::Run);
+        assert!(read_marker(&pending).unwrap()["user_failure"].is_string());
+        // After the wait the user level is tried again, never recorded as done without it.
+        std::fs::File::options()
+            .write(true)
+            .open(&pending)
+            .unwrap()
+            .set_modified(SystemTime::now() - RETRY_AFTER * 2)
+            .unwrap();
+        migrate_before(&command("project list"), Kind::Run);
+        assert!(!marker(root, "done").exists());
+        assert!(read_marker(&pending).unwrap()["user_failure"].is_string());
+    }
+
+    /// OV170-299: a copy a finished run could not move is not tried by every later command.
+    #[test]
+    fn a_copy_left_by_a_finished_run_is_not_tried_again_by_the_same_package() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let label = format!("claude {}", earlier_test(root));
+        for (package, hosts, tried) in [
+            (env!("HIVE_PACKAGE_VERSION"), json!([label]), false),
+            (env!("HIVE_PACKAGE_VERSION"), json!([]), true),
+            ("0.0.1-test.1", json!([label]), true),
+        ] {
+            write_marker(
+                root,
+                "done",
+                &json!({"hosts_left": {"package_version": package, "hosts": hosts}}),
+            )
+            .unwrap();
+            assert_eq!(!stale_hosts(root).is_empty(), tried, "{package} {hosts}");
+        }
+    }
+
+    #[test]
+    fn a_failed_user_update_names_the_old_copies_and_a_command_that_is_not_a_downgrade() {
+        let outcome = Outcome {
+            user_failure: Some("locked".to_owned()),
+            hosts_before: vec!["claude 0.17.0-test.28".to_owned()],
+            ..Outcome::default()
+        };
+        for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+            let line = report(&outcome, language, true).unwrap();
+            assert!(line.contains("claude 0.17.0-test.28"), "{line}");
+            assert!(!line.contains('\n'), "{line}");
+        }
+        assert_eq!(next_command("0.17.0"), super::super::RESCUE_COMMAND);
+        assert_eq!(
+            next_command("0.17.0-test.30"),
+            "hive update --non-interactive --confirm"
+        );
     }
 
     /// U2 (OV170-099): the line names every converted project; the count matches the list.

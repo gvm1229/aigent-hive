@@ -437,6 +437,13 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         RetainDays(90),
         "overclock history",
     ),
+    // Worker starts per session (OV170-247). A damaged count only costs a notice.
+    derived(
+        ".hive/runtime/orchestrator/starts/",
+        StartEmpty,
+        RetainDays(7),
+        "worker start counts",
+    ),
     // Discord slot dashboard (OV170-169): the message ID, owning generation, edit sequence and
     // last state. Display only; a damaged file starts empty and the next edit posts a new message.
     derived(
@@ -630,6 +637,13 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         "",
         RetainDays(90),
         "overclock history",
+    ),
+    target(
+        Base::HiveRoot,
+        ".hive/runtime/orchestrator/starts",
+        "",
+        RetainDays(7),
+        "worker start counts",
     ),
     target(
         Base::HiveRoot,

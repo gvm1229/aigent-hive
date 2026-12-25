@@ -28,7 +28,7 @@
 - 근거 문서: 해당 버전의 `docs/releases/<version>.md`와 구독자 안내. README에는 출시 이력이 없으므로 변경 근거로 사용 금지. 근거 없는 효과 금지
 - 장면별 비교 버전: `from`·`to` 값으로 표시, 기본값 `0.15.x` → `0.16.0`
 - 이전 화면은 해당 릴리스가 실제로 고친 문제만 묘사. 이전 버전에 없던 기능의 손실 묘사 금지
-- 명령·옵션은 현재 CLI 계약과 일치. 예: `hive msg flow start`, `hive usage threshold ... --stop-used-percent`
+- 명령·옵션은 현재 CLI 계약과 일치. 예: `hive msg flow start`, `hive usage threshold ... --threshold-used-percent`
 - 출력 문구는 요약 표시로 취급하고, 코드에 고정된 문구가 있으면 그 형식 사용. 예: Discord 완료 알림의 구분선·`무슨 일`·`맡은 역할`·`걸린 시간` 순서
 - 모델 표시는 제품의 표시 이름 목록에 있는 이름만 사용
 - 페이지 하단 고지: 연출 예시라는 점과 환경별 실제 문구·모델·시간 차이

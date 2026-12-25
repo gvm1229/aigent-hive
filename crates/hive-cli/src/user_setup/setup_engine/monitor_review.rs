@@ -155,11 +155,11 @@ pub(super) fn run<R: BufRead, W: Write>(
                 ))
             }
         }
-        terminal.say("이 사용자 계정의 Hive 감시를 종료합니다. 확인한 다른 설정의 적용은 마무리하고 사용량 기록은 보존합니다.",
+        terminal.say("이 사용자 계정의 Hive 백그라운드 측정을 종료합니다. 확인한 다른 설정의 적용은 마무리하고 사용량 기록은 보존합니다.",
             "Stop the owned Hive monitor for this user. Finish the other confirmed settings and preserve usage history.")?;
         interactive::display_monitor(&usage_monitor::setup_status(root), terminal)?;
         let mut displayed = progress.answers.clone();
-        displayed["usage_guard"]["midway"]["enabled"] = json!(false);
+        displayed["usage_monitor"]["midway"]["enabled"] = json!(false);
         interactive::display_preview(&displayed, terminal)?;
         if !terminal.confirm()? {
             return Ok(interactive::declined(
@@ -271,7 +271,7 @@ fn apply(
         let (prior, _) = super::recovery::settings(root, progress, Some(&stopped))?;
         interruption("settings");
         let mut answers = progress.answers.clone();
-        answers["usage_guard"]["midway"]["enabled"] = json!(false);
+        answers["usage_monitor"]["midway"]["enabled"] = json!(false);
         let mut decision = PreferenceDecision::new(
             &json!(false),
             DecisionOrigin::Explicit,
@@ -283,7 +283,7 @@ fn apply(
         .map_err(SetupError::Internal)?;
         decision.question_id = Some(QUESTION.into());
         decision.question_revision = Some(1);
-        answers["preference_decisions"]["/usage_guard/midway/enabled"] = json!(decision);
+        answers["preference_decisions"]["/usage_monitor/midway/enabled"] = json!(decision);
         let next_store = ProgressStore::open(root, None)?;
         let replacement = next_store.handoff_monitor(progress, answers, &stopped)?;
         interruption("handoff");
@@ -372,7 +372,7 @@ fn complete(language: InterfaceLanguage, operation: &str, cancelled: Option<&str
         code: "hive.user-setup-complete",
         message: match (language, cancelled.is_some()) {
             (InterfaceLanguage::Ko, true) => {
-                "감시 동의를 철회하고 다른 설정의 적용·검증을 마쳤습니다."
+                "백그라운드 측정 동의를 철회하고 다른 설정의 적용·검증을 마쳤습니다."
             }
             (InterfaceLanguage::En, true) => {
                 "Monitoring consent was withdrawn. Other settings were applied and verified."
@@ -397,8 +397,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut answers = super::super::default_answers(Some(InterfaceLanguage::Ko));
-        answers["usage_guard"]["enforcement_enabled"] = json!(true);
-        answers["usage_guard"]["midway"]["enabled"] = json!(true);
+        answers["usage_monitor"]["monitor_enabled"] = json!(true);
+        answers["usage_monitor"]["midway"]["enabled"] = json!(true);
         let mut progress = store
             .new_progress("user-monitor-activation".into(), answers)
             .unwrap();

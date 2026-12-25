@@ -38,16 +38,16 @@ Consumer guidance에는 project/profile, primary host, resolved owner와 resolut
 
 ## Usage automatic-dispatch gate
 
-- 일반 응답, manual 작업과 non-dispatch action: `hive usage enforce` 호출 없음
+- 일반 응답, manual 작업과 non-dispatch action: `hive usage check` 호출 없음
 - 새 automatic dispatch 직전 exact current host session ID·process ID로 one-shot
-  `hive usage enforce` 실행
-- Current halt marker 우선; exit `3`이면 해당 automatic dispatch 차단
+  `hive usage check` 실행
+- 기준 도달·측정 없음의 자동 작업 보류: `hive usage authorize`와 `hive run resume`의 거부 결과로 확인
 - Exit `0`: session-bound preflight 통과만 의미, dispatch authorization 아님
-- 실제 authorization: 별도 `hive run resume --dispatch-intent automatic` 결과의 `data.usage_guard.enforced=true`, `outcome=authorized`, authorization ID 1개와 dispatch brief 정확히 1개
+- 실제 authorization: 별도 `hive run resume --dispatch-intent automatic` 결과의 `data.usage_monitor.evaluated=true`, `outcome=authorized`, authorization ID 1개와 dispatch brief 정확히 1개
 - 명시적인 current-session disable과 confirmation flag: preflight 우회만 허용, dispatch authorization 효과 없음
+- 세션을 다시 켜면 다음 확인부터 다시 적용
 - Installed `primary_host`와 pinned run·capability host 일치 필수; Non-Codex automatic dispatch는 qualified local sensor 전까지 fail-closed
 - 명백한 threshold·disable·enable intent: Skill 이름이나 고정 문구 목록이 아닌 의미 기반 판별
-- Enable 뒤 current halt marker가 남은 경우 즉시 재차단; 다른 host·session·PID marker는 stale 또는 absent
 - `status`는 조회 전용이며 automatic-dispatch preflight 대체 불가
 - OMX/OMC cancellation 결과는 보조 evidence일 뿐 halt marker나 durable goal/task 상태 대체 불가
 - Fallback hook, prompt rewrite, Skill activation, watcher, orchestration과 Stop continuation 없음

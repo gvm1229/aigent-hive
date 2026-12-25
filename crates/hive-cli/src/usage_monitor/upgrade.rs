@@ -1,8 +1,8 @@
 //! Preserve the monitor choice and history while replacing its version-bound executable/task.
 use super::{
     configuration, error, load, lock, monitor_root_path, monitor_status, monitor_task_name, now,
-    platform, require_app_safe_control, require_desktop_inspection, task_request, with_state,
-    write, Configuration, BASE, CONFIG,
+    platform, require_desktop_inspection, require_supported_os, task_request, with_state, write,
+    Configuration, BASE, CONFIG,
 };
 use crate::run::{AdapterError, PinnedTarget};
 use hive_core::sha256_digest;
@@ -17,7 +17,7 @@ pub(super) const JOURNAL: &str = ".hive/runtime/usage-monitor/upgrade.json";
 
 pub(crate) fn upgrade_existing(user_root: &Path) -> Result<Option<Value>, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
-    upgrade_existing_with(&root, platform::call, await_ready, require_app_safe_control)
+    upgrade_existing_with(&root, platform::call, await_ready, require_supported_os)
 }
 
 fn upgrade_existing_with(
@@ -34,8 +34,19 @@ fn upgrade_existing_with(
         Some(config) if config.enabled => app_safe()?,
         Some(_) => {}
     }
-    upgrade_with(root, call, ready).map(Some)
+    // OV170-249: an unfinished setup stopped this monitor and brings it back itself. Changing the
+    // stopped copy here made that setup refuse its own monitor and left it off.
+    if super::transition::paused_by_setup(root)? {
+        return Ok(None);
+    }
+    match upgrade_with(root, call, ready) {
+        Err(AdapterError::Safety(reason)) if reason == PAUSED_BY_SETUP => Ok(None),
+        outcome => outcome.map(Some),
+    }
 }
+
+/// The setup stopped the monitor between the first check and the control lock; nothing written.
+const PAUSED_BY_SETUP: &str = "another setup operation paused this monitor";
 
 /// A failed automatic replacement is not retried by ordinary commands for this long.
 const REFRESH_RETRY_SECONDS: u64 = 600;
@@ -61,7 +72,7 @@ pub(crate) fn refresh_stale(user_root: &Path) -> Result<Option<Value>, AdapterEr
         &root,
         platform::call,
         await_ready,
-        require_app_safe_control,
+        require_supported_os,
         (now(), program_version()),
     )
 }
@@ -152,9 +163,9 @@ fn policy_disables_monitor(root: &PinnedTarget) -> Result<bool, AdapterError> {
     let settings = crate::user_setup::parse_and_validate_installed_config(&bytes)
         .map_err(|failure| error(failure.message()))?;
     Ok(settings
-        .usage_guard
+        .usage_monitor
         .policy
-        .is_some_and(|policy| !policy.enforcement_enabled || !policy.midway.enabled))
+        .is_some_and(|policy| !policy.monitor_enabled || !policy.midway.enabled))
 }
 
 pub(super) fn stage(root: &PinnedTarget, config: &Configuration) -> Result<(), AdapterError> {
@@ -175,13 +186,28 @@ fn stage_bytes(
     let before = root.snapshot_bounded(&relative, 128 * 1024 * 1024)?;
     if let Some(installed) = before.bytes() {
         if installed == bytes {
-            return Ok(());
+            return mark_executable(root, &relative);
         }
         return Err(error(
             "existing version-bound monitor binary differs; no overwrite",
         ));
     }
     root.publish_runtime(&relative, &before, bytes)?;
+    mark_executable(root, &relative)
+}
+
+/// launchd and systemd start the staged copy directly, so it needs its run permission.
+#[cfg(unix)]
+fn mark_executable(root: &PinnedTarget, relative: &Path) -> Result<(), AdapterError> {
+    use cap_std::fs::PermissionsExt;
+    root.target_dir()
+        .set_permissions(relative, cap_std::fs::Permissions::from_mode(0o700))
+        .map_err(|_| error("cannot mark the staged monitor executable as runnable"))
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn mark_executable(_: &PinnedTarget, _: &Path) -> Result<(), AdapterError> {
     Ok(())
 }
 
@@ -365,10 +391,12 @@ where
     if stopped["restore"]["restored"] == "prior" && stopped["before_digest"] == digest.as_str() {
         // OV170-068: a failed run already restarted the exact prior monitor. Upgrade it like
         // any running monitor; its saved choice is the original one again.
-        require_app_safe_control()?;
+        require_supported_os()?;
         return upgrade_with_choice(root, call, ready, None);
     }
-    if stopped["after_digest"] != digest {
+    if stopped["after_digest"] != digest
+        && super::transition::setup_pause(root)? != Some(super::transition::Pause::Moved)
+    {
         let prior: Value =
             load(root, JOURNAL)?.ok_or_else(|| error("monitor changed after setup"))?;
         let current: Configuration =
@@ -395,7 +423,7 @@ where
             "monitor changed after setup; no automatic reactivation",
         ));
     }
-    require_app_safe_control()?;
+    require_supported_os()?;
     upgrade_with_choice(root, call, ready, Some(operation_id))
 }
 
@@ -465,8 +493,7 @@ where
     }
     let mut new_error = Value::Null;
     if try_new {
-        match require_app_safe_control().and_then(|()| resume_with(root, operation_id, call, ready))
-        {
+        match require_supported_os().and_then(|()| resume_with(root, operation_id, call, ready)) {
             Ok(health) => {
                 return record_restore(
                     root,
@@ -676,11 +703,10 @@ fn upgrade_with_choice(
             }
             if next.enabled {
                 with_state(root, |state| {
-                    // Preserve baseline, incidents, deduplication and manual-resume receipts.
+                    // Preserve the baseline and the last event.
                     state.observation_count = 0;
                     state.controller_pid = None;
                     state.controller_identity = None;
-                    state.control_connected = false;
                     state.heartbeat = 0;
                     state.heartbeat_uptime_ms = None;
                     Ok(())
@@ -729,7 +755,7 @@ fn upgrade_with_choice(
 /// A host this update parked (`pending-host-refresh.json`: its app was locked or missing) keeps
 /// its older record until the next `hive update`; when every older record belongs to a parked
 /// host, the update itself reached this version and the monitor follows it (#407 defect 4).
-fn require_matching_installation(root: &PinnedTarget) -> Result<(), AdapterError> {
+pub(super) fn require_matching_installation(root: &PinnedTarget) -> Result<(), AdapterError> {
     let parked: std::collections::BTreeSet<String> = root
         .read_optional(Path::new(".hive/install/pending-host-refresh.json"), 65536)?
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -778,10 +804,12 @@ fn verify_upgrade_inputs(
             .ok_or_else(|| error("setup stop record missing"))?;
         if stopped["operation_id"] != id
             || stopped["phase"] != "complete"
-            || stopped["after_digest"] != sha256_digest(&super::serialize(old)?)
+            || super::transition::setup_pause(root)?.is_none()
         {
             return Err(error("monitor choice changed before setup resume"));
         }
+    } else if super::transition::paused_by_setup(root)? {
+        return Err(error(PAUSED_BY_SETUP));
     }
     Ok(())
 }
@@ -906,32 +934,11 @@ fn readiness(status: &Value) -> Option<Value> {
         return None;
     }
     if status["monitoring_verified"] == true {
-        return Some(
-            json!({"controller_verified":true,"state":"healthy","control_verified":true,
-            "fresh_observations":observations,"query_source":status["last_query_source"]}),
-        );
+        return Some(json!({"controller_verified":true,"state":"healthy",
+            "fresh_observations":observations,"query_source":status["last_query_source"]}));
     }
-    // Usage observation is proven; only the desktop stop channel is missing. Report it as a
-    // warning instead of failing the update. Every other gap keeps waiting and then fails.
-    let state = &status["state"];
-    let control_only_gap = status["sensor_health"] == "healthy"
-        && status["last_query_error"].is_null()
-        && status["saved_selection_verified"] == true
-        && status["verified_saved_selection"] == true
-        && status["desktop_compatibility"]["state"] == "unavailable"
-        && state["control_connected"] == false
-        && state["control_stopping"] != true
-        && state["threshold_policy_errors"].as_u64() == Some(0);
-    control_only_gap.then(|| {
-        json!({"controller_verified":true,"state":"observing-control-unavailable",
-        "control_verified":false,"warning":CONTROL_UNAVAILABLE_WARNING,
-        "control_error":status["desktop_compatibility"]["error"],
-        "fresh_observations":observations,"query_source":status["last_query_source"]})
-    })
+    None
 }
-
-/// Machine-readable warning: usage is observed but automatic stop control is unavailable.
-pub(crate) const CONTROL_UNAVAILABLE_WARNING: &str = "automatic-stop-control-unavailable";
 
 #[cfg(test)]
 mod tests {
@@ -972,8 +979,7 @@ mod tests {
         )
         .unwrap();
         with_state(&root, |state| {
-            state.halt("usage-reset", 100);
-            state.incident.as_mut().unwrap().stop_dispatched_at = Some(100);
+            state.controller_warning(100);
             Ok(())
         })
         .unwrap();
@@ -1001,44 +1007,20 @@ mod tests {
     fn observed_status() -> Value {
         json!({"controller_alive":true,"controller_heartbeat_fresh":true,
             "running_monitor_version":env!("HIVE_PACKAGE_VERSION"),"sensor_health":"healthy",
-            "monitoring_verified":false,"last_query_error":null,"last_query_source":"primary",
+            "monitoring_verified":true,"last_query_error":null,"last_query_source":"primary",
             "saved_selection_verified":true,"verified_saved_selection":true,
-            "desktop_compatibility":{"state":"unavailable","error":"desktop-control-unavailable"},
-            "state":{"observation_count":5,"control_connected":false,"control_stopping":false,
-                "threshold_policy_errors":0}})
+            "state":{"observation_count":5}})
     }
 
     #[test]
-    fn observed_monitor_without_desktop_control_is_ready_with_a_warning() {
-        let health = readiness(&observed_status()).expect("control-only gap must not fail");
-        assert_eq!(health["controller_verified"], true);
-        assert_eq!(health["state"], "observing-control-unavailable");
-        assert_eq!(health["control_verified"], false);
-        assert_eq!(health["warning"], CONTROL_UNAVAILABLE_WARNING);
-        assert_eq!(health["control_error"], "desktop-control-unavailable");
-        assert_eq!(health["fresh_observations"], 5);
-
-        let mut verified = observed_status();
-        verified["monitoring_verified"] = json!(true);
-        assert_eq!(readiness(&verified).unwrap()["state"], "healthy");
-        assert_eq!(readiness(&verified).unwrap()["control_verified"], true);
-    }
-
-    #[test]
-    fn every_other_readiness_gap_still_waits_and_fails() {
-        let gaps: [(&str, Value); 12] = [
+    fn only_a_verified_monitor_is_ready() {
+        assert_eq!(readiness(&observed_status()).unwrap()["state"], "healthy");
+        let gaps: [(&str, Value); 5] = [
             ("/controller_alive", json!(false)),
             ("/controller_heartbeat_fresh", json!(false)),
             ("/running_monitor_version", json!("0.0.0")),
-            ("/sensor_health", json!("recovering")),
-            ("/last_query_error", json!("query-timeout")),
-            ("/saved_selection_verified", json!(false)),
-            ("/verified_saved_selection", json!(false)),
-            ("/desktop_compatibility/state", json!("incompatible")),
+            ("/monitoring_verified", json!(false)),
             ("/state/observation_count", json!(3)),
-            ("/state/control_connected", json!(true)),
-            ("/state/control_stopping", json!(true)),
-            ("/state/threshold_policy_errors", json!(1)),
         ];
         for (pointer, value) in gaps {
             let mut status = observed_status();
@@ -1384,13 +1366,8 @@ mod tests {
         assert_eq!(result["enabled"], false);
         assert_eq!(result["task_replaced"], false);
         assert_eq!(
-            load::<MonitorState>(&root, STATE)
-                .unwrap()
-                .unwrap()
-                .incident
-                .unwrap()
-                .digest,
-            before.incident.unwrap().digest
+            load::<MonitorState>(&root, STATE).unwrap().unwrap().event,
+            before.event
         );
         assert!(
             !load::<Configuration>(&root, CONFIG)
@@ -1407,20 +1384,20 @@ mod tests {
             let mut old: Configuration = load(&root, CONFIG).unwrap().unwrap();
             restore_owned_launcher(&mut old);
             write(&root, CONFIG, &old).unwrap();
-            let policy = hive_core::preferences::UsageProtection {
-                enforcement_enabled: master,
+            let policy = hive_core::preferences::UsageMonitorPolicy {
+                monitor_enabled: master,
                 midway: hive_core::preferences::MidwayPreferences {
                     enabled: midway,
                     ..Default::default()
                 },
                 ..Default::default()
             };
-            let mut guard = serde_json::to_value(policy).unwrap();
-            guard["stop_remaining_percent"] = json!(20);
-            guard["popup_enabled"] = json!(false);
+            let mut prefs = serde_json::to_value(policy).unwrap();
+            prefs["threshold_remaining_percent"] = json!(20);
+            prefs["popup_enabled"] = json!(false);
             let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"language":"ko"},
                 "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-                "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":guard});
+                "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":prefs});
             let path = root.requested_path().join(".hive/config/user-setup.yml");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -1695,7 +1672,7 @@ mod tests {
             },
             |root, next| {
                 let state: MonitorState = load(root, STATE)?.unwrap();
-                assert!(state.incident.unwrap().stop_dispatched_at.is_some());
+                assert!(state.event.is_some());
                 assert!(next.enabled);
                 Ok(json!({"fresh_observations":4}))
             },
@@ -1776,7 +1753,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_transition_is_incomplete_and_does_not_change_opt_in_or_replay_old_incident() {
+    fn failed_transition_is_incomplete_and_changes_neither_the_opt_in_nor_the_last_event() {
         let (_directory, root) = fixture(true);
         assert!(upgrade_with(
             &root,
@@ -1797,9 +1774,7 @@ mod tests {
         assert!(load::<MonitorState>(&root, STATE)
             .unwrap()
             .unwrap()
-            .incident
-            .unwrap()
-            .stop_dispatched_at
+            .event
             .is_some());
     }
 
@@ -1870,8 +1845,8 @@ mod tests {
     #[test]
     fn failed_setup_brings_back_the_new_monitor_when_its_files_are_in_place() {
         let (_directory, root, _old) = paused_by_setup("setup-b");
-        if require_app_safe_control().is_err() {
-            return; // The new monitor needs the Windows desktop control.
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
         }
         let outcome = restore_with(
             &root,
@@ -1905,16 +1880,16 @@ mod tests {
         assert_eq!(outcome["state"], "kept-off");
         assert_eq!(outcome["restored"], false);
         // The saved settings file turns monitoring off even when the answers did not say so.
-        let policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: false,
+        let policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: false,
             ..Default::default()
         };
-        let mut guard = serde_json::to_value(policy).unwrap();
-        guard["stop_remaining_percent"] = json!(20);
-        guard["popup_enabled"] = json!(false);
+        let mut prefs = serde_json::to_value(policy).unwrap();
+        prefs["threshold_remaining_percent"] = json!(20);
+        prefs["popup_enabled"] = json!(false);
         let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"language":"ko"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":guard});
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":prefs});
         let path = root.requested_path().join(".hive/config/user-setup.yml");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -1983,7 +1958,6 @@ mod tests {
         with_state(root, |state| {
             state.runtime_version = Some("0.17.0-test.16".into());
             state.controller_pid = Some(4242);
-            state.control_connected = false;
             Ok(())
         })
         .unwrap();
@@ -2044,9 +2018,9 @@ mod tests {
         let after = version_report(directory.path());
         assert_eq!(after["monitor_version"], env!("HIVE_PACKAGE_VERSION"));
         assert_eq!(after["version_matches"], true);
-        // History survives the swap: the earlier incident is kept as it was.
+        // History survives the swap: the earlier event is kept as it was.
         let state: MonitorState = load(&root, STATE).unwrap().unwrap();
-        assert_eq!(state.incident.unwrap().reason, "usage-reset");
+        assert_eq!(state.event.unwrap().reason, "monitor-fault");
         // Running it again writes nothing and calls no scheduler.
         let journal = root.read_required(Path::new(JOURNAL), 65536).unwrap();
         assert!(refresh_stale_with(
@@ -2190,4 +2164,213 @@ mod tests {
         );
     }
     // #407 결함 4 재현 끝
+
+    #[allow(clippy::unnecessary_wraps)] // The scheduler call signature.
+    fn native_ok(_: &Value, _: Duration) -> Result<Value, AdapterError> {
+        Ok(json!({"available":true,"app_count":1,"removed":true,"registered":true}))
+    }
+
+    /// The damage an earlier test release left: a refresh without an operation moved the
+    /// stopped copy to its own version while the setup still had to restart it.
+    fn move_stopped_copy(root: &PinnedTarget) {
+        let from: Configuration = load(root, CONFIG).unwrap().unwrap();
+        assert!(!from.enabled);
+        let mut to = configuration(root.requested_path()).unwrap();
+        to.enabled = false;
+        write(
+            root,
+            JOURNAL,
+            &json!({"schema_version":1,"from":from,"to":to,"setup_operation":null,
+                "phase":"complete","started_at":1,"completed_at":2,"error":null}),
+        )
+        .unwrap();
+        write(root, CONFIG, &to).unwrap();
+    }
+
+    fn enabled(root: &PinnedTarget) -> bool {
+        load::<Configuration>(root, CONFIG)
+            .unwrap()
+            .unwrap()
+            .enabled
+    }
+
+    /// OV170-249 MR-1: another command between the stop and the restart changes nothing.
+    #[test]
+    fn a_refresh_between_the_setup_stop_and_restart_leaves_the_stopped_copy_alone() {
+        let (_directory, root, _old) = paused_by_setup("setup-r1");
+        let config = root.read_required(Path::new(CONFIG), 65536).unwrap();
+        assert!(upgrade_existing_with(
+            &root,
+            |_, _| panic!("a paused monitor needs no scheduler"),
+            |_, _| panic!("a paused monitor needs no health check"),
+            || Ok(()),
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(
+            root.read_required(Path::new(CONFIG), 65536).unwrap(),
+            config
+        );
+        assert!(load::<Value>(&root, JOURNAL).unwrap().is_none());
+        // The check repeats under the control lock for a stop that lands after the first one.
+        let failure = upgrade_with(
+            &root,
+            |_, _| panic!("no scheduler"),
+            |_, _| panic!("no health check"),
+        )
+        .unwrap_err();
+        assert_eq!(failure.message(), PAUSED_BY_SETUP);
+        assert!(load::<Value>(&root, JOURNAL).unwrap().is_none());
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
+        }
+        resume_with(&root, "setup-r1", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+        assert!(enabled(&root));
+    }
+
+    /// OV170-249 MR-2: the next update starts a monitor that is already out of step, whether it
+    /// resumes the same setup or begins a new one.
+    #[test]
+    fn the_next_update_starts_a_monitor_an_earlier_refresh_moved() {
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
+        }
+        let (directory, root, old) = paused_by_setup("setup-r2");
+        let before = sha256_digest(&super::super::serialize(&old).unwrap());
+        move_stopped_copy(&root);
+        assert!(super::super::setup_stop_recorded(directory.path(), "setup-r2", &before).unwrap());
+        // The same setup may stop again first; it recognizes its own moved copy.
+        drop(
+            super::super::transition::quiesce_operation(
+                &root,
+                native_ok,
+                Duration::ZERO,
+                Some(&before),
+                Some("setup-r2"),
+            )
+            .unwrap(),
+        );
+        resume_with(&root, "setup-r2", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+        assert!(enabled(&root));
+
+        // As this happened on a real PC: the setup failed to bring the moved copy back.
+        let (directory, root, _old) = paused_by_setup("setup-r3");
+        move_stopped_copy(&root);
+        let outcome = restore_with(
+            &root,
+            "setup-r3",
+            true,
+            false,
+            &|_: &Value, _: Duration| -> Result<Value, AdapterError> { panic!("prior differs") },
+            &|_: &PinnedTarget, _: &Configuration| -> Result<Value, AdapterError> {
+                panic!("no readiness check")
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome["restored"], false);
+        assert!(upgrade_existing_with(
+            &root,
+            |_, _| panic!("evidence stays for the update"),
+            |_, _| panic!("evidence stays for the update"),
+            || Ok(()),
+        )
+        .unwrap()
+        .is_none());
+        // Without the setup's own operation, a new update still reads the monitor as wanted.
+        assert!(
+            !super::super::inspect_saved_choice(directory.path())
+                .unwrap()
+                .enabled
+        );
+        let choice = super::super::inspect_setup_choice(directory.path()).unwrap();
+        assert!(choice.enabled);
+        drop(
+            super::super::transition::quiesce_operation(
+                &root,
+                native_ok,
+                Duration::ZERO,
+                Some(&choice.config_digest),
+                Some("setup-r4"),
+            )
+            .unwrap(),
+        );
+        resume_with(&root, "setup-r4", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+        assert!(enabled(&root));
+        assert!(!super::super::transition::left_off_by_failed_setup(&root).unwrap());
+    }
+
+    /// OV170-249 MR-3: a monitor the user turned off stays off, before or after the damage.
+    #[test]
+    fn a_monitor_the_user_turned_off_stays_off_through_the_next_update() {
+        for moved in [false, true] {
+            let (directory, root, _old) = paused_by_setup("setup-r5");
+            if moved {
+                move_stopped_copy(&root);
+            }
+            super::super::transition::disable(&root, native_ok, Duration::ZERO).unwrap();
+            assert!(resume_with(
+                &root,
+                "setup-r5",
+                &|_: &Value, _: Duration| -> Result<Value, AdapterError> { panic!("user off") },
+                &|_: &PinnedTarget, _: &Configuration| -> Result<Value, AdapterError> {
+                    panic!("user off")
+                },
+            )
+            .is_err());
+            assert!(
+                !super::super::inspect_setup_choice(directory.path())
+                    .unwrap()
+                    .enabled
+            );
+            // The ordinary refresh still follows the program version, and keeps it off.
+            upgrade_existing_with(&root, native_ok, |_, _| panic!("stays off"), || Ok(()))
+                .unwrap()
+                .unwrap();
+            assert!(!enabled(&root));
+        }
+    }
+
+    /// OV170-249 MR-4: commands that refresh while the setup stops and restarts the monitor.
+    #[test]
+    fn concurrent_refreshes_never_leave_the_monitor_off() {
+        if require_supported_os().is_err() {
+            return; // The monitor supports Windows only.
+        }
+        let (directory, root, _old) = paused_by_setup("setup-r6");
+        let path = directory.path().to_owned();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let workers: Vec<_> = (0..3)
+            .map(|_| {
+                let (path, stop) = (path.clone(), stop.clone());
+                thread::spawn(move || {
+                    let root = PinnedTarget::open_usage(&path).unwrap();
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        // A lock conflict or a torn read is an ordinary refused refresh.
+                        let _ = refresh_stale_with(
+                            &root,
+                            native_ok,
+                            |_, _| Ok(json!({})),
+                            || Ok(()),
+                            (1_000, "99.0.0"),
+                        );
+                    }
+                })
+            })
+            .collect();
+        thread::sleep(Duration::from_millis(200));
+        let mut outcome = Err(error("not started"));
+        for _ in 0..200 {
+            outcome = resume_with(&root, "setup-r6", &native_ok, &|_, _| Ok(json!({})));
+            if !matches!(outcome, Err(AdapterError::Conflict(_))) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        outcome.unwrap();
+        assert!(enabled(&root));
+    }
 }

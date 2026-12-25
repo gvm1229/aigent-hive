@@ -265,7 +265,7 @@ def recovery_cases(base, on_file, off_file, consent):
         assert config_path.read_bytes() == saved_policy
         assert activation_path.read_bytes() == activation_before
         assert_idle()
-    owned_description = "Aigent Hive version-bound Codex usage protection"
+    owned_description = "Aigent Hive version-bound Codex usage monitor"
     conflict_description = owned_description + " / " + work.name
     task_description(owned_description, conflict_description)
     invoke(*base, "--answers", off_file, "--apply", expected=5)
@@ -301,7 +301,7 @@ def recovery_cases(base, on_file, off_file, consent):
     assert json.loads((lifecycle / (replacement + ".json")).read_text())["phase"] == "complete"
     actual = invoke(*base, "--show")["data"]["stored"]
     desired = copy.deepcopy(pending["answers"])
-    desired["usage_guard"]["midway"]["enabled"] = False
+    desired["usage_monitor"]["midway"]["enabled"] = False
     for value in [desired, actual]:
         value.pop("preference_decisions", None)
     assert desired == actual
@@ -384,7 +384,7 @@ def uninstall_case(base, on_file, consent):
     assert_idle()
     assert sha(binary.read_bytes()) == original_image
     assert all(path.read_bytes() == data for path, data in preserved.items())
-    owned = "Aigent Hive version-bound Codex usage protection"
+    owned = "Aigent Hive version-bound Codex usage monitor"
     conflict = owned + " / " + work.name
     task_description(owned, conflict)
     refused = invoke("uninstall", "--user-root", str(user), "--confirm", expected=5)
@@ -487,9 +487,9 @@ try:
     else:
         initial_config = config_path.read_bytes()
         on = copy.deepcopy(defaults)
-        on["usage_guard"]["enforcement_enabled"] = True
-        on["usage_guard"]["midway"]["enabled"] = True
-        on["usage_guard"]["midway"]["reset_enabled"] = True
+        on["usage_monitor"]["monitor_enabled"] = True
+        on["usage_monitor"]["midway"]["enabled"] = True
+        on["usage_monitor"]["midway"]["reset_enabled"] = True
         on_file = write_answers("on.json", on)
         preview = invoke(*base, "--answers", on_file, "--dry-run")
         consent = preview["data"]["monitor_activation"]

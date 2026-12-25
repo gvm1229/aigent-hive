@@ -9,13 +9,13 @@ summary: "User-facing commands use readable defaults while explicit machine prot
 tags: [cli, compatibility, output]
 aliases: ["human-readable CLI"]
 sources:
-  - "repo:.agents/directives/02-architecture.md#sha256:50c79c8446a99e1cf7a27abfa69679be694ee3dce193eea7af066b9bb1c08c20"
-  - "repo:crates/hive-cli/src/human_output.rs#sha256:12244a6edf25436b2127ae06bc2242118e131d3896ddabd1670aa767162d8a07"
+  - "repo:.agents/directives/02-architecture.md#sha256:4c0dbdcd2149389edd2da95ca3e91a7bfc2929fb1c37cf7f93f647e606da042e"
+  - "repo:crates/hive-cli/src/human_output.rs#sha256:b169b636ad6a2b5190c8bc1fec29bb6be61ddeb71235cc00a48b6cde51b5a295"
   - "repo:crates/hive-cli/src/main.rs#fn:check_target#sha256:de56a9256f885875ca5e72faa3b23e7e086edcf5328d14d3db3945d8d96ad304"
-  - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:09c2dcd75d78b4aa215a451be23a92fe6da0ec67098278acd61c3f52ce477322"
-  - "repo:crates/hive-cli/src/main.rs#fn:doctor#sha256:17110a5edc0ab10539f5ddfd6c16a4aeca5b883d39eafb05edec80e90f73d3f1"
+  - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:869110f805e0ebd49e4f795581d91ee86d7e4f5b1ba1ae76625ff9caa00e2a12"
+  - "repo:crates/hive-cli/src/main.rs#fn:doctor#sha256:fe5027dea932c9122932db0fb1d14ca5865af5c0be531cfce643e8bceb3fdfc3"
   - "repo:crates/hive-cli/src/main.rs#fn:run_human#sha256:bddcb2bdb5bf00bc133ef136a76fe955969ddbbc8ec60e696a3e00b5f13ddda6"
-  - "repo:crates/hive-cli/tests/human_output.rs#sha256:bcfc4e23cf06ddd82244201adffbbd13a04764886d08a88ed1863ab39b5c6474"
+  - "repo:crates/hive-cli/tests/human_output.rs#sha256:0133a98659f4e0787f2dd6a08f98664fd59d5e7ca275a73b2dce08b2afad7cb1"
 links: [inert-summon-contract, usage-threshold-provenance]
 reviewed_revision: "git:43dad991f214a9afdc50524cf2b7f32c22ae46a1"
 status: active

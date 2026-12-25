@@ -35,16 +35,19 @@ construct capability evidence from guesses, or launch a Judge or subagent for or
 
 ## Project Skill choices
 
-- Show the complete daily-work list before apply, one Skill per entry with its purpose.
-  Exclude user-setup, project-setup, custom-subagent-create and project-transition from the
-  default; user-setup remains user-scope only.
-- Offer the full supported project catalog for customization, including the three opt-in
-  specialized Skills. Never invent a small individual selection on the user's behalf.
+- Every project Skill is on by default; user-setup remains user-scope only. Show the complete list
+  before apply, one Skill per entry with its purpose, grouped by development, writing and design,
+  knowledge, coordination and management.
+- To turn Skills off, store the exclusion, not the remaining list: `{"mode":"all","excluded":[...]}`
+  for single Skills, `"excluded_groups":[...]` for a whole purpose. Skills added later then turn on
+  by themselves; excluded ones stay off. Use an `individual` list only when the user wants exactly
+  the named Skills, and say that new Skills will not be added to it.
 - If the user customizes Skills during expedited setup, reuse the validated inherited language,
   Wiki and persona as custom answers; ask only about the requested selection.
-- Show dependency closure before apply. Removing a required Skill also requires removing its
-  dependent selections; never silently re-add a Skill the user explicitly excluded.
-- A disabled Wiki excludes the three daily-work knowledge Skills and explains the 15-Skill result.
+- A Skill that needs an excluded Skill is turned off with it; name both before apply. An individual
+  list adds what its Skills need; show that closure before apply. Never silently re-add a Skill the
+  user explicitly excluded.
+- A disabled Wiki also turns off the three knowledge Skills; say so.
 - Show selected Skills and their verified plugin or local delivery. Physical folder count is not
   availability. Selected Skills may route relevant natural-language requests; they do not grant
   file mutation, publication, external delivery, model launches or hook consent.
@@ -70,7 +73,7 @@ Do not ask about these:
 - Never write a consumer harness into the Hive source workspace.
 - Never activate an optional Skill without explicit approval.
 - Never activate a Skill whose consent payload or digest fails validation.
-- Never claim persistent completion, subagents, or usage enforcement when the selected host does not expose the required capability.
+- Never claim persistent completion, subagents, or the automatic work limit when the selected host does not expose the required capability.
 - Never silently switch from a host-native, explicitly selected external, or legacy-pinned owner to another orchestration layer.
 - Never offer or install data-integrity hooks without a supported host-native hook surface and exact user consent, or while an explicit external compatibility owner is active.
 - Never treat `best-effort`, `unsupported`, or `unverified` as supported.

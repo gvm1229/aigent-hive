@@ -1,6 +1,7 @@
 //! Recoverable, scope-bound writes for one confirmed monitor activation.
 use super::super::{error, serialize, AdapterError, Configuration, PinnedTarget, CONFIG, STATE};
 use super::{digest, root_identity, Binding};
+use crate::user_install::backup::{quarantine, Quarantined};
 use crate::user_install::{
     host_policy_mode, inspect_setup_write_claim, read_user_setup_file, recover_user_setup_file,
     replace_user_setup_file, setup_file_mode,
@@ -517,6 +518,76 @@ impl<'a> Store<'a> {
         )
         .map_err(AdapterError::Conflict)
     }
+}
+
+/// Upgrade contract U4: activation records this build cannot read (an older Hive bound them to
+/// another root identity, or they are damaged) never block turning the monitor on, off or
+/// removing it. Each gets a verified backup and moves to `.hive/quarantine/`; its consent is
+/// never reused. The caller holds `control.lock`.
+///
+/// Nothing moves while an interrupted write of the monitor's own files is open: those files may
+/// be half written, so the normal checks keep refusing. A record that cannot be moved stays in
+/// place for the same reason.
+pub(super) fn set_aside_unreadable(root: &PinnedTarget) -> Vec<Quarantined> {
+    let store = Store {
+        root,
+        expected: None,
+    };
+    let (Ok(record), Ok(intent)) = (store.read(PATH, LIMIT), store.read(WRITE, LIMIT)) else {
+        return Vec::new();
+    };
+    let record_failure = record
+        .as_deref()
+        .and_then(|bytes| store.parse_record(bytes).err());
+    let intent_failure = intent
+        .as_deref()
+        .and_then(|bytes| store.parse_intent(bytes).err());
+    if record_failure.is_none() && intent_failure.is_none() {
+        return Vec::new();
+    }
+    // The two record files themselves are the only writes that may be discarded.
+    let open_elsewhere = intent.as_deref().is_some_and(|bytes| {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .is_ok_and(|value| value["path"].as_str().is_some_and(|path| path != PATH))
+    });
+    let claimed = [CONFIG, STATE, PATH, WRITE].iter().any(|path| {
+        !matches!(
+            inspect_setup_write_claim(root.target_dir(), Path::new(path), LIMIT),
+            Ok(None)
+        )
+    });
+    if open_elsewhere || claimed {
+        return Vec::new();
+    }
+    let reason = record_failure
+        .as_ref()
+        .or(intent_failure.as_ref())
+        .map_or(
+            "unreadable monitor activation record",
+            AdapterError::message,
+        )
+        .to_owned();
+    // The write record goes first: it names the activation record's bytes.
+    let mut paths = Vec::new();
+    if intent.is_some() {
+        paths.push(WRITE);
+    }
+    if record_failure.is_some() {
+        paths.push(PATH);
+    }
+    let mut moved = Vec::new();
+    for path in paths {
+        match quarantine(
+            root.target_dir(),
+            Path::new(path),
+            "monitor_activation",
+            &reason,
+        ) {
+            Ok(item) => moved.extend(item),
+            Err(_) => break,
+        }
+    }
+    moved
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -1090,5 +1161,108 @@ mod tests {
         assert_eq!(result["activation_retirement"], "pending");
         assert_eq!(root.read_required(Path::new(STATE), 65536).unwrap(), after);
         assert_eq!(std::fs::read(claimed).unwrap(), b"outside state change");
+    }
+
+    /// A record as 0.14.0 to 0.17.0-test.14 wrote it: bound to the older root identity.
+    fn old_format_record(root: &PinnedTarget, approval: String, phase: Phase) -> Vec<u8> {
+        let mut old = record(root, approval);
+        old.binding.root_identity_digest = sha256_digest(b"monitor-root-v1");
+        old.phase = phase;
+        old.completed_at = (phase == Phase::Complete).then_some(2);
+        serialize(&old).unwrap()
+    }
+
+    fn plant(root: &PinnedTarget, path: &str, bytes: &[u8]) {
+        replace_user_setup_file(root.target_dir(), Path::new(path), None, Some(bytes)).unwrap();
+    }
+
+    fn turn_off(root: &PinnedTarget) -> Result<serde_json::Value, AdapterError> {
+        super::super::super::transition::disable(
+            root,
+            |_, _| Ok(json!({"removed":true})),
+            Duration::ZERO,
+        )
+    }
+
+    /// OV170-250 MA-1 and MA-2: an old record, finished or not, never blocks the monitor and
+    /// its exact bytes stay in quarantine and in the backup.
+    #[test]
+    fn old_format_activation_records_are_set_aside_by_enable_disable_and_removal() {
+        for phase in [Phase::Checking, Phase::Complete] {
+            for route in ["enable", "disable", "remove"] {
+                let (temp, root, approval) = super::super::runner::tests::fixture();
+                let old = old_format_record(&root, approval.clone(), phase);
+                plant(&root, PATH, &old);
+                assert!(Store::open(&root).is_err());
+                let moved = match route {
+                    "enable" => {
+                        let result =
+                            super::super::runner::tests::activate_fixture(&root, &approval)
+                                .unwrap();
+                        assert_eq!(result["activation"], "verified");
+                        let saved = Store::open(&root).unwrap().1.unwrap();
+                        assert_ne!(saved.operation_id, "a".repeat(64), "a new operation");
+                        result["quarantined"].clone()
+                    }
+                    "disable" => {
+                        let result = turn_off(&root).unwrap();
+                        assert_eq!(result["activation_retirement"], "not-needed", "{result}");
+                        result["quarantined"].clone()
+                    }
+                    _ => {
+                        let choice =
+                            super::super::super::inspect_saved_choice(temp.path()).unwrap();
+                        drop(
+                            super::super::super::quiesce_for_uninstall(
+                                temp.path(),
+                                &choice,
+                                "remove-a",
+                            )
+                            .unwrap(),
+                        );
+                        assert!(!temp.path().join(PATH).exists());
+                        continue;
+                    }
+                };
+                assert_eq!(moved.as_array().unwrap().len(), 1, "{moved}");
+                assert_eq!(moved[0]["path"], PATH);
+                let target = moved[0]["moved_to"].as_str().unwrap();
+                assert!(target.starts_with(".hive/quarantine/"), "{target}");
+                assert_eq!(std::fs::read(temp.path().join(target)).unwrap(), old);
+                assert!(moved[0]["backup"].is_string());
+            }
+        }
+    }
+
+    /// A write record of the activation record itself is discarded with it.
+    #[test]
+    fn an_old_write_record_of_the_activation_record_is_set_aside_too() {
+        let (temp, root, approval) = super::super::runner::tests::fixture();
+        let old = old_format_record(&root, approval, Phase::Checking);
+        let mut write = intent(&root, PATH, None, &old);
+        write.root_identity = sha256_digest(b"monitor-root-v1");
+        plant(&root, PATH, &old);
+        save_intent(&root, &write);
+        let result = turn_off(&root).unwrap();
+        assert_eq!(result["quarantined"].as_array().unwrap().len(), 2);
+        assert!(!temp.path().join(PATH).exists());
+        assert!(!temp.path().join(WRITE).exists());
+    }
+
+    /// OV170-250 MA-3: an open write of the monitor's own files keeps the refusal.
+    #[test]
+    fn an_open_monitor_file_write_keeps_the_unreadable_record_in_place() {
+        for path in [CONFIG, STATE] {
+            let (temp, root, approval) = super::super::runner::tests::fixture();
+            let old = old_format_record(&root, approval.clone(), Phase::Checking);
+            plant(&root, PATH, &old);
+            save_intent(&root, &intent(&root, path, None, b"{}"));
+            let written = std::fs::read(temp.path().join(WRITE)).unwrap();
+            assert!(turn_off(&root).is_err());
+            assert_eq!(std::fs::read(temp.path().join(WRITE)).unwrap(), written);
+            assert!(super::super::runner::tests::activate_fixture(&root, &approval).is_err());
+            assert_eq!(std::fs::read(temp.path().join(PATH)).unwrap(), old);
+            assert!(!temp.path().join(".hive/quarantine").exists());
+        }
     }
 }

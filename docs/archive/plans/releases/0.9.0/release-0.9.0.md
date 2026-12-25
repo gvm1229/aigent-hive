@@ -88,7 +88,7 @@
 - [x] [REL9-010] RAG 50,000 chunk와 `.hivekb` 100 collection·50,000 chunk release profile 재측정·threshold PASS
 - [x] [REL9-011] Codex CLI `0.146.1`의 실제 marketplace·plugin 활성화, structured state
   검증, `hive setup --scope user` dry-run·apply·validate, 실패 되돌리기와 새 Codex session의 자동 CLI
-  탐색 회귀 통과. `0.9.0-test.12` actual clean reinstall·setup·data preservation·Skill·usage guard·persisted
+  탐색 회귀 통과. `0.9.0-test.12` actual clean reinstall·setup·data preservation·Skill·usage monitor·persisted
   Discord 설정 완료. 유지보수자 제공 Windows 증거: 새 Codex session 자동 `hive` 탐색·Discord 실제 전달.
   임시 bridge·호스트 전역 설정 수동 쓰기 0건
 

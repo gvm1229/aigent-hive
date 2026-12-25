@@ -10,8 +10,8 @@ tags: [hooks, knowledge, policy]
 aliases: ["--pin yes", "pinned rules"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/lifetime.rs#sha256:c6c157e69c783bc0d2c3fe861d0ed0900caa496d12af0ac82b66de31e81c0fa6"
-  - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#sha256:1cc877025251b3d9c474bb719c19925d9d4db8793079349e0933dd8adbe597aa"
-  - "repo:crates/hive-cli/src/knowledge/rule_reminder.rs#sha256:32e632ec9944fd5a53048794af31f8c09fbf293785fa06ed18a880e0448aaa3d"
+  - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#sha256:0d8ce82a19132105680afd05d2dcc1458f4e10c8aab1a82b3012e156da280b3d"
+  - "repo:crates/hive-cli/src/knowledge/rule_reminder.rs#sha256:414483b7bd66dd54f25c9d0dab64e1b8002c616ab8fea5c5ee4ff8681ebcb8ea"
   - "repo:crates/hive-wiki/src/store.rs#fn:load_collection_claims#sha256:cfcb9da5f0c5a6569f55c522a50107dfc60c49f9fcc549c6f5c5a16bc2dffa64"
 links: [remember-scope-required]
 reviewed_revision: "git:40d8140c0b35ac36a6a0630fc8ca551e8ed597a7"

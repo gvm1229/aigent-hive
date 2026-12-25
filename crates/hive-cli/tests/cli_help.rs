@@ -1,5 +1,7 @@
 //! Typo suggestions, missing-option examples and help through the real binary.
-use std::{fs, process::Command};
+mod support;
+
+use std::fs;
 
 fn run(arguments: &[&str], language: &str) -> std::process::Output {
     let root = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
@@ -10,7 +12,7 @@ fn run(arguments: &[&str], language: &str) -> std::process::Output {
         format!("interface_language: {language}\n"),
     )
     .unwrap();
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(arguments)
         .current_dir(root.path())
         .env("USERPROFILE", root.path())

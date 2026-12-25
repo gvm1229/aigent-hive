@@ -30,7 +30,7 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 - Bind mutation to exact target, event head, control epoch, request digest, and authenticated
   single-action authority. Ambient session pointers are selectors, never authority.
 - Keep status, cancellation, recovery, and usage control addressable by exact ID without scheduler
-  locks. Emergency cancellation uses its separately authenticated bounded recovery path.
+  locks. Emergency cancel has an authenticated bounded recovery path.
 - Optional host hooks need supported exact events, capability preview, scoped authority, exact
   revision, one-time binding, and explicit approval. A hook never derives authority from transcript,
   current directory, or ambient pointer.
@@ -60,8 +60,9 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 - Reuse a consumer workflow in source only after scope, consent, safety, and conformance review.
   Never copy installed project state or weaken source-root, usage, or mutation boundaries.
 - Apply a Skill rename through the complete current inventory and transitive rename ledger in one
-  reviewed migration. Historical release bases remain immutable.
+  reviewed migration.
 - Load only relevant approved Skills; none for simple questions.
+- Register minimum host versions in `crates/hive-core/src/host_requirements.rs`.
 - New user-facing features go in the fitting sub-function (`harness/subfunctions.toml`);
   cleanup and deletion in Hades.
 
@@ -72,5 +73,5 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 - SQLite and canonical FTS are disposable, rebuilt without models/network (facts cannot live there
   alone). Optional derived vectors use the approved local embedding indexer; its absence never
   affects FTS or canonical knowledge.
-- Exact bilingual source fact pairs: `docs/facts/en/` and `docs/facts/ko/`.
+- Bilingual source fact pairs: `docs/facts/{en,ko}/`.
 - Never use OMX Wiki or consumer `.hive/knowledge/` as source knowledge.

@@ -11,7 +11,7 @@ aliases: [overhaul-baseline]
 sources:
   - "repo:docs/research/overhaul/OVX-001.md#sha256:a915958a3ba29cede7f163a2bf3b7ddb1bb4a3225e856427d67c8fe89943e55b"
   - "repo:docs/research/overhaul/OVX-002.md#sha256:9d142f8151f828020262bfad89a34f41e989435ec7c3e60ef26e16be1c4681a7"
-  - "repo:docs/research/overhaul/OVX-004.md#sha256:32b2ddcd2538fb0beae217e5ff27d94fe450abf26f27153d94447b796a19b821"
+  - "repo:docs/research/overhaul/OVX-004.md#sha256:de5b278e1e4d9924318dd4804e0299d9a0f5a780cf93810186072a28bf885c69"
 links: []
 reviewed_revision: "git:52a1aec50a92ea4a4647871304487a5c9ba2f3b4"
 status: active

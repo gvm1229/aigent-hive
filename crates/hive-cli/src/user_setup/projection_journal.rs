@@ -418,7 +418,7 @@ mod tests {
             std::fs::Permissions::from_mode(0o640),
         )
         .unwrap();
-        let new = PathBuf::from(".agents/skills/usage-guard/SKILL.md");
+        let new = PathBuf::from(".agents/skills/usage-monitor/SKILL.md");
         projection.changes.push(ProjectionChange {
             path: new.clone(),
             before: None,
@@ -813,7 +813,7 @@ mod tests {
     #[test]
     fn cleanup_resumes_after_a_retired_skill_file_was_already_removed() {
         let (temp, root, store, progress, _) = fixture();
-        let relative = Path::new(".agents/skills/usage-guard/SKILL.md");
+        let relative = Path::new(".agents/skills/usage-monitor/SKILL.md");
         replace_user_setup_file(&root, relative, None, Some(b"old skill")).unwrap();
         let projection = AppliedProjection {
             changes: vec![ProjectionChange {

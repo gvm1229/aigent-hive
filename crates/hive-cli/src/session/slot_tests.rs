@@ -52,7 +52,7 @@ pub(in crate::session) fn repo() -> Repo {
     fs::create_dir_all(home.join(".hive/config")).unwrap();
     fs::write(
         home.join(".hive/config/user-setup.yml"),
-        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: true\n  mode: auto\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
     )
     .unwrap();
     Repo {
@@ -333,11 +333,11 @@ fn slots_total_three_across_worktrees() {
     assert_eq!(code(&second), "hive.slot-full", "{second}");
 }
 
-/// Rewrite the fixture's user setup with another usage mode and an optional worker limit.
-pub(in crate::session) fn user_setup(repo: &Repo, mode: &str, worker_limit: &str) {
+/// Rewrite the fixture's user setup with an optional worker limit.
+pub(in crate::session) fn user_setup(repo: &Repo, worker_limit: &str) {
     fs::write(
         repo.home.join(".hive/config/user-setup.yml"),
-        format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_guard:\n  enabled: true\n  mode: {mode}\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),
+        format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),
     )
     .unwrap();
 }
@@ -359,7 +359,7 @@ fn claim_until_refused(repo: &Repo, most: usize) -> Vec<String> {
 #[test]
 fn the_worker_limit_setting_bounds_the_claims() {
     let repo = repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 2\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 2\n");
     repo.takeover(TEST_SESSION, 0, false);
     let codes = claim_until_refused(&repo, 5);
     assert_eq!(
@@ -379,57 +379,18 @@ fn the_worker_limit_setting_bounds_the_claims() {
 /// OV170-187: a number above 3 still stops at the slots `auto` allows now (3 at most), and
 /// "no limit" claims exactly up to that number.
 #[test]
-fn usage_protection_allowed_slots_cap_a_larger_setting() {
+fn usage_monitor_allowed_slots_cap_a_larger_setting() {
     for setting in [
         "worker_limit:\n  mode: custom\n  count: 5\n",
         "worker_limit:\n  mode: unlimited\n",
     ] {
         let repo = repo();
-        user_setup(&repo, "auto", setting);
+        user_setup(&repo, setting);
         repo.takeover(TEST_SESSION, 0, false);
         let codes = claim_until_refused(&repo, 6);
         assert_eq!(codes.len(), 4, "{setting}: {codes:?}");
         assert_eq!(codes[3], "hive.slot-usage-limit", "{setting}: {codes:?}");
     }
-}
-
-/// OV170-187: `hard-cap` gives no `auto` number and keeps its fixed 3 (design test 18): a
-/// larger setting or "no limit" stops there, a smaller setting stops earlier.
-#[test]
-fn hard_cap_keeps_its_fixed_three_under_any_setting() {
-    for (setting, codes) in [
-        (
-            "worker_limit:\n  mode: custom\n  count: 4\n",
-            &["hive.slot-claimed"; 3][..],
-        ),
-        (
-            "worker_limit:\n  mode: unlimited\n",
-            &["hive.slot-claimed"; 3][..],
-        ),
-        (
-            "worker_limit:\n  mode: custom\n  count: 2\n",
-            &["hive.slot-claimed"; 2][..],
-        ),
-    ] {
-        let repo = repo();
-        user_setup(&repo, "hard-cap", setting);
-        repo.takeover(TEST_SESSION, 0, false);
-        let got = claim_until_refused(&repo, 6);
-        assert_eq!(&got[..got.len() - 1], codes, "{setting}: {got:?}");
-        let last = got.last().unwrap();
-        let expected = if codes.len() == 2 {
-            "hive.slot-full"
-        } else {
-            "hive.slot-usage-limit"
-        };
-        assert_eq!(last, expected, "{setting}: {got:?}");
-    }
-    let repo = repo();
-    user_setup(&repo, "hard-cap", "worker_limit:\n  mode: unlimited\n");
-    let home = repo.home.to_str().unwrap();
-    let status = run_at("status", &repo.main, &["--user-root", home], *START);
-    assert_eq!(status["data"]["worker_limit"]["setting"], "unlimited");
-    assert_eq!(status["data"]["capacity"], u8::MAX);
 }
 
 /// OV170-187: a setup without the answer keeps 3; a project can lower the user's limit but
@@ -443,7 +404,7 @@ fn an_older_setup_keeps_three_and_a_project_only_lowers_it() {
     assert_eq!(codes[3], "hive.slot-full");
 
     let repo = self::repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 3\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 3\n");
     let answers = repo.main.join(".hive/setup-answers.yml");
     fs::write(&answers, "worker_limit:\n  mode: unlimited\n").unwrap();
     repo.takeover(TEST_SESSION, 0, false);
@@ -657,19 +618,216 @@ fn row_three_recovery_follows_the_table() {
     assert_eq!(repo.slot_count(), 1);
 }
 
-/// OV170-240 A4: a refused reservation is the one place that tells an agent to relay usage.
+/// OV170-329: a claim without any measurement succeeds with the label. Only the desktop app, whose
+/// agent has the tool, is told how to hand Hive a value; no terminal hears of `get_usage`.
 #[test]
-fn an_unmeasured_claim_says_how_to_relay_usage() {
+fn an_unmeasured_claim_goes_on_with_the_label() {
     let repo = repo();
     repo.takeover(TEST_SESSION, 0, false);
-    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-guard")).unwrap();
-    let refused = repo.claim(1, "t-1");
-    assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
-    let next = refused["next_action"].as_str().unwrap();
-    assert!(
-        next.contains("get_usage") && next.contains("hive usage relay"),
-        "{next}"
-    );
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
+    for (task, desktop) in [("t-1", true), ("t-2", false)] {
+        let shell = crate::usage_control::ClaudeShell {
+            session: Some("another-session".to_owned()),
+            desktop,
+        };
+        let claimed = crate::usage_control::from_shell(Some(shell), || repo.claim(1, task));
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        assert_eq!(claimed["data"]["report_label"], "usage unconfirmed");
+        let message = claimed["message"].as_str().unwrap();
+        assert!(message.starts_with("usage unconfirmed: "), "{message}");
+        let next = claimed["data"]["measure_usage"].as_str();
+        assert_eq!(
+            next.is_some_and(|next| next.contains("hive usage relay")),
+            desktop
+        );
+        assert_eq!(claimed.to_string().contains("get_usage"), desktop);
+    }
+}
+
+fn store_user_reading(repo: &Repo, age: u64, five_hour: f64, weekly: f64) {
+    use crate::usage_tools::reading::{write, Limit, ToolReading};
+    let now = super::now();
+    let stored = ToolReading::new("claude", "claude-statusline", now - age)
+        .with_limit(Limit::FiveHour, five_hour, now + 3 * 3_600)
+        .with_limit(Limit::Weekly, weekly, now + 86_400);
+    assert!(write(&repo.home, &stored, now).unwrap());
+}
+
+/// OV170-329 defect C: a session with hooks off is judged by the user's newest reading. A healthy
+/// one lets it claim as measured, one past the line refuses it until the user says to go ahead,
+/// and a stale one above the line is unknown.
+#[test]
+fn a_session_without_its_own_reading_uses_the_users_newest_one() {
+    for (age, five_hour, weekly, expected) in [
+        (0, 99.0, 100.0, "hive.usage-allowed"),
+        (14 * 60, 99.0, 100.0, "hive.usage-allowed"),
+        (16 * 60, 99.0, 100.0, "hive.usage-observation-warning"),
+        (0, 80.0, 3.0, "hive.usage-auto-weekly-floor"),
+        (3_600, 80.0, 3.0, "hive.usage-auto-weekly-floor"),
+    ] {
+        let repo = repo();
+        repo.takeover(TEST_SESSION, 0, false);
+        fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
+        store_user_reading(&repo, age, five_hour, weekly);
+        let mut answer = repo.claim(1, "t-1");
+        if expected.starts_with("hive.usage-auto") {
+            assert_eq!(code(&answer), expected, "{answer}");
+            crate::usage_monitor::reminder::continue_for_test(
+                &repo.home,
+                TEST_SESSION,
+                false,
+                super::now(),
+            );
+            answer = repo.claim(1, "t-1");
+            assert_eq!(answer["data"]["usage_code"], "hive.usage-user-go-ahead");
+        } else {
+            assert_eq!(answer["data"]["usage_code"], expected, "{answer}");
+        }
+        assert_eq!(code(&answer), "hive.slot-claimed", "{answer}");
+        assert_eq!(
+            answer["data"]["report_label"].is_string(),
+            expected == "hive.usage-observation-warning"
+        );
+    }
+}
+
+/// OV170-329 defect C, second case: the session's own folder is not `--target`. The value it
+/// relayed from there is found for the claim.
+#[test]
+fn a_claim_finds_the_reading_its_session_sent_from_another_folder() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let relay = |used: u8| {
+        let relayed = crate::usage_control::relay_answer_for_test(
+            elsewhere.path(),
+            &repo.home,
+            TEST_SESSION,
+            1,
+            (10, used),
+            super::now(),
+        );
+        assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+        // Only the session's own copy may answer here.
+        let shared = ".hive/runtime/usage-readings/tools/claude.json";
+        let _ = fs::remove_file(repo.home.join(shared));
+    };
+    relay(10);
+    let claimed = repo.claim(1, "t-1");
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    assert_eq!(claimed["data"]["usage_code"], "hive.usage-allowed");
+    relay(99);
+    let refused = repo.claim(1, "t-2");
+    assert_eq!(code(&refused), "hive.usage-auto-weekly-floor", "{refused}");
+}
+
+/// OV170-329: a refill (reset ticket) keeps the reset time. Through `hive usage relay`: 3% left
+/// refuses the claim and the full limit relayed later lets it start, also when another session of the
+/// user relayed it and that was more than 15 minutes ago.
+#[test]
+fn a_refill_with_the_same_reset_lets_a_relaying_session_claim_again() {
+    for (other, low_age, full_age, expected) in [
+        (false, 60, 0, "hive.usage-allowed"),
+        (true, 3_600, 60, "hive.usage-allowed"),
+        (true, 3_600, 1_200, "hive.usage-observation-warning"),
+    ] {
+        let repo = repo();
+        repo.takeover(TEST_SESSION, 0, false);
+        fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
+        let now = super::now();
+        let relay = |session: &str, left: u8, age: u64| {
+            let relayed = crate::usage_control::relay_answer_until_for_test(
+                &repo.main,
+                &repo.home,
+                session,
+                1,
+                (10, 100 - left),
+                (now - age, now + 3 * 3_600),
+            );
+            assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+        };
+        relay(TEST_SESSION, 3, low_age);
+        let refused = repo.claim(1, "t-1");
+        assert_eq!(code(&refused), "hive.usage-auto-weekly-floor", "{refused}");
+        relay(if other { "another" } else { TEST_SESSION }, 100, full_age);
+        let claimed = repo.claim(1, "t-1");
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        assert_eq!(claimed["data"]["usage_code"], expected, "{claimed}");
+    }
+}
+
+/// OV170-329 defect D: without `--user-root` a claim reads the signed-in user's setup, so every
+/// host selected there works in a project whose primary host is another one.
+#[test]
+fn a_claim_without_user_root_uses_the_signed_in_users_setup() {
+    let repo = repo();
+    fs::write(
+        repo.main.join(".hive/config/harness.toml"),
+        crate::usage_control::test_installed_config("codex", true, false),
+    )
+    .unwrap();
+    let pid = pid();
+    let session = ["--host", "claude", "--session-id", TEST_SESSION];
+    let run = |action: &str, more: &[&str]| {
+        let words = [&session[..], more].concat();
+        run_at(action, &repo.main, &words, *START)
+    };
+    let claim = |task: &str| {
+        run(
+            "claim",
+            &["--process-id", "1", "--generation", "1", "--task", task],
+        )
+    };
+    crate::usage_control::set_default_user_root(Some(repo.home.clone()));
+    let taken = run("takeover", &["--process-id", &pid, "--generation", "0"]);
+    assert_eq!(taken["exit_code"], 0, "{taken}");
+    let claimed = claim("t-1");
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    assert_eq!(claimed["data"]["usage_code"], "hive.usage-allowed");
+    let ticket = &claimed["data"]["ticket"];
+    let updated = repo.with_ticket("update", ticket, &["--model", "claude-sonnet-5-5"]);
+    assert_eq!(code(&updated), "hive.slot-updated", "{updated}");
+    // A host the user did not select stays refused, in words that say so.
+    let setup = repo.home.join(".hive/config/user-setup.yml");
+    let text = fs::read_to_string(&setup).unwrap();
+    fs::write(&setup, text.replace("  - claude\n", "  - codex\n")).unwrap();
+    let refused = claim("t-2");
+    crate::usage_control::set_default_user_root(None);
+    assert_eq!(refused["exit_code"], 3, "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("does not select it"), "{message}");
+    assert_eq!(repo.slot_count(), 1);
+}
+
+/// OV170-246 (decision D6): a terminal session that nothing can measure reserves its slots with
+/// one notice, and the worker limit still refuses the fourth.
+#[test]
+fn an_unmeasurable_terminal_claims_up_to_the_worker_limit_with_one_notice() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
+    let shell = crate::usage_control::ClaudeShell {
+        session: Some(TEST_SESSION.to_owned()),
+        desktop: false,
+    };
+    crate::usage_control::from_shell(Some(shell), || {
+        for (index, task) in ["t-1", "t-2", "t-3"].into_iter().enumerate() {
+            let claimed = repo.claim(1, task);
+            assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+            assert_eq!(
+                claimed["data"]["usage_code"],
+                "hive.usage-observation-warning"
+            );
+            let notice = claimed["data"]["unmeasured_notice"].as_str();
+            assert_eq!(notice.is_some(), index == 0, "{claimed}");
+            let message = claimed["message"].as_str().unwrap();
+            assert_eq!(message.contains("cannot be measured"), index == 0);
+        }
+        let refused = repo.claim(1, "t-4");
+        assert_eq!(code(&refused), "hive.slot-full", "{refused}");
+        assert_eq!(repo.slot_count(), 3);
+    });
 }
 
 /// OV170-240: a reservation returned as `never-started` ran nothing, so the task is claimed again
@@ -784,8 +942,8 @@ fn row_four_a_late_notice_for_a_trimmed_task_starts_nothing() {
     assert_eq!(repo.slot_count(), 0);
 }
 
-/// Every claim goes through the automatic check (OV170-172): without a measurement nothing is
-/// reserved; a reservation spends one `slot` permit, a retry one `retry` permit.
+/// Every claim goes through the automatic check (OV170-172): with a limit past the line nothing
+/// is reserved; a reservation spends one `slot` permit, a retry one `retry` permit.
 #[test]
 fn claims_pass_the_automatic_check_and_retries_are_bounded() {
     let repo = repo();
@@ -801,9 +959,13 @@ fn claims_pass_the_automatic_check_and_retries_are_bounded() {
             }
         }
     }
-    let unmeasured = repo.claim(1, "t-1");
-    assert_eq!(unmeasured["exit_code"], 3, "{unmeasured}");
-    assert!(code(&unmeasured).starts_with("hive.usage-"), "{unmeasured}");
+    write_test_capture(
+        &repo.main,
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 1.0, 120)],
+    );
+    let held = repo.claim(1, "t-1");
+    assert_eq!(held["exit_code"], 3, "{held}");
+    assert_eq!(code(&held), "hive.usage-auto-weekly-floor", "{held}");
     assert_eq!(repo.slot_count(), 0);
     write_test_capture(&repo.main, HEALTHY);
     let claimed = repo.claim(1, "t-1");
@@ -1169,10 +1331,10 @@ fn context_readings_never_create_a_hive_project() {
 /// The short limit is low and resets in two hours at a matching pace: `small-only`, 2 slots.
 const SMALL_ONLY_TWO: &[(&str, u32, f64, u64)] =
     &[("session", 300, 35.0, 120), ("weekly", 10_080, 80.0, 120)];
-/// The short limit runs out before its reset: `small-only`, 1 slot. 20% left is also the
-/// `hard-cap` stop point, which `auto` never applies.
+/// The short limit runs out before its reset: `small-only`, 1 slot. 25% left is still
+/// above the saved 20% threshold.
 const SMALL_ONLY_ONE: &[(&str, u32, f64, u64)] =
-    &[("session", 300, 20.0, 200), ("weekly", 10_080, 80.0, 120)];
+    &[("session", 300, 25.0, 200), ("weekly", 10_080, 80.0, 120)];
 
 fn small(repo: &Repo, task: &str, more: &[&str]) -> Value {
     let mut extra = vec!["--size", "small"];
@@ -1237,8 +1399,8 @@ fn thirteen_a_third_claim_is_refused_when_two_slots_are_allowed() {
 #[test]
 fn fourteen_running_workers_keep_their_slots_when_the_allowed_number_drops() {
     let repo = repo();
-    // A worker limit above 3, so only usage protection holds the claims back.
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    // A worker limit above 3, so only the usage monitor holds the claims back.
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     let mut tickets = Vec::new();
     for task in ["r-1", "r-2", "r-3"] {
@@ -1353,66 +1515,41 @@ fn sixteen_tier_bias_lowers_easy_tasks_and_defers_hard_ones() {
     );
 }
 
-/// Test 18: `hard-cap` gives no `auto` bundle, so size, tier and per-model limits are not
-/// applied and the fixed 3 holds (the slot count itself is in
-/// `hard_cap_keeps_its_fixed_three_under_any_setting`).
+/// Tests 24 and 65, changed by OV170-329: in the terminal (status line only) no Claude model's own
+/// limit can be read. Unknown is no reason to refuse, so one model may hold every slot.
 #[test]
-fn eighteen_hard_cap_applies_no_auto_size_tier_or_model_limit() {
-    let repo = repo();
-    user_setup(&repo, "hard-cap", "");
-    write_test_capture(&repo.main, SMALL_ONLY_TWO);
-    repo.takeover(TEST_SESSION, 0, false);
-    for task in ["h-1", "h-2", "h-3"] {
-        let claimed = repo.claim_from(
-            &repo.main,
-            1,
-            task,
-            &[
-                "--hard",
-                "--difficulty",
-                "standard",
-                "--model",
-                "claude-model-a",
-            ],
-        );
-        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
-        assert_eq!(claimed["data"]["difficulty"], "standard");
-        assert_eq!(claimed["data"]["report"], Value::Null);
-    }
-    let fourth = repo.claim(1, "h-4");
-    assert_eq!(code(&fourth), "hive.slot-full", "{fourth}");
-}
-
-/// Tests 24 and 65: in the terminal (status line only) no Claude model's own limit can be read,
-/// so a model family holds at most 2 of the 3 slots, whatever alias names it; the third goes to
-/// another tier's model.
-#[test]
-fn sixty_five_a_model_with_an_unknown_own_limit_holds_two_slots() {
+fn sixty_five_a_model_with_an_unknown_own_limit_has_no_cap() {
     let repo = repo();
     repo.takeover(TEST_SESSION, 0, false);
-    let model = |task: &str, model: &str| {
-        repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", model])
-    };
-    for (task, name) in [("m-1", "claude-opus-5-5"), ("m-2", "opus")] {
-        let claimed = model(task, name);
+    for (task, name) in [
+        ("m-1", "claude-opus-5-5"),
+        ("m-2", "opus"),
+        ("m-3", "claude-opus-5-5"),
+    ] {
+        let claimed = repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", name]);
         assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
     }
-    let third = model("m-3", "claude-opus-5-5");
-    assert_eq!(code(&third), "hive.slot-model-limit", "{third}");
-    assert!(
-        third["message"].as_str().unwrap().contains("unknown"),
-        "{third}"
-    );
-    assert_eq!(repo.slot_count(), 2);
-    let other = model("m-3", "claude-sonnet-5-5");
-    assert_eq!(code(&other), "hive.slot-claimed", "{other}");
 }
 
 /// Relay a plentiful desktop answer whose `Weekly · Fable` limit is `fable_used` percent used,
 /// with no local measurement, and return the claim answers for Fable and for Opus.
 fn claim_with_fable_limit(fable_used: u8) -> (Value, Value) {
+    let repo = repo_with_fable_limit(fable_used);
+    let claim = |task: &str, model: &str| {
+        repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", model])
+    };
+    (
+        claim("f-1", "claude-fable-5-2"),
+        claim("o-1", "claude-opus-5-5"),
+    )
+}
+
+fn repo_with_fable_limit(fable_used: u8) -> Repo {
     let repo = repo();
-    repo.takeover(TEST_SESSION, 0, false);
+    // The owner names the process that relayed, as an orchestrator session does.
+    let owner = ["--host", "claude", "--session-id", TEST_SESSION];
+    let words = [&owner[..], &["--process-id", "1", "--generation", "0"]].concat();
+    run_at("takeover", &repo.main, &words, *START);
     forget_local_measurement(&repo);
     let relayed = crate::usage_control::relay_model_answer_for_test(
         &repo.main,
@@ -1422,13 +1559,7 @@ fn claim_with_fable_limit(fable_used: u8) -> (Value, Value) {
         super::now(),
     );
     assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
-    let claim = |task: &str, model: &str| {
-        repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", model])
-    };
-    (
-        claim("f-1", "claude-fable-5-2"),
-        claim("o-1", "claude-opus-5-5"),
-    )
+    repo
 }
 
 /// Test 24a: where per-model limits are read (the desktop relay's `Weekly · <model>`), their
@@ -1455,12 +1586,73 @@ fn twenty_five_a_tight_model_limit_defers_that_model_only() {
     assert_eq!(code(&opus), "hive.slot-claimed", "{opus}");
 }
 
+/// OV170-329 defect A: a measured tight model limit offers the user's go-ahead, obeys it for this
+/// session until that limit resets, and asks about paid usage once the limit is used up.
+/// Defect B: `update --model` decides the same way.
+#[test]
+fn a_tight_model_limit_follows_the_users_word_in_claim_and_update() {
+    let go_on = |repo: &Repo, session: &str, paid: bool, at: u64| {
+        crate::usage_monitor::reminder::continue_for_test(&repo.home, session, paid, at);
+    };
+    let repo = repo_with_fable_limit(97);
+    let home = repo.home.to_str().unwrap().to_owned();
+    let fable = ["--size", "large", "--model", "claude-fable-5-2"];
+    let refused = repo.claim_from(&repo.main, 1, "f-1", &fable);
+    assert_eq!(code(&refused), "hive.slot-model-limit", "{refused}");
+    let next = refused["next_action"].as_str().unwrap();
+    let command = format!("hive usage monitor continue --session {TEST_SESSION}");
+    assert!(next.contains(&command), "{next}");
+    let other = repo.claim_from(&repo.main, 1, "o-1", &["--model", "claude-opus-5-5"]);
+    let ticket = &other["data"]["ticket"];
+    let update =
+        |model: &str| repo.with_ticket("update", ticket, &["--model", model, "--user-root", &home]);
+    let refused = update("claude-fable-5-2");
+    assert_eq!(code(&refused), "hive.slot-model-limit", "{refused}");
+    let slot = &other["data"]["slot"];
+    assert_eq!(task_record(&repo, slot)["model"], "claude-opus-5-5");
+    assert_eq!(code(&update("claude-sonnet-5-5")), "hive.slot-updated");
+    // Another session's word changes nothing here.
+    go_on(&repo, "another", false, super::now());
+    assert_eq!(code(&update("fable")), "hive.slot-model-limit");
+    go_on(&repo, TEST_SESSION, false, super::now());
+    let claimed = repo.claim_from(&repo.main, 1, "f-1", &fable);
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    assert_eq!(code(&update("claude-fable-5-2")), "hive.slot-updated");
+
+    // Used up: the plain word is not enough; the answer about paid usage is.
+    let repo = repo_with_fable_limit(100);
+    let claim = || repo.claim_from(&repo.main, 1, "f-1", &fable);
+    let refused = claim();
+    assert!(refused.to_string().contains("paid-ok"), "{refused}");
+    go_on(&repo, TEST_SESSION, false, super::now());
+    assert_eq!(code(&claim()), "hive.slot-model-limit");
+    go_on(&repo, TEST_SESSION, true, super::now());
+    assert_eq!(code(&claim()), "hive.slot-claimed");
+}
+
+/// The go-ahead for a model limit lasts until that limit's own reset, not only the 5-hour one.
+#[test]
+fn a_go_ahead_covers_a_model_limit_until_its_reset() {
+    let repo = repo();
+    let now = super::now();
+    let limit = ModelLimit {
+        key: "claude:fable".to_owned(),
+        resets_at: now + 86_400,
+        used_up: false,
+    };
+    let may = |at: u64| session_choice::model_may_start(Some(&repo.home), TEST_SESSION, &limit, at);
+    assert!(!may(now), "the refusal notes the limit");
+    crate::usage_monitor::reminder::continue_for_test(&repo.home, TEST_SESSION, false, now);
+    assert!(may(now) && may(now + 20 * 3_600));
+    assert!(!may(now + 86_401));
+}
+
 /// Test 70 (changed by OV170-244): a session whose only measurement is a plentiful relay claims
 /// 3 slots, as the same values measured locally do, and the fourth is refused.
 #[test]
 fn seventy_a_relayed_session_claims_three_slots_like_a_local_one() {
     let repo = repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     forget_local_measurement(&repo);
     let relayed = crate::usage_control::relay_answer_for_test(
@@ -1483,7 +1675,7 @@ fn seventy_a_relayed_session_claims_three_slots_like_a_local_one() {
         ]
     );
     let repo = self::repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     // Ninety percent left on both limits, as the relay said, measured by the status line.
     write_test_capture(
@@ -1550,7 +1742,7 @@ fn the_dashboard_settings_are_validated_with_the_discord_switch() {
     let path = repo.home.join(".hive/config/user-setup.yml");
     let text = fs::read_to_string(&path).unwrap();
     let parsed = crate::user_setup::parse_and_validate_installed_config(text.as_bytes()).unwrap();
-    let discord = parsed.usage_guard.discord;
+    let discord = parsed.usage_monitor.discord;
     assert_eq!(
         discord.dashboard,
         Some(crate::user_setup::DiscordDashboardSwitch::On)
@@ -1570,4 +1762,58 @@ fn the_dashboard_settings_are_validated_with_the_discord_switch() {
         )
         .replace("    default_channel_id: \"200000000000000009\"\n", "");
     assert!(crate::user_setup::parse_and_validate_installed_config(off.as_bytes()).is_err());
+}
+
+/// OV170-312: a slot is a worker's, so claim refuses a tier 1 model and reserves nothing.
+#[test]
+fn claim_refuses_a_tier_1_model() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let table = hive_core::model_table::ModelTable::parse(
+        br#"schema_version = 1
+serial = 1
+published = "2026-12-16"
+expires = "2027-04-15"
+key_id = "mt-test-a"
+
+[roles]
+orchestrator = { tier = 2, effort = "high" }
+worker = { tier = 2, effort = "medium" }
+advisor = { tier = 2, effort = "high" }
+
+[hosts.claude]
+provider = "vendor-a"
+
+[[hosts.claude.models]]
+tier = 1
+name = "Test One"
+model = "test-one"
+efforts = ["medium"]
+
+[[hosts.claude.models]]
+tier = 2
+name = "Test Two"
+model = "test-two"
+efforts = ["medium"]
+"#,
+    )
+    .unwrap();
+    crate::roster_models::TEST_TABLE.set(Some(table));
+    let refused = repo.claim_from(&repo.main, 1, "OV-1", &["--model", "test-one"]);
+    assert_eq!(code(&refused), "hive.slot-model-top-tier", "{refused}");
+    assert!(refused
+        .to_string()
+        .contains("use test-two (tier 2) instead"));
+    let claimed = repo.claim_from(&repo.main, 1, "OV-1", &["--model", "test-two"]);
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    // OV170-329 defect B: `update --model` refuses what claim refuses.
+    let ticket = &claimed["data"]["ticket"];
+    let home = repo.home.to_str().unwrap();
+    let refused = repo.with_ticket(
+        "update",
+        ticket,
+        &["--model", "test-one", "--user-root", home],
+    );
+    assert_eq!(code(&refused), "hive.slot-model-top-tier", "{refused}");
+    crate::roster_models::TEST_TABLE.set(None);
 }

@@ -711,7 +711,7 @@ pub struct UsageReading {
     pub measured_at: u64,
     pub resets_at: Option<u64>,
     /// Official provider recovery signal (Codex, OV170-170); `None` when the provider sends none.
-    pub recovery_signal: Option<crate::usage_guard::RecoverySignal>,
+    pub recovery_signal: Option<crate::usage_policy::RecoverySignal>,
 }
 
 /// Margin above the floor every limit needs before a usage-floor pause resumes, capped at 100
@@ -859,7 +859,7 @@ pub fn usage_resume_with(
                 return waiting("the waited 5-hour limit has no reading after its reset time");
             };
             let confirmed = match reading.recovery_signal {
-                Some(crate::usage_guard::RecoverySignal::Allowed) => true,
+                Some(crate::usage_policy::RecoverySignal::Allowed) => true,
                 Some(_) => false,
                 None => reading.resets_at.is_some_and(|at| at > after),
             };
@@ -885,16 +885,14 @@ pub fn usage_resume_with(
     // OV170-170: where the provider sends an official recovery signal, it decides recovery
     // first. A percentage above the floor does not resume a limit the provider still blocks
     // or reports as unknown.
-    if fresh
-        .iter()
-        .any(|reading| reading.recovery_signal == Some(crate::usage_guard::RecoverySignal::Blocked))
-    {
+    if fresh.iter().any(|reading| {
+        reading.recovery_signal == Some(crate::usage_policy::RecoverySignal::Blocked)
+    }) {
         return waiting("the provider still blocks ordinary usage");
     }
-    if fresh
-        .iter()
-        .any(|reading| reading.recovery_signal == Some(crate::usage_guard::RecoverySignal::Unknown))
-    {
+    if fresh.iter().any(|reading| {
+        reading.recovery_signal == Some(crate::usage_policy::RecoverySignal::Unknown)
+    }) {
         return waiting("the provider's recovery signal is unknown");
     }
     let floors = pause.floors_or_budget(input);
@@ -2860,7 +2858,7 @@ mod tests {
 
     #[test]
     fn official_recovery_signal_decides_usage_resume_first() {
-        use crate::usage_guard::RecoverySignal;
+        use crate::usage_policy::RecoverySignal;
         let input = input();
         let mut run = paused_at_floor(&input, "s", 100);
         run.usage_pause.as_mut().unwrap().resume_not_before = Some(1_000);

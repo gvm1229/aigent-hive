@@ -26,7 +26,7 @@ An existing status-line command keeps running: the connected command is
 `hive usage statusline --host claude --pass-through | <existing command>`, so the
 existing command receives the same input and its output stays the status line.
 `revert` restores the previous value. A rejected capture never changes the status
-line; `hive usage status` and the enforce warning show its reason.
+line; `hive usage status` and the `hive usage check` warning show its reason.
 
 ## Automatic knowledge lookup (Claude Code)
 
@@ -42,15 +42,50 @@ The hook comes with the plugin; it does not change `~/.claude/settings.json`. It
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
 It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses.
 
+## Worker slot check (Claude Code)
+
+The usage monitor hook below first checks new worker sessions, whatever the usage settings are.
+A session registered as the orchestrator (`hive session slot takeover`) starts a worker only with
+the ticket of a claimed slot in its brief; otherwise that one start is refused with the claim
+command, and the turn goes on. A session that writes nothing carries the line
+`hive-slot: read-only` instead. Any other session is never refused; from its fourth start on you
+see a one-line notice. Cloud sessions, plain subagents and proposals you have not accepted do not
+count. Hive stores only the number of starts per session, in the project's slot record, and never
+the brief. A record it cannot read lets the start go on with a notice.
+`HIVE_USAGE_MONITOR_HOOK=off` turns this check off together with the usage hook. Codex encrypts a
+subagent's brief before hooks see it, and Antigravity documents no tool that opens a session, so
+neither has this check.
+
+## Workspace folder answer (Claude Code)
+
+In a folder without a saved answer, the session start hook gives the agent one question: use a
+workspace folder, work in the folder, or treat it as a project. The Claude Code manifest registers
+`hive workspace hook answer --stdin-json` for `PostToolUse` of `AskUserQuestion`, and that hook
+saves the option you pick in `~/.hive/config/folder-workspaces.toml`. It works with the Bash
+sandbox on, because Claude Code runs hooks outside it, and it adds no permission or sandbox
+exception. Any other question, a reworded one or a typed answer is never saved by the hook. If
+saving fails, you get one command to run in your own terminal and are not asked again in that
+session. `HIVE_WORKSPACE_GUARD=off` turns this off with the other workspace hooks.
+
+## Session title mark (Claude Code)
+
+The Claude Code manifest registers `hive session title-hook --stdin-json` for `UserPromptSubmit`.
+When your message starts with `/aigent-hive:orchestrator` or `/orchestrator`, it puts
+`[orchestrator] ` before the session title. Claude Code tells the hook only a title that you or a
+hook set; without one, the title becomes the first line of your request (up to 60 characters) or
+the folder name. It changes nothing else, stores nothing, and any failure leaves the title as it is.
+The Claude desktop app keeps its own title, so there the `orchestrator` Skill asks the session to
+rename itself with the app's tool. Codex and Antigravity hooks cannot set a session name.
+
 ## Antigravity plugin hooks (Antigravity 2.0/Chat, `agy` CLI, Antigravity IDE)
 
 The Antigravity plugin root `hooks.json` registers non-reinvoking lifecycle hooks:
 
 - `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, `hive knowledge rule-reminder --host antigravity --stdin-json`, and `hive run auto-handoff hook --host antigravity --event SessionStart --stdin-json`
-- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (on `invocationNum == 0` only) and `hive usage-guard hook --host antigravity --event PreInvocation --stdin-json`
-- `PreToolUse`: workspace home-folder guard (`write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command`), rule reminder on `ask_question`, and `hive usage-guard hook --host antigravity --event PreToolUse --stdin-json` (`*`)
+- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (on `invocationNum == 0` only) and `hive usage monitor hook --host antigravity --event PreInvocation --stdin-json`
+- `PreToolUse`: workspace home-folder guard (`write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command`), rule reminder on `ask_question`, and `hive usage monitor hook --host antigravity --event PreToolUse --stdin-json` (`*`)
 - `Stop`: `hive run auto-handoff hook --host antigravity --event Stop --stdin-json` saves a handoff record and always answers `{}`. No `Stop` continuation hook is registered under Google Antigravity terms (`OV170-028`).
-- Disable switches: `HIVE_PROJECT_SYNC=off`, `HIVE_WORKSPACE_GUARD=off`, `HIVE_RULE_REMINDER=off`, `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off`, `HIVE_USAGE_GUARD_HOOK=off`, `HIVE_AUTO_HANDOFF=off`. Codex has only the project sync and automatic handoff hooks.
+- Disable switches: `HIVE_PROJECT_SYNC=off`, `HIVE_WORKSPACE_GUARD=off`, `HIVE_RULE_REMINDER=off`, `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off`, `HIVE_USAGE_MONITOR_HOOK=off`, `HIVE_AUTO_HANDOFF=off`. Codex has only the project sync and automatic handoff hooks.
 
 ## Automatic handoff (Claude Code, Codex, Antigravity)
 
@@ -64,17 +99,32 @@ A failure never blocks the turn: one short notice per session. Codex asks you on
 new hooks; until then it saves nothing. To stop it, set `HIVE_AUTO_HANDOFF=off` or disable the
 plugin. Read a record with `hive run auto-handoff show --target <project> [--all]`.
 
-## Usage guard stop (Claude Code)
+## Usage monitor hook (Claude Code)
 
-The Claude Code manifest also registers `hive usage-guard hook --host claude` for
+The Claude Code manifest also registers `hive usage monitor hook --host claude` for
 `UserPromptSubmit` and for every tool (`PreToolUse`). It reads one stored usage reading
 that the plugin's mod or the status line wrote, and `rate_limits` in the hook input when
-Claude Code sends it. With the hard cap, when a guarded limit is at or below its floor, the
-hook denies the tool, blocks the prompt and ends the turn, naming the tool, the limit, the
-reading's age and its source. Such a value counts until that limit resets, because use inside
-one window only grows. A missing reading, or one above the floor and older than 15 minutes,
-means "usage unknown" and never blocks. It stores no prompt or tool input and
-reads no credential. To stop it, set `HIVE_USAGE_GUARD_HOOK=off` or disable the plugin.
+Claude Code sends it. At or below a threshold, prompts and tools go on with a one-line notice.
+Only a call that starts a subagent or another session is judged: when a measured limit is at or
+below its threshold, that one call is refused until the limit resets, and the turn goes on. A
+missing reading lets it start. You decide last: tell the agent to go ahead, and
+`hive usage monitor continue --session <id>` lets this session start more until the reset.
+`hive usage monitor set --automatic-limit off` ends the refusals, `--advice off` the notices. The hook stores no prompt or tool input and
+reads no credential. To stop it, set `HIVE_USAGE_MONITOR_HOOK=off` or disable the plugin.
+
+## Wrap-up reminder (Claude Code)
+
+The Claude Code manifest registers one `PostToolBatch` hook:
+`hive usage monitor remind --host claude --event PostToolBatch --stdin-json`. When a stored usage
+reading reaches a stage the user chose (by default 20% left, 3% left, and used up while work goes
+on), it adds one text for the agent: slow down, save and end the turn, or stop and ask about paid
+usage. It is a request, not a guarantee, and its effect in real sessions is not confirmed yet. The
+hook only adds text: tools, prompts and turns keep working, and any failure answers `{}`. A
+missing or old reading adds nothing. When the user says to go on,
+`hive usage monitor continue --session <id>` keeps the session quiet until its limit resets.
+The sure way to spend nothing is to turn off paid usage in the account (Claude: Settings > Usage).
+Change it with `hive setup --scope user --section usage`; to stop it, set
+`HIVE_WRAP_UP_REMINDER=off`. Codex and Antigravity do not have this hook yet.
 
 ## Message hook setup
 

@@ -73,6 +73,7 @@
     ".agents/skills/knowledge-import/SKILL.md",
     ".agents/skills/knowledge-maintain/SKILL.md",
     ".agents/skills/knowledge-manage/SKILL.md",
+    ".agents/skills/knowledge-manage/references/cloud.md",
     ".agents/skills/knowledge-manage/references/maintenance.md",
     ".agents/skills/knowledge-manage/references/promote.md",
     ".agents/skills/knowledge-manage/references/transfer.md",
@@ -84,6 +85,7 @@
     ".agents/skills/multi-goal/SKILL.md",
     ".agents/skills/orchestrator-cloud/SKILL.md",
     ".agents/skills/orchestrator/SKILL.md",
+    ".agents/skills/orchestrator/references/worker-sessions.md",
     ".agents/skills/overclock/SKILL.md",
     ".agents/skills/poseidon/SKILL.md",
     ".agents/skills/poseidon/references/mediation.md",
@@ -112,8 +114,12 @@
     ".agents/skills/usage-guard/SKILL.md",
     ".agents/skills/usage-guard/references/control.md",
     ".agents/skills/usage-guard/references/sensors.md",
+    ".agents/skills/usage-monitor/SKILL.md",
+    ".agents/skills/usage-monitor/references/control.md",
+    ".agents/skills/usage-monitor/references/sensors.md",
     ".agents/skills/user-setup/SKILL.md",
-    ".agents/skills/verified-workflow/SKILL.md"
+    ".agents/skills/verified-workflow/SKILL.md",
+    ".agents/skills/wrap-up/SKILL.md"
   ],
   "schema_version": 1,
   "schemas": [
@@ -240,8 +246,10 @@
     "ship",
     "team-execution",
     "usage-guard",
+    "usage-monitor",
     "user-setup",
-    "verified-workflow"
+    "verified-workflow",
+    "wrap-up"
   ],
   "templates": [
     ".hive/config/harness.toml"

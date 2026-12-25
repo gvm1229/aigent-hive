@@ -79,7 +79,7 @@ def collect(args: argparse.Namespace) -> dict[str, object]:
         "schema_version": 1,
         "scope": {"target": str(target), "user_root": str(user_root), "host": args.host},
         "inputs": {"installed_version": None, "user_install_validation": None,
-                   "usage_enforcement": None, "skill_projection_names": skill_names(user_root),
+                   "usage_check": None, "skill_projection_names": skill_names(user_root),
                    "hook_preview": None, "flow_start_preview": {
                        "supported": False,
                        "reason": "installed CLI has no flow-start preview option"},
@@ -103,12 +103,12 @@ def collect(args: argparse.Namespace) -> dict[str, object]:
         scratch_user.mkdir()
         session_id = os.environ.get("CODEX_SESSION_ID") or os.environ.get("SESSION_ID")
         if session_id:
-            report["inputs"]["usage_enforcement"] = invoke(
-                command + ["usage", "enforce", "--target", str(scratch_target), "--host", args.host,
+            report["inputs"]["usage_check"] = invoke(
+                command + ["usage", "check", "--target", str(scratch_target), "--host", args.host,
                            "--session-id", session_id, "--process-id", str(os.getpid()),
                            "--user-root", str(scratch_user), "--output", "json"], cwd=target)
         else:
-            report["inputs"]["usage_enforcement"] = {
+            report["inputs"]["usage_check"] = {
                 "supported": False, "reason": "current host session identifier is unavailable"}
     if args.host == "antigravity":
         report["inputs"]["hook_preview"] = {

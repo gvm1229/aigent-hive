@@ -268,8 +268,20 @@ fn home_session_refuses_shell_commands_that_create_items_directly_under_home() {
         "mkdir ~/.cache-tool",
         "ls; cat notes.md",
         "cargo test 2>&1",
+        // A temporary folder written as a variable is outside home (OV170-316).
+        "echo hi > \"$TMPDIR/check.txt\"",
+        "echo hi > \"${TMPDIR}/check.txt\"",
+        "echo hi > %TEMP%\\check.txt",
     ] {
         assert!(run("Bash", allowed).is_none(), "{allowed}");
+    }
+    assert!(run("PowerShell", "Set-Content -Path $env:TEMP\\a.txt -Value x").is_none());
+    for refused in [
+        "echo hi > \"$HOME/newthing\"",
+        "echo hi > ~/newthing",
+        "echo hi > \"$PWD/newthing\"",
+    ] {
+        assert!(run("Bash", refused).is_some(), "{refused}");
     }
     let documents = f.home.join("Documents");
     let elsewhere = pre_tool(
@@ -316,6 +328,13 @@ fn antigravity_hooks_handle_cli_and_ide_tools_with_protojson() {
     });
     let denied_cmd = antigravity_pre_tool(&deny_cmd, &f.home, TODAY).expect("deny run_command");
     assert_eq!(denied_cmd["decision"], "deny");
+
+    let temp_cmd = json!({
+        "workspacePaths": [f.home.to_string_lossy()],
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "echo x > $TMPDIR/a.txt"}}
+    });
+    let allowed_cmd = antigravity_pre_tool(&temp_cmd, &f.home, TODAY);
+    assert!(allowed_cmd.is_none_or(|output| output["decision"] != "deny"));
 }
 
 #[test]

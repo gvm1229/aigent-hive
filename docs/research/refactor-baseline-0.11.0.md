@@ -63,8 +63,8 @@
 
 | 보존한 주장 묶음 | 새 정본 | 진입 조건 |
 | --- | --- | --- |
-| 기본 센서 실패·동의·외부 센서 제한 | [sensors.md](../../harness/skills/usage-guard/references/sensors.md) | 기본 센서 실패 |
-| 설정 명령·변경 후 같은 세션 재검사·의도 해석 | [control.md](../../harness/skills/usage-guard/references/control.md) | 설정·중단·재개 등 명시적 제어 요청 |
+| 기본 센서 실패·동의·외부 센서 제한 | [sensors.md](https://github.com/gvm1229/aigent-hive/blob/c480fb773/harness/skills/usage-guard/references/sensors.md) | 기본 센서 실패 |
+| 설정 명령·변경 후 같은 세션 재검사·의도 해석 | [control.md](https://github.com/gvm1229/aigent-hive/blob/c480fb773/harness/skills/usage-guard/references/control.md) | 설정·중단·재개 등 명시적 제어 요청 |
 | 기밀 질문의 정확한 승인 범위·일회성 권한 | [confidential.md](../../harness/skills/knowledge-recall/references/confidential.md) | 기밀 자료 조회 |
 | 명시 자료 수집·검토·출처·저장 권한 | [ingest.md](../../harness/skills/knowledge-capture/references/ingest.md) | 사용자가 자료 수집을 요청한 경우 |
 

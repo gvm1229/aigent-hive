@@ -229,6 +229,14 @@ jobs:
             "aigent-hive-win32-x64-$PACKAGE_VERSION.tgz"
             "aigent-hive-$PACKAGE_VERSION.tgz"
           )
+          # Hive checks these by the digest inside its own binary, so they need no checksum file.
+          mongodb_programs=(
+            "aigent-hive-cloud-mongodb-darwin-arm64-$PACKAGE_VERSION"
+            "aigent-hive-cloud-mongodb-darwin-x64-$PACKAGE_VERSION"
+            "aigent-hive-cloud-mongodb-linux-arm64-$PACKAGE_VERSION"
+            "aigent-hive-cloud-mongodb-linux-x64-$PACKAGE_VERSION"
+            "aigent-hive-cloud-mongodb-win32-x64-$PACKAGE_VERSION.exe"
+          )
           for archive in "${archives[@]}"; do
             test -f "dist/$archive"
             test -f "dist/$archive.sha256"
@@ -241,7 +249,7 @@ jobs:
             fi
             gh attestation verify "dist/$archive" --repo "$GITHUB_REPOSITORY"
           done
-          for archive in "${npm_archives[@]}"; do
+          for archive in "${npm_archives[@]}" "${mongodb_programs[@]}"; do
             test -f "dist/$archive"
             gh attestation verify "dist/$archive" --repo "$GITHUB_REPOSITORY"
           done
@@ -554,7 +562,8 @@ jobs:
               --title "Aigent Hive $PACKAGE_VERSION test" \
               --notes-file "docs/releases/$PRODUCT_VERSION.md" \
               dist/install.sh dist/install.ps1 dist/install.cmd \
-              dist/*.tar.gz dist/*.zip dist/*.sha256 dist/*.tgz dist/*.attestation.jsonl
+              dist/*.tar.gz dist/*.zip dist/*.sha256 dist/*.tgz dist/*.attestation.jsonl \
+              dist/aigent-hive-cloud-mongodb-*
           else
             gh release create "$tag" \
               --target "$CANDIDATE_SHA" \
@@ -562,6 +571,7 @@ jobs:
               --notes-file "docs/releases/$PRODUCT_VERSION.md" \
               dist/install.sh dist/install.ps1 dist/install.cmd \
               dist/*.tar.gz dist/*.zip dist/*.sha256 dist/*.tgz dist/*.attestation.jsonl \
+              dist/aigent-hive-cloud-mongodb-* \
               dist/release-integrity-receipt.json
           fi
       - name: Send stable Discord banner and subscriber update

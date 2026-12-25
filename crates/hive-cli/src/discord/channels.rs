@@ -205,7 +205,7 @@ mod tests {
                 {"id": "900000000000000002", "name": "Work\u{7}"}
             ]),
             "https://discord.com/api/v10/guilds/900000000000000001/channels" => json!([
-                {"id": "100000000000000003", "type": 0, "name": "usage-guard", "position": 2},
+                {"id": "100000000000000003", "type": 0, "name": "usage-monitor", "position": 2},
                 {"id": "100000000000000004", "type": 2, "name": "voice", "position": 0},
                 {"id": "100000000000000005", "type": 4, "name": "category", "position": 0},
                 {"id": "100000000000000001", "type": 0, "name": "sessions", "position": 1},
@@ -243,7 +243,7 @@ mod tests {
                 .iter()
                 .map(ListedChannel::label)
                 .collect::<Vec<_>>(),
-            ["#sessions (Home)", "#usage-guard (Home)", "#news (Home)"]
+            ["#sessions (Home)", "#usage-monitor (Home)", "#news (Home)"]
         );
         assert_eq!(channels[0].id, "100000000000000001");
         assert_eq!(

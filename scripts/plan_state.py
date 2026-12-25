@@ -5,25 +5,34 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
-import tempfile
 
 PLAN_ID = re.compile(r"[A-Z][A-Z0-9]*-[0-9]{3}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 STATES = ("complete", "agent-owned", "awaiting-user-authority", "awaiting-external-evidence", "blocked", "reopened")
 WAITING = {"awaiting-user-authority", "awaiting-external-evidence", "blocked"}
 SCOPES = ("product", "source", "release")
+HOSTS = ("Claude", "Codex", "Antigravity")
+HOST_STATE = re.compile(r"supported; evidence: .*\[[^]]+\]\([^)\s]+\).*"
+                        r"|(?:unverified|unsupported); reason: \S.*?; fallback: \S.*")
+# Product fragments registered before the host coverage rule (2026-12-24). Never add an entry;
+# remove one when its fragment is archived or gains its host lines.
+HOSTLESS_FRAGMENTS = frozenset(f"docs/plans/active/0.17.0-{name}.md" for name in (
+    "autonomous-loop", "home-workspace", "loop-resume-rename", "model-table", "orchestrator-skill",
+    "prerelease-fixes", "prerelease-fixes-2", "project-sync", "rule-scope", "skills-browser",
+    "subfunctions-realign", "update-help", "update-path-audit", "usage-auto", "usage-monitor",
+))
 START = "<!-- HIVE:PLAN-STATE:START -->"
 END = "<!-- HIVE:PLAN-STATE:END -->"
+STATE_VIEWS = ("docs/state/PLAN.md", "docs/state/CURRENT.md")
 MAX_PLAN_BYTES = 8192
 MAX_FRAGMENT_BYTES = 32768
 
 
 class PlanError(ValueError):
-    """Invalid or stale canonical plan state; no guessed fallback."""
+    """Invalid canonical plan state; no guessed fallback."""
 
 
 @dataclass(frozen=True)
@@ -37,6 +46,7 @@ class Criterion:
     reason: str | None
     fragment: str
     scope: str
+    completes_after: tuple[str, ...] = ()
 
 
 @dataclass
@@ -108,6 +118,19 @@ def field(text: str, name: str) -> str:
     return values[0]
 
 
+def check_hosts(text: str, relative: str, scope: str) -> None:
+    """Require one valid support state per host; the evidence itself still needs review."""
+    found = re.findall(r"^> Host ([^:\r\n]+):[ \t]*(.*?)\s*$", text, re.M)
+    if not found and (scope != "product" or relative in HOSTLESS_FRAGMENTS):
+        return
+    if sorted(name for name, _ in found) != sorted(HOSTS):
+        raise PlanError(f"expected exactly one 'Host' line each for {', '.join(HOSTS)}: {relative}")
+    for name, value in found:
+        if not HOST_STATE.fullmatch(value):
+            raise PlanError(f"Host {name} needs 'supported; evidence: <link>' or "
+                            f"'unverified|unsupported; reason: ...; fallback: ...': {relative}")
+
+
 def evidence_input(root: Path, locator: str, inputs: dict[Path, bytes]) -> None:
     match = re.fullmatch(r"repo:([^#]+)#sha256:([0-9a-f]{64})", locator)
     if match is None or not match[1].startswith(("docs/", "tests/results/")):
@@ -137,7 +160,7 @@ def metadata(line: str) -> dict[str, str]:
         key, separator, value = part.partition(": ")
         if not separator or not value or key in result:
             raise PlanError("malformed or duplicate criterion metadata")
-        if key not in ("state", "depends", "evidence", "owner", "reason", "reopened-evidence"):
+        if key not in ("state", "depends", "completes-after", "evidence", "owner", "reason", "reopened-evidence"):
             raise PlanError(f"unknown criterion metadata: {key}")
         result[key] = value
     return result
@@ -182,6 +205,7 @@ def load_plan(root: Path) -> Plan:
         scope = field(fragment, "Scope")
         if scope not in SCOPES:
             raise PlanError(f"unsupported fragment scope: {scope}")
+        check_hosts(fragment, relative, scope)
         lines = fragment.splitlines()
         count = 0
         metadata_lines = set()
@@ -199,8 +223,11 @@ def load_plan(root: Path) -> Plan:
             state = data["state"]
             if state not in STATES or ((match[1] == "x") != (state == "complete")):
                 raise PlanError(f"checkbox/state mismatch: {ident}")
-            depends = tuple(data.get("depends", "").split(",")) if data.get("depends") else ()
-            if len(depends) != len(set(depends)) or any(not PLAN_ID.fullmatch(item) for item in depends):
+            # depends: complete before work starts. completes-after: complete before this item is ticked.
+            depends, completes_after = (tuple(data[key].split(",")) if key in data else ()
+                                        for key in ("depends", "completes-after"))
+            named = depends + completes_after
+            if len(named) != len(set(named)) or any(not PLAN_ID.fullmatch(item) for item in named):
                 raise PlanError(f"invalid dependencies: {ident}")
             if state in WAITING and not (data.get("owner") and data.get("reason")):
                 raise PlanError(f"waiting criterion requires owner and reason: {ident}")
@@ -227,7 +254,8 @@ def load_plan(root: Path) -> Plan:
                     raise PlanError(f"complete criterion lacks evidence: {ident}")
                 evidence_input(root, data["evidence"], inputs)
             criteria[ident] = Criterion(ident, match[3], state, depends, data.get("evidence"),
-                                       data.get("owner"), data.get("reason"), relative, scope)
+                                       data.get("owner"), data.get("reason"), relative, scope,
+                                       completes_after)
             count += 1
         if not count:
             raise PlanError(f"registered fragment owns no criteria: {relative}")
@@ -241,7 +269,7 @@ def load_plan(root: Path) -> Plan:
         if ident in visited:
             return
         visiting.add(ident)
-        for dependency in criteria[ident].dependencies:
+        for dependency in criteria[ident].dependencies + criteria[ident].completes_after:
             if dependency not in criteria:
                 raise PlanError(f"unknown dependency: {ident} -> {dependency}")
             if criteria[dependency].state == "reopened":
@@ -259,65 +287,26 @@ def load_plan(root: Path) -> Plan:
     return Plan(root, version, groups, criteria, inputs, warnings)
 
 
-def summaries(plan: Plan) -> tuple[str, str]:
-    lines = ["| 범위 | 완료 | 미완료 | 진행률 |", "| --- | ---: | ---: | ---: |"]
+def summary(plan: Plan) -> str:
+    """The counts and open items as Markdown. They are printed on demand, never stored (OV170-297)."""
+    lines = [f"- 구현 목표: `{plan.version}`", "", "| 범위 | 완료 | 미완료 | 진행률 |", "| --- | ---: | ---: | ---: |"]
     for path, label in plan.groups:
         items = [item for item in plan.criteria.values() if item.fragment == path]
         done = sum(item.state == "complete" for item in items)
         lines.append(f"| {label} | {done} | {len(items)-done} | {done/len(items)*100:.1f}% |")
     count = len(plan.criteria)
     done = sum(item.state == "complete" for item in plan.criteria.values())
-    lines.append(f"| **현재 범위 합계** | **{done}** | **{count-done}** | **{done/count*100:.1f}%** |")
-    current = [f"- 구현 목표: `{plan.version}`", f"- 현재 등록 항목: {done}/{count} 완료", ""]
+    lines += [f"| **현재 범위 합계** | **{done}** | **{count-done}** | **{done/count*100:.1f}%** |", ""]
     for state in STATES[1:]:
         items = [item.id for item in plan.criteria.values() if item.state == state]
-        current.append(f"- `{state}`: " + (", ".join(f"`{item}`" for item in items) or "없음"))
-    return "\n".join(lines) + "\n", "\n".join(current) + "\n"
+        lines.append(f"- `{state}`: " + (", ".join(f"`{item}`" for item in items) or "없음"))
+    return "\n".join(lines) + "\n"
 
 
-def replace_section(original: bytes, body: str) -> bytes:
-    start, end = START.encode(), END.encode()
-    if original.count(start) != 1 or original.count(end) != 1:
-        raise PlanError("expected exactly one generated-section marker pair")
-    match = re.search(re.escape(start) + rb"(\r?\n)", original)
-    end_at = original.index(end)
-    if not match or match.end() > end_at:
-        raise PlanError("invalid generated-section marker order")
-    replacement = body.encode().replace(b"\n", match[1])
-    result = original[:match.end()] + replacement + original[end_at:]
-    if len(result) >= MAX_PLAN_BYTES:
-        raise PlanError("generated document exceeds 8KiB")
-    return result
-
-
-def render(plan: Plan, *, write: bool = False) -> list[str]:
-    bodies = summaries(plan)
-    paths = ("docs/state/PLAN.md", "docs/state/CURRENT.md")
-    changes = []
-    for relative, body in zip(paths, bodies):
-        read(plan.root, relative, plan.inputs)
-        path = plan.root / relative
-        desired = replace_section(plan.inputs[path], body)
-        if desired != plan.inputs[path]:
-            changes.append((relative, path, desired))
-    if write:
-        for relative, path, desired in changes:
-            for observed, expected in plan.inputs.items():
-                if confined(plan.root, observed.relative_to(plan.root).as_posix()).read_bytes() != expected:
-                    raise PlanError("plan input changed during generation")
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".hive-plan-", delete=False) as stream:
-                    temporary = Path(stream.name)
-                    stream.write(desired)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
-                if path.read_bytes() != plan.inputs[path]:
-                    raise PlanError("generated target changed before replacement")
-                os.replace(temporary, path)
-                plan.inputs[path] = desired
-            finally:
-                if temporary is not None and temporary.exists():
-                    temporary.unlink()
-    return [relative for relative, _, _ in changes]
+def check_no_stored_summary(root: Path) -> None:
+    """Refuse a stored computed block: two branches that store one always conflict (OV170-297)."""
+    for relative in STATE_VIEWS:
+        text = read(root, relative, {})
+        if START in text or END in text:
+            raise PlanError(f"{relative} stores a computed plan block; run "
+                            "`python scripts/computed_state.py settle`")

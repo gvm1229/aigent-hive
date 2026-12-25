@@ -1,5 +1,7 @@
 //! Process-level checks for the automatic progress save and handoff (OV170-239).
 //! Every test uses a temporary home and temporary Git folders; no host or provider runs.
+mod support;
+
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write as _;
@@ -61,7 +63,7 @@ fn commit(fixture: &Fixture, folder: &Path, subject: &str) {
 
 fn hive(fixture: &Fixture, arguments: &[&str], stdin: &str, extra: &[(&str, &str)]) -> Output {
     let temporary = fixture.root.path().join("tmp");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hive"))
+    let mut child = support::hive()
         .args(arguments)
         .env("HOME", &fixture.home)
         .env("USERPROFILE", &fixture.home)

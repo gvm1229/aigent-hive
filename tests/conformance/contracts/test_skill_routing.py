@@ -269,6 +269,16 @@ class Phase3RoutingContract(Phase1CliTestCase):
         self.assertNotEqual(decision["selected_skill"], "overclock")
         self.assertNotIn("overclock", decision["load_skill_bodies"])
 
+    def test_explicit_wrap_up_request_routes_to_the_wrap_up_skill(self) -> None:
+        # OV170-253: a request naming wrap-up loads only its body.
+        process, result = self.invoke_route("explicit-wrap-up.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "wrap-up")
+        self.assertEqual(decision["load_skill_bodies"], ["wrap-up"])
+
     def test_explicit_orchestrator_cloud_request_routes_to_its_skill(self) -> None:
         # OV170-236: only a request naming orchestrator-cloud loads its body.
         process, result = self.invoke_route("explicit-orchestrator-cloud.json")

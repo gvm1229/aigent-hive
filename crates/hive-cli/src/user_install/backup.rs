@@ -491,7 +491,20 @@ pub(crate) fn quarantine(
     field: &str,
     reason: &str,
 ) -> Result<Option<Quarantined>, String> {
-    quarantine_inner(root, relative, field, reason).map_err(|error| error.message().to_owned())
+    quarantine_inner(root, relative, field, reason, true)
+        .map_err(|error| error.message().to_owned())
+}
+
+/// Like [`quarantine`], but the damaged file stays in place: the caller replaces it in its
+/// own transaction, so a rollback or recovery still finds the bytes it recorded.
+pub(crate) fn keep_damaged_copy(
+    root: &Dir,
+    relative: &Path,
+    field: &str,
+    reason: &str,
+) -> Result<Option<Quarantined>, String> {
+    quarantine_inner(root, relative, field, reason, false)
+        .map_err(|error| error.message().to_owned())
 }
 
 fn quarantine_inner(
@@ -499,6 +512,7 @@ fn quarantine_inner(
     relative: &Path,
     field: &str,
     reason: &str,
+    remove: bool,
 ) -> Result<Option<Quarantined>, InstallError> {
     let entry = registered_derived(relative)?;
     let Some(bytes) = read_optional_regular(root, relative, FILE_LIMIT)? else {
@@ -531,7 +545,9 @@ fn quarantine_inner(
             portable(relative)
         )));
     }
-    remove_exact(root, relative, &bytes)?;
+    if remove {
+        remove_exact(root, relative, &bytes)?;
+    }
     Ok(Some(Quarantined {
         path: portable(relative),
         field: field.to_owned(),
@@ -906,6 +922,20 @@ pub(crate) fn before_roster_rename(user_root: &Path) -> Result<Option<PathBuf>, 
         .map_err(|error| error.message().to_owned())
 }
 
+/// A verified copy of the user settings taken before Hive moves them to the current usage
+/// monitor names (OV170-255).
+pub(crate) fn before_usage_names(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "usage-names",
+                vec![PathBuf::from(".hive/config/user-setup.yml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
 /// A verified copy taken before Hive edits one host settings file after the user's approval.
 pub(crate) fn before_host_settings_change(
     user_root: &Path,
@@ -1065,7 +1095,7 @@ mod tests {
     fn a_default_restore_leaves_state_and_product_files_alone() {
         let (_temporary, user, root) = seeded();
         let stale = [
-            ".hive/runtime/usage-guard/halt.json",
+            ".hive/runtime/usage-readings/halt.json",
             ".hive/claims/old.json",
             ".hive/guides/guide.md",
         ];

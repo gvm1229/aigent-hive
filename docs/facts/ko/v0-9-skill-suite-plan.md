@@ -9,10 +9,10 @@ summary: "완료된 v0.9 Skill 기준선과 별도 default-off Hive-native 반�
 tags: [graph-engineering, rag, skill-suite, v0-9, wiki]
 aliases: ["v0.9 loop·Wiki 계획"]
 sources:
-  - "repo:docs/archive/plans/foundations/native-iterative-execution.md#sha256:0d7f19d36be3fa206ea852bb2d673cd5b6e41e26c4d3c84ff1d6b30d346b5a99"
-  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-global-knowledge-rag.md#sha256:6049186f49dae584b981a8bb888ba15f43e7f61e085247f04b546ef368f7f6ce"
+  - "repo:docs/archive/plans/foundations/native-iterative-execution.md#sha256:c051a0c86f9fe86cd13e1deaff3161304dae2c35a83c68080e61c5a4fbdf75c0"
+  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-global-knowledge-rag.md#sha256:2c429c25298cfd89437bebbbbf96cdae581948ea499e29b605505188ff4d6ac9"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-portability-scan.md#sha256:976150863fbb552b17b456b5bdaf4f6ce2780dcd7ed9af45ebcf565aae709e05"
-  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-loop-wiki-skills.md#sha256:22df31e4312c84eeb17fdbe490a39223034b6a67e46f573148ea6132aea1e8e0"
+  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-loop-wiki-skills.md#sha256:fac11a2d6bfc5dc545765b3f99f52a52b7e28b6df9be8336114d3eddc1a7945d"
   - "repo:docs/decisions/ADR-0015-host-native-skill-composition.md#sha256:c122052f10778e4c0e3c56c9511c2fdb6fc48528ba3d0dba599f91d3be77a5b5"
   - "repo:docs/decisions/ADR-0016-global-knowledge-rag.md#sha256:fcbeb8013ecc51ea78bb0087d0172372840585b7878f3f72c3fdf0b74b805080"
   - "repo:docs/research/v0.9-omx-omc-capability-inventory.md#sha256:3ca2179c9d8d18d5c3bce911f2933695e00515f052858a1387fca13ebd2dff1a"

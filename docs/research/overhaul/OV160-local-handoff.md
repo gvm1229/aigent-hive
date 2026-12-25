@@ -18,7 +18,7 @@
 - 대상 시험판: `aigent-hive@0.16.0-test.3`(후보 [44838848659](https://github.com/gvm1229/aigent-hive/actions/runs/44838848659), develop `73d21b87`, 세 OS 수용 [44842442665](https://github.com/gvm1229/aigent-hive/actions/runs/44842442665)). 근거 [시험 기록](OV160-013-test2.md). test.2는 Windows 수용 실패로 설치 금지. test.1 기록은 [OV160-009](OV160-009.md)
 - test.3 추가 내용(test.1 대비): [OV160-013](OV160-013.md) 측정 없음 경고 후 계속, 소스 폴더 Claude 기록, 기록 실패 사유, 동의 기반 `statusLine` 연결
 - develop 이력 주의: cloud가 2026-11-20 19:57Z에 자기 커밋 3개(`3cae7fde`·`adb96315`·`02e4c39d`)를 작성자 정정으로 교체(현재 develop 이력). 그 사이 pull한 local 사본은 `git fetch origin develop` 뒤 `git reset --keep origin/develop`
-- 포함: 파일 수신 상자 `hive msg`([OV160-002](OV160-002.md)), 훅 사건·비동기 반환([OV160-003](OV160-003.md)), 작성·검토·자문 흐름([OV160-004](OV160-004.md)), 피해 범위 통제·`hive stop`([OV160-005](OV160-005.md)), 결정 대기열·Discord 발신([OV160-006](OV160-006.md)), Skill 통합([OV160-007](OV160-007.md)), usage-guard 축소·`hive advanced`([OV160-008](OV160-008.md)), [단계 검토 수정](stage-6-review.md)
+- 포함: 파일 수신 상자 `hive msg`([OV160-002](OV160-002.md)), 훅 사건·비동기 반환([OV160-003](OV160-003.md)), 작성·검토·자문 흐름([OV160-004](OV160-004.md)), 피해 범위 통제·`hive stop`([OV160-005](OV160-005.md)), 결정 대기열·Discord 발신([OV160-006](OV160-006.md)), Skill 통합([OV160-007](OV160-007.md)), usage-monitor 축소·`hive advanced`([OV160-008](OV160-008.md)), [단계 검토 수정](stage-6-review.md)
 - 결과 기록: 근거는 `docs/research/overhaul/OV160-012.md`. 통과하면 계획의 OV160-012 `complete`, 실패하면 실패 근거 첨부와 해당 cloud 항목(003·004·007·013)을 `agent-owned`로 되돌림([넘기기 규칙](../../plans/overhaul/venue.md#넘기기)). 수정은 cloud에서 다음 번호 시험판으로
 - 금지: `claude -p`, 공급자 API 호출, 자격 증명 파일 작성·검사, 에이전트의 전역 `~/.claude`·`~/.codex`·`~/.gemini` 직접 수정. 훅은 프로젝트 파일에만. 예외는 2단계의 사용자 승인 `statusLine` 연결(Hive 명령이 미리보기·확인 지문 뒤 변경)
 - 메시지 훅·흐름은 실제 확인 전 실험 단계(출시 노트 COMPAT-04). Gemini 훅은 미리보기만
@@ -50,7 +50,7 @@ hive install --scope user --hosts codex,claude,antigravity --validate --output j
 ## 2. Claude 사용량 기록 확인(OV160-013 local 부분)
 
 ```powershell
-hive usage enforce --target <소스 폴더> --host claude --session-id <현재 세션> --process-id <현재 프로세스> --user-root $HOME --output json
+hive usage check --target <소스 폴더> --host claude --session-id <현재 세션> --process-id <현재 프로세스> --user-root $HOME --output json
 hive setup --scope user --section usage --claude-statusline preview --output json
 ```
 
@@ -62,7 +62,7 @@ hive setup --scope user --section usage --claude-statusline apply --confirm <app
 ```
 
 - 기대: `~/.claude/settings.json`에서 `statusLine`만 변경(다른 키 바이트 동일), 기존 상태 표시줄 명령은 `hive usage statusline --host claude --pass-through | <기존 명령>`으로 이어 실행되어 화면 유지
-- Claude Code 터미널 세션에서 응답 1회 뒤 같은 enforce → `hive.usage-allowed`(또는 실제 측정이 기준 이하면 `hive.usage-limited`). 기록 위치 `$HOME\.hive\runtime\usage-guard\targets\<지문>\claude\`
+- Claude Code 터미널 세션에서 응답 1회 뒤 같은 enforce → `hive.usage-allowed`(또는 실제 측정이 기준 이하면 `hive.usage-limited`). 기록 위치 `$HOME\.hive\runtime\usage-monitor\targets\<지문>\claude\`
 - Claude 데스크톱 앱 Code 탭에서도 응답 1회 뒤 같은 확인. 기록이 생기지 않으면 Code 탭 미실행으로 기록(출시 노트 COMPAT-05 유지), 생기면 COMPAT-05 수정 요청을 OV160-012.md에 기록
 - 실패 시 `hive usage status --target <소스 폴더> --host claude --session-id <id> --process-id <pid> --user-root $HOME --output json`의 `claude_capture_failure.reason` 기록
 - 확인 뒤 원하면 되돌리기: `hive setup --scope user --section usage --claude-statusline revert` → 표시된 `--confirm <지문>`으로 재실행, 원래 바이트 복원 확인

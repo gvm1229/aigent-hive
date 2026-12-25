@@ -41,7 +41,7 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(home.join(".hive/config")).unwrap();
     std::fs::write(
         home.join(".hive/config/user-setup.yml"),
-        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: false\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
     )
     .unwrap();
     let brief = root.path().join("brief.md");
@@ -577,9 +577,9 @@ fn msg_flow_status_uses_recorded_profiles_and_refuses_gemini_reviewers() {
 }
 
 /// OV170-172, design row "`hive msg` 흐름의 다음 단계 대기열": in a Hive project with usage
-/// protection, creating a step is automatic work (kind `lane`). Without a host session, or
-/// with one that has no measurement, nothing is queued; a measured session queues the step and
-/// spends one permit.
+/// protection, creating a step is automatic work (kind `lane`). Without a host session, or with
+/// a value past the line, nothing is queued; a healthy session queues the step and spends one
+/// permit.
 #[test]
 fn msg_flow_steps_pass_the_automatic_usage_check() {
     let f = fixture();
@@ -592,7 +592,7 @@ fn msg_flow_steps_pass_the_automatic_usage_check() {
     let setup = f.home.join(".hive/config/user-setup.yml");
     let text = std::fs::read_to_string(&setup)
         .unwrap()
-        .replace("  enabled: false\n", "  enabled: true\n  mode: auto\n");
+        .replace("  enabled: false\n", "  enabled: true\n");
     std::fs::write(&setup, text).unwrap();
     let session = crate::usage_control::TEST_SESSION;
     let unbound = f.start(&[]);
@@ -601,16 +601,36 @@ fn msg_flow_steps_pass_the_automatic_usage_check() {
         "{unbound}"
     );
     assert_eq!(f.messages(), 0);
-    let unmeasured = f.start(&["--session-id", session, "--process-id", "1"]);
-    assert_eq!(
-        unmeasured["code"], "hive.usage-relay-required",
-        "{unmeasured}"
+    crate::usage_control::write_test_capture(
+        &f.target,
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 1.0, 120)],
     );
+    let held = f.start(&["--session-id", session, "--process-id", "1"]);
+    assert_eq!(held["code"], "hive.usage-auto-weekly-floor", "{held}");
     assert_eq!(f.messages(), 0);
     assert!(
         !f.target.join(".hive/mediation/flows").exists(),
         "a refused start writes nothing"
     );
+    // OV170-246: a terminal session that nothing can measure queues the step with one notice.
+    let g = fixture();
+    std::fs::create_dir_all(g.target.join(".hive/config")).unwrap();
+    let project = ".hive/config/harness.toml";
+    std::fs::copy(f.target.join(project), g.target.join(project)).unwrap();
+    std::fs::copy(&setup, g.home.join(".hive/config/user-setup.yml")).unwrap();
+    let shell = crate::usage_control::ClaudeShell {
+        session: Some(session.to_owned()),
+        desktop: false,
+    };
+    let started = crate::usage_control::from_shell(Some(shell), || {
+        g.start(&["--session-id", session, "--process-id", "1"])
+    });
+    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
+    assert!(
+        started["data"]["unmeasured_notice"].is_string(),
+        "{started}"
+    );
+    assert_eq!(g.messages(), 1);
     crate::usage_control::write_test_capture(
         &f.target,
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],

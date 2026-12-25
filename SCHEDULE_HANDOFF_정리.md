@@ -8,7 +8,7 @@
 
 ## 실행 순서
 
-1. [저장소 지침](AGENTS.md)과 [정리 안내](docs/guides/test-cleanup.md) 확인. [설치된 사용량 보호 지침](.agents/directives/07-installed-usage-guard.md)에 따라 현재 Codex 세션과 프로세스로 전역 사전 검사 실행. 차단 시 정리 중단.
+1. [저장소 지침](AGENTS.md)과 [정리 안내](docs/guides/test-cleanup.md) 확인. [설치된 사용량 모니터 지침](.agents/directives/07-installed-usage-guard.md)에 따라 현재 Codex 세션과 프로세스로 전역 사전 검사 실행. 차단 시 정리 중단.
 2. 실행 중인 시험과 정확한 경로의 재사용 예약 확인. 다음 명령으로 삭제 대상과 관리 용량 미리보기.
 
    ```powershell

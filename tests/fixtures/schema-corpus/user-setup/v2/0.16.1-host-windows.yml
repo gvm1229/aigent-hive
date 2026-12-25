@@ -1,0 +1,395 @@
+schema_version: 2
+interface_language: ko
+wiki:
+  enabled: true
+  language: en
+  backend: markdown
+profile:
+  contexts:
+  - non-developer
+persona:
+  id: balanced
+selected_hosts:
+- codex
+skills:
+  mode: all
+update_check:
+  enabled: false
+judge_invocation: explicit
+ai_coauthor: forbid
+usage_guard:
+  stop_remaining_percent: 17
+  codexbar_fallback_enabled: false
+  popup_enabled: false
+  discord:
+    enabled: true
+    webhook_url_env: HIVE_DISCORD_WEBHOOK_URL
+    request_privacy: summary
+    message_fields:
+    - remaining-usage
+    - project
+    - request
+    - progress
+    - host
+    - resume
+  project_overrides: {}
+  host_windows:
+    codex:
+      five_hour_limit: true
+      guard: both
+      five_hour_stop_remaining_percent: 12
+      weekly_stop_remaining_percent: 34
+  enforcement_enabled: true
+  warnings_enabled: true
+  preflight:
+    threshold_enabled: true
+    reset_enabled: true
+    zero_quota_enabled: true
+    observation_failure: block
+  midway:
+    enabled: false
+    threshold_enabled: false
+    reset_enabled: false
+    zero_quota_enabled: false
+    observation_failure: warn
+preference_decisions:
+  /ai_coauthor:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:84eaf8508143358d8ccb2abbdc547ed1032953a356adb7337a3be83b9ad2ecca
+  /interface_language:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:f0b0b669fa50554202a5e23b1038b9d5c171c5938534437e86356281f88c0dd3
+  /judge_invocation:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:152be4ba7befb9d3ec2b3c822c18e1d53a8d0a0d5120bd758f31b2231ff24f68
+  /persona/id:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:61eb5aa337d3a2d3c99766cddf22747ef4ffeef94c31735a34c62400293e85d8
+  /profile/contexts:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:cd4016e2ef9f3d64074333135487f93d28c34ce93a41dcbfa958c991402e89cf
+  /selected_hosts:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:e25eaf648dc7039953915d93cac78cc23b21b780b60f562ff1aaa53086f25364
+  /skills:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:2885692ece9ea50d7158a91914d0e89d4465c0e5af00a1c98d893a02d86bdbd3
+  /update_check/enabled:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa
+  /usage_guard/codexbar_fallback_enabled:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa
+  /usage_guard/discord/enabled:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /usage_guard/discord/message_fields:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:4af538649809479787b001db9d8f66e95af3c505aaddd4b6a0550eedb93df737
+  /usage_guard/discord/request_privacy:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:fa7209f7c1fdc81517fd09d62d7771cb961007e7963b2bf5dc3fdba167ffc9c5
+  /usage_guard/discord/webhook_url_env:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:7a89b49b797b714854c0837ee574b35ffd67a9508906402764fe8bb3b14aa466
+  /usage_guard/enforcement_enabled:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /usage_guard/host_windows/codex/five_hour_limit:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /usage_guard/host_windows/codex/five_hour_stop_remaining_percent:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:6b51d431df5d7f141cbececcf79edf3dd861c3b4069f0b11661a3eefacbba918
+  /usage_guard/host_windows/codex/guard:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:6a4adbca11192a326f61110cda055762eb10de529ff037da568d56e23724242d
+  /usage_guard/host_windows/codex/weekly_stop_remaining_percent:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:86e50149658661312a9e0b35558d84f6c6d3da797f552a9657fe0558ca40cdef
+  /usage_guard/midway/enabled:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa
+  /usage_guard/midway/observation_failure:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0
+  /usage_guard/midway/reset_enabled:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa
+  /usage_guard/midway/threshold_enabled:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa
+  /usage_guard/midway/zero_quota_enabled:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa
+  /usage_guard/popup_enabled:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa
+  /usage_guard/preflight/observation_failure:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:e7cb19a5f148e6ec1664df15935013f7ca50f7006f4c2cba9b6f9151bda2dc4a
+  /usage_guard/preflight/reset_enabled:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /usage_guard/preflight/threshold_enabled:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /usage_guard/preflight/zero_quota_enabled:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068685
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /usage_guard/project_overrides:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+  /usage_guard/stop_remaining_percent:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:4523540f1504cd17100c4835e85b7eefd49911580f8efff0599a8f283be6b9e3
+  /usage_guard/warnings_enabled:
+    origin: default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: null
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /wiki/backend:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:1ee02809a8317fa8b24f3a1a46fac83baa603ebaadc13ee19ffeef980035e8eb
+  /wiki/enabled:
+    origin: accepted-default
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b
+  /wiki/language:
+    origin: explicit
+    input_channel: answers-file
+    scope: user
+    question_id: null
+    question_revision: null
+    policy_version: 0.16.1
+    changed_in_version: 0.16.1
+    decided_at: 1798068679
+    value_digest: sha256:50eac10e7966a04e139902940a2a8e129a4597574c709cb8d01939ace56ff9c3

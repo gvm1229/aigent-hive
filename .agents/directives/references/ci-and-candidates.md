@@ -4,10 +4,10 @@
 
 - Match CI to behavior as well as paths. Shipped Skill or directive changes affecting routing,
   consent, execution, or closure require affected behavioral and packaging checks even when all
-  files are Markdown. Prose-only work uses documentation integration and starts no
-  Rust, cross-platform, native package, runtime qualification, or candidate. Product work runs its
-  affected lane, Linux conformance, and the smallest relevant Windows smoke (macOS: `local-ci.md`); full platforms
-  stay nightly or candidate evidence.
+  files are Markdown. A PR into `develop` runs only fast checks on GitHub; the worker runs the
+  affected tests ([rule](development-workflow.md#sessions)), and the newest `develop` commit gets
+  the full run (macOS: `local-ci.md`). Prose-only work starts no native package, runtime
+  qualification, or candidate.
 - CI for a superseded PR or branch commit must cancel when a newer commit for that PR or ref
   starts. Never apply cancellation to release publication, accepted public tests, or protected
   stable candidate workflows.

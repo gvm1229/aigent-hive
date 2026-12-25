@@ -56,6 +56,10 @@ Global setup never authorizes project inspection or setup.
    often Hive knowledge cleanup is due, as one self-contained choice question: the recommended
    `weekly` first, then `biweekly`, `monthly` and `off`, each with its `effect` in the interface
    language. Run the chosen choice's `command` (`hive knowledge optimize schedule --period ...`).
+8. When a wiki-section result has `data.cloud_sync.question_pending: true`, ask once where to keep
+   Hive knowledge: this computer only (`off`, default), then `neon` (recommended for a cloud copy),
+   `mongodb`, `supabase`, each with its `effect`. For a service run its `command` and follow the
+   cloud reference of `knowledge-manage`. `off` needs no command.
 
 Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a
 Judge/subagent for ordinary setup. Explicit question explanations use

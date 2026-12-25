@@ -1,0 +1,930 @@
+//! Hive's own installed files that the user changed (OV170-309).
+//!
+//! A host's plugin files under `.hive/` belong to Hive, and the update replaces them only when
+//! they still hold the bytes Hive installed. A changed file used to stop the update after the
+//! new program was already installed, so the program, the settings and the hosts disagreed.
+//!
+//! A changed file now keeps the user's bytes in its place. [`settle`] runs before the newly
+//! installed program changes anything: it copies the user's bytes, and the Hive bytes they were
+//! based on, to `.hive/backups/user-edits/`, lists the file in `record.json` there and writes
+//! the bytes on disk into the install record. From then on [`overlay`] puts those bytes into
+//! every file set Hive builds, so the install plan, its checks and the host registration all see
+//! the user's version, and everything else is updated around it.
+//!
+//! `original_digest` names the Hive content the user's version already contains. When Hive ships
+//! other content for that file, the file waits to be merged ([`report`]).
+//!
+//! Two kinds of file cannot stay: a host control file whose version or structure the host checks
+//! ([`fits`]), and a file outside the current plugin folder. Hive's version is installed there
+//! and the user's bytes stay in the backup folder, listed the same way.
+//!
+//! A change in the copy a host made for itself counts like a change in the plugin folder
+//! ([`host_copies`], OV170-315).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use cap_fs_ext::DirExt;
+use cap_std::fs::Dir;
+use hive_core::sha256_digest;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub(crate) mod host_copies;
+pub(crate) mod repair;
+
+use crate::user_setup::InterfaceLanguage;
+use crate::ActionResult;
+
+use super::claim_recovery;
+use super::record_recovery::{self, Recovered};
+use super::{
+    file_permissions, has_open_transaction_at, hive_exclusive_entry, installed_unix_mode,
+    inventory_digest, is_managed_ownership, json_line, lock_user_setup, pending_host,
+    permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
+    remove_regular_if_exists, selected_host, source_release_digest_from_entries,
+    write_atomic_with_permissions, FilePermissions, InstallError, PlannedFile, UserHost,
+    UserOwnershipEntry, UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE,
+    ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
+};
+
+pub(super) const FOLDER: &str = ".hive/backups/user-edits";
+pub(super) const RECORD: &str = ".hive/backups/user-edits/record.json";
+/// The help code whose page section explains changed files.
+pub(crate) const HELP_CODE: &str = "hive.update-user-edits-kept";
+pub(super) const HOSTS: [UserHost; 3] = [UserHost::Codex, UserHost::Claude, UserHost::Antigravity];
+/// Where Antigravity releases up to 0.16.1 kept a second copy of every Skill (OV170-083).
+const OLD_ANTIGRAVITY_SKILLS: &str = ".gemini/config/skills/";
+/// The machine result has an 8 KiB budget, so it names this many files and counts the rest.
+const LISTED: usize = 5;
+/// [`Edit::original_digest`] of a file kept after Hive stopped shipping it.
+const DROPPED: &str = "not-shipped";
+
+/// Every changed file, sorted by host and path.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Ledger {
+    schema_version: u32,
+    files: Vec<Edit>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    host: UserHost,
+    path: String,
+    /// The Hive content that the user's version already contains.
+    original_digest: String,
+    /// The user's version.
+    edited_digest: String,
+    /// Hive ships other content now and nobody merged it yet.
+    waiting: bool,
+    /// The installed file holds the user's version.
+    in_place: bool,
+    /// Versions the user made in the host's own copy while the installed file was changed
+    /// differently. They wait to be merged too (OV170-315).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<String>,
+    /// Versions that a newer change or a merge replaced. A host's copy may still hold one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<String>,
+}
+
+impl Edit {
+    /// Puts another version in the place of the user's current one.
+    fn replace_version(&mut self, digest: String) {
+        if self.edited_digest == digest {
+            return;
+        }
+        self.earlier.retain(|known| *known != digest);
+        self.others.retain(|known| *known != digest);
+        self.earlier
+            .push(std::mem::replace(&mut self.edited_digest, digest));
+    }
+}
+
+/// How one changed file fits the file set Hive just built.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Observed {
+    path: String,
+    /// This Hive's content. `None`: it no longer ships the file.
+    incoming: Option<Vec<u8>>,
+    in_place: bool,
+    /// The user turned this Skill off, so there is nothing to merge.
+    deselected: bool,
+}
+
+/// How one managed file differs from the install record.
+enum Drift {
+    Edited(Vec<u8>),
+    Missing,
+    /// Same bytes, other permission bits.
+    Mode(Vec<u8>),
+}
+
+fn load(root: &Dir) -> Ledger {
+    read_optional_regular(root, Path::new(RECORD), MAX_USER_FILE_BYTES)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Ledger>(&bytes).ok())
+        .filter(|ledger| ledger.schema_version == 1)
+        .unwrap_or_default()
+}
+
+fn store(root: &Dir, ledger: &mut Ledger) -> Result<(), InstallError> {
+    ledger.schema_version = 1;
+    ledger.files.sort_by(|left, right| {
+        (left.host.as_str(), &left.path).cmp(&(right.host.as_str(), &right.path))
+    });
+    if ledger.files.is_empty()
+        && read_optional_regular(root, Path::new(RECORD), MAX_USER_FILE_BYTES)?.is_none()
+    {
+        return Ok(());
+    }
+    save(root, Path::new(RECORD), &json_line(ledger)?)
+}
+
+/// Where the copy of `path` with these bytes is kept. The name holds the digest, so a copy is
+/// never overwritten by another version.
+fn copy_path(path: &str, digest: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
+    format!("{FOLDER}/{}-{name}", digest.get(..16).unwrap_or(digest))
+}
+
+fn read_with_digest(root: &Dir, relative: &str, digest: &str) -> Option<Vec<u8>> {
+    read_optional_regular(root, Path::new(relative), MAX_USER_FILE_BYTES)
+        .ok()
+        .flatten()
+        .filter(|bytes| sha256_digest(bytes) == digest)
+}
+
+/// The user's version of a changed file: its copy, or the installed file itself.
+fn user_bytes(root: &Dir, edit: &Edit) -> Option<Vec<u8>> {
+    read_with_digest(
+        root,
+        &copy_path(&edit.path, &edit.edited_digest),
+        &edit.edited_digest,
+    )
+    .or_else(|| read_with_digest(root, &edit.path, &edit.edited_digest))
+}
+
+/// A JSON file without the texts that only people read.
+fn without_descriptions(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, _| !key.to_ascii_lowercase().contains("description"));
+            fields.values_mut().for_each(without_descriptions);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_descriptions),
+        _ => {}
+    }
+}
+
+/// Whether the host can load the user's version in place of Hive's. A plugin or marketplace
+/// manifest may differ only in its descriptions: it carries the version and the folders that the
+/// host registers. Any other JSON file must stay readable.
+fn fits(path: &str, yours: &[u8], hive: &[u8]) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if !Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    {
+        return true;
+    }
+    let Ok(mut yours) = serde_json::from_slice::<Value>(yours) else {
+        return false;
+    };
+    if !matches!(name, "plugin.json" | "marketplace.json") {
+        return true;
+    }
+    let Ok(mut hive) = serde_json::from_slice::<Value>(hive) else {
+        return false;
+    };
+    without_descriptions(&mut yours);
+    without_descriptions(&mut hive);
+    yours == hive
+}
+
+/// The Skill folder name of a file in `host`'s current plugin folder.
+fn plugin_skill(host: UserHost, path: &str) -> Option<&str> {
+    let plugin = match host {
+        UserHost::Codex => ".hive/marketplaces/codex/plugins/aigent-hive",
+        UserHost::Claude => ".hive/marketplaces/claude/plugins/aigent-hive",
+        UserHost::Antigravity => ANTIGRAVITY_SOURCE_RELATIVE,
+    };
+    path.strip_prefix(plugin)?
+        .strip_prefix("/skills/")?
+        .split_once('/')
+        .filter(|(name, rest)| !name.is_empty() && !rest.is_empty())
+        .map(|(name, _)| name)
+}
+
+/// Puts the user's version of every changed file into the file set Hive installs for `host`.
+pub(super) fn overlay(
+    root: &Dir,
+    host: UserHost,
+    selected_skills: &[String],
+    files: &mut BTreeMap<PathBuf, PlannedFile>,
+) -> Vec<Observed> {
+    let mut observed = Vec::new();
+    for edit in load(root).files {
+        let entry = UserOwnershipEntry {
+            path: edit.path.clone(),
+            digest: edit.edited_digest.clone(),
+            executable: false,
+            unix_mode: installed_unix_mode(false),
+            ownership: "immutable-plugin-package".to_owned(),
+        };
+        if edit.host != host || !hive_exclusive_entry(host, &entry) {
+            continue;
+        }
+        let Some(yours) = user_bytes(root, &edit) else {
+            continue;
+        };
+        let skill = plugin_skill(host, &edit.path);
+        let deselected = skill.is_some_and(|name| {
+            !selected_skills.iter().any(|selected| selected == name)
+                && hive_projection::canonical_builtin_skill_name(name)
+                    .is_ok_and(|current| current.as_deref() == Some(name))
+        });
+        let (incoming, in_place) = match files.get_mut(Path::new(&edit.path)) {
+            Some(planned) if !is_managed_ownership(planned.ownership) => continue,
+            Some(planned) => {
+                let in_place = fits(&edit.path, &yours, &planned.bytes);
+                let incoming = if in_place {
+                    std::mem::replace(&mut planned.bytes, yours)
+                } else {
+                    planned.bytes.clone()
+                };
+                (Some(incoming), in_place)
+            }
+            // This Hive dropped the file. The user's version stays until it is merged.
+            None if skill.is_some() && !deselected => {
+                files.insert(
+                    PathBuf::from(&edit.path),
+                    PlannedFile {
+                        bytes: yours,
+                        executable: false,
+                        ownership: "immutable-plugin-package",
+                    },
+                );
+                (None, true)
+            }
+            None => (None, false),
+        };
+        observed.push(Observed {
+            path: edit.path,
+            incoming,
+            in_place,
+            deselected,
+        });
+    }
+    observed
+}
+
+/// After `host` was installed: which changed files still wait to be merged.
+pub(super) fn record_installed(
+    root: &Dir,
+    host: UserHost,
+    observed: &[Observed],
+) -> Result<(), InstallError> {
+    let before = load(root);
+    let mut ledger = before.clone();
+    ledger.files.retain_mut(|edit| {
+        if edit.host != host {
+            return true;
+        }
+        let Some(seen) = observed.iter().find(|seen| seen.path == edit.path) else {
+            return false;
+        };
+        let shipped = seen
+            .incoming
+            .as_deref()
+            .map_or_else(|| DROPPED.to_owned(), sha256_digest);
+        edit.in_place = seen.in_place;
+        edit.waiting = !seen.deselected
+            && (!seen.in_place || shipped != edit.original_digest || !edit.others.is_empty());
+        // Hive ships exactly the user's version now: nothing differs any more.
+        shipped != edit.edited_digest || (edit.waiting && !edit.others.is_empty())
+    });
+    if ledger == before {
+        return Ok(());
+    }
+    store(root, &mut ledger)
+}
+
+pub(super) fn manifest_relative(host: UserHost) -> PathBuf {
+    PathBuf::from(format!(".hive/install/{}.json", host.as_str()))
+}
+
+pub(super) fn plan_digest(manifest: &UserOwnershipManifest) -> String {
+    inventory_digest(
+        manifest.host,
+        &manifest.product_version,
+        &manifest.host_version_range,
+        Path::new(&manifest.guidance_path),
+        &manifest.source_release_digest,
+        &manifest.entries,
+    )
+}
+
+/// Files of a self-consistent install record that no longer hold their recorded bytes. Only
+/// files in places where nothing but Hive writes count; any other difference keeps the
+/// installer's own refusal.
+fn drifted(
+    root: &Dir,
+    manifest: &UserOwnershipManifest,
+) -> Result<Vec<(UserOwnershipEntry, Drift)>, InstallError> {
+    if manifest.plan_digest != plan_digest(manifest) {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for entry in &manifest.entries {
+        if !is_managed_ownership(&entry.ownership) || !hive_exclusive_entry(manifest.host, entry) {
+            continue;
+        }
+        let path = Path::new(&entry.path);
+        let drift = match read_optional_regular(root, path, MAX_USER_FILE_BYTES)? {
+            None => Drift::Missing,
+            Some(bytes) if sha256_digest(&bytes) != entry.digest => Drift::Edited(bytes),
+            Some(bytes) => {
+                if permissions_match_managed_mode(file_permissions(root, path)?, entry.executable) {
+                    continue;
+                }
+                Drift::Mode(bytes)
+            }
+        };
+        found.push((entry.clone(), drift));
+    }
+    Ok(found)
+}
+
+/// Whether the update can settle this host's changed files itself.
+pub(super) fn has_drift(root: &Dir, manifest: &UserOwnershipManifest) -> bool {
+    drifted(root, manifest).is_ok_and(|found| !found.is_empty())
+}
+
+pub(super) fn read_folder(root: &Dir, relative: &str) -> Vec<String> {
+    let Ok(mut current) = root.try_clone() else {
+        return Vec::new();
+    };
+    for part in relative.split('/') {
+        let Ok(next) = current.open_dir_nofollow(part) else {
+            return Vec::new();
+        };
+        current = next;
+    }
+    let mut names = current
+        .entries()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// The bytes Hive installed at `entry.path`, from a copy with exactly the recorded digest: the
+/// other hosts' copies, the copies the hosts made for themselves, then Hive's own backups.
+fn find_original(root: &Dir, entry: &UserOwnershipEntry) -> Option<Vec<u8>> {
+    let mut candidates = Vec::new();
+    let in_plugin = entry
+        .path
+        .strip_prefix(".hive/marketplaces/")
+        .and_then(|rest| rest.split_once("/plugins/aigent-hive/"))
+        .map(|(_, relative)| relative);
+    if let Some(relative) = in_plugin {
+        for host in HOSTS {
+            candidates.push(format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/{relative}",
+                host.as_str()
+            ));
+        }
+        candidates.push(format!("{}/{relative}", super::ANTIGRAVITY_STAGE_RELATIVE));
+        for cache in [
+            ".claude/plugins/cache/aigent-hive/aigent-hive",
+            ".codex/plugins/cache/aigent-hive/aigent-hive",
+        ] {
+            for version in read_folder(root, cache) {
+                candidates.push(format!("{cache}/{version}/{relative}"));
+            }
+        }
+    }
+    for host in HOSTS {
+        let folder = format!(".hive/backups/user-install/{}", host.as_str());
+        for backup in read_folder(root, &folder) {
+            candidates.push(format!("{folder}/{backup}/files/{}", entry.path));
+        }
+    }
+    candidates.into_iter().find_map(|candidate| {
+        read_optional_regular(root, Path::new(&candidate), MAX_USER_FILE_BYTES)
+            .ok()
+            .flatten()
+            .filter(|bytes| sha256_digest(bytes) == entry.digest)
+    })
+}
+
+/// Writes a file that must not exist yet, or already holds these bytes from an interrupted run.
+fn save(root: &Dir, relative: &Path, bytes: &[u8]) -> Result<(), InstallError> {
+    let current = read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?;
+    if current.as_deref() == Some(bytes) {
+        return Ok(());
+    }
+    let permissions = current
+        .as_ref()
+        .map(|_| file_permissions(root, relative))
+        .transpose()?;
+    write_atomic_with_permissions(
+        root,
+        relative,
+        bytes,
+        FilePermissions {
+            executable: false,
+            unix_mode: installed_unix_mode(false),
+        },
+        current.as_deref(),
+        permissions,
+    )?;
+    if read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?.as_deref() == Some(bytes) {
+        Ok(())
+    } else {
+        Err(InstallError::Verification(format!(
+            "the saved copy of your change does not match: {}",
+            relative.display()
+        )))
+    }
+}
+
+/// Keeps a copy named by its digest.
+pub(super) fn keep_copy(root: &Dir, path: &str, bytes: &[u8]) -> Result<(), InstallError> {
+    save(
+        root,
+        Path::new(&copy_path(path, &sha256_digest(bytes))),
+        bytes,
+    )
+}
+
+pub(super) fn write_managed(
+    root: &Dir,
+    relative: &Path,
+    entry: &UserOwnershipEntry,
+    bytes: &[u8],
+) -> Result<(), InstallError> {
+    let current = read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?;
+    let permissions = current
+        .as_ref()
+        .map(|_| file_permissions(root, relative))
+        .transpose()?;
+    if current.as_deref() == Some(bytes)
+        && permissions.is_some_and(|found| permissions_match_managed_mode(found, entry.executable))
+    {
+        return Ok(());
+    }
+    write_atomic_with_permissions(
+        root,
+        relative,
+        bytes,
+        FilePermissions {
+            executable: entry.executable,
+            unix_mode: entry.unix_mode,
+        },
+        current.as_deref(),
+        permissions,
+    )
+}
+
+/// Antigravity loads its own copy of the plugin folder, and the installer requires both to be
+/// equal. Returns that copy's path for a plugin file while the copy exists.
+fn stage_path(root: &Dir, entry: &UserOwnershipEntry) -> Option<PathBuf> {
+    let relative = Path::new(&entry.path)
+        .strip_prefix(ANTIGRAVITY_SOURCE_RELATIVE)
+        .ok()?;
+    let stage = Path::new(ANTIGRAVITY_STAGE_RELATIVE);
+    read_optional_regular(root, &stage.join("plugin.json"), MAX_USER_FILE_BYTES)
+        .ok()
+        .flatten()?;
+    Some(stage.join(relative))
+}
+
+/// Files that only Antigravity's copy lost: the unchanged source file is put back there.
+fn lost_in_stage(
+    root: &Dir,
+    manifest: &UserOwnershipManifest,
+    known: &[(UserOwnershipEntry, Drift)],
+) -> Result<Vec<(UserOwnershipEntry, Drift)>, InstallError> {
+    if manifest.host != UserHost::Antigravity || manifest.plan_digest != plan_digest(manifest) {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for entry in &manifest.entries {
+        if !is_managed_ownership(&entry.ownership)
+            || !hive_exclusive_entry(manifest.host, entry)
+            || known.iter().any(|(seen, _)| seen.path == entry.path)
+        {
+            continue;
+        }
+        let Some(stage) = stage_path(root, entry) else {
+            continue;
+        };
+        if read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)?.is_none() {
+            let source = read_optional_regular(root, Path::new(&entry.path), MAX_USER_FILE_BYTES)?;
+            found.push((entry.clone(), Drift::Mode(source.unwrap_or_default())));
+        }
+    }
+    Ok(found)
+}
+
+/// Lists one changed file and keeps its bytes. Returns nothing when the user put Hive's own
+/// content back.
+fn list_edit(
+    root: &Dir,
+    ledger: &mut Ledger,
+    host: UserHost,
+    entry: &UserOwnershipEntry,
+    bytes: &[u8],
+    waiting: bool,
+) -> Result<(), InstallError> {
+    let edited_digest = sha256_digest(bytes);
+    // An old second copy of a Skill: the change moves to the plugin folder that replaced it.
+    let path = entry
+        .path
+        .strip_prefix(OLD_ANTIGRAVITY_SKILLS)
+        .filter(|_| host == UserHost::Antigravity)
+        .map_or_else(
+            || entry.path.clone(),
+            |rest| format!("{ANTIGRAVITY_SOURCE_RELATIVE}/skills/{rest}"),
+        );
+    keep_copy(root, &path, bytes)?;
+    let known = ledger
+        .files
+        .iter()
+        .position(|edit| edit.host == host && edit.path == path);
+    if let Some(index) = known {
+        if path != entry.path {
+            return Ok(());
+        }
+        if ledger.files[index].original_digest == edited_digest {
+            ledger.files.remove(index);
+        } else {
+            ledger.files[index].replace_version(edited_digest);
+        }
+        return Ok(());
+    }
+    if let Some(original) = find_original(root, entry) {
+        keep_copy(root, &path, &original)?;
+    }
+    ledger.files.push(Edit {
+        host,
+        path,
+        original_digest: entry.digest.clone(),
+        edited_digest,
+        waiting,
+        in_place: true,
+        others: Vec::new(),
+        earlier: Vec::new(),
+    });
+    Ok(())
+}
+
+/// Lists a second version of a file whose own change was listed just before.
+fn list_other(
+    root: &Dir,
+    ledger: &mut Ledger,
+    host: UserHost,
+    entry: &UserOwnershipEntry,
+    bytes: &[u8],
+) -> Result<(), InstallError> {
+    keep_copy(root, &entry.path, bytes)?;
+    let digest = sha256_digest(bytes);
+    if let Some(edit) = ledger
+        .files
+        .iter_mut()
+        .find(|edit| edit.host == host && edit.path == entry.path)
+        .filter(|edit| !host_copies::listed(edit, &digest))
+    {
+        edit.others.push(digest);
+        edit.waiting = true;
+    }
+    Ok(())
+}
+
+/// `updating`: Hive is about to install its own files, so a new change may wait to be merged.
+pub(super) fn settle_host(root: &Dir, host: UserHost, updating: bool) -> Result<(), InstallError> {
+    let relative = manifest_relative(host);
+    // A record that stayed unreadable is reported by the installer itself.
+    let Ok(Some(mut manifest)) = read_installed_manifest(root, &relative, host) else {
+        return Ok(());
+    };
+    let mut found = drifted(root, &manifest)?;
+    let second = host_copies::add_changes(root, &manifest, &load(root), &mut found)?;
+    let lost = lost_in_stage(root, &manifest, &found)?;
+    found.extend(lost);
+    if found.is_empty() {
+        return Ok(());
+    }
+    // The plugin folder's own change is listed before a change in an old second copy.
+    found.sort_by_key(|(entry, _)| entry.path.starts_with(OLD_ANTIGRAVITY_SKILLS));
+    // Every change of this host is copied and listed before the first file is touched.
+    let mut ledger = load(root);
+    let mut settled = Vec::new();
+    for (entry, drift) in found {
+        let bytes = match drift {
+            Drift::Edited(bytes) => {
+                list_edit(root, &mut ledger, host, &entry, &bytes, updating)?;
+                Some(bytes)
+            }
+            Drift::Mode(bytes) => Some(bytes),
+            // A deleted file comes back with Hive's content, also when it was changed before.
+            Drift::Missing => {
+                let listed = ledger.files.len();
+                ledger
+                    .files
+                    .retain(|edit| edit.host != host || edit.path != entry.path);
+                (listed == ledger.files.len())
+                    .then(|| find_original(root, &entry))
+                    .flatten()
+            }
+        };
+        settled.push((entry, bytes));
+    }
+    for (entry, bytes) in second {
+        list_other(root, &mut ledger, host, &entry, &bytes)?;
+    }
+    store(root, &mut ledger)?;
+    let mut digests = BTreeMap::new();
+    for (entry, bytes) in settled {
+        // Only an interrupted install leaves a changed file out of the record.
+        if bytes.is_some()
+            && !manifest
+                .entries
+                .iter()
+                .any(|known| known.path == entry.path)
+        {
+            manifest.entries.push(entry.clone());
+        }
+        let stage = stage_path(root, &entry);
+        if let Some(bytes) = &bytes {
+            write_managed(root, Path::new(&entry.path), &entry, bytes)?;
+            if let Some(stage) = stage {
+                write_managed(root, &stage, &entry, bytes)?;
+            }
+        } else if let Some(stage) = stage {
+            if let Some(current) = read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)? {
+                let permissions = file_permissions(root, &stage)?;
+                remove_regular_if_exists(root, &stage, Some(&current), Some(permissions))?;
+            }
+        }
+        digests.insert(entry.path, bytes.as_deref().map(sha256_digest));
+    }
+    manifest
+        .entries
+        .retain_mut(|entry| match digests.get(&entry.path) {
+            Some(Some(digest)) => {
+                entry.digest.clone_from(digest);
+                true
+            }
+            Some(None) => false,
+            None => true,
+        });
+    manifest
+        .entries
+        .sort_by(|left, right| left.path.cmp(&right.path));
+    manifest.source_release_digest = source_release_digest_from_entries(&manifest.entries);
+    manifest.plan_digest = plan_digest(&manifest);
+    let before = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?;
+    let bytes = json_line(&manifest)?;
+    if before.as_deref() == Some(bytes.as_slice()) {
+        return Ok(());
+    }
+    let permissions = file_permissions(root, &relative)?;
+    write_atomic_with_permissions(
+        root,
+        &relative,
+        &bytes,
+        permissions,
+        before.as_deref(),
+        Some(permissions),
+    )
+}
+
+/// Lists every change the user made to Hive's installed files and makes the install records
+/// name the bytes on disk. A host whose earlier transaction is still open is left to its
+/// recovery, and a host whose plugin copy is set aside is left to its own restore. A replacement
+/// that was cut off after its journal was gone is ended first (OV170-328), then a damaged
+/// install record is rebuilt (OV170-314); returns what was rebuilt.
+pub(crate) fn settle(user_root: &Path, root: &Dir) -> Result<Vec<Recovered>, String> {
+    settle_hosts(user_root, root, &HOSTS).map_err(|error| error.message().to_owned())
+}
+
+pub(super) fn settle_hosts(
+    user_root: &Path,
+    root: &Dir,
+    hosts: &[UserHost],
+) -> Result<Vec<Recovered>, InstallError> {
+    claim_recovery::settle_shared(root)?;
+    let parked = pending_host::pending(user_root)
+        .into_iter()
+        .map(|(host, _)| host.as_str())
+        .collect::<BTreeSet<_>>();
+    let damaged = record_recovery::damaged(user_root);
+    let mut recovered = Vec::new();
+    for host in hosts.iter().copied() {
+        if has_open_transaction_at(root, host)? {
+            continue;
+        }
+        let selected = selected_host(host);
+        if pending_host::copy_is_away(root, selected) {
+            if parked.contains(host.as_str()) {
+                continue;
+            }
+            // The run that set the copy aside was killed before it noted that.
+            pending_host::restore(user_root, selected).map_err(InstallError::Conflict)?;
+        }
+        if claim_recovery::settle(user_root, root, host)? {
+            recovered.extend(record_recovery::heal_interrupted(user_root, host)?);
+        }
+        // Files without a record are taken over only for a host the user selected.
+        if damaged.iter().any(|(name, _)| *name == host.as_str())
+            || read_installed_manifest(root, &manifest_relative(host), host).is_err()
+        {
+            recovered.extend(record_recovery::heal(user_root, host)?);
+        }
+        settle_host(root, host, true)?;
+    }
+    Ok(recovered)
+}
+
+/// The Hive content behind every user version that [`overlay`] put into a file set.
+pub(super) fn replaced_content(
+    observed: &[Observed],
+) -> impl Iterator<Item = (&str, Option<&[u8]>)> {
+    observed
+        .iter()
+        .filter(|seen| seen.in_place)
+        .map(|seen| (seen.path.as_str(), seen.incoming.as_deref()))
+}
+
+/// Bytes that were ever kept as a changed file's content. An install backup that names them does
+/// not prove that Hive shipped them.
+pub(super) struct SavedVersions {
+    copies: BTreeSet<String>,
+    ledger: Ledger,
+}
+
+impl SavedVersions {
+    pub(super) fn read(root: &Dir) -> Self {
+        Self {
+            copies: read_folder(root, FOLDER)
+                .into_iter()
+                .map(|name| format!("{FOLDER}/{name}"))
+                .collect(),
+            ledger: load(root),
+        }
+    }
+
+    pub(super) fn contain(&self, path: &str, digest: &str) -> bool {
+        self.copies.contains(&copy_path(path, digest))
+            || self
+                .ledger
+                .files
+                .iter()
+                .any(|edit| edit.path == path && edit.edited_digest == digest)
+    }
+}
+
+/// Lists changed files found while an install record was rebuilt; each entry's digest names the
+/// Hive content the change is based on.
+pub(super) fn list_changes(
+    root: &Dir,
+    host: UserHost,
+    changed: &[(UserOwnershipEntry, Vec<u8>)],
+) -> Result<(), InstallError> {
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let mut ledger = load(root);
+    for (entry, bytes) in changed {
+        list_edit(root, &mut ledger, host, entry, bytes, true)?;
+    }
+    store(root, &mut ledger)
+}
+
+/// Machine-readable list of the changed files that wait to be merged, or nothing.
+pub(crate) fn report(root: &Dir) -> Option<Value> {
+    let waiting = load(root)
+        .files
+        .into_iter()
+        .filter(|edit| edit.waiting)
+        .collect::<Vec<_>>();
+    if waiting.is_empty() {
+        return None;
+    }
+    let files = waiting
+        .iter()
+        .take(LISTED)
+        .map(|edit| {
+            json!({
+                "path": edit.path,
+                "host": edit.host.as_str(),
+                "saved_copy": (!edit.in_place).then(|| copy_path(&edit.path, &edit.edited_digest)),
+            })
+        })
+        .collect::<Vec<_>>();
+    Some(json!({
+        "count": waiting.len(),
+        "replaced": waiting.iter().filter(|edit| !edit.in_place).count(),
+        "files": files,
+    }))
+}
+
+/// Every result names the changed files that still wait to be merged, and links the help
+/// section about them.
+pub(crate) fn attach(user_root: &Path, language: InterfaceLanguage, result: &mut ActionResult) {
+    let Some(edits) = report_at(user_root) else {
+        return;
+    };
+    let korean = language == InterfaceLanguage::Ko;
+    if !result.message.ends_with(['.', '!', '?']) {
+        result.message.push('.');
+    }
+    result.message.push(' ');
+    result.message.push_str(&sentence(&edits, korean));
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["user_edits"] = edits;
+    // A failed update stopped for its own reason, keeps that link and is finished first.
+    if result.exit_code != 0 {
+        return;
+    }
+    data["help_url"] = json!(crate::update_help::help_url_here(
+        None,
+        Some(env!("CARGO_PKG_VERSION")),
+        HELP_CODE,
+        result.status,
+    ));
+    // The program that shows this result may face a person or an agent, so it names both.
+    let line = format!(
+        "{}. {}",
+        repair::person_line(korean),
+        repair::agent_line(user_root, korean)
+    );
+    result.next_action = Some(match result.next_action.take() {
+        Some(next) => format!("{next}; {line}"),
+        None => line,
+    });
+}
+
+pub(crate) fn report_at(user_root: &Path) -> Option<Value> {
+    report(&super::open_user_root_for_setup(user_root).ok()?)
+}
+
+/// The changed files' names for one sentence: the first few, then how many more.
+fn names(report: &Value, korean: bool) -> String {
+    let files = report["files"].as_array().map_or(&[][..], Vec::as_slice);
+    let count = report["count"].as_u64().unwrap_or(0);
+    let shown = files
+        .iter()
+        .take(3)
+        .filter_map(|file| file["path"].as_str())
+        .collect::<Vec<_>>();
+    let more = count.saturating_sub(shown.len() as u64);
+    let list = shown.join(", ");
+    match (more, korean) {
+        (0, _) => list,
+        (more, true) => format!("{list} 외 {more}개"),
+        (more, false) => format!("{list} and {more} more"),
+    }
+}
+
+/// The waiting files in plain words, for the update result, `hive doctor` and a session start.
+pub(crate) fn sentence(report: &Value, korean: bool) -> String {
+    let names = names(report, korean);
+    let kept = if korean {
+        format!("직접 고친 Hive 파일은 고친 내용 그대로 두었습니다: {names}. 이 파일에는 새 Hive 내용이 아직 합쳐지지 않았습니다.")
+    } else {
+        format!("Hive files you changed were kept as you left them: {names}. The new Hive content is not merged into them yet.")
+    };
+    let replaced = report["replaced"].as_u64().unwrap_or(0);
+    let moved = match (replaced, korean) {
+        (0, _) => String::new(),
+        (_, true) => format!(" 그중 {replaced}개는 앱이 Hive를 읽으려면 Hive 파일이 필요해 새 파일을 설치하고, 고친 내용은 {FOLDER}에 보관했습니다."),
+        (_, false) => format!(" For {replaced} of them the host needs Hive's own file, so that was installed and your version is in {FOLDER}."),
+    };
+    format!("{kept}{moved}")
+}
+
+/// The same sentence with the help link and `next`, or nothing when no file waits.
+pub(crate) fn notice(user_root: &Path, korean: bool, next: &str) -> Option<String> {
+    let report = report_at(user_root)?;
+    let url = crate::update_help::help_url_here(
+        None,
+        Some(env!("CARGO_PKG_VERSION")),
+        HELP_CODE,
+        "success",
+    );
+    Some(format!(
+        "Aigent Hive: {} {url}\n{next}",
+        sentence(&report, korean)
+    ))
+}

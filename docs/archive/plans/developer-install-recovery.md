@@ -10,11 +10,11 @@
 ## 실행 순서
 
 - [x] [DEVREC-001] `scripts/dev-install.sh`의 전역 실행 파일 덮어쓰기와 과거 감시 배포 진입 차단. `--sandbox` 유지, 과거 설치용 `--rollback` 유지. 전역 거부 전 빌드·파일 변경 없음 회귀
-  - state: complete; evidence: repo:docs/research/developer-install-recovery.md#sha256:552390190deb914cf2dfd84106461b994b7ee3587a5ce954102cfa62f74d9925
+  - state: complete; evidence: repo:docs/research/developer-install-recovery.md#sha256:5c32aca721c85f231944b29ec3bb741104199a38de315c250625bb310fbb0de6
 - [x] [DEVREC-002] `scripts/recover-dev-install.py`로 관리된 개발 실행 파일 지문·설치 검증 뒤 정확한 Hive 생성 파일과 호스트 소유 기록만 외부 백업으로 이동. 지식·설정·공유 지침·감시·실행 기록 미이동. 변조·링크·경로 탈출·중복·중간 실패의 거부와 복원 시험
-  - state: complete; evidence: repo:docs/research/developer-install-recovery.md#sha256:552390190deb914cf2dfd84106461b994b7ee3587a5ce954102cfa62f74d9925
+  - state: complete; evidence: repo:docs/research/developer-install-recovery.md#sha256:5c32aca721c85f231944b29ec3bb741104199a38de315c250625bb310fbb0de6
 - [x] [DEVREC-003] 실제 Windows에서 위 백업 후 기존 관리 원복으로0.12.0 실행 파일 복원. Hive 저장소 등록만 공식 해제 후 일반 설치 미리보기·적용·검증으로 동일 설정의0.12.0 투영 재생성, `hive update`로0.13.0 갱신. 제거·보존 재설치 경로는 거부. 새 CLI의 이전 투영 인증 거부는 보관한 공식 원본으로 생성 파일만 재검증·백업하여0.13.0 일반 설치로 복구. 후속 `hive update` 정상 실행과 지식·사용자 설정·감시 설정·Codex 프로세스 보존 확인
-  - state: complete; evidence: repo:docs/research/developer-install-recovery.md#sha256:552390190deb914cf2dfd84106461b994b7ee3587a5ce954102cfa62f74d9925
+  - state: complete; evidence: repo:docs/research/developer-install-recovery.md#sha256:5c32aca721c85f231944b29ec3bb741104199a38de315c250625bb310fbb0de6
 
 ## 복구 경계
 

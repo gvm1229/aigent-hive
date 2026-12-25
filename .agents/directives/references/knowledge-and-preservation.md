@@ -15,17 +15,19 @@
 - Consumer fact classification, `hive knowledge remember`, forgetting, and secret/ephemeral capture
   prohibitions follow `harness/skills/knowledge-capture/SKILL.md` (Wiki disabled means no mutation;
   never capture secrets, raw transcript, complete conversation, hook payload, tool output, or runtime state).
-- A material source task uses agent-reviewed task fact capture before final response. Update the
+- Before the final response, a material source task records an agent-reviewed task fact: the
   smallest current-truth English/Korean pair with outcome, artifact or tool, criteria, and a bounded
   originating request summary. Do not duplicate a user fact without distinct user-global value.
-- External artifacts stay outside the source corpus. Record only a safe locator and Hive-relevant
-  reviewed fact. An editless or non-durable task needs no source fact.
+- External artifacts stay outside the source corpus: record only a safe locator and reviewed
+  Hive fact. Editless or non-durable tasks need none.
 
 ## Current-truth preservation
 
-- Update the existing canonical topic instead of appending a correction diary.
-- Before shortening or removing knowledge, inventory every durable claim and move each valid claim
-  to the smallest current canonical locator. Verify reachability from the documentation index.
+- Update the canonical topic; append no correction diary.
+- Before shortening or removing knowledge, move every valid durable claim to the smallest current
+  canonical locator, reachable from the docs index.
 - Remove active knowledge only when deprecated, incorrect, or superseded; record reason and
-  replacement. Use Git history for normal recovery. History erasure requires exceptional authority.
+  replacement. Recover from Git history; erasing it needs exceptional authority.
+- A PR that removes a feature deletes its code and documents together; only the decision record
+  keeps the reason.
 - A suppression record contains only a locator or fingerprint, reason, and replacement.

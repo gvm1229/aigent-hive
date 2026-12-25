@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::session::slot::tests::{
-    code, forget_local_measurement, hive_project, repo, run_at, user_setup, Repo, START,
+    code, forget_local_measurement, hive_project, repo, run_at, Repo, START,
 };
 use crate::usage_control::{write_test_capture, TEST_SESSION};
 use crate::user_setup::InterfaceLanguage;
@@ -141,8 +141,8 @@ fn oc_2_overclock_lifts_the_setting_and_auto_count_limits() {
     let repo = ready();
     let on = turn_on(&repo, &[]);
     assert_eq!(on["data"]["workers"]["setting_cap"], 3, "{on}");
-    assert_eq!(on["data"]["workers"]["usage_guard_state"], "large-now");
-    assert_eq!(on["data"]["workers"]["usage_guard_slots"], 3);
+    assert_eq!(on["data"]["workers"]["usage_monitor_state"], "large-now");
+    assert_eq!(on["data"]["workers"]["usage_monitor_slots"], 3);
     assert!(on["data"]["workers"]["measurement_cap"].is_null(), "{on}");
     assert!(on["data"]["workers"]["effective_cap"].is_null(), "{on}");
     assert_eq!(claims(&repo, 1, 6), ["hive.slot-claimed"; 6]);
@@ -163,7 +163,7 @@ fn oc_2a_the_pacing_slot_count_is_lifted() {
     assert_eq!(code(&small("w-1")), "hive.slot-claimed");
     assert_eq!(code(&small("w-2")), "hive.slot-usage-limit");
     let on = turn_on(&repo, &[]);
-    assert_eq!(on["data"]["workers"]["usage_guard_state"], "defer-large");
+    assert_eq!(on["data"]["workers"]["usage_monitor_state"], "defer-large");
     assert_eq!(code(&small("w-2")), "hive.slot-claimed");
 }
 
@@ -224,7 +224,7 @@ fn oc_2f_overclock_lifts_the_three_slots_of_a_fresh_relay() {
     forget_local_measurement(&repo);
     relay(&repo, *START);
     let on = turn_on(&repo, &[]);
-    assert_eq!(on["data"]["workers"]["usage_guard_slots"], 3, "{on}");
+    assert_eq!(on["data"]["workers"]["usage_monitor_slots"], 3, "{on}");
     assert!(on["data"]["workers"]["measurement_cap"].is_null(), "{on}");
     assert!(on["data"]["workers"]["effective_cap"].is_null(), "{on}");
     for task in ["w-1", "w-2", "w-3", "w-4", "w-5"] {
@@ -237,18 +237,24 @@ fn oc_2f_overclock_lifts_the_three_slots_of_a_fresh_relay() {
     assert_eq!(repo.slot_count(), 5);
 }
 
-/// OC-2g (OV170-244): the lifted limit still rests on a fresh reading. A relay older than 120
-/// seconds starts nothing, even while overclock is on.
+/// OC-2g and OC-2h (OV170-329): an old relay and no reading at all are unknown usage. Claims go
+/// on, and unknown usage puts no limit back that the user lifted.
 #[test]
-fn oc_2g_a_stale_relay_starts_nothing_under_overclock() {
-    let repo = ready();
-    forget_local_measurement(&repo);
-    relay(&repo, *START - 10 * MINUTE);
-    let refused = overclock(&repo, &["on"], *START);
-    assert_eq!(code(&refused), "hive.overclock-blocked-usage", "{refused}");
-    let refused = owner_claim(&repo, "w-1");
-    assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
-    assert_eq!(repo.slot_count(), 0);
+fn oc_2g_unknown_usage_refuses_no_claim_under_overclock() {
+    for relayed in [true, false] {
+        let repo = ready();
+        forget_local_measurement(&repo);
+        if relayed {
+            relay(&repo, *START - 20 * MINUTE);
+        }
+        let on = turn_on(&repo, &[]);
+        assert!(on["data"]["workers"]["measurement_cap"].is_null(), "{on}");
+        for task in ["w-1", "w-2", "w-3", "w-4"] {
+            let claimed = owner_claim(&repo, task);
+            assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+            assert_eq!(claimed["data"]["report_label"], "usage unconfirmed");
+        }
+    }
 }
 
 /// Design "유지": overclock lifts only the count limits. While it is on, `auto` still refuses a
@@ -295,23 +301,6 @@ fn oc_2c_a_stop_state_refuses_and_ends_overclock() {
     assert_eq!(code(&refused), "hive.usage-auto-wait-reset", "{refused}");
     assert_eq!(refused["data"]["overclock"]["ended_reason"], "usage-stop");
     assert!(!switch_path(&repo).exists());
-    assert_eq!(ended(&repo), Some(EndReason::UsageStop));
-}
-
-#[test]
-fn oc_2d_hard_cap_lifts_its_fixed_three_until_its_stop_line() {
-    let repo = ready();
-    user_setup(&repo, "hard-cap", "");
-    turn_on(&repo, &[]);
-    assert_eq!(claims(&repo, 1, 4), ["hive.slot-claimed"; 4]);
-    // Below `stop_remaining_percent` (20) the hard-cap stop line refuses and ends overclock.
-    write_test_capture(
-        &repo.main,
-        &[("session", 300, 10.0, 60), ("weekly", 10_080, 80.0, 120)],
-    );
-    let refused = repo.claim(1, "w-5");
-    assert_ne!(code(&refused), "hive.slot-claimed", "{refused}");
-    assert_eq!(refused["data"]["overclock"]["ended_reason"], "usage-stop");
     assert_eq!(ended(&repo), Some(EndReason::UsageStop));
 }
 
@@ -450,17 +439,87 @@ fn oc_9_and_10_the_disk_floor_and_a_failed_measurement_end_it() {
 }
 
 #[test]
-fn oc_11_every_usage_guard_stop_ends_it() {
-    // The auto stop state (wait-reset) is OC-2c and the hard-cap stop line OC-2d.
+fn oc_11_every_usage_monitor_stop_ends_it() {
+    // The auto stop state (wait-reset) is OC-2c.
+    for (windows, refusal) in [
+        (
+            [("session", 300, 80.0, 60), ("weekly", 10_080, 3.0, 120)],
+            "hive.usage-auto-weekly-floor",
+        ),
+        (
+            [("session", 300, 20.0, 60), ("weekly", 10_080, 80.0, 120)],
+            "hive.usage-auto-threshold",
+        ),
+    ] {
+        let repo = ready();
+        turn_on(&repo, &[]);
+        write_test_capture(&repo.main, &windows);
+        let refused = repo.claim(1, "w-1");
+        assert_eq!(code(&refused), refusal, "{refused}");
+        assert_eq!(ended(&repo), Some(EndReason::UsageStop));
+    }
+}
+
+/// OC-25 (OV170-329): a missing usage reading refuses no claim and keeps overclock on.
+#[test]
+fn oc_25_a_missing_measurement_keeps_claims_and_overclock_going() {
     let repo = ready();
     turn_on(&repo, &[]);
+    forget_local_measurement(&repo);
+    let claimed = owner_claim(&repo, "w-1");
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    assert!(switch_path(&repo).exists());
+    assert_eq!(ended(&repo), None);
+}
+
+/// OC-28 (OV170-311): without a usage reading overclock turns on and says so; a limit that a
+/// later reading shows ends it at the next claim.
+#[test]
+fn oc_28_on_without_a_measurement_turns_on_until_a_real_limit_is_seen() {
+    let repo = ready();
+    forget_local_measurement(&repo);
+    let on = turn_on(&repo, &[]);
+    assert_eq!(
+        on["data"]["workers"]["usage_monitor_state"], "unknown",
+        "{on}"
+    );
+    assert!(
+        on["message"]
+            .as_str()
+            .unwrap()
+            .contains("Usage is not known now; claims go on"),
+        "{on}"
+    );
+    let korean = crate::human_output::render(&on, InterfaceLanguage::Ko, "overclock");
+    assert!(korean.contains("지금 상태: 아직 모름"), "{korean}");
+    let english = crate::human_output::render(&on, InterfaceLanguage::En, "overclock");
+    assert!(english.contains("now: not known yet"), "{english}");
     write_test_capture(
         &repo.main,
-        &[("session", 300, 80.0, 60), ("weekly", 10_080, 3.0, 120)],
+        &[("session", 300, 10.0, 20), ("weekly", 10_080, 80.0, 120)],
     );
     let refused = repo.claim(1, "w-1");
-    assert_eq!(code(&refused), "hive.usage-auto-weekly-floor", "{refused}");
+    assert_eq!(code(&refused), "hive.usage-auto-wait-reset", "{refused}");
     assert_eq!(ended(&repo), Some(EndReason::UsageStop));
+}
+
+/// OC-26 (OV170-311): a refusal that names no reached limit keeps overclock on.
+#[test]
+fn oc_26_each_refusal_code_ends_overclock_or_not() {
+    for (code, reason) in [
+        ("hive.usage-auto-wait-reset", Some(EndReason::UsageStop)),
+        ("hive.usage-auto-weekly-floor", Some(EndReason::UsageStop)),
+        ("hive.usage-auto-threshold", Some(EndReason::UsageStop)),
+        ("hive.usage-auto-exhausted", Some(EndReason::UsageStop)),
+        ("hive.disk-floor", Some(EndReason::DiskFloor)),
+        ("hive.disk-unmeasured", Some(EndReason::DiskFloor)),
+        ("hive.usage-structurally-unavailable", None),
+        ("hive.usage-policy-changed", None),
+        // Any unnamed error, file errors included, ends it.
+        ("hive.slot-usage-check-failed", Some(EndReason::UsageStop)),
+    ] {
+        assert_eq!(refusal_end(code), reason, "{code}");
+    }
 }
 
 #[test]
@@ -593,6 +652,19 @@ fn oc_17_a_clock_moved_back_ends_it() {
         status["data"]["overclock"]["end_reason"], "clock-changed",
         "{status}"
     );
+}
+
+/// OC-27 (OV170-311): a time sync that sets the clock back a few seconds ends nothing, and a
+/// renewal then never moves the recorded time back.
+#[test]
+fn oc_27_a_clock_set_back_a_few_seconds_keeps_overclock_on() {
+    let repo = ready();
+    turn_on(&repo, &[]);
+    overclock(&repo, &["renew"], *START + 10 * MINUTE);
+    let before = fs::read(switch_path(&repo)).unwrap();
+    let renewed = overclock(&repo, &["renew"], *START + 10 * MINUTE - 2);
+    assert_eq!(code(&renewed), "hive.overclock-on", "{renewed}");
+    assert_eq!(fs::read(switch_path(&repo)).unwrap(), before);
 }
 
 #[test]
@@ -844,4 +916,16 @@ fn overclock_names_why_a_folder_without_hive_has_no_record() {
     assert!(korean.contains("자리 기록"), "{korean}");
     assert!(korean.contains("다음 단계"), "{korean}");
     assert!(!base.join(".hive").exists());
+}
+
+#[test]
+fn oc_29_the_same_sessions_takeover_keeps_overclock_on() {
+    let repo = ready();
+    let first = repo.takeover(crate::usage_control::TEST_SESSION, 1, false);
+    assert_eq!(code(&first), "hive.slot-generation-taken", "{first}");
+    turn_on(&repo, &[]);
+    let taken = repo.takeover(crate::usage_control::TEST_SESSION, 2, false);
+    assert_eq!(code(&taken), "hive.slot-generation-taken", "{taken}");
+    assert_eq!(taken["data"]["overclock"]["state"], "on", "{taken}");
+    assert!(switch_path(&repo).exists());
 }

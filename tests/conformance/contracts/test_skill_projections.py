@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from tests.conformance.support.harness import (
+    BLOCKED_SECONDS,
     FIXTURE_ROOT,
     Phase1CliTestCase,
     read_project_settings,
@@ -28,7 +29,7 @@ HOST_PATHS = json.loads(
 LOCAL_SKILL_SOURCE = (
     PHASE3_FIXTURES / "optional/local-inspect/SKILL.md"
 )
-PROJECTED_BUILTINS = tuple(sorted(next(item["skills"] for item in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_suites"] if item["id"] == "daily-work")))
+PROJECTED_BUILTINS = tuple(sorted(name for group in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_groups"] for name in group["skills"]))
 CATALOG_ONLY = ()
 
 
@@ -160,24 +161,24 @@ class Phase3HostProjection(Phase3ProjectionTestCase):
                 agents = (target / "AGENTS.md").read_text(encoding="utf-8")
                 skill = (
                     self.discovery_root(target, host)
-                    / "usage-guard/SKILL.md"
+                    / "usage-monitor/SKILL.md"
                 ).read_text(encoding="utf-8")
                 self.assertIn(".agents/directives/00-project-harness.md", agents)
                 self.assertLessEqual(len(agents.split("## Hive\n", 1)[1].splitlines()), 15)
                 agents += "\n" + (target / ".agents/directives/00-project-harness.md").read_text(encoding="utf-8")
-                self.assertIn("hive usage enforce", agents)
+                self.assertIn("hive usage check", agents)
                 self.assertIn("immediately before automatic dispatch", agents.lower())
                 self.assertIn("In Hive-enabled mode, require the installed session-bound", agents)
                 self.assertIn("Hive installation is optional for collaborators", agents)
                 self.assertIn("authorized `hive run resume`", agents)
                 self.assertIn("never authorizes dispatch", agents)
                 for required in (
-                    "hive usage enforce",
+                    "hive usage check",
                     "hive run resume --dispatch-intent automatic",
-                    "enforced=true",
+                    "evaluated=true",
                     "outcome=authorized",
                     "policy_evaluated=true",
-                    "enforcement_enabled=false",
+                    "monitor_enabled=false",
                     "outcome=disabled",
                     "observation_required=false",
                     "outcome=observation-unavailable",
@@ -199,7 +200,7 @@ class Phase3HostProjection(Phase3ProjectionTestCase):
                 self.assertNotIn("start a watcher", agents)
                 self.assertIn(
                     "illustrative rather than a finite phrase",
-                    (self.discovery_root(target, host) / "usage-guard/references/control.md").read_text(encoding="utf-8"),
+                    (self.discovery_root(target, host) / "usage-monitor/references/control.md").read_text(encoding="utf-8"),
                 )
 
     def test_catalog_only_skills_are_not_discoverable(self) -> None:
@@ -471,7 +472,7 @@ class Phase3FallbackHookExclusions(Phase3ProjectionTestCase):
                 check=False,
                 text=True,
                 capture_output=True,
-                timeout=2.0,
+                timeout=BLOCKED_SECONDS,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"inert hook read current input FIFO: {error}")

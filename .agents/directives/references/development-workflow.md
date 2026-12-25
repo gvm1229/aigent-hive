@@ -41,6 +41,12 @@ Owner of `gate/delegation` (maintainer, 2026-12-21). It replaces the cloud-first
   [`orchestrator-cloud`](../../../harness/skills/orchestrator-cloud/SKILL.md) or asks for cloud
   workers in the current message, and only for that run. Then the [cloud rules](#cloud-rules)
   apply as well.
+- The two Skills differ in one thing only (maintainer, 2026-12-24): `orchestrator` gives every
+  task to a local worker; `orchestrator-cloud` gives each task that can run in the cloud to a cloud
+  worker, and a task that needs this computer to a local worker in the same run. Every other rule
+  is `orchestrator`'s: `orchestrator-cloud` cites its sections and restates none of them, and
+  `tests/conformance/contracts/test_hive_skills.py` fails when it does. Reason: restated rules
+  fell behind four `orchestrator` changes in one day.
 - An OS-specific test runs now only when it can be automated without a real machine of that OS
   (mocked platform behavior, or a Windows or Linux CI runner). Otherwise open a `local-windows` or
   `local-mac` issue with its item ID ([Local checks](local-ci.md)), and
@@ -55,8 +61,9 @@ These rules apply only during an `orchestrator-cloud` run (maintainer, 2026-12-1
 
 - "Cloud" means Claude cloud sessions and GitHub Actions. Work that can run in either runs there,
   never on the maintainer PC.
-- The run first splits its work into cloud tasks and local tasks. Cloud tasks go first; local
-  tasks wait until the PC is on.
+- The run first splits its work into cloud tasks and local tasks. Cloud tasks go to cloud
+  workers first. Local tasks go to local workers in the same run when the commanding session runs
+  on that PC; under a cloud coordinator they wait until the PC is on (maintainer, 2026-12-24).
 - A local task needs that specific PC: installing a test release on it, its real user settings
   (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.hive`), backups to its `F:` drive, real host app
   sessions (Claude desktop, Codex, Antigravity), the Whale browser, or offline signing keys.
@@ -109,17 +116,34 @@ The split into two session roles is permanent.
   ([06](../06-session-coordination.md) rule 7). Parallel tasks may touch the same files
   ([Parallel work and conflicts](#parallel-work-and-conflicts)).
 - One worker session per delegated task (maintainer, 2026-12-18): each task worth delegating
-  ([Where work runs](#where-work-runs)) is handled by one separate worker session, which the maintainer can see, answer and run in parallel in the Claude
-  app. Reason: the maintainer follows and answers each task in its own session. By default it is a
+  ([Where work runs](#where-work-runs)) is handled by one separate worker session, which the maintainer can see and run in parallel in the Claude
+  app. Reason: the maintainer can follow each task apart from the others. By default it is a
   local session on this computer ([Where work runs](#where-work-runs)); only an
   `orchestrator-cloud` run uses cloud sessions and task issues ([Cloud rules](#cloud-rules)).
+  - A session never gets a second task, finished or idle; it is revived only for its own task
+    (maintainer, 2026-12-25). What counts as the same task, and the one exception:
+    [worker sessions](../../skills/orchestrator/references/worker-sessions.md).
   - The brief stands alone: goal, exact steps, files or area, done criteria, checks, branch name,
     and which shared document the worker may edit (normally none).
-  - A worker, local or cloud, changes only its task's files, asks its questions in its own
-    session, posts important answers to the Decision inbox, and opens a non-draft PR into
-    `develop`. The orchestrator merges it.
+  - A worker, local or cloud, changes only its task's files, sends its questions to the
+    commanding session, never to the user, and opens a non-draft PR into `develop`. The
+    orchestrator posts important answers to the Decision inbox and merges the PR. Who answers:
+    [`orchestrator`](../../skills/orchestrator/SKILL.md) section 2 (maintainer, 2026-12-24).
   - The orchestrator starts no worker session in any other way. Agent tool subagents serve only
     small helper work.
+- Tests before the report (maintainer, 2026-12-24, OV170-301): a pull request into `develop` runs
+  no test on GitHub, so each worker, local or cloud, tests its own change before it reports:
+  - Run `python scripts/test-lanes.py --related --base origin/develop </dev/null`. It runs the
+    linked Python modules and the Rust tests of the changed crates.
+  - Copy its `related:` lines into the report: the result, the OS and each test that did not run.
+    Say plainly that those tests are unverified until the full run of `develop`.
+  - Add the label `full-ci` to a pull request that changes workflow files, runners, shared test
+    helpers or Cargo settings. Related tests cannot prove such a change.
+  - Reason: only the product that ships to users must be stable, and test runs of many open pull
+    requests blocked each other for over an hour.
+- Model tier (maintainer, 2026-12-25): no session but the commanding one starts on tier 1, local or
+  cloud. The only exception is the Fable review right before a stable release ([Review](#review));
+  every other subagent, worker and guide session uses tier 2 or lower. How to check: [models](../../skills/orchestrator/references/worker-sessions.md#models).
 - Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker
   session and subagent runs at medium effort; pass the effort explicitly on each launch, because a
   subagent otherwise inherits the coordinator's. Reason: workers do not need that much thinking,
@@ -133,12 +157,12 @@ The split into two session roles is permanent.
   rule above and actions that need approval elsewhere (stable release, `main`, npm `latest`)
   still stop a start. When the app refuses a start on a turn the user did not begin (a timer or
   another session's message), leave a proposal card and start it, without asking, on the next
-  turn the user begins.
+  turn the user begins; never give the task to another session instead.
 - A worker opens its PR, reports once and stops. All cleanup after the merge belongs to the
   orchestrator: it deletes the branch and the worktree registration, archives that worker session
   without asking (the app deletes the folder), removes any empty folder left under
   `.claude/worktrees/`, and confirms `git worktree list` holds no finished worktree. Then it fills
-  the freed slot with the next unblocked plan item (maintainer, 2026-12-15 and 2026-12-16).
+  the freed slot with the next unblocked plan item in a new session (maintainer, 2026-12-15 and 2026-12-16).
   Reason: a worker cannot delete the folder it runs in.
 - Archive a worker session only after all its work is committed and pushed, so no progress is
   lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit
@@ -162,8 +186,9 @@ The split into two session roles is permanent.
 - Report to the user only at milestones, such as a merged task, a published test or a blocker.
 - Never hand the user a step you can run, such as git, install, hook or cleanup commands: run it
   yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
-  drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
-  never park it in a plan or notes; under `orchestrator-cloud` a PC-only task alone waits as its
+  drive, goes to the user. Ask an approval-gated step as a choice question when no work is left that
+  you can do alone, or at once if it blocks all later work, then run it; never park it in a plan or
+  notes; under a cloud coordinator a PC-only task alone waits as its
   local issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
   merge. A step a safety check refused is no exception: never bypass the check; name the cause and
   ask once how to fix it for good. If permissions or the command changed since, try again before
@@ -172,7 +197,8 @@ The split into two session roles is permanent.
 
 ## Progress report after each task
 
-When a task is complete, the agent of that session (orchestrator or worker) reads the plan items
+A worker reports when its task is complete. The orchestrator reports at the end of every turn,
+wake-up turns and turns with no merge included (maintainer, 2026-12-24). Each reads the plan items
 for the current version in `docs/plans/active/` and reports progress toward the next stable
 release to the user.
 
@@ -210,9 +236,14 @@ Parallel work never loses a document.
   and the related PR. The coordinator writes each such decision into its plan, decision record or
   directive in its next documentation PR, then edits that comment to start with
   `[recorded] <path>`. Reason: a decision kept only in one session is lost to the others.
-- If a worker change makes the generated `docs/state/PLAN.md` or `docs/state/CURRENT.md` stale,
-  the worker leaves both files unchanged and reports the failing check; the documentation worker
-  runs `python scripts/check-plan-state.py --write`. Reason: two writers of one view conflict.
+- Values that a tool computes from the whole repository stay out of worker PRs (OV170-297).
+  Reason: unrelated PRs conflict on them, and each conflict costs a new CI run.
+  - Plan counts are stored nowhere: `python scripts/check-plan-state.py --summary` prints them.
+  - A worker does not run `scripts/repin-fact-sources.py` for a changed source. It repins only a
+    fact page whose text or source location it changes. The coordinator repins all pages in the PR
+    that changes `docs/test-release-intent.json`, or in a PR that changes only `docs/facts/`.
+    Before a stable release it does this on `develop` before the `main` merge.
+  - `scripts/computed_state.py` checks this in `dev-check.py quick`, each PR and the release build.
 - At each merge the orchestrator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
 
@@ -288,7 +319,8 @@ this section says how.
 
 - No standing pre-approval exists for the subscriber notice. Show its draft together with the
   stable-go question; the stable go under `gate/release-approval` covers the notice.
-- Stable readiness includes Codex checks wherever Hive supports Codex as a host.
+- Stable readiness includes checks on each host that Hive supports
+  ([host coverage](product-rules.md#host-coverage)).
 - One recorded `main` exception: on 2026-12-18 the maintainer approved taking only `.gitignore`
   and `.claude/settings.json`, copied whole from `develop`, to `main` in one commit. It is not a
   precedent. Before any `develop → main` merge, read the

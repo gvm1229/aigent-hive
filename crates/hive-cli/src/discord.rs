@@ -1,4 +1,4 @@
-//! Optional, outbound-only Discord notification for usage-guard halts and other notices.
+//! Optional, outbound-only Discord notification for usage and other notices.
 //!
 //! Hive uses one Discord bot for every Discord purpose and no webhook. The bot token is read
 //! from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable at the moment of a call and is
@@ -6,7 +6,7 @@
 //! plain channel IDs (OV170-060): one default channel and, for each message category the user
 //! split out, its own channel. Hive imposes no layout. Channel IDs are not secrets. Interactive
 //! setup may list the bot's channels by name with read-only calls (`channels`). Delivery is best
-//! effort: guard enforcement remains fail-closed even when Discord is unavailable.
+//! effort: the check of automatic work stays closed even when Discord is unavailable.
 
 pub(crate) mod bot;
 pub(crate) mod channels;
@@ -32,7 +32,7 @@ Inspect the host-owned Discord inbound continuation boundary.
 
 USAGE:
     hive discord inbound --host codex|claude|antigravity [--output json]
-    hive discord test --category usage-guard|loop|decision|mediation|orchestrator [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
+    hive discord test --category usage-monitor|loop|decision|mediation|orchestrator [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
     hive discord test --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]
     hive discord bot-check [--output json]
     hive discord register [--channel-id <CHANNEL_ID>] [--timeout <seconds>] [--user-root <dir>] [--language en|ko] [--output json]
@@ -41,8 +41,8 @@ Hive uses one Discord bot for every Discord purpose. Its token is always read fr
 the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive never
 asks for a variable name. Channel IDs are plain IDs, not secrets.
 
-Message categories: usage-guard (halt notices, missing-measurement warnings,
-usage-monitor alerts), loop (autonomous-loop status), decision (questions answered
+Message categories: usage-monitor (reached thresholds, usage resets and runs held
+back at a threshold), loop (autonomous-loop status), decision (questions answered
 by an emoji reaction) and mediation (hive msg notices). Each category goes to the
 channel you chose for it in setup, otherwise to the default channel. A loop whose
 scorecard sets decision_channel.channel_id sends its decisions there.
@@ -68,13 +68,13 @@ register learns who answers those decision questions: the bot posts one message 
 saved decision channel (else the default channel, or --channel-id), adds a check-mark
 reaction and waits up to --timeout seconds (default 120, 10 to 600) for the first person
 who is not the bot to press it. That user ID is saved as
-usage_guard.discord.allowed_user_ids, which a loop uses when its scorecard lists no
+usage_monitor.discord.allowed_user_ids, which a loop uses when its scorecard lists no
 decision_channel.allowed_user_ids. Someone else in the channel could press first, so the
 found ID is always shown. With no saved channel it refuses before calling Discord.
 
 Setup also saves what a decision question does when nobody answers in time
-(usage_guard.discord.no_reply_mode: auto, manual or independent) and the longest wait
-(usage_guard.discord.decision_wait_seconds, 60 to 86400, default 1800). With manual,
+(usage_monitor.discord.no_reply_mode: auto, manual or independent) and the longest wait
+(usage_monitor.discord.decision_wait_seconds, 60 to 86400, default 1800). With manual,
 all loop work holds until the answer; hive loop wait watches the message without a
 model, and hive loop resume continues a loop paused by the deadline with the answer
 given in the AI agent session. See hive loop --help.
@@ -101,32 +101,20 @@ pub(crate) fn separated(content: &str) -> String {
     )
 }
 
-/// Non-sensitive halt fields allowed in an outbound notification.
-pub(crate) struct UsageHaltNotification<'a> {
+/// Non-sensitive fields of the notice that Hive did not resume a run at a threshold.
+pub(crate) struct HeldRunNotification<'a> {
     pub(crate) project_name: &'a str,
     pub(crate) host_scope: &'a str,
     pub(crate) selected_window: &'a str,
-    /// Why the halt was recorded: it selects the recovery advice.
-    pub(crate) decision: &'a str,
     pub(crate) remaining_percent: Option<f64>,
     pub(crate) measured_at: u64,
     pub(crate) evidence_digest: &'a str,
-    pub(crate) run_id: Option<&'a str>,
+    pub(crate) run_id: &'a str,
     pub(crate) request_summary: Option<&'a str>,
     pub(crate) progress: Option<&'a str>,
     pub(crate) request_privacy: &'a str,
     pub(crate) interface_language: &'a str,
     pub(crate) message_fields: &'a [String],
-}
-
-/// Non-sensitive fields of a missing-measurement warning (OV160-013 U5). Work continues.
-pub(crate) struct UsageObservationWarning<'a> {
-    pub(crate) project_name: &'a str,
-    pub(crate) host_scope: &'a str,
-    pub(crate) missing_windows: &'a [&'a str],
-    pub(crate) cause: &'a str,
-    pub(crate) capture_reason: Option<&'a str>,
-    pub(crate) interface_language: &'a str,
 }
 
 /// `YYYY-MM-DD HH:MM:SS UTC`, the plain text next to a Discord `<t:N:F>` timestamp.
@@ -234,35 +222,6 @@ pub(crate) fn observation_fix_command(host: &str) -> &'static str {
     }
 }
 
-/// Dedicated missing-measurement notice. It never says that work stopped.
-pub(crate) fn observation_warning_content(warning: &UsageObservationWarning<'_>) -> String {
-    let korean = warning.interface_language == "ko";
-    let windows = warning
-        .missing_windows
-        .iter()
-        .map(|window| window_display(window, korean))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let cause = observation_cause_display(
-        warning.cause,
-        warning.host_scope,
-        warning.capture_reason,
-        korean,
-    );
-    let project = display_project_name(warning.project_name);
-    let host = host_display(warning.host_scope);
-    let fix = observation_fix_command(warning.host_scope);
-    if korean {
-        format!(
-            "⚠️ **Aigent Hive 사용량 확인 경고**\n사용량을 측정하지 못해 경고 후 작업을 계속합니다.\n\n📊 **빠진 측정**\n한도: {windows}\n원인: {cause}\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}\n\n🔧 **해결 방법**\n`{fix}`"
-        )
-    } else {
-        format!(
-            "⚠️ **Aigent Hive usage check warning**\nUsage could not be measured. Work continues with this warning.\n\n📊 **Missing measurement**\nwindows: {windows}\ncause: {cause}\n\n📋 **Task details**\nproject: {project}\nhost: {host}\n\n🔧 **To fix**\n`{fix}`"
-        )
-    }
-}
-
 /// What happened to a structural-unavailability exception (OV170-173).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StructuralExceptionEvent {
@@ -304,7 +263,7 @@ pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_
             "⏹️ **Aigent Hive 사용량 미확인 예외 종료**\n자동 작업 허용이 끝났습니다(이유: {}). 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}",
             match notice.reason {
                 "expired" => "허용 시간 만료",
-                "policy-changed" => "사용량 보호 설정 변경",
+                "policy-changed" => "사용량 모니터 설정 변경",
                 "measured" => "사용량 측정값 도착",
                 other => other,
             }
@@ -384,14 +343,6 @@ impl NotificationOutcome {
             Self::DeliveryFailed => "delivery-failed",
         }
     }
-
-    /// Nothing could be sent because Discord is off or not set up yet (no network call).
-    pub(crate) const fn not_configured(self) -> bool {
-        matches!(
-            self,
-            Self::Disabled | Self::ChannelNotConfigured | Self::MissingBotToken
-        )
-    }
 }
 
 /// The resolved channel per message category (OV170-060) with the one Discord switch. Built
@@ -408,7 +359,7 @@ pub(crate) struct DiscordRoutes {
 }
 
 impl DiscordRoutes {
-    pub(crate) fn from_preferences(discord: &crate::user_setup::DiscordGuardPreferences) -> Self {
+    pub(crate) fn from_preferences(discord: &crate::user_setup::DiscordNoticePreferences) -> Self {
         Self {
             enabled: discord.enabled,
             channels: DiscordCategory::ALL
@@ -463,7 +414,7 @@ pub(crate) fn saved_routes(user_root: &Path) -> Result<DiscordRoutes, String> {
     let config = crate::user_setup::load_operational_config(&root)
         .map_err(|error| error.message().to_owned())?;
     Ok(config.map_or_else(DiscordRoutes::default, |config| {
-        DiscordRoutes::from_preferences(&config.usage_guard.discord)
+        DiscordRoutes::from_preferences(&config.usage_monitor.discord)
     }))
 }
 
@@ -529,7 +480,7 @@ struct TestArguments {
     fields: Vec<String>,
 }
 
-const TEST_USAGE: &str = "Discord test requires --category usage-guard|loop|decision|mediation|orchestrator [--user-root <dir>] or --channel-id <CHANNEL_ID>, then [--language en|ko] [--fields <field,...>] [--output json]";
+const TEST_USAGE: &str = "Discord test requires --category usage-monitor|loop|decision|mediation|orchestrator [--user-root <dir>] or --channel-id <CHANNEL_ID>, then [--language en|ko] [--fields <field,...>] [--output json]";
 
 /// Turn `--category <key>` into that category's saved channel ID (its own, else the default).
 /// No saved ID refuses the test before any network call and names the setup command.
@@ -692,7 +643,7 @@ fn register_result(
         }
         Err(message) => return refuse(missing, "setup-missing", message),
     };
-    let discord = &config.usage_guard.discord;
+    let discord = &config.usage_monitor.discord;
     if !discord.enabled {
         return refuse(
             "hive.discord-register-disabled",
@@ -812,7 +763,7 @@ fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
             "--channel-id" => channel_id = Some(value.clone()),
             "--category" => {
                 category = Some(DiscordCategory::parse(value).ok_or_else(|| {
-                    "Discord test --category must be usage-guard, loop, decision or mediation"
+                    "Discord test --category must be usage-monitor, loop, decision or mediation"
                         .to_owned()
                 })?);
             }
@@ -859,15 +810,14 @@ fn test_result(arguments: &TestArguments) -> ActionResult {
         unreachable!("resolve_test_channel turns a saved category into an ID")
     };
     let payload = payload_for(
-        &UsageHaltNotification {
+        &HeldRunNotification {
             project_name: "example-project",
             host_scope: "codex",
             selected_window: "session",
-            decision: "halted",
             remaining_percent: Some(20.0),
             measured_at: 0,
             evidence_digest: "sha256:test-notification",
-            run_id: None,
+            run_id: "example-run",
             request_summary: None,
             progress: None,
             request_privacy: "summary",
@@ -1058,10 +1008,10 @@ struct AllowedMentions {
     parse: Vec<String>,
 }
 
-/// The exact text a halt notice would send.
+/// The exact text a held-run notice would send.
 #[cfg(test)]
-pub(crate) fn halt_content(halt: &UsageHaltNotification<'_>) -> String {
-    payload_for(halt, false).content
+pub(crate) fn held_content(held: &HeldRunNotification<'_>) -> String {
+    payload_for(held, false).content
 }
 
 /// One prepared bot request: `POST /channels/{channel_id}/messages` with `Authorization: Bot`.
@@ -1098,16 +1048,16 @@ impl std::fmt::Debug for BotPost {
     }
 }
 
-/// Deliver one fresh halt notification if the optional integration is enabled.
-pub(crate) fn notify_usage_halt(
+/// Deliver one held-run notice if the optional integration is enabled.
+pub(crate) fn notify_held_run(
     enabled: bool,
     channel_id: Option<&str>,
-    halt: &UsageHaltNotification<'_>,
+    held: &HeldRunNotification<'_>,
 ) -> NotificationOutcome {
     deliver_payload(
         enabled,
         channel_id,
-        &payload_for(halt, false),
+        &payload_for(held, false),
         |name| env::var(name).ok(),
         https_transport,
     )
@@ -1134,7 +1084,7 @@ pub(crate) fn notify_content(
 
 /// [`notify_content`] with an injected variable lookup and transport (OV170-053).
 ///
-/// The usage monitor sends its usage-guard notices through this path so tests can use a fake
+/// The usage monitor sends its notices through this path so tests can use a fake
 /// sender. Production callers pass [`std::env::var`] and [`https_transport`].
 pub(crate) fn notify_content_with<R, F>(
     enabled: bool,
@@ -1212,10 +1162,10 @@ fn content_payload(content: &str) -> DiscordPayload {
     }
 }
 
-fn payload_for(halt: &UsageHaltNotification<'_>, test: bool) -> DiscordPayload {
-    let korean = halt.interface_language == "ko";
-    let request_summary = matches!(halt.request_privacy, "summary" | "raw-prompt")
-        .then_some(halt.request_summary)
+fn payload_for(held: &HeldRunNotification<'_>, test: bool) -> DiscordPayload {
+    let korean = held.interface_language == "ko";
+    let request_summary = matches!(held.request_privacy, "summary" | "raw-prompt")
+        .then_some(held.request_summary)
         .flatten();
     let mut lines = Vec::<String>::new();
     if test {
@@ -1237,191 +1187,87 @@ fn payload_for(halt: &UsageHaltNotification<'_>, test: bool) -> DiscordPayload {
         );
         lines.push(String::new());
     }
-    lines.push(
-        if korean {
-            "🚨 **Aigent Hive 사용량 보호 알림**"
-        } else {
-            "🚨 **Aigent Hive usage guard alert**"
-        }
-        .to_owned(),
-    );
-    lines.push(
-        if korean {
-            "작업이 중단되었습니다."
-        } else {
-            "Workflow stopped."
-        }
-        .to_owned(),
-    );
-    let mut previous_section = None;
-    for field in halt.message_fields {
-        let Some(line) = notification_field_line(halt, request_summary, field, korean) else {
-            continue;
-        };
-        let section = match field.as_str() {
-            "remaining-usage" => "usage",
-            "resume" => "resume",
-            _ => "task",
-        };
-        if previous_section != Some(section) {
-            lines.push(String::new());
-            lines.push(
-                match (section, korean) {
-                    ("usage", true) => "📊 **사용량**",
-                    ("usage", false) => "📊 **Usage**",
-                    ("resume", true) => "▶️ **작업을 계속하려면**",
-                    ("resume", false) => "▶️ **To continue this task**",
-                    (_, true) => "📋 **작업 정보**",
-                    (_, false) => "📋 **Task details**",
-                }
-                .to_owned(),
-            );
-            previous_section = Some(section);
-        }
-        lines.push(line);
-    }
+    lines.extend(held_lines(held, request_summary, korean));
     DiscordPayload {
         content: lines.join("\n"),
         allowed_mentions: AllowedMentions { parse: Vec::new() },
     }
 }
 
-fn notification_field_line(
-    halt: &UsageHaltNotification<'_>,
+/// Which run Hive did not resume, why, and what helps, in at most five lines. The user's
+/// `message_fields` choose the optional facts; a fact Hive does not have leaves no trace.
+fn held_lines(
+    held: &HeldRunNotification<'_>,
+    request_summary: Option<&str>,
+    korean: bool,
+) -> Vec<String> {
+    let chosen = |field: &str| held.message_fields.iter().any(|item| item == field);
+    let left = held
+        .remaining_percent
+        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        .filter(|_| chosen("remaining-usage"));
+    let (host, window) = (held.host_scope, held.selected_window);
+    let mut lines = vec![left.map_or_else(
+        || crate::usage_notice::low_title_without_amount(host, window, korean),
+        |left| crate::usage_notice::low_title(host, window, left, korean),
+    )];
+    lines.push(
+        if korean {
+            "설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다."
+        } else {
+            "The floor you set was reached, so Hive did not resume the work automatically."
+        }
+        .to_owned(),
+    );
+    let facts = held
+        .message_fields
+        .iter()
+        .filter_map(|field| held_fact(held, request_summary, field, korean))
+        .collect::<Vec<_>>();
+    if !facts.is_empty() {
+        lines.push(facts.join(" · "));
+    }
+    if chosen("resume") {
+        let run_id = held.run_id;
+        lines.push(if korean {
+            format!("사용량이 초기화된 뒤 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요.")
+        } else {
+            format!("After usage resets, ask the Hive conversation to continue run `{run_id}`.")
+        });
+    }
+    lines
+}
+
+fn held_fact(
+    held: &HeldRunNotification<'_>,
     request_summary: Option<&str>,
     field: &str,
     korean: bool,
 ) -> Option<String> {
-    Some(match field {
-        // Claude's own screen counts up (used); Codex and Antigravity count down (remaining).
-        "remaining-usage" => {
-            let used = crate::usage_control::native_usage_direction(halt.host_scope) == "used";
-            let label = match (used, korean) {
-                (true, true) => "사용한 양",
-                (true, false) => "used",
-                (false, true) => "남은 사용량",
-                (false, false) => "remaining usage",
-            };
-            let shown = halt
-                .remaining_percent
-                .map(|remaining| if used { 100.0 - remaining } else { remaining });
-            format!("{label}: {}", display_usage_percent(shown, korean))
-        }
-        "project" => format!(
-            "{}: {}",
+    let (label, value) = match field {
+        "project" => (
             if korean { "프로젝트" } else { "project" },
-            display_project_name(halt.project_name)
+            display_project_name(held.project_name),
         ),
-        // A start-of-work check has no run plan; say so instead of an empty field.
-        "request" if korean && halt.run_id.is_none() => "요청: 실행 계획 없음".to_owned(),
-        "request" if halt.run_id.is_none() => "request: no run plan".to_owned(),
-        "request" if korean => request_summary.map_or_else(
-            || "요청: 공유하지 않음(확인 가능한 작업 요약 없음)".to_owned(),
-            |summary| format!("요청: {summary}"),
+        "request" => (
+            if korean { "요청" } else { "request" },
+            request_summary?.to_owned(),
         ),
-        "request" => request_summary.map_or_else(
-            || "request: not shared (no canonical request summary is available)".to_owned(),
-            |summary| format!("request: {summary}"),
+        "progress" => (
+            if korean { "진행" } else { "progress" },
+            held.progress?.to_owned(),
         ),
-        "progress" if korean && halt.run_id.is_none() => "진행 상태: 실행 계획 없음".to_owned(),
-        "progress" if halt.run_id.is_none() => "progress: no run plan".to_owned(),
-        "progress" if korean => halt.progress.map_or_else(
-            || "진행 상태: 알 수 없음(확인 가능한 작업 진행 정보 없음)".to_owned(),
-            |progress| format!("진행 상태: {progress} 완료 항목"),
+        "measured-at" if held.measured_at > 0 => (
+            if korean { "측정" } else { "measured" },
+            format!("<t:{}:R>", held.measured_at),
         ),
-        "progress" => halt.progress.map_or_else(
-            || "progress: unknown (no canonical run progress is available)".to_owned(),
-            |progress| format!("progress: {progress} checklist items complete"),
-        ),
-        "host" => format!(
-            "{}: {} · {}",
-            if korean { "호스트" } else { "host" },
-            host_display(halt.host_scope),
-            window_display(halt.selected_window, korean)
-        ),
-        "resume" if halt.decision == "usage-reset" => if korean {
-            "사용량 초기화를 감지해 새 할당량을 지키려고 멈췄습니다. 계속하려면 이 프로젝트의 Hive 대화에서 새 요청을 보내세요."
-        } else {
-            "Hive stopped to protect the quota after a detected reset. To continue, send a new request in this project's Hive conversation."
-        }
-        .to_owned(),
-        // Without a measurement there is nothing to recover above the threshold.
-        "resume" if halt.remaining_percent.is_none() => {
-            let fix = observation_fix_command(halt.host_scope);
-            if korean {
-                format!("한도 초과가 아니라 사용량을 읽지 못해 멈췄습니다. 같은 요청을 반복하기 전에 측정을 복구하세요: `{fix}`")
-            } else {
-                format!("Usage could not be read; this is not a reached limit. Restore the measurement before you repeat the request: `{fix}`")
-            }
-        }
-        "resume" if crate::usage_control::native_usage_direction(halt.host_scope) == "used" => {
-            used_direction_resume(halt, korean)
-        }
-        // Asking to continue before usage recovers only repeats the same stop, so the advice
-        // names the recovery condition first.
-        "resume" if korean => halt.run_id.map_or_else(
-            || "사용량이 기준 위로 회복된 뒤(초기화 뒤) 이 프로젝트의 Hive 대화에서 새 요청을 보내세요. 새 요청마다 사용량을 다시 확인합니다."
-                .to_owned(),
-            |run_id| {
-                format!(
-                    "사용량이 기준 위로 회복된 뒤 이 프로젝트의 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요."
-                )
-            },
-        ),
-        "resume" => halt.run_id.map_or_else(
-            || "After usage recovers above the threshold (after the reset), send a new request in this project's Hive conversation. Each new request rechecks usage."
-                .to_owned(),
-            |run_id| {
-                format!(
-                    "After usage recovers above the threshold, ask this project's Hive conversation to continue run `{run_id}`."
-                )
-            },
-        ),
-        "measured-at" => format!(
-            "{}: {}",
-            if korean {
-                "측정 시각"
-            } else {
-                "measured at"
-            },
-            halt.measured_at
-        ),
-        "evidence" => format!(
-            "{}: {}",
-            if korean {
-                "검증 참조"
-            } else {
-                "evidence reference"
-            },
-            halt.evidence_digest
+        "evidence" => (
+            if korean { "검증 참조" } else { "evidence" },
+            held.evidence_digest.to_owned(),
         ),
         _ => return None,
-    })
-}
-
-/// A used number counts up, so recovery means falling below the stop point.
-fn used_direction_resume(halt: &UsageHaltNotification<'_>, korean: bool) -> String {
-    match (korean, halt.run_id) {
-                (true, None) => "사용량이 초기화되어 사용한 양이 멈춤 기준 아래로 내려간 뒤 이 프로젝트의 Hive 대화에서 새 요청을 보내세요. 새 요청마다 사용량을 다시 확인합니다.".to_owned(),
-                (true, Some(run_id)) => format!("사용량이 초기화되어 사용한 양이 멈춤 기준 아래로 내려간 뒤 이 프로젝트의 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요."),
-                (false, None) => "After usage resets below the stop point, send a new request in this project's Hive conversation. Each new request rechecks usage.".to_owned(),
-                (false, Some(run_id)) => format!("After usage resets below the stop point, ask this project's Hive conversation to continue run `{run_id}`."),
-            }
-}
-
-fn display_usage_percent(percent: Option<f64>, korean: bool) -> String {
-    percent
-        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
-        .map_or_else(
-            || {
-                if korean {
-                    "알 수 없음".to_owned()
-                } else {
-                    "unknown".to_owned()
-                }
-            },
-            |value| format!("{value:.2}%"),
-        )
+    };
+    Some(format!("{label}: {value}"))
 }
 
 fn display_project_name(value: &str) -> String {
@@ -1470,14 +1316,13 @@ pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bot, content_payload, observation_warning_content, parse_register, register,
-        register_result, saved_routes, separated, DiscordPayload, RegisterArguments,
-        UsageObservationWarning, MAX_MESSAGE_CHARS, MESSAGE_SEPARATOR,
+        bot, content_payload, parse_register, register, register_result, saved_routes, separated,
+        DiscordPayload, RegisterArguments, MAX_MESSAGE_CHARS, MESSAGE_SEPARATOR,
     };
     use super::{
         bot_check_result, default_message_fields, deliver_payload, display_project_name,
         inbound_result, parse_bot_check, parse_test, payload_for, resolve_test_channel,
-        DiscordCategory, DiscordRoutes, NotificationOutcome, TestChannel, UsageHaltNotification,
+        DiscordCategory, DiscordRoutes, HeldRunNotification, NotificationOutcome, TestChannel,
         BOT_TOKEN_ENV,
     };
     use std::path::{Path, PathBuf};
@@ -1509,16 +1354,15 @@ mod tests {
         assert_eq!(data["outcome"], "missing-bot-token");
     }
 
-    fn notification(fields: &[String]) -> UsageHaltNotification<'_> {
-        UsageHaltNotification {
+    fn notification(fields: &[String]) -> HeldRunNotification<'_> {
+        HeldRunNotification {
             project_name: "aigent-hive",
             host_scope: "codex",
             selected_window: "weekly",
-            decision: "halted",
             remaining_percent: Some(18.5),
             measured_at: 1_700_000_000,
             evidence_digest: "sha256:allowed-evidence",
-            run_id: None,
+            run_id: "example-run",
             request_summary: None,
             progress: None,
             request_privacy: "summary",
@@ -1539,86 +1383,38 @@ mod tests {
         assert!(!payload.contains("token"));
         assert!(!payload.contains("webhook"));
         assert!(payload.contains("project: aigent-hive"));
-        assert!(payload.contains("progress: no run plan"));
-        assert!(payload.contains("request: no run plan"));
-        assert!(payload.contains("host: Codex · weekly"));
-        assert!(payload.contains("remaining usage: 18.50%"));
+        assert!(payload.contains("Codex weekly usage: 18.5% left"));
+        assert!(!payload.contains("progress"));
+        assert!(!payload.contains("request:"));
         assert!(!payload.contains("continue the task"));
     }
 
+    /// OV170-251: exact text, at most five lines, and no line for a fact Hive does not have.
     #[test]
-    fn korean_halt_names_the_window_and_drops_the_looping_continue_advice() {
+    fn held_run_notices_say_only_known_facts_in_both_languages() {
         let fields = default_message_fields();
-        let mut notification = notification(&fields);
-        notification.interface_language = "ko";
-        notification.host_scope = "claude";
-        notification.selected_window = "session";
-        let payload = payload_for(&notification, false).content;
-
-        assert!(payload.contains("호스트: Claude Code · 세션(5시간)"));
-        assert!(payload.contains("요청: 실행 계획 없음"));
-        assert!(payload.contains("진행 상태: 실행 계획 없음"));
-        assert!(payload.contains("멈춤 기준 아래로 내려간 뒤"));
-        assert!(!payload.contains("기준 위로"));
-        assert!(!payload.contains("작업을 계속 진행해 주세요"));
-        assert!(!payload.contains("unknown"));
-    }
-
-    #[test]
-    fn claude_halts_show_used_and_unreadable_usage_never_promises_recovery() {
-        let fields = default_message_fields();
-        let mut notification = notification(&fields);
-        notification.interface_language = "ko";
-        notification.host_scope = "claude";
-        notification.remaining_percent = Some(3.0);
-        let limited = payload_for(&notification, false).content;
-        assert!(limited.contains("사용한 양: 97.00%"), "{limited}");
-        assert!(!limited.contains("남은 사용량"), "{limited}");
-
-        notification.decision = "usage-unknown";
-        notification.remaining_percent = None;
-        let unknown = payload_for(&notification, false).content;
-        assert!(unknown.contains("사용한 양: 알 수 없음"), "{unknown}");
-        assert!(unknown.contains("한도 초과가 아니라"), "{unknown}");
-        assert!(unknown.contains("claude update"), "{unknown}");
-        assert!(!unknown.contains("회복된 뒤"), "{unknown}");
-
-        notification.decision = "usage-reset";
-        notification.remaining_percent = Some(100.0);
-        let reset = payload_for(&notification, false).content;
-        assert!(reset.contains("초기화를 감지해"), "{reset}");
-        assert!(!reset.contains("회복된 뒤"), "{reset}");
-    }
-
-    #[test]
-    fn missing_measurement_notice_is_a_warning_with_windows_cause_and_fix() {
-        let windows = ["session", "weekly"];
-        let korean = super::observation_warning_content(&super::UsageObservationWarning {
-            project_name: "aigent-hive",
-            host_scope: "claude",
-            missing_windows: &windows,
-            cause: "no-measurement",
-            capture_reason: None,
-            interface_language: "ko",
-        });
+        let mut held = notification(&fields);
+        held.host_scope = "claude";
+        held.selected_window = "session";
+        held.remaining_percent = Some(3.0);
+        held.interface_language = "ko";
         assert_eq!(
-            korean,
-            "⚠️ **Aigent Hive 사용량 확인 경고**\n사용량을 측정하지 못해 경고 후 작업을 계속합니다.\n\n📊 **빠진 측정**\n한도: 세션(5시간), 주간\n원인: 이 세션의 사용량 기록 없음(첫 응답 전이거나 플러그인이 자동으로 재지 못하는 환경)\n\n📋 **작업 정보**\n프로젝트: aigent-hive\n호스트: Claude Code\n\n🔧 **해결 방법**\n`claude update`"
+            payload_for(&held, false).content,
+            "⚠️ **Claude 5시간 사용량이 3% 남았습니다**\n설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다.\n프로젝트: aigent-hive\n사용량이 초기화된 뒤 Hive 대화에서 run `example-run` 이어 하기를 요청하세요."
         );
-        assert!(!korean.contains("중단"));
-        let english = super::observation_warning_content(&super::UsageObservationWarning {
-            project_name: "aigent-hive",
-            host_scope: "claude",
-            missing_windows: &windows[1..],
-            cause: "capture-failed",
-            capture_reason: Some("user-setup-missing"),
-            interface_language: "en",
-        });
-        assert!(english.starts_with("⚠️ **Aigent Hive usage check warning**\nUsage could not be measured. Work continues with this warning."));
-        assert!(
-            english.contains("windows: weekly\ncause: usage record rejected (user-setup-missing)")
+        held.interface_language = "en";
+        assert_eq!(
+            payload_for(&held, false).content,
+            "⚠️ **Claude 5-hour usage: 3% left**\nThe floor you set was reached, so Hive did not resume the work automatically.\nproject: aigent-hive\nAfter usage resets, ask the Hive conversation to continue run `example-run`."
         );
-        assert!(!english.contains("stopped"));
+        // The user's field choice decides what is shared.
+        let only_project = vec!["project".to_owned()];
+        let mut held = notification(&only_project);
+        held.interface_language = "ko";
+        assert_eq!(
+            payload_for(&held, false).content,
+            "⚠️ **Codex 주간 사용량이 설정한 기준에 닿았습니다**\n설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다.\n프로젝트: aigent-hive"
+        );
     }
 
     #[test]
@@ -1627,11 +1423,7 @@ mod tests {
         let actual = payload_for(&notification(&fields), false).content;
         let test = payload_for(&notification(&fields), true).content;
 
-        assert!(actual.starts_with(
-            "🚨 **Aigent Hive usage guard alert**\nWorkflow stopped.\n\n📊 **Usage**"
-        ));
-        assert!(actual.contains("\n\n📋 **Task details**"));
-        assert!(actual.contains("\n\n▶️ **To continue this task**"));
+        assert!(actual.starts_with("⚠️ **Codex weekly usage: 18.5% left**\n"));
         assert!(!actual.contains("__"));
         assert!(test.starts_with(
             "🧪 **Test notification**\nYou can freely ask to change this format.\n\n"
@@ -1653,9 +1445,7 @@ mod tests {
 
         assert!(payload
             .starts_with("🧪 **시험 알림**\n이 형식은 자유롭게 변경을 요청할 수 있습니다.\n\n"));
-        assert!(payload.contains("📊 **사용량**"));
-        assert!(payload.contains("📋 **작업 정보**"));
-        assert!(payload.contains("남은 사용량: 18.50%"));
+        assert!(payload.contains("Codex 주간 사용량이 18.5% 남았습니다"));
         assert!(payload.contains("프로젝트: aigent-hive"));
         assert!(!payload.contains("remaining usage:"));
         assert!(!payload.contains("project:"));
@@ -1669,15 +1459,14 @@ mod tests {
             "resume".to_owned(),
         ];
         let mut notification = notification(&fields);
-        notification.run_id = Some("release-verify");
+        notification.run_id = "release-verify";
         notification.request_summary = Some("Verify the release package");
         notification.progress = Some("2/3");
         let payload = payload_for(&notification, false).content;
 
         assert!(payload.contains("request: Verify the release package"));
-        assert!(payload.contains("progress: 2/3 checklist items complete"));
-        assert!(payload
-            .contains("ask this project's Hive conversation to continue run `release-verify`"));
+        assert!(payload.contains("progress: 2/3"));
+        assert!(payload.contains("ask the Hive conversation to continue run `release-verify`"));
     }
 
     #[test]
@@ -1719,20 +1508,21 @@ mod tests {
     /// category's own channel when split out, else the default. Nothing saved never sends.
     #[test]
     fn test_command_resolves_each_category_route_before_any_network_call() {
-        use crate::user_setup::{DiscordGuardPreferences, DiscordLayout};
+        use crate::user_setup::{DiscordLayout, DiscordNoticePreferences};
         let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
-        let mut saved = DiscordGuardPreferences {
+        let mut saved = DiscordNoticePreferences {
             enabled: true,
             layout: DiscordLayout::Split,
             default_channel_id: Some("100000000000000001".to_owned()),
-            ..DiscordGuardPreferences::default()
+            ..DiscordNoticePreferences::default()
         };
-        saved
-            .category_channels
-            .insert(DiscordCategory::UsageGuard, "200000000000000002".to_owned());
+        saved.category_channels.insert(
+            DiscordCategory::UsageMonitor,
+            "200000000000000002".to_owned(),
+        );
         let routes = DiscordRoutes::from_preferences(&saved);
         for (category, expected) in [
-            ("usage-guard", "200000000000000002"),
+            ("usage-monitor", "200000000000000002"),
             ("loop", "100000000000000001"),
             ("decision", "100000000000000001"),
             ("mediation", "100000000000000001"),
@@ -1843,8 +1633,6 @@ mod tests {
             NotificationOutcome::MissingBotToken.as_str(),
             "missing-bot-token"
         );
-        assert!(NotificationOutcome::ChannelNotConfigured.not_configured());
-        assert!(!NotificationOutcome::InvalidBotToken.not_configured());
     }
 
     #[test]
@@ -1921,20 +1709,11 @@ mod tests {
     #[test]
     fn every_message_starts_with_exactly_one_separator_line() {
         let fields = default_message_fields();
-        let halt = notification(&fields);
-        let warning = UsageObservationWarning {
-            project_name: "example",
-            host_scope: "claude",
-            missing_windows: &["session"],
-            cause: "no-measurement",
-            capture_reason: None,
-            interface_language: "en",
-        };
+        let held = notification(&fields);
         let already = format!("{MESSAGE_SEPARATOR}\nAlready separated");
         for payload in [
-            payload_for(&halt, false),
-            payload_for(&halt, true),
-            content_payload(&observation_warning_content(&warning)),
+            payload_for(&held, false),
+            payload_for(&held, true),
             content_payload("mediation notice"),
             content_payload(&already),
         ] {
@@ -1977,7 +1756,7 @@ mod tests {
         std::fs::write(
             config.join("user-setup.yml"),
             format!(
-                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: {enabled}\n{channel}    request_privacy: summary\n    message_fields:\n      - project\n"
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: {enabled}\n{channel}    request_privacy: summary\n    message_fields:\n      - project\n"
             ),
         )
         .unwrap();
@@ -2110,11 +1889,11 @@ mod tests {
             value["notice_markdown"]
                 .as_str()
                 .unwrap()
-                .contains("usage\\_guard.discord.allowed\\_user\\_ids: 111111111111111111")
+                .contains("usage\\_monitor.discord.allowed\\_user\\_ids: 111111111111111111")
                 || value["notice_markdown"]
                     .as_str()
                     .unwrap()
-                    .contains("usage_guard.discord.allowed_user_ids: 111111111111111111"),
+                    .contains("usage_monitor.discord.allowed_user_ids: 111111111111111111"),
             "{line}"
         );
         // The same person again changes nothing.

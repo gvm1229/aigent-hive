@@ -9,20 +9,19 @@ summary: "Discord notifications remain supported; the Notion canonical backend p
 tags: [discord, integration, notion]
 aliases: ["Host integration priority"]
 sources:
-  - "repo:crates/hive-cli/src/discord.rs#sha256:4a0346b026833e7036bba557719f8a1fd796756e96994b6dbaad812e519b4f6b"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:halt_notification#sha256:91ff55b9223b6aa88ed66cf817878c5f75c8ae3e333f86bea5f7a919f2f16180"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_installed_config#sha256:417b8d4fa767dd75a196a3105be3183d284ecd633203ad8292aa7d4e10dafb89"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:read_run_notification_context#sha256:b248a79f6a2c57d9a38d66cef2b0a313845e4b8d4412cbf9105a8f49f1f35df8"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:record_discord_notification#sha256:8b308ef210b3196abb10b63ab2f35ec5bd3727bd48a77348aa49a6cdebca416c"
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:migrate_legacy_discord_webhook#sha256:ecc348916704baed6792cc77303728be9e8e54d2a515c3a9a2b5f7350d3b142e"
+  - "repo:crates/hive-cli/src/discord.rs#sha256:0ce56c5fee53526b4819f5660004adb5f3a5131172e5c5d6fecd359c7429229d"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:notify_held_run#sha256:259b95b34dcc3c50725c454ebeb5b2c4eb5f43a9b599cfd1fd6be05ae332eb46"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_installed_config#sha256:f255e7b5edc7277d47875197c3e076d7c6066fb9f56c41d5c9a88b18a149db5a"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:read_run_notification_context#sha256:98570ad8899bd713a5e1956b9bbd393f158c298960c5144eaac182866de40667"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:migrate_legacy_discord_webhook#sha256:f460e59ba8356a99cc1bd6a087dc356b603d8b2f4cb667f049b6196579636ef5"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:progress_contains_secret#sha256:74e0e5610ac1bfdd2b4d3c89951cb19424fcda0bc04df5861d96d00ede386a66"
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_discord_channels#sha256:1852b18df199aba3c4085928a838b9b7b7409dcb41bef4e8abbc1f6b83880733"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_discord_channels#sha256:8d02d25644ee63b8e3825d88ffe5cc072df3407d035b1463691e90680bf69938"
   - "repo:docs/archive/plans/foundations/v0.10.0-notion-candidate.md#sha256:f863a6c59dde7c117e9b4b294cb0974e051ffca5970d830cfa75e50d9799dc4f"
-  - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:91a27ed57ddd259ac0a3270ee9242243f0a567bdae3fc756b90f76303c01c037"
+  - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:0ec4da03c54f86b6dc4c92ecc66e18d08bc4b34202235a89d4a13bd2c41ea50e"
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:6603786fd896bbcf38f0310f2ee655ffb19d20b8fbe637b6cd9f6db3f86c273d"
-  - "repo:docs/research/discord-notion-host-integrations.md#sha256:5b26108090c75343964f5452c3b7fd20a1df6300feda8561847bad6feb1748b9"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:4ab2027757f52985fc76e55bb49378f6fe1160872a87c76398a4db737f3276f9"
-  - "repo:schemas/user-setup.schema.json#sha256:20bf81e1b48f8bc306dd3e9adf726f8cd4f83d1dc4a098e360aad4d9503e0438"
+  - "repo:docs/research/discord-notion-host-integrations.md#sha256:7594a5942151639c937e3f311b39f67f7b73737df80aa9a5badc581a3662f85a"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:0e4991744d3706f26f4ba05b0c77bece28409f1dbbbb0488f44806ba91bc9ee8"
+  - "repo:schemas/user-setup.schema.json#sha256:ad11ec9576093655cdcb6b33cbbbaac7ff6cf6b8d030fc4a7ed247ee74364fff"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

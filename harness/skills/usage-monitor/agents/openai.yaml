@@ -1,0 +1,6 @@
+interface:
+  display_name: "Manage usage"
+  short_description: "(usage-monitor) Inspect or adjust usage monitor settings for the current session."
+  default_prompt: "Use $aigent-hive:usage-monitor to show or change this installed Hive usage monitor."
+policy:
+  allow_implicit_invocation: true

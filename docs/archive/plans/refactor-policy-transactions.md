@@ -20,7 +20,7 @@
 - [x] [RFP-004] 허용·거부·취소·재개·일반 질문의 전후 행동 평가와 정보량·호출 수 비교
   - state: complete; depends: RFP-003; evidence: repo:tests/results/runs/20260919T094252-cd5de58152a7.md#sha256:aba1ba10658443991cc4fcf814f66e578bf0f6d965ddb244348a047e48886d90
 
-코드 대상: `crates/hive-core/src/{lib,usage_guard,run}.rs`, `crates/hive-cli/src/{knowledge,run,usage_control,user_setup}.rs`, 해당 JSON 스키마.
+코드 대상: `crates/hive-core/src/{lib,usage_monitor,run}.rs`, `crates/hive-cli/src/{knowledge,run,usage_control,user_setup}.rs`, 해당 JSON 스키마.
 
 지침 대상: `harness/directives/`, `harness/skills/`, `harness/template/AGENTS.md.jinja`, `crates/hive-cli/src/user_directives.rs`, `crates/hive-projection/src/lib.rs`. 소스 개발 지침은 소비자 지침과 별도 소유권 유지.
 

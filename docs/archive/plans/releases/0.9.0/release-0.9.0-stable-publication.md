@@ -37,7 +37,7 @@
 - [x] [REL9-022] Public install·update 계약 정리. macOS ad-hoc·Windows unsigned 상태 공개,
   paid code signing을 optional enhancement로 분리. Transactional backup·rollback·recovery와
   same-major migration 보존
-- [x] [REL9-023] Usage guard onboarding 보정 완료. 활성화 권장·신속 기본 `20%`, CodexBar의
+- [x] [REL9-023] Usage monitor onboarding 보정 완료. 활성화 권장·신속 기본 `20%`, CodexBar의
   정상 setup 노출 `0건`, native 실제 실패 뒤에만 별도 fallback 동의
 - [x] [REL9-024] User projection·uninstall 수렴 보정 완료. 폐기·개명 Skill file과 중첩 빈
   directory, Hive-owned transient `.hive` artifact 정리. Knowledge·saved preference·foreign byte와
@@ -102,5 +102,5 @@ ordinary prompt의 자동 기록과 다음 session 자동 회수 PASS. Codex 설
 - 5개 native archive·6개 npm package·3개 installer의 same-candidate byte identity
 - SHA-256·GitHub attestation·npm provenance 검증
 - macOS ad-hoc·Windows unsigned disclosure와 optional paid signing의 gate 분리
-- Usage guard 권장 기본·failure-only CodexBar·projection purge의 실제 clean-root 수용
+- Usage monitor 권장 기본·failure-only CodexBar·projection purge의 실제 clean-root 수용
 - Public install·update·rollback·recovery·data preservation PASS

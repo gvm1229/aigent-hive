@@ -18,7 +18,7 @@
 1. `.agents/skills/update-summary/SKILL.md`: 3개섹션·순서·구분선·빈범주생략·중복분류금지 명시. 이전승인예시는내용·어조참고로보존, 새형식복제근거로사용하지 않는기준
 2. `scripts/publish-stable-discord-update.py::read_summary`: 기존목록형식과새섹션형식 검증. 새형식은허용제목·순서·주목록·하위목록·구분선 구조를확인, 본문은재작성없이반환
 3. `tests/conformance/release/test_stable_release_discord_notification.py`: 로컬HTTP수신에제목/구분선그대로도착, 잘못된제목·순서·중복·빈섹션·빠진구분선 거부, 정확히2,000자허용·2,001자거부, 기존문구호환 및승인검증 유지
-4. `docs/releases/0.12.0.subscriber.sectioned-preview.ko.md`: 승인된기존4항목의본문그대로, 소진보호=새기능·시험판출처구분=수정·관계검증/검색오류안내=개선. 미승인표시는이계획과응답에서만표시, payload에내부상태·미완료기능 삽입 제외
+4. `docs/releases/0.12.0.subscriber.sectioned-preview.ko.md`: 승인된기존4항목의본문그대로, 시험판출처구분=수정·관계검증/검색오류안내=개선. 미승인표시는이계획과응답에서만표시, payload에내부상태·미완료기능 삽입 제외
 5. 목적별ship로 로컬커밋·관련시험·문체/링크/Wiki검증, 원래본문/승인지문·제품경로불변 확인. 브랜치와예상전문을사용자에게제시, push·PR·main통합·출시·전송은 이번요청범위밖
 
 ## 2026-10-06 후속 승인과 전송

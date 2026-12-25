@@ -222,9 +222,9 @@ pub struct ResolvedProjectPreferences {
     pub persona_id: String,
     pub persona_custom_description: Option<String>,
     pub selected_project_skills: Vec<String>,
-    pub usage_guard_enabled: bool,
+    pub usage_monitor_enabled: bool,
     pub codexbar_fallback_enabled: bool,
-    pub discord_guard_enabled: bool,
+    pub discord_notice_enabled: bool,
     pub discord_channel_id: Option<String>,
     pub discord_message_fields: Vec<String>,
     pub usage_stop_remaining_percent: u8,
@@ -362,13 +362,13 @@ pub struct GlobalProjectPreferences {
     pub persona_custom_description: Option<String>,
     /// Exact dependency-closed built-in Skill names selected for projects.
     pub selected_project_skills: Vec<String>,
-    /// Whether usage guard enforcement is enabled.
-    pub usage_guard_enabled: bool,
+    /// Whether the usage monitor is on.
+    pub usage_monitor_enabled: bool,
     /// Whether the user approved the fixed `CodexBar` fallback adapter.
     pub codexbar_fallback_enabled: bool,
     /// Whether a newly published usage halt sends an outbound Discord notification.
-    pub discord_guard_enabled: bool,
-    /// Discord channel ID that receives usage-guard alerts from the one Hive bot.
+    pub discord_notice_enabled: bool,
+    /// Discord channel ID that receives usage monitor notices from the one Hive bot.
     ///
     /// A plain channel ID, never a secret; the bot token stays in `HIVE_DISCORD_BOT_TOKEN`.
     pub discord_channel_id: Option<String>,
@@ -392,9 +392,9 @@ struct EffectiveProjectPreferences {
     persona_id: String,
     persona_custom_description: Option<String>,
     selected_project_skills: Vec<String>,
-    usage_guard_enabled: bool,
+    usage_monitor_enabled: bool,
     codexbar_fallback_enabled: bool,
-    discord_guard_enabled: bool,
+    discord_notice_enabled: bool,
     discord_channel_id: Option<String>,
     discord_message_fields: Vec<String>,
     usage_stop_remaining_percent: u8,
@@ -470,6 +470,24 @@ struct ProjectSkillSelection {
     recommended_suite: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected: Option<Vec<String>>,
+    /// `all` mode: Skills the user turned off. Every other Skill, new ones included, stays on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    excluded: Option<Vec<String>>,
+    /// `all` mode: whole purpose groups the user turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    excluded_groups: Option<Vec<String>>,
+}
+
+impl ProjectSkillSelection {
+    fn all() -> Self {
+        Self {
+            mode: "all".to_owned(),
+            recommended_suite: None,
+            selected: None,
+            excluded: None,
+            excluded_groups: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -564,11 +582,11 @@ struct InstalledHarness {
     #[serde(default)]
     selected_project_skills: Vec<String>,
     #[serde(default)]
-    usage_guard_enabled: Option<bool>,
+    usage_monitor_enabled: Option<bool>,
     #[serde(default)]
     codexbar_fallback_enabled: bool,
     #[serde(default)]
-    discord_guard_enabled: bool,
+    discord_notice_enabled: bool,
     #[serde(default)]
     discord_channel_id: Option<String>,
     #[serde(default)]
@@ -3119,7 +3137,7 @@ fn frozen_project_base_0_8_or_0_9(
         wiki_language: String,
         persona_id: String,
         selected_project_skills: Vec<String>,
-        usage_guard_enabled: bool,
+        usage_monitor_enabled: bool,
         primary_host: String,
         external_capability_detection: String,
         resolved_owner: String,
@@ -3152,7 +3170,10 @@ fn frozen_project_base_0_8_or_0_9(
     let harness_text = std::str::from_utf8(&harness_bytes).map_err(|_| {
         RenderError::Verification(format!("frozen {version} harness config is not UTF-8"))
     })?;
-    let harness: Harness0_8 = toml::from_str(harness_text).map_err(|error| {
+    let harness: Harness0_8 = toml::from_str(&hive_core::usage_name_migration::project_harness(
+        harness_text,
+    ))
+    .map_err(|error| {
         RenderError::Verification(format!("invalid frozen {version} harness config: {error}"))
     })?;
 
@@ -3365,7 +3386,7 @@ fn frozen_project_base_0_8_or_0_9(
             "{{ capability_resolution.evidence_digest }}",
             &harness.resolution_evidence_digest,
         );
-    if !harness.usage_guard_enabled {
+    if !harness.usage_monitor_enabled {
         marker = marker
             .lines()
             .map(|line| {
@@ -3580,9 +3601,9 @@ fn execute_release_update_for_target_in(
             persona_id: preferences.persona_id,
             persona_custom_description: preferences.persona_custom_description,
             selected_project_skills: preferences.selected_project_skills,
-            usage_guard_enabled: preferences.usage_guard_enabled,
+            usage_monitor_enabled: preferences.usage_monitor_enabled,
             codexbar_fallback_enabled: preferences.codexbar_fallback_enabled,
-            discord_guard_enabled: preferences.discord_guard_enabled,
+            discord_notice_enabled: preferences.discord_notice_enabled,
             discord_channel_id: preferences.discord_channel_id,
             discord_message_fields: preferences.discord_message_fields,
             usage_stop_remaining_percent: preferences.usage_stop_remaining_percent,
@@ -3786,9 +3807,9 @@ fn resolved_preferences(
         persona_id: preferences.persona_id.clone(),
         persona_custom_description: preferences.persona_custom_description.clone(),
         selected_project_skills: preferences.selected_project_skills.clone(),
-        usage_guard_enabled: preferences.usage_guard_enabled,
+        usage_monitor_enabled: preferences.usage_monitor_enabled,
         codexbar_fallback_enabled: preferences.codexbar_fallback_enabled,
-        discord_guard_enabled: preferences.discord_guard_enabled,
+        discord_notice_enabled: preferences.discord_notice_enabled,
         discord_channel_id: preferences.discord_channel_id.clone(),
         discord_message_fields: preferences.discord_message_fields.clone(),
         usage_stop_remaining_percent: preferences.usage_stop_remaining_percent,
@@ -4128,13 +4149,13 @@ fn validate_project_setup_preferences(answers: &SetupAnswers) -> Result<(), Rend
 #[derive(Deserialize)]
 struct ProjectSuiteCatalog {
     schema_version: u32,
-    project_skill_suites: Vec<ProjectSuite>,
+    project_skill_groups: Vec<ProjectSkillGroup>,
     mandatory_skills: Vec<String>,
     skill_dependencies: Vec<ProjectSkillDependency>,
 }
 
 #[derive(Deserialize)]
-struct ProjectSuite {
+struct ProjectSkillGroup {
     id: String,
     skills: Vec<String>,
 }
@@ -4165,15 +4186,15 @@ fn resolve_effective_project_preferences(
             persona_id: global.persona_id.clone(),
             persona_custom_description: global.persona_custom_description.clone(),
             selected_project_skills: global.selected_project_skills.clone(),
-            usage_guard_enabled: global.usage_guard_enabled,
+            usage_monitor_enabled: global.usage_monitor_enabled,
             codexbar_fallback_enabled: global.codexbar_fallback_enabled,
-            discord_guard_enabled: global.discord_guard_enabled,
+            discord_notice_enabled: global.discord_notice_enabled,
             discord_channel_id: global.discord_channel_id.clone(),
             discord_message_fields: global.discord_message_fields.clone(),
             usage_stop_remaining_percent: global.usage_stop_remaining_percent,
         },
         "custom" => {
-            if global.usage_guard_enabled
+            if global.usage_monitor_enabled
                 && answers.usage_stop_remaining_percent < global.usage_stop_remaining_percent
             {
                 return Err(RenderError::Safety(format!(
@@ -4213,9 +4234,9 @@ fn resolve_effective_project_preferences(
                         .as_ref()
                         .expect("custom preferences were validated"),
                 )?,
-                usage_guard_enabled: global.usage_guard_enabled,
+                usage_monitor_enabled: global.usage_monitor_enabled,
                 codexbar_fallback_enabled: global.codexbar_fallback_enabled,
-                discord_guard_enabled: global.discord_guard_enabled,
+                discord_notice_enabled: global.discord_notice_enabled,
                 discord_channel_id: global.discord_channel_id.clone(),
                 discord_message_fields: global.discord_message_fields.clone(),
                 usage_stop_remaining_percent: answers.usage_stop_remaining_percent,
@@ -4325,11 +4346,7 @@ fn normalize_project_skill_policy(
         }
     } else if harness.project_skill_policy_version == 0 {
         if answers.setup_mode == "custom" {
-            answers.skills = Some(ProjectSkillSelection {
-                mode: "recommended".to_owned(),
-                recommended_suite: Some("daily-work".to_owned()),
-                selected: None,
-            });
+            answers.skills = Some(ProjectSkillSelection::all());
         }
         if let Some(preferences) = effective_preferences.as_mut() {
             preferences.project_skill_policy_version = 1;
@@ -4349,7 +4366,40 @@ fn normalize_project_skill_policy(
             normalized_fields.push("selected_project_skills".to_owned());
         }
     }
+    if let Some(preferences) = effective_preferences.as_mut() {
+        follow_current_project_skills(answers, preferences, normalized_fields)?;
+    }
     Ok(skill_merges)
+}
+
+/// Only an individually chosen list is frozen. Every other project follows the current Skills
+/// minus its exclusions, so a Skill added by an update reaches it (OV170-259).
+fn follow_current_project_skills(
+    answers: &SetupAnswers,
+    preferences: &mut EffectiveProjectPreferences,
+    normalized_fields: &mut Vec<String>,
+) -> Result<(), RenderError> {
+    let selection = match answers.skills.as_ref() {
+        Some(skills) if answers.setup_mode == "custom" => skills.clone(),
+        _ => ProjectSkillSelection::all(),
+    };
+    if selection.mode == "individual" {
+        return Ok(());
+    }
+    let mut current = resolve_project_skill_selection(&selection)?;
+    if !preferences.wiki_enabled {
+        current.retain(|name| !is_project_knowledge_skill(name));
+    }
+    if current != preferences.selected_project_skills {
+        preferences.selected_project_skills = current;
+        if !normalized_fields
+            .iter()
+            .any(|field| field == "selected_project_skills")
+        {
+            normalized_fields.push("selected_project_skills".to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn is_project_knowledge_skill(name: &str) -> bool {
@@ -4390,14 +4440,14 @@ fn validate_global_project_preferences(
                     .map(|canonical| found || canonical.as_deref() == Some("user-setup"))
                     .map_err(|error| RenderError::Internal(error.to_string()))
             })?
-        || (global.codexbar_fallback_enabled && !global.usage_guard_enabled)
-        || (global.discord_guard_enabled && !global.usage_guard_enabled)
+        || (global.codexbar_fallback_enabled && !global.usage_monitor_enabled)
+        || (global.discord_notice_enabled && !global.usage_monitor_enabled)
         // Discord on without a channel ID is a valid "not configured yet" state.
         || global
             .discord_channel_id
             .as_deref()
             .is_some_and(|channel| !valid_discord_channel_id(channel))
-        || (!global.discord_guard_enabled && global.discord_channel_id.is_some())
+        || (!global.discord_notice_enabled && global.discord_channel_id.is_some())
         || !valid_discord_message_fields(&global.discord_message_fields)
         || !(0..=99).contains(&global.usage_stop_remaining_percent)
     {
@@ -4467,40 +4517,35 @@ fn resolve_project_skill_selection(
         .map(|entry| entry.name)
         .collect::<BTreeSet<_>>();
     validate_project_skill_catalog(&catalog, &available)?;
-    let recommended = selection.mode == "recommended";
-    let mut selected = match selection.mode.as_str() {
-        "individual" => selection
-            .selected
-            .clone()
-            .expect("individual selection was schema-validated")
-            .into_iter()
+    let canonical = |names: &[String]| -> Result<BTreeSet<String>, RenderError> {
+        names
+            .iter()
             .map(|name| {
-                canonical_builtin_skill_name(&name)
-                    .map(|canonical| canonical.unwrap_or(name))
+                canonical_builtin_skill_name(name)
+                    .map(|canonical| canonical.unwrap_or_else(|| name.clone()))
                     .map_err(|error| RenderError::Internal(error.to_string()))
             })
-            .collect::<Result<BTreeSet<_>, _>>()?,
-        "recommended" => {
-            let suite_id = selection
-                .recommended_suite
+            .collect()
+    };
+    let mut selected = match selection.mode.as_str() {
+        "individual" => canonical(
+            selection
+                .selected
                 .as_deref()
-                .expect("recommended selection was schema-validated");
-            catalog
-                .project_skill_suites
-                .iter()
-                .find(|suite| suite.id == suite_id)
-                .map(|suite| suite.skills.iter().cloned().collect())
-                .ok_or_else(|| {
-                    RenderError::Internal(format!(
-                        "embedded recommended project Skill suite is missing: {suite_id}"
-                    ))
-                })?
+                .expect("individual selection was schema-validated"),
+        )?,
+        // `recommended` is the 0.16 form: its suites were Hive's advice, not an exclusion.
+        "all" | "recommended" => {
+            let excluded = canonical(selection.excluded.as_deref().unwrap_or_default())?;
+            return Ok(all_project_skills_except(
+                &catalog,
+                excluded,
+                selection.excluded_groups.as_deref().unwrap_or_default(),
+            ));
         }
         _ => unreachable!("Skill selection mode was schema-validated"),
     };
-    if recommended {
-        selected.remove("user-setup");
-    } else if selected.contains("user-setup") {
+    if selected.contains("user-setup") {
         return Err(RenderError::Input(
             "user-setup is user-scope only and cannot be selected for a project".to_owned(),
         ));
@@ -4529,6 +4574,44 @@ fn resolve_project_skill_selection(
     Ok(selected.into_iter().collect())
 }
 
+/// Every project Skill minus the excluded ones, and minus any Skill that needs an excluded one:
+/// an exclusion is never undone by a dependency.
+fn all_project_skills_except(
+    catalog: &ProjectSuiteCatalog,
+    mut excluded: BTreeSet<String>,
+    excluded_groups: &[String],
+) -> Vec<String> {
+    for group in &catalog.project_skill_groups {
+        if excluded_groups.contains(&group.id) {
+            excluded.extend(group.skills.iter().cloned());
+        }
+    }
+    loop {
+        let before = excluded.len();
+        for dependency in &catalog.skill_dependencies {
+            if dependency
+                .requires
+                .iter()
+                .any(|name| excluded.contains(name))
+            {
+                excluded.insert(dependency.skill.clone());
+            }
+        }
+        if excluded.len() == before {
+            break;
+        }
+    }
+    let mut skills = catalog
+        .project_skill_groups
+        .iter()
+        .flat_map(|group| &group.skills)
+        .filter(|name| !excluded.contains(*name))
+        .cloned()
+        .collect::<Vec<_>>();
+    skills.sort();
+    skills
+}
+
 fn project_skill_catalog() -> Result<ProjectSuiteCatalog, RenderError> {
     serde_yaml::from_str(include_str!(
         "../../../harness/project-setup/skill-suites.yml"
@@ -4542,28 +4625,35 @@ fn validate_project_skill_catalog(
     catalog: &ProjectSuiteCatalog,
     available: &BTreeSet<String>,
 ) -> Result<(), RenderError> {
-    let mut suite_ids = BTreeSet::new();
-    let suites_valid = catalog.project_skill_suites.iter().all(|suite| {
-        suite_ids.insert(suite.id.as_str())
-            && !suite.skills.is_empty()
-            && project_skill_names_are_valid(&suite.skills, available)
-    });
+    let group_ids = catalog
+        .project_skill_groups
+        .iter()
+        .map(|group| group.id.as_str())
+        .collect::<Vec<_>>();
+    let grouped = catalog
+        .project_skill_groups
+        .iter()
+        .flat_map(|group| group.skills.iter().cloned())
+        .collect::<Vec<_>>();
+    let groups_valid =
+        grouped.len() == available.len() && project_skill_names_are_valid(&grouped, available);
     let mut dependency_keys = BTreeSet::new();
     let dependencies_valid = catalog.skill_dependencies.iter().all(|dependency| {
         dependency_keys.insert(dependency.skill.as_str())
             && available.contains(&dependency.skill)
             && project_skill_names_are_valid(&dependency.requires, available)
     });
-    if catalog.schema_version != 1
+    if catalog.schema_version != 2
         || !catalog.mandatory_skills.is_empty()
-        || suite_ids
-            != BTreeSet::from([
-                "daily-work",
-                "game-developer",
-                "non-developer",
-                "web-developer",
-            ])
-        || !suites_valid
+        || group_ids
+            != [
+                "development",
+                "writing-design",
+                "knowledge",
+                "coordination",
+                "management",
+            ]
+        || !groups_valid
         || !dependencies_valid
     {
         return Err(RenderError::Internal(
@@ -5507,7 +5597,7 @@ fn render_harness_toml(
             .join(", ");
         write!(
             &mut output,
-            "setup_mode = {}\npreference_provenance = {}\ninterface_language = {}\nwiki_enabled = {}\nwiki_backend = {}\nwiki_language = {}\npersona_id = {}\nusage_guard_enabled = {}\ncodexbar_fallback_enabled = {}\ndiscord_guard_enabled = {}\ndiscord_message_fields = [{}]\nselected_project_skills = [{selected}]\n",
+            "setup_mode = {}\npreference_provenance = {}\ninterface_language = {}\nwiki_enabled = {}\nwiki_backend = {}\nwiki_language = {}\npersona_id = {}\nusage_monitor_enabled = {}\ncodexbar_fallback_enabled = {}\ndiscord_notice_enabled = {}\ndiscord_message_fields = [{}]\nselected_project_skills = [{selected}]\n",
             quoted(&answers.setup_mode),
             quoted(preferences.provenance),
             quoted(&preferences.interface_language),
@@ -5515,9 +5605,9 @@ fn render_harness_toml(
             quoted(&preferences.wiki_backend),
             quoted(&preferences.wiki_language),
             quoted(&preferences.persona_id),
-            preferences.usage_guard_enabled,
+            preferences.usage_monitor_enabled,
             preferences.codexbar_fallback_enabled,
-            preferences.discord_guard_enabled,
+            preferences.discord_notice_enabled,
             preferences
                 .discord_message_fields
                 .iter()
@@ -5621,7 +5711,7 @@ fn render_agents_marker(
         wiki_backend,
         wiki_language,
         persona_id,
-        usage_guard_enabled,
+        usage_monitor_enabled,
     ) = effective_preferences.map_or(
         (
             "project-answers",
@@ -5644,7 +5734,7 @@ fn render_agents_marker(
                 preferences.wiki_backend.as_str(),
                 preferences.wiki_language.as_str(),
                 preferences.persona_id.as_str(),
-                preferences.usage_guard_enabled,
+                preferences.usage_monitor_enabled,
             )
         },
     );
@@ -5676,14 +5766,14 @@ fn render_agents_marker(
             "{{ capability_resolution.evidence_digest }}",
             &resolution.evidence_digest,
         );
-    if usage_guard_enabled {
+    if usage_monitor_enabled {
         return marker;
     }
     let mut disabled = marker
         .lines()
         .map(|line| {
             if line.starts_with("- Immediately before automatic dispatch") {
-                "- Usage guard: disabled by installed preference. Do not invoke a sensor automatically; automatic resume still requires one authorized dispatch brief."
+                "- Usage monitor: disabled by installed preference. Do not invoke a sensor automatically; automatic resume still requires one authorized dispatch brief."
             } else {
                 line
             }
@@ -7071,9 +7161,10 @@ fn validate_installed(target: &Path) -> Result<(), RenderError> {
         .map_err(as_verification)?;
     let harness_text = std::str::from_utf8(&harness_bytes)
         .map_err(|_| RenderError::Verification("installed harness is not UTF-8".to_owned()))?;
-    let harness: InstalledHarness = toml::from_str(harness_text).map_err(|error| {
-        RenderError::Verification(format!("invalid installed harness: {error}"))
-    })?;
+    let harness: InstalledHarness = toml::from_str(
+        &hive_core::usage_name_migration::project_harness(harness_text),
+    )
+    .map_err(|error| RenderError::Verification(format!("invalid installed harness: {error}")))?;
     if harness.schema_version != 1
         || harness.harness_version != env!("CARGO_PKG_VERSION")
         || harness.source_release_version != env!("CARGO_PKG_VERSION")
@@ -7192,9 +7283,10 @@ fn read_installed_harness<T: TargetRead + ?Sized>(
         read_target_required(target, relative, "harness config").map_err(as_verification)?;
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| RenderError::Verification("installed harness is not UTF-8".to_owned()))?;
-    let harness: InstalledHarness = toml::from_str(text).map_err(|error| {
-        RenderError::Verification(format!("invalid installed harness: {error}"))
-    })?;
+    let harness: InstalledHarness = toml::from_str(
+        &hive_core::usage_name_migration::project_harness(text),
+    )
+    .map_err(|error| RenderError::Verification(format!("invalid installed harness: {error}")))?;
     if harness.schema_version != 1
         || harness.harness_version != harness.source_release_version
         || harness.harness_version.is_empty()
@@ -7233,8 +7325,8 @@ fn effective_preferences_from_harness(
     let persona_id = harness.persona_id.clone().ok_or_else(|| {
         RenderError::Verification("installed effective persona is missing".to_owned())
     })?;
-    let usage_guard_enabled = harness.usage_guard_enabled.ok_or_else(|| {
-        RenderError::Verification("installed effective usage guard state is missing".to_owned())
+    let usage_monitor_enabled = harness.usage_monitor_enabled.ok_or_else(|| {
+        RenderError::Verification("installed effective usage monitor state is missing".to_owned())
     })?;
     if !matches!(provenance, "global-inherited" | "project-custom") {
         return Err(RenderError::Verification(
@@ -7250,9 +7342,9 @@ fn effective_preferences_from_harness(
         persona_id: persona_id.clone(),
         persona_custom_description: harness.persona_custom_description.clone(),
         selected_project_skills: harness.selected_project_skills.clone(),
-        usage_guard_enabled,
+        usage_monitor_enabled,
         codexbar_fallback_enabled: harness.codexbar_fallback_enabled,
-        discord_guard_enabled: harness.discord_guard_enabled,
+        discord_notice_enabled: harness.discord_notice_enabled,
         discord_channel_id: harness.discord_channel_id.clone(),
         discord_message_fields: normalized_discord_message_fields(&harness.discord_message_fields),
         usage_stop_remaining_percent: harness.usage_stop_remaining_percent,
@@ -7273,9 +7365,9 @@ fn effective_preferences_from_harness(
         persona_id,
         persona_custom_description: harness.persona_custom_description.clone(),
         selected_project_skills: harness.selected_project_skills.clone(),
-        usage_guard_enabled,
+        usage_monitor_enabled,
         codexbar_fallback_enabled: harness.codexbar_fallback_enabled,
-        discord_guard_enabled: harness.discord_guard_enabled,
+        discord_notice_enabled: harness.discord_notice_enabled,
         discord_channel_id: harness.discord_channel_id.clone(),
         discord_message_fields: normalized_discord_message_fields(&harness.discord_message_fields),
         usage_stop_remaining_percent: harness.usage_stop_remaining_percent,
@@ -7354,12 +7446,15 @@ fn custom_preferences_match_answers(
         .persona
         .as_ref()
         .expect("custom preferences were validated");
-    let selected = resolve_project_skill_selection(
+    let mut selected = resolve_project_skill_selection(
         answers
             .skills
             .as_ref()
             .expect("custom preferences were validated"),
     )?;
+    if !wiki.enabled {
+        selected.retain(|name| !is_project_knowledge_skill(name));
+    }
     Ok(effective.interface_language
         == *answers
             .interface_language
@@ -8412,8 +8507,10 @@ mod tests {
             .preference_decisions
             .insert("/project_name".to_owned(), decision.clone());
         let inherited = PreferenceDecision::new(
-            &hive_core::preferences::inheritance_declaration("/usage_guard/stop_remaining_percent")
-                .unwrap(),
+            &hive_core::preferences::inheritance_declaration(
+                "/usage_monitor/threshold_remaining_percent",
+            )
+            .unwrap(),
             DecisionOrigin::Inherited,
             PreferenceInput::Terminal,
             PreferenceScope::Project,
@@ -8658,9 +8755,9 @@ mod tests {
             persona_id: "friendly".to_owned(),
             persona_custom_description: None,
             selected_project_skills: vec!["project-setup".to_owned(), "prompt-refine".to_owned()],
-            usage_guard_enabled: true,
+            usage_monitor_enabled: true,
             codexbar_fallback_enabled: true,
-            discord_guard_enabled: true,
+            discord_notice_enabled: true,
             discord_channel_id: Some("123456789012345678".to_owned()),
             discord_message_fields: vec!["project".to_owned(), "remaining-usage".to_owned()],
             usage_stop_remaining_percent: 17,
@@ -8683,7 +8780,7 @@ mod tests {
         assert_eq!(effective.provenance, "global-inherited");
         assert!(!effective.wiki_enabled);
         assert!(effective.codexbar_fallback_enabled);
-        assert!(effective.discord_guard_enabled);
+        assert!(effective.discord_notice_enabled);
         assert_eq!(
             effective.discord_channel_id.as_deref(),
             Some("123456789012345678")
@@ -8709,7 +8806,7 @@ mod tests {
         assert!(harness.contains("preference_provenance = \"global-inherited\""));
         assert!(harness.contains("usage_stop_remaining_percent = 17"));
         assert!(harness.contains("codexbar_fallback_enabled = true"));
-        assert!(harness.contains("discord_guard_enabled = true"));
+        assert!(harness.contains("discord_notice_enabled = true"));
         assert!(harness.contains("discord_message_fields = [\"project\", \"remaining-usage\"]"));
         assert!(harness.contains("discord_channel_id = \"123456789012345678\""));
         assert!(
@@ -8740,9 +8837,9 @@ mod tests {
             persona_id: "balanced".to_owned(),
             persona_custom_description: None,
             selected_project_skills: vec!["knowledge-manage".to_owned()],
-            usage_guard_enabled: true,
+            usage_monitor_enabled: true,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 20,
@@ -8798,9 +8895,9 @@ mod tests {
                     persona_id: "friendly".to_owned(),
                     persona_custom_description: None,
                     selected_project_skills: vec!["project-setup".to_owned()],
-                    usage_guard_enabled: false,
+                    usage_monitor_enabled: false,
                     codexbar_fallback_enabled: false,
-                    discord_guard_enabled: false,
+                    discord_notice_enabled: false,
                     discord_channel_id: None,
                     discord_message_fields: default_discord_message_fields(),
                     usage_stop_remaining_percent: 20,
@@ -8833,9 +8930,9 @@ mod tests {
             persona_id: "friendly".to_owned(),
             persona_custom_description: None,
             selected_project_skills: vec!["prompt-refine".to_owned(), "project-setup".to_owned()],
-            usage_guard_enabled: false,
+            usage_monitor_enabled: false,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 17,
@@ -8898,9 +8995,9 @@ mod tests {
             persona_id: "friendly".to_owned(),
             persona_custom_description: None,
             selected_project_skills: vec!["project-setup".to_owned()],
-            usage_guard_enabled: true,
+            usage_monitor_enabled: true,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 20,
@@ -9018,9 +9115,9 @@ mod tests {
                 persona_id: "balanced".to_owned(),
                 persona_custom_description: None,
                 selected_project_skills: vec!["project-setup".to_owned()],
-                usage_guard_enabled: false,
+                usage_monitor_enabled: false,
                 codexbar_fallback_enabled: false,
-                discord_guard_enabled: false,
+                discord_notice_enabled: false,
                 discord_channel_id: None,
                 discord_message_fields: default_discord_message_fields(),
                 usage_stop_remaining_percent: 20,
@@ -9059,9 +9156,9 @@ mod tests {
                 persona_id: "balanced".to_owned(),
                 persona_custom_description: None,
                 selected_project_skills: vec!["project-setup".to_owned()],
-                usage_guard_enabled: true,
+                usage_monitor_enabled: true,
                 codexbar_fallback_enabled: false,
-                discord_guard_enabled: false,
+                discord_notice_enabled: false,
                 discord_channel_id: None,
                 discord_message_fields: default_discord_message_fields(),
                 usage_stop_remaining_percent: 20,
@@ -9089,12 +9186,136 @@ mod tests {
         assert!(harness.contains("codexbar_fallback_enabled = false"));
     }
 
+    fn all_except(excluded: &[&str], groups: &[&str]) -> Vec<String> {
+        let names = |list: &[&str]| Some(list.iter().map(|name| (*name).to_owned()).collect());
+        resolve_project_skill_selection(&ProjectSkillSelection {
+            excluded: names(excluded),
+            excluded_groups: names(groups),
+            ..ProjectSkillSelection::all()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn all_project_skills_stay_on_except_the_excluded_ones_and_what_needs_them() {
+        let everything = hive_projection::project_default_skills().unwrap();
+        assert_eq!(all_except(&[], &[]), everything);
+        // Turning off a needed Skill turns off what needs it; the exclusion is never undone.
+        let without = all_except(&["autonomous-workflow"], &[]);
+        for off in ["autonomous-workflow", "athena"] {
+            assert!(!without.iter().any(|name| name == off), "{off}");
+        }
+        assert_eq!(without.len(), everything.len() - 2);
+        let grouped = all_except(&["ship"], &["coordination"]);
+        for off in ["ship", "poseidon", "orchestrator", "overclock", "wrap-up"] {
+            assert!(!grouped.iter().any(|name| name == off), "{off}");
+        }
+        assert_eq!(grouped.len(), everything.len() - 6);
+        // A stable 0.16 project stored a suite name; it was Hive's advice, so it now means all.
+        for suite in [
+            "daily-work",
+            "web-developer",
+            "game-developer",
+            "non-developer",
+        ] {
+            let legacy = resolve_project_skill_selection(&ProjectSkillSelection {
+                mode: "recommended".to_owned(),
+                recommended_suite: Some(suite.to_owned()),
+                ..ProjectSkillSelection::all()
+            });
+            assert_eq!(legacy.unwrap(), everything, "{suite}");
+        }
+    }
+
+    #[test]
+    fn an_update_adds_new_skills_unless_the_user_chose_an_individual_list() {
+        // (setup mode, stored choice, whether the Skill missing from the installed list returns)
+        let cases = [
+            ("expedited", None, true),
+            ("custom", Some(ProjectSkillSelection::all()), true),
+            (
+                "custom",
+                Some(ProjectSkillSelection {
+                    excluded: Some(vec!["wrap-up".to_owned()]),
+                    ..ProjectSkillSelection::all()
+                }),
+                false,
+            ),
+            (
+                "custom",
+                Some(ProjectSkillSelection {
+                    mode: "individual".to_owned(),
+                    selected: Some(vec!["prompt-refine".to_owned()]),
+                    ..ProjectSkillSelection::all()
+                }),
+                false,
+            ),
+        ];
+        for (setup_mode, skills, returns) in cases {
+            for wiki_enabled in [true, false] {
+                let temporary = tempfile::tempdir().unwrap();
+                let target = temporary.path().canonicalize().unwrap();
+                let (mut answers, _) = load_answers(&fixture("answers-base.yml")).unwrap();
+                let mut global = test_global_preferences();
+                global.selected_project_skills = hive_projection::project_default_skills().unwrap();
+                global.wiki_enabled = wiki_enabled;
+                answers.usage_stop_remaining_percent = global.usage_stop_remaining_percent;
+                answers.setup_mode = setup_mode.to_owned();
+                if setup_mode == "custom" {
+                    answers.interface_language = Some("ko".to_owned());
+                    answers.wiki = Some(super::ProjectWikiPreferences {
+                        enabled: wiki_enabled,
+                        language: "ko".to_owned(),
+                    });
+                    answers.persona = Some(super::ProjectPreferenceSelection {
+                        id: "strict".to_owned(),
+                        custom_description: None,
+                    });
+                }
+                answers.skills.clone_from(&skills);
+                let path = temporary.path().join("answers.yml");
+                fs::write(&path, serde_yaml::to_string(&answers).unwrap()).unwrap();
+                let mut request = SetupRequest {
+                    target: &target,
+                    answers: &path,
+                    capabilities: &fixture("capabilities-codex-omx.json"),
+                    mode: SetupMode::Apply,
+                    reconfigure_roles: BTreeSet::new(),
+                    global_preferences: Some(global),
+                };
+                execute_setup(&request).unwrap();
+                request.mode = SetupMode::Validate;
+                execute_setup(&request).unwrap();
+                // The project as an older build left it: wrap-up did not exist yet.
+                let harness_path = target.join(".hive/config/harness.toml");
+                let older = fs::read_to_string(&harness_path)
+                    .unwrap()
+                    .replace(", \"wrap-up\"", "");
+                fs::write(&harness_path, older).unwrap();
+                let root = open_target_capability(&target).unwrap();
+                let updated = project_upgrade_candidate_in(&root).unwrap();
+                let harness =
+                    String::from_utf8(updated.support_files[".hive/config/harness.toml"].clone())
+                        .unwrap();
+                let context = format!("{setup_mode} {skills:?} wiki={wiki_enabled}");
+                assert_eq!(harness.contains("\"wrap-up\""), returns, "{context}");
+                assert_eq!(
+                    harness.contains("\"knowledge-recall\""),
+                    wiki_enabled && !harness.contains("[\"prompt-refine\"]"),
+                    "{context}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn custom_project_rejects_user_only_setup_hive_selection() {
         let selection = ProjectSkillSelection {
             mode: "individual".to_owned(),
             recommended_suite: None,
             selected: Some(vec!["user-setup".to_owned()]),
+            excluded: None,
+            excluded_groups: None,
         };
 
         let error = resolve_project_skill_selection(&selection)
@@ -9157,7 +9378,7 @@ mod tests {
             "prompt-refine",
             "research-best-practices",
             "knowledge-recall",
-            "usage-guard",
+            "usage-monitor",
             "ship",
             "amend-directive",
             "product-update",
@@ -9166,6 +9387,10 @@ mod tests {
             "orchestrator",
             "orchestrator-cloud",
             "overclock",
+            "wrap-up",
+            "project-setup",
+            "project-transition",
+            "custom-subagent-create",
         ];
         let mut expected = new_body_skills
             .iter()
@@ -9175,11 +9400,12 @@ mod tests {
         expected.push(".agents/directives/04-korean-language.md".to_owned());
         expected.push(".prettierignore".to_owned());
         for resource in [
-            "usage-guard/references/control.md",
-            "usage-guard/references/sensors.md",
+            "usage-monitor/references/control.md",
+            "usage-monitor/references/sensors.md",
             "knowledge-recall/references/confidential.md",
             "knowledge-capture/references/ingest.md",
             "knowledge-capture/references/scan.md",
+            "knowledge-manage/references/cloud.md",
             "knowledge-manage/references/maintenance.md",
             "knowledge-manage/references/promote.md",
             "knowledge-manage/references/transfer.md",
@@ -9191,12 +9417,16 @@ mod tests {
             "advisor/references/evidence.md",
             "amend-directive/references/rule-writing.md",
             "amend-directive/references/transplant.md",
+            "orchestrator/references/worker-sessions.md",
             "poseidon/references/mediation.md",
             "ai-slop-cleaner/references/code.md",
             "ai-slop-cleaner/references/design.md",
             "ai-slop-cleaner/references/hive-overrides.md",
             "ai-slop-cleaner/references/writing.md",
             "design-curate/references/conflicts.md",
+            "project-setup/references/advanced-setup.md",
+            "project-setup/references/directive-recovery.md",
+            "project-setup/references/structured-choices.md",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -9307,7 +9537,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn frozen_0_8_full_registry_preserves_selected_projection_and_marker_bytes() {
-        for (answers, capabilities, usage_guard_enabled, expected_files) in [
+        for (answers, capabilities, usage_monitor_enabled, expected_files) in [
             ("answers-base.yml", "capabilities-codex-omx.json", true, 10),
             (
                 "answers-claude.yml",
@@ -9336,9 +9566,9 @@ mod tests {
                         "hive-prompt-refine".to_owned(),
                         "setup-harness".to_owned(),
                     ],
-                    usage_guard_enabled,
+                    usage_monitor_enabled,
                     codexbar_fallback_enabled: false,
-                    discord_guard_enabled: false,
+                    discord_notice_enabled: false,
                     discord_channel_id: None,
                     discord_message_fields: default_discord_message_fields(),
                     usage_stop_remaining_percent: 19,
@@ -9460,7 +9690,7 @@ mod tests {
 
     #[test]
     fn frozen_0_9_full_registry_preserves_public_project_projection_bytes() {
-        for (answers, capabilities, usage_guard_enabled, expected_files) in [
+        for (answers, capabilities, usage_monitor_enabled, expected_files) in [
             ("answers-base.yml", "capabilities-codex-omx.json", true, 12),
             (
                 "answers-claude.yml",
@@ -9490,9 +9720,9 @@ mod tests {
                         "prompt-refine".to_owned(),
                         "ship".to_owned(),
                     ],
-                    usage_guard_enabled,
+                    usage_monitor_enabled,
                     codexbar_fallback_enabled: false,
-                    discord_guard_enabled: false,
+                    discord_notice_enabled: false,
                     discord_channel_id: None,
                     discord_message_fields: default_discord_message_fields(),
                     usage_stop_remaining_percent: 19,
@@ -9873,9 +10103,9 @@ mod tests {
             persona_id: "balanced".to_owned(),
             persona_custom_description: None,
             selected_project_skills: vec!["setup-harness".to_owned()],
-            usage_guard_enabled: true,
+            usage_monitor_enabled: true,
             codexbar_fallback_enabled: true,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 20,
@@ -10066,9 +10296,9 @@ mod tests {
                 "hive-prompt-refine".to_owned(),
                 "setup-harness".to_owned(),
             ],
-            usage_guard_enabled: true,
+            usage_monitor_enabled: true,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 60,
@@ -10088,13 +10318,13 @@ mod tests {
         super::validate_answers(&answers).unwrap();
         let mut global = test_global_preferences();
         global.selected_project_skills = hive_projection::project_default_skills().unwrap();
-        global.usage_guard_enabled = false;
+        global.usage_monitor_enabled = false;
         let effective = resolve_effective_project_preferences(&answers, Some(&global))
             .unwrap()
             .unwrap();
-        assert!(!effective.usage_guard_enabled);
+        assert!(!effective.usage_monitor_enabled);
         assert_eq!(effective.usage_stop_remaining_percent, 0);
-        global.usage_guard_enabled = true;
+        global.usage_monitor_enabled = true;
         assert!(matches!(
             resolve_effective_project_preferences(&answers, Some(&global)),
             Err(RenderError::Safety(_))
@@ -11325,10 +11555,13 @@ mod tests {
 
         // Vendored upstream files and ai-slop-cleaner references belong to the Claude projection.
         // The count includes amend-directive's rule-writing.md reference (OV170-077 S14), the
-        // orchestrator (OV170-158), overclock (OV170-197) and orchestrator-cloud (OV170-236)
-        // Skills, without the three Skills OV170-238 retired.
+        // orchestrator (OV170-158), overclock (OV170-197), orchestrator-cloud (OV170-236) and
+        // wrap-up (OV170-253) Skills, without the three Skills OV170-238 retired, and since
+        // OV170-259 project-setup, project-transition and custom-subagent-create.
+        // OV170-274 added knowledge-manage's cloud.md reference.
+        // It also includes the worker-sessions.md reference of orchestrator (OV170-310).
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
-        assert_eq!(deletions.len(), 51 + upstream);
+        assert_eq!(deletions.len(), 60 + upstream);
         assert!(deletions
             .iter()
             .all(|path| path.starts_with(".claude/skills")));
@@ -12222,6 +12455,8 @@ mod tests {
                 mode: "individual".to_owned(),
                 recommended_suite: None,
                 selected: Some(vec!["prompt-refine".to_owned()]),
+                excluded: None,
+                excluded_groups: None,
             });
             let path = temporary.path().join("answers.yml");
             fs::write(&path, serde_yaml::to_string(&answers).unwrap()).unwrap();

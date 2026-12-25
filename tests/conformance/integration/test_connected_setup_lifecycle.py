@@ -88,9 +88,9 @@ class ConnectedSetupLifecycleConformance(Phase1CliTestCase):
                         "hive-knowledge-query",
                     ],
                 },
-                "usage_guard": {
+                "usage_monitor": {
                     "enabled": True,
-                    "stop_remaining_percent": 17,
+                    "threshold_remaining_percent": 17,
                     "codexbar_fallback_enabled": False,
                 },
             },
@@ -176,7 +176,7 @@ if host == "antigravity" and command == "plugin list":
 elif command == "plugin marketplace list --json":
     entries = [{"name": "aigent-hive", "root": str(marketplace)}] if state["marketplace"] else []
     print(json.dumps({"marketplaces": entries}))
-elif command == "plugin list --json":
+elif command in {"plugin list --json", "plugin list --json --marketplace aigent-hive"}:
     installed = []
     if state["plugin"]:
         installed.append({
@@ -263,13 +263,13 @@ else:
         defaults = description["data"]["expedited_defaults"]
         self.assertIsInstance(defaults, dict)
         self.assertEqual(defaults["interface_language"], "en")
-        self.assertEqual(defaults["schema_version"], 2)
+        self.assertEqual(defaults["schema_version"], 3)
         self.assertEqual(defaults["persona"], {"id": "balanced"})
         self.assertEqual(defaults["skills"], {"mode": "all"})
-        self.assertFalse(defaults["usage_guard"]["enforcement_enabled"])
-        self.assertTrue(defaults["usage_guard"]["warnings_enabled"])
-        self.assertFalse(defaults["usage_guard"]["midway"]["enabled"])
-        self.assertEqual(defaults["usage_guard"]["stop_remaining_percent"], 20)
+        self.assertFalse(defaults["usage_monitor"]["monitor_enabled"])
+        self.assertTrue(defaults["usage_monitor"]["warnings_enabled"])
+        self.assertFalse(defaults["usage_monitor"]["midway"]["enabled"])
+        self.assertEqual(defaults["usage_monitor"]["threshold_remaining_percent"], 20)
         answers = self.work_root / "product-owned-expedited-defaults.yml"
         write_yaml(answers, defaults)
 
@@ -447,17 +447,17 @@ else:
         self.assertTrue(harness["wiki_enabled"])
         self.assertEqual(harness["wiki_language"], "both")
         self.assertEqual(harness["persona_id"], "friendly")
-        self.assertTrue(harness["usage_guard_enabled"])
+        self.assertTrue(harness["usage_monitor_enabled"])
         self.assertEqual(harness["usage_stop_remaining_percent"], 17)
         self.assertEqual(
             harness["selected_project_skills"],
-            sorted(next(
-                suite["skills"]
-                for suite in read_yaml(
+            sorted(
+                name
+                for group in read_yaml(
                     REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml"
-                )["project_skill_suites"]
-                if suite["id"] == "daily-work"
-            )),
+                )["project_skill_groups"]
+                for name in group["skills"]
+            ),
         )
         self.assertEqual(harness["project_skill_policy_version"], 1)
         agents = (target / "AGENTS.md").read_text(encoding="utf-8")
@@ -508,7 +508,7 @@ else:
         self.assertTrue(harness["wiki_enabled"])
         self.assertEqual(harness["wiki_language"], "en")
         self.assertEqual(harness["persona_id"], "strict")
-        self.assertTrue(harness["usage_guard_enabled"])
+        self.assertTrue(harness["usage_monitor_enabled"])
         self.assertEqual(harness["usage_stop_remaining_percent"], 20)
         self.assertEqual(harness["selected_project_skills"], ["project-setup"])
         agents = (target / "AGENTS.md").read_text(encoding="utf-8")

@@ -23,7 +23,7 @@
 3. 제외 사유: `unsafe|provider-specific|redundant|non-useful`
 4. Host capability 미확인 상태의 성공·exactly-once·강제 cancel 주장 금지
 5. 지원 불충분 상태의 `dispatch-uncertain|unsupported` 정직한 중지
-6. Usage guard·cancel·status·recover의 scheduler lock·pointer 독립 접근
+6. Usage monitor·cancel·status·recover의 scheduler lock·pointer 독립 접근
 7. Judge는 terminal acceptance gate 한정, scheduler tick·heartbeat·retry별 호출 금지
 
 ## 구현 순서
@@ -105,7 +105,7 @@
 - Canonical JSON lease `0건`; Markdown/TOML 정본과 derived JSON 분리
 - Normal mutation의 exact target·expected head·control epoch·authority·request digest 결합 `100%`
 - 잘못된 selected pointer와 Stop 100회에서 canonical mutation `0건`
-- Pointer mismatch 중 exact-ID cancel·status·recover·usage guard control 성공
+- Pointer mismatch 중 exact-ID cancel·status·recover·usage monitor control 성공
 - Host idempotency proof 부재의 automatic reclaim `0건`
 - Authenticated Judge 없이 strict criterion·goal 완료 전이 `0건`; usage 제한은 pending 중지
 - Legacy run migration 뒤 원본 owner·foreign bytes 변경 `0건`

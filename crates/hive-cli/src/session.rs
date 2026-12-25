@@ -70,7 +70,7 @@ struct Evidence {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Liveness {
+pub(crate) enum Liveness {
     Live,
     Dead,
     #[cfg(not(target_os = "linux"))]
@@ -78,10 +78,13 @@ enum Liveness {
 }
 
 mod slot;
+mod title_hook;
 
 /// `hive overclock` (OV170-197) shares the slot record's lock and plumbing.
 #[path = "overclock.rs"]
 mod overclock;
+
+pub(crate) use slot::start::{judge_start, StartGate};
 
 pub(crate) use overclock::{human as overclock_human, slot_notice as overclock_slot_notice};
 pub(crate) use overclock::{run as run_overclock, USAGE as OVERCLOCK_USAGE};
@@ -93,6 +96,9 @@ pub(crate) use slot::USAGE as SLOT_USAGE;
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("slot") {
         return slot::run(&arguments[1..]);
+    }
+    if arguments.first().map(String::as_str) == Some("title-hook") {
+        return title_hook::run(&arguments[1..]);
     }
     let result = match parse(arguments) {
         Ok(arguments) => execute(&arguments).unwrap_or_else(|message| {
@@ -843,7 +849,7 @@ fn success(
     })
 }
 
-fn process_liveness(process_id: u32) -> Liveness {
+pub(crate) fn process_liveness(process_id: u32) -> Liveness {
     if process_id == std::process::id() {
         return Liveness::Live;
     }

@@ -2,7 +2,7 @@
   "name": "aigent-hive",
   "displayName": "Aigent Hive",
   "version": "0.17.0",
-  "description": "Install and maintain project-local Aigent Hive harnesses, knowledge, and usage guards without provider API credentials.",
+  "description": "Install and maintain project-local Aigent Hive harnesses, knowledge, and the usage monitor without provider API credentials.",
   "author": {
     "name": "Hojin (Tom) Jeong",
     "url": "https://github.com/gvm1229/aigent-hive"

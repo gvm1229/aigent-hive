@@ -4,18 +4,15 @@
 //! template group for each selected host, in the stored host order (OV170-053 fix 3).
 //!
 //! Every tool gets a 5-hour and a weekly remaining-quota floor, stored under
-//! `usage_guard.tools.<host>`. Codex also gets the opt-in Codex Desktop stop question, which
-//! carries the unofficial-protocol warning. Older `host_windows` answers stay stored and still
+//! `usage_monitor.tools.<host>`. Older `host_windows` answers stay stored and still
 //! read; a new floor question starts from that older value or the single legacy threshold.
-use super::super::SetupError;
 use hive_core::setup::Question;
 use serde_json::{json, Value};
 
 const PLACEHOLDER: &str = "{host}";
 const FIVE_HOUR_THRESHOLD: &str = "usage-host-five-hour-threshold";
 const WEEKLY_THRESHOLD: &str = "usage-host-weekly-threshold";
-const DESKTOP_STOP: &str = "usage-host-desktop-stop";
-const TEMPLATES: [&str; 3] = [FIVE_HOUR_THRESHOLD, WEEKLY_THRESHOLD, DESKTOP_STOP];
+const TEMPLATES: [&str; 2] = [FIVE_HOUR_THRESHOLD, WEEKLY_THRESHOLD];
 const HOSTS: [&str; 3] = ["codex", "claude", "antigravity"];
 /// Host whose usage sensor reports provider-defined pools instead of fixed windows.
 pub(super) const PROVIDER_ONLY_HOST: &str = "antigravity";
@@ -34,11 +31,7 @@ pub(super) fn host_label(host: &str) -> &str {
     }
 }
 
-fn instantiate(template: &Question, host: &str) -> Option<Question> {
-    // Only Codex has a desktop app whose stop path is the opt-in `codex-ipc` protocol.
-    if template.id == DESKTOP_STOP && host != "codex" {
-        return None;
-    }
+fn instantiate(template: &Question, host: &str) -> Question {
     let mut question = template.clone();
     question.id = format!("{}-{host}", template.id);
     question.key = template.key.replace(PLACEHOLDER, host);
@@ -48,7 +41,7 @@ fn instantiate(template: &Question, host: &str) -> Option<Question> {
     let label = host_label(host);
     question.prompt.ko = template.prompt.ko.replace(PLACEHOLDER, label);
     question.prompt.en = template.prompt.en.replace(PLACEHOLDER, label);
-    if host == PROVIDER_ONLY_HOST && template.id != DESKTOP_STOP {
+    if host == PROVIDER_ONLY_HOST {
         question.help.ko.push_str(" Antigravity는 사용량 묶음(예: gemini-weekly)으로 알려 주며, 주간 묶음은 주간 기준, 5시간 묶음은 5시간 기준과 비교.");
         question.help.en.push_str(" Antigravity reports quota pools (such as gemini-weekly); weekly pools use the weekly floor and 5-hour pools the 5-hour floor.");
     }
@@ -60,10 +53,10 @@ fn instantiate(template: &Question, host: &str) -> Option<Question> {
         Some(hive_core::preferences::UsageDirection::Used)
     ) && [FIVE_HOUR_THRESHOLD, WEEKLY_THRESHOLD].contains(&template.id.as_str())
     {
-        question.help.ko.push_str(" 입력값은 저장할 잔여량 기준(96% 사용에서 멈추려면 4 입력). 사용한 비율 입력은 hive usage threshold --help 참고.");
-        question.help.en.push_str(" This setup field stores a remaining-quota floor (enter 4 to stop at 96% used). For a used percentage, see hive usage threshold --help.");
+        question.help.ko.push_str(" 입력값은 저장할 잔여량 기준(96% 사용을 기준으로 하려면 4 입력). 사용한 비율 입력은 hive usage threshold --help 참고.");
+        question.help.en.push_str(" This setup field stores a remaining-quota floor (enter 4 for 96% used). For a used percentage, see hive usage threshold --help.");
     }
-    Some(question)
+    question
 }
 
 /// Selected hosts in their stored order.
@@ -81,18 +74,20 @@ pub(super) fn selected_hosts(answers: &Value) -> Vec<String> {
 /// The floor a new per-tool question starts from: the older per-app window value, else the
 /// single legacy threshold (lossless migration, OV170-053 fix 3).
 fn migrated_default(answers: &Value, host: &str, template: &str) -> Option<Value> {
-    let guard = &answers["usage_guard"];
+    let prefs = &answers["usage_monitor"];
     let older = match template {
         FIVE_HOUR_THRESHOLD if host == PROVIDER_ONLY_HOST => {
-            &guard["host_windows"][host]["weekly_stop_remaining_percent"]
+            &prefs["host_windows"][host]["weekly_threshold_remaining_percent"]
         }
-        FIVE_HOUR_THRESHOLD => &guard["host_windows"][host]["five_hour_stop_remaining_percent"],
-        WEEKLY_THRESHOLD => &guard["host_windows"][host]["weekly_stop_remaining_percent"],
+        FIVE_HOUR_THRESHOLD => {
+            &prefs["host_windows"][host]["five_hour_threshold_remaining_percent"]
+        }
+        WEEKLY_THRESHOLD => &prefs["host_windows"][host]["weekly_threshold_remaining_percent"],
         _ => return None,
     };
     older
         .as_u64()
-        .or_else(|| guard["stop_remaining_percent"].as_u64())
+        .or_else(|| prefs["threshold_remaining_percent"].as_u64())
         .map(Value::from)
 }
 
@@ -111,7 +106,7 @@ pub(super) fn expand(questions: &[Question], answers: &Value) -> Vec<Question> {
                 expanded.extend(
                     templates
                         .iter()
-                        .filter_map(|template| instantiate(template, host))
+                        .map(|template| instantiate(template, host))
                         .map(|mut question| {
                             if let Some(default) =
                                 instance(&question.id).and_then(|(template, host)| {
@@ -139,10 +134,10 @@ pub(super) fn instance(id: &str) -> Option<(&str, &str)> {
     })
 }
 
-/// Create the tool's answer object so that a concrete key has a parent.
+/// Create the tool's or the reminder's answer object so that a concrete key has a parent.
 pub(super) fn prepare(answers: &mut Value, question: &Question) {
     if let Some((_, host)) = instance(&question.id) {
-        let tools = &mut answers["usage_guard"]["tools"];
+        let tools = &mut answers["usage_monitor"]["tools"];
         if !tools.is_object() {
             *tools = json!({});
         }
@@ -150,21 +145,12 @@ pub(super) fn prepare(answers: &mut Value, question: &Question) {
             tools[host] = json!({});
         }
     }
-}
-
-/// Keep one tool's stored answers consistent after an answer. A Codex Desktop stop answered
-/// "no" is omitted, the stored shape of "off". Returns the keys whose answers were removed.
-pub(super) fn settle(answers: &mut Value, question: &Question) -> Result<Vec<String>, SetupError> {
-    let Some((template, host)) = instance(&question.id) else {
-        return Ok(Vec::new());
-    };
-    let entry = answers["usage_guard"]["tools"][host]
-        .as_object_mut()
-        .ok_or_else(|| SetupError::Internal("missing tool usage answers".into()))?;
-    if template == DESKTOP_STOP && entry.get("desktop_stop") == Some(&Value::Bool(false)) {
-        entry.remove("desktop_stop");
+    if question.key.starts_with("/usage_monitor/wrap_up_reminder/") {
+        let reminder = &mut answers["usage_monitor"]["wrap_up_reminder"];
+        if !reminder.is_object() {
+            *reminder = json!({});
+        }
     }
-    Ok(Vec::new())
 }
 
 #[cfg(test)]
@@ -181,9 +167,9 @@ mod tests {
     }
 
     #[test]
-    fn each_selected_tool_gets_both_floor_questions_and_codex_the_desktop_stop_question() {
+    fn each_selected_tool_gets_both_floor_questions() {
         let answers = json!({"selected_hosts":["claude","codex","antigravity"],
-            "usage_guard":{"enforcement_enabled":true}});
+            "usage_monitor":{"monitor_enabled":true}});
         let ids: Vec<String> = usage_questions(&answers)
             .into_iter()
             .map(|q| q.id)
@@ -195,30 +181,18 @@ mod tests {
                 "usage-host-weekly-threshold-claude",
                 "usage-host-five-hour-threshold-codex",
                 "usage-host-weekly-threshold-codex",
-                "usage-host-desktop-stop-codex",
                 "usage-host-five-hour-threshold-antigravity",
                 "usage-host-weekly-threshold-antigravity",
             ]
         );
-        let questions = usage_questions(&answers);
-        let desktop = questions
-            .iter()
-            .find(|q| q.id == "usage-host-desktop-stop-codex")
-            .unwrap();
-        assert_eq!(desktop.default, Some(json!(false)));
-        assert!(desktop.prompt.en.contains(
-            "unofficial: uses Codex Desktop's private local protocol; may break on any app update"
-        ));
-        assert!(desktop.prompt.ko.contains("비공식"));
-        assert_eq!(desktop.key, "/usage_guard/tools/codex/desktop_stop");
-        let off = json!({"selected_hosts":["claude"],"usage_guard":{"enforcement_enabled":false}});
+        let off = json!({"selected_hosts":["claude"],"usage_monitor":{"monitor_enabled":false}});
         assert_eq!(usage_questions(&off).len(), 0);
     }
 
     #[test]
     fn setup_threshold_help_matches_each_host_sensor_direction() {
         let answers = json!({"selected_hosts":["claude","codex"],
-            "usage_guard":{"enforcement_enabled":true}});
+            "usage_monitor":{"monitor_enabled":true}});
         let questions = usage_questions(&answers);
         let find = |id: &str| questions.iter().find(|q| q.id == id).unwrap();
         assert!(find("usage-host-weekly-threshold-claude")
@@ -234,13 +208,12 @@ mod tests {
     #[test]
     fn per_tool_floors_start_from_older_values_losslessly() {
         let answers = json!({"selected_hosts":["claude","codex","antigravity"],
-            "usage_guard":{"enforcement_enabled":true,"stop_remaining_percent":10,
+            "usage_monitor":{"monitor_enabled":true,"threshold_remaining_percent":10,
                 "host_windows":{
-                    "claude":{"five_hour_limit":true,"guard":"weekly","weekly_stop_remaining_percent":30},
-                    "antigravity":{"five_hour_limit":false,"guard":"weekly","weekly_stop_remaining_percent":40}}}});
+                    "claude":{"five_hour_limit":true,"windows":"weekly","weekly_threshold_remaining_percent":30},
+                    "antigravity":{"five_hour_limit":false,"windows":"weekly","weekly_threshold_remaining_percent":40}}}});
         let defaults: Vec<(String, Option<Value>)> = usage_questions(&answers)
             .into_iter()
-            .filter(|q| !q.id.starts_with(DESKTOP_STOP))
             .map(|q| (q.id, q.default))
             .collect();
         assert_eq!(
@@ -275,30 +248,21 @@ mod tests {
     }
 
     #[test]
-    fn answers_are_stored_under_tools_and_a_desktop_stop_no_is_omitted() {
+    fn a_concrete_question_knows_its_template_and_stores_under_its_tool() {
         let questions = expand(
             &super::super::catalog().unwrap().questions,
             &json!({"selected_hosts":["codex"]}),
         );
-        let find = |id: &str| questions.iter().find(|q| q.id == id).unwrap().clone();
-        let mut answers = json!({"usage_guard":{}});
-        let desktop = find("usage-host-desktop-stop-codex");
-        prepare(&mut answers, &desktop);
-        answers["usage_guard"]["tools"]["codex"]["desktop_stop"] = json!(false);
-        assert_eq!(settle(&mut answers, &desktop).unwrap().len(), 0);
-        assert_eq!(answers["usage_guard"]["tools"]["codex"], json!({}));
-        assert_eq!(
-            instance("usage-host-desktop-stop-codex"),
-            Some((DESKTOP_STOP, "codex"))
-        );
-        assert_eq!(
-            instance("usage-host-desktop-stop-claude"),
-            Some((DESKTOP_STOP, "claude"))
-        );
+        let weekly = questions
+            .iter()
+            .find(|q| q.id == "usage-host-weekly-threshold-codex")
+            .unwrap();
+        let mut answers = json!({"usage_monitor":{}});
+        prepare(&mut answers, weekly);
+        assert_eq!(answers["usage_monitor"]["tools"]["codex"], json!({}));
+        assert_eq!(instance(&weekly.id), Some((WEEKLY_THRESHOLD, "codex")));
+        assert_eq!(instance("usage-host-desktop-stop-codex"), None);
         assert_eq!(instance("usage-threshold"), None);
-        assert!(find("usage-host-weekly-threshold-codex")
-            .prompt
-            .en
-            .contains("Codex"));
+        assert!(weekly.prompt.en.contains("Codex"));
     }
 }

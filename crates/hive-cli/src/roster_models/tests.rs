@@ -161,6 +161,37 @@ fn refresh_off_fetches_only_on_request() {
 }
 
 #[test]
+fn the_pre_stable_review_flag_is_for_an_inheriting_advisor_only() {
+    let (_home, args) = dirs("");
+    let run = |more: &[&str]| {
+        let mut args = args.clone();
+        args.extend(more.iter().map(|s| (*s).to_owned()));
+        execute(&args, None, &Fake::default(), NOW)
+    };
+    run(&[
+        "--role",
+        "advisor",
+        "--session-model",
+        "any",
+        "--pre-stable-review",
+    ])
+    .unwrap();
+    for more in [
+        &["--pre-stable-review"][..],
+        &["--role", "advisor", "--pre-stable-review"],
+        &[
+            "--role",
+            "worker",
+            "--session-model",
+            "any",
+            "--pre-stable-review",
+        ],
+    ] {
+        assert!(run(more).unwrap_err().contains("--role advisor"));
+    }
+}
+
+#[test]
 fn a_refusal_exits_one_and_names_the_role() {
     let (_home, mut args) = dirs("[model_policy.claude]\nallowed = []\n");
     args.extend(["--role".into(), "advisor".into()]);
@@ -236,6 +267,7 @@ fn help_snapshot_fits_eighty_columns_and_names_every_option() {
         "--role",
         "--difficulty",
         "--session-model",
+        "--pre-stable-review",
         "--refresh",
         "--output",
     ] {
@@ -244,7 +276,7 @@ fn help_snapshot_fits_eighty_columns_and_names_every_option() {
 }
 
 /// OV170-168: each answer names the model family that links it to a per-model limit in the
-/// usage guard's `auto.model_windows`, the same family the slot reservation reads.
+/// usage monitor's `auto.model_windows`, the same family the slot reservation reads.
 #[test]
 fn answers_name_the_model_family_of_their_per_model_limit() {
     let (_home, args) = dirs("");
@@ -253,7 +285,7 @@ fn answers_name_the_model_family_of_their_per_model_limit() {
         let model = answer["model"]["value"].as_str().unwrap();
         assert_eq!(
             answer["model_family"].as_str(),
-            hive_core::usage_guard::auto::model_family("claude", model).as_deref(),
+            hive_core::usage_policy::auto::model_family("claude", model).as_deref(),
             "{answer}"
         );
         assert!(answer["model_family"].is_string(), "{answer}");

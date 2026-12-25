@@ -28,10 +28,6 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/)."
-    },
-    {
-      "path": "AGENTS.md",
       "text": "- A blocked, silent or faulty check stops that step: fix it first or ask; never skip it."
     },
     {
@@ -152,6 +148,14 @@
     },
     {
       "path": ".agents/directives/05-security-safety.md",
+      "text": "- Never enable or propose letting GitHub Actions create and approve PRs: a hijacked job could"
+    },
+    {
+      "path": ".agents/directives/05-security-safety.md",
+      "text": "approve its own ([case](../../docs/decisions/actions-pr-permission-off.md))."
+    },
+    {
+      "path": ".agents/directives/05-security-safety.md",
       "text": "- Project-local host configuration remains foreign-owned by default. The only exception is an exact Hive-namespaced data-integrity hook projection when the host-native hook surface is supported, no explicit external compatibility owner is active, the user has approved the displayed events/capabilities/paths/digest, and the ownership manifest authorizes a non-clobbering structured merge."
     },
     {
@@ -256,10 +260,6 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "- A worker, local or cloud, changes only its task's files, asks its questions in its own"
-    },
-    {
-      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Start worker sessions, worktrees and subagents for unblocked plan items without asking the"
     },
     {
@@ -280,7 +280,7 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;"
+      "text": "drive, goes to the user. Ask an approval-gated step as a choice question when no work is left that"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -408,7 +408,7 @@
     },
     {
       "path": ".agents/directives/references/knowledge-and-preservation.md",
-      "text": "replacement. Use Git history for normal recovery. History erasure requires exceptional authority."
+      "text": "replacement. Recover from Git history; erasing it needs exceptional authority."
     },
     {
       "path": ".agents/directives/references/local-ci.md",
@@ -433,6 +433,10 @@
     {
       "path": ".agents/directives/references/planning-contract.md",
       "text": "a new material choice or authority, not for already authorized implementation."
+    },
+    {
+      "path": ".agents/directives/references/product-rules.md",
+      "text": "- Hive never does an action that costs the user money, even with the user's approval. It gives"
     },
     {
       "path": ".agents/directives/references/product-rules.md",
@@ -524,43 +528,71 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "back. **Do not halt and ask midway.** Decide, keep going, and ask at the end."
+      "text": "only decisions waiting. **Do not halt and ask midway.** The **autonomy stage** runs from a clear"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "Accept the request as is when it makes sense. When a point is doubtful, ask whether the user really"
+      "text": "and ask your questions."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "fully, ask for more context. Ask once, as choice questions, and start right away any part that does"
+      "text": "is doubtful, ask whether the user really means it or meant something else. When the goal is"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "not depend on the answer. This check asks only about meaning: once the meaning is clear, never ask"
+      "text": "unclear, keep asking until it is clear, and offer two to four candidate goals as options. Start"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "permission for an action that no instruction marks as needing approval."
+      "text": "right away any part that does not depend on the answer. Ask only about meaning: once it is clear,"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "1. **Never stop midway to ask.** Work until every step you can finish alone is finished. A progress"
+      "text": "never ask permission for an action that no instruction marks as needing approval."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "material product choice, information you cannot find, or an action needing their authority."
+      "text": "1. **Never stop midway to ask.** Be persistent by default: work until the goal is met or every step"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "4. **Ask once, at the end.** Finish with:"
+      "text": "is not marked approval-required. The request, the code, recorded preferences or common"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "5. **Ask as choices, not as a list.** Put every parked question to the user as a real question the"
+      "text": "security, an irreversible step or an approval-required action. Take a safe provisional path"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "the answers keeps going; start it before asking when the question tool waits for the answer."
+      "text": "- **A serious blocker: ask now.** Only a blocker that stops all later work counts. One blocked"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "\"(Recommended)\", can be undone and is not approval-required, it is a decision, not a question:"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "decide and log it. A repeat of an approved action follows the first limit below. A recommendation"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "3. **Keep a decision log.** For each obvious choice that you would otherwise have asked about, record"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "4. **Ask once, at the end.** When the stage ends, first write the report, then ask:"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "Show the log and the questions once, not every turn. If they stay unanswered, ask again only"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "instead. It sends a serious blocker there at once and never asks the user itself."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "5. **Ask only through the host's question tool.** Every question, at any moment, goes through Claude"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -568,15 +600,27 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "instruction explicitly allows without asking, such as numbered test releases), purchases,"
+      "text": "instruction explicitly allows without asking, such as numbered test releases), purchases, moving"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "marks as needing approval. Prepare them fully, ask for each approval as a choice question, and"
+      "text": "needing approval. **An approval covers its repeats:** when the user already approved an action in"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "do the step yourself once approved; never leave it in a plan or notes unasked."
+      "text": "risk, such as restoring the same approved state, do it without asking, then log and report it. Ask"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "instruction says to approve per version, such as a stable release, is never a repeat. Prepare"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "every other one fully, ask for each approval as a choice question at the end of the stage, or at"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "once when it blocks all later work, and do the step yourself once approved; never leave it in a"
     },
     {
       "path": ".agents/skills/draft-devlog/SKILL.md",
@@ -616,27 +660,35 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud.\""
+      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. orchestrator and orchestrator-cloud differ in one thing only: orchestrator gives every task to a local worker; orchestrator-cloud gives each task that can run in the cloud to a cloud worker.\""
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "never use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex"
+      "text": "breaks the slot cap and merge queue. When another live session commands, ask the user once whether"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "up, ask the user, and make a fix of a few lines in one file. Do not read or write large documents"
+      "text": "your own title once. A short name for the work may follow, but keep that mark first. The app asks"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "action or GUI it cannot drive, go to the user; an approval-required step is asked as a choice"
+      "text": "Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "- `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end."
+      "text": "- Every brief also carries the question rule: never ask the user or open a question tool in the"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "Approval-gated steps stay gated. Reason: this is delegation with host tools, not Hive-delivered"
+      "text": "approval-required step goes in its report as a choice question; post-merge steps are yours."
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "ask its task, branch and files. Agree scopes so no two edit the same files; merges and new tasks"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "exactly-once claim. Approval-gated steps stay gated. Before calling a source or capability missing,"
     },
     {
       "path": ".agents/skills/update-summary/SKILL.md",

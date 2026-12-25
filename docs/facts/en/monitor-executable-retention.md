@@ -9,10 +9,10 @@ summary: "Exact monitor cleanup compares full streams after a no-follow quaranti
 tags: [monitor, safety, storage]
 aliases: [monitor-executable-retention]
 sources:
-  - "repo:crates/hive-cli/src/run.rs#sha256:1812d9c46dea6e791338de200384bf9895a7677db3b342cbcbe1ade83e44963d"
-  - "repo:crates/hive-cli/src/usage_monitor/upgrade.rs#sha256:1fde8f7892c3b7a4399a9a904b72e113cb865a1b0927bc7a80329ec47e944a5e"
+  - "repo:crates/hive-cli/src/run.rs#sha256:544a6aa09587aa74f4415b17be9adb2e76f4dcbaae6e20ef7663b13ea35a53c7"
+  - "repo:crates/hive-cli/src/usage_monitor/upgrade.rs#sha256:c9e52ec5e9ed112c84ba90268cedc6a8e4c9da5c51849e84413639537bd61576"
   - "repo:docs/research/overhaul/OV142-003.md#sha256:cca4bacca35c316ade0533af924d4c581663be8b62dd20c52eed3198755fe09e"
-  - "repo:docs/research/overhaul/OV142-008.md#sha256:c95277586522b5b471f3e2e4968999bda076573c5dd68dbaf16919f30dded9d0"
+  - "repo:docs/research/overhaul/OV142-008.md#sha256:3ecf719a27c420dc624a9195c8053b057de12c616a4f334ad7c45a65cd4d07f2"
 links: [developer-binary-lifecycle]
 reviewed_revision: "git:8edffe0b8ddc102983ba6ad40439d349ea6b7b1c"
 status: active

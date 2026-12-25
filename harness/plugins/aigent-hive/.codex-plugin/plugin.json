@@ -49,7 +49,7 @@
   "interface": {
     "displayName": "Aigent Hive",
     "shortDescription": "Initialize and upgrade local agent harnesses.",
-    "longDescription": "Aigent Hive adds portable setup, project upgrade, knowledge, run, and usage-guard skills backed by the local Hive CLI.",
+    "longDescription": "Aigent Hive adds portable setup, project upgrade, knowledge, run, and usage-monitor skills backed by the local Hive CLI.",
     "developerName": "Hojin (Tom) Jeong",
     "category": "Productivity",
     "capabilities": ["Read", "Write"],

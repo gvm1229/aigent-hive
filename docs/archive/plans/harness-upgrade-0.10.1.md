@@ -1,4 +1,4 @@
-# `0.10.1` 일반 harness 갱신·사용량 보호
+# `0.10.1` 일반 harness 갱신·사용량 모니터
 
 > Checklist owner: `HUP101-*`, `UGR101-*`
 > 재현 환경: Windows Codex, 공개 `0.10.0`
@@ -10,7 +10,6 @@
 - Skill 선택: `iterative-execution`과 `ralph-loop`의 선언된 `verified-workflow` merge를 중복으로 오판
 - Historical base: tracked `0.9.5` full base 존재, runtime full-base registry 누락
 - 수용 fixture: current binary 설정 생성 뒤 version 문자열만 교체하여 실제 predecessor support state 누락
-- Usage guard: threshold 갱신 뒤 기존 `halt.json`의 old policy decision을 current session에서 영구 우선
 
 ## 일반 harness 갱신
 
@@ -25,7 +24,7 @@
 - [x] [HUP101-009] 모든 declared predecessor·세 host·설정 variant의 compiled CLI lifecycle matrix
 - [x] [HUP101-010] Migration table·registry·full base·executable coverage 누락의 build/publication 차단
 
-## 사용량 보호 재평가
+## 사용량 모니터 재평가
 
 - [x] [UGR101-001] Effective usage policy의 deterministic digest와 halt marker binding
 - [x] [UGR101-002] Legacy marker의 policy-stale 분류와 `hive.usage-recheck-required` status
@@ -33,7 +32,7 @@
 - [x] [UGR101-004] Allow 때 exact-byte halt 제거, limited·unknown 때 current-policy marker 교체
 - [x] [UGR101-005] 측정 중 policy 변경의 bounded retry와 fail-closed 결과
 - [x] [UGR101-006] Threshold 결과의 `session_recheck_required`와 stored/project/effective 값 표시
-- [x] [UGR101-007] `usage-guard` Skill의 threshold 직후 same-binding enforce, disable mutation `0건`
+- [x] [UGR101-007] `usage-monitor` Skill의 threshold 직후 same-binding enforce, disable mutation `0건`
 - [x] [UGR101-008] Source·project·global max·legacy·race·run/loop authorization 회귀
 
 ## 수락 기준

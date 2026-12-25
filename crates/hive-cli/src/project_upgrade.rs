@@ -40,12 +40,16 @@ const LEGACY_DERIVED_INDEX_PATHS: [&str; 4] = [
     ".hive/index/.stale",
 ];
 const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
+mod pages;
 mod protection;
 mod reconfiguration;
 mod registry;
+pub(crate) mod repair;
+pub(crate) mod repair_notice;
 mod skill_merge;
 mod store;
 mod sync;
+pub(crate) use pages::mediation_tracked;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
 pub(crate) use registry::registration as project_registration;
 pub(crate) use sync::{
@@ -225,12 +229,16 @@ struct JournalChange {
     backup_path: Option<String>,
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "sync") {
         return sync::run(&arguments[1..]);
     }
     if arguments.first().is_some_and(|action| action == "registry") {
         return registry::run(&arguments[1..]);
+    }
+    if arguments.first().is_some_and(|action| action == "repair") {
+        return repair::run(&arguments[1..]);
     }
     if let Some(action @ ("register" | "list")) = arguments.first().map(String::as_str) {
         return crate::project_catalog::run(action, &arguments[1..]);
@@ -326,7 +334,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             }
         }
     });
-    let result = result.unwrap_or_else(|error| failure(&error));
+    let mut result = result.unwrap_or_else(|error| failure(&error));
+    if let Some([_, target]) = arguments.windows(2).find(|pair| pair[0] == "--target") {
+        if result.status == "success" && pages::mediation_tracked(Path::new(target)) {
+            result.message.push_str(pages::TRACKED_NOTICE);
+        }
+        repair::point_to_repair(Path::new(target), &mut result);
+    }
     emit(&result);
     ExitCode::from(result.exit_code)
 }
@@ -760,6 +774,12 @@ fn prepare_candidate(
             change_reasons.insert(OVERRIDES_PATH.to_owned(), "project-override-ledger");
         }
     }
+    // OV170-313: Hive pages outside the merge base (`.hive/.gitignore` and two READMEs).
+    for (path, bytes) in pages::pending(target)? {
+        if insert_exact_if_changed(target, &mut final_files, path.to_owned(), bytes)? {
+            change_reasons.insert(path.to_owned(), "hive-page");
+        }
+    }
     let before_cleanup = final_files.keys().cloned().collect::<BTreeSet<_>>();
     plan_legacy_derived_index_cleanup(
         target,
@@ -1092,6 +1112,32 @@ enum PackageRelation {
     Prior,
     /// A later package of this product (or one this build cannot order): never rewritten back.
     Newer,
+}
+
+/// Whether `installed` is an earlier package than `running`. A `-dev` build only counts as newer
+/// or older by its product version, because a developer build has no place among the tests.
+pub(crate) fn is_older_package(installed: &str, running: &str) -> bool {
+    let product = |package: &str| {
+        crate::user_install::parse_three_part_version(package.split('-').next().unwrap_or(package))
+            .ok()
+    };
+    let (Some(old), Some(new)) = (product(installed), product(running)) else {
+        return false;
+    };
+    if old != new {
+        return old < new;
+    }
+    if [installed, running]
+        .iter()
+        .any(|package| package.ends_with("-dev"))
+    {
+        return false;
+    }
+    let base = running.split('-').next().unwrap_or(running);
+    match (package_rank(base, installed), package_rank(base, running)) {
+        (Some(installed), Some(running)) => installed < running,
+        _ => false,
+    }
 }
 
 fn package_relation(ledger: &BaseLedger, running: &str) -> PackageRelation {
@@ -2288,9 +2334,8 @@ fn reconcile_preclaim_quarantine(
             claim_directory_path(relative)?.display()
         )));
     }
-    if !entries.is_empty() {
-        return Ok(false);
-    }
+    // The file already has its prior bytes: an older Hive's recovery stopped here (OV170-305).
+    remove_staged_replacement(claim, relative)?;
     drop(claim.quarantine.take());
     claim
         .parent
@@ -2399,7 +2444,9 @@ fn reconcile_creation_claim(
         })
 }
 
-fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), UpdateError> {
+/// Remove the staged new bytes of an interrupted change. They are Hive's own copy, whole or cut
+/// short, and are never needed once the file keeps its prior bytes (OV170-305).
+fn remove_staged_replacement(claim: &CasClaim, relative: &Path) -> Result<(), UpdateError> {
     let quarantine = claim
         .quarantine
         .as_ref()
@@ -2407,7 +2454,7 @@ fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), Up
     match quarantine.symlink_metadata("replacement.bin") {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
             quarantine.remove_file("replacement.bin").map_err(|error| {
-                post_claim_error(&claim, relative, "remove replacement staging file", error)
+                post_claim_error(claim, relative, "remove replacement staging file", error)
             })?;
         }
         Ok(_) => {
@@ -2419,13 +2466,22 @@ fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), Up
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(post_claim_error(
-                &claim,
+                claim,
                 relative,
                 "inspect replacement staging file",
                 error,
             ))
         }
     }
+    Ok(())
+}
+
+fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), UpdateError> {
+    remove_staged_replacement(&claim, relative)?;
+    let quarantine = claim
+        .quarantine
+        .as_ref()
+        .expect("live CAS claim retains its quarantine");
     quarantine.remove_file("claimed.bin").map_err(|error| {
         post_claim_error(&claim, relative, "remove reconciled claimed path", error)
     })?;
@@ -2955,6 +3011,8 @@ fn restore_claim_nonoverwriting(claim: &mut CasClaim, relative: &Path) -> Result
                 claim.recovery_path.display()
             ))
         })?;
+    // Before the claimed copy goes: a stop in between leaves a state recovery already finishes.
+    remove_staged_replacement(claim, relative)?;
     quarantine.remove_file("claimed.bin").map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "project upgrade claim restored at {}, but claim cleanup failed; claimed bytes remain recoverable at {}: {error}",
@@ -3811,10 +3869,10 @@ mod tests {
         let temporary = tempdir().expect("temporary target");
         let target = target_dir(temporary.path());
         let paths = [
-            ".agents/skills/usage-guard/SKILL.md",
-            ".agents/skills/usage-guard/agents/openai.yaml",
-            ".agents/skills/usage-guard/references/control.md",
-            ".agents/skills/usage-guard/references/sensors.md",
+            ".agents/skills/usage-monitor/SKILL.md",
+            ".agents/skills/usage-monitor/agents/openai.yaml",
+            ".agents/skills/usage-monitor/references/control.md",
+            ".agents/skills/usage-monitor/references/sensors.md",
         ];
         for path in paths {
             let file = temporary.path().join(path);
@@ -3831,7 +3889,10 @@ mod tests {
 
         apply_with_failure_after(&target, &plan, None).expect("delete owned companions");
 
-        assert!(!temporary.path().join(".agents/skills/usage-guard").exists());
+        assert!(!temporary
+            .path()
+            .join(".agents/skills/usage-monitor")
+            .exists());
         assert!(!temporary.path().join(JOURNAL_PATH).exists());
         assert!(temporary.path().join(".agents").exists());
     }
@@ -3840,7 +3901,7 @@ mod tests {
     fn project_reference_cleanup_preserves_foreign_resources() {
         let temporary = tempdir().expect("temporary target");
         let target = target_dir(temporary.path());
-        let relative = ".agents/skills/usage-guard/references/control.md";
+        let relative = ".agents/skills/usage-monitor/references/control.md";
         let owned = temporary.path().join(relative);
         let foreign = owned.with_file_name("user-notes.md");
         fs::create_dir_all(owned.parent().expect("resource parent")).expect("parent");
@@ -3862,12 +3923,12 @@ mod tests {
     fn project_directory_cleanup_requires_its_own_valid_file() {
         let temporary = tempdir().expect("temporary target");
         let target = target_dir(temporary.path());
-        let relative = Path::new(".agents/skills/usage-guard/references");
+        let relative = Path::new(".agents/skills/usage-monitor/references");
         fs::create_dir_all(temporary.path().join(relative)).expect("resource directory");
         for witness in [
             ".agents/skills/knowledge-capture/references/ingest.md",
-            ".agents/skills/usage-guard/references/unknown-file.md",
-            ".agents/skills/usage-guard/references/../SKILL.md",
+            ".agents/skills/usage-monitor/references/unknown-file.md",
+            ".agents/skills/usage-monitor/references/../SKILL.md",
         ] {
             assert!(remove_empty_project_owned_dir(&target, relative, Path::new(witness)).is_err());
             assert!(temporary.path().join(relative).is_dir());
@@ -3875,7 +3936,7 @@ mod tests {
         assert!(remove_empty_project_owned_dir(
             &target,
             Path::new(".agents"),
-            Path::new(".agents/skills/usage-guard/references/control.md"),
+            Path::new(".agents/skills/usage-monitor/references/control.md"),
         )
         .is_err());
     }
@@ -3887,7 +3948,7 @@ mod tests {
 
         let temporary = tempdir().expect("temporary target");
         let outside = tempdir().expect("outside");
-        let parent = temporary.path().join(".agents/skills/usage-guard");
+        let parent = temporary.path().join(".agents/skills/usage-monitor");
         fs::create_dir_all(&parent).expect("Skill parent");
         fs::write(outside.path().join("keep"), b"outside\n").expect("outside sentinel");
         symlink(outside.path(), parent.join("references")).expect("resource alias");
@@ -3895,7 +3956,7 @@ mod tests {
         assert!(prune_empty_project_skill_ancestors(
             &target_dir(temporary.path()),
             [Path::new(
-                ".agents/skills/usage-guard/references/control.md"
+                ".agents/skills/usage-monitor/references/control.md"
             )],
         )
         .is_err());
@@ -4453,6 +4514,288 @@ mod tests {
             .join(claim_recovery_path(Path::new(relative)).expect("claim path"))
             .exists());
         assert!(!temporary.path().join(JOURNAL_PATH).exists());
+    }
+
+    /// A journal for one modified file, as an upgrade leaves it when it stops part-way.
+    fn write_modify_journal(root: &Path, relative: &str, before: &[u8], after: &[u8]) {
+        let journal = sign_journal(UpgradeJournal {
+            schema_version: 1,
+            transaction_id: "upgrade-interrupted".to_owned(),
+            plan_digest: sha256_digest(b"plan"),
+            backup_root: ".hive/backups/project-upgrade/upgrade-interrupted".to_owned(),
+            changes: vec![JournalChange {
+                path: relative.to_owned(),
+                claim_path: claim_recovery_path(Path::new(relative))
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                before_digest: Some(sha256_digest(before)),
+                after_digest: Some(sha256_digest(after)),
+                backup_path: Some("files/0000.bin".to_owned()),
+            }],
+            journal_digest: String::new(),
+        })
+        .unwrap();
+        fs::create_dir_all(root.join(".hive/runtime")).unwrap();
+        fs::write(root.join(JOURNAL_PATH), canonical_json(&journal).unwrap()).unwrap();
+    }
+
+    /// Stop between staging the new bytes and publishing them: the file is in `claimed.bin`,
+    /// `replacement.bin` holds the staged bytes and nothing is at the project path.
+    fn interrupt_before_publication(root: &Path, relative: &str, staged: &[u8]) -> PathBuf {
+        let target = target_dir(root);
+        drop(claim_destination(&target, Path::new(relative), None).unwrap());
+        let folder = root.join(claim_directory_path(Path::new(relative)).unwrap());
+        fs::write(folder.join("replacement.bin"), staged).unwrap();
+        folder
+    }
+
+    /// OV170-305: the staged bytes may be whole or cut short by the interruption.
+    #[test]
+    fn recovery_restores_a_claim_that_still_holds_the_staged_replacement() {
+        for staged in [&b"after\n"[..], &b"af"[..]] {
+            let temporary = tempdir().unwrap();
+            let root = temporary.path();
+            let relative = ".agents/directives/test.md";
+            fs::create_dir_all(root.join(".agents/directives")).unwrap();
+            fs::write(root.join(relative), b"before\n").unwrap();
+            write_modify_journal(root, relative, b"before\n", b"after\n");
+            let folder = interrupt_before_publication(root, relative, staged);
+            assert!(!root.join(relative).exists());
+
+            let result = recover(&target_dir(root)).expect("one recovery finishes");
+
+            assert_eq!(result.code, "hive.project-upgrade-recovered");
+            assert_eq!(fs::read(root.join(relative)).unwrap(), b"before\n");
+            assert!(!folder.exists());
+            assert!(!root.join(JOURNAL_PATH).exists());
+        }
+    }
+
+    /// OV170-305: an older Hive's failed `--recover` put the file back but left the staged
+    /// bytes, and every later recovery then reported a conflict.
+    #[test]
+    fn recovery_finishes_what_an_older_failed_recovery_left() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path();
+        let relative = ".agents/directives/test.md";
+        fs::create_dir_all(root.join(".agents/directives")).unwrap();
+        fs::write(root.join(relative), b"before\n").unwrap();
+        write_modify_journal(root, relative, b"before\n", b"after\n");
+        let folder = root.join(claim_directory_path(Path::new(relative)).unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("replacement.bin"), b"after\n").unwrap();
+
+        let result = recover(&target_dir(root)).expect("the leftover is cleaned");
+
+        assert_eq!(result.code, "hive.project-upgrade-recovered");
+        assert_eq!(fs::read(root.join(relative)).unwrap(), b"before\n");
+        assert!(!folder.exists());
+        assert!(!root.join(JOURNAL_PATH).exists());
+    }
+
+    /// OV170-305: the first run finishes an interrupted upgrade by itself. When it cannot, it
+    /// names the real reason and leaves the project byte-equal.
+    #[test]
+    fn the_first_run_finishes_an_interrupted_upgrade_or_names_why_not() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("interrupted");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let home = root.join("home");
+        let backups = home.join("hive-backups");
+        let relative = read_base_ledger(&target_dir(&project), None)
+            .unwrap()
+            .unwrap()
+            .files
+            .iter()
+            .find(|file| file.kind == "directive")
+            .unwrap()
+            .path
+            .clone();
+        let before = fs::read(project.join(&relative)).unwrap();
+        write_modify_journal(&project, &relative, &before, b"after\n");
+        let folder = interrupt_before_publication(&project, &relative, b"after\n");
+
+        fs::write(project.join(&relative), b"written since\n").unwrap();
+        let blocked = snapshot(&project);
+        let failed = first_run_project(&project, &home, &backups);
+        assert!(
+            matches!(&failed, FirstRunProject::Failed { reason } if reason.contains("third digest")),
+            "{failed:?}"
+        );
+        assert_eq!(snapshot(&project), blocked);
+
+        fs::remove_file(project.join(&relative)).unwrap();
+        let converted = first_run_project(&project, &home, &backups);
+        assert!(
+            matches!(
+                converted,
+                FirstRunProject::Migrated | FirstRunProject::Rebuilt
+            ),
+            "{converted:?}"
+        );
+        assert!(!needs_first_run(&project));
+        assert!(!folder.exists());
+        assert!(!project.join(JOURNAL_PATH).exists());
+    }
+
+    /// OV170-307: one judgement for every place that names a stopped project. An upgrade that
+    /// recovery finishes is not a stall; the three states it cannot finish are.
+    #[test]
+    fn a_stall_is_only_what_recovery_cannot_finish() {
+        use repair::{project_stall, ProjectStall, StallReason};
+        let temporary = tempdir().unwrap();
+        let root = temporary.path();
+        let (first, second) = (
+            ".agents/directives/first.md",
+            ".agents/directives/second.md",
+        );
+        fs::create_dir_all(root.join(".agents/directives")).unwrap();
+        fs::write(root.join(first), b"before\n").unwrap();
+        assert_eq!(project_stall(root), None);
+        write_modify_journal(root, first, b"before\n", b"after\n");
+        assert_eq!(project_stall(root), None);
+        interrupt_before_publication(root, first, b"after\n");
+        assert_eq!(project_stall(root), None);
+
+        fs::write(root.join(first), b"edited\n").unwrap();
+        let stall = |reason, files: &[&str]| {
+            Some(ProjectStall {
+                reason,
+                files: files.iter().map(|path| (*path).to_owned()).collect(),
+            })
+        };
+        assert_eq!(
+            project_stall(root),
+            stall(StallReason::UserEdited, &[first])
+        );
+        fs::write(root.join(JOURNAL_PATH), b"{broken").unwrap();
+        assert_eq!(project_stall(root), stall(StallReason::JournalDamaged, &[]));
+        fs::remove_file(root.join(JOURNAL_PATH)).unwrap();
+        assert_eq!(
+            project_stall(root),
+            None,
+            "no installed record names a file"
+        );
+
+        // A record of an earlier test package that some files no longer match.
+        let entry = |path: &str| BaseFile {
+            path: path.to_owned(),
+            kind: "directive".to_owned(),
+            content_digest: sha256_digest(b"recorded\n"),
+            content: "recorded\n".to_owned(),
+        };
+        write_test_package_ledger(root, vec![entry(first), entry(second)]);
+        fs::write(root.join(second), b"recorded\n").unwrap();
+        assert_eq!(
+            project_stall(root),
+            stall(StallReason::HalfApplied, &[first])
+        );
+        fs::write(root.join(first), b"recorded\n").unwrap();
+        assert_eq!(project_stall(root), None);
+    }
+
+    /// OV170-307: a project an earlier test package set up, half of it already this Hive's bytes
+    /// and no upgrade record. Only the person's edits are asked; text outside the Hive markers
+    /// is never lost, and a repair that fails puts every byte back.
+    #[test]
+    fn a_half_applied_test_package_is_repaired_or_left_byte_equal() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("half-applied");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let ledger = read_base_ledger(&target_dir(&project), None)
+            .unwrap()
+            .unwrap();
+        let directives: Vec<_> = ledger
+            .files
+            .iter()
+            .filter(|file| file.kind == "directive")
+            .map(|file| file.path.clone())
+            .collect();
+        let (untouched, edited) = (directives[0].clone(), directives[1].clone());
+        // The earlier package wrote other text; one file still has it, the rest moved on.
+        let mut files = ledger.files.clone();
+        for file in files.iter_mut().filter(|file| file.kind == "directive") {
+            file.content.push_str("\nOlder sentence.\n");
+            file.content_digest = sha256_digest(file.content.as_bytes());
+        }
+        let older = files
+            .iter()
+            .find(|file| file.path == untouched)
+            .unwrap()
+            .content
+            .clone();
+        fs::write(project.join(&untouched), &older).unwrap();
+        write_test_package_ledger(&project, files);
+        let mine = format!(
+            "{}\nMy own rule.\n",
+            fs::read_to_string(project.join(&edited)).unwrap()
+        );
+        fs::write(project.join(&edited), &mine).unwrap();
+        let agents = fs::read_to_string(project.join("AGENTS.md")).unwrap();
+        fs::write(
+            project.join("AGENTS.md"),
+            format!("# Mine\n\n{agents}\nAfter.\n"),
+        )
+        .unwrap();
+
+        let needed = repair::execute(&project, None, Some(home.clone())).unwrap();
+        assert_eq!(needed.code, repair::NEEDED);
+        let data = needed.data.unwrap();
+        assert_eq!(data["reasons"], json!(["half-applied"]));
+        let asked: Vec<_> = data["files"].as_array().unwrap().iter().collect();
+        assert_eq!(asked.len(), 1, "{data}");
+        assert_eq!(asked[0]["path"], json!(edited));
+        let decisions = root.join("decisions.json");
+        let decide = |content: &str| {
+            let value = json!({"repair_id": data["repair_id"],
+                "files": [{"path": edited, "take": "merged", "content": content}]});
+            fs::write(&decisions, value.to_string()).unwrap();
+        };
+        decide(&mine);
+
+        let before = snapshot(&project);
+        sync::FAIL_AFTER_CONVERSION.with(|fail| fail.set(true));
+        let failed = repair::execute(&project, Some(&decisions), Some(home.clone())).unwrap();
+        sync::FAIL_AFTER_CONVERSION.with(|fail| fail.set(false));
+        assert_eq!(
+            failed.code, "hive.project-repair-failed",
+            "{}",
+            failed.message
+        );
+        assert!(failed.message.contains("every file is back as it was"));
+        assert_eq!(snapshot(&project), before);
+
+        let done = repair::execute(&project, Some(&decisions), Some(home.clone())).unwrap();
+        assert_eq!(done.code, "hive.project-repaired", "{}", done.message);
+        assert_eq!(fs::read_to_string(project.join(&edited)).unwrap(), mine);
+        assert_ne!(fs::read_to_string(project.join(&untouched)).unwrap(), older);
+        let agents = fs::read_to_string(project.join("AGENTS.md")).unwrap();
+        assert!(agents.starts_with("# Mine\n\n") && agents.ends_with("\nAfter.\n"));
+        assert!(!needs_first_run(&project));
+        assert_eq!(repair::project_stall(&project), None);
+    }
+
+    /// The installed record an earlier test package of this product leaves in the old layout.
+    fn write_test_package_ledger(root: &Path, files: Vec<BaseFile>) {
+        let mut ledger = BaseLedger {
+            schema_version: 1,
+            product_version: env!("CARGO_PKG_VERSION").to_owned(),
+            package_version: Some(format!("{}-test.1", env!("CARGO_PKG_VERSION"))),
+            files,
+            ledger_digest: String::new(),
+        };
+        let mut value = serde_json::to_value(&ledger).unwrap();
+        value.as_object_mut().unwrap().remove("ledger_digest");
+        ledger.ledger_digest = sha256_digest(&serde_json_canonicalizer::to_vec(&value).unwrap());
+        fs::create_dir_all(root.join(".hive/config")).unwrap();
+        fs::write(root.join(BASE_PATH), canonical_json(&ledger).unwrap()).unwrap();
     }
 
     #[test]
@@ -5520,6 +5863,18 @@ mod tests {
         selected: Vec<String>,
         host: &str,
     ) -> hive_render::skill_delivery::VerifiedPlugins {
+        // A shorter list is an individual choice: a quick setup always has every Skill.
+        let quick = selected == hive_projection::project_default_skills().unwrap();
+        project_fixture(path, selected, host, quick)
+    }
+
+    fn project_fixture(
+        path: &Path,
+        selected: Vec<String>,
+        host: &str,
+        quick: bool,
+    ) -> hive_render::skill_delivery::VerifiedPlugins {
+        let individual = (!quick).then(|| selected.clone());
         let preferences = hive_render::GlobalProjectPreferences {
             codex_plugin_files: hive_render::skill_delivery::VerifiedPlugins::default(),
             interface_language: "en".to_owned(),
@@ -5529,9 +5884,9 @@ mod tests {
             persona_id: "balanced".to_owned(),
             persona_custom_description: None,
             selected_project_skills: selected,
-            usage_guard_enabled: true,
+            usage_monitor_enabled: true,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: vec!["remaining-usage".to_owned()],
             usage_stop_remaining_percent: 20,
@@ -5540,6 +5895,13 @@ mod tests {
         let mut answers: Value =
             serde_yaml::from_slice(&fs::read(fixture.join("answers-base.yml")).unwrap()).unwrap();
         answers["primary_host"] = json!(host);
+        if let Some(selected) = individual {
+            answers["setup_mode"] = json!("custom");
+            answers["interface_language"] = json!("en");
+            answers["wiki"] = json!({"enabled": true, "language": "both"});
+            answers["persona"] = json!({"id": "balanced"});
+            answers["skills"] = json!({"mode": "individual", "selected": selected});
+        }
         let input = tempfile::NamedTempFile::new().unwrap();
         fs::write(input.path(), serde_json::to_vec(&answers).unwrap()).unwrap();
         let capabilities = fixture.join(if host == "codex" {
@@ -6297,11 +6659,17 @@ mod tests {
 
     /// OV170-238: numbered tests share the product version, so a project made by an earlier
     /// 0.17.0 test build still selects and records the retired Skills without a version step.
+    /// UM-5 and UM-7 (OV170-255): the same sync moves the old usage names and Skill.
     #[test]
     fn earlier_test_package_projects_drop_the_retired_skills_and_keep_foreign_ones() {
         let temporary = tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
-        project_fixture_with_skills(&root, vec!["athena".to_owned(), "orchestrator".to_owned()]);
+        project_fixture_with_skills(
+            &root,
+            ["athena", "orchestrator", "usage-monitor"]
+                .map(str::to_owned)
+                .to_vec(),
+        );
         let cap = target_dir(&root);
         let empty = hive_render::skill_delivery::VerifiedPlugins::default();
         apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
@@ -6309,7 +6677,7 @@ mod tests {
 
         let base = root.join(BASE_PATH);
         let mut ledger: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
-        for name in ["multi-goal", "run", "team-execution"] {
+        for name in ["multi-goal", "run", "team-execution", "usage-guard"] {
             let path = format!(".agents/skills/{name}/SKILL.md");
             let content = format!("---\nname: {name}\ndescription: former\n---\n");
             fs::create_dir_all(root.join(&path).parent().unwrap()).unwrap();
@@ -6325,7 +6693,7 @@ mod tests {
         let mut record: hive_render::skill_delivery::SkillProviders =
             serde_json::from_slice(&fs::read(&providers).unwrap()).unwrap();
         let reason = record.local_skills["athena"].clone();
-        for name in ["multi-goal", "run", "team-execution"] {
+        for name in ["multi-goal", "run", "team-execution", "usage-guard"] {
             record.local_skills.insert(name.to_owned(), reason.clone());
         }
         let mut bytes = serde_json::to_vec(&record).unwrap();
@@ -6348,13 +6716,18 @@ mod tests {
             .find(|line| line.starts_with("selected_project_skills = "))
             .unwrap()
             .to_owned();
-        let old = "selected_project_skills = [\"athena\", \"multi-goal\", \"orchestrator\", \"run\", \"team-execution\"]";
-        fs::write(&harness, settings.replace(&line, old)).unwrap();
+        let old = "selected_project_skills = [\"athena\", \"autonomous-workflow\", \"multi-goal\", \"orchestrator\", \"run\", \"team-execution\", \"usage-guard\"]";
+        let old_names = settings
+            .replace(&line, old)
+            .replace("usage_monitor_enabled", "usage_guard_enabled")
+            .replace("discord_notice_enabled", "discord_guard_enabled");
+        assert_ne!(old_names, settings.replace(&line, old));
+        fs::write(&harness, old_names).unwrap();
         commit_all(&root);
 
         let synced = sync::sync(&root).unwrap();
         assert_eq!(synced.code, "hive.project-synced", "{:?}", synced.message);
-        for name in ["multi-goal", "run", "team-execution"] {
+        for name in ["multi-goal", "run", "team-execution", "usage-guard"] {
             assert!(
                 !root
                     .join(format!(".agents/skills/{name}/SKILL.md"))
@@ -6364,7 +6737,55 @@ mod tests {
         }
         assert!(foreign.is_file());
         unfold_project_settings(&root).unwrap();
-        assert!(fs::read_to_string(&harness).unwrap().contains(&line));
+        let stored = fs::read_to_string(&harness).unwrap();
+        assert!(stored.contains(&line), "{stored}");
+        // OV170-255: the renamed settings keep their values.
+        assert_eq!(stored, settings);
+    }
+
+    /// OV170-259: a quick-setup project made by an earlier test build has no Skill added since.
+    /// Sync brings the new Skill without a version step or a question.
+    #[test]
+    fn earlier_test_package_projects_gain_the_skills_added_since() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        project_fixture_with_skills(&root, hive_projection::project_default_skills().unwrap());
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        let test_build = format!("{}-test.1", env!("CARGO_PKG_VERSION"));
+        mark_base_from_package(&root, &test_build);
+
+        let folder = root.join(".agents/skills/wrap-up");
+        fs::remove_dir_all(&folder).unwrap();
+        let base = root.join(BASE_PATH);
+        let mut ledger: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
+        ledger["files"].as_array_mut().unwrap().retain(|file| {
+            !file["path"]
+                .as_str()
+                .unwrap()
+                .starts_with(".agents/skills/wrap-up/")
+        });
+        fs::write(&base, serde_json::to_vec(&ledger).unwrap()).unwrap();
+        mark_base_from_package(&root, &test_build);
+        let providers = root.join(hive_render::skill_delivery::PROVIDERS_PATH);
+        let mut record: hive_render::skill_delivery::SkillProviders =
+            serde_json::from_slice(&fs::read(&providers).unwrap()).unwrap();
+        record.local_skills.remove("wrap-up");
+        let mut bytes = serde_json::to_vec(&record).unwrap();
+        bytes.push(b'\n');
+        fs::write(&providers, bytes).unwrap();
+        let harness = root.join(".hive/config/harness.toml");
+        let settings = fs::read_to_string(&harness).unwrap();
+        assert!(settings.contains(", \"wrap-up\""));
+        fs::write(&harness, settings.replace(", \"wrap-up\"", "")).unwrap();
+        commit_all(&root);
+
+        let synced = sync::sync(&root).unwrap();
+        assert_eq!(synced.code, "hive.project-synced", "{:?}", synced.message);
+        assert!(folder.join("SKILL.md").is_file());
+        unfold_project_settings(&root).unwrap();
+        assert_eq!(fs::read_to_string(&harness).unwrap(), settings);
     }
 
     /// OV170-072: sync renames the project roster's old `[gods]` table inside the range only,
@@ -6743,7 +7164,13 @@ mod tests {
     }
 
     fn unselected_legacy_skill_fixture(root: &Path) -> Dir {
-        let _ = plugin_project_fixture(root);
+        // A quick setup from a release whose default list was shorter.
+        let _ = project_fixture(
+            root,
+            vec!["project-setup".to_owned(), "prompt-refine".to_owned()],
+            "codex",
+            true,
+        );
         let harness = root.join(".hive/config/harness.toml");
         let original = fs::read_to_string(&harness).unwrap();
         fs::write(
@@ -7076,6 +7503,32 @@ mod tests {
                 json!({"path":"b","reason":"project-base-ledger"})
             ]
         );
+    }
+
+    /// OV170-313: a rebuild (no base ledger) keeps existing files, so the Hive pages need
+    /// their own step or an old project stays without the `/mediation/` rule.
+    #[test]
+    fn a_rebuilt_project_gains_the_mediation_ignore_rule() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("old-without-base");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let cap = target_dir(&project);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        fs::write(project.join(".hive/.gitignore"), "/mine/\n").unwrap();
+        fs::remove_file(project.join(BASE_PATH)).unwrap();
+        commit_all(&project);
+        assert!(needs_first_run(&project));
+        let home = root.join("home");
+
+        let outcome = first_run_project(&project, &home, &home.join("hive-backups"));
+
+        assert!(matches!(outcome, FirstRunProject::Rebuilt), "{outcome:?}");
+        let ignore = fs::read_to_string(project.join(".hive/.gitignore")).unwrap();
+        assert!(ignore.starts_with("/mine/\n"), "{ignore}");
+        assert!(ignore.contains("\n/mediation/\n"), "{ignore}");
     }
 
     // #407 결함 8 재현 (시작)

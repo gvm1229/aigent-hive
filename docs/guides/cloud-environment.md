@@ -89,7 +89,6 @@ GitHub 저장소 설정(Settings → Secrets and variables → Actions)에만 �
 | 이름 | 종류 | 용도 |
 | --- | --- | --- |
 | `RELEASE_APP_PRIVATE_KEY` | secret | 출시 워크플로의 GitHub App 인증 |
-| `UPSTREAM_SYNC_TOKEN` | secret | Upstream sync 워크플로 |
 | `AIGENT_HIVE_RELEASE_DISCORD_WEBHOOK_URL` | secret | 이 저장소의 출시 소식 Discord 게시(제품과 무관) |
 | `AIGENT_HIVE_SUBSCRIBER_APPROVAL` | variable | 출시 소식 구독 승인 값 |
 

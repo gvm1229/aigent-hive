@@ -23,27 +23,6 @@ class DeveloperDigest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         self.assertEqual(result.stdout.decode().strip(), hashlib.sha256(b'unchanged executable fixture').hexdigest())
 
-    def test_legacy_escape_is_accepted_but_damaged_records_are_refused(self):
-        path = str(ROOT / 'scripts/complete-usage-monitor-install.ps1').replace("'", "''")
-        script = r"""
-$ErrorActionPreference='Stop';$tokens=$null;$errors=$null
-$tree=[Management.Automation.Language.Parser]::ParseFile('PATH',[ref]$tokens,[ref]$errors)
-$node=$tree.FindAll({param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Parse-DeveloperDigest'},$false)[0]
-Invoke-Expression $node.Extent.Text
-$digest='a'*64
-if((Parse-DeveloperDigest $digest) -ne $digest -or (Parse-DeveloperDigest ('\'+$digest)) -ne $digest){throw 'Valid digest rejected'}
-foreach($invalid in @(('b'*63),'\bad',('\\'+$digest),('A'*64))){
- $rejected=$false;try{$null=Parse-DeveloperDigest $invalid}catch{$rejected=$true}
- if(-not $rejected){throw 'Damaged digest accepted'}
-}
-""".replace('PATH', path)
-        exe = str(Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
-        with tempfile.TemporaryDirectory(prefix='hive-digest-test-') as temporary:
-            fixture = Path(temporary) / 'test.ps1'
-            fixture.write_text(script, encoding='utf-8-sig')
-            result = subprocess.run([exe, '-NoProfile', '-NonInteractive', '-File', str(fixture)], capture_output=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
-
     def test_managed_rollback_accepts_an_exact_legacy_digest_without_editing_it(self):
         with tempfile.TemporaryDirectory(prefix='hive digest rollback ') as temporary:
             folder = Path(temporary)

@@ -154,20 +154,25 @@ fn option_literals(text: &str) -> BTreeSet<String> {
 const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["main.rs"], &["setup", "update", "usage", "advanced", "hook"], &[]),
     (&["user_setup.rs", "user_setup"], &["setup"], &[]),
+    // `--marketplace` belongs to `codex plugin list` (OV170-260).
     (&["user_install.rs", "user_install"], &["install", "uninstall", "update"],
-     &["--json", "--version", "--full", "--purge", "--operation"]),
+     &["--json", "--version", "--full", "--purge", "--operation", "--marketplace"]),
     // update_help names the hidden handoff protocol option the 0.17 parent passes to its child.
     (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge",
        "update_help.rs", "update_help"],
      &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction", "--protocol"]),
     (&["usage_control.rs", "usage_control", "usage_install.rs", "usage_monitor.rs", "usage_monitor"],
-     &["usage"], &["--cask", "--headless", "--incident", "--unknown"]),
-    (&["usage_guard_tools.rs", "usage_guard_tools"], &["usage-guard"], &[]),
+     // `--now` and `--user` are arguments of `systemctl` (usage_monitor/os/systemd.rs).
+     &["usage"], &["--cask", "--confirm-session-interruption", "--headless", "--incident", "--now",
+                   "--unknown", "--user"]),
+    (&["usage_tools.rs", "usage_tools", "usage_notice.rs"], &["usage"],
+     &["--desktop-stop", "--mode"]),
     (&["knowledge.rs", "knowledge", "knowledge_transfer.rs", "knowledge_scan.rs", "vector.rs",
        "vector_auth.rs", "vector_batch.rs", "vector_index.rs", "vector_query.rs"],
      &["knowledge", "source-wiki", "index"],
-     &["--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others",
-       "--short", "--show-toplevel", "--version"]),
+     // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
+     &["--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
+       "--comment", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
     // Removed options that are parsed only to refuse them with the fixed token name.
@@ -191,7 +196,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["run.rs", "run"], &["run"], &["--branch", "--format=%h %s", "--git-common-dir", "--no-merges",
        "--no-optional-locks", "--path-format=absolute", "--porcelain=v2", "--show-toplevel",
        "--untracked-files=normal"]),
-    (&["session.rs", "session"], &["session"], &[]),
+    // slot_branch.rs and its test pass these to git.
+    (&["session.rs", "session"], &["session"], &["--allow-empty", "--git-dir",
+       "--initial-branch=develop", "--is-ancestor", "--quiet", "--verify"]),
     // The overclock tests drive `hive session slot` commands too.
     (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),
     (&["storage.rs", "disk_space.rs"], &["storage", "prune"], &[]),
@@ -204,6 +211,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // shell_targets.rs reads shell commands (git, curl, wget, cp) for the rule 1 hook.
     (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix", "--branch",
        "--depth", "--origin", "--output", "--output-document", "--target-directory"]),
+    // `--host-update-ask` and `--scope` belong to `hive setup`, which calls into this file.
+    (&["host_update.rs", "host_update_tests.rs"], &["host", "setup"], &[]),
     (&["summon.rs"], &["summon"], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.
@@ -212,6 +221,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["cli_help.rs", "cli_help", "display_options.rs", "sub_functions.rs", "human_output.rs",
        "human_output", "user_directives.rs", "browser.rs", "notice.rs", "user_root_argument.rs"],
      &[], &["--output"]),
+    // The last three belong to the Rust test program that its unit test starts again.
+    (&["real_home_guard.rs"], &["setup", "update", "install"],
+     &["--exact", "--ignored", "--test-threads"]),
 ];
 
 #[test]

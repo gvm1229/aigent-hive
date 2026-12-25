@@ -67,7 +67,7 @@ chain과 cycle 금지.
 | --- | --- | --- |
 | `0.8.0 → 0.9.0` | 16개 legacy 이름 제거, 21개 canonical 이름 도입 | Rename·removal event와 별도 epoch 필수 |
 | `0.9.0 → 0.9.1` | `knowledge-capture|knowledge-maintain` content 변경 | 새 digest epoch |
-| `0.9.1 → 0.9.2` | `usage-guard` content 변경 | 새 digest epoch |
+| `0.9.1 → 0.9.2` | `usage-monitor` content 변경 | 새 digest epoch |
 | `0.9.2 → 0.9.3` | 네 Skill 추가와 기존 8개 content 변경 | Introduction event와 새 epoch |
 | `0.9.3 → 0.9.4` | 26개 Skill content 변경 | 새 digest epoch |
 | `0.9.4 → 0.9.5` | Exact Skill 변화 `0건` | `0.9.4` epoch 공유와 `0.9.5` coverage entry |

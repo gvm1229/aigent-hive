@@ -242,10 +242,19 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
                 .map_err(|error| WikiError::Io(error.to_string()))
         }
     };
-    let mut result = run(&request)?;
-    if !projects.is_empty() {
-        add_named_projects(&mut result, &projects, &request, run)?;
-    }
+    let found = super::index_state::search(&store, || {
+        let mut result = run(&request)?;
+        if !projects.is_empty() {
+            add_named_projects(&mut result, &projects, &request, run)?;
+        }
+        Ok(result)
+    })?;
+    // Without an index the search finds nothing; the result says so instead of failing.
+    let searched = found.is_some();
+    let mut result = found.unwrap_or_else(|| {
+        json!({"generation": 0, "manifest_digest": super::sha256_digest(b""), "hits": [],
+               "returned_bytes": 0, "insufficient_budget": false})
+    });
     // OV170-076 S7: ended temporary instructions never return; review-due facts are marked.
     super::lifetime::apply_to_hits(&user_root, &mut result, false);
     // OV170-076 S10: a replaced or same-subject deprecated memory goes with its hit as one line.
@@ -274,8 +283,16 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     let stale = result["stale_hits_dropped"].as_u64().unwrap_or(0);
     let mut outcome = success(
         "RetrieveKnowledge",
-        "hive.knowledge-retrieved",
-        "bounded knowledge retrieval completed",
+        if searched {
+            "hive.knowledge-retrieved"
+        } else {
+            "hive.knowledge-index-unavailable"
+        },
+        if searched {
+            "bounded knowledge retrieval completed"
+        } else {
+            "the knowledge search did not run, so this empty result does not mean that no knowledge exists"
+        },
         changed_paths,
         SHARED_INDEX_RELATIVE,
         &digest,

@@ -3,8 +3,9 @@ use super::{
     verify_executable_identity, CommandRunner, ModelWindow, NormalizedSnapshot, NormalizedWindow,
     RecoveryReport, SensorError, SystemCommandRunner, OUTPUT_LIMIT, VERSION_TIMEOUT,
 };
+use hive_core::host_requirements::{minimum, Host, HostFeature, HostVersion, Surface};
 use hive_core::sha256_digest;
-use hive_core::usage_guard::{RecoverySignal, UNKNOWN_RESET_UNIX_SECONDS};
+use hive_core::usage_policy::{RecoverySignal, UNKNOWN_RESET_UNIX_SECONDS};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -12,7 +13,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-const MINIMUM_VERSION: (u64, u64, u64) = (0, 145, 0);
+const MINIMUM_VERSION: HostVersion = minimum(
+    Host::Codex,
+    Surface::Terminal,
+    HostFeature::UsageMeasurement,
+);
 const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(15);
 const SENSOR_ID: &str = "codex-app-server";
 const SUPPORTED_PLANS: &[&str] = &[
@@ -28,14 +33,6 @@ const SUPPORTED_PLANS: &[&str] = &[
     "enterprise",
     "edu",
 ];
-
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub(crate) struct MonitorThread {
-    pub id: String,
-    pub cwd: Option<std::path::PathBuf>,
-    pub parent_id: Option<String>,
-    pub thread_source: Option<String>,
-}
 
 pub(super) fn read(
     requested_account_digest: Option<&str>,
@@ -128,7 +125,6 @@ impl MonitorSensor {
         &mut self,
         started: Instant,
         timeout: Duration,
-        output_limit: usize,
     ) -> Result<(), SensorError> {
         if self.connection.is_none() {
             let executable = qualify_program("codex")?;
@@ -148,7 +144,7 @@ impl MonitorSensor {
             let stdin = child.stdin.take().ok_or(SensorError::Failed)?;
             let stdout = child.stdout.take().ok_or(SensorError::Failed)?;
             let stderr = child.stderr.take().ok_or(SensorError::Failed)?;
-            let responses = spawn_jsonl_reader(stdout, output_limit);
+            let responses = spawn_jsonl_reader(stdout, OUTPUT_LIMIT);
             // This connection is retired before its bounded lifetime output budget is exhausted.
             let _stderr = super::spawn_bounded_reader(stderr, OUTPUT_LIMIT);
             self.connection = Some(MonitorConnection {
@@ -176,124 +172,12 @@ impl MonitorSensor {
         Ok(())
     }
 
-    /// Metadata-only discovery. No thread is loaded, resumed, or sent a model request.
-    pub(crate) fn desktop_threads(&mut self) -> Result<Vec<MonitorThread>, SensorError> {
-        if self
-            .connection
-            .as_ref()
-            .is_some_and(|c| c.opened.elapsed() >= Duration::from_secs(15))
-        {
-            self.connection = None;
-        }
-        let result = self.desktop_thread_ids_inner();
-        if result.is_err() {
-            self.connection = None;
-        }
-        result
-    }
-
-    fn desktop_thread_ids_inner(&mut self) -> Result<Vec<MonitorThread>, SensorError> {
-        let started = Instant::now();
-        let timeout = Duration::from_secs(5);
-        self.ensure_connection(started, timeout, 32 * OUTPUT_LIMIT)?;
-        let connection = self.connection.as_mut().ok_or(SensorError::Failed)?;
-        verify_executable_identity(&connection.executable)?;
-        let mut ids = std::collections::BTreeMap::new();
-        for archived in [false, true] {
-            let mut cursor = Value::Null;
-            let mut cursors = std::collections::HashSet::new();
-            loop {
-                let response = monitor_request(
-                    connection,
-                    "thread/list",
-                    &serde_json::json!({
-                        "limit":100,"sortKey":"updated_at","useStateDbOnly":true,"archived":archived,
-                        "sourceKinds":["cli","vscode","exec","appServer","subAgent","subAgentReview","subAgentCompact","subAgentThreadSpawn","subAgentOther","unknown"],
-                        "cursor":cursor
-                    }),
-                    started,
-                    timeout,
-                )?;
-                let page = response
-                    .get("data")
-                    .and_then(Value::as_array)
-                    .ok_or(SensorError::Malformed)?;
-                if page.len() > 100 {
-                    return Err(SensorError::OutputTooLarge);
-                }
-                for thread in page {
-                    let id = thread
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .ok_or(SensorError::Malformed)?;
-                    if id.len() != 36
-                        || !id.bytes().enumerate().all(|(i, b)| {
-                            if [8, 13, 18, 23].contains(&i) {
-                                b == b'-'
-                            } else {
-                                b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
-                            }
-                        })
-                    {
-                        return Err(SensorError::Malformed);
-                    }
-                    let cwd = thread
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .filter(|path| path.len() <= 32768 && !path.chars().any(char::is_control))
-                        .map(std::path::PathBuf::from)
-                        .filter(|path| path.is_absolute());
-                    let parent_id = thread
-                        .get("parentThreadId")
-                        .and_then(Value::as_str)
-                        .or_else(|| {
-                            thread
-                                .pointer("/source/subAgent/thread_spawn/parent_thread_id")
-                                .and_then(Value::as_str)
-                        })
-                        .filter(|value| value.len() == 36)
-                        .map(str::to_owned);
-                    let thread_source = thread
-                        .get("threadSource")
-                        .and_then(Value::as_str)
-                        .filter(|source| source.len() <= 64)
-                        .map(str::to_owned);
-                    ids.insert(
-                        id.to_owned(),
-                        MonitorThread {
-                            id: id.to_owned(),
-                            cwd,
-                            parent_id,
-                            thread_source,
-                        },
-                    );
-                    if ids.len() > 4096 {
-                        return Err(SensorError::OutputTooLarge);
-                    }
-                }
-                cursor = response.get("nextCursor").cloned().unwrap_or(Value::Null);
-                if cursor.is_null() {
-                    break;
-                }
-                let text = cursor
-                    .as_str()
-                    .filter(|s| s.len() <= 4096)
-                    .ok_or(SensorError::Malformed)?;
-                if !cursors.insert(text.to_owned()) {
-                    return Err(SensorError::Malformed);
-                }
-            }
-        }
-        verify_executable_identity(&connection.executable)?;
-        Ok(ids.into_values().collect())
-    }
-
     fn read_inner(
         &mut self,
         started: Instant,
         timeout: Duration,
     ) -> Result<NormalizedSnapshot, SensorError> {
-        self.ensure_connection(started, timeout, OUTPUT_LIMIT)?;
+        self.ensure_connection(started, timeout)?;
         let connection = self.connection.as_mut().ok_or(SensorError::Failed)?;
         verify_executable_identity(&connection.executable)?;
         let account = monitor_request(
@@ -781,7 +665,7 @@ const MAX_MODEL_TEXT: usize = 128;
 ///
 /// - No map, or only `codex`: no per-model limit, the reading is unchanged.
 /// - Each bucket is normalized like the account limit and recorded in key order. It never
-///   joins the account windows, the guard decision or the evidence digest; consumers that
+///   joins the account windows, the threshold decision or the evidence digest; consumers that
 ///   choose a model (OV170-168) read it from here.
 /// - A bucket Hive cannot read is still recorded, with its reason and no windows, so that limit
 ///   is unknown rather than plenty (design decision 26). It does not fail the account reading.
@@ -1058,7 +942,7 @@ mod tests {
     use super::{await_response, normalize, parse_version, read_bounded_line};
     use crate::usage::{parse_strict_native_json, SensorError};
     use hive_core::sha256_digest;
-    use hive_core::usage_guard::RecoverySignal;
+    use hive_core::usage_policy::RecoverySignal;
     use serde_json::json;
     use std::io::Cursor;
     #[cfg(unix)]
@@ -1385,14 +1269,14 @@ mod tests {
 
     fn core_decision(
         snapshot: &crate::usage::NormalizedSnapshot,
-    ) -> hive_core::usage_guard::UsageDecision {
-        let policy = hive_core::usage_guard::UsagePolicy::new(
+    ) -> hive_core::usage_policy::UsageDecision {
+        let policy = hive_core::usage_policy::UsagePolicy::new(
             snapshot.sensor_id.clone(),
             snapshot.sensor_version.clone(),
             snapshot.provider.clone(),
             snapshot.account_digest.clone(),
         );
-        hive_core::usage_guard::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
+        hive_core::usage_policy::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
     }
 
     fn read_spend(
@@ -1404,7 +1288,7 @@ mod tests {
     // Plan test 74 (1/4): a capped `individualLimit` becomes its own provider window.
     #[test]
     fn seventy_four_capped_spend_limit_is_its_own_window() {
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        use hive_core::usage_policy::{UsageDecision, UsageWindow};
         // Next to the cadence windows.
         let capped = read_spend(&spend_response(
             true,
@@ -1482,7 +1366,7 @@ mod tests {
     // uncapped limit.
     #[test]
     fn seventy_four_spend_control_reached_stops() {
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        use hive_core::usage_policy::{UsageDecision, UsageWindow};
         for limit in [individual("50", 60), individual("unlimited", 100)] {
             let stopped = read_spend(&spend_response(
                 true,
@@ -1667,7 +1551,7 @@ mod tests {
     #[test]
     fn seventy_five_null_or_new_duration_is_an_unknown_cadence_window() {
         use super::{UNKNOWN_CADENCE_POOLS, UNKNOWN_RESET_AT};
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        use hive_core::usage_policy::{UsageDecision, UsageWindow};
         // A 1,440-minute primary next to the weekly window: kept, not WrongWindows.
         let snapshot = read_windows(
             unknown_window(&json!(1_440), &json!(3_000)),
@@ -1743,7 +1627,7 @@ mod tests {
     #[test]
     fn seventy_five_null_reset_time_is_unknown_not_stale() {
         use super::UNKNOWN_RESET_AT;
-        use hive_core::usage_guard::{UsageDecision, UNKNOWN_RESET_UNIX_SECONDS};
+        use hive_core::usage_policy::{UsageDecision, UNKNOWN_RESET_UNIX_SECONDS};
         for minutes in [json!(300), json!(null)] {
             let snapshot = read_windows(unknown_window(&minutes, &json!(null)), json!(null), None)
                 .expect("a null reset time is kept");
@@ -1810,7 +1694,8 @@ mod tests {
         let mut later = allowed.core_snapshots();
         later[0].measured_at_unix_seconds += 1;
         assert!(
-            hive_core::usage_guard::detect_usage_reset(&later, &blocked.core_snapshots()).is_some()
+            hive_core::usage_policy::detect_usage_reset(&later, &blocked.core_snapshots())
+                .is_some()
         );
         // Without the account signal (older protocol) a rise is never a recovery.
         let old = read_windows(
@@ -1823,7 +1708,7 @@ mod tests {
         low[0].remaining_percent = 1.0;
         let mut high = old.core_snapshots();
         high[0].measured_at_unix_seconds += 1;
-        assert!(hive_core::usage_guard::detect_usage_reset(&high, &low).is_none());
+        assert!(hive_core::usage_policy::detect_usage_reset(&high, &low).is_none());
     }
 
     #[test]

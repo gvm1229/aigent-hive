@@ -86,7 +86,7 @@ fn path(name: &str) -> String {
 
 /// Record a Codex `thread/tokenUsage/updated` notification, only for a thread Hive launched.
 /// Hive 0.17.0 starts no app-server threads of its own yet, so only tests call this; the contract
-/// is ready for the first Hive thread runner, like the turn guard of `usage_guard_tools::codex`.
+/// is ready for the first Hive thread runner, like `usage_tools::codex`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn record_codex_notification(
     target: &Path,

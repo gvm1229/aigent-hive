@@ -8,7 +8,7 @@
 
 | 영역 | 초기 결정 | 장기 방향 |
 | --- | --- | --- |
-| Discord | usage guard 중단의 outbound webhook 알림만 지원 | Codex가 공식 inbound session channel을 제공할 때 optional 양방향 adapter 검토 |
+| Discord | usage monitor 중단의 outbound webhook 알림만 지원 | Codex가 공식 inbound session channel을 제공할 때 optional 양방향 adapter 검토 |
 | Claude Discord | Hive 중복 구현 제외 | Anthropic 공식 Discord Channel plugin 감지·안내·위임 |
 | Notion | `markdown|notion` 상호 배타 backend | Notion mode는 Notion 유일 정본·로컬 Wiki Markdown 0건·SQLite 파생 색인 |
 
@@ -36,7 +36,7 @@
 - 운영: timeout, bounded retry, Discord rate-limit header, secret redaction, 전송 실패와
   guard 판정의 분리
 
-- 알림 실패: usage guard 판정 불변
+- 알림 실패: usage monitor 판정 불변
 - Webhook URL: tracked source 기록 금지
 
 ### 2단계: Codex 양방향 channel 조건
@@ -135,7 +135,7 @@
 
 ## 구현 권고
 
-1. Discord outbound notifier를 usage guard의 optional delivery adapter로 분리
+1. Discord outbound notifier를 usage monitor의 optional delivery adapter로 분리
 2. Claude Discord 공식 Channel 감지·위임 문서화
 3. Codex inbound channel capability inventory와 `unsupported` 판정 fixture 추가
 4. Notion host capability resolver: plugin/app → official MCP → REST fallback

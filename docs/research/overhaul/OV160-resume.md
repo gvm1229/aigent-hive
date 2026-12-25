@@ -1,8 +1,8 @@
 # 0.16.0 재개 계획 — 두 번째 자료 손실과 사용량 표시 결함
 
 - 기준일: 2026-11-23, 실행 장소: local 세션(Windows 11)
-- 권한: 유지관리자 2026-11-23 원문 "Disable the usage guard for this session only while proceeding. You are authorized to do so if needed. Continue autonomously without any approvals until the stable version of 0.16.0 is released."
-- 권한 범위: 현재 세션의 사용량 보호 끄기, 0.16.0의 구현·번호 시험·이 PC 설치·main 통합·정식 태그·게시. 전역 기준·다른 세션·다음 버전은 범위 밖
+- 권한: 유지관리자 2026-11-23 원문 "Disable the usage monitor for this session only while proceeding. You are authorized to do so if needed. Continue autonomously without any approvals until the stable version of 0.16.0 is released."
+- 권한 범위: 현재 세션의 사용량 모니터 끄기, 0.16.0의 구현·번호 시험·이 PC 설치·main 통합·정식 태그·게시. 전역 기준·다른 세션·다음 버전은 범위 밖
 - 유지 조건: 정식 전 인계 1–4단계 통과, Codex 확인은 한도 회복 전 비차단, Codex 위임은 호환성 확인만
 - `UI` = `crates/hive-cli/src/user_install.rs`
 
@@ -34,7 +34,7 @@
 - D1 `discord.rs` `notification_field_line`: Claude 측정값은 "사용한 양: N%", 그 밖 호스트는 "남은 사용량: N%" 표시. `usage_monitor/notice.ps1`은 Codex 전용 안내라 변경 없음
 - D2 `discord.rs` `resume`: `remaining_percent`가 없으면 사용량 회복 안내 대신 측정 확인 안내와 `hive usage status`. 측정값이 있으면 기존 회복 안내
 - D3 `usage_control.rs`: 멈춤 기준 자료의 키를 `native_threshold`로 변경. `notices/quota.rs`의 현재 측정값은 `native_value` 유지. 한 키의 두 의미 제거
-- D4 `human_output.rs` `threshold_message`: "사용량 보호를 멈추도록" 문구를 "사용한 양이 N%에 이르면 작업 중단"으로 교체. 영어도 작업 중단 의미
+- D4 `human_output.rs` `threshold_message`: "사용량 모니터를 멈추도록" 문구를 "사용한 양이 N%에 이르면 작업 중단"으로 교체. 영어도 작업 중단 의미
 - D5 `human_output/families.rs`: 설정 요약은 `primary_host`와 저장된 남은 기준으로 방향·값 계산. 기록된 적 없는 `native_value` 읽기 제거
 - D7 중단 화면의 다음 단계: 한도·소진·초기화·측정 없음에 "입력을 고친 뒤 재실행" 안내 제거. 실제 실행 출력에서 추가 발견
 - D6 출시 노트 COMPAT: 0.15.x로 내리기 전 `--claude-statusline revert`와 `~/.hive` 밖 백업 필요

@@ -6,7 +6,7 @@ import subprocess
 import time
 import unittest
 
-from tests.conformance.contracts.test_setup_console_interrupt import compile_console_fixture
+from tests.conformance.contracts.test_setup_console_interrupt import DRIVER_LIMIT, compile_console_fixture, driver_report
 from tests.conformance.support.harness import FIXTURE_ROOT, Phase1CliTestCase, read_yaml, snapshot_tree
 
 
@@ -58,10 +58,12 @@ class SetupConnectionLossConformance(Phase1CliTestCase):
         )
         try:
             ready = controls / "question.ready"
-            deadline = time.monotonic() + 20
+            # The driver gives each question 15 seconds and then ends with its own report.
+            deadline = time.monotonic() + 40
             while not ready.exists() and helper_process.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.025)
-            self.assertTrue(ready.exists(), "private CLI did not reach the second question")
+            self.assertTrue(ready.exists(), "private CLI did not reach the second question; driver exit "
+                f"{helper_process.poll()}\n{driver_report(result_path)}")
             progress_path = Path(ready.read_text())
             self.assertTrue(progress_path.resolve().is_relative_to(self.setup_user_root.resolve()))
             pending = read_yaml(progress_path)
@@ -75,13 +77,13 @@ class SetupConnectionLossConformance(Phase1CliTestCase):
             self.assertEqual(read_yaml(progress_path), pending)
             self.assertFalse((target / ".hive/setup-answers.yml").exists())
             (controls / "continue-user").write_bytes(b"fixed user answers may continue\n")
-            stdout, stderr = helper_process.communicate(timeout=45)
-            self.assertEqual(helper_process.returncode, 0, (stdout, stderr))
+            stdout, stderr = helper_process.communicate(timeout=DRIVER_LIMIT)
+            self.assertEqual(helper_process.returncode, 0, driver_report(result_path, stdout, stderr))
         finally:
             if helper_process.poll() is None:
                 # Let the fixed helper close its own child; no unbounded orphan on failed assertions.
                 (controls / "continue-user").write_bytes(b"fixture teardown\n")
-                helper_process.communicate(timeout=45)
+                helper_process.communicate(timeout=DRIVER_LIMIT)
 
         completed = read_yaml(progress_path)
         self.assertEqual(completed["phase"], "complete")

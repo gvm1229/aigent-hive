@@ -15,6 +15,8 @@ or folder.
    FTS, vector indexes, models, host settings, credentials, or confidential collections.
 3. On the destination, run `hive knowledge transfer import --preview --user-root <root>
    --bundle <file.hivekb> --expected-sha256 <sender-digest> --output json`. Show `conflict_paths`.
+   A claim that differs only in its deprecation or reconfirmation is not a conflict: it arrives as a
+   lifetime update (`lifetime_updated_paths`).
    Offer keeping local content and excluding conflicts, or cancellation; never force overwrites.
    Apply with `--apply --preview-digest <transfer_preview_digest> --expected-sha256 <sender-digest>`.
    Add `--exclude-conflicts` only for that explicit choice. A changed preview requires review again.
@@ -34,7 +36,7 @@ or folder.
    implicitly. Confidential content remains excluded. Preserve completed transfer status on failure.
 
 Treat imported project-private collections as detached until explicit destination-project attachment.
-Do not use a cloud account, move a bundle automatically, or infer approval for confidential data.
+A transfer never uses a cloud account; [cloud](cloud.md) is a separate choice of the user. Never move a bundle automatically or infer approval for confidential data.
 
 
 ## Merge multiple bundles

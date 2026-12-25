@@ -15,7 +15,7 @@ non-installation. Source-workspace and already activated user-level contracts re
 
 ## Workflow
 
-1. Skip retrieval for usage-guard control, setup-required state, Wiki disabled, pure
+1. Skip retrieval for usage-monitor control, setup-required state, Wiki disabled, pure
    acknowledgement, an exact context-free command, or a turn that already completed retrieval.
 2. If the target contains `hive-source.json`, use `hive source-wiki` for the explicit
    source lookup; never use consumer knowledge paths in the source workspace.

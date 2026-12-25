@@ -44,9 +44,9 @@ selected_hosts: [codex]
 skills:
   mode: individual
   selected: [knowledge-capture]
-usage_guard:
+usage_monitor:
   enabled: false
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: false
 ''', encoding='utf-8', newline='\n')
     report = {'schema_version': 1, 'host': sys.platform, 'chunks_requested': 50000, 'canonical_documents': 500,
@@ -148,4 +148,6 @@ updated_at: 2026-10-05T00:00:00Z
     return int(report['status'] != 'measured')
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))

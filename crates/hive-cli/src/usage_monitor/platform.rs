@@ -11,27 +11,9 @@ use std::time::{Duration, Instant};
 pub(super) const SCRIPT: &str = include_str!("windows.ps1");
 
 pub(super) fn command(script: &str) -> Result<Command, AdapterError> {
-    command_scoped(script, None)
-}
-
-pub(super) fn valid_thread_id(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(index, byte)| {
-            if [8, 13, 18, 23].contains(&index) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-            }
-        })
-}
-
-pub(super) fn command_scoped(script: &str, scope: Option<&str>) -> Result<Command, AdapterError> {
-    if scope.is_some_and(|id| !valid_thread_id(id)) {
-        return Err(failure("invalid qualification thread identity"));
-    }
     if !cfg!(windows) {
         return Err(AdapterError::Unsupported(
-            "live usage interruption supports Windows Codex only".into(),
+            "the usage monitor supports Windows only".into(),
         ));
     }
     let system_root =
@@ -45,9 +27,7 @@ pub(super) fn command_scoped(script: &str, scope: Option<&str>) -> Result<Comman
         return Err(failure("embedded Windows adapter exceeds source limit"));
     }
     let chunks = encoded.as_bytes().chunks(16000).collect::<Vec<_>>();
-    let scope_argument =
-        scope.map_or_else(String::new, |id| format!(" -QualificationThread '{id}'"));
-    let bootstrap = format!("$p=[Text.StringBuilder]::new();for($i=0;$i -lt {};$i++){{[void]$p.Append([Environment]::GetEnvironmentVariable('AIGENT_HIVE_FIXED_PS_'+$i))}};& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p.ToString())))){scope_argument}",chunks.len());
+    let bootstrap = format!("$p=[Text.StringBuilder]::new();for($i=0;$i -lt {};$i++){{[void]$p.Append([Environment]::GetEnvironmentVariable('AIGENT_HIVE_FIXED_PS_'+$i))}};& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p.ToString()))))",chunks.len());
     let mut command = Command::new(executable);
     for (index, chunk) in chunks.iter().enumerate() {
         command.env(
@@ -80,7 +60,14 @@ pub(super) fn command_scoped(script: &str, scope: Option<&str>) -> Result<Comman
 pub(super) fn call(request: &Value, timeout: Duration) -> Result<Value, AdapterError> {
     // Name the failed step without copying native error text into durable state.
     let operation = adapter_operation(request);
-    call_inner(request, timeout).map_err(|failure| labelled(&failure, operation))
+    let mut request = request.clone();
+    if let Some(fields) = request.as_object_mut() {
+        fields.insert(
+            "former_task_description".to_owned(),
+            hive_core::usage_name_migration::FORMER_TASK_DESCRIPTION.into(),
+        );
+    }
+    call_inner(&request, timeout).map_err(|failure| labelled(&failure, operation))
 }
 
 fn adapter_operation(request: &Value) -> &'static str {
@@ -90,13 +77,17 @@ fn adapter_operation(request: &Value) -> &'static str {
         Some("start") => "start",
         Some("inspect-task") => "inspect-task",
         Some("unregister") => "unregister",
-        Some("stop") => "stop",
         _ => "other",
     }
 }
 
 /// The only timeout texts `call_inner` builds; `is_timeout` reads these same constants.
-const ADAPTER_TIMED_OUT: &str = "Windows monitor adapter timed out";
+#[cfg(windows)]
+pub(super) const ADAPTER_TIMED_OUT: &str = "Windows monitor adapter timed out";
+#[cfg(target_os = "macos")]
+pub(super) const ADAPTER_TIMED_OUT: &str = "macOS monitor adapter timed out";
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(super) const ADAPTER_TIMED_OUT: &str = "Linux monitor adapter timed out";
 const OUTPUT_TIMED_OUT: &str = "adapter output timed out";
 
 fn label(message: &str, operation: &str) -> String {
@@ -176,7 +167,19 @@ mod operation_label_tests {
     }
 }
 
+/// The digest a preview binds its consent to: the adapter this computer uses.
+pub(super) fn adapter_digest() -> String {
+    if cfg!(windows) {
+        hive_core::sha256_digest(SCRIPT.as_bytes())
+    } else {
+        hive_core::sha256_digest(super::os::format_identity().as_bytes())
+    }
+}
+
 fn call_inner(request: &Value, timeout: Duration) -> Result<Value, AdapterError> {
+    if !cfg!(windows) {
+        return super::os::call(request, timeout);
+    }
     let mut child = command(SCRIPT)?
         .spawn()
         .map_err(|_| failure("cannot start Windows monitor adapter"))?;

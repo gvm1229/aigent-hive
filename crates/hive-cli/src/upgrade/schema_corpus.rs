@@ -19,11 +19,7 @@ pub(super) fn read(kind: &str, version: u64, text: &str, scratch: &Path) -> Resu
             .ok_or_else(|| format!("schema_version {found} is not v{version}"))
     };
     match kind {
-        "user-setup" => {
-            let config = crate::user_setup::parse_and_validate_installed_config(text.as_bytes())
-                .map_err(|error| error.message().to_owned())?;
-            versioned(u64::from(config.schema_version))
-        }
+        "user-setup" => versioned(read_user_setup(&text)?),
         "user-feature-answers" => versioned(u64::from(crate::user_setup::reads_feature_answers(
             text.as_bytes(),
         )?)),
@@ -107,6 +103,20 @@ pub(super) fn read(kind: &str, version: u64, text: &str, scratch: &Path) -> Resu
         }
         other => versioned(read_later_kind(other, &text, scratch)?),
     }
+}
+
+/// v2 differs only by its names, so it reads as the current version (OV170-255).
+fn read_user_setup(text: &str) -> Result<u64, String> {
+    let config = crate::user_setup::parse_and_validate_installed_config(text.as_bytes())
+        .map_err(|error| error.message().to_owned())?;
+    let written = serde_yaml::from_str::<Value>(text)
+        .ok()
+        .and_then(|value| value["schema_version"].as_u64())
+        .ok_or("user setup has no schema_version")?;
+    if written == 2 && config.schema_version == crate::user_setup::USER_SETUP_VERSION {
+        return Ok(2);
+    }
+    Ok(u64::from(config.schema_version))
 }
 
 /// The kinds added after the first corpus, by group.

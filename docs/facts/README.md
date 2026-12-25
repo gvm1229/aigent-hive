@@ -17,6 +17,19 @@
 - Related fact는 body 병합 대신 link
 - Raw transcript·tool output·runtime state 수집 금지
 
+## 지문 갱신
+
+| 상황 | 할 일 |
+| --- | --- |
+| 보통 PR에서 인용된 원본 변경 | 지문 유지. `dev-check.py quick`이 알려 주는 사실 본문만 확인 |
+| 인용된 파일·함수·제목의 이동이나 삭제 | 같은 PR에서 해당 페이지의 원본 위치 수정. 없는 원본은 PR 검사에서 실패 |
+| 새 페이지 추가, 본문 수정 | 해당 페이지만 `python scripts/repin-fact-sources.py <페이지...>` |
+| 출시 준비 PR(`docs/test-release-intent.json` 변경) 또는 `docs/facts`만 바꾸는 PR | 지휘 세션이 `python scripts/repin-fact-sources.py`로 전체 갱신 |
+
+- 검사: `scripts/computed_state.py`. 본문 변경 없이 지문만 바꾼 보통 PR은 실패
+- 출시: `release.yml`이 후보 빌드 전에 모든 지문의 일치를 확인. 하나라도 다르면 출시 중단
+- 출시 사이의 `develop`: 원본보다 오래된 지문 허용. `hive source-wiki lint`의 `source-digest-mismatch` 경고는 정상이며 검색은 계속 동작
+
 ## Fact catalog
 
 | Fact | English | 한국어 |
@@ -40,8 +53,6 @@
 | Windows 감시의 모듈 시작 기한 | [en](en/windows-monitor-module-deadline.md) | [ko](ko/windows-monitor-module-deadline.md) |
 | Windows 직접 교체와 옛 사본 정리 | [en](en/windows-direct-replacement.md) | [ko](ko/windows-direct-replacement.md) |
 | npm 경로의 소유 범위와 명령 표기 | [en](en/npm-path-identity.md) | [ko](ko/npm-path-identity.md) |
-| 과거 재개 차단 재현 | [en](en/codex-resume-lock-reference.md) | [ko](ko/codex-resume-lock-reference.md) |
-| 알림 전용 중단 안내 | [en](en/usage-stop-notice.md) | [ko](ko/usage-stop-notice.md) |
 | 추가 지시 보존의 후속 범위 | [en](en/steering-preservation.md) | [ko](ko/steering-preservation.md) |
 | 데스크톱 앱 전환 조사 | [en](en/hive-desktop-feasibility.md) | [ko](ko/hive-desktop-feasibility.md) |
 | 안정판만의 이전 버전 호환성 | [en](en/stable-only-backward-compatibility.md) | [ko](ko/stable-only-backward-compatibility.md) |
@@ -53,6 +64,7 @@
 | 반복 압축 뒤 지침 복구 | [en](en/directive-context-recovery.md) | [ko](ko/directive-context-recovery.md) |
 | Windows 종료 중 관측 경계 | [en](en/windows-process-observation.md) | [ko](ko/windows-process-observation.md) |
 | 프로젝트 전체 정책 검사 설계 | [en](en/project-policy-enforcement.md) | [ko](ko/project-policy-enforcement.md) |
+| Actions의 PR 생성·승인 허용 금지 | [en](en/actions-pr-permission-off.md) | [ko](ko/actions-pr-permission-off.md) |
 | 소스 브랜치 이름 규칙 | [en](en/branch-naming-policy.md) | [ko](ko/branch-naming-policy.md) |
 | `0.11.0` 기반 구조 리팩터링 | [en](en/foundation-refactor.md) | [ko](ko/foundation-refactor.md) |
 | 호스트 훅 검사기 실행 실패 | [en](en/native-hook-launcher-failure.md) | [ko](ko/native-hook-launcher-failure.md) |
@@ -120,15 +132,12 @@
 | Run recovery | [en](en/run-recovery.md) | [ko](ko/run-recovery.md) |
 | Usage sensor | [en](en/usage-sensor-policy.md) | [ko](ko/usage-sensor-policy.md) |
 | Host usage directions | [en](en/host-usage-directions.md) | [ko](ko/host-usage-directions.md) |
-| Usage guard thresholds | [en](en/usage-guard-thresholds.md) | [ko](ko/usage-guard-thresholds.md) |
-| Usage guard stop layers | [en](en/usage-guard-stop-layers.md) | [ko](ko/usage-guard-stop-layers.md) |
+| Usage monitor thresholds | [en](en/usage-thresholds.md) | [ko](ko/usage-thresholds.md) |
 | Automatic dispatch guard | [en](en/automatic-dispatch-guard.md) | [ko](ko/automatic-dispatch-guard.md) |
 | Automatic numbered-test release gate | [en](en/automatic-test-release-gate.md) | [ko](ko/automatic-test-release-gate.md) |
-| Installed usage guard | [en](en/installed-usage-guard.md) | [ko](ko/installed-usage-guard.md) |
-| 현재 작업의 초기화 감지 제어 | [en](en/quota-reset-session-control.md) | [ko](ko/quota-reset-session-control.md) |
+| Installed usage monitor | [en](en/usage-monitor-targets.md) | [ko](ko/usage-monitor-targets.md) |
 | Judge verification | [en](en/judge-verification.md) | [ko](ko/judge-verification.md) |
 | Release verification | [en](en/release-verification.md) | [ko](ko/release-verification.md) |
-| `0.10.3` usage guard recovery stable release | [en](en/v0-10-3-usage-recovery-release.md) | [ko](ko/v0-10-3-usage-recovery-release.md) |
 | `0.11.0` 안정판 출시 | [en](en/v0-11-stable-release.md) | [ko](ko/v0-11-stable-release.md) |
 | Stable public documentation | [en](en/stable-public-documentation.md) | [ko](ko/stable-public-documentation.md) |
 | `dev-check` 플랫폼 PATH | [en](en/dev-check-platform-path.md) | [ko](ko/dev-check-platform-path.md) |
@@ -160,7 +169,6 @@
 | v0.9 full release | [en](en/v0-9-full-release.md) | [ko](ko/v0-9-full-release.md) |
 | 협업자의 Hive 설치 선택권 | [en](en/optional-collaborator-hive.md) | [ko](ko/optional-collaborator-hive.md) |
 | 0.12.0 범위 | [en](en/v0-11-2-scope.md) | [ko](ko/v0-11-2-scope.md) |
-| 기본 활성 소진 보호 | [en](en/zero-quota-safeguard.md) | [ko](ko/zero-quota-safeguard.md) |
 | 사용량 중단 기본 비활성화 계획 | [en](en/usage-default-off-scope.md) | [ko](ko/usage-default-off-scope.md) |
 | 재정비 구독자 안내 사전 승인 종료 | [English](en/overhaul-subscriber-approval.md) | [한국어](ko/overhaul-subscriber-approval.md) |
 | 감시 실행 파일 보관 | [en](en/monitor-executable-retention.md) | [ko](ko/monitor-executable-retention.md) |
@@ -181,4 +189,3 @@ Derived SQLite와 advisory lock:
 
 둘 다 Git 제외 상태. Explicit `hive source-wiki index`만 rebuild authority 보유.
 
-- [0.13.2 이전 사용량 보호 사실 본문 보존](../archive/facts/usage-guard-before-0.13.2.md)

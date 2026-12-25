@@ -134,13 +134,13 @@ dispatch authorization record의 bounded 갱신 허용.
 | `succeeded`, `cancelled` | terminal recovery data만 반환; continuation 없음 |
 
 Manual intent: CodexBar와 usage runtime record read/write 0건, prepare-only brief만 반환,
-usage enforcement 주장 없음. Automatic intent: SHA-256 account digest, current host
+사용량 확인 주장 없음. Automatic intent: SHA-256 account digest, current host
 session·process, active role ID와 installed `usage_stop_remaining_percent`의 exact binding.
 Optional threshold 인수는 installed 값과 일치할 때만 허용.
 
 Automatic dispatch boundary:
 
-1. `hive usage enforce`: current session의 halt·threshold preflight
+1. `hive usage check`: current session의 사용량 preflight
 2. `hive run resume --dispatch-intent automatic`: exact run revision·role·brief 하나에
    one-time authorization 하나 발급
 3. `hive loop checkpoint`: exact authorization locator·digest와 usage evidence의 graph
@@ -189,7 +189,7 @@ host-owned dispatch data.
 - `dispatch-uncertain`과 proof-gated safe reclaim
 - Logical scheduler·lease fencing·budget·backpressure
 - Team mailbox·barrier·shared-path lease와 multi-goal aggregation
-- Cancel·status·recover·usage guard의 selected pointer·scheduler lock 독립 접근
+- Cancel·status·recover·usage monitor의 selected pointer·scheduler lock 독립 접근
 
 정본 계획: [`../archive/plans/foundations/native-iterative-execution.md`](../archive/plans/foundations/native-iterative-execution.md).
 Protocol: [`../archive/plans/foundations/contracts/06-native-orchestration-state.md`](../archive/plans/foundations/contracts/06-native-orchestration-state.md),

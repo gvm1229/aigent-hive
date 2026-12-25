@@ -1,4 +1,4 @@
-use std::process::Command;
+mod support;
 
 #[test]
 fn version_aliases_report_product_version_and_release_date() {
@@ -39,7 +39,7 @@ fn version_aliases_report_product_version_and_release_date() {
             expected.clone()
         };
         for argument in ["--version", "-v", "-V"] {
-            let output = Command::new(env!("CARGO_BIN_EXE_hive"))
+            let output = support::hive()
                 .arg(argument)
                 .env("USERPROFILE", root.path())
                 .env("HOME", root.path())

@@ -9,8 +9,8 @@ summary: "v0.9.0-test.16의 매 턴 자동 기록 배포·Windows 설치 완료.
 tags: [knowledge, rag, retrieval, v0-9]
 aliases: ["Cross-project RAG", "Mandatory memory"]
 sources:
-  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-global-knowledge-rag.md#sha256:6049186f49dae584b981a8bb888ba15f43e7f61e085247f04b546ef368f7f6ce"
-  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
+  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-global-knowledge-rag.md#sha256:2c429c25298cfd89437bebbbbf96cdae581948ea499e29b605505188ff4d6ac9"
+  - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:351e0b7ff27ece68055db4fcaf792105c34ca713ecdfcbd943d36e05f601608f"
   - "repo:docs/decisions/ADR-0016-global-knowledge-rag.md#sha256:fcbeb8013ecc51ea78bb0087d0172372840585b7878f3f72c3fdf0b74b805080"
 links: [knowledge-portability-scan, knowledge-storage, shared-index, v0-9-skill-suite-plan]
 reviewed_revision: "git:2234885542a2c3e82514121b890e129b89e5e563"

@@ -71,9 +71,9 @@ pub(super) fn complete(
             .collect::<Vec<_>>()
     });
     let monitor = crate::usage_monitor::setup_status(root);
-    let policy = saved.usage_guard.policy.as_ref().map(|policy| json!({
-        "scope":"user-defaults","schema_version":2,"enforcement_enabled":policy.enforcement_enabled,
-        "warnings_enabled":policy.warnings_enabled,"stop_remaining_percent":saved.usage_guard.stop_remaining_percent,
+    let policy = saved.usage_monitor.policy.as_ref().map(|policy| json!({
+        "scope":"user-defaults","schema_version":2,"monitor_enabled":policy.monitor_enabled,
+        "warnings_enabled":policy.warnings_enabled,"threshold_remaining_percent":saved.usage_monitor.threshold_remaining_percent,
         "preflight":policy.effective_preflight(),"midway":policy.effective_midway(),
         "session_overrides_evaluated":false,"project_overrides_evaluated":false,"authorizes_dispatch":false
     }));
@@ -104,10 +104,10 @@ pub(super) fn complete(
     data["settings_schema"] = json!(saved.schema_version);
     data["interface_language"] = json!(saved.interface_language);
     data["selected_hosts"] = json!(saved.selected_hosts);
-    // OV170-165: only the protection policy itself. Notification channels and an empty
+    // OV170-165: only the usage monitor policy itself. Notification channels and an empty
     // project override table stay behind `settings_command`, so the machine result keeps
     // real room under its 8 KiB budget for the update notes that follow.
-    let mut stored = json!(saved.usage_guard);
+    let mut stored = json!(saved.usage_monitor);
     if let Some(stored) = stored.as_object_mut() {
         stored.retain(|key, value| match key.as_str() {
             "discord" | "popup_enabled" | "codexbar_fallback_enabled" => false,
@@ -126,6 +126,17 @@ pub(super) fn complete(
         "preserved": ["user-content","project-files"]});
     data["effective_usage_policy"] = json!(policy);
     data["monitor_state"] = monitor;
+    // OV170-260: read from the record itself, since the setup worker's reply carries only the
+    // unverified hosts and their reasons.
+    let skipped = crate::user_install::pending_host::report(root);
+    if !skipped.is_empty() {
+        data["pending_host_refresh"] = Value::Object(skipped);
+    }
+    // OV170-248: hosts too old for a Hive feature, once per version.
+    let host_versions = crate::host_update::update_lines(root);
+    if !host_versions.is_empty() {
+        data["host_version_notice"] = json!(host_versions);
+    }
     data["resume_command"] = json!(result.next_action);
     data["to_version"] = json!(env!("CARGO_PKG_VERSION"));
     // OV170-052: an update from an install older than the migration guide points to it.
@@ -138,12 +149,8 @@ pub(super) fn complete(
             json!(crate::migration::pointer_sentence(&pointer));
         data["migration_guide"] = pointer;
     }
+    let root = crate::disk_space::strip_verbatim(root);
     let path = root.to_string_lossy();
-    // A Windows `\\?\C:\...` root is shown as the plain path a person would type.
-    let path = match path.strip_prefix(r"\\?\") {
-        Some(plain) if !plain.starts_with("UNC\\") => plain,
-        _ => &path,
-    };
     let quoted = if cfg!(windows) {
         path.replace('\'', "''")
     } else {
@@ -274,7 +281,14 @@ mod tests {
         success.exit_code = 0;
         success.code = "hive.user-update-complete";
         complete(root.path(), None, Some("0.16.1"), &saved, &mut success).unwrap();
-        let mut rows = vec![success];
+        // Only optional questions are left: still a success for the parent.
+        let mut waiting =
+            super::super::interactive::pending(user_setup::InterfaceLanguage::En, "test");
+        waiting.status = "success";
+        waiting.exit_code = 0;
+        waiting.code = "hive.user-update-complete-pending-input";
+        complete(root.path(), None, Some("0.16.1"), &saved, &mut waiting).unwrap();
+        let mut rows = vec![success, waiting];
         for (status, exit_code, code) in [
             ("needs-input", 2, "hive.update-input-pending"),
             ("conflict", 3, "hive.setup-resume-required"),

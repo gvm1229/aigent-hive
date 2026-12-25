@@ -22,10 +22,14 @@
 | 호스트 지침 파일의 길이와 중복 점검([근거](../research/overhaul/OV170-076.md)) | 기능 | 시작 가능 | `rule_check`의 중복 탐지 범위 확인 | 2026-12-23 |
 | 원격보다 뒤처진 체크아웃 알림([근거](../research/overhaul/OV170-076.md)) | 기능 | 시작 가능 | 옛 체크아웃의 지침으로 작업한 사례 | 2026-12-23 |
 | 한도 도달 기록(`StopFailure`) 추가([근거](../plans/active/0.17.0-usage-auto.md)) | 기능 | 시작 가능 | 한도 도달 직후 루프가 다시 시작한 사례 | 2026-12-23 |
+| 백그라운드 측정: Hive 호스트로 고르지 않은 Codex가 실행 중일 때 측정 건너뛰기([근거](../research/overhaul/OV170-232.md#알려진-한계)) | 기능 | 시작 가능 | 백그라운드 측정의 Codex 실행 판단을 바꾸는 다음 변경 | 2026-12-24 |
 | 설정 v1·v2 구분 코드를 한 곳으로 모으기([근거](../research/overhaul/OV170-090.md)) | 정리 | 시작 가능 | 설정 v3 도입 또는 재작성 시작 | 2026-12-23 |
+| 프로젝트 파일의 `usage_stop_remaining_percent` 이름에서 "stop" 삭제([근거](../research/overhaul/OV170-302.md)) | 정리 | 시작 가능 | 승인된 `setup-answers.yml`의 바이트 보존 규칙 변경 또는 프로젝트 답안 형식의 새 판 | 2026-12-24 |
+| 질문에서 중단된 `hive update`를 다음 명령이 자동으로 마무리([근거](../research/overhaul/OV170-306.md)) | 기능 | 시작 가능 | 0.17.0 정식판 게시. OV170-299와 함께 검토 | 2026-12-25 |
 | 갱신 견본 시험을 출시 관문으로 쓰고 대표 칸 행렬 제거([근거](../research/overhaul/OV170-090.md)) | 정리 | 시작 가능 | OV170-090 완료와 0.17.0 정식판 게시 | 2026-12-23 |
 | judge와 수신 상자의 확인증 검증 코드 통합([근거](../research/overhaul/OV170-042.md)) | 정리 | 시작 가능 | 확인증 형식 변경 또는 재작성 시작 | 2026-12-23 |
 | 소개 사이트: `website/` 삭제와 출시 뒤 사이트 버전 확인 단계 추가([상세](../plans/backlog/website-separate-repo.md)) | 정리 | 시작 가능 | `website/src/`를 쓰는 0.17.0 계획 항목 완료 | 2026-12-23 |
+| 제품 사용자용 시작 가능 항목 계산(`hive plan ready`)과 제품 계획 형식([필요한 것](../research/overhaul/OV170-295.md#제품용에-필요한-것후속)) | 기능 | 결정 대기 | 유지관리자의 제품 계획 형식 결정 | 2026-12-24 |
 | Hive 지속 모드([계획](../plans/persistent-mode.md)) | 기능 | 결정 대기 | 0.17.0 정식판 뒤 버전 번호와 시작 승인 | 2026-12-23 |
 | 코드베이스 재작성. 옛 판 자료를 제품 코드에서 분리하는 일 포함([계획](../plans/active/solid-rewrite.md), [분리 근거](../research/overhaul/stage-7-review.md)) | 정리 | 결정 대기 | 유지관리자의 시작 순서 답 | 2026-12-23 |
 | 완전한 데스크톱 앱 화면([가능성 조사](../facts/ko/hive-desktop-feasibility.md)) | 기능 | 결정 대기 | 버전 계획 편입 결정 | 2026-12-23 |
@@ -35,7 +39,7 @@
 | `knowledge_lock`의 Windows 간헐 실패 재확인([근거](../research/overhaul/OV142-005.md)) | 결함 | 조사 필요 | Windows 부하 반복 시험. 실패 0건이면 삭제 | 2026-12-23 |
 | 실제 Windows 작업 스케줄러에서 감시기 갱신 복구 확인([상세](../plans/backlog/monitor-upgrade-recovery.md)) | 외부 확인 | 조사 필요 | 감시기 갱신 실패 재발 또는 격리 Windows 사용 | 2026-12-23 |
 | 0.16.1 검토의 소유자 제안 묶음([근거](../research/overhaul/OV161-review.md)) | 정리 | 조사 필요 | 제안마다 현재 코드와 대조 | 2026-12-23 |
-| 0.12.0에서 넘어온 실제 호스트 확인 9개([상세](../plans/backlog/0.12.0-deferred-host-acceptance.md)) | 외부 확인 | 외부 대기 | 호스트의 실제 연결·모델·사건 증거 | 2026-12-23 |
+| 0.12.0에서 넘어온 실제 호스트 확인 8개([상세](../plans/backlog/0.12.0-deferred-host-acceptance.md)) | 외부 확인 | 외부 대기 | 호스트의 실제 연결·모델·사건 증거 | 2026-12-23 |
 | Claude Code의 허용·거부·시간 초과·취소·재개 실제 확인([상세](../plans/backlog/claude-host-acceptance.md)) | 외부 확인 | 외부 대기 | 버전 계획 편입과 실제 세션 실행 | 2026-12-23 |
 | 게시자 서명([상세](../plans/backlog/platform-signing.md)) | 외부 확인 | 외부 대기 | 승인된 인증서와 안전한 CI 서명 환경 | 2026-12-23 |
 | 윈도우 로컬·맥 로컬 이슈의 실제 확인([상세](../plans/backlog/deferred-os-checks.md)) | 외부 확인 | 외부 대기 | 해당 운영체제 컴퓨터 사용 | 2026-12-23 |

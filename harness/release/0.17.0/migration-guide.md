@@ -23,7 +23,7 @@ Obey these rules in every step.
    - supply `--approve-protected <digest>` to `hive project upgrade`;
    - supply `--confirm <digest>` to a preview that changes host settings, the project registry,
      the message archive or the home folder;
-   - answer the confirmation prompt of `hive update`;
+   - approve the update itself (an agent then passes `--non-interactive --confirm`);
    - answer a session workspace folder question.
    Show the preview, give the exact command, and wait for the user.
 5. Never run `claude -p`, never call a model provider API, and never ask for or store provider
@@ -55,8 +55,13 @@ Obey these rules in every step.
 
 ## Step 2. Update the program
 
-1. Ask the user to run `hive update` in their own interactive terminal. The CLI shows the exact
-   operation and asks for confirmation. Do not answer the prompt for the user.
+1. Show the user the new version and ask whether to update. After a yes, either
+   - run `hive update --non-interactive --confirm` yourself (add `--channel test` for a test
+     release). It never waits for an answer. Do not use `--confirm` alone: in a terminal, also a
+     pseudo terminal, it still asks setup questions and waits; or
+   - let the user run `hive update` in their own terminal, where they see every question.
+
+   If an earlier update stopped at a question, the same command finishes it.
 2. Read the result:
    - `hive.update-complete`: continue.
    - `hive.update-complete-pending-input` or `hive.update-input-pending`: optional questions
@@ -64,6 +69,10 @@ Obey these rules in every step.
    - `hive.update-cleanup-pending`: the old program image is still in use. Run the same command
      after it exits.
    - `hive.update-declined`: stop. The user said no.
+   - `data.user_edits` in any of these: the update kept Hive files that the user changed. Merge the
+     new Hive content into them now, without a separate go-ahead. The `product-update` Skill has the
+     steps under "Merge the user's changed Hive files"; they start with
+     `hive update repair --output json`.
    - Any other error: stop and report the message.
 3. Check `hive --version` shows 0.17.0, then read this guide with
    `hive migration guide --from <old>`.
@@ -124,8 +133,9 @@ check in order.
     directly under the home folder.
   - Rule 2: in any other folder, ask the user once whether to use `<folder>/hive-workspace/` or
     to work directly. A folder with `.hive/` in it or above it is a project and is never asked.
-- Answers are saved in `~/.hive/config/folder-workspaces.toml` by
-  `hive workspace set --target <folder> workspace|direct|project`. Check one folder with
+- Answers are saved in `~/.hive/config/folder-workspaces.toml`. In Claude Code a Hive hook saves
+  the option the user picks in Hive's question, also when the shell is sandboxed; elsewhere
+  `hive workspace set --target <folder> workspace|direct|project` does. Check one folder with
   `hive workspace show --target <folder>`. Save an answer only after the user gave it.
 - Tidy the home folder only on request: `hive storage home` previews candidates and changes
   nothing. Moving needs the user's chosen names:
@@ -185,24 +195,24 @@ check in order.
   `hive msg prune apply --confirm <approval-digest> --target <project> --user-root <home>`.
   Undo with `hive msg prune restore --archive <archive-id> --target <project> --user-root <home>`.
 
-### 3.10 Usage-guard alerts move to Discord (OV170-053)
+### 3.10 Usage notices move to Discord (OV170-053)
 
-- Automatic: `hive update` replaces the Windows usage-monitor scheduled task. The old
+- Automatic: `hive update` replaces the Windows background measurement task. The old
   `powershell.exe -WindowStyle Hidden` action is removed by its exact saved form; the new
-  action starts the monitor with `conhost.exe --headless`, so no console window appears.
-- Hive no longer opens a notice window for the usage guard on any OS. Interruptions are sent as
-  Discord usage-guard notices. Check `hive usage monitor status --user-root <home>`: when
-  `usage_guard_notice.undelivered` is set, Discord is not configured or delivery failed.
+  action starts the measurement with `conhost.exe --headless`, so no console window appears.
+- Hive no longer opens a notice window for usage on any OS. Reached thresholds and quota resets are
+  sent as Discord notices. `hive usage monitor status --user-root <home>` shows the current
+  readings and thresholds.
 - If the user wants these alerts and Discord usage notices are off, tell the user and point
   to `hive setup --scope user --section notifications`.
 
 ### 3.11 One Discord bot replaces the webhook
 
-- What changed: Hive uses one Discord bot for every Discord purpose (usage-guard alerts,
+- What changed: Hive uses one Discord bot for every Discord purpose (usage monitor notices,
   mediation notices, autonomous-loop decisions) and no webhook. The token is always read from the
   user environment variable `HIVE_DISCORD_BOT_TOKEN`; the user never chooses a variable name.
   The settings hold only plain channel IDs, which are not secrets.
-- Automatic: a saved `usage_guard.discord.webhook_url_env` and its choice record are dropped
+- Automatic: a saved `usage_monitor.discord.webhook_url_env` and its choice record are dropped
   when Hive reads the settings. Discord stays enabled, and alerts report
   `channel-not-configured` until a channel ID is saved. A project `harness.toml` that still has
   `discord_webhook_url_env` is accepted and the value is ignored until the next project sync.
@@ -217,15 +227,15 @@ check in order.
 
 ### 3.12 Discord channels follow the user's layout (OV170-060)
 
-- What changed: Hive imposes no channel layout. The user setting `usage_guard.discord` holds one
+- What changed: Hive imposes no channel layout. The user setting `usage_monitor.discord` holds one
   default channel (`default_channel_id`) and, with `layout: split`, an own channel for each
   category given one (`category_channels.<category>`; no entry means the default).
-  Categories: `usage-guard` (halt notices, missing-measurement warnings, usage-monitor alerts), `loop` (autonomous-loop
+  Categories: `usage-monitor` (reached thresholds and quota resets), `loop` (autonomous-loop
   status), `decision` (questions answered by an emoji reaction) and `mediation` (`hive msg`
   notices). A category goes to its own channel when set, else to the default. An autonomous loop's
   `decision_channel.channel_id` is now optional and, when set, still wins for that loop. With no
   channel at all the outcome is `channel-not-configured` and Discord is not called.
-- Automatic: a saved single `usage_guard.discord.channel_id` (and its choice record) moves to
+- Automatic: a saved single `usage_monitor.discord.channel_id` (and its choice record) moves to
   `default_channel_id` when Hive reads the settings, so every message keeps arriving where it
   did. Nothing is split out automatically.
 - Agent action: none required. If the user wants separate channels, point to
@@ -234,10 +244,10 @@ check in order.
   Discord calls with `HIVE_DISCORD_BOT_TOKEN`), so the user picks instead of typing IDs. Each kind
   offers "Default" first, and a summary is confirmed before saving. Without the token, network or
   a visible channel it asks for channel IDs. Agents and answer files set the IDs directly.
-  Example: default `#sessions` for loop, decision and mediation messages, and only usage-guard
-  alerts in `#usage-guard`. Test each route with
-  `hive discord test --category <usage-guard|loop|decision|mediation>`.
-- Decision answerers (OV170-074): new optional user key `usage_guard.discord.allowed_user_ids`
+  Example: default `#sessions` for loop, decision and mediation messages, and only usage
+  notices in `#usage-monitor`. Test each route with
+  `hive discord test --category <usage-monitor|loop|decision|mediation>`.
+- Decision answerers (OV170-074): new optional user key `usage_monitor.discord.allowed_user_ids`
   (0 to 8 unique Discord user IDs, absent while empty, removed when Discord is turned off). An
   autonomous loop's `decision_channel.allowed_user_ids` is now optional; without it the saved list
   answers, and with neither `hive loop ask` reports `hive.loop-decision-users-not-configured`
@@ -248,8 +258,8 @@ check in order.
 - Message separator: every Hive Discord message now starts with one heavy line
   (`━━━━━━━━━━━━━━━━━━━━━━━━`) so consecutive messages are easy to tell apart. Nothing to do.
 - No-reply choice and waiting time (OV170-075): two new optional user keys.
-  `usage_guard.discord.no_reply_mode` is `auto`, `manual` or `independent` (absent means
-  `auto`), and `usage_guard.discord.decision_wait_seconds` is 60 to 86400 (absent means 1800).
+  `usage_monitor.discord.no_reply_mode` is `auto`, `manual` or `independent` (absent means
+  `auto`), and `usage_monitor.discord.decision_wait_seconds` is 60 to 86400 (absent means 1800).
   Both are removed when Discord is turned off. Setup asks them after "Decision answerer" as
   "When nobody answers" and "Waiting time" (30 minutes, 1 hour, 4 hours, 24 hours or typed
   minutes). An existing setup without them keeps the old behaviour: each loop's own
@@ -296,21 +306,25 @@ check in order.
   user the reason; the user renames the table by hand. Never edit message, flow or decision
   records.
 
-### 3.14 Usage protection modes (OV170-165)
+### 3.14 The usage guard becomes the usage monitor (OV170-254, OV170-255)
 
-- What changed: `usage_guard.mode` is `auto` (new installs) or `hard-cap`. `auto` sets how many
-  automatic tasks may start and how large they are; typed requests continue with a notice.
-  `hard-cap` is the fixed remaining-percent floor of earlier releases.
-- Automatic: a setup without `usage_guard.mode` keeps `hard-cap` and its stored floors
-  (`mode_source: pending-question`). A terminal `hive update` asks the mode question once; any
-  other update only adds `usage_guard.mode_question_pending: true` and reports
-  `data.usage_mode_question_pending`. Nothing else changes until the user answers.
-- Agent action: when `usage_mode_question_pending` is set, tell the user once and offer
-  `hive setup --scope user --section usage` or `hive usage-guard set --mode auto|hard-cap`. Never
-  choose for the user and never edit the file.
-- Before a downgrade below 0.17.0: remove `mode`, `auto` and `mode_question_pending` from
-  `usage_guard` (and `mode`, `auto` from `usage_guard.tools.<tool>`); older releases refuse the
-  unknown keys.
+- What changed: Hive measures usage, tells the user when a threshold or a quota reset is reached
+  and starts no new automatic work at or below it. It never stops a running session or work the
+  user asks for. `hive usage-guard status|set|hook` is `hive usage monitor status|set|hook`,
+  `hive usage enforce` is `hive usage check`, and the Skill `usage-guard` is `usage-monitor`. An
+  old command does not run; it prints one line with the current name.
+- Automatic: `hive update`, or the first ordinary command after another kind of install, backs up
+  `~/.hive/config/user-setup.yml` and stores it as `schema_version: 3` with `usage_guard` renamed
+  to `usage_monitor`. Saved thresholds stay the notice threshold and the automatic-work floor.
+  Discord channel IDs and choice records stay. Saved choices to stop work are dropped. A project's
+  `harness.toml` keys `usage_guard_enabled` and `discord_guard_enabled` become
+  `usage_monitor_enabled` and `discord_notice_enabled` at the next project sync or upgrade.
+  Unedited copies of the old Skill are removed; an edited copy stays.
+- Agent action: use the new names in scripts and instructions the user owns, after showing the
+  user each change. If the command reports that the rename did not finish, the settings still
+  apply; show the reason and run `hive update` with the user's approval.
+- Before a downgrade below 0.17.0: restore the backed-up settings file. Older releases refuse
+  `schema_version: 3`.
 
 ## Step 4. Project-level migrations
 
@@ -469,6 +483,22 @@ Other notes:
   `git checkout -- .hive/roster.toml` restores it, and `HIVE_PROJECT_SYNC=off` stops the next
   automatic sync from renaming it again. This Hive reads `[gods]` too.
 
+### 4.10 Repair an upgrade that stopped part-way (OV170-307)
+
+An upgrade can stop when the computer turns off or the program is closed. Hive finishes most of
+these by itself. When a file changed since, the record is damaged, or only some files moved on,
+the agent session repairs it without a separate go-ahead:
+
+1. `hive project repair --target <project-root> --output json`. It changes no project file and
+   names, per file, the content before the upgrade, from this Hive and now.
+2. Decide each file: this Hive's text between the Hive markers, the user's text everywhere else.
+   Ask the user only where both changed the same line and the meaning differs.
+3. `hive project repair --target <project-root> --finish <decisions.json> --output json`. It backs
+   the project up under the backup folder, then finishes or puts every byte back.
+4. Verify with 4.7 and tell the user what was merged and where the backup is.
+
+The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
+
 ## Refusal codes
 
 | Code | Meaning | Remedy |
@@ -480,6 +510,13 @@ Other notes:
 | `hive.project-sync-no-base` | The project has no Hive base ledger | The project needs one project setup (`hive setup --target .`), which the user starts. |
 | `hive.update-conflict` | Two different copies, a deleted `project.toml`, or a lock conflict with equal versions | Follow the message and the table in 4.5. |
 | `hive.update-recovery-required` | An interrupted project upgrade left a journal | `hive project upgrade --target . --recover` |
+| `hive.project-repair-needed` | An upgrade stopped part-way and needs a decision per file | Follow 4.10. |
+| `hive.project-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
+| `hive.project-repair-failed` | The repair could not finish; every byte is back | Correct what the message names, then start 4.10 again. |
+| `hive.update-repair-needed` | New Hive content waits for Hive files that the user changed | Merge them as step 2 of "Update the program" says. |
+| `hive.update-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
+| `hive.update-repair-failed` | A host refused the merged files; its files are back | Correct what the message names, then run `hive update repair --output json` again. |
+| `hive.doctor-install-record-damaged` | The record of the Hive files installed in an app is damaged or gone | Run the `hive install` command from `next_action` yourself. It rebuilds the record and keeps the content of files that the user changed. |
 | `hive.update-invalid-input` | For example an invalid `project.toml`, a missing `schema_version`, or a `schema_version` from a newer Hive | Fix the named line (a missing `schema_version = 1` may be added). For a newer `schema_version`, update the global Hive. Then run `hive project sync --target .`. |
 | `hive.update-release-verification-failed` | `--check` found a difference, or a verification failed | See 4.7. |
 | `hive.update-migration-unsupported` | No route from the source version | Stop and tell the user. |
@@ -504,7 +541,8 @@ Other notes:
   move runs or after a crash. It holds `project.toml`, `project.lock` and the old files. Prefer
   Git: `git checkout -- .hive/` returns the last committed state; ask the user before you
   discard anything.
-- An interrupted project upgrade: `hive project upgrade --target . --recover`.
+- An interrupted project upgrade: `hive project upgrade --target . --recover`. If that fails,
+  follow 4.10.
 - The first-run migration keeps failing on one machine and blocks other work: set
   `HIVE_FIRST_RUN_MIGRATION=off` for that one command to run it without the migration, then
   report the migration line (it names the backup under `~/hive-backups/<date>/first-run-0.17.0/`).

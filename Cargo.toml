@@ -7,7 +7,8 @@ members = [
   "crates/hive-update",
   "crates/hive-wiki",
 ]
-exclude = ["vendor/process-wrap-9.1.0"]
+# The MongoDB program has its own lock file, so its driver can never reach the Hive binary.
+exclude = ["crates/hive-cloud-mongodb", "vendor/process-wrap-9.1.0"]
 resolver = "2"
 
 [patch.crates-io]
@@ -34,7 +35,7 @@ process-wrap = { version = "=9.1.0", default-features = false, features = ["crea
 regex = "=1.13.1"
 rusqlite = { version = "=0.40.1", features = ["bundled", "serialize"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 serde_json_canonicalizer = "=0.3.2"
 serde_yaml = { package = "yaml_serde", version = "=0.10.4" }
 sha2 = { version = "=0.11.0", default-features = false }
@@ -50,7 +51,17 @@ unsafe_code = "forbid"
 all = "warn"
 pedantic = "warn"
 
-# Dev and test builds only (release is unchanged): tests hash the whole unoptimized test
-# binary (over 400 MB) many times, which took minutes per test with an unoptimized SHA-256.
-[profile.dev.package.sha2]
+# Dev and test builds only (release is unchanged). Dependencies are compiled optimized: the
+# tests start an unoptimized `hive` thousands of times and hash the whole test binary (over
+# 400 MB) many times, and most of that time is spent in dependency code (SHA-256, YAML, JSON
+# schema, regular expressions). The workspace crates stay unoptimized, so a rebuild after an
+# edit is as fast as before; the dependency build is cached in CI (OV170-288).
+[profile.dev.package."*"]
 opt-level = 3
+
+# Debug data stays in separate files beside the build output, as on macOS and Windows; Cargo
+# applies the setting only where the platform supports it. On Linux the `hive` and test
+# binaries become less than half as large (455 MB to 194 MB), and the tests read, copy and
+# hash those files many times (OV170-288).
+[profile.dev]
+split-debuginfo = "unpacked"

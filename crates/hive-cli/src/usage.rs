@@ -1,5 +1,5 @@
 use hive_core::sha256_digest;
-use hive_core::usage_guard::{
+use hive_core::usage_policy::{
     evaluate_usage, SourceConfidence, UsageDecision, UsagePermit, UsagePermitError, UsagePolicy,
     UsageSnapshot, UsageWindow,
 };
@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod codex_native;
-pub(crate) use codex_native::{MonitorSensor, MonitorThread};
+pub(crate) use codex_native::MonitorSensor;
 
 const CODEXBAR_VERSION: &str = "0.45.2";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -247,9 +247,6 @@ pub(crate) struct QualifiedExecutable {
 }
 
 impl QualifiedExecutable {
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
     #[cfg(test)]
     pub(crate) fn synthetic(program: &str) -> Self {
         Self {
@@ -453,7 +450,16 @@ fn resolve_program_in_path(program: &str, search_path: &OsStr) -> Option<PathBuf
                     }
                 }
             }
-            for extension in ["exe", "", "cmd", "bat"] {
+            if program == "claude" {
+                // npm's wrappers in this folder start this file (OV170-252).
+                let native = "node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+                if let Some(executable) = resolve_executable(&directory.join(native)) {
+                    return Some(executable);
+                }
+            }
+            // A name without an extension comes last: npm puts a Unix shell script there, which
+            // Windows cannot start.
+            for extension in ["exe", "cmd", "bat", ""] {
                 let candidate = if extension.is_empty() {
                     directory.join(program)
                 } else {
@@ -597,7 +603,7 @@ pub(crate) struct NormalizedWindow {
     pub(crate) resets_at: u64,
     /// Official provider recovery signal for this window (Codex only today).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) recovery_signal: Option<hive_core::usage_guard::RecoverySignal>,
+    pub(crate) recovery_signal: Option<hive_core::usage_policy::RecoverySignal>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -614,7 +620,7 @@ pub(crate) struct NormalizedSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) recovery: Option<RecoveryReport>,
     /// Per-model limits the provider reports beside the account limit (OV170-178). Recorded
-    /// only: they never enter `windows`, the guard decision or the evidence digest.
+    /// only: they never enter `windows`, the threshold decision or the evidence digest.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) model_windows: Vec<ModelWindow>,
     /// Whether this reading could report per-model limits at all (OV170-168): a Codex reply or
@@ -1033,14 +1039,14 @@ pub(crate) enum AutomaticDispatchError {
 }
 
 #[derive(Debug)]
-pub(crate) struct UsageGuardEvidence {
+pub(crate) struct UsageMonitorEvidence {
     pub(crate) digest: String,
     pub(crate) window: &'static str,
 }
 
 #[derive(Debug)]
 pub(crate) struct UsageObservation {
-    pub(crate) evidence: UsageGuardEvidence,
+    pub(crate) evidence: UsageMonitorEvidence,
     pub(crate) snapshots: Vec<UsageSnapshot>,
 }
 
@@ -1088,7 +1094,7 @@ pub(crate) fn qualify_and_dispatch_snapshot<T, C>(
 where
     C: FnOnce() -> Result<i64, SensorError>,
 {
-    let evidence = UsageGuardEvidence {
+    let evidence = UsageMonitorEvidence {
         digest: snapshot.evidence_digest(),
         window: snapshot.selected_window_label(),
     };
@@ -1102,7 +1108,7 @@ where
         &snapshot.provider,
         account_digest,
     )
-    .with_stop_remaining_percent(threshold_percent)
+    .with_threshold_remaining_percent(threshold_percent)
     .map_err(|_| AutomaticDispatchError::InvalidPolicy)?;
     let evaluated_at_unix_seconds =
         i64::try_from(unix_seconds(sampled_at).map_err(AutomaticDispatchError::Sensor)?)
@@ -1688,7 +1694,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     use super::{validate_version_for_executable, OUTPUT_LIMIT};
     use hive_core::sha256_digest;
-    use hive_core::usage_guard::{
+    use hive_core::usage_policy::{
         evaluate_usage, UsageDecision, UsagePermitError, UsagePolicy, UsageWindow,
     };
     use serde_json::Value;
@@ -2024,6 +2030,31 @@ mod tests {
         );
     }
 
+    /// OV170-252: an npm installation of Claude Code was always reported as unverified, because
+    /// the Unix shell wrapper next to `claude.cmd` was picked and Windows cannot start it.
+    #[cfg(windows)]
+    #[test]
+    fn resolves_a_startable_claude_behind_the_npm_shims() {
+        let directory = tempfile::tempdir().expect("temporary directory should exist");
+        let search_path = OsString::from(directory.path());
+        let command = directory.path().join("claude.cmd");
+        fs::write(directory.path().join("claude"), b"#!/bin/sh\n").expect("shell shim");
+        fs::write(&command, b"@exit /b 0\r\n").expect("command shim");
+        assert_eq!(
+            resolve_program_in_path("claude", &search_path),
+            Some(command.canonicalize().expect("command shim should resolve"))
+        );
+        let native = directory
+            .path()
+            .join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        fs::create_dir_all(native.parent().expect("native parent")).expect("native folder");
+        fs::write(&native, b"fixture").expect("native executable");
+        assert_eq!(
+            resolve_program_in_path("claude", &search_path),
+            Some(native.canonicalize().expect("native should resolve"))
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn resolves_a_path_symlink_to_the_installed_sensor_executable() {
@@ -2189,7 +2220,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_callback_snapshots_enforce_both_quota_pools() {
+    fn antigravity_callback_snapshots_check_both_quota_pools() {
         let output = antigravity_row(None, Some(serde_json::json!(10_080)), 44, 95);
         let snapshot = normalize_output_for_account(
             &output,
@@ -2221,7 +2252,7 @@ mod tests {
             Some("antigravity-claude-gpt")
         );
         let policy = UsagePolicy::new("codexbar", "0.45.2", "antigravity", account_digest())
-            .with_stop_remaining_percent(10)
+            .with_threshold_remaining_percent(10)
             .expect("threshold should be valid");
         assert!(matches!(
             evaluate_usage(
@@ -2896,7 +2927,7 @@ mod tests {
         )
         .expect("fixture should normalize");
         let policy = UsagePolicy::new("codexbar", "0.45.2", "codex", account_digest())
-            .with_stop_remaining_percent(10)
+            .with_threshold_remaining_percent(10)
             .expect("threshold should be valid");
         assert!(matches!(
             evaluate_usage(
@@ -2951,7 +2982,7 @@ mod tests {
         )
         .expect("fractional percentage should normalize");
         let policy = UsagePolicy::new("codexbar", "0.45.2", "codex", account_digest())
-            .with_stop_remaining_percent(10)
+            .with_threshold_remaining_percent(10)
             .expect("threshold should be valid");
 
         assert!(matches!(
@@ -3078,7 +3109,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_adapter_never_claims_enforcement_or_dispatches_when_sensor_is_unknown() {
+    fn dispatch_adapter_never_claims_a_check_or_dispatches_when_sensor_is_unknown() {
         let runner = FakeRunner::new([Err(SensorError::Unavailable)]);
         let dispatches = RefCell::new(0_u8);
         let result = qualify_and_dispatch_with_runner(

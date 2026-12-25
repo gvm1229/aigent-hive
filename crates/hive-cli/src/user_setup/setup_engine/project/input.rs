@@ -29,8 +29,8 @@ pub(super) fn error(
     global: &GlobalProjectPreferences,
 ) -> Option<(&'static str, &'static str)> {
     match question.id.as_str() {
-        "project-threshold" if global.usage_guard_enabled && value.as_u64().is_some_and(|value|value<u64::from(global.usage_stop_remaining_percent)) =>
-            Some(("보호가 켜져 있어 전역 기준보다 낮출 수 없습니다.","Enforcement is enabled, so the project threshold cannot be below the global threshold.")),
+        "project-threshold" if global.usage_monitor_enabled && value.as_u64().is_some_and(|value|value<u64::from(global.usage_stop_remaining_percent)) =>
+            Some(("사용량 모니터가 켜져 있어 전역 기준보다 낮출 수 없습니다.","The usage monitor is on, so the project threshold cannot be below the global threshold.")),
         "project-wiki" if value==true && !global.wiki_enabled =>
             Some(("전역 문서 저장을 먼저 켜야 프로젝트에서도 사용할 수 있습니다.","Enable global knowledge storage before enabling it for this project.")),
         "project-knowledge-include"|"project-knowledge-exclude" if value.as_array().is_some_and(|paths|paths.iter().any(|path|path.as_str().is_some_and(|path|

@@ -9,7 +9,7 @@ summary: "The foreign-namespace gate allows loaded CI setup up to 30 seconds on 
 tags: [ci, test, windows]
 aliases: ["Windows setup timeout"]
 sources:
-  - "repo:tests/conformance/contracts/test_setup_ownership_gates.py#sha256:d1ef2036bd7fcd12c00577cc8a85cf0765802ad9c427e04a61229b25b68dce0e"
+  - "repo:tests/conformance/contracts/test_setup_ownership_gates.py#sha256:9d11f0308108b1bc29cc299537a74153d4b6a32ff5a6cea3b5e3adc1e8540a1b"
 links: [test-fault-isolation]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

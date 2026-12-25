@@ -26,6 +26,14 @@ ScanProjectUpgrade
 ko: 프로젝트 갱신 대상 확인 완료.
 en: Success. Project update targets inspected.
 
+RepairUserUpdate
+ko: 직접 고친 Hive 파일 합치기 처리 완료.
+en: Success. Changed Hive file merge processed.
+
+RepairProjectUpgrade
+ko: 멈춘 프로젝트 갱신 고치기 처리 완료.
+en: Success. Stopped project update repair processed.
+
 SyncProjectHarness
 ko: 프로젝트 Hive 맞춤 확인 완료.
 en: Success. Project Hive alignment checked.
@@ -90,6 +98,10 @@ UnknownAction
 ko: 명령 처리.
 en: Success. Command processing.
 
+ProtectRealUserFolder
+ko: 실제 사용자 폴더 보호.
+en: Success. Real user folder protection.
+
 ValidateHiveUser
 ko: 사용자 설치 확인 완료.
 en: Success. User installation checked.
@@ -97,6 +109,10 @@ en: Success. User installation checked.
 InspectInstallation
 ko: Hive 설치 상태 확인 완료.
 en: Success. Hive installation inspected.
+
+UpdateHostProgram
+ko: 호스트 프로그램 갱신 처리 완료.
+en: Success. Host program update processed.
 
 CheckTarget
 ko: 대상 폴더 확인 완료.
@@ -175,28 +191,28 @@ ko: 안전 규칙 검토 처리 완료.
 en: Success. Policy review processed.
 
 CheckUsage
-ko: 사용량 보호 확인 완료.
-en: Success. Usage protection checked.
+ko: 사용량 모니터 확인 완료.
+en: Success. Usage monitor checked.
 
 ShowUsageStatus
-ko: 사용량과 보호 상태 확인 완료.
-en: Success. Usage and protection inspected.
+ko: 사용량과 모니터 상태 확인 완료.
+en: Success. Usage and monitor state inspected.
 
 CaptureUsage
 ko: 사용량 관측 처리 완료.
 en: Success. Usage observation processed.
 
 SetUsageThreshold
-ko: 사용량 보호 기준 변경 완료.
-en: Success. Usage protection threshold changed.
+ko: 사용량 모니터 기준 변경 완료.
+en: Success. Usage monitor threshold changed.
 
 ControlUsageSession
-ko: 현재 세션의 사용량 보호 설정 처리 완료.
-en: Success. Session usage protection processed.
+ko: 현재 세션의 사용량 모니터 설정 처리 완료.
+en: Success. Session usage monitor processed.
 
 ManageUsageMonitor
-ko: 상시 사용량 감시 설정 확인 완료.
-en: Success. Background usage monitoring inspected.
+ko: 사용량 모니터 확인 완료.
+en: Success. Usage monitor inspected.
 
 InstallUsageFallback
 ko: 대체 사용량 확인 도구 설치 처리 완료.
@@ -557,6 +573,22 @@ en: Success. Notion knowledge search processed.
 WriteThroughNotionKnowledge
 ko: 지식 Notion 기록 처리 완료.
 en: Success. Notion knowledge write processed.
+
+ConnectCloudKnowledge
+ko: 지식 클라우드 연결 처리 완료.
+en: Success. Knowledge cloud connection processed.
+
+ShowCloudKnowledge
+ko: 지식 클라우드 상태 확인 완료.
+en: Success. Knowledge cloud state inspected.
+
+SyncCloudKnowledge
+ko: 지식 클라우드 동기화 처리 완료.
+en: Success. Knowledge cloud sync processed.
+
+DisconnectCloudKnowledge
+ko: 지식 클라우드 연결 해제 처리 완료.
+en: Success. Knowledge cloud disconnection processed.
 
 MapKnowledgeCollection
 ko: 지식 모음 연결 처리 완료.

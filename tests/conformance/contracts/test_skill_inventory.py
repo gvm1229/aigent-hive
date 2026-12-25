@@ -155,9 +155,9 @@ CURRENT_CONSUMER_SKILLS = frozenset(
         "aphrodite",
         "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
         "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
-        "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
+        "knowledge-recall", "usage-monitor", "ship", "amend-directive", "user-setup",
         "project-transition", "product-update", "project-refresh", "advisor",
-        "orchestrator", "orchestrator-cloud", "overclock",
+        "orchestrator", "orchestrator-cloud", "overclock", "wrap-up",
         "custom-subagent-create",
     }
 )
@@ -479,7 +479,7 @@ class V09SkillInventoryDocumentContract(unittest.TestCase):
         self.assertEqual(actual_source, CURRENT_SOURCE_SKILLS)
         self.assertEqual(actual_consumer, CURRENT_CONSUMER_SKILLS)
         self.assertEqual(len(CURRENT_SOURCE_SKILLS), 4)
-        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 33)
+        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 34)
         self.assertEqual(CURRENT_SHARED_SKILLS, frozenset({"autonomous-workflow", "orchestrator"}))
 
         catalog_text = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
@@ -677,10 +677,10 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         self.assertEqual(
             list(json.loads(manifest.read_text(encoding="utf-8"))["hooks"]),
-            ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
+            ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolBatch", "Stop", "SessionEnd"],
         )
 
-    def test_usage_guard_hooks_stop_only_from_a_fresh_reading_and_can_be_turned_off(self) -> None:
+    def test_usage_monitor_hooks_stop_only_from_a_fresh_reading_and_can_be_turned_off(self) -> None:
         # Documented exception (docs/architecture/hook-consent.md, OV170-053 fix 3).
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]
@@ -689,12 +689,68 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             prompt,
             [
                 "hive knowledge prompt-context --stdin-json 2>/dev/null || true",
-                "hive usage-guard hook --host claude --event UserPromptSubmit --stdin-json 2>/dev/null || true",
+                "hive usage monitor hook --host claude --event UserPromptSubmit --stdin-json 2>/dev/null || true",
+                # Documented exception (OV170-263): the session title of an orchestrator call.
+                "hive session title-hook --stdin-json 2>/dev/null || true",
             ],
         )
-        text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_guard_tools/hook.rs").read_text(encoding="utf-8")
-        self.assertIn("HIVE_USAGE_GUARD_HOOK", text)
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_tools/hook.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_USAGE_MONITOR_HOOK", text)
         for forbidden in ("Command::new(", "updatedInput", "additionalContext", "remember"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+
+    def test_wrap_up_reminder_hook_only_adds_text_and_is_registered_for_claude_only(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-258).
+        plugin = REPOSITORY_ROOT / "harness/plugins/aigent-hive"
+        manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        command = "hive usage monitor remind --host claude --event PostToolBatch --stdin-json 2>/dev/null || true"
+        self.assertEqual(
+            manifest["hooks"]["PostToolBatch"],
+            [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}],
+        )
+        # Codex and Antigravity follow only after the real check of the previous app.
+        for other in (".codex-plugin/plugin.json", "hooks.json"):
+            with self.subTest(other=other):
+                self.assertNotIn("monitor remind", (plugin / other).read_text(encoding="utf-8"))
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_monitor/reminder.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_WRAP_UP_REMINDER", text)
+        for forbidden in (
+            '"decision"', '"permissionDecision', '"block"', '"deny"', '"continue":',
+            "terminationBehavior", "stopReason", "updatedInput", "Command::new(",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+
+    def test_session_title_hook_exists_for_claude_only_and_changes_only_the_title(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-263). OT-5: the Codex and
+        # Antigravity hook outputs have no session-name field, so neither host gets the hook.
+        plugin = REPOSITORY_ROOT / "harness/plugins/aigent-hive"
+        others = [path for path in plugin.rglob("*.json") if path != plugin / ".claude-plugin/plugin.json"]
+        self.assertIn(plugin / "hooks.json", others)
+        self.assertIn(plugin / ".codex-plugin/plugin.json", others)
+        for path in others:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.relative_to(plugin).as_posix()):
+                self.assertNotIn("title-hook", text)
+                self.assertNotIn("sessionTitle", text)
+        sources = sorted(
+            path.relative_to(REPOSITORY_ROOT).as_posix()
+            for path in (REPOSITORY_ROOT / "crates").rglob("*.rs")
+            if "sessionTitle" in path.read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            sources,
+            [
+                "crates/hive-cli/src/session/title_hook.rs",
+                "crates/hive-cli/src/session/title_hook_tests.rs",
+            ],
+        )
+        text = (REPOSITORY_ROOT / sources[0]).read_text(encoding="utf-8")
+        for forbidden in (
+            '"decision"', '"additionalContext"', '"continue"', "updatedInput", "transcript_path",
+            "std::fs", "Command::new(",
+        ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)
 
@@ -735,8 +791,8 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         }
         # Documented exception (OV170-076 S16): the rule reminder before the question tool.
         reminder = "hive knowledge rule-reminder --stdin-json 2>/dev/null || true"
-        # Documented exception (OV170-053 fix 3): the usage-guard stop hook on every tool.
-        usage = "hive usage-guard hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true"
+        # Documented exception (OV170-053 fix 3): the usage-monitor stop hook on every tool.
+        usage = "hive usage monitor hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true"
         handoff = "hive run auto-handoff hook --host claude --event Stop --stdin-json 2>/dev/null || true"
         for event, command in expected.items():
             with self.subTest(event=event):
@@ -752,6 +808,24 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         )
         self.assertEqual(hooks["PreToolUse"][1]["matcher"], "AskUserQuestion")
         self.assertEqual(hooks["PreToolUse"][2]["matcher"], "*")
+        # Documented exception (OV170-319): the answer to Hive's own rule 2 question.
+        self.assertEqual(
+            hooks["PostToolUse"],
+            [{"matcher": "AskUserQuestion", "hooks": [{
+                "type": "command",
+                "command": "hive workspace hook answer --stdin-json 2>/dev/null || true",
+                "timeout": 10,
+            }]}],
+        )
+        answer = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/answer.rs").read_text(encoding="utf-8")
+        # The agent writes the tool input, so an answer there never counts as the user's.
+        self.assertIn('input["tool_response"]["answers"]', answer)
+        for forbidden in (
+            '["tool_input"]["answers"]', "transcript_path", "permissionDecision", '"decision"',
+            "updatedToolOutput", "Command::new(", "std::fs",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, answer)
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
         self.assertIn("HIVE_WORKSPACE_GUARD", text)
         self.assertIn('"stop_hook_active"', text)

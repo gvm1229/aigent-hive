@@ -5,8 +5,8 @@ Use installed Hive policy; no source-local sensor, threshold, watcher or halt fo
 ## Scope and preflight
 
 - Authenticated projects: maximum global/project threshold. `hive-source.json`: global policy,
-  explicit host, digest-keyed runtime in authenticated user root. Other folders: no usage
-  controls, markers or configuration.
+  explicit host, digest-keyed runtime in authenticated user root. Other folders: the user-wide
+  policy, user-root runtime only, no files in the folder.
 - Apply explicit controls first; source thresholds use `hive usage threshold --user-root`.
 - Bind the exact current host session/process once before edits, delegation or automatic
   dispatch/loops (not simple questions or read-only audits). Never invent, reuse, persist or

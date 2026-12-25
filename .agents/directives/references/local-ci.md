@@ -4,7 +4,7 @@
   (maintainer, 2026-12-23). Track each as one GitHub issue with that label, exact steps and what it
   blocks; a task that needs both computers is two issues.
 - Everyday CI has no macOS job: GitHub is short of Apple silicon runners and jobs waited for hours.
-  Merges to `develop` need the Windows and Linux checks and never wait for a Mac.
+  Merges to `develop` need the fast checks and never wait for a Mac.
 - Nothing starts work on the maintainer's Mac: no self-hosted runner, schedule or trigger. The
   maintainer opens a Claude session there; that request approves the listed `local-mac` checks.
   Changing the Mac's real settings or installing there still follows [05](../05-security-safety.md).

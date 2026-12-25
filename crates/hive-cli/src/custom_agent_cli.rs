@@ -15,6 +15,7 @@ use hive_core::custom_agent::{
     resolve_profiles, route_profile, AgentPermission, AgentScope, CustomAgentProfile,
     HostAgentMapping, HostModelCatalog, HostOrchestrationCapability, RuntimeAttestation,
 };
+use hive_core::host_requirements::{minimum, version_text, Host, HostFeature, Surface};
 use hive_core::judge_auth::{JudgeAttestation, JudgeTrustRoot};
 use hive_core::validate_json_schema;
 use hive_core::{ensure_consumer_target, sha256_digest};
@@ -654,7 +655,7 @@ fn recommended_request(purpose: &str, scope: AgentScope) -> Result<CreationReque
                 HostAgentMapping {
                     model: "gpt-5.6-terra".to_owned(),
                     effort: hive_core::custom_agent::AgentEffort::High,
-                    minimum_version: "0.147.0".to_owned(),
+                    minimum_version: agent_minimum(Host::Codex),
                 },
             ),
             (
@@ -662,11 +663,16 @@ fn recommended_request(purpose: &str, scope: AgentScope) -> Result<CreationReque
                 HostAgentMapping {
                     model: "claude-sonnet-5".to_owned(),
                     effort: hive_core::custom_agent::AgentEffort::High,
-                    minimum_version: "2.1.163".to_owned(),
+                    minimum_version: agent_minimum(Host::Claude),
                 },
             ),
         ]),
     })
+}
+
+/// The first version of `host` that runs custom agents.
+fn agent_minimum(host: Host) -> String {
+    version_text(minimum(host, Surface::Terminal, HostFeature::CustomAgents))
 }
 
 fn revised_recommendation_request(

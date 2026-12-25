@@ -49,7 +49,12 @@ pub(crate) fn machine_protocol(arguments: &[String]) -> bool {
             | (Some("policy" | "workspace"), Some("hook"))
             | (Some("usage"), Some("capture" | "statusline"))
             | (Some("discord"), Some("inbound"))
-    )
+    ) || (first == Some("usage")
+        && second == Some("monitor")
+        && matches!(
+            arguments.get(2).map(String::as_str),
+            Some("remind" | "hook")
+        ))
 }
 
 /// Scans, validations, previews and dry runs list paths that would change, not paths that did.
@@ -79,6 +84,12 @@ pub(crate) fn emit_if_human(result: &impl Serialize) -> bool {
         let mut value = value;
         crate::notice::decorate(&mut value, &options.family);
         println!("{}", render(&value, options.language, &options.family));
+        if let Some(line) = crate::knowledge::index_state::human_line(
+            &value["data"],
+            options.language == InterfaceLanguage::Ko,
+        ) {
+            println!("\n{line}");
+        }
         // What Hades removed on its own before this command (self-cleanup).
         if let Some(text) = crate::cleanup::take_automatic().and_then(|outcome| {
             crate::cleanup::notice_text(&outcome, options.language == InterfaceLanguage::Ko)
@@ -132,6 +143,9 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         if let Some(text) = crate::session::overclock_human(value, korean) {
             return text;
         }
+    }
+    if let Some(text) = crate::knowledge::cloud_human(value, korean) {
+        return text;
     }
     if failed {
         let failure = failure(value, language, &ko, family);
@@ -194,6 +208,12 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         };
         write!(output, "\n{line}").expect("formatting a String");
     }
+    // What to do now with the usage that is left (OV170-257).
+    if let Some(advice) = data["auto_notice"].as_str().filter(|_| family == "usage") {
+        if !output.contains(advice) {
+            write!(output, "\n{advice}").expect("formatting a String");
+        }
+    }
     output = with_roster_notices(output, value, language, family);
     if notice.is_none() && !value["changed_paths"].as_array().is_none_or(Vec::is_empty) {
         output.push_str(&if planned_only(value, data) {
@@ -213,6 +233,15 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     match family_details(action, value, data, language) {
         Some(text) => output.push_str(&text),
         None => details(&in_host_direction(data, false), language, &mut output, 0),
+    }
+    // `hive doctor` always shows every host version and what each feature needs (OV170-248).
+    for line in data["host_versions"]["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        write!(output, "\n- {line}").expect("formatting a String");
     }
     if let Some(next) = value["next_action"]
         .as_str()
@@ -243,6 +272,13 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
             "\n다음 단계: 삭제 예정 파일을 확인하고, 삭제를 원할 때 --dry-run을 --confirm으로 바꾸세요.",
             "\nNext: inspect the proposed files. To approve removal, replace --dry-run with --confirm."));
     }
+    // The ticket is shown only once, so it leads the output where cut lines cannot lose it.
+    if value["code"] == "hive.slot-claimed" {
+        if let Some(ticket) = data["ticket"].as_str() {
+            let label = choose(language, "예약표", "Ticket");
+            output = format!("{label}: {ticket}\n{output}");
+        }
+    }
     output
 }
 
@@ -267,14 +303,18 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
         return Some(choose(
             language,
             &if direction == "used" {
-                format!("{host}: {unit}이 {value}% 이상이면 작업을 중단하도록 설정했습니다.")
+                format!(
+                    "{host}: {unit}이 {value}% 이상이면 알리고 자동 작업을 새로 시작하지 않습니다."
+                )
             } else {
-                format!("{host}: {unit}이 {value}% 이하이면 작업을 중단하도록 설정했습니다.")
+                format!(
+                    "{host}: {unit}이 {value}% 이하이면 알리고 자동 작업을 새로 시작하지 않습니다."
+                )
             },
             &if direction == "used" {
-                format!("Set {host} to stop work at {value}% {english_unit} or more.")
+                format!("Set the {host} threshold to {value}% {english_unit} or more.")
             } else {
-                format!("Set {host} to stop work at {value}% {english_unit} or less.")
+                format!("Set the {host} threshold to {value}% {english_unit} or less.")
             },
         ));
     }
@@ -283,7 +323,7 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
             language,
             &format!("확인 완료. 남은 사용량 기준은 이미 {after}%입니다. 변경한 설정이 없습니다."),
             &format!(
-                "Success. Hive usage guard threshold is already {after}%. No settings changed."
+                "Success. Hive usage monitor threshold is already {after}%. No settings changed."
             ),
         )
     } else {
@@ -291,17 +331,17 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
         choose(
             language,
             &format!("변경 완료. 남은 사용량 기준을 {before}%에서 {after}%로 바꿨습니다."),
-            &format!("Success. Hive usage guard threshold {direction} from {before}% to {after}%."),
+            &format!(
+                "Success. Hive usage monitor threshold {direction} from {before}% to {after}%."
+            ),
         )
     };
     // The stored number counts down; say what it means on Claude's screen, which counts up.
     let claude_stop = 100_u64.saturating_sub(after);
     text.push_str(&choose(
         language,
-        &format!("\nClaude 화면 기준: {claude_stop}% 사용에서 작업 중단"),
-        &format!(
-            "\nThat is {after}% remaining; on Claude's screen, work stops at {claude_stop}% used."
-        ),
+        &format!("\nClaude 화면 기준: {claude_stop}% 사용"),
+        &format!("\nThat is {after}% remaining; on Claude's screen, that is {claude_stop}% used."),
     ));
     if let Some(scope) = data["scope"]
         .as_str()
@@ -319,8 +359,8 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
         ));
         text.push_str(&choose(
             language,
-            "\n기준 보호가 켜져 있을 때 전역과 프로젝트 중 더 높은 남은 사용량 기준을 적용합니다.",
-            "\nWhen threshold protection is enabled, it uses the higher of the global and project thresholds.",
+            "\n기준 확인이 켜져 있을 때 전역과 프로젝트 중 더 높은 남은 사용량 기준을 적용합니다.",
+            "\nWhen the threshold check is on, it uses the higher of the global and project thresholds.",
         ));
     }
     if data["session_recheck_required"] == true {
@@ -348,7 +388,7 @@ mod usage_direction_tests {
         .unwrap();
         assert_eq!(
             message,
-            "claude: 사용한 양이 96% 이상이면 작업을 중단하도록 설정했습니다."
+            "claude: 사용한 양이 96% 이상이면 알리고 자동 작업을 새로 시작하지 않습니다."
         );
         let codex = threshold_message(
             &json!({"host":"codex","native_direction":"remaining","native_threshold":4,
@@ -356,16 +396,13 @@ mod usage_direction_tests {
             InterfaceLanguage::En,
         )
         .unwrap();
-        assert_eq!(codex, "Set codex to stop work at 4% remaining or less.");
+        assert_eq!(codex, "Set the codex threshold to 4% remaining or less.");
     }
 
     #[test]
-    fn usage_stops_never_advise_fixing_the_input() {
+    fn held_back_work_never_advises_fixing_the_input() {
         for code in [
             "hive.usage-limited",
-            "hive.usage-quota-exhausted",
-            "hive.usage-reset",
-            "hive.usage-session-halted",
             "hive.usage-unknown",
             "hive.usage-observation-unavailable",
         ] {
@@ -390,7 +427,7 @@ mod usage_direction_tests {
             message.contains("남은 사용량 기준을 10%에서 4%"),
             "{message}"
         );
-        assert!(message.contains("96% 사용에서 작업 중단"), "{message}");
+        assert!(message.contains("Claude 화면 기준: 96% 사용"), "{message}");
     }
 }
 
@@ -411,24 +448,16 @@ fn sentence(message: &str) -> String {
     text
 }
 
-/// A usage stop is not an input error, so it never advises fixing the input (OV160-024).
+/// Held-back automatic work is not an input error, so it never advises fixing the input (OV160-024).
 fn usage_next_step(code: &str, language: InterfaceLanguage) -> Option<String> {
     let (ko, en) = match code {
-        "hive.usage-limited" | "hive.usage-quota-exhausted" => (
-            "사용량이 초기화되거나 기준 안으로 돌아온 뒤 새 요청을 보내세요.",
-            "Send a new request after usage resets or returns within the threshold.",
-        ),
-        "hive.usage-reset" => (
-            "사용량 초기화를 감지해 멈췄습니다. 계속하려면 새 요청을 보내세요.",
-            "Work stopped after a detected usage reset. Send a new request to continue.",
-        ),
-        "hive.usage-session-halted" => (
-            "새 요청에서 사용량 사전 확인을 다시 실행하세요. 같은 조회를 반복해도 중단은 풀리지 않습니다.",
-            "Run the usage preflight again in a new request. Repeating this check does not clear the stop.",
+        "hive.usage-limited" => (
+            "사용량이 초기화되거나 기준 안으로 돌아온 뒤 자동 작업을 다시 시작하세요.",
+            "Start automatic work again after usage resets or returns within the threshold.",
         ),
         "hive.usage-unknown" | "hive.usage-observation-unavailable" => (
-            "사용량 측정을 먼저 복구하세요. 측정 없이 같은 요청을 반복하면 다시 멈춥니다.",
-            "Restore the usage measurement first. Repeating the request without one stops again.",
+            "자동 작업을 시작하려면 사용량 측정을 먼저 복구하세요.",
+            "Restore the usage measurement first to start automatic work.",
         ),
         _ => return None,
     };
@@ -746,11 +775,9 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
     let (ko, en) = match key {
         "enabled" => ("사용 여부", "Enabled"),
         "active" => ("실제 동작 여부", "Active"),
-        "guard_enabled" => ("일반 사용량 보호", "General usage protection"),
-        // Distinct from the saved switch: whether protection is actually being applied now.
-        "enforcement_enabled" => ("사용량 보호 적용 중", "Usage protection applied now"),
-        "quota_reset_guard_enabled" => ("사용량 초기화 보호", "Usage reset protection"),
-        "zero_quota_guard_enabled" => ("사용량 소진 보호", "Zero-quota protection"),
+        "threshold_enabled" => ("남은 사용량 기준 확인", "Threshold check"),
+        // Distinct from the saved switch: whether the threshold is actually being applied now.
+        "monitor_enabled" => ("사용량 모니터 적용 중", "Usage monitor applied now"),
         "mode" => ("동작", "Mode"),
         "candidates" => ("대상 후보", "Candidates"),
         "removed" => ("제거한 항목", "Removed items"),
@@ -763,8 +790,8 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "remaining_percent" => ("남은 사용량(%)", "Remaining usage (%)"),
         "threshold_remaining_percent" => ("남은 사용량 기준(%)", "Remaining usage threshold (%)"),
         "threshold_used_percent" => (
-            "작업을 멈추는 사용한 양(%)",
-            "Used percentage that stops work (%)",
+            "기준이 되는 사용한 양(%)",
+            "Used percentage at the threshold (%)",
         ),
         "used_percent" => ("사용한 양(%)", "Used (%)"),
         "backup" | "recovery_backup" | "preinstall_backup" => ("백업 위치", "Backup location"),
@@ -787,9 +814,9 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "to_version" => ("갱신 버전", "Updated version"),
         "previous" | "before" => ("변경 전", "Before"),
         "current" | "after" => ("변경 후", "After"),
-        "controller_state" => ("감시 실행 상태", "Monitor process state"),
-        "controller_alive" => ("감시 실행 중", "Monitor process running"),
-        "monitoring_verified" => ("실제 감시 확인", "Monitoring verified"),
+        "controller_state" => ("백그라운드 측정 상태", "Background measurement state"),
+        "controller_alive" => ("백그라운드 측정 실행 중", "Background measurement running"),
+        "monitoring_verified" => ("실제 측정 확인", "Measurement verified"),
         "saved_enabled" | "verified_saved_selection" => {
             ("저장된 사용 선택", "Saved enabled selection")
         }

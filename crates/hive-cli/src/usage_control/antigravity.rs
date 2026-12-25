@@ -6,7 +6,9 @@ use super::{
     MAX_CONTROL_BYTES,
 };
 use crate::usage::{self, NormalizedSnapshot, NormalizedWindow, SensorError};
+use hive_core::host_requirements::{ceiling, minimum, Host, HostFeature, HostVersion, Surface};
 use hive_core::sha256_digest;
+use hive_core::usage_policy::relay::MAX_FUTURE_SKEW_SECONDS;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -14,8 +16,12 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MIN_VERSION: (u64, u64, u64) = (1, 1, 18);
-const MAX_VERSION: (u64, u64, u64) = (3, 0, 0);
+const MIN_VERSION: HostVersion = minimum(
+    Host::Antigravity,
+    Surface::Terminal,
+    HostFeature::UsageMeasurement,
+);
+const MAX_VERSION: HostVersion = ceiling(Host::Antigravity);
 const POOLS: [&str; 4] = ["gemini-5h", "3p-5h", "gemini-weekly", "3p-weekly"];
 const MAX_AGE: u64 = 120;
 
@@ -47,6 +53,9 @@ struct Capture {
     account_digest: String,
     received_at: u64,
     received_at_millis: u128,
+    /// When the values were measured; absent in a record from before OV170-329.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured_at: Option<u64>,
     expires_at: u64,
     pools: BTreeMap<String, StoredBucket>,
 }
@@ -117,7 +126,7 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
         );
     }
     // Fail closed when every known pool is absent or unused: an empty capture would carry no quota
-    // window, and the usage guard must not read "no windows" as "nothing is limited".
+    // window, and the usage monitor must not read "no windows" as "nothing is limited".
     if pools.is_empty() {
         return Err(SensorError::WrongWindows);
     }
@@ -135,6 +144,7 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
         account_digest: sha256_digest(email.as_bytes()),
         received_at: now,
         received_at_millis: millis,
+        measured_at: None,
         expires_at,
         pools,
     })
@@ -154,7 +164,7 @@ fn path(session_digest: &str) -> Result<PathBuf, AdapterError> {
         ));
     }
     Ok(PathBuf::from(format!(
-        ".hive/runtime/usage-guard/antigravity/{}.json",
+        ".hive/runtime/usage-readings/antigravity/{}.json",
         &session_digest[7..]
     )))
 }
@@ -162,7 +172,7 @@ fn path(session_digest: &str) -> Result<PathBuf, AdapterError> {
 fn capture_path_for(binding: &SessionBinding) -> Result<PathBuf, AdapterError> {
     let relative = path(&binding.session_digest)?;
     Ok(match binding.runtime_scope.as_deref() {
-        Some(scope) => Path::new(".hive/runtime/usage-guard/targets")
+        Some(scope) => Path::new(".hive/runtime/usage-readings/targets")
             .join(scope.strip_prefix("sha256:").unwrap_or(scope))
             .join("antigravity")
             .join(relative.file_name().expect("capture file name")),
@@ -196,7 +206,7 @@ pub(super) fn capture_bytes(
     }
     let input: Input = serde_json::from_value(value)
         .map_err(|_| AdapterError::Input("missing Antigravity status fields".to_owned()))?;
-    let tool_root = record_tool_reading(arguments, &input);
+    let (tool_root, measured_at) = record_tool_reading(arguments, &input);
     let target_path = capture_target_path(arguments, &input)?;
     let inspected = PinnedTarget::open_usage(&target_path)?;
     let Some((runtime, global_runtime)) =
@@ -219,8 +229,9 @@ pub(super) fn capture_bytes(
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| AdapterError::Input("invalid capture clock".to_owned()))?;
-    let captured = normalize(&input, time.as_secs(), time.as_millis())
+    let mut captured = normalize(&input, time.as_secs(), time.as_millis())
         .map_err(|error| AdapterError::Input(format!("Antigravity capture rejected: {error}")))?;
+    captured.measured_at = measured_at;
     let binding = bind_runtime_session(
         &ParsedBinding {
             session_id: input.conversation_id.clone(),
@@ -354,22 +365,42 @@ fn capture_target_path(
     }
 }
 
-/// OV170-053 fix 3: store the per-tool guard's user-level Antigravity reading and notify on a
-/// crossing. Returns the user root it used.
-fn record_tool_reading(arguments: &CaptureArguments, input: &Input) -> Option<PathBuf> {
-    let root = arguments
+/// OV170-053 fix 3: store the per-tool user-level Antigravity reading and notify on a
+/// crossing. Returns the user root it used and when the value was measured.
+fn record_tool_reading(
+    arguments: &CaptureArguments,
+    input: &Input,
+) -> (Option<PathBuf>, Option<u64>) {
+    let Some(root) = arguments
         .user_root
         .clone()
-        .or_else(|| crate::user_install::resolve_user_root_path().ok())?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())
+    else {
+        return (None, None);
+    };
+    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return (None, None);
+    };
+    let mut measured_at = None;
     if supported_version(&input.version) {
-        if let Some(reading) =
-            crate::usage_guard_tools::reading::from_antigravity_quota(&input.quota, now.as_secs())
+        if let Some(mut reading) =
+            crate::usage_tools::reading::from_antigravity_quota(&input.quota, now.as_secs())
+                .filter(|_| super::host_selected(Some(&root), "antigravity"))
         {
-            crate::usage_guard_tools::record_reading_and_notify(&root, &reading);
+            // The payload names no measuring time and no API time (OV170-332).
+            reading.observed_at_unix_seconds = crate::usage_tools::measured::observed_at(
+                &root,
+                "antigravity",
+                &input.conversation_id,
+                crate::usage_tools::measured::SessionClock::default(),
+                &reading.limits,
+                u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
+            );
+            measured_at = Some(reading.observed_at_unix_seconds);
+            crate::usage_tools::record_reading_and_notify(&root, &reading);
         }
     }
-    Some(root)
+    (Some(root), measured_at)
 }
 
 fn keep_seen_pools(
@@ -393,7 +424,7 @@ fn keep_seen_pools(
 
 /// A pool this session already reported as used must keep appearing. A plan that lacks a pool
 /// never reports it, so one that vanishes mid-session (for example an exhausted third-party pool
-/// Antigravity starts hiding) must not lift the guard (OV170-065).
+/// Antigravity starts hiding) must not lift the limit (OV170-065).
 fn drops_a_seen_pool(existing: &Capture, input: &Input) -> bool {
     existing
         .pools
@@ -450,7 +481,7 @@ fn snapshot(
         .fold(c.received_at.saturating_add(MAX_AGE), |a, b| {
             a.min(b.resets_at)
         });
-    if c.received_at > now.saturating_add(5)
+    if c.received_at > now.saturating_add(MAX_FUTURE_SKEW_SECONDS)
         || c.received_at_millis / 1000 != u128::from(c.received_at)
         || now >= c.expires_at
         || c.expires_at != expected_expiry
@@ -482,7 +513,7 @@ fn snapshot(
         sensor_version: c.sensor_version,
         provider: "antigravity".to_owned(),
         account_digest: c.account_digest,
-        measured_at: c.received_at,
+        measured_at: c.measured_at.unwrap_or(c.received_at).min(c.received_at),
         expires_at: c.expires_at,
         source_confidence: "local".to_owned(),
         windows,

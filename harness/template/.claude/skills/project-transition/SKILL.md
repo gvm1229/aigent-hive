@@ -27,6 +27,10 @@ Migration is a constrained `hive update` path, not a general code or data migrat
    approvals, role/run state, and foreign bytes remain preserved.
 6. Require SQLite rebuild from canonical source; never migrate or restore a database file.
 
+7. When a command names `hive.project-repair-needed`, or a project's earlier upgrade stopped
+   part-way, repair it first with the "Stopped upgrade repair" steps of `project-refresh`, then
+   continue here.
+
 ## Boundaries
 
 - Never calculate, suggest as approved, or silently advance a major version.

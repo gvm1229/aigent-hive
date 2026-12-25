@@ -110,7 +110,7 @@ time, signature 또는 qualified provenance.
 - Corrupt·ambiguous head: 별도 인증된 `EMERGENCY-CANCEL.toml` exclusive intent
 - Emergency 승격: predecessor 복구 → intent 검증 → 정상 cancel event publish → head CAS →
   `CONTROL.md` materialize → promoted digest 기록·exact cleanup
-- Status·cancel·recover·usage guard: scheduler lock·derived index·selected pointer 비의존
+- Status·cancel·recover·usage monitor: scheduler lock·derived index·selected pointer 비의존
 
 ## Lease·scheduler
 

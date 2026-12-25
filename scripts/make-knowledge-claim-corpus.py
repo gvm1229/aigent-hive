@@ -116,7 +116,7 @@ def initialize(home: Path) -> None:
         "wiki": {"enabled": True, "language": "both"},
         "profile": {"contexts": ["web-developer"]}, "persona": {"id": "balanced"},
         "selected_hosts": ["codex", "claude", "antigravity"], "skills": {"mode": "all"},
-        "usage_guard": {"enabled": True, "stop_remaining_percent": 20,
+        "usage_monitor": {"enabled": True, "threshold_remaining_percent": 20,
                         "codexbar_fallback_enabled": True, "discord": {"enabled": False}},
     }), encoding="utf-8", newline="\n")
     (home / ".hive/knowledge/Wiki").mkdir(parents=True)
@@ -262,4 +262,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))

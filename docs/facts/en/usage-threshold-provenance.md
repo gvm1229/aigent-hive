@@ -9,11 +9,11 @@ summary: "0.14.0 changes the threshold without reconciling its declaration recor
 tags: [preferences, setup, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:parse_and_validate_config_inner#sha256:c1700c7461a65bb148a8e079ddf545cf5456aadae72315cc946b8e66eca86339"
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:set_operational_usage_threshold#sha256:702a6af460262a3cb2d4b327fd07914fc1f4e770329807666973803d95e847ff"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:19c1b433e0f823668550e5b6c9488b6721053c81d79b1bf1a422d53a818d362c"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:parse_and_validate_config_inner#sha256:00d30b38c676765c9b45f1d195dae77a83785fae55e6e50feb4206785afd54c7"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:set_operational_usage_threshold#sha256:9617cb4c90e7abe9698ba8656b01fa29ba9522e4725504ffa90e9a44599bea8f"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:2d1fea50fb62354572463b22618bbb6b568fe94b0eadb5d5e8d411b68a7d3894"
   - "repo:docs/research/usage-threshold-provenance-0.14.0/reproduce.py#sha256:5460ffb967d9381497534988fd6b20f2f89b9faff8c6fa5f2f220df8fd5128c5"
-links: [usage-guard-thresholds]
+links: [usage-thresholds]
 reviewed_revision: "git:dd581c30013516a6649e74e3c0d80bf7d46cb278"
 status: active
 ---

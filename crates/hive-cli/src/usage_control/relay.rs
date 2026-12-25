@@ -14,10 +14,11 @@ use super::{
 };
 use crate::run::{portable_relative_path, AdapterError, PinnedTarget};
 use crate::usage;
+use crate::usage_tools::reading::REFILL_POINTS;
 use crate::{ActionResult, Evidence};
 use hive_core::session_context::{desktop_reading, ContextReading, ContextSource};
 use hive_core::sha256_digest;
-use hive_core::usage_guard::relay::{
+use hive_core::usage_policy::relay::{
     cap_slots, check_relay_regression, relay_is_fresh, MeasurementTrust, RelayedWindowUse,
     DEFAULT_RELAYED_MAX_SLOTS, LOCAL_MAX_SLOTS, RELAY_MAX_AGE_SECONDS,
 };
@@ -31,7 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const SCHEMA_UNKNOWN: &str = "hive.usage-relay-schema-unknown";
 /// The session's only measurement is relayed and no relay arrived in the last 120 seconds.
 pub(crate) const RELAY_REQUIRED: &str = "hive.usage-relay-required";
-pub(super) const SESSION_MISMATCH: &str = "hive.usage-relay-session-mismatch";
+pub(crate) const SESSION_MISMATCH: &str = "hive.usage-relay-session-mismatch";
 const REGRESSION: &str = "hive.usage-relay-regression";
 const RECORDED: &str = "hive.usage-relay-recorded";
 const CURRENT: &str = "hive.usage-relay-current";
@@ -91,7 +92,7 @@ struct WindowWire {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExtraUsageWire {
-    #[allow(dead_code)]
+    /// Kept only in the per-tool reading, for the wrap-up reminder (OV170-258).
     enabled: bool,
     #[serde(default)]
     #[allow(dead_code)]
@@ -190,6 +191,8 @@ impl RelayedWindow {
 
 #[derive(Debug, PartialEq)]
 struct Validated {
+    /// `plan.extraUsage.enabled`; absent when the answer does not say.
+    paid_usage_on: Option<bool>,
     plan_status: &'static str,
     note: Option<String>,
     windows: Vec<RelayedWindow>,
@@ -213,6 +216,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
     if let Some(plan) = &answer.plan.plan {
         bounded_text(plan, 64, "plan name")?;
     }
+    let paid_usage_on = answer.plan.extra_usage.as_ref().map(|extra| extra.enabled);
     if let Some(extra) = &answer.plan.extra_usage {
         if let Some(currency) = &extra.currency {
             bounded_text(currency, 16, "extraUsage currency")?;
@@ -252,6 +256,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
             return Err(format!("plan status `{plan_status}` carries limit windows"));
         }
         return Ok(Validated {
+            paid_usage_on,
             plan_status,
             note,
             windows: Vec::new(),
@@ -273,6 +278,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
         return Err("the answer has neither the 5-hour nor the weekly limit".to_owned());
     }
     Ok(Validated {
+        paid_usage_on,
         plan_status,
         note,
         windows: normalized,
@@ -463,7 +469,20 @@ fn locate(arguments: &RelayArguments) -> Result<Option<Located>, AdapterError> {
         &mut scope,
     )?
     else {
-        return Ok(None);
+        // A folder that is not a Hive project keeps the value with the session (OV170-318).
+        let user_root = arguments.user_root.as_deref();
+        if !super::host_selected(user_root, "claude") {
+            return Ok(None);
+        }
+        let binding = super::bind_session(&arguments.binding, "claude");
+        let relative = relay_path_for(&binding)?;
+        return Ok(
+            super::session_store(user_root, &binding).map(|(runtime, binding)| Located {
+                runtime,
+                binding,
+                relative,
+            }),
+        );
     };
     let binding = super::bind_runtime_session(
         &arguments.binding,
@@ -569,11 +588,30 @@ fn relay_bytes(
         now_millis,
         |old| old.received_at_unix_millis,
     )?;
+    // The same value under the session alone, so a check of another folder finds it (OV170-318).
+    if let Some((store, binding)) =
+        super::session_store(arguments.user_root.as_deref(), &located.binding)
+    {
+        if super::host_selected(arguments.user_root.as_deref(), "claude") {
+            let _ = publish_capture::<RelayRecord>(
+                &store,
+                &relay_path_for(&binding)?,
+                &desired,
+                now_millis,
+                |old| old.received_at_unix_millis,
+            );
+        }
+    }
     if record.plan_status == "ok" {
         if let Some(user_root) = arguments.user_root.as_deref() {
             // OV170-234: the host hook reads only the per-tool reading of the user root. A
             // failed write leaves the hook at "unknown", which never stops work.
-            let _ = crate::usage_guard_tools::reading::write(user_root, &hook_reading(&record));
+            let mut reading = hook_reading(&record, validated.paid_usage_on);
+            if let Some(config) = crate::usage_tools::load_config(user_root) {
+                reading =
+                    crate::usage_tools::with_omitted_crossings(&config, user_root, &reading, now);
+            }
+            let _ = crate::usage_tools::reading::write(user_root, &reading, now);
         }
     }
     let mut result = recorded_result(&record, &located.relative, changed, &desired);
@@ -585,9 +623,12 @@ fn relay_bytes(
 
 /// The host hook's reading of a relay: the 5-hour and all-models weekly limits in remaining
 /// percent. A 5-hour limit before its start is full with no reset; per-model limits stay out.
-fn hook_reading(record: &RelayRecord) -> crate::usage_guard_tools::reading::ToolReading {
-    use crate::usage_guard_tools::reading::{Limit, ToolReading};
-    record.windows.iter().fold(
+fn hook_reading(
+    record: &RelayRecord,
+    paid_usage_on: Option<bool>,
+) -> crate::usage_tools::reading::ToolReading {
+    use crate::usage_tools::reading::{Limit, ToolReading};
+    let mut reading = record.windows.iter().fold(
         ToolReading::new("claude", SOURCE, record.received_at_unix_seconds),
         |reading, window| {
             let limit = match (window.name.as_str(), &window.model) {
@@ -601,7 +642,9 @@ fn hook_reading(record: &RelayRecord) -> crate::usage_guard_tools::reading::Tool
                 window.resets_at_unix_seconds.unwrap_or(0),
             )
         },
-    )
+    );
+    reading.paid_usage_on = paid_usage_on;
+    reading
 }
 
 /// OV170-180: keep the answer's `context` for its session beside the slot record. Display only;
@@ -830,13 +873,19 @@ pub(super) fn combine(
             // The status line has no per-model limits; the relay's stand (OV170-168).
             local.model_windows = relayed.model_windows;
             local.model_windows_read = relayed.model_windows_read;
+            let earlier = relayed.measured_at < local.measured_at;
             for window in &mut local.windows {
                 if let Some(other) = relayed
                     .windows
                     .iter()
                     .find(|other| other.name == window.name)
+                    // A relay from before a refill says nothing about now (OV170-329).
+                    .filter(|other| {
+                        !earlier
+                            || window.remaining_percent - other.remaining_percent < REFILL_POINTS
+                    })
                 {
-                    let combined = hive_core::usage_guard::relay::combine_remaining(
+                    let combined = hive_core::usage_policy::relay::combine_remaining(
                         Some(window.remaining_percent),
                         Some(other.remaining_percent),
                     )
@@ -909,8 +958,8 @@ pub(crate) fn slot_admission(
 
 pub(super) fn relayed_max_slots(user_root: Option<&Path>) -> u8 {
     user_root
-        .and_then(crate::usage_guard_tools::load_config)
-        .and_then(|config| config.usage_guard.relayed_max_slots)
+        .and_then(crate::usage_tools::load_config)
+        .and_then(|config| config.usage_monitor.relayed_max_slots)
         .unwrap_or(DEFAULT_RELAYED_MAX_SLOTS)
 }
 
@@ -961,9 +1010,17 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
 
 // ---- Results ----
 
-/// How an agent relays a measurement. Only a refused slot reservation (`hive session slot
-/// claim`) tells an agent to do this (OV170-240); every other result just reports.
-pub(crate) const RELAY_STEPS: &str = "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json`, then retry";
+/// How an agent relays a measurement, as a command that works from any folder (OV170-318). Only
+/// a slot reservation (`hive session slot claim`) made without a usable measurement suggests this,
+/// and only in the desktop app, which has the tool (OV170-240, OV170-329). Nothing waits for it.
+pub(crate) fn relay_steps(session_id: &str, process_id: u32, user_root: Option<&Path>) -> String {
+    let user_root = user_root.map_or_else(String::new, |root| {
+        format!(" --user-root \"{}\"", root.display())
+    });
+    format!(
+        "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id {session_id} --process-id {process_id} --stdin-json{user_root}`"
+    )
+}
 
 fn schema_unknown(reason: &str) -> ActionResult {
     ActionResult {
@@ -1011,7 +1068,7 @@ fn session_mismatch(binding: &SessionBinding) -> ActionResult {
 
 fn regression_result(
     binding: &SessionBinding,
-    regression: &hive_core::usage_guard::relay::RelayRegression,
+    regression: &hive_core::usage_policy::relay::RelayRegression,
 ) -> ActionResult {
     ActionResult {
         schema_version: 1,
@@ -1045,12 +1102,13 @@ fn relay_required(binding: &SessionBinding) -> ActionResult {
         status: "blocked",
         exit_code: 3,
         code: RELAY_REQUIRED,
-        message: "this session has no local usage measurement and no relay from the last 120 seconds; automatic work cannot reserve a slot".to_owned(),
+        message:
+            "this session has no local usage measurement and no relay from the last 120 seconds"
+                .to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "nothing to do now; a slot reservation that needs a measurement says how to get one"
-                .to_owned(),
+            "nothing to do now; automatic work goes on without a measurement".to_owned(),
         ),
         data: Some(json!({
             "session_id_digest": binding.session_digest,
@@ -1086,6 +1144,26 @@ pub(crate) fn relay_answer_for_test(
     used: (u8, u8),
     now: u64,
 ) -> ActionResult {
+    relay_answer_until_for_test(
+        target,
+        user_root,
+        session,
+        process_id,
+        used,
+        (now, now + 3_600),
+    )
+}
+
+/// [`relay_answer_for_test`] with the time and the reset of both limits.
+#[cfg(test)]
+pub(crate) fn relay_answer_until_for_test(
+    target: &Path,
+    user_root: &Path,
+    session: &str,
+    process_id: u32,
+    used: (u8, u8),
+    (now, reset): (u64, u64),
+) -> ActionResult {
     let arguments = RelayArguments {
         target: target.to_path_buf(),
         binding: ParsedBinding {
@@ -1096,7 +1174,7 @@ pub(crate) fn relay_answer_for_test(
     };
     relay_bytes(
         &arguments,
-        &tests::answer(used.0, used.1, now + 3_600),
+        &tests::answer(used.0, used.1, reset),
         now,
         u128::from(now) * 1000,
     )

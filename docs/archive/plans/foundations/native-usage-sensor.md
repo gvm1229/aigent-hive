@@ -72,7 +72,7 @@ Pre-1.0 deferred `NUS-020`: 실제 Claude Pro/Max host의 5-hour·7-day parity,
 
 ## 4. Source·shipping integration
 
-- [x] [NUS-007] Source Python `hive-usage-guard`와 shipping Rust `hive usage`에
+- [x] [NUS-007] Source Python `hive-usage-monitor`와 shipping Rust `hive usage`에
   `active-host native → CodexBar` 순서 적용, 기존 threshold·history·halt·permit 보존
 - [x] [NUS-008] Native unavailable·unsupported·malformed일 때만 CodexBar fallback,
   native quota limited 상태에서는 fallback 우회 금지

@@ -1,7 +1,7 @@
 # 04. Plans, knowledge and closure
 
 `docs/state/` holds `CURRENT.md`, `PLAN.md`, `HANDOFF.md` and `BACKLOG.md` (the only postponed-work list).
-Canonical active plans: docs/state/PLAN.md (goals, completion index, links/order; no checkboxes),
+Canonical active plans: docs/state/PLAN.md (goals, links/order; no checkboxes or counts),
 concern-owned fragments (unique criterion IDs), docs/state/CURRENT.md (evidence, blockers, unrun
 checks, next work). Plan fragments stay below 32KiB; root `PLAN.md` and `CURRENT.md` stay below
 8KiB. Archive chronology; backlog/archive do not count toward completion. Count each acceptance
@@ -10,7 +10,7 @@ assertion once.
 Durable maintainer rules for repo agent behavior belong in `.agents/directives/`, or the owning plan for plan-scoped rules; never only in host-private memory (maintainer, 2026-11-12).
 
 Save plans before execution unless explicitly waived and no other rule requires one. Update the
-completion index at each transition; completion needs fresh evidence. Mark unsupported acceptance
+item's state line at each transition; completion needs fresh evidence. Mark unsupported acceptance
 deferred. Material plan changes update CURRENT and owning ADR. Implementers follow saved owning
 steps/dependencies/evidence, not private planner reasoning. During parallel worker PRs, the
 orchestrator decides shared `PLAN.md`/`CURRENT.md` updates and the documentation worker writes them

@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # `labeled` starts the full run when the label full-ci is added (OV170-301).
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
@@ -13,63 +15,134 @@ permissions:
 # Tests must not depend on the default browser of the runner (OV170-022).
 env:
   HIVE_BROWSER_DETECT: "off"
+  # Swatinem/rust-cache keys include variables like this one, but not the profile settings of
+  # Cargo.toml. Change the value with such a setting; otherwise every job keeps restoring
+  # dependencies that the old settings built, and builds all of them again (OV170-288).
+  RUST_CACHE_GENERATION: "2"
 
 # Pull requests and branch pushes get separate groups: a develop-to-main PR must not
-# cancel the develop push run that feeds the Develop push gate. Only superseded PR
-# runs are cancelled; every push keeps its own verification.
+# cancel the develop push run that feeds the Develop push gate. A new push cancels the
+# superseded run of the same pull request or of `develop`, so only the newest `develop` commit
+# gets a full run (OV170-301). Each `main` commit has its own group and is never cancelled.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   changes:
     name: Classify tracked change risk
     runs-on: ubuntu-latest
     outputs:
-      scope: ${{ steps.classify.outputs.scope }}
-      platform: ${{ steps.classify.outputs.platform }}
+      quick: ${{ steps.classify.outputs.quick }}
+      compile: ${{ steps.classify.outputs.compile }}
+      conformance: ${{ steps.classify.outputs.conformance }}
+      windows: ${{ steps.classify.outputs.windows }}
+      rust: ${{ steps.classify.outputs.rust }}
+      rust_packages: ${{ steps.classify.outputs.rust_packages }}
+      unit: ${{ steps.classify.outputs.unit }}
+      unit_packages: ${{ steps.classify.outputs.unit_packages }}
+      copier: ${{ steps.classify.outputs.copier }}
+      smoke: ${{ steps.classify.outputs.smoke }}
+      transfer: ${{ steps.classify.outputs.transfer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      # scope: documentation or product. platform: full runs the Windows and macOS jobs; skip
-      # leaves them out only when every product path is on the classifier's Linux-only list.
+      # A pull request runs only the job `quick`; a push, a pull request into `main` and the label
+      # full-ci run everything else. The script decides that alone, and every job below only reads
+      # its outputs. An error in the decision runs everything.
       - id: classify
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
-            echo "scope=product" >>"$GITHUB_OUTPUT"
-            echo "platform=full" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
           if [[ -n "$BASE_SHA" ]]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           python3 scripts/ci/classify-changes.py --event "$GITHUB_EVENT_NAME" --base "$BASE_SHA" \
-            --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            --base-ref "$BASE_REF" --full "$FULL" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+      # Values computed from the whole repository made unrelated pull requests conflict
+      # (OV170-297). HEAD^1 is the tip of the base branch in the merge commit of a pull request.
+      - name: Refuse computed values that a pull request must not change
+        if: github.event_name == 'pull_request'
+        env:
+          MODE: ${{ github.base_ref == 'main' && '--release' || '--base=HEAD^1' }}
+        run: python3 scripts/computed_state.py check "$MODE"
+      - name: Show the plan counts of this commit
+        if: github.event_name == 'push'
+        continue-on-error: true
+        run: python3 scripts/check-plan-state.py --summary >> "$GITHUB_STEP_SUMMARY"
 
-  documentation:
-    name: Documentation-only conformance
+  quick:
+    # The only checks of an ordinary pull request. The worker runs the related tests itself
+    # (scripts/test-lanes.py --related); the full run of `develop` runs every test.
+    name: Fast checks
     needs: changes
-    if: needs.changes.outputs.scope == 'documentation'
+    if: needs.changes.outputs.quick == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+          components: clippy,rustfmt
+      # The first parent of the merge commit is the base branch.
+      - run: python3 scripts/dev-check.py quick --base HEAD^1
+      # The shared key names the cache that the job `rust` saves on a push.
+      - if: needs.changes.outputs.compile == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: ${{ github.event_name == 'push' }}
+      - if: needs.changes.outputs.compile == 'true'
+        run: cargo check --workspace --all-targets --all-features --locked
+
+  build:
+    # One build of the conformance `hive` for the nine Linux conformance jobs. They
+    # download it; scripts/ci/shared-hive.py refuses a file of another commit or system, and
+    # a file whose SHA-256 differs. The two Windows conformance jobs build their own: a shared
+    # build saves less there than the wait for it costs (OV170-289).
+    name: Build hive (Linux)
+    needs: changes
+    if: needs.changes.outputs.conformance != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
-          cache: pip
-          cache-dependency-path: requirements-conformance.txt
-      - run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
-      - run: python scripts/test-artifacts.py run --purpose 'CI 문서 lane' --path target/debug --command python scripts/test-lanes.py --lane documentation
+      - name: Check the account name of the disposable runner
+        run: python scripts/isolated_home.py
+      - name: Build conformance CLI
+        run: cargo build --bin hive --all-features --locked
+      - run: python scripts/ci/shared-hive.py pack
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: shared-hive
+          path: target/shared-hive/
+          retention-days: 1
+          if-no-files-found: error
 
   rust:
-    name: Rust (Linux full)
+    # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
+    name: Rust (Linux · ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product'
+    if: needs.changes.outputs.rust != '[]'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.rust) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,35 +153,32 @@ jobs:
           components: clippy,rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' }}
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: python scripts/test-artifacts.py run --purpose 'CI Rust 전체 단위 시험' --path target/debug --command cargo test --workspace --all-targets --all-features --locked
+          save-if: ${{ github.event_name == 'push' && startsWith(matrix.shard, '1/') }}
+      - if: startsWith(matrix.shard, '1/')
+        run: cargo fmt --all --check
+      - if: startsWith(matrix.shard, '1/')
+        run: cargo clippy ${{ needs.changes.outputs.rust_packages }} --all-targets --all-features --locked -- -D warnings
+      - env:
+          HIVE_TEST_SHARD: ${{ matrix.shard }}
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
+        run: python scripts/test-artifacts.py run --purpose 'CI Rust 전체 단위 시험' --path target/debug --command cargo test ${{ needs.changes.outputs.rust_packages }} --all-targets --all-features --locked
 
   conformance:
-    name: Conformance (Linux · ${{ matrix.lane }})
-    needs: changes
-    if: needs.changes.outputs.scope == 'product'
+    # Each module runs in exactly one shard, and in parallel processes inside the job.
+    # test_ci_pipeline.py proves that the complete matrix covers every lane. A complete run
+    # starts 20 jobs at once, the limit of a free GitHub account.
+    name: Conformance (Linux · ${{ matrix.name }})
+    needs: [changes, build]
+    if: needs.changes.outputs.conformance != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        lane:
-          - documentation
-          - security
-          - contract
-          - integration
-          - release
+        include: ${{ fromJSON(needs.changes.outputs.conformance) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.event_name == 'push' && matrix.lane == 'contract' }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
@@ -118,22 +188,32 @@ jobs:
         run: >-
           python -m pip install --disable-pip-version-check
           -r requirements-conformance.txt
-      - name: Build conformance CLI
-        run: cargo build --bin hive --all-features --locked
+      - if: matrix.build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: shared-hive
+          path: target/shared-hive
+      - name: Install the shared conformance CLI
+        if: matrix.build
+        run: python scripts/ci/shared-hive.py install
       - name: Select Linux CLI path
+        if: matrix.build
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive" >> "$GITHUB_ENV"
-      - if: matrix.lane == 'integration'
+      - if: matrix.terminals
         run: python tests/fixtures/interactive-cli/native-core-removal.py
-      - if: matrix.lane == 'integration'
+      - if: matrix.terminals
         run: python tests/fixtures/interactive-cli/native-core-removal.py npm
-      - if: matrix.lane == 'integration'
+      - if: matrix.terminals
         name: Check the actually published frozen-updater target
         id: legacy-target
         run: python tests/fixtures/interactive-cli/legacy-target-check.py
-      - if: matrix.lane == 'integration' && steps.legacy-target.outputs.ready == 'true'
+      - if: matrix.terminals && steps.legacy-target.outputs.ready == 'true'
         run: python tests/fixtures/interactive-cli/posix-legacy-ci.py --legacy-version 0.13.2-test.1 direct
+      - if: matrix.lane == 'integration' && matrix.shard == 1
+        name: Qualify the usage monitor with the real systemd user session
+        run: python tests/fixtures/interactive-cli/unix-monitor-ci.py real
       - name: Qualify actual setup terminals and noninteractive entrypoints
-        if: matrix.lane == 'integration'
+        if: matrix.terminals
         shell: python
         run: |
           from pathlib import Path
@@ -145,28 +225,29 @@ jobs:
                   "--language", language, "--user-root", str(fixture / "user"),
                   "--result", str(fixture / "results.json")], check=True)
       - name: Run complete named conformance inventory
-        run: python scripts/test-artifacts.py run --purpose "CI conformance ${{ matrix.lane }} lane" --path target/debug --command python scripts/test-lanes.py --lane ${{ matrix.lane }}
+        if: matrix.select != ''
+        run: python scripts/test-artifacts.py run --purpose "CI conformance ${{ matrix.name }}" --path target/debug --command python scripts/test-lanes.py ${{ matrix.select }} --shard ${{ matrix.shard }} --jobs ${{ matrix.jobs }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: test-results-${{ matrix.lane }}
+          name: test-results-conformance-${{ strategy.job-index }}
           path: tests/results/runs/*.md
           if-no-files-found: warn
 
   conformance-windows:
     # Windows writes CRLF text and resolves `python` differently, so the upgrade, sync and
-    # setup validation conformance also runs here on every platform-relevant product PR
+    # setup validation conformance also runs here for every platform-relevant change
     # (OV170-091), with the upgrade contract (U1-U9) and static contracts (OV170-224 item 7).
-    # The tests are split round-robin over two shards by scripts/ci/unittest-shard.py.
-    name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }}/${{ matrix.total }})
+    # The console modules skip themselves on Linux, so only this job runs them (OV170-291).
+    # scripts/test-lanes.py gives each module to one shard and runs it in parallel processes.
+    name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    if: needs.changes.outputs.windows != '[]'
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-        total: [2]
+        include: ${{ fromJSON(needs.changes.outputs.windows) }}
     env:
       # Hive prints UTF-8; without this, Python decodes child output with the ANSI code page.
       PYTHONUTF8: "1"
@@ -179,7 +260,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' && matrix.shard == 1 }}
+          save-if: ${{ github.event_name == 'push' && startsWith(matrix.shard, '1/') }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
@@ -194,28 +275,37 @@ jobs:
       - name: Select Windows CLI path
         shell: bash
         run: echo "HIVE_BIN=$GITHUB_WORKSPACE/target/debug/hive.exe" >> "$GITHUB_ENV"
+      # Tests on this drive run faster than in the default temporary folder on drive C (OV170-288).
+      # The folder is deleted after the tests, also when they fail. Platform smoke keeps the default.
+      - name: Create the temporary test folder on the work drive
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'hive-tests') | Out-Null
       - name: Run upgrade, sync and setup validation conformance
+        env:
+          TEMP: ${{ runner.temp }}\hive-tests
+          TMP: ${{ runner.temp }}\hive-tests
         run: >-
-          python scripts/test-artifacts.py run --purpose "CI Windows 갱신·맞추기·설정 검증 적합성 ${{ matrix.shard }}/${{ matrix.total }}"
-          --path target/debug --command python scripts/ci/unittest-shard.py --shard ${{ matrix.shard }}/${{ matrix.total }}
-          tests.conformance.integration.test_project_sync
-          tests.conformance.integration.test_project_lifecycle
-          tests.conformance.release.test_historical_project_bases
-          tests.conformance.contracts.test_setup
-          tests.conformance.contracts.test_sync_upstream
-          tests.conformance.contracts.test_upgrade_contract
-          tests.conformance.contracts.test_static_contracts
+          python scripts/test-artifacts.py run --purpose "CI Windows 갱신·맞추기·설정 검증 적합성 ${{ matrix.shard }}"
+          --path target/debug --command python scripts/test-lanes.py --shard ${{ matrix.shard }} --jobs 4 --modules
+          ${{ matrix.modules }}
+      - name: Delete the temporary test folder
+        if: always()
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'hive-tests'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          if (Test-Path -LiteralPath $folder) { throw "the temporary test folder remains: $folder" }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: test-results-windows-conformance-${{ matrix.shard }}
+          name: test-results-windows-conformance-${{ strategy.job-index }}
           path: tests/results/runs/*.md
           if-no-files-found: warn
 
   copier:
     name: Contract and Copier conformance
     needs: changes
-    if: needs.changes.outputs.scope == 'product'
+    if: needs.changes.outputs.copier == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -278,7 +368,7 @@ jobs:
   platform-smoke:
     name: Platform smoke (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -299,11 +389,13 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: requirements-conformance.txt
+      - name: Check the account name of the disposable runner
+        run: python scripts/isolated_home.py
       - name: Install pinned terminal qualification dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
       # Platform-only branches of the folder rules (OV170-046) compile only here. Run them before
-      # the long smoke scripts, so a flaky later step cannot skip them. Same package set as the
-      # final unit test step, so that step reuses this build.
+      # the long smoke scripts, so a flaky later step cannot skip them. The complete unit tests
+      # run in platform-unit.
       - run: python scripts/test-artifacts.py run --purpose '플랫폼 폴더 판별·작업 폴더 단위 시험' --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked workspace
       - run: python scripts/test-artifacts.py run --purpose '격리 OS 실제 명령 시험용 CLI 빌드' --path target/debug --command cargo build -p hive-cli --locked
       - name: Qualify actual setup terminals and noninteractive entrypoints
@@ -344,7 +436,6 @@ jobs:
             tests/work/windows-direct-replace-*/**/install-receipt*.json
             tests/work/windows-direct-replace-*/**/replacement-pending.json
           retention-days: 7
-      - run: python scripts/test-artifacts.py run --purpose '플랫폼 파일 처리·설치·갱신 단위 시험' --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -352,10 +443,57 @@ jobs:
           path: tests/results/runs/*.md
           retention-days: 7
 
+  platform-unit:
+    # Every test of every binary runs in exactly one shard (scripts/ci/cargo-shard-runner.py).
+    name: Platform unit tests (${{ matrix.os }} · ${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.unit != '[]'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        shard: ${{ fromJSON(needs.changes.outputs.unit) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && startsWith(matrix.shard, '1/') }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      # Tests on this drive run faster than in the default temporary folder on drive C (OV170-288).
+      # The folder is deleted after the tests, also when they fail. Platform smoke keeps the default.
+      - name: Create the temporary test folder on the work drive
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'hive-tests') | Out-Null
+      - env:
+          HIVE_TEST_SHARD: ${{ matrix.shard }}
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/scripts/ci/cargo-shard-runner.py
+          TEMP: ${{ runner.temp }}\hive-tests
+          TMP: ${{ runner.temp }}\hive-tests
+        run: python scripts/test-artifacts.py run --purpose "플랫폼 파일 처리·설치·갱신 단위 시험 ${{ matrix.shard }}" --path target/debug --command cargo test ${{ needs.changes.outputs.unit_packages }} --locked
+      - name: Delete the temporary test folder
+        if: always()
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'hive-tests'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          if (Test-Path -LiteralPath $folder) { throw "the temporary test folder remains: $folder" }
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: platform-unit-${{ runner.os }}-${{ strategy.job-index }}
+          path: tests/results/runs/*.md
+          retention-days: 7
+
   transfer-produce:
     name: Transfer producer (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.scope == 'product' && needs.changes.outputs.platform == 'full'
+    if: needs.changes.outputs.transfer == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -421,63 +559,73 @@ jobs:
             tests/work/transfer-consumer/receipt.json
             tests/results/runs/*.md
 
-  # The one required check. A lane the classifier left out must be `skipped`; any other
-  # result of a left-out lane, or anything but `success` of a required lane, fails the gate.
+  # The one required check. The classifier selects each job or leaves it out. A selected job must
+  # succeed and a job left out must be `skipped`; every other result fails the gate, and so does
+  # a failed or missing classification.
   protected-merge-gate:
     name: ${{ github.event_name == 'pull_request' && 'Protected merge gate' || 'Develop push gate' }}
     if: always()
     needs:
       - changes
-      - documentation
+      - quick
+      - build
       - rust
       - conformance
       - conformance-windows
       - copier
       - platform-smoke
+      - platform-unit
       - transfer-consume
     runs-on: ubuntu-latest
     env:
-      SCOPE: ${{ needs.changes.outputs.scope }}
-      PLATFORM_SCOPE: ${{ needs.changes.outputs.platform }}
-      DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
-      RUST_RESULT: ${{ needs.rust.result }}
-      CONFORMANCE_RESULT: ${{ needs.conformance.result }}
-      CONFORMANCE_WINDOWS_RESULT: ${{ needs.conformance-windows.result }}
-      COPIER_RESULT: ${{ needs.copier.result }}
-      PLATFORM_RESULT: ${{ needs.platform-smoke.result }}
-      TRANSFER_RESULT: ${{ needs.transfer-consume.result }}
+      CHANGES: ${{ needs.changes.result }}
+      QUICK: ${{ needs.changes.outputs.quick }} ${{ needs.quick.result }}
+      BUILD: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.build.result }}
+      RUST: ${{ needs.changes.outputs.rust != '[]' }} ${{ needs.rust.result }}
+      CONFORMANCE: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.conformance.result }}
+      CONFORMANCE_WINDOWS: ${{ needs.changes.outputs.windows != '[]' }} ${{ needs.conformance-windows.result }}
+      COPIER: ${{ needs.changes.outputs.copier }} ${{ needs.copier.result }}
+      PLATFORM_SMOKE: ${{ needs.changes.outputs.smoke }} ${{ needs.platform-smoke.result }}
+      PLATFORM_UNIT: ${{ needs.changes.outputs.unit != '[]' }} ${{ needs.platform-unit.result }}
+      TRANSFER: ${{ needs.changes.outputs.transfer }} ${{ needs.transfer-consume.result }}
     steps:
       - name: Require the risk-matched verification result
         shell: bash
         run: |
-          echo "scope=$SCOPE platform=$PLATFORM_SCOPE"
-          env | grep '_RESULT=' | sort
-          case "$SCOPE" in
-            documentation)
-              test "$DOCUMENTATION_RESULT" = success
-              ;;
-            product)
-              test "$RUST_RESULT" = success
-              test "$CONFORMANCE_RESULT" = success
-              test "$COPIER_RESULT" = success
-              case "$PLATFORM_SCOPE" in
-                full)
-                  test "$CONFORMANCE_WINDOWS_RESULT" = success
-                  test "$PLATFORM_RESULT" = success
-                  test "$TRANSFER_RESULT" = success
-                  ;;
-                skip)
-                  # Not required for this change set: the jobs must not have run at all.
-                  test "$CONFORMANCE_WINDOWS_RESULT" = skipped
-                  test "$PLATFORM_RESULT" = skipped
-                  test "$TRANSFER_RESULT" = skipped
-                  ;;
-                *)
-                  exit 2
-                  ;;
-              esac
-              ;;
-            *)
-              exit 2
-              ;;
-          esac
+          status=0
+          echo "classification: $CHANGES"
+          test "$CHANGES" = success || status=1
+          for job in QUICK BUILD RUST CONFORMANCE CONFORMANCE_WINDOWS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
+            case "${!job}" in
+              "true success"|"false skipped") echo "pass $job (selected, result): ${!job}" ;;
+              *) echo "FAIL $job (selected, result): ${!job}"; status=1 ;;
+            esac
+          done
+          exit "$status"
+
+  # Pull requests run only fast checks, so a failed full run of `develop` must not stay unseen.
+  # A run that a newer push cancelled reports nothing.
+  # It keeps one issue open until the newest `develop` commit passes, and release.yml refuses
+  # a test build of a commit whose full run did not pass.
+  develop-full-run:
+    name: Report the develop full run
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+    needs: protected-merge-gate
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Create, update or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_RESULT: ${{ needs.protected-merge-gate.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          python3 scripts/ci/develop-full-run.py report --sha "$GITHUB_SHA"
+          --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" --gate-result "$GATE_RESULT"

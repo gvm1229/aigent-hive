@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | OpenClaw | core와 초기 release 제외 | 세 host 기반이 안정된 뒤 별도 host adapter 수요와 conformance 증거 |
 | CodexBar | optional local Codex usage sensor `0.45.2` qualified | machine-readable account/window/freshness contract가 바뀌거나 multi-platform sensor 수요가 확정될 때 |
-| usage-coach | dependency 제외, reference only | Hive usage guard에서 검증된 기능 결손 발생 |
+| usage-coach | dependency 제외, reference only | Hive usage monitor에서 검증된 기능 결손 발생 |
 | multi-agent-starter | reference only | role/run schema에서 검증된 결손 발생 |
 | Copier | authoring·CI에 채택, runtime 제외 | Rust parity/ownership 방식 대비 live Copier의 안전성 증거가 생길 때만 경계 재검토 |
 | qmd/vector DB | 제외 | Markdown index+SQLite FTS recall/latency corpus 실패 |

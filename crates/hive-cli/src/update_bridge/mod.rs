@@ -221,6 +221,8 @@ pub(crate) fn maybe_setup(_user_root: &std::path::Path, _hosts: &[String]) -> Br
 }
 
 pub(crate) fn resume_command(root: &std::path::Path) -> String {
+    // A Windows `\\?\C:\...` root is shown as the plain path a person would type.
+    let root = crate::disk_space::strip_verbatim(root);
     let path = root.to_string_lossy();
     let quoted = if cfg!(windows) {
         path.replace('\'', "''")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -29,9 +30,11 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
     versions = coverage.required_sources(target_version)
     if not versions:
         raise ValueError("no public stable predecessors found; fetch full release tags")
-    rows = []
     work.mkdir(parents=True, exist_ok=True)
-    for version in versions:
+
+    # Each version has its own folder, and almost all the time is spent in `hive` processes:
+    # the versions run side by side, one per processor, and the rows keep the release order.
+    def qualify_version(version: str) -> dict:
         fixture = ROOT / "tests/fixtures/project-predecessors" / version / "public-stable"
         manifest = json.loads((fixture / "manifest.json").read_bytes())
         archive = fixture / manifest["archive"]
@@ -93,25 +96,34 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
         assert updated["project_skill_policy_version"] == 1
         for key, value in preferences.items():
             if key == "selected_project_skills":
-                if preferences.get("project_skill_policy_version", 0) == 0:
-                    suites = yaml.safe_load((ROOT / "harness/project-setup/skill-suites.yml").read_text(encoding="utf-8"))
-                    expected = next(suite["skills"] for suite in suites["project_skill_suites"] if suite["id"] == "daily-work")
+                # Only an individually chosen list stays as chosen; every other project follows
+                # all current Skills, whatever the older release had installed (OV170-259).
+                answers = yaml.safe_load((target / ".hive/setup-answers.yml").read_text(encoding="utf-8"))
+                if (answers.get("skills") or {}).get("mode") != "individual":
+                    groups = yaml.safe_load((ROOT / "harness/project-setup/skill-suites.yml").read_text(encoding="utf-8"))
+                    expected = [name for group in groups["project_skill_groups"] for name in group["skills"]]
                     if not preferences["wiki_enabled"]:
                         expected = [name for name in expected if name not in {
                             "knowledge-capture", "knowledge-recall", "knowledge-manage",
                         }]
-                    assert len(expected) == (29 if preferences["wiki_enabled"] else 26)
+                    assert len(expected) == (33 if preferences["wiki_enabled"] else 30)
                 else:
                     ledger = yaml.safe_load((ROOT / "harness/skills/retired-names.yml").read_text(encoding="utf-8"))
                     expected = list({ledger["retired_names"].get(name, name) for name in value})
                 assert updated[key] == sorted(expected), (version, "undeclared skill selection change")
                 continue
             if key not in ("harness_version", "source_release_version", "project_skill_policy_version"):
+                # OV170-255: the usage monitor's settings keep their values under new names.
+                key = {"usage_guard_enabled": "usage_monitor_enabled",
+                       "discord_guard_enabled": "discord_notice_enabled"}.get(key, key)
                 assert updated[key] == value, (version, "preference changed", key)
         assert not invoke("--apply")["changed_paths"] and snapshot(target) == after
-        rows.append({"source_version": version, "fixture_sha256": manifest["sha256"],
-                     "scan_preview_apply_validate_idempotence": "passed", "local_and_foreign_preservation": "passed",
-                     "rollback_and_interrupted_recovery": "passed" if failure_tests else "not-run: release binary has no failure injection"})
+        return {"source_version": version, "fixture_sha256": manifest["sha256"],
+                "scan_preview_apply_validate_idempotence": "passed", "local_and_foreign_preservation": "passed",
+                "rollback_and_interrupted_recovery": "passed" if failure_tests else "not-run: release binary has no failure injection"}
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        rows = list(pool.map(qualify_version, versions))
     return {"schema_version": 1, "target_version": target_version, "binary_sha256": hashlib.sha256(hive.read_bytes()).hexdigest(),
             "host_os": os.name, "required_sources": versions, "results": rows}
 
@@ -131,4 +143,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))

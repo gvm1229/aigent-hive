@@ -6,14 +6,18 @@ pub(crate) use auto_mode::tests::{
     capture as write_test_capture, source_capture as write_test_source_capture,
     SESSION as TEST_SESSION,
 };
-pub(crate) use auto_mode::{wait_reset_guidance, LoopUsagePolicy, ModeView};
+pub(crate) use auto_mode::{wait_reset_guidance, AutoView};
 pub(crate) use automatic::{
-    authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
-    usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
+    authorize_automatic_dispatch, automatic_bundle, automatic_check_host, refusal_parts,
+    spend_hook_permit, usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest,
+    UsageView, USAGE_UNKNOWN,
 };
+pub(crate) use exception::STRUCTURALLY_UNAVAILABLE;
+pub(crate) use relay::relay_steps;
 #[cfg(test)]
-pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
-pub(crate) use relay::{RELAY_REQUIRED, RELAY_STEPS};
+pub(crate) use relay::{
+    relay_answer_for_test, relay_answer_until_for_test, relay_model_answer_for_test,
+};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
@@ -21,23 +25,26 @@ mod disabled;
 mod exception;
 mod held;
 mod manual;
-mod monitor;
 mod notices;
 mod observation_warning;
+mod recommend;
+pub(crate) use recommend::recommend_reading;
 mod relay;
 pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
 mod unmeasured;
-pub(crate) use monitor::{evaluate_monitor_policy, monitor_policy, MonitorPolicy};
-pub(crate) use unmeasured::after_setup as unmeasured_after_setup;
+mod user_reading;
+pub(crate) use unmeasured::{after_setup as unmeasured_after_setup, can_relay};
+#[cfg(test)]
+pub(crate) use unmeasured::{from_shell, ClaudeShell};
 
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::run::{portable_relative_path, AdapterError, FileSnapshot, PinnedTarget};
 use crate::usage;
 use hive_core::sha256_digest;
-use hive_core::usage_guard::{
-    detect_usage_reset, evaluate_guarded_usage, evaluate_observation_only, evaluate_usage,
-    evaluate_zero_quota, select_guarded_snapshots, GuardedWindow, UsageDecision, UsagePolicy,
+use hive_core::usage_policy::relay::MAX_FUTURE_SKEW_SECONDS;
+use hive_core::usage_policy::{
+    evaluate_observation_only, select_checked_snapshots, CheckedWindow, UsageDecision, UsagePolicy,
     UsageUnknownReason, UsageWindow,
 };
 use serde::{Deserialize, Serialize};
@@ -54,15 +61,15 @@ const CLAUDE_CAPTURE_MAX_AGE_SECONDS: u64 = 120;
 const CONFIG_PATH: &str = ".hive/config/harness.toml";
 const USER_CONFIG_PATH: &str = ".hive/config/user-setup.yml";
 const USAGE_CONTROL: &str = "\
-Inspect or change the installed usage safeguard.
+Inspect or change the installed usage monitor.
 
 USAGE:
     hive usage show --host codex|claude|antigravity --user-root <dir> [--account-digest <sha256:...>] [--output json]
-    hive usage enforce --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
+    hive usage check --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
     hive usage status --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
     hive usage threshold (--target <configured-project>|--user-root <home>) --remaining-percent <0..99> [--output json]
-    hive usage threshold --user-root <home> --host <codex|claude|antigravity> --window <five-hour|weekly|all> (--stop-used-percent <1..100>|--stop-remaining-percent <0..99>) [--confirm] [--output json]
-    hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle|enable-reset-guard|disable-reset-guard|enable-zero-quota-guard|disable-zero-quota-guard [--confirm-session-disable] [--confirm-reset-guard-disable] [--confirm-zero-quota-guard-disable] [--output json]
+    hive usage threshold --user-root <home> --host <codex|claude|antigravity> --window <five-hour|weekly|all> (--threshold-used-percent <1..100>|--threshold-remaining-percent <0..99>) [--confirm] [--output json]
+    hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle [--confirm-session-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--user-root <dir>] [--output json]
     hive usage statusline --host claude|antigravity [--user-root <dir>]
     hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <positive-u32> --stdin-json [--target <dir>] [--user-root <dir>] [--output json]
@@ -84,15 +91,12 @@ struct StatusArguments {
 }
 
 #[derive(Debug)]
-struct EnforceArguments {
+struct CheckArguments {
     target: PathBuf,
     binding: ParsedBinding,
     account_digest: Option<String>,
     user_root: Option<PathBuf>,
     host: Option<String>,
-    run_id: Option<String>,
-    /// Automatic work never reuses a verified monitor stop (OV170-172).
-    automatic: bool,
 }
 
 #[derive(Debug)]
@@ -114,8 +118,6 @@ struct SessionArguments {
     host: Option<String>,
     action: SessionAction,
     confirm_disable: bool,
-    confirm_reset_guard_disable: bool,
-    confirm_zero_quota_guard_disable: bool,
 }
 
 #[derive(Debug)]
@@ -151,17 +153,16 @@ pub(crate) struct InstalledUsageConfig {
     pub(crate) global_threshold: Option<u8>,
     pub(crate) project_threshold: Option<u8>,
     pub(crate) primary_host: String,
-    pub(crate) guard_enabled: bool,
+    pub(crate) threshold_enabled: bool,
     pub(crate) codexbar_fallback_enabled: bool,
-    pub(crate) quota_reset_guard_enabled: bool,
-    pub(crate) policy: Option<hive_core::preferences::UsageProtection>,
+    pub(crate) policy: Option<hive_core::preferences::UsageMonitorPolicy>,
     /// The host's chosen windows with their thresholds; `None` keeps the legacy single threshold.
-    pub(crate) guarded_windows: Option<Vec<GuardedWindow>>,
-    pub(crate) discord_guard_enabled: bool,
-    /// The usage-guard alert channel (halt notices, missing-measurement warnings).
+    pub(crate) checked_windows: Option<Vec<CheckedWindow>>,
+    pub(crate) discord_notice_enabled: bool,
+    /// The usage-monitor alert channel (threshold and reset notices, held-back automatic work).
     pub(crate) discord_channel_id: Option<String>,
-    /// The user's saved route per Discord message category (OV170-060). Usage-guard alerts use
-    /// `discord_guard_enabled` and `discord_channel_id` instead, which also cover a project
+    /// The user's saved route per Discord message category (OV170-060). Usage-monitor alerts use
+    /// `discord_notice_enabled` and `discord_channel_id` instead, which also cover a project
     /// harness read without the user setup.
     pub(crate) discord_routes: crate::discord::DiscordRoutes,
     pub(crate) discord_request_privacy: String,
@@ -169,8 +170,11 @@ pub(crate) struct InstalledUsageConfig {
     pub(crate) bytes: Vec<u8>,
     pub(crate) config_locator: String,
     target_class: UsageTargetClass,
-    /// The host's protection mode and `auto` settings (OV170-165).
-    pub(crate) mode_view: auto_mode::ModeView,
+    /// The user root that keeps each session's own readings, whatever folder they came from
+    /// (OV170-318).
+    session_store: Option<PathBuf>,
+    /// The host's `auto` settings and thresholds (OV170-165).
+    pub(crate) auto_view: auto_mode::AutoView,
 }
 
 pub(crate) use crate::discord::DiscordCategory;
@@ -181,8 +185,8 @@ impl InstalledUsageConfig {
     /// `channel-not-configured` without any network call.
     pub(crate) fn discord_route(&self, category: DiscordCategory) -> (bool, Option<&str>) {
         match category {
-            DiscordCategory::UsageGuard => (
-                self.discord_guard_enabled,
+            DiscordCategory::UsageMonitor => (
+                self.discord_notice_enabled,
                 self.discord_channel_id.as_deref(),
             ),
             other => (
@@ -192,10 +196,10 @@ impl InstalledUsageConfig {
         }
     }
 
-    fn enforcement_disabled(&self) -> bool {
+    fn monitor_disabled(&self) -> bool {
         self.policy
             .as_ref()
-            .is_some_and(|policy| !policy.enforcement_enabled)
+            .is_some_and(|policy| !policy.monitor_enabled)
     }
 
     fn preflight_disabled(&self) -> bool {
@@ -204,43 +208,25 @@ impl InstalledUsageConfig {
             .is_some_and(|policy| !policy.observation_required())
     }
 
-    fn preflight_reset_enabled(&self, control: &LoadedControl) -> bool {
-        let configured = self
-            .policy
-            .as_ref()
-            .map_or(self.quota_reset_guard_enabled, |policy| {
-                policy.effective_preflight().reset_enabled
-            });
-        effective_reset_enabled(control, configured)
-            && effective_enabled(control, self.ordinary_enabled())
-    }
-
+    /// Whether an installed check applies while this session is not switched off.
     fn ordinary_enabled(&self) -> bool {
-        self.guard_enabled
+        self.threshold_enabled
             || self
                 .policy
                 .as_ref()
                 .is_some_and(|policy| policy.effective_preflight().reset_enabled)
     }
 
-    fn preflight_zero_enabled(&self, control: &LoadedControl) -> bool {
-        self.policy
-            .as_ref()
-            .is_none_or(|policy| policy.effective_preflight().zero_quota_enabled)
-            && effective_zero_quota_enabled(control)
-    }
-
+    /// Whether this session's automatic work needs a measurement. A session the user switched
+    /// off needs none. Without a policy, or with the older 0% choice on, a used-up limit holds
+    /// automatic work even where the ordinary check is off.
     fn observation_required(&self, control: &LoadedControl) -> bool {
-        effective_enabled(control, self.guard_enabled)
-            || self.preflight_zero_enabled(control)
-            || self.preflight_reset_enabled(control)
-    }
-
-    fn warn_on_observation_failure(&self) -> bool {
-        self.policy.as_ref().is_some_and(|policy| {
-            policy.effective_preflight().observation_failure
-                == hive_core::preferences::PreflightFailure::Warn
-        })
+        !session_switched_off(control)
+            && (self.ordinary_enabled()
+                || self
+                    .policy
+                    .as_ref()
+                    .is_none_or(|policy| policy.effective_preflight().zero_quota_enabled))
     }
 }
 
@@ -248,6 +234,8 @@ impl InstalledUsageConfig {
 enum UsageTargetClass {
     Project,
     Source,
+    /// A folder that is not a Hive project, judged by the user-wide setup (OV170-318).
+    Folder,
     NonHive,
 }
 
@@ -257,16 +245,16 @@ impl UsageTargetClass {
     }
 
     const fn uses_global_runtime(self) -> bool {
-        matches!(self, Self::Source)
+        matches!(self, Self::Source | Self::Folder)
     }
 }
 
 struct TurnObservation {
-    decision: Option<&'static str>,
+    /// No measurement the policy accepts; `cause` and `missing_windows` say why.
+    unknown: bool,
     selected_window: &'static str,
     measured_at: u64,
     evidence_digest: String,
-    remaining_percent: Option<f64>,
     next_action: Option<String>,
     /// Guarded windows without a usable measurement, named for the user.
     missing_windows: Vec<&'static str>,
@@ -275,17 +263,16 @@ struct TurnObservation {
     /// The measurement is absent or old rather than invalid. OV160-013 U1 (maintainer,
     /// 2026-11-21): an absent measurement warns and work continues.
     missing_measurement: bool,
-    snapshots: Vec<hive_core::usage_guard::UsageSnapshot>,
+    snapshots: Vec<hive_core::usage_policy::UsageSnapshot>,
     normalized: Option<usage::NormalizedSnapshot>,
 }
 
 #[derive(Default)]
-struct EnforcementTrace {
+struct PolicyTrace {
     normalized: Option<usage::NormalizedSnapshot>,
     policy_digest: String,
     control_digest: String,
-    halt_digest: String,
-    /// The mode of the policy that decided, for the `auto` bundle (OV170-165).
+    /// The policy that decided, for the `auto` bundle (OV170-165).
     auto: Option<auto_mode::AutoContext>,
     /// The measurement `auto` judges; kept even when the result is only a warning.
     observed: Option<usage::NormalizedSnapshot>,
@@ -294,8 +281,8 @@ struct EnforcementTrace {
 /// One in-memory observation shared with dispatch qualification; never a stored permission cache.
 pub(crate) struct DispatchPreflight {
     pub(crate) result: ActionResult,
-    arguments: EnforceArguments,
-    trace: EnforcementTrace,
+    arguments: CheckArguments,
+    trace: PolicyTrace,
 }
 
 impl DispatchPreflight {
@@ -327,17 +314,16 @@ impl DispatchPreflight {
 fn dispatch_binding_digest(
     host: Option<&str>,
     binding: &ParsedBinding,
-    trace: &EnforcementTrace,
+    trace: &PolicyTrace,
 ) -> String {
     sha256_digest(
         json!([
-            "hive.dispatch-session.v1",
+            "hive.dispatch-session.v2",
             host,
             sha256_digest(binding.session_id.as_bytes()),
             binding.process_id,
             trace.policy_digest,
-            trace.control_digest,
-            trace.halt_digest
+            trace.control_digest
         ])
         .to_string()
         .as_bytes(),
@@ -355,7 +341,7 @@ pub(crate) fn current_dispatch_binding(
     let config = read_effective_config(target, user_root, Some(host))?;
     if config.primary_host != host || process_id == 0 {
         return Err(AdapterError::OwnerBlocked(
-            "usage guard is bound to another host or invalid process".to_owned(),
+            "the usage check is bound to another host or invalid process".to_owned(),
         ));
     }
     let parsed = ParsedBinding {
@@ -372,51 +358,19 @@ pub(crate) fn current_dispatch_binding(
     }
     let binding = bind_session(&parsed, host);
     let control = load_control(target, &binding)?;
-    if matches!(control.state, OverrideState::Stale | OverrideState::Damaged) {
+    if control.state == OverrideState::Stale {
         return Err(AdapterError::OwnerBlocked(
             "usage session control is stale, disabled, or incorrectly bound".to_owned(),
-        ));
-    }
-    if !config.observation_required(&control) {
-        target.verify_current()?;
-        return Ok(dispatch_binding_digest(
-            Some(host),
-            &parsed,
-            &EnforcementTrace {
-                normalized: None,
-                policy_digest: effective_policy_digest(&config)?,
-                control_digest: runtime_digest(control.snapshot.bytes()),
-                halt_digest: "absent".to_owned(),
-                auto: None,
-                observed: None,
-            },
-        ));
-    }
-    let halt = load_halt(target, &binding)?;
-    let warning = observation_warning::is_current(&config, &halt)?;
-    if matches!(halt.state, OverrideState::Stale | OverrideState::Damaged)
-        || halt.marker.as_ref().is_some_and(|marker| {
-            marker.decision != "observed"
-                    && !warning
-                    // Same rule as status: a session opt-out ignores an old missing-measurement halt.
-                    && !(marker.decision == "usage-unknown" && session_disabled(&config, &control))
-        })
-    {
-        return Err(AdapterError::OwnerBlocked(
-            "usage session is halted and cannot authorize loop preparation".to_owned(),
         ));
     }
     target.verify_current()?;
     Ok(dispatch_binding_digest(
         Some(host),
         &parsed,
-        &EnforcementTrace {
-            normalized: None,
+        &PolicyTrace {
             policy_digest: effective_policy_digest(&config)?,
             control_digest: runtime_digest(control.snapshot.bytes()),
-            halt_digest: runtime_digest(halt.snapshot.bytes()),
-            auto: None,
-            observed: None,
+            ..PolicyTrace::default()
         },
     ))
 }
@@ -425,7 +379,7 @@ fn runtime_digest(bytes: Option<&[u8]>) -> String {
     bytes.map_or_else(|| "absent".to_owned(), sha256_digest)
 }
 
-/// Run `hive usage enforce` for automatic work and keep what the permit needs. Only
+/// Run `hive usage check` for automatic work and keep what the permit needs. Only
 /// [`automatic::authorize_automatic_dispatch`] calls this; it adds the automatic rules.
 #[allow(clippy::too_many_arguments)]
 fn dispatch_preflight(
@@ -434,7 +388,6 @@ fn dispatch_preflight(
     session: &str,
     process: u32,
     user_root: Option<&Path>,
-    run_id: Option<&str>,
     account: Option<&str>,
     mut validate_observation: impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
 ) -> Result<DispatchPreflight, AdapterError> {
@@ -450,7 +403,7 @@ fn dispatch_preflight(
             "automatic dispatch requires an exact host session and positive process id".to_owned(),
         ));
     }
-    let arguments = EnforceArguments {
+    let arguments = CheckArguments {
         target: target.to_path_buf(),
         binding: ParsedBinding {
             session_id: session.to_owned(),
@@ -459,11 +412,9 @@ fn dispatch_preflight(
         account_digest: account.map(str::to_owned),
         user_root: user_root.map(Path::to_path_buf),
         host: Some(host.to_owned()),
-        run_id: run_id.map(str::to_owned),
-        automatic: true,
     };
-    let mut trace = EnforcementTrace::default();
-    let result = enforce_captured(&arguments, &mut trace, &mut validate_observation)?;
+    let mut trace = PolicyTrace::default();
+    let result = check_captured(&arguments, &mut trace, &mut validate_observation)?;
     Ok(DispatchPreflight {
         result,
         arguments,
@@ -481,7 +432,7 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
     }
     let args = &preflight.arguments;
     // The same target rule as the preflight: a Hive project, or the Hive source repository read
-    // the way enforcement read it (OV170-235).
+    // the way check read it (OV170-235).
     automatic::permit_runtime(&args.target, args.user_root.as_deref())?;
     let target = PinnedTarget::open_usage(&args.target)?;
     let config = read_effective_config(&target, args.user_root.as_deref(), args.host.as_deref())?;
@@ -496,7 +447,7 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
             "hive.usage-disabled" | "hive.usage-preflight-disabled"
         ) {
             return Err(AdapterError::Conflict(
-                "usage enforcement changed before dispatch authorization".to_owned(),
+                "the usage check changed before dispatch authorization".to_owned(),
             ));
         }
         return target.verify_current();
@@ -519,36 +470,12 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
         ));
     }
     if config.observation_required(&control) {
-        let halt = load_halt(runtime, &binding)?;
-        if runtime_digest(halt.snapshot.bytes()) != preflight.trace.halt_digest {
-            return Err(AdapterError::Conflict(
-                "usage halt changed before dispatch authorization".to_owned(),
-            ));
-        }
         if preflight.result.code == "hive.usage-observation-warning" {
-            if !observation_warning::is_current(&config, &halt)? {
-                return Err(AdapterError::Conflict(
-                    "the warning policy evaluation changed before dispatch".to_owned(),
-                ));
-            }
-            target.verify_current()?;
-            return runtime.verify_current();
-        }
-        // After a session opt-out a missing measurement is bypassed without a halt, so there is
-        // no observation to recheck. The proof holds only while the same binding stays disabled;
-        // any measurement that enforce did take is rechecked below, so a measured 0% still blocks.
-        if preflight.result.code == "hive.usage-session-bypassed" && preflight.snapshot().is_none()
-        {
-            if !session_disabled(&config, &control) {
-                return Err(AdapterError::Conflict(
-                    "usage session control changed before dispatch authorization".to_owned(),
-                ));
-            }
             target.verify_current()?;
             return runtime.verify_current();
         }
         let snapshot = preflight.snapshot().ok_or_else(|| {
-            AdapterError::Safety("enforced dispatch lacks a fresh sensor observation".to_owned())
+            AdapterError::Safety("evaluated dispatch lacks a fresh sensor observation".to_owned())
         })?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -560,23 +487,20 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
             &snapshot.sensor_version,
             &snapshot.provider,
             &snapshot.account_digest,
-        )
-        .with_stop_remaining_percent(config.threshold)
-        .map_err(|_| AdapterError::Safety("dispatch usage policy is invalid".to_owned()))?;
-        // `auto` has no stop point and no 0% stop of its own; enforcement skipped both, so the
-        // recheck does too. Its floor and used-up limits already gave the permit 0 slots.
-        let auto = config.mode_view.is_auto();
-        if !matches!(
-            evaluate_host_decision(
-                &policy,
-                config.guarded_windows.as_deref(),
-                &snapshot.core_snapshots(),
-                now,
-                effective_enabled(&control, config.guard_enabled) && !auto,
-                config.preflight_zero_enabled(&control) && !auto
-            ),
-            UsageDecision::Allow(_)
-        ) {
+        );
+        // The thresholds and used-up limits already gave the permit 0 slots; this recheck asks
+        // only whether the measurement is still current.
+        let snapshots = snapshot.core_snapshots();
+        let decision =
+            check_observation(&policy, config.checked_windows.as_deref(), &snapshots, now);
+        // A kept crossing has only the windows past a line, and the check already accepted it.
+        let decision = match decision {
+            UsageDecision::Unknown(UsageUnknownReason::MissingWindow { .. }) => {
+                check_observation(&policy, None, &snapshots, now)
+            }
+            decision => decision,
+        };
+        if !matches!(decision, UsageDecision::Allow(_)) {
             return Err(AdapterError::Safety(
                 "usage observation no longer permits dispatch".to_owned(),
             ));
@@ -586,9 +510,7 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
     runtime.verify_current()
 }
 
-#[derive(Default)]
 struct RunNotificationContext {
-    run_id: Option<String>,
     request_summary: Option<String>,
     progress: Option<String>,
 }
@@ -606,6 +528,9 @@ struct ClaudeStatusInput {
     /// Read loosely here so a new shape never breaks the usage capture.
     #[serde(default)]
     context_window: Option<Value>,
+    /// Session totals; two of them show when `rate_limits` was measured (OV170-332). Read loosely.
+    #[serde(default)]
+    cost: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -647,6 +572,10 @@ struct ClaudeCapture {
     session_id_digest: String,
     received_at_unix_seconds: u64,
     received_at_unix_millis: u128,
+    /// When the values were measured: an idle session sends its last ones again. Absent in a
+    /// record from before OV170-329.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured_at_unix_seconds: Option<u64>,
     expires_at_unix_seconds: u64,
     windows: Vec<ClaudeCaptureWindow>,
 }
@@ -667,52 +596,17 @@ enum SessionAction {
     Enable,
     Disable,
     Toggle,
-    EnableResetGuard,
-    DisableResetGuard,
-    EnableZeroQuotaGuard,
-    DisableZeroQuotaGuard,
 }
 
+/// One session's switch. Fields an older Hive wrote besides these are ignored.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 struct SessionControl {
     schema_version: u32,
     host_scope: String,
     session_id_digest: String,
     process_id: u32,
-    guard_enabled: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    reset_guard_disabled: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    zero_quota_guard_disabled: bool,
+    threshold_enabled: bool,
     revision: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct HaltMarker {
-    schema_version: u32,
-    host_scope: String,
-    session_id_digest: String,
-    process_id: u32,
-    decision: String,
-    selected_window: String,
-    threshold_remaining_percent: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    policy_digest: Option<String>,
-    #[serde(default)]
-    remaining_percent: Option<f64>,
-    measured_at: u64,
-    evidence_digest: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    run_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    request_summary: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    progress: Option<String>,
-    revision: u64,
-    #[serde(default)]
-    snapshots: Vec<hive_core::usage_guard::UsageSnapshot>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -720,7 +614,6 @@ enum OverrideState {
     Absent,
     Current,
     Stale,
-    Damaged,
 }
 
 struct LoadedControl {
@@ -730,16 +623,8 @@ struct LoadedControl {
     state: OverrideState,
 }
 
-struct LoadedHalt {
-    relative: PathBuf,
-    snapshot: FileSnapshot,
-    bytes: Option<Vec<u8>>,
-    marker: Option<HaltMarker>,
-    state: OverrideState,
-}
-
 pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
-    if arguments == ["enforce", "--help"]
+    if arguments == ["check", "--help"]
         || arguments == ["status", "--help"]
         || arguments == ["show", "--help"]
         || arguments == ["threshold", "--help"]
@@ -758,9 +643,9 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
     }
     let (action, result) = match arguments.first().map(String::as_str) {
         Some("show") => ("ShowUsageStatus", manual::run(&arguments[1..])),
-        Some("enforce") => (
+        Some("check") => (
             "CheckUsage",
-            parse_enforce(&arguments[1..]).and_then(|parsed| enforce(&parsed)),
+            parse_check(&arguments[1..]).and_then(|parsed| check(&parsed)),
         ),
         Some("status") => (
             "ShowUsageStatus",
@@ -976,7 +861,7 @@ fn statusline(arguments: &[String]) -> ExitCode {
 }
 
 /// Record one status-line payload. A configured project keeps its own runtime; the Hive
-/// source workspace writes to the digest-keyed runtime in the user root, where enforce reads.
+/// source workspace writes to the digest-keyed runtime in the user root, where check reads.
 #[allow(clippy::too_many_lines)]
 fn capture_claude_bytes(
     arguments: &CaptureArguments,
@@ -991,11 +876,16 @@ fn capture_claude_bytes(
     }
     let parsed = serde_json::from_slice::<ClaudeStatusInput>(input)
         .map_err(|_| AdapterError::Input("Claude status-line JSON is malformed".to_owned()))?;
-    // OV170-053 fix 3: the per-tool guard keeps one user-level Claude reading, from every
+    // OV170-053 fix 3: the per-tool floors use one user-level Claude reading, from every
     // folder and surface (CLI and desktop Code tab), when Claude is a selected host.
-    if let Some(user_root) = user_root {
-        if let Some(reading) = claude_tool_reading(&parsed) {
-            crate::usage_guard_tools::record_reading_and_notify(user_root, &reading);
+    let mut drawn = Drawn::default();
+    if let Some(user_root) = user_root.filter(|root| host_selected(Some(root), "claude")) {
+        drawn.shared = crate::usage_tools::reading::read(user_root, "claude");
+        if let Some(reading) = claude_tool_reading(&parsed, user_root) {
+            drawn.measured_at = Some(reading.observed_at_unix_seconds);
+            if !reading.limits.is_empty() {
+                crate::usage_tools::record_reading_and_notify(user_root, &reading);
+            }
         }
     }
     let target_path = if arguments.target_from_stdin {
@@ -1006,7 +896,10 @@ fn capture_claude_bytes(
             .clone()
             .ok_or_else(|| AdapterError::Input("capture target is missing".to_owned()))?
     };
-    let outcome = capture_claude_folder(&parsed, &target_path, user_root, scope);
+    let outcome = capture_claude_folder(&parsed, &drawn, &target_path, user_root, scope);
+    if let Some(user_root) = user_root {
+        let _ = capture_claude_session(&parsed, &drawn, user_root);
+    }
     // OV170-245: a session may start in the main checkout and work in a linked worktree, or the
     // reverse, while worker slots are claimed for the main checkout. The same reading serves
     // each of these folders; the project folder answers.
@@ -1024,7 +917,7 @@ fn capture_claude_bytes(
             .chain([folder])
         {
             if !recorded.contains(&also) {
-                let _ = capture_claude_folder(&parsed, &also, user_root, &mut None);
+                let _ = capture_claude_folder(&parsed, &drawn, &also, user_root, &mut None);
                 recorded.push(also);
             }
         }
@@ -1032,9 +925,55 @@ fn capture_claude_bytes(
     outcome
 }
 
+/// What one status-line payload meant before its captures are stored.
+#[derive(Default)]
+struct Drawn {
+    /// When its values were measured (OV170-332); `None` counts as its arrival.
+    measured_at: Option<u64>,
+    /// The user-level reading from before this payload.
+    shared: Option<crate::usage_tools::reading::ToolReading>,
+}
+
+/// Keep the session's own capture in the user root, so a check of any folder finds it, also
+/// when the session runs outside the folder the work is for (OV170-318).
+fn capture_claude_session(
+    parsed: &ClaudeStatusInput,
+    drawn: &Drawn,
+    user_root: &Path,
+) -> Result<(), AdapterError> {
+    if !host_selected(Some(user_root), "claude") {
+        return Ok(());
+    }
+    let store = PinnedTarget::open(user_root)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| AdapterError::Internal("system clock is before Unix epoch".to_owned()))?;
+    let mut capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    capture.measured_at_unix_seconds = drawn.measured_at;
+    let binding = bind_session(
+        &ParsedBinding {
+            session_id: parsed.session_id.clone(),
+            process_id: 1,
+        },
+        "claude",
+    );
+    let mut desired = serde_json::to_vec(&capture)
+        .map_err(|error| AdapterError::Internal(format!("cannot encode capture: {error}")))?;
+    desired.push(b'\n');
+    publish_capture::<ClaudeCapture>(
+        &store,
+        &claude_capture_path_for(&binding)?,
+        &desired,
+        capture.received_at_unix_millis,
+        |old| old.received_at_unix_millis,
+    )?;
+    Ok(())
+}
+
 /// Record one parsed status-line payload for one folder.
 fn capture_claude_folder(
     parsed: &ClaudeStatusInput,
+    drawn: &Drawn,
     target_path: &Path,
     user_root: Option<&Path>,
     scope: &mut Option<String>,
@@ -1061,7 +1000,8 @@ fn capture_claude_folder(
     // OV170-180: the context reading is recorded before the usage windows are checked, because
     // a session without plan limits still has a context window. It never changes the capture.
     let session_context = statusline_context(target_path, parsed, now.as_secs());
-    let capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    let mut capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    capture.measured_at_unix_seconds = drawn.measured_at;
     let binding = bind_runtime_session(
         &ParsedBinding {
             session_id: parsed.session_id.clone(),
@@ -1072,6 +1012,12 @@ fn capture_claude_folder(
         global_runtime,
         Some(&runtime),
     )?;
+    let shared = drawn.shared.as_ref();
+    held::keep_omitted(&runtime, &binding, &mut capture, shared, || {
+        read_effective_config(&inspected, user_root, Some("claude"))
+            .ok()
+            .map(|config| config.auto_view)
+    });
     let relative = claude_capture_path_for(&binding)?;
     let desired = serde_json::to_vec(&capture)
         .map_err(|error| AdapterError::Internal(format!("cannot encode capture: {error}")))?
@@ -1179,13 +1125,17 @@ fn claude_runtime(
     }
 }
 
-/// The per-tool guard's Claude reading: remaining percent of each limit from `rate_limits`.
+/// The per-tool Claude reading: remaining percent of each limit from `rate_limits`, with the time
+/// it was measured. An idle session's status line repeats an old value (OV170-332). Without any
+/// limit only that time is known.
 fn claude_tool_reading(
     input: &ClaudeStatusInput,
-) -> Option<crate::usage_guard_tools::reading::ToolReading> {
-    use crate::usage_guard_tools::reading::{Limit, ToolReading};
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let mut reading = ToolReading::new("claude", "claude-statusline", now);
+    user_root: &Path,
+) -> Option<crate::usage_tools::reading::ToolReading> {
+    use crate::usage_tools::measured::{observed_at, SessionClock};
+    use crate::usage_tools::reading::{Limit, ToolReading};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let mut reading = ToolReading::new("claude", "claude-statusline", now.as_secs());
     for (limit, window) in [
         (Limit::FiveHour, input.rate_limits.five_hour.as_ref()),
         (Limit::Weekly, input.rate_limits.seven_day.as_ref()),
@@ -1194,13 +1144,30 @@ fn claude_tool_reading(
             reading = reading.with_limit(limit, 100.0 - window.used_percentage, window.resets_at);
         }
     }
-    (!reading.limits.is_empty()).then_some(reading)
+    let total = |name: &str| {
+        let total = input.cost.as_ref()?.get(name)?.as_f64()?;
+        std::time::Duration::try_from_secs_f64(total / 1000.0)
+            .ok()
+            .and_then(|total| u64::try_from(total.as_millis()).ok())
+    };
+    reading.observed_at_unix_seconds = observed_at(
+        user_root,
+        "claude",
+        &input.session_id,
+        SessionClock {
+            api_ms: total("total_api_duration_ms"),
+            running_ms: total("total_duration_ms"),
+        },
+        &reading.limits,
+        u64::try_from(now.as_millis()).ok()?,
+    );
+    Some(reading)
 }
 
 /// Whether `host` is a selected host of the authenticated global setup in `user_root`.
 pub(crate) fn host_selected(user_root: Option<&Path>, host: &str) -> bool {
     user_root
-        .and_then(crate::usage_guard_tools::load_config)
+        .and_then(crate::usage_tools::load_config)
         .is_some_and(|config| {
             config
                 .selected_hosts
@@ -1326,6 +1293,7 @@ fn normalize_claude_capture(
         session_id_digest: bind_session(&binding, "claude").session_digest,
         received_at_unix_seconds: received_at,
         received_at_unix_millis: received_at_millis,
+        measured_at_unix_seconds: None,
         expires_at_unix_seconds: received_at.saturating_add(CLAUDE_CAPTURE_MAX_AGE_SECONDS),
         windows,
     })
@@ -1382,7 +1350,7 @@ fn normalize_claude_spend_limit(
 fn claude_capture_path_for(binding: &SessionBinding) -> Result<PathBuf, AdapterError> {
     let relative = claude_capture_path(&binding.session_digest)?;
     Ok(match binding.runtime_scope.as_deref() {
-        Some(scope) => Path::new(".hive/runtime/usage-guard/targets")
+        Some(scope) => Path::new(".hive/runtime/usage-readings/targets")
             .join(scope.strip_prefix("sha256:").unwrap_or(scope))
             .join("claude")
             .join(relative.file_name().expect("capture file name")),
@@ -1418,7 +1386,7 @@ fn claude_capture_path(session_digest: &str) -> Result<PathBuf, AdapterError> {
         .strip_prefix("sha256:")
         .ok_or_else(|| AdapterError::Internal("Claude session digest is malformed".to_owned()))?;
     Ok(PathBuf::from(format!(
-        ".hive/runtime/usage-guard/claude/{digest}.json"
+        ".hive/runtime/usage-readings/claude/{digest}.json"
     )))
 }
 
@@ -1437,12 +1405,15 @@ fn parse_status(arguments: &[String]) -> Result<StatusArguments, AdapterError> {
     Ok(StatusArguments {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
     })
 }
 
-fn parse_enforce(arguments: &[String]) -> Result<EnforceArguments, AdapterError> {
+fn parse_check(arguments: &[String]) -> Result<CheckArguments, AdapterError> {
     let options = parse_key_value_options(
         arguments,
         &[
@@ -1452,7 +1423,6 @@ fn parse_enforce(arguments: &[String]) -> Result<EnforceArguments, AdapterError>
             "--account-digest",
             "--user-root",
             "--host",
-            "--run",
         ],
         false,
     )?;
@@ -1465,14 +1435,15 @@ fn parse_enforce(arguments: &[String]) -> Result<EnforceArguments, AdapterError>
             "--account-digest must be sha256 followed by 64 lowercase hex digits".to_owned(),
         ));
     }
-    Ok(EnforceArguments {
+    Ok(CheckArguments {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
         account_digest,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
-        run_id: optional(&options, "--run").map(str::to_owned),
-        automatic: false,
     })
 }
 
@@ -1485,20 +1456,16 @@ fn parse_threshold(arguments: &[String]) -> Result<ThresholdArguments, AdapterEr
             "--remaining-percent",
             "--host",
             "--window",
-            "--stop-used-percent",
-            "--stop-remaining-percent",
+            "--threshold-used-percent",
+            "--threshold-remaining-percent",
         ],
         true,
     )?;
     let confirm = optional(&options, "--confirm").is_some();
-    if options.iter().any(|(option, _)| {
-        matches!(
-            *option,
-            "--confirm-session-disable"
-                | "--confirm-reset-guard-disable"
-                | "--confirm-zero-quota-guard-disable"
-        )
-    }) {
+    if options
+        .iter()
+        .any(|(option, _)| matches!(*option, "--confirm-session-disable"))
+    {
         return Err(AdapterError::Input(
             "usage threshold accepts only --confirm".to_owned(),
         ));
@@ -1507,8 +1474,8 @@ fn parse_threshold(arguments: &[String]) -> Result<ThresholdArguments, AdapterEr
         return parse_host_threshold(&options, host, confirm);
     }
     if optional(&options, "--window").is_some()
-        || optional(&options, "--stop-used-percent").is_some()
-        || optional(&options, "--stop-remaining-percent").is_some()
+        || optional(&options, "--threshold-used-percent").is_some()
+        || optional(&options, "--threshold-remaining-percent").is_some()
         || confirm
     {
         return Err(AdapterError::Input(
@@ -1572,18 +1539,19 @@ fn parse_host_threshold(
             sensor.windows.join(", ")
         )));
     }
-    let used = optional(options, "--stop-used-percent");
-    let remaining = optional(options, "--stop-remaining-percent");
+    let used = optional(options, "--threshold-used-percent");
+    let remaining = optional(options, "--threshold-remaining-percent");
     if used.is_some() == remaining.is_some() {
         return Err(AdapterError::Input(
-            "provide exactly one of --stop-used-percent or --stop-remaining-percent".to_owned(),
+            "provide exactly one of --threshold-used-percent or --threshold-remaining-percent"
+                .to_owned(),
         ));
     }
     let (direction, value) = if let Some(raw) = used {
-        let value = parse_percent(raw, 1, 100, "--stop-used-percent")?;
+        let value = parse_percent(raw, 1, 100, "--threshold-used-percent")?;
         if value < 50 && !confirm {
             return Err(AdapterError::Input(
-                "--stop-used-percent below 50 requires --confirm".to_owned(),
+                "--threshold-used-percent below 50 requires --confirm".to_owned(),
             ));
         }
         ("used", value)
@@ -1594,7 +1562,7 @@ fn parse_host_threshold(
                 remaining.unwrap_or_default(),
                 0,
                 99,
-                "--stop-remaining-percent",
+                "--threshold-remaining-percent",
             )?,
         )
     };
@@ -1682,13 +1650,9 @@ fn parse_session(arguments: &[String]) -> Result<SessionArguments, AdapterError>
         "enable" => SessionAction::Enable,
         "disable" => SessionAction::Disable,
         "toggle" => SessionAction::Toggle,
-        "enable-reset-guard" => SessionAction::EnableResetGuard,
-        "disable-reset-guard" => SessionAction::DisableResetGuard,
-        "enable-zero-quota-guard" => SessionAction::EnableZeroQuotaGuard,
-        "disable-zero-quota-guard" => SessionAction::DisableZeroQuotaGuard,
         _ => {
             return Err(AdapterError::Input(
-                "--action must be enable, disable, toggle, enable-reset-guard, disable-reset-guard, enable-zero-quota-guard, or disable-zero-quota-guard".to_owned(),
+                "--action must be enable, disable, or toggle".to_owned(),
             ));
         }
     };
@@ -1697,45 +1661,20 @@ fn parse_session(arguments: &[String]) -> Result<SessionArguments, AdapterError>
         .any(|(option, _)| *option == "--confirm-session-disable");
     if action == SessionAction::Disable && !confirm_disable {
         return Err(AdapterError::Input(
-            "disabling the current-session usage safeguard requires --confirm-session-disable"
+            "disabling the current-session usage monitor requires --confirm-session-disable"
                 .to_owned(),
-        ));
-    }
-    let confirm_zero_quota_guard_disable = options
-        .iter()
-        .any(|(option, _)| *option == "--confirm-zero-quota-guard-disable");
-    if (action == SessionAction::DisableZeroQuotaGuard) != confirm_zero_quota_guard_disable
-        || (matches!(
-            action,
-            SessionAction::EnableZeroQuotaGuard | SessionAction::DisableZeroQuotaGuard
-        ) && confirm_disable)
-    {
-        return Err(AdapterError::Input(
-            "disable-zero-quota-guard requires only --confirm-zero-quota-guard-disable".to_owned(),
-        ));
-    }
-    let confirm_reset_guard_disable = options
-        .iter()
-        .any(|(option, _)| *option == "--confirm-reset-guard-disable");
-    if (action == SessionAction::DisableResetGuard) != confirm_reset_guard_disable
-        || (matches!(
-            action,
-            SessionAction::EnableResetGuard | SessionAction::DisableResetGuard
-        ) && confirm_disable)
-    {
-        return Err(AdapterError::Input(
-            "disable-reset-guard requires only --confirm-reset-guard-disable; other actions cannot use this confirmation".to_owned(),
         ));
     }
     Ok(SessionArguments {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
         action,
         confirm_disable,
-        confirm_reset_guard_disable,
-        confirm_zero_quota_guard_disable,
     })
 }
 
@@ -1748,13 +1687,7 @@ fn parse_key_value_options<'a>(
     let mut index = 0;
     while index < arguments.len() {
         let option = arguments[index].as_str();
-        if matches!(
-            option,
-            "--confirm"
-                | "--confirm-session-disable"
-                | "--confirm-reset-guard-disable"
-                | "--confirm-zero-quota-guard-disable"
-        ) {
+        if matches!(option, "--confirm" | "--confirm-session-disable") {
             if !allow_confirmation {
                 return Err(AdapterError::Input(format!("unknown option: {option}")));
             }
@@ -1846,10 +1779,7 @@ fn bind_runtime_session(
                 let capture_exists = runtime
                     .read_optional(&claude_capture_path_for(&legacy)?, MAX_CAPTURE_BYTES)?
                     .is_some();
-                let halt_exists = runtime
-                    .read_optional(&halt_path(&legacy), MAX_CONTROL_BYTES)?
-                    .is_some();
-                if control_exists || capture_exists || halt_exists {
+                if control_exists || capture_exists {
                     binding.runtime_scope = legacy.runtime_scope;
                 }
             }
@@ -1901,78 +1831,19 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
         Some(runtime),
     )?;
     let loaded = load_control(runtime, &binding)?;
-    let halt = load_halt(runtime, &binding)?;
-    let guard_enabled = effective_enabled(&loaded, config.guard_enabled);
-    let policy_digest = effective_policy_digest(&config)?;
-    let override_state_name = override_name(loaded.state);
-    let current_halt = halt.state == OverrideState::Current;
-    let current_policy = halt
-        .marker
-        .as_ref()
-        .and_then(|marker| marker.policy_digest.as_deref())
-        == Some(policy_digest.as_str());
-    let warning = observation_warning::is_current(&config, &halt)?;
-    let pending_reset = config.preflight_reset_enabled(&loaded)
-        && halt
-            .marker
-            .as_ref()
-            .is_some_and(|marker| marker.decision == "usage-reset");
-    let halted = config.observation_required(&loaded)
-        && (pending_reset
-            || (current_halt
-                && current_policy
-                && halt.marker.as_ref().is_some_and(|marker| {
-                    marker.decision != "observed"
-                        && !warning
-                        // Enforce no longer blocks on a missing measurement after a session opt-out.
-                        && !(marker.decision == "usage-unknown" && session_disabled(&config, &loaded))
-                })));
-    let recheck_required = config.observation_required(&loaded)
-        && !pending_reset
-        && (halt.state == OverrideState::Damaged || (current_halt && !current_policy));
-    let mut evidence = vec![Evidence {
-        kind: "file",
-        locator: config.config_locator.clone(),
-        digest: sha256_digest(&config.bytes),
-    }];
-    if let Some(bytes) = halt.bytes.as_deref() {
-        evidence.push(Evidence {
-            kind: "file",
-            locator: portable_relative_path(&halt.relative),
-            digest: sha256_digest(bytes),
-        });
-    }
     let mut result = ActionResult {
         schema_version: 1,
         action: "ShowUsageStatus",
-        status: if halted || recheck_required {
-            "blocked"
-        } else {
-            "success"
-        },
-        exit_code: if halted || recheck_required { 3 } else { 0 },
-        code: if recheck_required {
-            "hive.usage-recheck-required"
-        } else if halted {
-            "hive.usage-session-halted"
-        } else {
-            "hive.usage-status"
-        },
-        message: if halt.state == OverrideState::Damaged {
-            "the stored usage halt is damaged; run enforce to collect current usage".to_owned()
-        } else if recheck_required {
-            "the usage threshold changed; run enforce for this session without disabling the safeguard"
-                .to_owned()
-        } else if halted && pending_reset {
-            "the quota reset stopped the previous request; a new request rechecks fresh usage"
-                .to_owned()
-        } else if halted {
-            "run enforce to recheck current usage without disabling the safeguard".to_owned()
-        } else {
-            "installed usage safeguard status is available".to_owned()
-        },
+        status: "success",
+        exit_code: 0,
+        code: "hive.usage-status",
+        message: "installed usage monitor status is available".to_owned(),
         changed_paths: Vec::new(),
-        evidence,
+        evidence: vec![Evidence {
+            kind: "file",
+            locator: config.config_locator.clone(),
+            digest: sha256_digest(&config.bytes),
+        }],
         next_action: None,
         data: Some(json!({
             "threshold_remaining_percent": config.threshold,
@@ -1980,27 +1851,15 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
             "native_threshold": native_usage_value(&config.primary_host, config.threshold),
             "global_threshold_remaining_percent": config.global_threshold,
             "project_threshold_remaining_percent": config.project_threshold,
-            "guarded_windows": config.guarded_windows.as_deref().map(guarded_windows_json),
+            "checked_windows": config.checked_windows.as_deref().map(checked_windows_json),
             "host_scope": binding.host_scope,
-            "guard_enabled": guard_enabled,
-            "zero_quota_guard_enabled": config.preflight_zero_enabled(&loaded),
+            "threshold_enabled": effective_enabled(&loaded, config.threshold_enabled),
             "policy_schema_version": if config.policy.is_some() {2} else {1},
             "policy_evaluated": true,
-            "enforcement_enabled": !config.enforcement_disabled(),
+            "monitor_enabled": !config.monitor_disabled(),
             "observation_required": config.observation_required(&loaded),
-            "zero_quota_guard_scope": "hive-dispatch-preflight",
-            "active_turn_interruption_verified": false,
-            "quota_reset_guard_enabled": config.preflight_reset_enabled(&loaded),
-            "quota_reset_guard_installed_enabled": config.quota_reset_guard_enabled,
-            "quota_reset_guard_monitoring": false,
-            "quota_reset_guard_monitoring_reason": "host-bound periodic interruption is unsupported",
-            "session_override": override_state_name,
-            "halt_marker": override_name(halt.state),
-            "halt_decision": halt.marker.as_ref().map(|marker| marker.decision.as_str()),
-            "halt_digest": halt.bytes.as_deref().map(sha256_digest),
-            "policy_digest": policy_digest,
-            "halt_policy_digest": halt.marker.as_ref().and_then(|marker| marker.policy_digest.as_deref()),
-            "session_recheck_required": recheck_required,
+            "session_override": override_name(loaded.state),
+            "policy_digest": effective_policy_digest(&config)?,
             "session_id_digest": binding.session_digest,
             "process_id": binding.process_id,
             "claude_capture_failure": (config.primary_host == "claude")
@@ -2013,78 +1872,78 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
         })),
     };
     // OV170-165: `status` answers what automatic work may start from the current measurement.
-    // Reading it changes nothing; the measurement passes the same checks as enforcement (the
-    // sensor's freshness, then the policy's windows and expiry), so a reading enforcement
+    // Reading it changes nothing; the measurement passes the same checks as check (the
+    // sensor's freshness, then the policy's windows and expiry), so a reading check
     // would reject never opens a slot here.
-    let observation = config
-        .mode_view
-        .is_auto()
-        .then(|| observe_usage(runtime, &config, &binding, None, false, false, false, &[]));
+    let observation = observe_usage(runtime, &config, &binding, None);
     let context = auto_mode::AutoContext::of(&config);
-    let accepted = observation.as_ref().and_then(|observation| {
-        if observation.decision == Some("usage-unknown") {
-            if let Some(data) = result.data.as_mut() {
-                data["observation_cause"] = json!(observation.cause);
-                data["missing_windows"] = json!(observation.missing_windows);
-                let (class, basis) =
-                    auto_mode::measurement_basis(observation.cause, &config.primary_host);
-                data["measurement_class"] = json!(class);
-                data["basis"] = json!(basis);
-            }
-            None
-        } else {
-            observation.normalized.as_ref()
+    if observation.unknown {
+        if let Some(data) = result.data.as_mut() {
+            data["observation_cause"] = json!(observation.cause);
+            data["missing_windows"] = json!(observation.missing_windows);
+            let (class, basis) =
+                auto_mode::measurement_basis(observation.cause, &config.primary_host);
+            data["measurement_class"] = json!(class);
+            data["basis"] = json!(basis);
         }
-    });
+    }
     auto_mode::attach(
         &mut result,
         &context,
-        accepted,
-        crate::usage_guard_tools::now(),
+        observation
+            .normalized
+            .as_ref()
+            .filter(|_| !observation.unknown),
+        crate::usage_tools::now(),
     );
-    Ok(result)
-}
-
-fn enforce(arguments: &EnforceArguments) -> Result<ActionResult, AdapterError> {
-    let mut result =
-        enforce_captured(arguments, &mut EnforcementTrace::default(), &mut |_| Ok(()))?;
-    if result.code == "hive.usage-disabled" {
-        return Ok(result);
-    }
-    if let Ok(Some(path)) = monitor::register_for_arguments(arguments) {
-        result.changed_paths.push(path);
-    }
-    unmeasured::first_use(
+    unmeasured::open_slots(
         arguments.user_root.as_deref(),
         &arguments.binding.session_id,
-        unmeasured::calling_session().as_deref(),
+        &context.view,
         &mut result,
     );
     Ok(result)
 }
 
-/// Enforce, then report the mode and, in `auto`, what automatic work may start (OV170-165).
-fn enforce_captured(
-    arguments: &EnforceArguments,
-    trace: &mut EnforcementTrace,
+fn check(arguments: &CheckArguments) -> Result<ActionResult, AdapterError> {
+    let mut result = check_captured(arguments, &mut PolicyTrace::default(), &mut |_| Ok(()))?;
+    if result.code == "hive.usage-disabled" {
+        return Ok(result);
+    }
+    unmeasured::first_use(arguments.user_root.as_deref(), &mut result);
+    Ok(result)
+}
+
+/// Check usage, then report what automatic work may start (OV170-165). The check itself never
+/// refuses for a measured value or a missing one; the automatic paths read the report.
+fn check_captured(
+    arguments: &CheckArguments,
+    trace: &mut PolicyTrace,
     validate_observation: &mut impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
 ) -> Result<ActionResult, AdapterError> {
-    let mut result = enforce_captured_inner(arguments, trace, validate_observation)?;
+    let mut result = check_captured_inner(arguments, trace, validate_observation)?;
     if let Some(context) = trace.auto.take() {
         auto_mode::attach(
             &mut result,
             &context,
             trace.observed.as_ref(),
-            crate::usage_guard_tools::now(),
+            crate::usage_tools::now(),
         );
+        unmeasured::open_slots(
+            arguments.user_root.as_deref(),
+            &arguments.binding.session_id,
+            &context.view,
+            &mut result,
+        );
+        trace.auto = Some(context);
     }
     Ok(result)
 }
 
 #[allow(clippy::too_many_lines)]
-fn enforce_captured_inner(
-    arguments: &EnforceArguments,
-    trace: &mut EnforcementTrace,
+fn check_captured_inner(
+    arguments: &CheckArguments,
+    trace: &mut PolicyTrace,
     validate_observation: &mut impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
 ) -> Result<ActionResult, AdapterError> {
     let target = PinnedTarget::open_usage(&arguments.target)?;
@@ -2121,7 +1980,6 @@ fn enforce_captured_inner(
     let loaded = load_control(runtime, &binding)?;
     trace.policy_digest.clone_from(&policy_digest);
     trace.control_digest = runtime_digest(loaded.snapshot.bytes());
-    "absent".clone_into(&mut trace.halt_digest);
     if !config.observation_required(&loaded) {
         return Ok(ActionResult {
             schema_version: 1,
@@ -2129,7 +1987,7 @@ fn enforce_captured_inner(
             status: "success",
             exit_code: 0,
             code: "hive.usage-session-bypassed",
-            message: "usage safeguard is explicitly disabled for this session binding".to_owned(),
+            message: "usage monitor is explicitly disabled for this session binding".to_owned(),
             changed_paths: Vec::new(),
             evidence: vec![Evidence {
                 kind: "file",
@@ -2138,13 +1996,12 @@ fn enforce_captured_inner(
             }],
             next_action: None,
             data: Some(json!({
-                "guard_enabled": false,
+                "threshold_enabled": false,
                 "policy_evaluated": true,
                 "policy_schema_version": if config.policy.is_some() {2} else {1},
-                "enforcement_enabled": true,
-                "enforced": false,
+                "monitor_enabled": true,
+                "evaluated": false,
                 "observation_required": false,
-                "zero_quota_guard_enabled": false,
                 "host_scope": binding.host_scope,
                 "session_id_digest": binding.session_digest,
                 "process_id": binding.process_id,
@@ -2159,32 +2016,14 @@ fn enforce_captured_inner(
         });
     }
 
-    // Every new request remeasures. A previous reset is history, not a resume lock.
-    let halt = load_halt(runtime, &binding)?;
-    trace.halt_digest = runtime_digest(halt.snapshot.bytes());
-
     let mut attempts = 0_u8;
-    let mut observation = loop {
+    let observation = loop {
         attempts += 1;
-        // OV170-165: `auto` never refuses the request itself for a floor or a used-up limit
-        // (decision 31); it reports them and limits automatic work instead.
-        let auto = config.mode_view.is_auto();
         let observation = observe_usage(
             runtime,
             &config,
             &binding,
             arguments.account_digest.as_deref(),
-            effective_enabled(&loaded, config.guard_enabled) && !auto,
-            config.preflight_zero_enabled(&loaded) && !auto,
-            config.preflight_reset_enabled(&loaded),
-            if config.preflight_reset_enabled(&loaded) {
-                halt.marker
-                    .as_ref()
-                    .filter(|_| halt.state == OverrideState::Current)
-                    .map_or(&[], |marker| marker.snapshots.as_slice())
-            } else {
-                &[]
-            },
         );
         let refreshed = read_effective_config(
             &target,
@@ -2204,7 +2043,7 @@ fn enforce_captured_inner(
             trace.observed = observation
                 .normalized
                 .clone()
-                .filter(|_| observation.decision != Some("usage-unknown"));
+                .filter(|_| !observation.unknown);
             break observation;
         }
         if attempts == 3 {
@@ -2213,40 +2052,17 @@ fn enforce_captured_inner(
         config = refreshed;
         policy_digest = refreshed_digest;
     };
-    let warning_only = observation.decision == Some("usage-unknown")
-        && (observation.missing_measurement || config.warn_on_observation_failure());
-    if !warning_only {
-        if let Some(snapshot) = &observation.normalized {
-            validate_observation(snapshot)?;
-        }
+    trace.normalized.clone_from(&trace.observed);
+    if let Some(snapshot) = &trace.normalized {
+        validate_observation(snapshot)?;
     }
-    trace.normalized = if warning_only {
-        None
-    } else {
-        observation.normalized.clone()
-    };
     trace.policy_digest.clone_from(&policy_digest);
-    // A reset-only opt-out may not authorize a measurement after its binding changed.
     let refreshed_control = load_control(runtime, &binding)?;
     if runtime_digest(refreshed_control.snapshot.bytes()) != trace.control_digest {
         return Ok(policy_changed_result(&binding, &config));
     }
-    // A session opt-out removes the threshold check, so a missing measurement cannot block.
-    // A measured zero quota still blocks while the separate zero-quota guard stays enabled.
-    if observation.decision == Some("usage-unknown") && session_disabled(&config, &loaded) {
-        trace.normalized = None;
-        return Ok(session_disabled_result(&binding, &config, &observation));
-    }
-    if warning_only {
-        let mut result = observation_warning::result(
-            runtime,
-            &config,
-            &binding,
-            &loaded,
-            &halt,
-            &observation,
-            trace,
-        )?;
+    if observation.unknown {
+        let mut result = observation_warning::result(&config, &binding, &observation, trace);
         let failure = (config.primary_host == "claude")
             .then(|| {
                 capture_failure::read(
@@ -2261,58 +2077,25 @@ fn enforce_captured_inner(
             &config,
             arguments.account_digest.as_deref(),
         );
-        let warning = observation_warning::describe(
-            &mut result,
-            &config,
-            &observation,
-            failure.as_ref(),
-            shown,
-        );
-        if notices::claim_discord_failure(
-            arguments.user_root.as_deref(),
-            runtime,
-            &config,
-            arguments.account_digest.as_deref(),
-        ) {
-            let windows = warning.missing_windows;
-            let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
-            let outcome = crate::discord::notify_content(
-                enabled,
-                channel,
-                &crate::discord::observation_warning_content(
-                    &crate::discord::UsageObservationWarning {
-                        project_name: &config.project_name,
-                        host_scope: &config.primary_host,
-                        missing_windows: &windows,
-                        cause: warning.cause,
-                        capture_reason: failure.as_ref().map(|failure| failure.reason.as_str()),
-                        interface_language: &config.interface_language,
-                    },
-                ),
-            );
-            if let Some(data) = result.data.as_mut() {
-                data["discord_notification"] = json!({ "outcome": outcome.as_str(), "outbound_only": true, "kind": "observation-warning" });
-            }
-        }
+        // The result names the cause and the fix. A failed measurement is never sent to Discord
+        // (maintainer, 2026-12-23, OV170-251).
+        observation_warning::describe(&mut result, &config, &observation, failure.as_ref(), shown);
         return Ok(result);
     }
-    if observation.decision != Some("usage-unknown") {
-        notices::recover_failure(
-            arguments.user_root.as_deref(),
-            runtime,
-            &config,
-            arguments.account_digest.as_deref(),
-            observation
-                .normalized
-                .as_ref()
-                .map(|snapshot| snapshot.account_digest.as_str()),
-        );
-    }
+    notices::recover_failure(
+        arguments.user_root.as_deref(),
+        runtime,
+        &config,
+        arguments.account_digest.as_deref(),
+        observation
+            .normalized
+            .as_ref()
+            .map(|snapshot| snapshot.account_digest.as_str()),
+    );
     let quota_notices = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|duration| i64::try_from(duration.as_secs()).ok())
-        .filter(|_| observation.decision != Some("usage-unknown"))
         .map_or_else(Vec::new, |now| {
             notices::observe_quota(
                 arguments.user_root.as_deref(),
@@ -2322,246 +2105,19 @@ fn enforce_captured_inner(
                 now,
             )
         });
-    let resumed_threshold = observation.decision == Some("halted")
-        && crate::usage_monitor::threshold_already_handled(
-            runtime,
-            &monitor::current_policy(&config, &binding, &loaded, &target)?,
-            &observation.snapshots,
-            arguments.run_id.is_some() || arguments.automatic,
-        );
-    if resumed_threshold {
-        observation.decision = None;
-        observation.remaining_percent = None;
-    }
-    let Some(decision) = observation.decision else {
-        let mut result = allowed_result(&binding, &config, &observation);
-        if let Some(data) = result
-            .data
-            .as_mut()
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            data.insert("notices".to_owned(), json!(quota_notices));
-            data.insert(
-                "guard_enabled".to_owned(),
-                json!(effective_enabled(&loaded, config.guard_enabled)),
-            );
-            data.insert(
-                "zero_quota_guard_enabled".to_owned(),
-                json!(config.preflight_zero_enabled(&loaded)),
-            );
-            data.insert(
-                "quota_reset_guard_enabled".to_owned(),
-                json!(config.preflight_reset_enabled(&loaded)),
-            );
-            data.insert("active_turn_interruption_verified".to_owned(), json!(false));
-            data.insert(
-                "threshold_resume_current_conversation".to_owned(),
-                json!(resumed_threshold),
-            );
-            insert_model_windows(data, observation.normalized.as_ref());
-        }
-        if let Some(data) = result
-            .data
-            .as_mut()
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            data.insert("policy_digest".to_owned(), json!(policy_digest));
-            data.insert(
-                "halt_schema_before".to_owned(),
-                json!(halt.marker.as_ref().map(|marker| marker.schema_version)),
-            );
-        }
-        if (if config.policy.is_some() {
-            config.preflight_reset_enabled(&loaded)
-        } else {
-            config.quota_reset_guard_enabled
-        }) && halt.marker.as_ref().is_none_or(|marker| {
-            matches!(
-                marker.decision.as_str(),
-                "observed" | "usage-reset" | "usage-warning"
-            )
-        }) {
-            let marker = HaltMarker {
-                schema_version: 2,
-                host_scope: binding.host_scope.clone(),
-                session_id_digest: binding.session_digest.clone(),
-                process_id: binding.process_id,
-                decision: "observed".to_owned(),
-                selected_window: observation.selected_window.to_owned(),
-                threshold_remaining_percent: config.threshold,
-                policy_digest: Some(policy_digest.clone()),
-                remaining_percent: None,
-                measured_at: observation.measured_at,
-                evidence_digest: observation.evidence_digest.clone(),
-                run_id: None,
-                request_summary: None,
-                progress: None,
-                snapshots: observation.snapshots.clone(),
-                revision: halt
-                    .marker
-                    .as_ref()
-                    .map_or(1, |marker| marker.revision.saturating_add(1)),
-            };
-            let desired = serde_json::to_vec(&marker)
-                .map_err(|error| {
-                    AdapterError::Internal(format!("cannot encode usage observation: {error}"))
-                })?
-                .into_iter()
-                .chain(std::iter::once(b'\n'))
-                .collect::<Vec<_>>();
-            let changed = runtime.publish_runtime(&halt.relative, &halt.snapshot, &desired)?;
-            trace.halt_digest = sha256_digest(&desired);
-            result.changed_paths = changed
-                .then(|| portable_relative_path(&halt.relative))
-                .into_iter()
-                .collect();
-            if let Some(data) = result
-                .data
-                .as_mut()
-                .and_then(serde_json::Value::as_object_mut)
-            {
-                data.insert(
-                    "quota_reset_guard_enabled".to_owned(),
-                    json!(config.preflight_reset_enabled(&loaded)),
-                );
-                data.insert(
-                    "quota_reset_guard_baseline_updated".to_owned(),
-                    json!(changed),
-                );
-            }
-        } else if halt.state != OverrideState::Absent {
-            let changed = runtime.remove_runtime(&halt.relative, &halt.snapshot)?;
-            "absent".clone_into(&mut trace.halt_digest);
-            result.changed_paths = changed
-                .then(|| portable_relative_path(&halt.relative))
-                .into_iter()
-                .collect();
-            if let Some(data) = result
-                .data
-                .as_mut()
-                .and_then(serde_json::Value::as_object_mut)
-            {
-                data.insert("halt_transition".to_owned(), json!("cleared-after-recheck"));
-                data.insert(
-                    "recheck_reason".to_owned(),
-                    json!(halt_recheck_reason(&halt, &policy_digest)),
-                );
-            }
-        }
-        return Ok(result);
-    };
-
-    let next_action = observation.next_action.clone();
-    let missing_windows = observation.missing_windows.clone();
-    let context = read_run_notification_context(&target, arguments.run_id.as_deref())?;
-    let marker = HaltMarker {
-        schema_version: 2,
-        host_scope: binding.host_scope.clone(),
-        session_id_digest: binding.session_digest.clone(),
-        process_id: binding.process_id,
-        decision: decision.to_owned(),
-        selected_window: observation.selected_window.to_owned(),
-        threshold_remaining_percent: config.threshold,
-        policy_digest: Some(policy_digest.clone()),
-        remaining_percent: observation.remaining_percent,
-        measured_at: observation.measured_at,
-        evidence_digest: observation.evidence_digest,
-        run_id: context.run_id,
-        request_summary: context.request_summary,
-        progress: context.progress,
-        snapshots: observation.snapshots,
-        revision: halt
-            .marker
-            .as_ref()
-            .filter(|_| halt.state == OverrideState::Current)
-            .map_or(1, |marker| marker.revision.saturating_add(1)),
-    };
-    let desired = serde_json::to_vec(&marker)
-        .map_err(|error| AdapterError::Internal(format!("cannot encode halt marker: {error}")))?
-        .into_iter()
-        .chain(std::iter::once(b'\n'))
-        .collect::<Vec<_>>();
-    let changed = runtime.publish_runtime(&halt.relative, &halt.snapshot, &desired)?;
-    let published = load_halt(runtime, &binding)?;
-    if published.state != OverrideState::Current
-        || published
-            .marker
-            .as_ref()
-            .and_then(|marker| marker.policy_digest.as_deref())
-            != Some(policy_digest.as_str())
-    {
-        return Err(AdapterError::Verification(
-            "published halt marker did not bind to the current session".to_owned(),
-        ));
-    }
-    let mut result = halted_result(&binding, &published, changed);
-    if let Some(data) = result.data.as_mut() {
-        data["notices"] = json!(quota_notices);
-    }
+    let mut result = allowed_result(&binding, &config, &observation);
     if let Some(data) = result
         .data
         .as_mut()
         .and_then(serde_json::Value::as_object_mut)
     {
+        data.insert("notices".to_owned(), json!(quota_notices));
         data.insert(
-            "guard_enabled".to_owned(),
-            json!(effective_enabled(&loaded, config.guard_enabled)),
+            "threshold_enabled".to_owned(),
+            json!(effective_enabled(&loaded, config.threshold_enabled)),
         );
-        data.insert(
-            "zero_quota_guard_enabled".to_owned(),
-            json!(config.preflight_zero_enabled(&loaded)),
-        );
-        data.insert("active_turn_interruption_verified".to_owned(), json!(false));
-    }
-    if let Some(data) = result
-        .data
-        .as_mut()
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        data.insert(
-            "recheck_reason".to_owned(),
-            json!(halt_recheck_reason(&halt, &policy_digest)),
-        );
-        data.insert(
-            "halt_schema_before".to_owned(),
-            json!(halt.marker.as_ref().map(|marker| marker.schema_version)),
-        );
-        data.insert(
-            "halt_transition".to_owned(),
-            json!(if halt.state == OverrideState::Absent {
-                "none"
-            } else {
-                "replaced-after-recheck"
-            }),
-        );
-    }
-    result.next_action = next_action;
-    if decision == "usage-unknown" && !missing_windows.is_empty() {
-        result.message = format!(
-            "subscription usage could not be verified safely: no measurement for guarded window(s) {}",
-            missing_windows.join(", ")
-        );
-    }
-    if let Some(data) = result
-        .data
-        .as_mut()
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        data.insert("missing_windows".to_owned(), json!(missing_windows));
-        data.insert(
-            "guarded_windows".to_owned(),
-            config
-                .guarded_windows
-                .as_deref()
-                .map_or(serde_json::Value::Null, guarded_windows_json),
-        );
-    }
-    if changed {
-        let marker = published
-            .marker
-            .as_ref()
-            .expect("a published current halt always has a marker");
-        record_discord_notification(&mut result, &config, marker);
+        data.insert("policy_digest".to_owned(), json!(policy_digest));
+        insert_model_windows(data, observation.normalized.as_ref());
     }
     Ok(result)
 }
@@ -2586,12 +2142,12 @@ fn inactive_target_result(action: &'static str) -> ActionResult {
         status: "success",
         exit_code: 0,
         code: "hive.usage-not-configured",
-        message: "usage safeguard is inactive because the target is not a Hive project".to_owned(),
+        message: "usage monitor is inactive because the target is not a Hive project".to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: None,
         data: Some(json!({
-            "guard_enabled": false,
+            "threshold_enabled": false,
             "target_class": "non-hive",
             "threshold_remaining_percent": null,
             "runtime_state_created": false,
@@ -2604,11 +2160,8 @@ fn inactive_target_result(action: &'static str) -> ActionResult {
 /// inject text into an outbound alert: Hive reads the run's own bounded PLAN.md instead.
 fn read_run_notification_context(
     target: &PinnedTarget,
-    run_id: Option<&str>,
+    run_id: &str,
 ) -> Result<RunNotificationContext, AdapterError> {
-    let Some(run_id) = run_id else {
-        return Ok(RunNotificationContext::default());
-    };
     let plan_path = crate::run::run_path(run_id, "PLAN.md")?;
     let bytes = target
         .read_optional(&plan_path, MAX_CONFIG_BYTES)?
@@ -2637,64 +2190,63 @@ fn read_run_notification_context(
     let total = completed + plan.lines().filter(|line| line.contains("[ ]")).count();
     let progress = (total > 0).then(|| format!("{completed}/{total}"));
     Ok(RunNotificationContext {
-        run_id: Some(run_id.to_owned()),
         request_summary,
         progress,
     })
 }
 
-fn halt_notification<'a>(
-    config: &'a InstalledUsageConfig,
-    marker: &'a HaltMarker,
-) -> crate::discord::UsageHaltNotification<'a> {
-    crate::discord::UsageHaltNotification {
-        project_name: &config.project_name,
-        host_scope: &marker.host_scope,
-        selected_window: &marker.selected_window,
-        decision: &marker.decision,
-        remaining_percent: marker.remaining_percent,
-        measured_at: marker.measured_at,
-        evidence_digest: &marker.evidence_digest,
-        run_id: marker.run_id.as_deref(),
-        request_summary: marker.request_summary.as_deref(),
-        progress: marker.progress.as_deref(),
-        request_privacy: &config.discord_request_privacy,
-        interface_language: &config.interface_language,
-        message_fields: &config.discord_message_fields,
-    }
-}
-
-fn record_discord_notification(
-    result: &mut ActionResult,
-    config: &InstalledUsageConfig,
-    marker: &HaltMarker,
-) {
-    let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
-    let outcome =
-        crate::discord::notify_usage_halt(enabled, channel, &halt_notification(config, marker));
-    if let Some(data) = result
+/// Tell Discord once that Hive did not resume `run_id`, because a measured limit holds automatic
+/// work back. A failed measurement is never announced (OV170-251).
+fn notify_held_run(
+    target: &Path,
+    user_root: Option<&Path>,
+    host: &str,
+    run_id: &str,
+    preflight: &DispatchPreflight,
+) -> Result<(), AdapterError> {
+    let Some(snapshot) = preflight.observed() else {
+        return Ok(());
+    };
+    let block = preflight
+        .result
         .data
-        .as_mut()
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        data.insert(
-            "discord_notification".to_owned(),
-            json!({ "outcome": outcome.as_str(), "outbound_only": true }),
-        );
-    }
+        .as_ref()
+        .map_or(&Value::Null, |data| &data["auto"]["block"]);
+    let Some(window) = block["window"].as_str() else {
+        return Ok(());
+    };
+    let target = PinnedTarget::open_usage(target)?;
+    let config = read_effective_config(&target, user_root, Some(host))?;
+    let context = read_run_notification_context(&target, run_id)?;
+    let evidence_digest = snapshot.evidence_digest();
+    let (enabled, channel) = config.discord_route(DiscordCategory::UsageMonitor);
+    crate::discord::notify_held_run(
+        enabled,
+        channel,
+        &crate::discord::HeldRunNotification {
+            project_name: &config.project_name,
+            host_scope: host,
+            selected_window: window,
+            // A used-up limit carries no number of its own.
+            remaining_percent: Some(block["remaining_percent"].as_f64().unwrap_or(0.0)),
+            measured_at: snapshot.measured_at,
+            evidence_digest: &evidence_digest,
+            run_id,
+            request_summary: context.request_summary.as_deref(),
+            progress: context.progress.as_deref(),
+            request_privacy: &config.discord_request_privacy,
+            interface_language: &config.interface_language,
+            message_fields: &config.discord_message_fields,
+        },
+    );
+    Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_lines)]
 fn observe_usage(
     target: &PinnedTarget,
     config: &InstalledUsageConfig,
     binding: &SessionBinding,
     account_digest: Option<&str>,
-    threshold_enabled: bool,
-    zero_enabled: bool,
-    reset_enabled: bool,
-    previous_snapshots: &[hive_core::usage_guard::UsageSnapshot],
 ) -> TurnObservation {
     let sampled_at = SystemTime::now();
     let sampled_at_unix = sampled_at
@@ -2702,20 +2254,12 @@ fn observe_usage(
         .ok()
         .and_then(|duration| i64::try_from(duration.as_secs()).ok());
     let snapshot = read_usage_snapshot(target, config, binding, account_digest, sampled_at);
-    // A measured value past the user's line stays valid until its reset (OV170-240).
     let (snapshot, held) = match snapshot {
-        Ok(snapshot) => (Ok(snapshot), false),
-        Err(error) => match held::crossing(
-            target,
-            config,
-            binding,
-            &error,
-            (threshold_enabled, zero_enabled),
-            sampled_at,
-        ) {
-            Some(snapshot) => (Ok(snapshot), true),
-            None => (Err(error), false),
-        },
+        Ok(snapshot) => (
+            Ok(user_reading::newest(config, snapshot, sampled_at)),
+            false,
+        ),
+        Err(error) => stand_in(target, config, binding, error, sampled_at),
     };
     let Ok(snapshot) = snapshot else {
         let error = snapshot.expect_err("the failed sensor result was matched");
@@ -2728,7 +2272,7 @@ fn observe_usage(
         };
         let cause = sensor_cause(&error);
         return TurnObservation {
-            decision: Some("usage-unknown"),
+            unknown: true,
             selected_window: "unknown",
             measured_at: sampled_at_unix
                 .and_then(|value| u64::try_from(value).ok())
@@ -2736,7 +2280,6 @@ fn observe_usage(
             evidence_digest: sha256_digest(
                 format!("usage-sensor-error:{}:{error}", config.primary_host).as_bytes(),
             ),
-            remaining_percent: None,
             next_action,
             missing_windows,
             cause,
@@ -2746,134 +2289,82 @@ fn observe_usage(
         };
     };
     let core_snapshots = snapshot.core_snapshots();
-    let (mut decision, block, missing) = match sampled_at_unix.and_then(|now| {
-        UsagePolicy::new(
-            &snapshot.sensor_id,
-            &snapshot.sensor_version,
-            &snapshot.provider,
-            &snapshot.account_digest,
-        )
-        .with_stop_remaining_percent(config.threshold)
-        .ok()
-        .map(|policy| {
-            let decision = evaluate_host_decision(
-                &policy,
-                config.guarded_windows.as_deref(),
-                &core_snapshots,
-                now,
-                threshold_enabled,
-                zero_enabled,
-            );
-            // A missing window cannot hide a measured window at or below its floor. A held
-            // reading has only such windows; in `auto` it answers without blocking the request.
-            if let UsageDecision::Unknown(UsageUnknownReason::MissingWindow { .. }) = &decision {
-                let present = config
-                    .guarded_windows
-                    .as_deref()
-                    .map_or_else(Vec::new, |guarded| {
-                        guarded
-                            .iter()
-                            .copied()
-                            .filter(|entry| {
-                                core_snapshots
-                                    .iter()
-                                    .any(|snapshot| snapshot.quota_window == entry.window())
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                if held || !present.is_empty() {
-                    let answer = evaluate_host_decision(
-                        &policy,
-                        (!present.is_empty()).then_some(present.as_slice()),
-                        &core_snapshots,
-                        now,
-                        threshold_enabled,
-                        zero_enabled,
-                    );
-                    if held || matches!(answer, UsageDecision::Block(_)) {
-                        return answer;
-                    }
-                }
-            }
-            decision
-        })
-    }) {
-        Some(UsageDecision::Allow(_)) => (None, None, None),
-        Some(UsageDecision::Block(block)) => (
-            Some(if zero_enabled && block.remaining_percent == 0.0 {
-                "quota-exhausted"
-            } else {
-                "halted"
-            }),
-            Some(block),
-            None,
-        ),
-        Some(UsageDecision::Unknown(UsageUnknownReason::MissingWindow { window })) => {
-            (Some("usage-unknown"), None, Some(window))
-        }
-        Some(UsageDecision::Unknown(_)) | None => (Some("usage-unknown"), None, None),
-    };
-    // Reset detection compares only guarded windows, so an unguarded refill cannot stop work.
-    let reset_snapshots = config.guarded_windows.as_deref().map_or_else(
-        || core_snapshots.clone(),
-        |guarded| select_guarded_snapshots(guarded, &core_snapshots).unwrap_or_default(),
+    let policy = UsagePolicy::new(
+        &snapshot.sensor_id,
+        &snapshot.sensor_version,
+        &snapshot.provider,
+        &snapshot.account_digest,
     );
-    if reset_enabled
-        && !held
-        && decision.is_none()
-        && detect_usage_reset(&reset_snapshots, previous_snapshots).is_some()
-        && !crate::usage_monitor::reset_already_dispatched(
-            target,
-            &reset_snapshots,
-            previous_snapshots,
-        )
-    {
-        decision = Some("usage-reset");
-    }
+    let decision = sampled_at_unix.map(|now| {
+        let decision = check_observation(
+            &policy,
+            config.checked_windows.as_deref(),
+            &core_snapshots,
+            now,
+        );
+        // A held reading has only the windows past a line; it answers for them alone.
+        if held
+            && matches!(
+                decision,
+                UsageDecision::Unknown(UsageUnknownReason::MissingWindow { .. })
+            )
+        {
+            return check_observation(&policy, None, &core_snapshots, now);
+        }
+        decision
+    });
+    let (unknown, missing) = match decision {
+        Some(UsageDecision::Unknown(UsageUnknownReason::MissingWindow { window })) => {
+            (true, Some(window))
+        }
+        Some(UsageDecision::Unknown(_)) | None => (true, None),
+        Some(_) => (false, None),
+    };
     let missing_windows = missing.map_or_else(Vec::new, |window| {
         missing_window_labels(config, Some(window))
     });
-    let cause = match (decision, missing) {
-        (Some("usage-unknown"), Some(_)) => "window-missing",
-        (Some("usage-unknown"), None) => "measurement-invalid",
-        _ => "",
+    let cause = match (unknown, missing) {
+        (true, Some(_)) => "window-missing",
+        (true, None) => "measurement-invalid",
+        (false, _) => "",
     };
     TurnObservation {
-        decision,
-        selected_window: if let (Some(block), Some(_)) = (block, &config.guarded_windows) {
-            window_label(block.window)
-        } else if decision == Some("quota-exhausted")
-            && core_snapshots
-                .iter()
-                .all(|snapshot| snapshot.quota_pool.is_none())
-        {
-            match core_snapshots
-                .iter()
-                .find(|snapshot| snapshot.remaining_percent == 0.0)
-                .map(|snapshot| snapshot.quota_window)
-            {
-                Some(hive_core::usage_guard::UsageWindow::Weekly) => "weekly",
-                Some(hive_core::usage_guard::UsageWindow::Session) => "session",
-                _ => snapshot.selected_window_label(),
-            }
-        } else {
-            snapshot.selected_window_label()
-        },
+        unknown,
+        selected_window: snapshot.selected_window_label(),
         measured_at: snapshot.measured_at,
         evidence_digest: snapshot.evidence_digest(),
-        remaining_percent: block.map(|block| block.remaining_percent),
         next_action: (!missing_windows.is_empty())
             .then(|| missing_measurement_next_action(config, &missing_windows)),
         missing_windows,
         cause,
         missing_measurement: cause == "window-missing",
-        // A held reading is no fresh baseline: a later healthy value is not a "usage reset".
+        // A held reading is no fresh value for the notices.
         snapshots: if held {
             held::as_expired(core_snapshots)
         } else {
             core_snapshots
         },
         normalized: Some(snapshot),
+    }
+}
+
+/// What answers for a session without a current value of its own: the user's newest reading from
+/// any screen (OV170-329), or a value of this session past the user's line, which stays valid
+/// until its reset (OV170-240) and is marked `true`. The newer one wins.
+fn stand_in(
+    target: &PinnedTarget,
+    config: &InstalledUsageConfig,
+    binding: &SessionBinding,
+    error: usage::SensorError,
+    sampled_at: SystemTime,
+) -> (Result<usage::NormalizedSnapshot, usage::SensorError>, bool) {
+    let shared = user_reading::current(config, binding, &error, sampled_at);
+    let kept = held::crossing(target, config, binding, &error, sampled_at);
+    match (shared, kept) {
+        (Some(shared), Some(kept)) if kept.measured_at > shared.measured_at => (Ok(kept), true),
+        (Some(shared), _) => (Ok(shared), false),
+        (None, Some(kept)) => (Ok(kept), true),
+        (None, None) => (Err(error), false),
     }
 }
 
@@ -2892,15 +2383,15 @@ fn sensor_cause(error: &usage::SensorError) -> &'static str {
     }
 }
 
-/// Windows to name when a measurement is missing: the stated one, every guarded window, or
+/// Windows to name when a measurement is missing: the stated one, every checked window, or
 /// the host's default quota window(s) for a legacy policy.
 fn missing_window_labels(
     config: &InstalledUsageConfig,
     window: Option<UsageWindow>,
 ) -> Vec<&'static str> {
-    match (window, config.guarded_windows.as_deref()) {
+    match (window, config.checked_windows.as_deref()) {
         (Some(window), _) => vec![window_label(window)],
-        (None, Some(guarded)) => guarded
+        (None, Some(checked)) => checked
             .iter()
             .map(|entry| window_label(entry.window()))
             .collect(),
@@ -2909,7 +2400,7 @@ fn missing_window_labels(
     }
 }
 
-/// Resolution paths for a guarded window without a measurement. No path is taken automatically.
+/// Resolution paths for a checked window without a measurement. No path is taken automatically.
 fn missing_measurement_next_action(config: &InstalledUsageConfig, windows: &[&str]) -> String {
     let host = config.primary_host.as_str();
     let capture = match host {
@@ -2920,52 +2411,30 @@ fn missing_measurement_next_action(config: &InstalledUsageConfig, windows: &[&st
     };
     if host == "antigravity" {
         return format!(
-            "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: {capture}",
+            "no measurement for checked usage window(s): {}. Work continues with a warning. To measure usage: {capture}",
             windows.join(", ")
         );
     }
     format!(
-        "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: {capture}; or review consented fallback `hive usage fallback-install --host {host} --dry-run --output json`",
+        "no measurement for checked usage window(s): {}. Work continues with a warning. To measure usage: {capture}; or review consented fallback `hive usage fallback-install --host {host} --dry-run --output json`",
         windows.join(", ")
     )
 }
 
-/// Apply the selected checks to the guarded windows only; `None` keeps legacy precedence.
-fn evaluate_host_decision(
+/// Whether the measurement of the checked windows is current and complete; `None` checks every
+/// window. No threshold is applied here.
+fn check_observation(
     policy: &UsagePolicy,
-    guarded: Option<&[GuardedWindow]>,
-    snapshots: &[hive_core::usage_guard::UsageSnapshot],
+    checked: Option<&[CheckedWindow]>,
+    snapshots: &[hive_core::usage_policy::UsageSnapshot],
     now: i64,
-    threshold_enabled: bool,
-    zero_enabled: bool,
 ) -> UsageDecision {
-    if let Some(guarded) = guarded {
-        let selected = match select_guarded_snapshots(guarded, snapshots) {
-            Ok(selected) => selected,
-            Err(reason) => return UsageDecision::Unknown(reason),
-        };
-        if zero_enabled {
-            let decision = evaluate_zero_quota(policy, &selected, now);
-            if !matches!(decision, UsageDecision::Allow(_)) || !threshold_enabled {
-                return decision;
-            }
-        }
-        return if threshold_enabled {
-            evaluate_guarded_usage(policy, guarded, &selected, now)
-        } else {
-            evaluate_observation_only(policy, &selected, now)
-        };
-    }
-    if zero_enabled {
-        let decision = evaluate_zero_quota(policy, snapshots, now);
-        if !matches!(decision, UsageDecision::Allow(_)) || !threshold_enabled {
-            return decision;
-        }
-    }
-    if threshold_enabled {
-        evaluate_usage(policy, snapshots, &[], now)
-    } else {
-        evaluate_observation_only(policy, snapshots, now)
+    let Some(checked) = checked else {
+        return evaluate_observation_only(policy, snapshots, now);
+    };
+    match select_checked_snapshots(checked, snapshots) {
+        Ok(selected) => evaluate_observation_only(policy, &selected, now),
+        Err(reason) => UsageDecision::Unknown(reason),
     }
 }
 
@@ -3000,8 +2469,8 @@ fn read_usage_snapshot(
         "claude" => native_then_consented_fallback(
             usage::UsageHost::Claude,
             relay::combine(
-                read_claude_capture_snapshot(target, binding, sampled_at),
-                relay::read_snapshot(target, binding, sampled_at),
+                session_capture(target, config.session_store.as_deref(), binding, sampled_at),
+                session_relay(target, config.session_store.as_deref(), binding, sampled_at),
             ),
             config.codexbar_fallback_enabled,
             || match account_digest {
@@ -3031,6 +2500,92 @@ fn read_claude_capture_snapshot(
     sampled_at: SystemTime,
 ) -> Result<usage::NormalizedSnapshot, usage::SensorError> {
     read_claude_capture(target, binding, sampled_at, false)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The signed-in user's root on this test thread.
+    static TEST_USER_ROOT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_default_user_root(root: Option<PathBuf>) {
+    TEST_USER_ROOT.set(root);
+}
+
+/// The signed-in user's root, for a command that named none. Unit tests never read the real one.
+fn default_user_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    return TEST_USER_ROOT.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    crate::user_install::resolve_user_root_path().ok()
+}
+
+/// The user root of a command: the named one, or the signed-in user's. Only the user-wide setup
+/// judges a folder that is not a Hive project (OV170-318) and names every selected host of a
+/// project (OV170-329). A project on a computer without that setup keeps its own settings.
+pub(crate) fn folder_user_root(target: &Path, named: Option<PathBuf>) -> Option<PathBuf> {
+    named.or_else(|| {
+        let project = target.join(CONFIG_PATH).is_file();
+        default_user_root()
+            .filter(|root| !project || crate::usage_tools::load_config(root).is_some())
+    })
+}
+
+/// Where the user root keeps one Claude session's own readings, whatever folder sent them
+/// (OV170-318). `None` when the user root cannot be opened.
+fn session_store(
+    user_root: Option<&Path>,
+    binding: &SessionBinding,
+) -> Option<(PinnedTarget, SessionBinding)> {
+    let user_root = user_root
+        .map(Path::to_path_buf)
+        .or_else(default_user_root)?;
+    let store = PinnedTarget::open(&user_root).ok()?;
+    let mut binding = binding.clone();
+    binding.runtime_scope = None;
+    Some((store, binding))
+}
+
+/// The session's current capture: the target's, or the one another folder of this session sent.
+fn session_capture(
+    target: &PinnedTarget,
+    user_root: Option<&Path>,
+    binding: &SessionBinding,
+    sampled_at: SystemTime,
+) -> Result<usage::NormalizedSnapshot, usage::SensorError> {
+    match read_claude_capture_snapshot(target, binding, sampled_at) {
+        Err(error @ (usage::SensorError::Unavailable | usage::SensorError::Stale)) => {
+            session_store(user_root, binding)
+                .and_then(|(store, binding)| {
+                    read_claude_capture_snapshot(&store, &binding, sampled_at).ok()
+                })
+                .ok_or(error)
+        }
+        answer => answer,
+    }
+}
+
+/// [`session_capture`] for the relay.
+fn session_relay(
+    target: &PinnedTarget,
+    user_root: Option<&Path>,
+    binding: &SessionBinding,
+    sampled_at: SystemTime,
+) -> Result<Option<usage::NormalizedSnapshot>, usage::SensorError> {
+    let own = relay::read_snapshot(target, binding, sampled_at);
+    if !matches!(own, Ok(None) | Err(usage::SensorError::RelayRequired)) {
+        return own;
+    }
+    match session_store(user_root, binding) {
+        Some((store, binding)) => match relay::read_snapshot(&store, &binding, sampled_at) {
+            // Nothing to use there; the target's own answer says what is missing.
+            Ok(None) | Err(usage::SensorError::WrongSession) => own,
+            answer => answer,
+        },
+        None => own,
+    }
 }
 
 /// The session's own capture. `held` ignores its age and leaves out windows that have reset.
@@ -3067,7 +2622,7 @@ fn read_claude_capture(
     if capture.received_at_unix_millis / 1_000 != u128::from(capture.received_at_unix_seconds) {
         return Err(usage::SensorError::AmbiguousData);
     }
-    if capture.received_at_unix_seconds > now.saturating_add(5)
+    if capture.received_at_unix_seconds > now.saturating_add(MAX_FUTURE_SKEW_SECONDS)
         || capture.expires_at_unix_seconds
             != capture
                 .received_at_unix_seconds
@@ -3124,7 +2679,10 @@ fn read_claude_capture(
         sensor_version: capture.sensor_version,
         provider: "claude".to_owned(),
         account_digest: binding.session_digest.clone(),
-        measured_at: capture.received_at_unix_seconds,
+        measured_at: capture
+            .measured_at_unix_seconds
+            .unwrap_or(capture.received_at_unix_seconds)
+            .min(capture.received_at_unix_seconds),
         expires_at: capture.expires_at_unix_seconds,
         source_confidence: "local".to_owned(),
         windows,
@@ -3175,9 +2733,9 @@ fn allowed_result(
         ],
         next_action: None,
         data: Some(json!({
-            "guard_enabled": true,
+            "threshold_enabled": true,
             "policy_schema_version": if config.policy.is_some() {2} else {1},
-            "policy_evaluated":true,"enforcement_enabled":true,"enforced":true,"observation_required":true,
+            "policy_evaluated":true,"monitor_enabled":true,"evaluated":true,"observation_required":true,
             "host_scope": binding.host_scope,
             "session_id_digest": binding.session_digest,
             "process_id": binding.process_id,
@@ -3185,7 +2743,7 @@ fn allowed_result(
             "threshold_remaining_percent": config.threshold,
             "native_direction": native_usage_direction(&config.primary_host),
             "native_threshold": native_usage_value(&config.primary_host, config.threshold),
-            "guarded_windows": config.guarded_windows.as_deref().map(guarded_windows_json),
+            "checked_windows": config.checked_windows.as_deref().map(checked_windows_json),
             "measured_at": observation.measured_at,
             "recovery_source": observation
                 .normalized
@@ -3198,58 +2756,13 @@ fn allowed_result(
     }
 }
 
-/// Whether the current binding's control explicitly turned an installed ordinary safeguard off.
-fn session_disabled(config: &InstalledUsageConfig, loaded: &LoadedControl) -> bool {
-    config.ordinary_enabled()
-        && loaded.state == OverrideState::Current
+/// Whether the user switched the usage check off for this session.
+fn session_switched_off(loaded: &LoadedControl) -> bool {
+    loaded.state == OverrideState::Current
         && loaded
             .control
             .as_ref()
-            .is_some_and(|control| !control.guard_enabled)
-}
-
-fn session_disabled_result(
-    binding: &SessionBinding,
-    config: &InstalledUsageConfig,
-    observation: &TurnObservation,
-) -> ActionResult {
-    ActionResult {
-        schema_version: 1,
-        action: "CheckUsage",
-        status: "success",
-        exit_code: 0,
-        code: "hive.usage-session-bypassed",
-        message: "usage safeguard is disabled for this session binding; the missing measurement does not block and no halt was recorded".to_owned(),
-        changed_paths: Vec::new(),
-        evidence: vec![Evidence {
-            kind: "file",
-            locator: config.config_locator.clone(),
-            digest: sha256_digest(&config.bytes),
-        }],
-        next_action: None,
-        data: Some(json!({
-            "guard_enabled": false,
-            "policy_evaluated": true,
-            "policy_schema_version": if config.policy.is_some() {2} else {1},
-            "enforcement_enabled": !config.enforcement_disabled(),
-            "enforced": false,
-            "observation_required": true,
-            "observation_available": false,
-            "missing_windows": observation.missing_windows,
-            "zero_quota_guard_enabled": true,
-            "session_override": "current",
-            "host_scope": binding.host_scope,
-            "session_id_digest": binding.session_digest,
-            "process_id": binding.process_id,
-            "threshold_remaining_percent": config.threshold,
-            "native_direction": native_usage_direction(&config.primary_host),
-            "native_threshold": native_usage_value(&config.primary_host, config.threshold),
-            "global_threshold_remaining_percent": config.global_threshold,
-            "project_threshold_remaining_percent": config.project_threshold,
-            "scope": "automatic-dispatch-preflight",
-            "authorizes_dispatch": false,
-        })),
-    }
+            .is_some_and(|control| !control.threshold_enabled)
 }
 
 pub(crate) fn effective_policy_digest(
@@ -3258,6 +2771,7 @@ pub(crate) fn effective_policy_digest(
     let target_class = match config.target_class {
         UsageTargetClass::Project => "project",
         UsageTargetClass::Source => "source",
+        UsageTargetClass::Folder => "folder",
         UsageTargetClass::NonHive => "non-hive",
     };
     let mut value = json!({
@@ -3266,7 +2780,7 @@ pub(crate) fn effective_policy_digest(
         "target_class": target_class,
         "project_identity": config.project_identity,
         "primary_host": config.primary_host,
-        "guard_enabled": config.guard_enabled,
+        "threshold_enabled": config.threshold_enabled,
         "threshold_remaining_percent": config.threshold,
         "global_threshold_remaining_percent": config.global_threshold,
         "project_threshold_remaining_percent": config.project_threshold,
@@ -3276,19 +2790,18 @@ pub(crate) fn effective_policy_digest(
         value["decision_contract"] = json!("usage-preferences-v2");
         value["usage_policy"] = json!(policy);
     }
-    if let Some(guarded) = &config.guarded_windows {
-        value["guarded_windows"] = guarded_windows_json(guarded);
+    if let Some(checked) = &config.checked_windows {
+        value["checked_windows"] = checked_windows_json(checked);
     }
-    // OV170-165: a chosen mode is part of the policy. A setup still waiting for the question
-    // keeps the digest it had before the update.
-    if let Some(mode) = config.mode_view.digest_value() {
-        value["usage_mode"] = mode;
-    }
+    value["automatic_work"] = config.auto_view.digest_value();
     let bytes = serde_json_canonicalizer::to_vec(&value).map_err(|error| {
         AdapterError::Internal(format!("cannot encode effective usage policy: {error}"))
     })?;
     Ok(sha256_digest(&bytes))
 }
+
+/// The usage settings changed while the check ran; the same check passes when run again.
+pub(crate) const POLICY_CHANGED: &str = "hive.usage-policy-changed";
 
 fn policy_changed_result(binding: &SessionBinding, config: &InstalledUsageConfig) -> ActionResult {
     ActionResult {
@@ -3296,8 +2809,8 @@ fn policy_changed_result(binding: &SessionBinding, config: &InstalledUsageConfig
         action: "CheckUsage",
         status: "blocked",
         exit_code: 3,
-        code: "hive.usage-policy-changed",
-        message: "the usage policy changed during measurement; retry enforce for the same session"
+        code: POLICY_CHANGED,
+        message: "the usage policy changed during measurement; retry check for the same session"
             .to_owned(),
         changed_paths: Vec::new(),
         evidence: vec![Evidence {
@@ -3305,9 +2818,9 @@ fn policy_changed_result(binding: &SessionBinding, config: &InstalledUsageConfig
             locator: config.config_locator.clone(),
             digest: sha256_digest(&config.bytes),
         }],
-        next_action: Some("retry hive usage enforce with the same session binding".to_owned()),
+        next_action: Some("retry hive usage check with the same session binding".to_owned()),
         data: Some(json!({
-            "guard_enabled": config.guard_enabled,
+            "threshold_enabled": config.threshold_enabled,
             "host_scope": binding.host_scope,
             "session_id_digest": binding.session_digest,
             "process_id": binding.process_id,
@@ -3318,71 +2831,6 @@ fn policy_changed_result(binding: &SessionBinding, config: &InstalledUsageConfig
             "project_threshold_remaining_percent": config.project_threshold,
             "session_recheck_required": true,
             "authorizes_dispatch": false,
-        })),
-    }
-}
-
-fn halted_result(binding: &SessionBinding, halt: &LoadedHalt, changed: bool) -> ActionResult {
-    let marker = halt
-        .marker
-        .as_ref()
-        .expect("a current halt state always has a validated marker");
-    let locator = portable_relative_path(&halt.relative);
-    ActionResult {
-        schema_version: 1,
-        action: "CheckUsage",
-        status: "blocked",
-        exit_code: 3,
-        code: if marker.decision == "quota-exhausted" {
-            "hive.usage-quota-exhausted"
-        } else if marker.decision == "halted" {
-            "hive.usage-limited"
-        } else if marker.decision == "usage-reset" {
-            "hive.usage-reset"
-        } else {
-            "hive.usage-unknown"
-        },
-        message: if marker.decision == "quota-exhausted" {
-            "subscription quota is exhausted; automatic work remains blocked until quota recovers or zero-quota protection is explicitly opted out".to_owned()
-        } else if marker.decision == "halted" {
-            let floor = marker.threshold_remaining_percent;
-            if native_usage_direction(&binding.host_scope) == "used" {
-                format!(
-                    "subscription usage reached the stop point of {}% used ({floor}% remaining)",
-                    100_u8.saturating_sub(floor)
-                )
-            } else {
-                format!("subscription usage is at or below the {floor}% remaining threshold")
-            }
-        } else if marker.decision == "usage-reset" {
-            "subscription usage increased after the quota reset guard baseline; explicit user continuation is required".to_owned()
-        } else {
-            "subscription usage could not be verified safely".to_owned()
-        },
-        changed_paths: changed.then(|| locator.clone()).into_iter().collect(),
-        evidence: halt
-            .bytes
-            .as_ref()
-            .map(|bytes| Evidence {
-                kind: "file",
-                locator,
-                digest: sha256_digest(bytes),
-            })
-            .into_iter()
-            .collect(),
-        next_action: None,
-        data: Some(json!({
-            "guard_enabled": true,
-            "host_scope": binding.host_scope,
-            "session_id_digest": binding.session_digest,
-            "process_id": binding.process_id,
-            "decision": marker.decision,
-            "selected_window": marker.selected_window,
-            "threshold_remaining_percent": marker.threshold_remaining_percent,
-            "policy_digest": marker.policy_digest,
-            "measured_at": marker.measured_at,
-            "evidence_digest": marker.evidence_digest,
-            "revision": marker.revision,
         })),
     }
 }
@@ -3522,7 +2970,7 @@ fn set_global_threshold(
             "hive.usage-global-threshold-unchanged"
         },
         message: if changed {
-            format!("global usage threshold was updated atomically, including every guarded window of: [{}]", update.host_windows_updated.join(", "))
+            format!("global usage threshold was updated atomically, including every checked window of: [{}]", update.host_windows_updated.join(", "))
         } else {
             "global usage threshold already matched the requested value".to_owned()
         },
@@ -3538,13 +2986,12 @@ fn set_global_threshold(
             "threshold_remaining_percent": update.current,
             "stored_global_threshold_remaining_percent": update.current,
             "host_windows_updated": update.host_windows_updated,
-            "applies_to": "legacy-threshold-and-every-guarded-host-window",
+            "applies_to": "legacy-threshold-and-every-checked-host-window",
             "session_recheck_required": changed,
         })),
     })
 }
 
-#[allow(clippy::too_many_lines)]
 fn control_session(arguments: &SessionArguments) -> Result<ActionResult, AdapterError> {
     let target = PinnedTarget::open_usage(&arguments.target)?;
     let config = read_effective_config(
@@ -3569,64 +3016,20 @@ fn control_session(arguments: &SessionArguments) -> Result<ActionResult, Adapter
     )?;
     let loaded = load_control(runtime, &binding)?;
     let currently_enabled = effective_enabled(&loaded, config.ordinary_enabled());
-    let zero_action = matches!(
-        arguments.action,
-        SessionAction::EnableZeroQuotaGuard | SessionAction::DisableZeroQuotaGuard
-    );
-    if arguments.action == SessionAction::DisableZeroQuotaGuard
-        && !arguments.confirm_zero_quota_guard_disable
-    {
-        return Err(AdapterError::Input(
-            "zero-quota opt-out requires --confirm-zero-quota-guard-disable".to_owned(),
-        ));
-    }
-    let reset_action = matches!(
-        arguments.action,
-        SessionAction::EnableResetGuard | SessionAction::DisableResetGuard
-    );
-    if reset_action {
-        if !currently_enabled {
-            return Err(AdapterError::Safety(
-                "enable the usage safeguard before changing reset-only protection".to_owned(),
-            ));
-        }
-        if arguments.action == SessionAction::DisableResetGuard {
-            if !arguments.confirm_reset_guard_disable {
-                return Err(AdapterError::Input(
-                    "reset-only disable requires --confirm-reset-guard-disable".to_owned(),
-                ));
-            }
-            let halt = load_halt(runtime, &binding)?;
-            if halt.state == OverrideState::Damaged {
-                return Err(AdapterError::Safety(
-                    "repair the damaged halt before reset-only disable".to_owned(),
-                ));
-            }
-        } else if !config.quota_reset_guard_enabled {
-            return Err(AdapterError::Safety(
-                "the installed reset guard is disabled; a session override cannot enable it"
-                    .to_owned(),
-            ));
-        }
-    }
     let desired_enabled = match arguments.action {
         SessionAction::Enable => true,
         SessionAction::Disable => false,
         SessionAction::Toggle => !currently_enabled,
-        SessionAction::EnableResetGuard
-        | SessionAction::DisableResetGuard
-        | SessionAction::EnableZeroQuotaGuard
-        | SessionAction::DisableZeroQuotaGuard => currently_enabled,
     };
     if desired_enabled && !config.ordinary_enabled() {
         return Err(AdapterError::Safety(
-            "the installed usage guard is disabled and cannot be enabled by a session override"
+            "the installed usage monitor is disabled and cannot be enabled by a session override"
                 .to_owned(),
         ));
     }
-    if !desired_enabled && !arguments.confirm_disable && !zero_action {
+    if !desired_enabled && !arguments.confirm_disable {
         return Err(AdapterError::Input(
-            "disabling the current-session usage safeguard requires --confirm-session-disable"
+            "disabling the current-session usage monitor requires --confirm-session-disable"
                 .to_owned(),
         ));
     }
@@ -3640,19 +3043,7 @@ fn control_session(arguments: &SessionArguments) -> Result<ActionResult, Adapter
         host_scope: binding.host_scope.clone(),
         session_id_digest: binding.session_digest.clone(),
         process_id: binding.process_id,
-        guard_enabled: desired_enabled,
-        reset_guard_disabled: match arguments.action {
-            SessionAction::EnableResetGuard => false,
-            SessionAction::DisableResetGuard => true,
-            _ => loaded.control.as_ref().is_some_and(|control| {
-                loaded.state == OverrideState::Current && control.reset_guard_disabled
-            }),
-        },
-        zero_quota_guard_disabled: match arguments.action {
-            SessionAction::EnableZeroQuotaGuard => false,
-            SessionAction::DisableZeroQuotaGuard => true,
-            _ => !effective_zero_quota_enabled(&loaded),
-        },
+        threshold_enabled: desired_enabled,
         revision,
     };
     let desired_bytes = serde_json::to_vec(&desired)
@@ -3661,48 +3052,24 @@ fn control_session(arguments: &SessionArguments) -> Result<ActionResult, Adapter
         .chain(std::iter::once(b'\n'))
         .collect::<Vec<_>>();
     let changed = runtime.publish_runtime(&loaded.relative, &loaded.snapshot, &desired_bytes)?;
-    let code = if zero_action {
-        if desired.zero_quota_guard_disabled {
-            "hive.usage-zero-quota-guard-disabled"
-        } else {
-            "hive.usage-zero-quota-guard-enabled"
-        }
-    } else if reset_action {
-        if desired.reset_guard_disabled {
-            "hive.usage-reset-guard-disabled"
-        } else {
-            "hive.usage-reset-guard-enabled"
-        }
-    } else if desired_enabled {
+    let code = if desired_enabled {
         "hive.usage-session-enabled"
     } else {
         "hive.usage-session-disabled"
     };
     let locator = portable_relative_path(&loaded.relative);
-    let mut changed_paths = changed
-        .then(|| locator.clone())
-        .into_iter()
-        .collect::<Vec<_>>();
-    if let Ok(Some(path)) = monitor::register(runtime, &target, &binding, &desired_bytes, &config) {
-        changed_paths.push(path);
-    }
     Ok(ActionResult {
         schema_version: 1,
         action: "ControlUsageSession",
         status: "success",
         exit_code: 0,
         code,
-        message: if zero_action {
-            "zero-quota protection changed only for this session binding; fresh enforce is required"
-                .to_owned()
-        } else if reset_action {
-            "reset-only protection changed for this binding; threshold protection remains enabled and fresh enforce is required".to_owned()
-        } else if desired_enabled {
-            "usage safeguard is enabled for the current session binding".to_owned()
+        message: if desired_enabled {
+            "usage monitor is enabled for the current session binding".to_owned()
         } else {
-            "usage safeguard is disabled only for the current session binding".to_owned()
+            "usage monitor is disabled only for the current session binding".to_owned()
         },
-        changed_paths,
+        changed_paths: changed.then(|| locator.clone()).into_iter().collect(),
         evidence: vec![Evidence {
             kind: "file",
             locator,
@@ -3710,10 +3077,7 @@ fn control_session(arguments: &SessionArguments) -> Result<ActionResult, Adapter
         }],
         next_action: None,
         data: Some(json!({
-            "guard_enabled": desired_enabled,
-            "quota_reset_guard_enabled": config.quota_reset_guard_enabled && !desired.reset_guard_disabled,
-            "session_recheck_required": reset_action || zero_action,
-            "zero_quota_guard_enabled": !desired.zero_quota_guard_disabled,
+            "threshold_enabled": desired_enabled,
             "authorizes_dispatch": false,
             "session_override": "current",
             "host_scope": binding.host_scope,
@@ -3741,32 +3105,67 @@ pub(crate) fn loop_usage_policy(
     target: &PinnedTarget,
     user_root: Option<&Path>,
     host: &str,
-) -> Result<Option<LoopUsagePolicy>, AdapterError> {
+) -> Result<Option<AutoView>, AdapterError> {
     let config = read_effective_config(target, user_root, Some(host))?;
     if !config.target_class.is_configured()
         || config.preflight_disabled()
-        || config.enforcement_disabled()
+        || config.monitor_disabled()
+        || !config.auto_view.automatic_limit
     {
         return Ok(None);
     }
-    let view = config.mode_view.clone();
-    let hard_cap_project = (!view.is_auto())
-        .then(|| {
-            config.project_threshold.filter(|project| {
-                config
-                    .global_threshold
-                    .is_some_and(|global| *project > global)
-            })
-        })
-        .flatten();
-    Ok(Some(LoopUsagePolicy {
-        auto: view.is_auto().then_some(view),
-        hard_cap_project,
-    }))
+    Ok(Some(config.auto_view))
 }
 
-/// Resolve one policy for a configured Hive project or the Hive source workspace. Other folders
-/// are deliberately inactive even when global preferences exist.
+/// The host a folder that is not a Hive project is judged for: the named one, or the only
+/// selected one. `None` without a user-wide setup that selects it (OV170-318).
+fn folder_host(user_root: Option<&Path>, requested: Option<&str>) -> Option<String> {
+    let config = crate::usage_tools::load_config(user_root?)?;
+    let mut selected = config.selected_hosts.iter().map(|host| host.as_str());
+    match requested {
+        Some(requested) => selected.find(|host| *host == requested),
+        None => selected.next().filter(|_| selected.next().is_none()),
+    }
+    .map(str::to_owned)
+}
+
+/// A folder with no usage policy at all: no user-wide setup for its host.
+fn unconfigured_config(
+    target: &PinnedTarget,
+    requested_host: Option<&str>,
+) -> InstalledUsageConfig {
+    InstalledUsageConfig {
+        project_name: target
+            .requested_path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("non-hive-target")
+            .to_owned(),
+        project_identity: String::new(),
+        interface_language: "en".to_owned(),
+        threshold: 0,
+        global_threshold: None,
+        project_threshold: None,
+        primary_host: requested_host.unwrap_or("unconfigured").to_owned(),
+        threshold_enabled: false,
+        codexbar_fallback_enabled: false,
+        policy: None,
+        checked_windows: None,
+        discord_notice_enabled: false,
+        discord_channel_id: None,
+        discord_routes: crate::discord::DiscordRoutes::default(),
+        discord_request_privacy: "summary".to_owned(),
+        discord_message_fields: Vec::new(),
+        bytes: Vec::new(),
+        config_locator: "usage-monitor:not-configured".to_owned(),
+        target_class: UsageTargetClass::NonHive,
+        session_store: None,
+        auto_view: auto_mode::AutoView::from_threshold(None),
+    }
+}
+
+/// Resolve one policy for a configured Hive project, the Hive source workspace or, from the
+/// user-wide setup, any other folder. Without that setup other folders are inactive.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn read_effective_config(
     target: &PinnedTarget,
@@ -3778,41 +3177,21 @@ pub(crate) fn read_effective_config(
         .is_some();
     let installed_bytes = target.read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?;
     let mut installed = installed_bytes.map(parse_installed_config).transpose()?;
-    if installed.is_none() && !source_workspace {
-        return Ok(InstalledUsageConfig {
-            project_name: target
-                .requested_path()
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("non-hive-target")
-                .to_owned(),
-            project_identity: String::new(),
-            interface_language: "en".to_owned(),
-            threshold: 0,
-            global_threshold: None,
-            project_threshold: None,
-            primary_host: requested_host.unwrap_or("unconfigured").to_owned(),
-            guard_enabled: false,
-            codexbar_fallback_enabled: false,
-            quota_reset_guard_enabled: false,
-            policy: None,
-            guarded_windows: None,
-            discord_guard_enabled: false,
-            discord_channel_id: None,
-            discord_routes: crate::discord::DiscordRoutes::default(),
-            discord_request_privacy: "summary".to_owned(),
-            discord_message_fields: Vec::new(),
-            bytes: Vec::new(),
-            config_locator: "usage-guard:not-configured".to_owned(),
-            target_class: UsageTargetClass::NonHive,
-            mode_view: auto_mode::ModeView::legacy(),
-        });
-    }
+    let folder = installed.is_none() && !source_workspace;
+    let folder_host = if folder {
+        let Some(host) = folder_host(user_root, requested_host) else {
+            return Ok(unconfigured_config(target, requested_host));
+        };
+        Some(host)
+    } else {
+        None
+    };
+    let requested_host = folder_host.as_deref().or(requested_host);
     if let (Some(config), Some(host)) = (installed.as_ref(), requested_host) {
-        // OV170-053 fix 3: every selected host is guarded, not only the project's primary one.
+        // OV170-053 fix 3: every selected host is checked, not only the project's primary one.
         if config.primary_host != host && !host_selected(user_root, host) {
             return Err(AdapterError::Safety(format!(
-                "requested host {host} does not match the installed project host {}",
+                "requested host {host} does not match the installed project host {}, and the user's Hive setup does not select it either; select it with `hive setup --scope user`",
                 config.primary_host
             )));
         }
@@ -3835,13 +3214,13 @@ pub(crate) fn read_effective_config(
     .ok_or_else(|| AdapterError::Safety("global Hive setup is required".to_owned()))?;
     let global = crate::user_setup::parse_and_validate_installed_config(&global_bytes)
         .map_err(|error| AdapterError::Safety(error.message().to_owned()))?;
-    let guard = &global.usage_guard;
+    let prefs = &global.usage_monitor;
     let host = match installed.as_ref() {
         Some(config) => requested_host.map_or_else(|| config.primary_host.clone(), str::to_owned),
         None => requested_host
             .ok_or_else(|| {
                 AdapterError::Input(
-                    "--host is required for Hive source usage protection".to_owned(),
+                    "--host is required for a usage check in the Hive source".to_owned(),
                 )
             })?
             .to_owned(),
@@ -3868,74 +3247,84 @@ pub(crate) fn read_effective_config(
         project_name,
         project_identity: String::new(),
         interface_language: "en".to_owned(),
-        threshold: guard.stop_remaining_percent,
-        global_threshold: Some(guard.stop_remaining_percent),
+        threshold: prefs.threshold_remaining_percent,
+        global_threshold: Some(prefs.threshold_remaining_percent),
         project_threshold: None,
         primary_host: host,
-        guard_enabled: guard.threshold_enabled(),
-        codexbar_fallback_enabled: guard.projection_enabled() && guard.codexbar_fallback_enabled,
-        quota_reset_guard_enabled: guard.reset_enabled(),
-        policy: guard.policy.clone(),
-        guarded_windows: None,
-        discord_guard_enabled: guard.projection_enabled() && guard.discord.enabled,
-        discord_channel_id: guard
+        threshold_enabled: prefs.threshold_enabled(),
+        codexbar_fallback_enabled: prefs.projection_enabled() && prefs.codexbar_fallback_enabled,
+        policy: prefs.policy.clone(),
+        checked_windows: None,
+        discord_notice_enabled: prefs.projection_enabled() && prefs.discord.enabled,
+        discord_channel_id: prefs
             .discord
-            .channel_for(DiscordCategory::UsageGuard)
+            .channel_for(DiscordCategory::UsageMonitor)
             .map(str::to_owned),
-        discord_routes: crate::discord::DiscordRoutes::from_preferences(&guard.discord),
+        discord_routes: crate::discord::DiscordRoutes::from_preferences(&prefs.discord),
         discord_request_privacy: "summary".to_owned(),
         discord_message_fields: Vec::new(),
         bytes: global_bytes.clone(),
         config_locator: USER_CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Source,
-        mode_view: auto_mode::ModeView::legacy(),
+        session_store: None,
+        auto_view: auto_mode::AutoView::from_threshold(None),
     });
     // The requested selected host, which may differ from the project's primary host.
     effective.primary_host = guarded_host;
     let configured_project_threshold = (!effective.project_identity.is_empty())
         .then(|| {
-            guard
+            prefs
                 .project_overrides
                 .get(&effective.project_identity)
                 .copied()
         })
         .flatten();
-    // In `auto` a project threshold raises the weekly floor only when the project raised it:
-    // an explicit override, or a project threshold above the global one (OV170-165).
+    // A project threshold raises the user's thresholds only when the project raised it: an
+    // explicit override, or a project threshold above the global one (OV170-165).
     let project_raise = configured_project_threshold.or_else(|| {
-        (installed_project && effective.threshold > guard.stop_remaining_percent)
+        (installed_project && effective.threshold > prefs.threshold_remaining_percent)
             .then_some(effective.threshold)
     });
     let project_threshold =
         installed_project.then_some(configured_project_threshold.unwrap_or(effective.threshold));
     let thresholds = effective_thresholds(
-        guard,
+        prefs,
         &effective.primary_host,
         project_threshold,
         configured_project_threshold,
     )?;
     effective.threshold = thresholds.strictest();
-    effective.mode_view =
-        auto_mode::ModeView::from_preferences(guard, &effective.primary_host, project_raise);
-    effective.global_threshold = Some(guard.stop_remaining_percent);
+    // Per-window 5-hour thresholds are raised only by an explicit project override.
+    let five_hour_raise = if thresholds.windows.is_some() {
+        configured_project_threshold
+    } else {
+        project_raise
+    };
+    effective.auto_view = auto_mode::AutoView::from_preferences(
+        prefs,
+        &effective.primary_host,
+        project_raise,
+        five_hour_raise,
+    );
+    effective.global_threshold = Some(prefs.threshold_remaining_percent);
     effective.project_threshold = project_threshold;
-    effective.guarded_windows = thresholds.windows;
-    effective.guard_enabled = guard.threshold_enabled();
-    effective.policy.clone_from(&guard.policy);
+    effective.checked_windows = thresholds.windows;
+    effective.session_store = Some(user_root.to_path_buf());
+    effective.threshold_enabled = prefs.threshold_enabled();
+    effective.policy.clone_from(&prefs.policy);
     effective.codexbar_fallback_enabled =
-        guard.projection_enabled() && guard.codexbar_fallback_enabled;
-    effective.quota_reset_guard_enabled = guard.reset_enabled();
-    effective.discord_guard_enabled = guard.projection_enabled() && guard.discord.enabled;
-    effective.discord_channel_id = guard
+        prefs.projection_enabled() && prefs.codexbar_fallback_enabled;
+    effective.discord_notice_enabled = prefs.projection_enabled() && prefs.discord.enabled;
+    effective.discord_channel_id = prefs
         .discord
-        .channel_for(DiscordCategory::UsageGuard)
+        .channel_for(DiscordCategory::UsageMonitor)
         .map(str::to_owned);
-    effective.discord_routes = crate::discord::DiscordRoutes::from_preferences(&guard.discord);
-    effective.discord_request_privacy = match guard.discord.request_privacy {
+    effective.discord_routes = crate::discord::DiscordRoutes::from_preferences(&prefs.discord);
+    effective.discord_request_privacy = match prefs.discord.request_privacy {
         crate::user_setup::DiscordRequestPrivacy::Summary => "summary".to_owned(),
         crate::user_setup::DiscordRequestPrivacy::RawPrompt => "raw-prompt".to_owned(),
     };
-    effective.discord_message_fields = guard
+    effective.discord_message_fields = prefs
         .discord
         .message_fields
         .iter()
@@ -3949,7 +3338,9 @@ pub(crate) fn read_effective_config(
     };
     effective.bytes = global_bytes;
     USER_CONFIG_PATH.clone_into(&mut effective.config_locator);
-    effective.target_class = if source_workspace {
+    effective.target_class = if folder {
+        UsageTargetClass::Folder
+    } else if source_workspace {
         UsageTargetClass::Source
     } else {
         UsageTargetClass::Project
@@ -3957,13 +3348,13 @@ pub(crate) fn read_effective_config(
     Ok(effective)
 }
 
-/// One host's effective thresholds. Every reader (enforce, status, dispatch verification,
+/// One host's effective thresholds. Every reader (check, status, dispatch verification,
 /// `setup --show`, the monitor) takes its floors from [`effective_thresholds`].
 pub(crate) struct EffectiveThresholds {
     /// The single legacy floor, used only when `windows` is `None`.
     pub(crate) legacy: u8,
-    /// The host's guarded windows with their floors; `None` keeps the legacy threshold.
-    pub(crate) windows: Option<Vec<GuardedWindow>>,
+    /// The host's checked windows with their floors; `None` keeps the legacy threshold.
+    pub(crate) windows: Option<Vec<CheckedWindow>>,
 }
 
 impl EffectiveThresholds {
@@ -3974,7 +3365,7 @@ impl EffectiveThresholds {
             .and_then(|windows| {
                 windows
                     .iter()
-                    .map(GuardedWindow::stop_remaining_percent)
+                    .map(CheckedWindow::threshold_remaining_percent)
                     .max()
             })
             .unwrap_or(self.legacy)
@@ -3983,37 +3374,37 @@ impl EffectiveThresholds {
 
 /// Resolve one host's floors from the global legacy threshold, the host's window choice and a
 /// project floor. `legacy_project` raises the legacy threshold; `window_project` (an explicit
-/// project override) raises every guarded window floor.
+/// project override) raises every checked window floor.
 pub(crate) fn effective_thresholds(
-    guard: &crate::user_setup::UsageGuardPreferences,
+    prefs: &crate::user_setup::UsageMonitorPreferences,
     host: &str,
     legacy_project: Option<u8>,
     window_project: Option<u8>,
 ) -> Result<EffectiveThresholds, AdapterError> {
     // OV170-053 fix 3: a stored per-tool entry replaces the single floor of that host. Without
     // an older per-window choice, the single-floor check uses the stricter of its two limits.
-    let base = guard
+    let base = prefs
         .tools
         .iter()
         .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits))
-        .map_or(guard.stop_remaining_percent, |limits| {
+        .map_or(prefs.threshold_remaining_percent, |limits| {
             limits
                 .five_hour_remaining_percent
                 .max(limits.weekly_remaining_percent)
         });
     Ok(EffectiveThresholds {
         legacy: legacy_project.unwrap_or(base).max(base),
-        windows: guarded_windows(guard, host, window_project)?,
+        windows: checked_windows(prefs, host, window_project)?,
     })
 }
 
-/// Convert one host's stored window choice. A project override raises every guarded floor.
-fn guarded_windows(
-    guard: &crate::user_setup::UsageGuardPreferences,
+/// Convert one host's stored window choice. A project override raises every checked floor.
+fn checked_windows(
+    prefs: &crate::user_setup::UsageMonitorPreferences,
     host: &str,
     project_threshold: Option<u8>,
-) -> Result<Option<Vec<GuardedWindow>>, AdapterError> {
-    let Some(windows) = guard
+) -> Result<Option<Vec<CheckedWindow>>, AdapterError> {
+    let Some(windows) = prefs
         .host_windows
         .iter()
         .find_map(|(selected, windows)| (selected.as_str() == host).then_some(windows))
@@ -4023,15 +3414,15 @@ fn guarded_windows(
     let floor =
         |threshold: Option<u8>| threshold.map(|value| value.max(project_threshold.unwrap_or(0)));
     // A stored per-tool entry (OV170-053 fix 3) supplies the floors of the windows this older
-    // per-window choice guards; the choice of windows stays.
-    let tool = guard
+    // per-window choice checks; the choice of windows stays.
+    let tool = prefs
         .tools
         .iter()
         .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits));
     let (five_hour, weekly) = match tool {
         Some(limits) if host == "antigravity" && !windows.five_hour_limit => (
             None,
-            windows.weekly_stop_remaining_percent.map(|_| {
+            windows.weekly_threshold_remaining_percent.map(|_| {
                 limits
                     .five_hour_remaining_percent
                     .max(limits.weekly_remaining_percent)
@@ -4039,15 +3430,15 @@ fn guarded_windows(
         ),
         Some(limits) => (
             windows
-                .five_hour_stop_remaining_percent
+                .five_hour_threshold_remaining_percent
                 .map(|_| limits.five_hour_remaining_percent),
             windows
-                .weekly_stop_remaining_percent
+                .weekly_threshold_remaining_percent
                 .map(|_| limits.weekly_remaining_percent),
         ),
         None => (
-            windows.five_hour_stop_remaining_percent,
-            windows.weekly_stop_remaining_percent,
+            windows.five_hour_threshold_remaining_percent,
+            windows.weekly_threshold_remaining_percent,
         ),
     };
     [
@@ -4057,7 +3448,7 @@ fn guarded_windows(
     .into_iter()
     .filter_map(|(window, threshold)| threshold.map(|threshold| (window, threshold)))
     .map(|(window, threshold)| {
-        GuardedWindow::new(window, threshold).map_err(|_| {
+        CheckedWindow::new(window, threshold).map_err(|_| {
             AdapterError::Safety("stored usage window threshold is invalid".to_owned())
         })
     })
@@ -4068,30 +3459,30 @@ fn guarded_windows(
 /// One host's saved window choice as shown by `setup --show` and monitor status. Project
 /// overrides can still raise each floor for a registered project.
 pub(crate) fn host_window_summary(
-    guard: &crate::user_setup::UsageGuardPreferences,
+    prefs: &crate::user_setup::UsageMonitorPreferences,
     host: &str,
 ) -> serde_json::Value {
-    let thresholds = effective_thresholds(guard, host, None, None).unwrap_or(EffectiveThresholds {
-        legacy: guard.stop_remaining_percent,
+    let thresholds = effective_thresholds(prefs, host, None, None).unwrap_or(EffectiveThresholds {
+        legacy: prefs.threshold_remaining_percent,
         windows: None,
     });
-    let Some(guarded) = thresholds.windows.as_deref() else {
+    let Some(checked) = thresholds.windows.as_deref() else {
         return json!({"host":host,"mode":"legacy","selection":"session-then-weekly",
             "threshold_remaining_percent":thresholds.legacy});
     };
-    let windows = guard
+    let windows = prefs
         .host_windows
         .iter()
         .find_map(|(selected, windows)| (selected.as_str() == host).then_some(windows));
     if host == "antigravity" && !windows.is_some_and(|windows| windows.five_hour_limit) {
         // Legacy weekly-only Antigravity configuration applies one threshold to each provider pool.
-        return json!({"host":host,"mode":"per-window","guard":"provider",
+        return json!({"host":host,"mode":"per-window","windows":"provider",
             "windows":[{"window":"provider","threshold_remaining_percent":thresholds.strictest()}]});
     }
     json!({"host":host,"mode":"per-window",
         "five_hour_limit":windows.map(|windows| windows.five_hour_limit),
-        "guard":windows.map(|windows| windows.guard),
-        "windows":guarded_windows_json(guarded)})
+        "windows":windows.map(|windows| windows.windows),
+        "windows":checked_windows_json(checked)})
 }
 
 fn window_label(window: UsageWindow) -> &'static str {
@@ -4102,11 +3493,11 @@ fn window_label(window: UsageWindow) -> &'static str {
     }
 }
 
-fn guarded_windows_json(guarded: &[GuardedWindow]) -> serde_json::Value {
-    json!(guarded
+fn checked_windows_json(checked: &[CheckedWindow]) -> serde_json::Value {
+    json!(checked
         .iter()
         .map(|entry| json!({"window":window_label(entry.window()),
-            "threshold_remaining_percent":entry.stop_remaining_percent()}))
+            "threshold_remaining_percent":entry.threshold_remaining_percent()}))
         .collect::<Vec<_>>())
 }
 
@@ -4116,7 +3507,8 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
     let (threshold, _) = threshold_range(&bytes)?;
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| AdapterError::Safety("installed harness.toml must be UTF-8".to_owned()))?;
-    let table = toml::from_str::<toml::Table>(text).map_err(|error| {
+    let text = hive_core::usage_name_migration::project_harness(text);
+    let table = toml::from_str::<toml::Table>(&text).map_err(|error| {
         AdapterError::Safety(format!("installed harness.toml is invalid: {error}"))
     })?;
     let project_name = optional_config_string(&table, "project_name")?
@@ -4153,30 +3545,30 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
             )
         })?
         .to_owned();
-    let guard_enabled = required_config_bool(&table, "usage_guard_enabled")?;
+    let threshold_enabled = required_config_bool(&table, "usage_monitor_enabled")?;
     let codexbar_fallback_enabled = required_config_bool(&table, "codexbar_fallback_enabled")?;
-    let discord_guard_enabled =
-        optional_config_bool(&table, "discord_guard_enabled")?.unwrap_or(false);
+    let discord_notice_enabled =
+        optional_config_bool(&table, "discord_notice_enabled")?.unwrap_or(false);
     let discord_channel_id = optional_config_string(&table, "discord_channel_id")?;
     let discord_request_privacy = optional_config_string(&table, "discord_request_privacy")?
         .unwrap_or_else(|| "summary".to_owned());
     let discord_message_fields = optional_config_string_array(&table, "discord_message_fields")?
         .unwrap_or_else(crate::discord::default_message_fields);
-    if codexbar_fallback_enabled && !guard_enabled {
+    if codexbar_fallback_enabled && !threshold_enabled {
         return Err(AdapterError::Safety(
-            "installed harness.toml cannot enable CodexBar fallback while the usage guard is disabled"
+            "installed harness.toml cannot enable CodexBar fallback while the usage monitor is disabled"
                 .to_owned(),
         ));
     }
-    if discord_guard_enabled && !guard_enabled {
+    if discord_notice_enabled && !threshold_enabled {
         return Err(AdapterError::Safety(
-            "installed harness.toml cannot enable Discord notification while the usage guard is disabled"
+            "installed harness.toml cannot enable Discord notification while the usage monitor is disabled"
                 .to_owned(),
         ));
     }
     // A legacy `discord_webhook_url_env` from a render before 0.17.0 is ignored: Hive has no
     // webhook path, and Discord stays `channel-not-configured` until a channel ID is saved.
-    match (discord_guard_enabled, discord_channel_id.as_deref()) {
+    match (discord_notice_enabled, discord_channel_id.as_deref()) {
         (_, Some(value)) if !crate::discord::valid_channel_id(value) => {
             return Err(AdapterError::Safety(
                 "installed harness.toml discord_channel_id must be a Discord channel ID".to_owned(),
@@ -4208,14 +3600,13 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
         global_threshold: None,
         project_threshold: Some(threshold),
         primary_host,
-        guard_enabled,
+        threshold_enabled,
         codexbar_fallback_enabled,
-        quota_reset_guard_enabled: true,
         policy: None,
-        guarded_windows: None,
-        discord_guard_enabled,
+        checked_windows: None,
+        discord_notice_enabled,
         discord_channel_id,
-        // The project harness stores only the usage-guard channel; other routes live in the
+        // The project harness stores only the usage-monitor channel; other routes live in the
         // user setup.
         discord_routes: crate::discord::DiscordRoutes::default(),
         discord_request_privacy,
@@ -4223,7 +3614,8 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
         bytes,
         config_locator: CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Project,
-        mode_view: auto_mode::ModeView::legacy(),
+        session_store: None,
+        auto_view: auto_mode::AutoView::from_threshold(threshold_enabled.then_some(threshold)),
     })
 }
 
@@ -4397,16 +3789,16 @@ fn control_path(binding: &SessionBinding) -> PathBuf {
         .strip_prefix("sha256:")
         .unwrap_or(&binding.session_digest);
     let base = binding.runtime_scope.as_deref().map_or_else(
-        || PathBuf::from(".hive/runtime/usage-guard"),
+        || PathBuf::from(".hive/runtime/usage-readings"),
         |scope| {
-            Path::new(".hive/runtime/usage-guard/targets")
+            Path::new(".hive/runtime/usage-readings/targets")
                 .join(scope.strip_prefix("sha256:").unwrap_or(scope))
         },
     );
     base.join("sessions").join(digest).join("control.json")
 }
 
-/// Whether `hive usage session --action disable` turned the guard off for this host session in
+/// Whether `hive usage session --action disable` turned the check off for this host session in
 /// the Hive project or source workspace that holds `cwd` (OV170-234). The host hook knows the
 /// session and its folder, not the process, so a control of this session from any process
 /// counts. Any error reads as "not disabled".
@@ -4416,13 +3808,11 @@ pub(crate) fn hook_session_disabled(
     host: &str,
     session_id: &str,
 ) -> bool {
-    let Some(project) = cwd
+    let project = cwd
         .ancestors()
         .take(64)
         .find(|path| path.join(CONFIG_PATH).is_file() || path.join("hive-source.json").is_file())
-    else {
-        return false;
-    };
+        .unwrap_or(cwd);
     let Ok(target) = PinnedTarget::open_usage(project) else {
         return false;
     };
@@ -4459,11 +3849,11 @@ pub(crate) fn hook_session_disabled(
                 && control.revision > 0
                 && control.host_scope == binding.host_scope
                 && control.session_id_digest == binding.session_digest
-                && !control.guard_enabled
+                && !control.threshold_enabled
         })
 }
 
-/// Turn the guard off for `session` in a new Hive project at `project` (test helper for the
+/// Turn the check off for `session` in a new Hive project at `project` (test helper for the
 /// hook, OV170-234).
 #[cfg(test)]
 pub(crate) fn disable_session_for_test(
@@ -4489,14 +3879,8 @@ pub(crate) fn disable_session_for_test(
         host: Some(host.to_owned()),
         action: SessionAction::Disable,
         confirm_disable: true,
-        confirm_reset_guard_disable: false,
-        confirm_zero_quota_guard_disable: false,
     })
-    .expect("disable the session guard");
-}
-
-fn halt_path(binding: &SessionBinding) -> PathBuf {
-    control_path(binding).with_file_name("halt.json")
+    .expect("disable the session check");
 }
 
 fn load_control(
@@ -4542,102 +3926,6 @@ fn load_control(
     })
 }
 
-fn load_halt(target: &PinnedTarget, binding: &SessionBinding) -> Result<LoadedHalt, AdapterError> {
-    let relative = halt_path(binding);
-    let snapshot = target.snapshot(&relative)?;
-    let Some(bytes) = snapshot.bytes().map(<[u8]>::to_vec) else {
-        return Ok(LoadedHalt {
-            relative,
-            snapshot,
-            bytes: None,
-            marker: None,
-            state: OverrideState::Absent,
-        });
-    };
-    if bytes.len() > MAX_CONTROL_BYTES {
-        return Err(AdapterError::Safety(
-            "session halt marker exceeds the bounded runtime size".to_owned(),
-        ));
-    }
-    let marker: HaltMarker = match serde_json::from_slice(&bytes) {
-        Ok(marker) => marker,
-        Err(_) => {
-            return Ok(LoadedHalt {
-                relative,
-                snapshot,
-                bytes: Some(bytes),
-                marker: None,
-                state: OverrideState::Damaged,
-            });
-        }
-    };
-    if !matches!(marker.schema_version, 1 | 2)
-        || marker.host_scope != binding.host_scope
-        || marker.session_id_digest != binding.session_digest
-        || !is_sha256_digest(&marker.evidence_digest)
-        || !matches!(
-            marker.decision.as_str(),
-            "halted"
-                | "quota-exhausted"
-                | "usage-unknown"
-                | "usage-reset"
-                | "observed"
-                | "usage-warning"
-        )
-        || !matches!(
-            marker.selected_window.as_str(),
-            // `provider`: a capture whose only window is a provider pool, such as a Claude
-            // gateway spend limit; enforcement writes that label, so it must read back.
-            "session" | "weekly" | "provider" | "multiple" | "unknown"
-        )
-        || !(0..=99).contains(&marker.threshold_remaining_percent)
-        || marker
-            .policy_digest
-            .as_deref()
-            .is_some_and(|digest| !is_sha256_digest(digest))
-        || (marker.schema_version == 2 && marker.policy_digest.is_none())
-        || marker
-            .remaining_percent
-            .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
-        || marker.revision == 0
-    {
-        return Err(AdapterError::Safety(
-            "session halt marker binding is invalid".to_owned(),
-        ));
-    }
-    let state = if marker.process_id == binding.process_id {
-        OverrideState::Current
-    } else {
-        OverrideState::Stale
-    };
-    Ok(LoadedHalt {
-        relative,
-        snapshot,
-        bytes: Some(bytes),
-        marker: Some(marker),
-        state,
-    })
-}
-
-fn halt_recheck_reason(halt: &LoadedHalt, policy_digest: &str) -> &'static str {
-    let Some(marker) = halt.marker.as_ref() else {
-        return if halt.state == OverrideState::Damaged {
-            "damaged-record"
-        } else {
-            "fresh-check"
-        };
-    };
-    if marker.schema_version == 1 {
-        "legacy-format"
-    } else if halt.state == OverrideState::Stale {
-        "process-changed"
-    } else if marker.policy_digest.as_deref() != Some(policy_digest) {
-        "policy-changed"
-    } else {
-        "previous-halt"
-    }
-}
-
 fn is_sha256_digest(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
@@ -4647,30 +3935,8 @@ fn is_sha256_digest(value: &str) -> bool {
     })
 }
 
-fn effective_reset_enabled(loaded: &LoadedControl, installed_enabled: bool) -> bool {
-    installed_enabled
-        && !loaded.control.as_ref().is_some_and(|control| {
-            loaded.state == OverrideState::Current && control.reset_guard_disabled
-        })
-}
-
-fn effective_zero_quota_enabled(loaded: &LoadedControl) -> bool {
-    !loaded.control.as_ref().is_some_and(|control| {
-        loaded.state == OverrideState::Current && control.zero_quota_guard_disabled
-    })
-}
-
 fn effective_enabled(loaded: &LoadedControl, installed_enabled: bool) -> bool {
-    if !installed_enabled {
-        return false;
-    }
-    if loaded.state != OverrideState::Current {
-        return true;
-    }
-    loaded
-        .control
-        .as_ref()
-        .is_none_or(|control| control.guard_enabled)
+    installed_enabled && !session_switched_off(loaded)
 }
 
 pub(crate) fn native_then_consented_fallback<T>(
@@ -4691,7 +3957,6 @@ const fn override_name(state: OverrideState) -> &'static str {
         OverrideState::Absent => "absent",
         OverrideState::Current => "current",
         OverrideState::Stale => "stale",
-        OverrideState::Damaged => "damaged",
     }
 }
 
@@ -4727,13 +3992,13 @@ mod tests {
     #[cfg(windows)]
     use super::{bind_runtime_session, claude_capture_path_for};
     use super::{
-        bind_session, capture_and_settle, claude_capture_path, control_path, control_session,
-        effective_enabled, enforce, halt_path, native_then_consented_fallback,
-        native_usage_direction, native_usage_value, parse_installed_config, parse_threshold,
-        read_claude_capture_snapshot, read_effective_config, set_threshold, status, ActionResult,
-        AdapterError, CaptureArguments, EnforceArguments, FileSnapshot, LoadedControl,
-        OverrideState, ParsedBinding, SessionAction, SessionArguments, SessionBinding,
-        SessionControl, StatusArguments, ThresholdArguments, MAX_CONTROL_BYTES,
+        bind_session, capture_and_settle, check, claude_capture_path, control_path,
+        control_session, effective_enabled, native_then_consented_fallback, native_usage_direction,
+        native_usage_value, parse_installed_config, parse_threshold, read_claude_capture_snapshot,
+        read_effective_config, set_threshold, status, ActionResult, AdapterError, CaptureArguments,
+        CheckArguments, FileSnapshot, LoadedControl, OverrideState, ParsedBinding, SessionAction,
+        SessionArguments, SessionBinding, SessionControl, StatusArguments, ThresholdArguments,
+        MAX_CONTROL_BYTES,
     };
     use crate::run::PinnedTarget;
     use crate::usage::{native_then_fallback, NormalizedSnapshot, SensorError, UsageHost};
@@ -4820,7 +4085,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_proof_reuses_one_observation_and_rejects_policy_control_or_halt_drift() {
+    fn dispatch_proof_reuses_one_observation_and_rejects_policy_or_control_drift() {
         let root = temporary_target();
         let config_path = root.path().join(".hive/config/harness.toml");
         fs::create_dir_all(config_path.parent().expect("config parent")).expect("config dir");
@@ -4847,17 +4112,8 @@ mod tests {
             serde_json::to_vec(&capture).expect("capture bytes"),
         )
         .expect("capture");
-        let preflight = super::dispatch_preflight(
-            root.path(),
-            "claude",
-            session,
-            1,
-            None,
-            Some("absent-run"),
-            None,
-            |_| Ok(()),
-        );
-        // An allowing observation does not read run titles or require a notification artifact.
+        let preflight =
+            super::dispatch_preflight(root.path(), "claude", session, 1, None, None, |_| Ok(()));
         let preflight = preflight.expect("preflight");
         assert_eq!(preflight.result.code, "hive.usage-allowed");
         super::verify_dispatch_preflight(&preflight).expect("fresh proof");
@@ -4875,13 +4131,6 @@ mod tests {
             preflight.binding_digest(),
         );
 
-        let halt_path = root.path().join(halt_path(&binding));
-        let halt = fs::read(&halt_path).expect("halt baseline");
-        let mut changed = halt.clone();
-        changed.push(b' ');
-        fs::write(&halt_path, changed).expect("concurrent halt edit");
-        assert!(super::verify_dispatch_preflight(&preflight).is_err());
-        fs::write(&halt_path, halt).expect("restore exact baseline");
         fs::write(
             &config_path,
             config.replace(
@@ -4902,8 +4151,6 @@ mod tests {
             host: Some("claude".to_owned()),
             action: SessionAction::Disable,
             confirm_disable: true,
-            confirm_reset_guard_disable: false,
-            confirm_zero_quota_guard_disable: false,
         })
         .expect("disable");
         assert!(super::verify_dispatch_preflight(&preflight).is_err());
@@ -4940,7 +4187,7 @@ mod tests {
     pub(crate) fn installed_config(host: &str, enabled: bool, fallback_enabled: bool) -> Vec<u8> {
         let version = env!("CARGO_PKG_VERSION");
         format!(
-            "schema_version = 1\nharness_version = \"{version}\"\nsource_release_version = \"{version}\"\ninterface_language = \"en\"\nprimary_host = \"{host}\"\nusage_guard_enabled = {enabled}\ncodexbar_fallback_enabled = {fallback_enabled}\nusage_stop_remaining_percent = 20\n"
+            "schema_version = 1\nharness_version = \"{version}\"\nsource_release_version = \"{version}\"\ninterface_language = \"en\"\nprimary_host = \"{host}\"\nusage_monitor_enabled = {enabled}\ncodexbar_fallback_enabled = {fallback_enabled}\nusage_stop_remaining_percent = 20\n"
         )
         .into_bytes()
     }
@@ -4951,20 +4198,20 @@ mod tests {
         fs::write(
             config.join("user-setup.yml"),
             format!(
-                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: {threshold}\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: false\n    request_privacy: summary\n    message_fields:\n      - remaining-usage\n      - project\n"
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: {threshold}\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: false\n    request_privacy: summary\n    message_fields:\n      - remaining-usage\n      - project\n"
             ),
         )
         .expect("global setup");
     }
 
     fn write_disabled_policy(root: &std::path::Path, host: &str) {
-        let mut policy = hive_core::preferences::UsageProtection::from_legacy(true, true, true);
-        policy.enforcement_enabled = false;
+        let mut policy = hive_core::preferences::UsageMonitorPolicy::from_legacy(true, true, true);
+        policy.monitor_enabled = false;
         write_version_two_policy(root, host, policy);
     }
 
     #[test]
-    fn legacy_migration_preserves_same_session_opt_out_and_independent_zero_protection() {
+    fn legacy_migration_preserves_the_same_session_opt_out() {
         let project = temporary_target();
         let user = temporary_target();
         write_global_config(user.path(), 20);
@@ -4991,8 +4238,6 @@ mod tests {
             host: Some("claude".into()),
             action: SessionAction::Disable,
             confirm_disable: true,
-            confirm_reset_guard_disable: false,
-            confirm_zero_quota_guard_disable: false,
         })
         .unwrap();
         let control_file = project.path().join(control_path(&bound));
@@ -5000,7 +4245,7 @@ mod tests {
         write_version_two_policy(
             user.path(),
             "claude",
-            hive_core::preferences::UsageProtection::from_legacy(true, true, false),
+            hive_core::preferences::UsageMonitorPolicy::from_legacy(true, true, false),
         );
         let shown = status(&StatusArguments {
             target: project.path().into(),
@@ -5010,45 +4255,42 @@ mod tests {
         })
         .unwrap();
         let data = shown.data.unwrap();
-        assert_eq!(data["guard_enabled"], false);
-        assert_eq!(data["zero_quota_guard_enabled"], true);
+        assert_eq!(data["threshold_enabled"], false);
         assert_eq!(fs::read(&control_file).unwrap(), before);
-        let args = EnforceArguments {
+        let args = CheckArguments {
             target: project.path().into(),
             binding: parsed,
             account_digest: None,
             user_root: Some(user.path().into()),
             host: Some("claude".into()),
-            run_id: None,
-            automatic: false,
         };
         let reset = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs()
             + 3600;
-        write_current_capture(project.path(), &bound, 1, reset);
-        assert_eq!(enforce(&args).unwrap().code, "hive.usage-allowed");
-        write_current_capture(project.path(), &bound, 0, reset);
-        assert_eq!(enforce(&args).unwrap().code, "hive.usage-quota-exhausted");
+        for remaining in [1, 0] {
+            write_current_capture(project.path(), &bound, remaining, reset);
+            assert_eq!(check(&args).unwrap().code, "hive.usage-session-bypassed");
+        }
         assert_eq!(fs::read(&control_file).unwrap(), before);
     }
 
     fn write_version_two_policy(
         root: &std::path::Path,
         host: &str,
-        policy: hive_core::preferences::UsageProtection,
+        policy: hive_core::preferences::UsageMonitorPolicy,
     ) {
         write_global_config(root, 20);
         let path = root.join(".hive/config/user-setup.yml");
         let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
         config["schema_version"] = json!(2);
         config["selected_hosts"] = json!([host]);
-        config["usage_guard"]
+        config["usage_monitor"]
             .as_object_mut()
             .unwrap()
             .remove("enabled");
-        config["usage_guard"].as_object_mut().unwrap().extend(
+        config["usage_monitor"].as_object_mut().unwrap().extend(
             serde_json::to_value(policy)
                 .unwrap()
                 .as_object()
@@ -5090,10 +4332,10 @@ mod tests {
     fn set_host_windows(root: &std::path::Path, windows: Option<Value>) {
         let path = root.join(".hive/config/user-setup.yml");
         let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let guard = config["usage_guard"].as_object_mut().unwrap();
+        let prefs = config["usage_monitor"].as_object_mut().unwrap();
         match windows {
-            Some(windows) => guard.insert("host_windows".into(), json!({ "claude": windows })),
-            None => guard.remove("host_windows"),
+            Some(windows) => prefs.insert("host_windows".into(), json!({ "claude": windows })),
+            None => prefs.remove("host_windows"),
         };
         fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     }
@@ -5108,7 +4350,7 @@ mod tests {
                 "claude".into(),
                 "--window".into(),
                 "weekly".into(),
-                "--stop-used-percent".into(),
+                "--threshold-used-percent".into(),
                 percent.into(),
             ];
             if confirm {
@@ -5128,7 +4370,7 @@ mod tests {
             51
         );
         let mut wrong_direction = args("40", false);
-        wrong_direction[6] = "--stop-remaining-percent".into();
+        wrong_direction[6] = "--threshold-remaining-percent".into();
         assert!(parse_threshold(&wrong_direction).is_err());
     }
 
@@ -5147,7 +4389,7 @@ mod tests {
         write_version_two_policy(
             user.path(),
             "claude",
-            hive_core::preferences::UsageProtection::from_legacy(true, false, false),
+            hive_core::preferences::UsageMonitorPolicy::from_legacy(true, false, false),
         );
         assert!(crate::user_setup::set_operational_host_usage_threshold(
             user.path(),
@@ -5160,7 +4402,7 @@ mod tests {
         set_host_windows(
             user.path(),
             Some(
-                json!({"five_hour_limit":true,"guard":"both","five_hour_stop_remaining_percent":20,"weekly_stop_remaining_percent":30}),
+                json!({"five_hour_limit":true,"windows":"both","five_hour_threshold_remaining_percent":20,"weekly_threshold_remaining_percent":30}),
             ),
         );
         let update = crate::user_setup::set_operational_host_usage_threshold(
@@ -5172,13 +4414,14 @@ mod tests {
         .unwrap();
         assert_eq!(update.previous, 30);
         let stored: Value = serde_yaml::from_slice(&update.config_bytes).unwrap();
-        assert_eq!(stored["usage_guard"]["stop_remaining_percent"], 20);
+        assert_eq!(stored["usage_monitor"]["threshold_remaining_percent"], 20);
         assert_eq!(
-            stored["usage_guard"]["host_windows"]["claude"]["weekly_stop_remaining_percent"],
+            stored["usage_monitor"]["host_windows"]["claude"]["weekly_threshold_remaining_percent"],
             35
         );
         assert_eq!(
-            stored["usage_guard"]["host_windows"]["claude"]["five_hour_stop_remaining_percent"],
+            stored["usage_monitor"]["host_windows"]["claude"]
+                ["five_hour_threshold_remaining_percent"],
             20
         );
     }
@@ -5189,7 +4432,7 @@ mod tests {
         write_version_two_policy(
             user.path(),
             "antigravity",
-            hive_core::preferences::UsageProtection::from_legacy(true, false, false),
+            hive_core::preferences::UsageMonitorPolicy::from_legacy(true, false, false),
         );
         let path = user.path().join(".hive/config/user-setup.yml");
         let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -5198,20 +4441,20 @@ mod tests {
                 serde_yaml::to_string(config).unwrap().as_bytes(),
             )
         };
-        config["usage_guard"]["host_windows"] = json!({"antigravity":{"five_hour_limit":false,
-            "guard":"weekly","weekly_stop_remaining_percent":25}});
+        config["usage_monitor"]["host_windows"] = json!({"antigravity":{"five_hour_limit":false,
+            "windows":"weekly","weekly_threshold_remaining_percent":25}});
         let stored = parse(&config).unwrap();
         assert_eq!(
-            super::host_window_summary(&stored.usage_guard, "antigravity"),
-            json!({"host":"antigravity","mode":"per-window","guard":"provider",
+            super::host_window_summary(&stored.usage_monitor, "antigravity"),
+            json!({"host":"antigravity","mode":"per-window","windows":"provider",
                 "windows":[{"window":"provider","threshold_remaining_percent":25}]})
         );
-        config["usage_guard"]["host_windows"] = json!({"antigravity":{"five_hour_limit":true,
-            "guard":"both","five_hour_stop_remaining_percent":15,"weekly_stop_remaining_percent":25}});
+        config["usage_monitor"]["host_windows"] = json!({"antigravity":{"five_hour_limit":true,
+            "windows":"both","five_hour_threshold_remaining_percent":15,"weekly_threshold_remaining_percent":25}});
         let stored_five = parse(&config).unwrap();
         assert_eq!(
-            super::host_window_summary(&stored_five.usage_guard, "antigravity"),
-            json!({"host":"antigravity","mode":"per-window","five_hour_limit":true,"guard":"both",
+            super::host_window_summary(&stored_five.usage_monitor, "antigravity"),
+            json!({"host":"antigravity","mode":"per-window","five_hour_limit":true,"windows":"both",
                 "windows":[{"window":"session","threshold_remaining_percent":15},
                     {"window":"weekly","threshold_remaining_percent":25}]})
         );
@@ -5231,30 +4474,32 @@ mod tests {
         write_version_two_policy(
             user.path(),
             "claude",
-            hive_core::preferences::UsageProtection::from_legacy(true, false, false),
+            hive_core::preferences::UsageMonitorPolicy::from_legacy(true, false, false),
         );
         set_host_windows(
             user.path(),
-            Some(json!({"five_hour_limit":true,"guard":"both",
-                "five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10})),
+            Some(json!({"five_hour_limit":true,"windows":"both",
+                "five_hour_threshold_remaining_percent":30,"weekly_threshold_remaining_percent":10})),
         );
         let parsed = ParsedBinding {
             session_id: "threshold-command".into(),
             process_id: 9,
         };
         let bound = bind_session(&parsed, "claude");
-        let args = EnforceArguments {
+        let args = CheckArguments {
             target: project.path().into(),
             binding: parsed.clone(),
             account_digest: None,
             user_root: Some(user.path().into()),
             host: Some("claude".into()),
-            run_id: None,
-            automatic: false,
         };
         write_windows(project.path(), &bound, Some(20.0), Some(50.0));
-        let before = enforce(&args).unwrap();
-        assert_eq!(before.code, "hive.usage-limited");
+        let held = |result: &ActionResult| {
+            assert_eq!(result.code, "hive.usage-allowed", "{:?}", result.data);
+            super::auto_mode::automatic_refusal(result).is_some()
+        };
+        let before = check(&args).unwrap();
+        assert!(held(&before));
         assert_eq!(
             before.data.as_ref().unwrap()["threshold_remaining_percent"],
             30
@@ -5278,16 +4523,16 @@ mod tests {
             json!(["claude"])
         );
         assert!(updated.message.contains("claude"));
-        // Enforce, status, `setup --show` and the stored file now read the same floors.
+        // Check, status, `setup --show` and the stored file now read the same floors.
         let both = json!([{"window":"session","threshold_remaining_percent":15},
             {"window":"weekly","threshold_remaining_percent":15}]);
-        let allowed = enforce(&args).unwrap();
-        assert_eq!(allowed.code, "hive.usage-allowed", "{:?}", allowed.data);
+        let allowed = check(&args).unwrap();
+        assert!(!held(&allowed));
         assert_eq!(
             allowed.data.as_ref().unwrap()["threshold_remaining_percent"],
             15
         );
-        assert_eq!(allowed.data.as_ref().unwrap()["guarded_windows"], both);
+        assert_eq!(allowed.data.as_ref().unwrap()["checked_windows"], both);
         let shown = status(&StatusArguments {
             target: project.path().into(),
             binding: parsed,
@@ -5299,25 +4544,25 @@ mod tests {
             shown.data.as_ref().unwrap()["threshold_remaining_percent"],
             15
         );
-        assert_eq!(shown.data.as_ref().unwrap()["guarded_windows"], both);
+        assert_eq!(shown.data.as_ref().unwrap()["checked_windows"], both);
         let stored = crate::user_setup::parse_and_validate_installed_config(
             &fs::read(user.path().join(".hive/config/user-setup.yml")).unwrap(),
         )
         .unwrap();
-        assert_eq!(stored.usage_guard.stop_remaining_percent, 15);
+        assert_eq!(stored.usage_monitor.threshold_remaining_percent, 15);
         assert_eq!(
-            super::host_window_summary(&stored.usage_guard, "claude")["windows"],
+            super::host_window_summary(&stored.usage_monitor, "claude")["windows"],
             both
         );
         // The weekly floor moved up from 10 to 15 as well.
         write_windows(project.path(), &bound, Some(90.0), Some(12.0));
-        assert_eq!(enforce(&args).unwrap().code, "hive.usage-limited");
+        assert!(held(&check(&args).unwrap()));
         assert_eq!(set(15).code, "hive.usage-global-threshold-unchanged");
     }
 
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn per_host_windows_check_only_the_guarded_windows_against_their_thresholds() {
+    fn per_host_windows_check_only_the_checked_windows_against_their_thresholds() {
         let project = temporary_target();
         let user = temporary_target();
         let config_dir = project.path().join(".hive/config");
@@ -5330,66 +4575,66 @@ mod tests {
         write_version_two_policy(
             user.path(),
             "claude",
-            hive_core::preferences::UsageProtection::from_legacy(true, false, false),
+            hive_core::preferences::UsageMonitorPolicy::from_legacy(true, false, false),
         );
         let parsed = ParsedBinding {
             session_id: "host-windows".into(),
             process_id: 9,
         };
         let bound = bind_session(&parsed, "claude");
-        let args = EnforceArguments {
+        let args = CheckArguments {
             target: project.path().into(),
             binding: parsed,
             account_digest: None,
             user_root: Some(user.path().into()),
             host: Some("claude".into()),
-            run_id: None,
-            automatic: false,
         };
         let check = |windows: Option<Value>, session: Option<f64>, weekly: Option<f64>| {
             set_host_windows(user.path(), windows);
             write_windows(project.path(), &bound, session, weekly);
-            enforce(&args).unwrap()
+            check(&args).unwrap()
         };
-        let weekly_only =
-            json!({"five_hour_limit":true,"guard":"weekly","weekly_stop_remaining_percent":10});
-        // B: an exhausted 5-hour window is not guarded, so it neither blocks nor needs data.
-        let result = check(Some(weekly_only.clone()), Some(0.0), Some(50.0));
-        assert_eq!(result.code, "hive.usage-allowed", "{:?}", result.data);
+        // UM-1 and UM-2: the check itself always passes; the thresholds hold automatic work.
+        let held = |result: &ActionResult| {
+            assert_eq!(result.exit_code, 0, "{:?}", result.data);
+            assert_eq!(result.code, "hive.usage-allowed", "{:?}", result.data);
+            let auto = &result.data.as_ref().unwrap()["auto"];
+            assert_eq!(auto["allowed_slots"] == 0, auto["block"].is_object());
+            auto["block"]["window"].as_str().map(str::to_owned)
+        };
+        let weekly_only = json!({"five_hour_limit":true,"windows":"weekly","weekly_threshold_remaining_percent":10});
+        // A checked weekly window at its own threshold.
+        let result = check(Some(weekly_only.clone()), Some(50.0), Some(11.0));
+        assert_eq!(held(&result), None);
         assert_eq!(
-            result.data.as_ref().unwrap()["guarded_windows"][0]["window"],
+            result.data.as_ref().unwrap()["checked_windows"][0]["window"],
             "weekly"
         );
         assert_eq!(
             check(Some(weekly_only.clone()), None, Some(50.0)).code,
             "hive.usage-allowed"
         );
-        let blocked = check(Some(weekly_only), Some(90.0), Some(10.0));
-        assert_eq!(blocked.code, "hive.usage-limited");
-        assert_eq!(blocked.data.as_ref().unwrap()["selected_window"], "weekly");
+        let low = check(Some(weekly_only), Some(90.0), Some(10.0));
+        assert_eq!(held(&low).as_deref(), Some("weekly"));
         // No 5-hour limit: weekly only.
-        let no_limit =
-            json!({"five_hour_limit":false,"guard":"weekly","weekly_stop_remaining_percent":30});
+        let no_limit = json!({"five_hour_limit":false,"windows":"weekly","weekly_threshold_remaining_percent":30});
+        assert_eq!(held(&check(Some(no_limit.clone()), None, Some(31.0))), None);
         assert_eq!(
-            check(Some(no_limit.clone()), Some(0.0), Some(31.0)).code,
-            "hive.usage-allowed"
+            held(&check(Some(no_limit), None, Some(30.0))).as_deref(),
+            Some("weekly")
+        );
+        // Only the 5-hour window, at its own threshold.
+        let five_hour = json!({"five_hour_limit":true,"windows":"five-hour",
+            "five_hour_threshold_remaining_percent":40});
+        assert_eq!(
+            held(&check(Some(five_hour.clone()), Some(41.0), Some(90.0))),
+            None
         );
         assert_eq!(
-            check(Some(no_limit), Some(99.0), Some(30.0)).code,
-            "hive.usage-limited"
+            held(&check(Some(five_hour.clone()), Some(40.0), Some(99.0))).as_deref(),
+            Some("session")
         );
-        // A: only the 5-hour window, at its own threshold.
-        let five_hour = json!({"five_hour_limit":true,"guard":"five-hour",
-            "five_hour_stop_remaining_percent":40});
-        assert_eq!(
-            check(Some(five_hour.clone()), Some(41.0), Some(0.0)).code,
-            "hive.usage-allowed"
-        );
-        assert_eq!(
-            check(Some(five_hour.clone()), Some(40.0), Some(99.0)).code,
-            "hive.usage-limited"
-        );
-        // OV160-013 U1: a missing guarded window warns and work continues.
+        // OV160-013 U1: a missing checked window warns and work continues.
         let missing = check(Some(five_hour), None, Some(80.0));
         assert_eq!(missing.code, "hive.usage-observation-warning");
         assert_eq!(missing.exit_code, 0);
@@ -5406,43 +4651,34 @@ mod tests {
             .next_action
             .as_deref()
             .is_some_and(|action| { action.contains("--claude-statusline preview") }));
-        // C: either window at or under its own threshold blocks.
-        let both = json!({"five_hour_limit":true,"guard":"both",
-            "five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10});
+        // Either window at or under its own threshold holds automatic work.
+        let both = json!({"five_hour_limit":true,"windows":"both",
+            "five_hour_threshold_remaining_percent":30,"weekly_threshold_remaining_percent":10});
+        for (session, weekly, window) in [
+            (31.0, 11.0, None),
+            (30.0, 90.0, Some("session")),
+            (90.0, 10.0, Some("weekly")),
+        ] {
+            let result = check(Some(both.clone()), Some(session), Some(weekly));
+            assert_eq!(held(&result).as_deref(), window);
+        }
         assert_eq!(
-            check(Some(both.clone()), Some(31.0), Some(11.0)).code,
-            "hive.usage-allowed"
-        );
-        let session_low = check(Some(both.clone()), Some(30.0), Some(90.0));
-        assert_eq!(session_low.code, "hive.usage-limited");
-        assert_eq!(
-            session_low.data.as_ref().unwrap()["selected_window"],
-            "session"
-        );
-        // A missing window cannot hide a measured window at its floor.
-        let partial = check(Some(both.clone()), None, Some(10.0));
-        assert_eq!(partial.code, "hive.usage-limited");
-        assert_eq!(partial.data.as_ref().unwrap()["selected_window"], "weekly");
-        assert_eq!(
-            check(Some(both.clone()), None, Some(90.0)).code,
+            check(Some(both), None, Some(90.0)).code,
             "hive.usage-observation-warning"
         );
-        let weekly_low = check(Some(both), Some(90.0), Some(10.0));
-        assert_eq!(weekly_low.code, "hive.usage-limited");
-        assert_eq!(
-            weekly_low.data.as_ref().unwrap()["selected_window"],
-            "weekly"
-        );
-        // Legacy: no per-host entry keeps session precedence with the single threshold.
-        assert_eq!(
-            check(None, Some(50.0), Some(5.0)).code,
-            "hive.usage-allowed"
-        );
-        assert_eq!(check(None, None, Some(5.0)).code, "hive.usage-limited");
+        // No per-host entry: the single threshold covers both limits.
+        for (session, weekly, window) in [
+            (50.0, 21.0, None),
+            (50.0, 5.0, Some("weekly")),
+            (20.0, 50.0, Some("session")),
+        ] {
+            let result = check(None, Some(session), Some(weekly));
+            assert_eq!(held(&result).as_deref(), window);
+        }
     }
 
     #[test]
-    fn session_disable_makes_a_missing_measurement_non_blocking_without_a_halt() {
+    fn session_disable_bypasses_a_missing_measurement() {
         let project = temporary_target();
         let config_dir = project.path().join(".hive/config");
         fs::create_dir_all(&config_dir).unwrap();
@@ -5456,16 +4692,14 @@ mod tests {
             process_id: 11,
         };
         let bound = bind_session(&parsed, "claude");
-        let args = EnforceArguments {
+        let args = CheckArguments {
             target: project.path().into(),
             binding: parsed.clone(),
             account_digest: None,
             user_root: None,
             host: Some("claude".into()),
-            run_id: None,
-            automatic: false,
         };
-        let unknown = enforce(&args).unwrap();
+        let unknown = check(&args).unwrap();
         assert_eq!(unknown.code, "hive.usage-observation-warning");
         assert_eq!(unknown.exit_code, 0);
         assert_eq!(
@@ -5473,8 +4707,6 @@ mod tests {
             json!(["session", "weekly"])
         );
         assert!(unknown.next_action.is_some());
-        let halt_file = project.path().join(halt_path(&bound));
-        assert!(halt_file.exists());
         control_session(&SessionArguments {
             target: project.path().into(),
             binding: parsed.clone(),
@@ -5482,8 +4714,6 @@ mod tests {
             host: Some("claude".into()),
             action: SessionAction::Disable,
             confirm_disable: true,
-            confirm_reset_guard_disable: false,
-            confirm_zero_quota_guard_disable: false,
         })
         .unwrap();
         let shown = status(&StatusArguments {
@@ -5494,44 +4724,37 @@ mod tests {
         })
         .unwrap();
         assert_eq!(shown.exit_code, 0, "{:?}", shown.data);
-        let before = fs::read(&halt_file).unwrap();
         for _ in 0..2 {
-            let result = enforce(&args).unwrap();
+            let result = check(&args).unwrap();
             assert_eq!(result.exit_code, 0);
             assert_eq!(result.code, "hive.usage-session-bypassed");
-            assert!(result
-                .changed_paths
-                .iter()
-                .all(|path| !path.contains("halt")));
-            assert_eq!(fs::read(&halt_file).unwrap(), before);
         }
-        // A measured zero quota still blocks while the zero-quota guard remains on.
+        // The switch covers a measured value too.
         write_windows(project.path(), &bound, Some(50.0), Some(0.0));
-        assert_eq!(enforce(&args).unwrap().code, "hive.usage-quota-exhausted");
+        assert_eq!(check(&args).unwrap().code, "hive.usage-session-bypassed");
     }
 
-    /// Contract between enforce and dispatch: every exit-0 enforce code either authorizes
+    /// Contract between check and dispatch: every exit-0 check code either authorizes
     /// automatic dispatch through `verify_dispatch_preflight` or is rejected by
     /// `dispatch_preflight` itself. A blocked result never passes.
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn every_exit_zero_enforce_code_has_a_matching_dispatch_verification() {
+    fn every_exit_zero_check_code_has_a_matching_dispatch_verification() {
         #[derive(Clone, Copy)]
         enum Setup {
             Measured(f64),
             Missing,
             SessionDisabledMissing,
-            SessionDisabledZeroOff,
             SessionDisabledMeasuredZero,
             MasterOff,
             PreflightOff,
             WarnOnMissing,
             NonHive,
         }
-        // (setup, enforce code, exit code, the automatic check permits, verify passes)
+        // (setup, check code, exit code, the automatic check permits, verify passes)
         let table = [
             (Setup::Measured(75.0), "hive.usage-allowed", 0, true, true),
-            // OV160-013 U1: a missing measurement warns and dispatch may continue.
+            // OV160-013 U1: a missing measurement warns and a run resume goes on.
             (
                 Setup::Missing,
                 "hive.usage-observation-warning",
@@ -5547,18 +4770,11 @@ mod tests {
                 true,
             ),
             (
-                Setup::SessionDisabledZeroOff,
+                Setup::SessionDisabledMeasuredZero,
                 "hive.usage-session-bypassed",
                 0,
                 true,
                 true,
-            ),
-            (
-                Setup::SessionDisabledMeasuredZero,
-                "hive.usage-quota-exhausted",
-                3,
-                false,
-                false,
             ),
             (Setup::MasterOff, "hive.usage-disabled", 0, true, true),
             (
@@ -5575,12 +4791,19 @@ mod tests {
                 true,
                 true,
             ),
-            (Setup::NonHive, "hive.usage-not-configured", 0, false, false),
+            // OV170-318: a folder that is not a Hive project follows the user-wide setup.
+            (
+                Setup::NonHive,
+                "hive.usage-observation-warning",
+                0,
+                true,
+                true,
+            ),
         ];
         for (setup, code, exit, accepted, verified) in table {
             let user = temporary_target();
-            let mut policy = hive_core::preferences::UsageProtection {
-                enforcement_enabled: !matches!(setup, Setup::MasterOff),
+            let mut policy = hive_core::preferences::UsageMonitorPolicy {
+                monitor_enabled: !matches!(setup, Setup::MasterOff),
                 ..Default::default()
             };
             if !matches!(setup, Setup::PreflightOff) {
@@ -5616,28 +4839,21 @@ mod tests {
                 }
                 _ => {}
             }
-            let session = |action, zero| SessionArguments {
+            let session = |action| SessionArguments {
                 target: project.path().into(),
                 binding: parsed.clone(),
                 user_root: Some(user.path().to_owned()),
                 host: Some("claude".into()),
                 action,
                 confirm_disable: true,
-                confirm_reset_guard_disable: false,
-                confirm_zero_quota_guard_disable: zero,
             };
             if matches!(
                 setup,
-                Setup::SessionDisabledMissing
-                    | Setup::SessionDisabledZeroOff
-                    | Setup::SessionDisabledMeasuredZero
+                Setup::SessionDisabledMissing | Setup::SessionDisabledMeasuredZero
             ) {
-                control_session(&session(SessionAction::Disable, false)).unwrap();
+                control_session(&session(SessionAction::Disable)).unwrap();
             }
-            if matches!(setup, Setup::SessionDisabledZeroOff) {
-                control_session(&session(SessionAction::DisableZeroQuotaGuard, true)).unwrap();
-            }
-            // OV170-172: the automatic check for `hive run resume`, a path older than the modes.
+            // OV170-172: the automatic check for `hive run resume`.
             let answer = super::authorize_automatic_dispatch(
                 &super::AutomaticRequest {
                     target: project.path(),
@@ -5647,7 +4863,7 @@ mod tests {
                     user_root: Some(user.path()),
                     kind: super::AutomaticKind::RunResume,
                     task_id: "no-run:exec",
-                    run_id: Some("no-run"),
+                    run_id: None,
                     account: None,
                 },
                 |_| Ok(()),
@@ -5659,14 +4875,12 @@ mod tests {
                 .filter(|answer| answer.permit.is_some())
                 .map(|answer| answer.preflight)
             else {
-                let direct = enforce(&EnforceArguments {
+                let direct = check(&CheckArguments {
                     target: project.path().into(),
                     binding: parsed.clone(),
                     account_digest: None,
                     user_root: Some(user.path().to_owned()),
                     host: Some("claude".into()),
-                    run_id: None,
-                    automatic: false,
                 })
                 .unwrap();
                 assert_eq!((direct.code, direct.exit_code), (code, exit));
@@ -5682,7 +4896,7 @@ mod tests {
             );
             if matches!(setup, Setup::SessionDisabledMissing) {
                 // Re-enabling the session invalidates the bypass proof.
-                control_session(&session(SessionAction::Enable, false)).unwrap();
+                control_session(&session(SessionAction::Enable)).unwrap();
                 assert!(super::verify_dispatch_preflight(&preflight).is_err());
             }
         }
@@ -5709,20 +4923,23 @@ mod tests {
         fs::write(path, serde_json::to_vec(&capture).unwrap()).unwrap();
     }
 
+    /// UM-1: with any combination of the stored checks, the older `block` choice included, no
+    /// value, refill or missing measurement refuses a request the user typed.
     #[test]
-    fn version_two_preflight_reasons_are_independent_across_all_flag_combinations() {
-        for bits in 0..8 {
-            let threshold = bits & 1 != 0;
-            let reset = bits & 2 != 0;
-            let zero = bits & 4 != 0;
+    fn um_1_no_stored_choice_makes_the_check_refuse_a_request() {
+        for bits in 0..16 {
             let user = temporary_target();
-            let mut policy = hive_core::preferences::UsageProtection {
-                enforcement_enabled: true,
+            let mut policy = hive_core::preferences::UsageMonitorPolicy {
+                monitor_enabled: true,
                 ..Default::default()
             };
-            policy.preflight.threshold_enabled = threshold;
-            policy.preflight.reset_enabled = reset;
-            policy.preflight.zero_quota_enabled = zero;
+            policy.preflight.threshold_enabled = bits & 1 != 0;
+            policy.preflight.reset_enabled = bits & 2 != 0;
+            policy.preflight.zero_quota_enabled = bits & 4 != 0;
+            if bits & 8 != 0 {
+                policy.preflight.observation_failure =
+                    hive_core::preferences::PreflightFailure::Block;
+            }
             write_version_two_policy(user.path(), "claude", policy);
             let project = temporary_target();
             fs::create_dir_all(project.path().join(".hive/config")).unwrap();
@@ -5736,87 +4953,46 @@ mod tests {
                 process_id: 7,
             };
             let bound = bind_session(&parsed, "claude");
-            let args = EnforceArguments {
+            let args = CheckArguments {
                 target: project.path().to_owned(),
                 binding: parsed,
                 user_root: Some(user.path().to_owned()),
                 host: Some("claude".to_owned()),
                 account_digest: None,
-                run_id: None,
-                automatic: false,
             };
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_secs();
-            let cases = [
-                (
-                    10,
-                    now + 3600,
-                    if threshold {
-                        "hive.usage-limited"
-                    } else {
-                        "hive.usage-allowed"
-                    },
-                ),
-                (
-                    0,
-                    now + 3600,
-                    if zero {
-                        "hive.usage-quota-exhausted"
-                    } else if threshold {
-                        "hive.usage-limited"
-                    } else {
-                        "hive.usage-allowed"
-                    },
-                ),
-                (
-                    100,
-                    now + 7200,
-                    if reset {
-                        "hive.usage-reset"
-                    } else {
-                        "hive.usage-allowed"
-                    },
-                ),
-                (100, now + 7200, "hive.usage-allowed"),
-            ];
-            for (remaining, reset_at, expected) in cases {
-                write_current_capture(project.path(), &bound, remaining, reset_at);
-                let result = enforce(&args).unwrap();
-                assert_eq!(
-                    result.code,
-                    if bits == 0 {
-                        "hive.usage-preflight-disabled"
-                    } else {
-                        expected
-                    },
-                    "bits={bits}, remaining={remaining}"
-                );
-                if bits == 2 && remaining == 0 {
-                    let preflight = super::dispatch_preflight(
-                        project.path(),
-                        "claude",
-                        "independent-flags",
-                        7,
-                        Some(user.path()),
-                        Some("no-run"),
-                        None,
-                        |_| Ok(()),
-                    )
-                    .unwrap();
-                    assert_eq!(preflight.result.code, "hive.usage-allowed");
-                    super::verify_dispatch_preflight(&preflight).unwrap();
-                }
+            let checked = |expected: &str| {
+                let result = check(&args).unwrap();
+                assert_eq!(result.exit_code, 0, "bits={bits}: {}", result.message);
+                let expected = if bits % 8 == 0 {
+                    "hive.usage-preflight-disabled"
+                } else {
+                    expected
+                };
+                assert_eq!(result.code, expected, "bits={bits}");
+            };
+            checked("hive.usage-observation-warning");
+            for (remaining, reset_at) in [(10, 3_600), (0, 3_600), (100, 7_200), (100, 7_200)] {
+                write_current_capture(project.path(), &bound, remaining, now + reset_at);
+                checked("hive.usage-allowed");
             }
+            // An invalid measurement warns as well.
+            let capture = project
+                .path()
+                .join(claude_capture_path(&bound.session_digest).unwrap());
+            fs::write(capture, b"damaged").unwrap();
+            checked("hive.usage-observation-warning");
         }
     }
 
     #[test]
     fn valid_preflight_reports_low_and_zero_notices_without_changing_selected_checks() {
         let user = temporary_target();
-        let mut policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: true,
+        let mut policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: true,
             ..Default::default()
         };
         policy.preflight.zero_quota_enabled = true;
@@ -5833,14 +5009,12 @@ mod tests {
             process_id: 7,
         };
         let bound = bind_session(&binding, "claude");
-        let arguments = EnforceArguments {
+        let arguments = CheckArguments {
             target: project.path().to_owned(),
             binding,
             user_root: Some(user.path().to_owned()),
             host: Some("claude".to_owned()),
             account_digest: None,
-            run_id: None,
-            automatic: false,
         };
         let reset = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -5848,24 +5022,24 @@ mod tests {
             .as_secs()
             + 3600;
         write_current_capture(project.path(), &bound, 5, reset);
-        let first = enforce(&arguments).unwrap();
+        let first = check(&arguments).unwrap();
         assert_eq!(first.code, "hive.usage-allowed");
         assert_eq!(first.data.unwrap()["notices"][0]["kind"], "quota-low");
         assert_eq!(
-            enforce(&arguments).unwrap().data.unwrap()["notices"],
+            check(&arguments).unwrap().data.unwrap()["notices"],
             json!([])
         );
         write_current_capture(project.path(), &bound, 0, reset);
-        let exhausted = enforce(&arguments).unwrap();
-        assert_eq!(exhausted.code, "hive.usage-quota-exhausted");
+        let exhausted = check(&arguments).unwrap();
+        assert_eq!(exhausted.code, "hive.usage-allowed");
         assert_eq!(exhausted.data.unwrap()["notices"][0]["kind"], "quota-empty");
     }
 
     #[test]
     fn warning_policy_continues_without_observation_and_deduplicates_across_sessions() {
         let user = temporary_target();
-        let mut policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: true,
+        let mut policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: true,
             ..Default::default()
         };
         policy.preflight.threshold_enabled = true;
@@ -5883,7 +5057,6 @@ mod tests {
             "warning-session",
             7,
             Some(user.path()),
-            Some("no-run"),
             None,
             |_| panic!("a missing observation was passed as valid"),
         )
@@ -5909,7 +5082,7 @@ mod tests {
             ("new-session", 8),
             ("warning-session", 9),
         ] {
-            let result = enforce(&EnforceArguments {
+            let result = check(&CheckArguments {
                 target: project.path().to_owned(),
                 binding: ParsedBinding {
                     session_id: session.to_owned(),
@@ -5918,8 +5091,6 @@ mod tests {
                 user_root: Some(user.path().to_owned()),
                 host: Some("claude".to_owned()),
                 account_digest: None,
-                run_id: None,
-                automatic: false,
             })
             .unwrap();
             assert_eq!(result.code, "hive.usage-observation-warning");
@@ -5938,7 +5109,7 @@ mod tests {
         assert_eq!(view.exit_code, 0);
         policy.preflight.observation_failure = hive_core::preferences::PreflightFailure::Block;
         write_version_two_policy(user.path(), "claude", policy);
-        let blocked = enforce(&EnforceArguments {
+        let blocked = check(&CheckArguments {
             target: project.path().to_owned(),
             binding: ParsedBinding {
                 session_id: "strict-session".to_owned(),
@@ -5947,8 +5118,6 @@ mod tests {
             user_root: Some(user.path().to_owned()),
             host: Some("claude".to_owned()),
             account_digest: None,
-            run_id: None,
-            automatic: false,
         })
         .unwrap();
         // OV160-013 U1: the strict choice no longer blocks an absent measurement.
@@ -5957,13 +5126,13 @@ mod tests {
     }
 
     #[test]
-    fn warning_outage_preserves_reset_baseline_and_rearms_notices_after_recovery() {
+    fn an_outage_notice_is_shown_again_after_recovery() {
         let user = temporary_target();
-        let mut policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: true,
+        let mut policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: true,
             ..Default::default()
         };
-        policy.preflight.reset_enabled = true;
+        policy.preflight.threshold_enabled = true;
         write_version_two_policy(user.path(), "claude", policy);
         let project = temporary_target();
         fs::create_dir_all(project.path().join(".hive/config")).unwrap();
@@ -5972,7 +5141,7 @@ mod tests {
             installed_config("claude", true, false),
         )
         .unwrap();
-        let args = EnforceArguments {
+        let args = CheckArguments {
             target: project.path().to_owned(),
             binding: ParsedBinding {
                 session_id: "warning-baseline".to_owned(),
@@ -5981,8 +5150,6 @@ mod tests {
             user_root: Some(user.path().to_owned()),
             host: Some("claude".to_owned()),
             account_digest: None,
-            run_id: None,
-            automatic: false,
         };
         let bound = bind_session(&args.binding, "claude");
         let now = SystemTime::now()
@@ -5990,25 +5157,18 @@ mod tests {
             .unwrap()
             .as_secs();
         write_current_capture(project.path(), &bound, 50, now + 3600);
-        assert_eq!(enforce(&args).unwrap().code, "hive.usage-allowed");
+        assert_eq!(check(&args).unwrap().code, "hive.usage-allowed");
         let capture = project
             .path()
             .join(claude_capture_path(&bound.session_digest).unwrap());
         fs::remove_file(&capture).unwrap();
-        let warning = enforce(&args).unwrap();
+        let warning = check(&args).unwrap();
         assert_eq!(warning.code, "hive.usage-observation-warning");
         assert!(warning.data.unwrap()["notice"].is_object());
-        let root = PinnedTarget::open(project.path()).unwrap();
-        let marker = super::load_halt(&root, &bound).unwrap().marker.unwrap();
-        assert_eq!(marker.snapshots.len(), 1);
-        assert_eq!(
-            marker.snapshots[0].remaining_percent.to_bits(),
-            50.0_f64.to_bits()
-        );
         write_current_capture(project.path(), &bound, 100, now + 7200);
-        assert_eq!(enforce(&args).unwrap().code, "hive.usage-reset");
+        assert_eq!(check(&args).unwrap().code, "hive.usage-allowed");
         fs::remove_file(&capture).unwrap();
-        let next_outage = enforce(&args).unwrap();
+        let next_outage = check(&args).unwrap();
         assert_eq!(next_outage.code, "hive.usage-observation-warning");
         assert!(next_outage.data.unwrap()["notice"].is_object());
     }
@@ -6016,8 +5176,8 @@ mod tests {
     #[test]
     fn warning_notice_opt_out_and_damaged_notice_state_do_not_block_work() {
         let user = temporary_target();
-        let mut policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: true,
+        let mut policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: true,
             warnings_enabled: false,
             ..Default::default()
         };
@@ -6030,7 +5190,7 @@ mod tests {
             installed_config("claude", true, false),
         )
         .unwrap();
-        let args = EnforceArguments {
+        let args = CheckArguments {
             target: project.path().to_owned(),
             binding: ParsedBinding {
                 session_id: "notice-disabled".to_owned(),
@@ -6039,17 +5199,15 @@ mod tests {
             user_root: Some(user.path().to_owned()),
             host: Some("claude".to_owned()),
             account_digest: None,
-            run_id: None,
-            automatic: false,
         };
-        let hidden = enforce(&args).unwrap();
+        let hidden = check(&args).unwrap();
         assert_eq!(hidden.exit_code, 0);
         assert!(hidden.data.unwrap()["notice"].is_null());
         let notices = user.path().join(".hive/runtime/usage-notices");
         assert!(!notices.exists());
         policy.warnings_enabled = true;
         write_version_two_policy(user.path(), "claude", policy);
-        assert!(enforce(&args).unwrap().data.unwrap()["notice"].is_object());
+        assert!(check(&args).unwrap().data.unwrap()["notice"].is_object());
         let notice = fs::read_dir(notices)
             .unwrap()
             .next()
@@ -6057,7 +5215,7 @@ mod tests {
             .unwrap()
             .path();
         fs::write(&notice, b"damaged derived notice state").unwrap();
-        let continued = enforce(&args).unwrap();
+        let continued = check(&args).unwrap();
         assert_eq!(continued.code, "hive.usage-observation-warning");
         assert!(continued.data.unwrap()["notice"].is_null());
         assert_eq!(fs::read(notice).unwrap(), b"damaged derived notice state");
@@ -6079,27 +5237,23 @@ mod tests {
                 process_id: 7,
             };
             let bound = bind_session(&parsed, host);
-            for path in [control_path(&bound), halt_path(&bound)] {
-                let path = project.path().join(path);
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(&path, b"damaged legacy runtime").unwrap();
-            }
-            let args = EnforceArguments {
+            let control = project.path().join(control_path(&bound));
+            fs::create_dir_all(control.parent().unwrap()).unwrap();
+            fs::write(&control, b"damaged legacy runtime").unwrap();
+            let args = CheckArguments {
                 target: project.path().to_owned(),
                 binding: parsed.clone(),
                 account_digest: None,
                 user_root: Some(user.path().to_owned()),
                 host: Some(host.to_owned()),
-                run_id: None,
-                automatic: false,
             };
-            let enforced = enforce(&args).unwrap();
-            assert_eq!(enforced.code, "hive.usage-disabled");
-            assert_eq!(enforced.exit_code, 0);
-            assert_eq!(enforced.changed_paths, Vec::<String>::new());
-            let data = enforced.data.unwrap();
+            let evaluated = check(&args).unwrap();
+            assert_eq!(evaluated.code, "hive.usage-disabled");
+            assert_eq!(evaluated.exit_code, 0);
+            assert_eq!(evaluated.changed_paths, Vec::<String>::new());
+            let data = evaluated.data.unwrap();
             assert_eq!(data["policy_evaluated"], true);
-            assert_eq!(data["enforcement_enabled"], false);
+            assert_eq!(data["monitor_enabled"], false);
             assert_eq!(data["observation_required"], false);
             assert_eq!(data["authorizes_dispatch"], false);
             let shown = status(&StatusArguments {
@@ -6110,12 +5264,7 @@ mod tests {
             })
             .unwrap();
             assert_eq!(shown.code, "hive.usage-disabled");
-            for path in [control_path(&bound), halt_path(&bound)] {
-                assert_eq!(
-                    fs::read(project.path().join(path)).unwrap(),
-                    b"damaged legacy runtime"
-                );
-            }
+            assert_eq!(fs::read(control).unwrap(), b"damaged legacy runtime");
             assert!(!user.path().join(".hive/runtime").exists());
         }
     }
@@ -6137,9 +5286,8 @@ mod tests {
             "disabled-session",
             7,
             Some(user.path()),
-            Some("not-created"),
             None,
-            |_| panic!("disabled guard requested an observation"),
+            |_| panic!("disabled monitor requested an observation"),
         )
         .unwrap();
         assert_eq!(preflight.result.code, "hive.usage-disabled");
@@ -6159,7 +5307,7 @@ mod tests {
         assert!(!project.path().join(".hive/runtime").exists());
         let path = user.path().join(".hive/config/user-setup.yml");
         let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-        config["usage_guard"]["enforcement_enabled"] = json!(true);
+        config["usage_monitor"]["monitor_enabled"] = json!(true);
         fs::write(path, serde_yaml::to_string(&config).unwrap()).unwrap();
         assert!(super::verify_dispatch_preflight(&preflight).is_err());
     }
@@ -6169,12 +5317,12 @@ mod tests {
         for host in ["codex", "claude", "antigravity"] {
             let enabled = parse_installed_config(installed_config(host, true, false))
                 .expect("enabled config");
-            assert!(enabled.guard_enabled);
+            assert!(enabled.threshold_enabled);
             assert!(!enabled.codexbar_fallback_enabled);
 
             let disabled = parse_installed_config(installed_config(host, false, false))
                 .expect("disabled config");
-            assert!(!disabled.guard_enabled);
+            assert!(!disabled.threshold_enabled);
             assert!(!disabled.codexbar_fallback_enabled);
 
             assert!(parse_installed_config(installed_config(host, false, true)).is_err());
@@ -6182,7 +5330,7 @@ mod tests {
 
         let missing = String::from_utf8(installed_config("codex", true, false))
             .expect("UTF-8 config")
-            .replace("usage_guard_enabled = true\n", "");
+            .replace("usage_monitor_enabled = true\n", "");
         assert!(parse_installed_config(missing.into_bytes()).is_err());
         let malformed = String::from_utf8(installed_config("codex", true, false))
             .expect("UTF-8 config")
@@ -6205,10 +5353,10 @@ mod tests {
                 .into_bytes()
         };
         let config = parse_installed_config(with(
-            "discord_guard_enabled = true\ndiscord_channel_id = \"123456789012345678\"\n",
+            "discord_notice_enabled = true\ndiscord_channel_id = \"123456789012345678\"\n",
         ))
         .expect("Discord config");
-        assert!(config.discord_guard_enabled);
+        assert!(config.discord_notice_enabled);
         assert_eq!(
             config.discord_channel_id.as_deref(),
             Some("123456789012345678")
@@ -6217,25 +5365,25 @@ mod tests {
         // A render from before 0.17.0 keeps Discord on, drops the webhook name and waits for a
         // channel ID.
         let legacy = parse_installed_config(with(
-            "discord_guard_enabled = true\ndiscord_webhook_url_env = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
+            "discord_notice_enabled = true\ndiscord_webhook_url_env = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
         ))
         .expect("legacy Discord config");
-        assert!(legacy.discord_guard_enabled);
+        assert!(legacy.discord_notice_enabled);
         assert!(legacy.discord_channel_id.is_none());
-        // The project harness carries only the usage-guard channel; other categories have no
+        // The project harness carries only the usage-monitor channel; other categories have no
         // route without the user setup.
         assert_eq!(
             config.discord_route(crate::discord::DiscordCategory::Mediation),
             (false, None)
         );
         assert_eq!(
-            config.discord_route(crate::discord::DiscordCategory::UsageGuard),
+            config.discord_route(crate::discord::DiscordCategory::UsageMonitor),
             (true, Some("123456789012345678"))
         );
 
         for invalid in [
-            "discord_guard_enabled = true\ndiscord_channel_id = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
-            "discord_guard_enabled = true\ndiscord_channel_id = \"1234\"\n",
+            "discord_notice_enabled = true\ndiscord_channel_id = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
+            "discord_notice_enabled = true\ndiscord_channel_id = \"1234\"\n",
             "discord_channel_id = \"123456789012345678\"\n",
         ] {
             assert!(parse_installed_config(with(invalid)).is_err(), "{invalid}");
@@ -6246,7 +5394,7 @@ mod tests {
     /// A pre-OV170-060 single `channel_id` becomes the default, so nothing moves.
     #[test]
     fn effective_discord_routes_each_category_through_the_user_layout() {
-        use crate::discord::DiscordCategory::{self, Decision, Loop, Mediation, UsageGuard};
+        use crate::discord::DiscordCategory::{self, Decision, Loop, Mediation, UsageMonitor};
         let user = temporary_target();
         write_global_config(user.path(), 20);
         let global_path = user.path().join(".hive/config/user-setup.yml");
@@ -6266,7 +5414,7 @@ mod tests {
         };
 
         // Enabled with nothing saved: not configured, and no token lookup or network call.
-        global["usage_guard"]["discord"]["enabled"] = json!(true);
+        global["usage_monitor"]["discord"]["enabled"] = json!(true);
         let none = effective(&global);
         for category in DiscordCategory::ALL {
             let (enabled, channel) = none.discord_route(category);
@@ -6284,7 +5432,7 @@ mod tests {
         }
 
         // The legacy single channel: every category, including mediation, stays in it.
-        global["usage_guard"]["discord"]["channel_id"] = json!("100000000000000001");
+        global["usage_monitor"]["discord"]["channel_id"] = json!("100000000000000001");
         let legacy = effective(&global);
         for category in DiscordCategory::ALL {
             assert_eq!(
@@ -6293,15 +5441,15 @@ mod tests {
             );
         }
 
-        // The maintainer's layout: default `sessions`, usage-guard alerts split out.
-        let discord = &mut global["usage_guard"]["discord"];
+        // The maintainer's layout: default `sessions`, usage monitor notices split out.
+        let discord = &mut global["usage_monitor"]["discord"];
         discord.as_object_mut().unwrap().remove("channel_id");
         discord["default_channel_id"] = json!("100000000000000001");
         discord["layout"] = json!("split");
-        discord["category_channels"] = json!({"usage-guard": "200000000000000002"});
+        discord["category_channels"] = json!({"usage-monitor": "200000000000000002"});
         let partial = effective(&global);
         assert_eq!(
-            partial.discord_route(UsageGuard),
+            partial.discord_route(UsageMonitor),
             (true, Some("200000000000000002"))
         );
         for category in [Loop, Decision, Mediation] {
@@ -6312,13 +5460,13 @@ mod tests {
         }
 
         // Every category split out: five channels.
-        let discord = &mut global["usage_guard"]["discord"];
-        discord["category_channels"] = json!({"usage-guard": "200000000000000002",
+        let discord = &mut global["usage_monitor"]["discord"];
+        discord["category_channels"] = json!({"usage-monitor": "200000000000000002",
             "loop": "300000000000000003", "decision": "400000000000000004",
             "mediation": "500000000000000005"});
         let full = effective(&global);
         for (category, id) in [
-            (UsageGuard, "200000000000000002"),
+            (UsageMonitor, "200000000000000002"),
             (Loop, "300000000000000003"),
             (Decision, "400000000000000004"),
             (Mediation, "500000000000000005"),
@@ -6328,7 +5476,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_disable_keeps_zero_quota_protection_and_missing_usage_warns() {
+    fn an_installed_disable_warns_about_missing_usage_and_holds_nothing() {
         for host in ["claude", "antigravity"] {
             let directory = temporary_target();
             let config = directory.path().join(".hive/config");
@@ -6338,7 +5486,7 @@ mod tests {
                 installed_config(host, false, false),
             )
             .expect("installed config");
-            let result = enforce(&EnforceArguments {
+            let result = check(&CheckArguments {
                 target: directory.path().to_owned(),
                 binding: ParsedBinding {
                     session_id: format!("{host}-session"),
@@ -6347,15 +5495,12 @@ mod tests {
                 account_digest: None,
                 user_root: None,
                 host: None,
-                run_id: None,
-                automatic: false,
             })
             .expect("installed disable still checks exhaustion");
 
-            // OV160-013 U1: without a measurement the zero-quota check warns, never blocks.
             assert_eq!(result.code, "hive.usage-observation-warning");
             assert_eq!(result.exit_code, 0);
-            assert!(directory.path().join(".hive/runtime").exists());
+            assert_eq!(result.data.unwrap()["threshold_enabled"], false);
         }
     }
 
@@ -6371,9 +5516,7 @@ mod tests {
                     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                         .to_owned(),
                 process_id: 1,
-                guard_enabled: true,
-                reset_guard_disabled: false,
-                zero_quota_guard_disabled: false,
+                threshold_enabled: true,
                 revision: 1,
             }),
             state: OverrideState::Current,
@@ -6382,312 +5525,63 @@ mod tests {
         assert!(effective_enabled(&loaded, true));
     }
 
+    /// UM-2: a changed threshold applies to the next automatic start; the session's own request
+    /// passes before and after. The control file of an earlier Hive is still read.
     #[test]
-    #[allow(clippy::too_many_lines)]
-    fn zero_quota_halt_survives_ordinary_disable_and_only_explicit_opt_out_bypasses_it() {
-        let project = temporary_target();
-        let config_dir = project.path().join(".hive/config");
-        fs::create_dir_all(&config_dir).expect("config");
-        let parsed = ParsedBinding {
-            session_id: "zero-quota-test".to_owned(),
-            process_id: 7,
-        };
-        let bound = bind_session(&parsed, "claude");
-        let args = EnforceArguments {
-            target: project.path().to_owned(),
-            binding: parsed.clone(),
-            account_digest: None,
-            user_root: None,
-            host: Some("claude".to_owned()),
-            run_id: None,
-            automatic: false,
-        };
-        let capture_path = project
-            .path()
-            .join(claude_capture_path(&bound.session_digest).expect("path"));
-        fs::create_dir_all(capture_path.parent().expect("parent")).expect("capture dir");
-        let write_usage = |weekly: f64| {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock")
-                .as_secs();
-            let mut capture = valid_capture(&bound);
-            capture["received_at_unix_seconds"] = json!(now);
-            capture["received_at_unix_millis"] = json!(u128::from(now) * 1000);
-            capture["expires_at_unix_seconds"] = json!(now + 120);
-            capture["windows"] = json!([
-                {"name":"session","window_minutes":300,"remaining_percent":50.0,"resets_at_unix_seconds":now+3600},
-                {"name":"weekly","window_minutes":10080,"remaining_percent":weekly,"resets_at_unix_seconds":now+3600}
-            ]);
-            fs::write(&capture_path, serde_json::to_vec(&capture).expect("encode"))
-                .expect("capture");
-        };
-        write_usage(0.0);
-        for installed_enabled in [true, false] {
-            fs::write(
-                config_dir.join("harness.toml"),
-                installed_config("claude", installed_enabled, false),
-            )
-            .expect("config");
-            assert_eq!(
-                enforce(&args).expect("enforce").code,
-                "hive.usage-quota-exhausted"
-            );
-        }
-        let mut control_args = SessionArguments {
-            target: project.path().to_owned(),
-            binding: parsed.clone(),
-            user_root: None,
-            host: Some("claude".to_owned()),
-            action: SessionAction::DisableZeroQuotaGuard,
-            confirm_disable: false,
-            confirm_reset_guard_disable: false,
-            confirm_zero_quota_guard_disable: false,
-        };
-        assert!(control_session(&control_args).is_err());
-        control_args.confirm_zero_quota_guard_disable = true;
-        control_session(&control_args).expect("explicit opt out");
-        assert_eq!(
-            enforce(&args).expect("bypass").code,
-            "hive.usage-session-bypassed"
-        );
-        // A restarted process cannot inherit the opt-out, even in the same conversation.
-        let restarted = EnforceArguments {
-            binding: ParsedBinding {
-                process_id: 8,
-                ..parsed
-            },
-            ..args
-        };
-        assert_eq!(
-            enforce(&restarted).expect("restart").code,
-            "hive.usage-quota-exhausted"
-        );
-        control_args.action = SessionAction::EnableZeroQuotaGuard;
-        control_args.confirm_zero_quota_guard_disable = false;
-        control_session(&control_args).expect("enable");
-        write_usage(1.0);
-        let args = EnforceArguments {
-            binding: control_args.binding.clone(),
-            ..restarted
-        };
-        let preflight = super::dispatch_preflight(
-            project.path(),
-            "claude",
-            "zero-quota-test",
-            7,
-            None,
-            Some("absent-run"),
-            None,
-            |_| Ok(()),
-        )
-        .expect("positive quota preflight");
-        assert_eq!(preflight.result.code, "hive.usage-allowed");
-        assert_eq!(
-            preflight.result.data.as_ref().expect("data")["guard_enabled"],
-            json!(false)
-        );
-        super::verify_dispatch_preflight(&preflight).expect("fresh zero-only permit");
-        assert_eq!(
-            super::current_dispatch_binding(
-                &PinnedTarget::open(project.path()).expect("target"),
-                "claude",
-                "zero-quota-test",
-                7,
-                None
-            )
-            .expect("zero-only observed binding"),
-            preflight.binding_digest()
-        );
-        control_args.action = SessionAction::DisableZeroQuotaGuard;
-        control_args.confirm_zero_quota_guard_disable = true;
-        control_session(&control_args).expect("change control");
-        assert!(super::verify_dispatch_preflight(&preflight).is_err());
-        control_args.action = SessionAction::EnableZeroQuotaGuard;
-        control_args.confirm_zero_quota_guard_disable = false;
-        control_session(&control_args).expect("restore");
-        fs::remove_file(capture_path).expect("remove sensor");
-        assert_eq!(
-            enforce(&args).expect("missing").code,
-            "hive.usage-observation-warning"
-        );
-    }
-
-    #[test]
-    fn zero_quota_opt_out_requires_its_own_confirmation() {
-        let base = [
-            "--target",
-            ".",
-            "--session-id",
-            "test",
-            "--process-id",
-            "7",
-            "--action",
-            "disable-zero-quota-guard",
-            "--output",
-            "json",
-        ];
-        let mut args = base
-            .iter()
-            .map(|value| (*value).to_owned())
-            .collect::<Vec<_>>();
-        assert!(super::parse_session(&args).is_err());
-        args.push("--confirm-session-disable".to_owned());
-        assert!(super::parse_session(&args).is_err());
-        args.pop();
-        args.push("--confirm-zero-quota-guard-disable".to_owned());
-        assert!(super::parse_session(&args).is_ok());
-        args[7] = "disable".to_owned();
-        assert!(super::parse_session(&args).is_err());
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn threshold_change_rechecks_and_clears_only_the_superseded_halt() {
+    fn a_threshold_change_applies_to_the_next_automatic_start() {
         let project = temporary_target();
         let config_dir = project.path().join(".hive/config");
         fs::create_dir_all(&config_dir).expect("config directory");
-        let config = String::from_utf8(installed_config("claude", true, false))
-            .expect("UTF-8 config")
-            .replace(
-                "usage_stop_remaining_percent = 20",
-                "usage_stop_remaining_percent = 60",
-            );
-        fs::write(config_dir.join("harness.toml"), config).expect("project config");
+        fs::write(
+            config_dir.join("harness.toml"),
+            installed_config("claude", true, false),
+        )
+        .expect("project config");
         let parsed = ParsedBinding {
             session_id: "threshold-recheck".to_owned(),
             process_id: 1,
         };
         let bound = bind_session(&parsed, "claude");
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("current time")
-            .as_secs();
-        let capture_path = project
-            .path()
-            .join(claude_capture_path(&bound.session_digest).expect("capture path"));
-        fs::create_dir_all(capture_path.parent().expect("capture parent"))
-            .expect("capture directory");
+        write_windows(project.path(), &bound, Some(50.0), Some(90.0));
+        let old = project.path().join(control_path(&bound));
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
         fs::write(
-            &capture_path,
-            serde_json::to_vec(&json!({
-                "schema_version": 1,
-                "sensor_id": "claude-statusline",
-                "sensor_version": "2.1.0",
-                "host_scope": "claude",
-                "session_id_digest": bound.session_digest,
-                "received_at_unix_seconds": now,
-                "received_at_unix_millis": u128::from(now) * 1000,
-                "expires_at_unix_seconds": now + 120,
-                "windows": [{
-                    "name": "session",
-                    "window_minutes": 300,
-                    "remaining_percent": 50.0,
-                    "resets_at_unix_seconds": now + 3_600,
-                }],
-            }))
-            .expect("capture bytes"),
+            &old,
+            serde_json::to_vec(&json!({"schema_version":1,"host_scope":"claude",
+                "session_id_digest":bound.session_digest,"process_id":1,"threshold_enabled":true,
+                "reset_guard_disabled":true,"zero_quota_disabled":true,"revision":2}))
+            .unwrap(),
         )
-        .expect("capture fixture");
-        let arguments = EnforceArguments {
+        .unwrap();
+        let arguments = CheckArguments {
             target: project.path().to_owned(),
-            binding: parsed.clone(),
+            binding: parsed,
             account_digest: None,
             user_root: None,
             host: Some("claude".to_owned()),
-            run_id: None,
-            automatic: false,
         };
-        let blocked = enforce(&arguments).expect("initial enforcement");
-        assert_eq!(blocked.code, "hive.usage-limited");
-
-        let changed = set_threshold(&ThresholdArguments {
-            target: Some(project.path().to_owned()),
-            user_root: None,
-            remaining_percent: 10,
-            host: None,
-            window: None,
-            native_direction: None,
-            native_value: None,
-        })
-        .expect("threshold update");
-        assert_eq!(
-            changed
-                .data
-                .as_ref()
-                .map(|data| &data["session_recheck_required"]),
-            Some(&json!(true))
-        );
-        let shown = status(&StatusArguments {
-            target: project.path().to_owned(),
-            binding: parsed,
-            user_root: None,
-            host: Some("claude".to_owned()),
-        })
-        .expect("status after threshold update");
-        assert_eq!(shown.code, "hive.usage-recheck-required");
-
-        let allowed = enforce(&arguments).expect("same-session recheck");
-        assert_eq!(allowed.code, "hive.usage-allowed");
-        assert_eq!(
-            allowed.data.as_ref().map(|data| &data["guard_enabled"]),
-            Some(&json!(true))
-        );
-        assert_eq!(
-            allowed.data.as_ref().map(|data| &data["halt_transition"]),
-            Some(&json!("cleared-after-recheck"))
-        );
-        assert!(!project.path().join(halt_path(&bound)).exists());
-        assert!(!project.path().join(control_path(&bound)).exists());
-
-        set_threshold(&ThresholdArguments {
-            target: Some(project.path().to_owned()),
-            user_root: None,
-            remaining_percent: 60,
-            host: None,
-            window: None,
-            native_direction: None,
-            native_value: None,
-        })
-        .expect("restore blocking threshold");
-        assert_eq!(
-            enforce(&arguments).expect("second halt").code,
-            "hive.usage-limited"
-        );
-        set_threshold(&ThresholdArguments {
-            target: Some(project.path().to_owned()),
-            user_root: None,
-            remaining_percent: 10,
-            host: None,
-            window: None,
-            native_direction: None,
-            native_value: None,
-        })
-        .expect("lower threshold again");
-        let mut capture: Value = serde_json::from_slice(
-            &fs::read(&capture_path).expect("capture before limited recheck"),
-        )
-        .expect("capture JSON");
-        capture["windows"][0]["remaining_percent"] = json!(5.0);
-        fs::write(
-            &capture_path,
-            serde_json::to_vec(&capture).expect("updated capture"),
-        )
-        .expect("limited capture");
-        let limited = enforce(&arguments).expect("limited same-session recheck");
-        assert_eq!(limited.code, "hive.usage-limited");
-        assert_eq!(
-            limited
-                .data
-                .as_ref()
-                .map(|data| &data["threshold_remaining_percent"]),
-            Some(&json!(10))
-        );
-        assert_eq!(
-            limited.data.as_ref().map(|data| &data["revision"]),
-            Some(&json!(2))
-        );
-        assert!(!project.path().join(control_path(&bound)).exists());
+        for (threshold, held) in [(60, true), (10, false), (50, true), (49, false)] {
+            set_threshold(&ThresholdArguments {
+                target: Some(project.path().to_owned()),
+                user_root: None,
+                remaining_percent: threshold,
+                host: None,
+                window: None,
+                native_direction: None,
+                native_value: None,
+            })
+            .expect("threshold update");
+            let result = check(&arguments).expect("check");
+            assert_eq!((result.code, result.exit_code), ("hive.usage-allowed", 0));
+            let refusal = super::auto_mode::automatic_refusal(&result);
+            assert_eq!(refusal.is_some(), held, "{threshold}: {refusal:?}");
+            if let Some(refusal) = refusal {
+                assert!(
+                    refusal.starts_with("hive.usage-auto-threshold"),
+                    "{refusal}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -6724,9 +5618,9 @@ skills:
   mode: all
 update_check:
   enabled: false
-usage_guard:
+usage_monitor:
   enabled: true
-  stop_remaining_percent: 23
+  threshold_remaining_percent: 23
   codexbar_fallback_enabled: false
   project_overrides:
     project-a: 61
@@ -6743,7 +5637,7 @@ usage_guard:
         let effective =
             read_effective_config(&target, Some(user.path()), None).expect("effective policy");
 
-        assert!(effective.guard_enabled);
+        assert!(effective.threshold_enabled);
         assert_eq!(effective.threshold, 61);
         assert_eq!(effective.interface_language, "ko");
     }
@@ -6795,33 +5689,37 @@ usage_guard:
                 host: Some("codex".to_owned()),
             })
             .expect("inactive status");
-            assert_eq!(shown.code, "hive.usage-not-configured");
-            assert_eq!(
-                shown.data.as_ref().map(|data| &data["guard_enabled"]),
-                Some(&json!(false))
-            );
-            let checked = enforce(&EnforceArguments {
+            // OV170-318: the user-wide setup judges a folder that is not a Hive project.
+            assert_eq!(shown.code, "hive.usage-status");
+            let checked = check(&CheckArguments {
                 target: target.path().to_owned(),
                 binding: binding.clone(),
                 account_digest: None,
                 user_root: Some(user.path().to_owned()),
                 host: Some("codex".to_owned()),
-                run_id: None,
-                automatic: false,
             })
-            .expect("inactive enforce");
-            assert_eq!(checked.code, "hive.usage-not-configured");
-            assert!(control_session(&SessionArguments {
+            .expect("inactive check");
+            assert_ne!(checked.code, "hive.usage-not-configured");
+            let bare = temporary_target();
+            let unset = check(&CheckArguments {
+                target: bare.path().to_owned(),
+                binding: binding.clone(),
+                account_digest: None,
+                user_root: None,
+                host: Some("codex".to_owned()),
+            })
+            .expect("a folder without any setup");
+            assert_eq!(unset.code, "hive.usage-not-configured");
+            assert!(!bare.path().join(".hive").exists());
+            control_session(&SessionArguments {
                 target: target.path().to_owned(),
                 binding,
                 user_root: Some(user.path().to_owned()),
                 host: Some("codex".to_owned()),
                 action: SessionAction::Disable,
                 confirm_disable: true,
-                confirm_reset_guard_disable: false,
-                confirm_zero_quota_guard_disable: false,
             })
-            .is_err());
+            .expect("this session's check can be switched off anywhere");
             assert!(set_threshold(&ThresholdArguments {
                 target: Some(target.path().to_owned()),
                 user_root: None,
@@ -6834,7 +5732,6 @@ usage_guard:
             .is_err());
             assert!(!target.path().join(".hive").exists());
         }
-        assert!(!user.path().join(".hive/runtime").exists());
     }
 
     #[test]
@@ -6863,8 +5760,6 @@ usage_guard:
             host: Some("codex".to_owned()),
             action: SessionAction::Disable,
             confirm_disable: true,
-            confirm_reset_guard_disable: false,
-            confirm_zero_quota_guard_disable: false,
         })
         .expect("exact target session control");
         assert_eq!(result.code, "hive.usage-session-disabled");
@@ -6878,7 +5773,7 @@ usage_guard:
             .expect("exact target status")
             .data
             .as_ref()
-            .map(|data| &data["guard_enabled"]),
+            .map(|data| &data["threshold_enabled"]),
             Some(&json!(false))
         );
         assert_eq!(
@@ -6957,8 +5852,8 @@ usage_guard:
         )
     }
 
-    fn source_enforce(source: &Path, user: &Path, session: &str) -> EnforceArguments {
-        EnforceArguments {
+    fn source_check(source: &Path, user: &Path, session: &str) -> CheckArguments {
+        CheckArguments {
             target: source.into(),
             binding: ParsedBinding {
                 session_id: session.into(),
@@ -6967,9 +5862,152 @@ usage_guard:
             account_digest: None,
             user_root: Some(user.into()),
             host: Some("claude".into()),
-            run_id: None,
-            automatic: false,
         }
+    }
+
+    /// OV170-240 A1: a capture that leaves out the weekly limit keeps the session's measured
+    /// crossing, and does not carry a value above the line.
+    #[test]
+    fn a_capture_that_leaves_out_a_limit_keeps_only_its_crossing() {
+        for (session, weekly_used, kept) in [("low", 97.0, true), ("healthy", 30.0, false)] {
+            // Two values of one second in one user root would contradict each other (OV170-332).
+            let user = claude_user_root();
+            let source = temporary_target();
+            fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+            let full = status_line_input(session, source.path(), Some((10.0, weekly_used)));
+            capture_from(user.path(), &full).unwrap();
+            let mut partial: Value = serde_json::from_slice(&full).unwrap();
+            partial["rate_limits"]
+                .as_object_mut()
+                .unwrap()
+                .remove("seven_day");
+            let recorded =
+                capture_from(user.path(), &serde_json::to_vec(&partial).unwrap()).unwrap();
+            let windows = &recorded.data.as_ref().unwrap()["windows"];
+            let expected = if kept {
+                json!(["session", "weekly"])
+            } else {
+                json!(["session"])
+            };
+            assert_eq!(*windows, expected, "{session}");
+            let checked = check(&source_check(source.path(), user.path(), session)).unwrap();
+            let block = &checked.data.as_ref().unwrap()["auto"]["block"];
+            assert_eq!(block.is_object(), kept, "{:?}", checked.data);
+            assert_eq!(checked.exit_code, 0);
+        }
+    }
+
+    /// OV170-332: an idle session draws its old value again; it does not replace the newer one.
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn an_idle_status_line_does_not_replace_a_newer_reading() {
+        let user = claude_user_root();
+        let folder = temporary_target();
+        let now = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let reset = now() + 86_400;
+        let draw = |session: &str, used: f64, api_ms: f64, running_ms: u64| {
+            let input = json!({
+                "session_id": session,
+                "version": "2.1.0",
+                "workspace": {"project_dir": folder.path().to_str().unwrap()},
+                "cost": {"total_api_duration_ms": api_ms, "total_duration_ms": running_ms},
+                "rate_limits": {"seven_day": {"used_percentage": used, "resets_at": reset}},
+            });
+            capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+            let stored = crate::usage_tools::reading::read(user.path(), "claude").unwrap();
+            (
+                stored.limits["weekly"].remaining_percent,
+                now() - stored.observed_at_unix_seconds,
+            )
+        };
+        // The first sight of a session proves only that it has been running for ten minutes.
+        let (left, age) = draw("old", 87.0, 5_000.0, 600_000);
+        assert_eq!(left, 13.0);
+        assert!((600..660).contains(&age), "{age}");
+        assert_eq!(draw("new", 0.0, 900.5, 2_000).0, 100.0);
+        assert_eq!(draw("old", 87.0, 5_000.0, 601_000).0, 100.0);
+        // An answer that began five minutes ago is older than the other session's value.
+        assert_eq!(draw("old", 87.0, 305_000.0, 602_000).0, 100.0);
+    }
+
+    /// OV170-329: an idle session draws its last value again. It is judged by what another screen
+    /// measured since, lower or higher, and by its own value once that is the later one.
+    #[test]
+    fn an_idle_session_is_judged_by_the_later_measurement() {
+        use crate::usage_tools::reading::{self, Limit, ToolReading};
+        let user = claude_user_root();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let reset = now + 86_400;
+        let draw = |session: &str, left: f64, api_ms: u64| {
+            let window = json!({"used_percentage": 100.0 - left, "resets_at": reset});
+            let input = json!({
+                "session_id": session,
+                "version": "2.1.0",
+                "workspace": {"project_dir": source.path().to_str().unwrap()},
+                "cost": {"total_api_duration_ms": api_ms, "total_duration_ms": 3_600_000},
+                "rate_limits": {
+                    "five_hour": {"used_percentage": 10, "resets_at": now + 7_200},
+                    "seven_day": window,
+                },
+            });
+            capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+            let checked = check(&source_check(source.path(), user.path(), session)).unwrap();
+            assert_eq!(checked.code, "hive.usage-allowed", "{:?}", checked.data);
+            checked.data.unwrap()["auto"]["block"]["window"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        let elsewhere = |left: f64, age: u64| {
+            let stored = ToolReading::new("claude", "claude-statusline", now - age)
+                .with_limit(Limit::FiveHour, 90.0, now + 7_200)
+                .with_limit(Limit::Weekly, left, reset);
+            assert!(reading::write(user.path(), &stored, now).unwrap());
+        };
+        let held = Some("weekly".to_owned());
+        assert_eq!(draw("idle", 30.0, 10_000), None);
+        elsewhere(2.0, 1_500);
+        assert_eq!(draw("idle", 30.0, 10_000), held);
+        assert_eq!(draw("low", 2.0, 10_000), held);
+        elsewhere(100.0, 1_200);
+        assert_eq!(draw("low", 2.0, 10_000), None);
+        // A new answer is the later measurement again.
+        assert_eq!(draw("low", 2.0, 10_500), held);
+    }
+
+    /// OV170-329: a limit the host leaves out does not bring back a crossing from before a refill.
+    #[test]
+    fn a_left_out_limit_does_not_undo_a_refill() {
+        use crate::usage_tools::reading::{self, Limit, ToolReading};
+        let user = claude_user_root();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        let full = status_line_input("one", source.path(), Some((10.0, 97.0)));
+        let mut full: Value = serde_json::from_slice(&full).unwrap();
+        full["cost"] = json!({"total_api_duration_ms": 5_000, "total_duration_ms": 600_000});
+        capture_from(user.path(), &serde_json::to_vec(&full).unwrap()).unwrap();
+        let reset = full["rate_limits"]["seven_day"]["resets_at"]
+            .as_u64()
+            .unwrap();
+        let refill = ToolReading::new("claude", "claude-statusline", reset - 3_600 - 60)
+            .with_limit(Limit::FiveHour, 90.0, reset)
+            .with_limit(Limit::Weekly, 100.0, reset);
+        assert!(reading::write(user.path(), &refill, reset - 3_600).unwrap());
+        full["rate_limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("seven_day");
+        let recorded = capture_from(user.path(), &serde_json::to_vec(&full).unwrap()).unwrap();
+        assert_eq!(recorded.data.unwrap()["windows"], json!(["session"]));
     }
 
     /// OV160-024: status-line input through to the exact words a person reads.
@@ -6993,7 +6031,7 @@ usage_guard:
         for window in stored["windows"].as_array().unwrap() {
             assert!((window["remaining_percent"].as_f64().unwrap() - 97.0).abs() < 1e-9);
         }
-        let allowed = enforce(&source_enforce(source.path(), user.path(), "direction")).unwrap();
+        let allowed = check(&source_check(source.path(), user.path(), "direction")).unwrap();
         assert_eq!(allowed.code, "hive.usage-allowed", "{:?}", allowed.data);
         let screen = crate::human_output::render(
             &json!({"action":"ShowUsageStatus","status":"success","exit_code":0,
@@ -7005,27 +6043,32 @@ usage_guard:
         assert!(screen.contains("사용한 양(%): 3"), "{screen}");
         assert!(!screen.contains("남은 사용량"), "{screen}");
 
-        // 97% used is 3% remaining: work stops and Discord says 97% used.
+        // 97% used is 3% remaining: the request goes on and the notice names what is left.
         capture_from(
             user.path(),
             &status_line_input("direction", source.path(), Some((97.0, 97.0))),
         )
         .unwrap();
-        let limited = enforce(&source_enforce(source.path(), user.path(), "direction")).unwrap();
-        assert_eq!(limited.code, "hive.usage-limited");
-        assert!(limited.message.contains("80% used"), "{}", limited.message);
-        let path = limited
-            .changed_paths
-            .iter()
-            .find(|path| path.ends_with("halt.json"))
-            .expect("halt record");
-        let marker: super::HaltMarker =
-            serde_json::from_slice(&fs::read(user.path().join(path)).unwrap()).unwrap();
-        let mut config = parse_installed_config(installed_config("claude", true, false)).unwrap();
-        config.interface_language = "ko".to_owned();
-        let notice = crate::discord::halt_content(&super::halt_notification(&config, &marker));
-        assert!(notice.contains("사용한 양: 97.00%"), "{notice}");
-        assert!(!notice.contains("남은 사용량"), "{notice}");
+        let low = check(&source_check(source.path(), user.path(), "direction")).unwrap();
+        assert_eq!((low.code, low.exit_code), ("hive.usage-allowed", 0));
+        assert!(low.message.contains("3% left"), "{}", low.message);
+        assert!(low.message.contains("work you asked for goes on as it is"));
+        let notice = crate::discord::held_content(&crate::discord::HeldRunNotification {
+            project_name: "project",
+            host_scope: "claude",
+            selected_window: "weekly",
+            remaining_percent: low.data.as_ref().unwrap()["auto"]["block"]["remaining_percent"]
+                .as_f64(),
+            measured_at: 0,
+            evidence_digest: "sha256:x",
+            run_id: "run-1",
+            request_summary: None,
+            progress: None,
+            request_privacy: "summary",
+            interface_language: "ko",
+            message_fields: &crate::discord::default_message_fields(),
+        });
+        assert!(notice.contains("사용량이 3% 남았습니다"), "{notice}");
     }
 
     /// OV170-180 (design test 78): the status line's `context_window` is kept for its session
@@ -7094,7 +6137,7 @@ usage_guard:
     }
 
     /// OV170-245: a session in a linked worktree also measures for the main checkout, where
-    /// worker slots are claimed; another session's reading still does not count there.
+    /// worker slots are claimed; another session's own reading still does not count there.
     #[test]
     fn a_worktree_session_reading_also_serves_the_main_checkout() {
         let user = claude_user_root();
@@ -7119,8 +6162,7 @@ usage_guard:
         .expect("worktree capture");
         assert_eq!(recorded.code, "hive.usage-capture-recorded");
         for folder in [&worktree, &main] {
-            let allowed =
-                enforce(&source_enforce(folder, user.path(), "worktree-session")).unwrap();
+            let allowed = check(&source_check(folder, user.path(), "worktree-session")).unwrap();
             assert_eq!(allowed.code, "hive.usage-allowed", "{:?}", allowed.data);
             assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
         }
@@ -7134,10 +6176,13 @@ usage_guard:
         input["workspace"]["current_dir"] = json!(worktree.to_str().unwrap());
         capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
         for folder in [&worktree, &main] {
-            let allowed = enforce(&source_enforce(folder, user.path(), "desktop-session")).unwrap();
+            let allowed = check(&source_check(folder, user.path(), "desktop-session")).unwrap();
             assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
         }
-        let other = enforce(&source_enforce(&main, user.path(), "other-session")).unwrap();
+        // Only the user's shared reading answers for another session (OV170-329).
+        let shared = ".hive/runtime/usage-readings/tools/claude.json";
+        fs::remove_file(user.path().join(shared)).unwrap();
+        let other = check(&source_check(&main, user.path(), "other-session")).unwrap();
         assert_ne!(other.data.as_ref().unwrap()["selected_window"], "session");
     }
 
@@ -7153,28 +6198,30 @@ usage_guard:
         .expect("source capture");
         assert_eq!(recorded.code, "hive.usage-capture-recorded");
         assert_eq!(recorded.data.as_ref().unwrap()["runtime"], "user-root");
-        assert!(recorded.changed_paths[0].starts_with(".hive/runtime/usage-guard/targets/"));
+        assert!(recorded.changed_paths[0].starts_with(".hive/runtime/usage-readings/targets/"));
         assert!(!source.path().join(".hive").exists());
         // The same folder spelled with a trailing separator resolves to the same runtime.
         let mut spelled = source.path().as_os_str().to_owned();
         spelled.push(std::path::MAIN_SEPARATOR_STR);
-        let allowed = enforce(&source_enforce(
+        let allowed = check(&source_check(
             Path::new(&spelled),
             user.path(),
             "source-claude",
         ))
         .unwrap();
         assert_eq!(allowed.code, "hive.usage-allowed", "{:?}", allowed.data);
-        // Measured usage at the floor still blocks after the warning change.
+        // Measured usage at the threshold holds automatic work, never this request.
         capture_from(
             user.path(),
             &status_line_input("source-claude", source.path(), Some((85.0, 30.0))),
         )
         .unwrap();
-        let limited =
-            enforce(&source_enforce(source.path(), user.path(), "source-claude")).unwrap();
-        assert_eq!(limited.exit_code, 3);
-        assert_eq!(limited.code, "hive.usage-limited");
+        let low = check(&source_check(source.path(), user.path(), "source-claude")).unwrap();
+        assert_eq!((low.code, low.exit_code), ("hive.usage-allowed", 0));
+        assert_eq!(
+            low.data.unwrap()["auto"]["reason_code"],
+            "hive.usage-auto-threshold"
+        );
         // An ordinary folder records nothing and is not a failure.
         let plain = temporary_target();
         let skipped = capture_from(
@@ -7186,7 +6233,7 @@ usage_guard:
         assert!(!plain.path().join(".hive").exists());
         assert!(!user
             .path()
-            .join(".hive/runtime/usage-guard/claude/capture-failure.json")
+            .join(".hive/runtime/usage-readings/claude/capture-failure.json")
             .exists());
     }
 
@@ -7200,9 +6247,9 @@ usage_guard:
         fs::write(&config_path, serde_yaml::to_string(&global).unwrap()).unwrap();
         let source = temporary_target();
         fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
-        let mut args = source_enforce(source.path(), user.path(), "agy-session-1");
+        let mut args = source_check(source.path(), user.path(), "agy-session-1");
         args.host = Some("antigravity".to_owned());
-        let missing = enforce(&args).unwrap();
+        let missing = check(&args).unwrap();
         assert_eq!(missing.exit_code, 0);
         assert_eq!(missing.code, "hive.usage-observation-warning");
         let data = missing.data.as_ref().unwrap();
@@ -7237,8 +6284,8 @@ usage_guard:
         let recorded =
             super::antigravity::capture_bytes(&capture_args, Some(user.path()), &payload).unwrap();
         assert_eq!(recorded.code, "hive.usage-capture-recorded");
-        assert!(recorded.changed_paths[0].starts_with(".hive/runtime/usage-guard/targets/"));
-        let allowed = enforce(&args).unwrap();
+        assert!(recorded.changed_paths[0].starts_with(".hive/runtime/usage-readings/targets/"));
+        let allowed = check(&args).unwrap();
         assert_eq!(allowed.exit_code, 0);
         assert_eq!(allowed.code, "hive.usage-allowed");
 
@@ -7266,8 +6313,8 @@ usage_guard:
         let user = claude_user_root();
         let source = temporary_target();
         fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
-        let args = source_enforce(source.path(), user.path(), "no-statusline");
-        let result = enforce(&args).unwrap();
+        let args = source_check(source.path(), user.path(), "no-statusline");
+        let result = check(&args).unwrap();
         assert_eq!(result.exit_code, 0);
         assert_eq!(result.code, "hive.usage-observation-warning");
         let data = result.data.as_ref().unwrap();
@@ -7287,7 +6334,7 @@ usage_guard:
             .is_some_and(|action| action.contains("--claude-statusline preview")
                 && !action.contains("--confirm-session-disable")));
         assert!(data.get("discord_notification").is_none());
-        // No halt: status stays usable and a repeated check warns again instead of blocking.
+        // Status stays usable and a repeated check warns again instead of blocking.
         let shown = status(&StatusArguments {
             target: source.path().into(),
             binding: args.binding.clone(),
@@ -7296,10 +6343,7 @@ usage_guard:
         })
         .unwrap();
         assert_eq!(shown.exit_code, 0, "{}", shown.message);
-        assert_eq!(
-            enforce(&args).unwrap().code,
-            "hive.usage-observation-warning"
-        );
+        assert_eq!(check(&args).unwrap().code, "hive.usage-observation-warning");
         assert!(!source.path().join(".hive").exists());
     }
 
@@ -7315,12 +6359,12 @@ usage_guard:
         assert!(rejected.is_err());
         let record = user
             .path()
-            .join(".hive/runtime/usage-guard/claude/capture-failure.json");
+            .join(".hive/runtime/usage-readings/claude/capture-failure.json");
         let stored: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
         assert_eq!(stored["reason"], "rate-limits-unavailable");
         assert!(!fs::read_to_string(&record).unwrap().contains("first-turn"));
-        let args = source_enforce(source.path(), user.path(), "first-turn");
-        let warned = enforce(&args).unwrap();
+        let args = source_check(source.path(), user.path(), "first-turn");
+        let warned = check(&args).unwrap();
         let data = warned.data.as_ref().unwrap();
         assert_eq!(data["observation_cause"], "capture-failed");
         assert_eq!(data["capture_failure"]["reason"], "rate-limits-unavailable");
@@ -7348,7 +6392,7 @@ usage_guard:
         )
         .unwrap();
         assert!(!record.exists());
-        assert_eq!(enforce(&args).unwrap().code, "hive.usage-allowed");
+        assert_eq!(check(&args).unwrap().code, "hive.usage-allowed");
     }
 
     #[test]
@@ -7546,7 +6590,7 @@ usage_guard:
         .expect("status-line input parses")
     }
 
-    /// Status-line input to the normalized snapshot the guard reads, through the stored capture.
+    /// Status-line input to the normalized snapshot the check reads, through the stored capture.
     fn spend_snapshot(rate_limits: &Value) -> Result<NormalizedSnapshot, SensorError> {
         let capture = super::normalize_claude_capture(
             &status_input(rate_limits),
@@ -7560,21 +6604,21 @@ usage_guard:
         )
     }
 
-    fn spend_decision(snapshot: &NormalizedSnapshot) -> hive_core::usage_guard::UsageDecision {
-        let policy = hive_core::usage_guard::UsagePolicy::new(
+    fn spend_decision(snapshot: &NormalizedSnapshot) -> hive_core::usage_policy::UsageDecision {
+        let policy = hive_core::usage_policy::UsagePolicy::new(
             snapshot.sensor_id.clone(),
             snapshot.sensor_version.clone(),
             snapshot.provider.clone(),
             snapshot.account_digest.clone(),
         );
-        hive_core::usage_guard::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
+        hive_core::usage_policy::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
     }
 
     // Plan test 77 (1/3): the official documentation example, a spend limit next to the cadence
     // windows. The dollar fields and `period` are accepted and not read.
     #[test]
     fn seventy_seven_spend_limit_is_its_own_provider_window() {
-        use hive_core::usage_guard::UsageDecision;
+        use hive_core::usage_policy::UsageDecision;
         let rate_limits = json!({
             "five_hour": {"used_percentage": 23.5, "resets_at": 5_000},
             "seven_day": {"used_percentage": 41.2, "resets_at": 9_000},
@@ -7607,14 +6651,14 @@ usage_guard:
         assert_eq!(gateway.windows.len(), 1);
         assert!(matches!(
             spend_decision(&gateway),
-            UsageDecision::Block(block) if block.window == hive_core::usage_guard::UsageWindow::Provider
+            UsageDecision::Block(block) if block.window == hive_core::usage_policy::UsageWindow::Provider
         ));
     }
 
     // Plan test 77 (2/3): use past 100% is exhaustion, never a format error.
     #[test]
     fn seventy_seven_spend_limit_over_one_hundred_is_exhausted() {
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        use hive_core::usage_policy::{UsageDecision, UsageWindow};
         let snapshot = spend_snapshot(&json!({
             "five_hour": {"used_percentage": 10.0, "resets_at": 5_000},
             "spend_limit": {"used_percentage": 104.5, "resets_at": 7_000},
@@ -7703,7 +6747,7 @@ usage_guard:
 }
 
 #[cfg(test)]
-mod tool_guard_capture_tests {
+mod tool_floor_capture_tests {
     use super::tests::{installed_config, write_global_config};
     use super::*;
     use serde_json::Value;
@@ -7717,7 +6761,7 @@ mod tool_guard_capture_tests {
             .join("tests/work");
         fs::create_dir_all(&work).expect("owned test work directory");
         tempfile::Builder::new()
-            .prefix("hive-tool-guard-")
+            .prefix("hive-tool-floor-")
             .tempdir_in(work)
             .expect("temporary target")
     }
@@ -7775,8 +6819,8 @@ mod tool_guard_capture_tests {
             capture_failure::read(Some(user.path()), &target_scope_digest(project.path()))
                 .is_none()
         );
-        // The per-tool guard's user-level reading names the source and both limits.
-        let reading = crate::usage_guard_tools::reading::read(user.path(), "claude").unwrap();
+        // The per-tool user-level reading names the source and both limits.
+        let reading = crate::usage_tools::reading::read(user.path(), "claude").unwrap();
         assert_eq!(reading.source, "claude-statusline");
         assert_eq!(reading.limits.len(), 2);
         // A Claude host left out of the selection is still refused, with the stable reason.
@@ -7789,9 +6833,9 @@ mod tool_guard_capture_tests {
         assert_eq!(capture_failure::reason_code(&refused), "host-not-enabled");
     }
 
-    // Plan test 76: the enforce answer shows per-model limits only when the reading has some.
+    // Plan test 76: the check answer shows per-model limits only when the reading has some.
     #[test]
-    fn seventy_six_enforce_answer_shows_model_limits_only_when_reported() {
+    fn seventy_six_check_answer_shows_model_limits_only_when_reported() {
         let window = usage::NormalizedWindow {
             name: "weekly",
             quota_pool: None,

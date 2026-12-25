@@ -147,6 +147,15 @@ jobs:
           cargo build --release --locked --target "$TARGET" --bin hive
           printf 'VERSION=%s\n' "$version" >>"$GITHUB_ENV"
           printf 'RELEASE_DATE=%s\n' "$release_date" >>"$GITHUB_ENV"
+      - name: Build the optional MongoDB program as the release does
+        run: |
+          cargo build --release --locked --target "$TARGET" \
+            --manifest-path crates/hive-cloud-mongodb/Cargo.toml --target-dir target
+          file "target/$TARGET/release/hive-cloud-mongodb"
+          # A cross-built program cannot run here. A native one ends when its input ends.
+          if [ "$TARGET" != aarch64-apple-darwin ] || [ "$(uname -m)" = arm64 ]; then
+            "target/$TARGET/release/hive-cloud-mongodb" </dev/null
+          fi
       - name: Verify architecture and package exact release layout
         env:
           EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
@@ -267,6 +276,15 @@ jobs:
           cargo build --release --locked --target "$TARGET" --bin hive
           printf 'VERSION=%s\n' "$version" >>"$GITHUB_ENV"
           printf 'RELEASE_DATE=%s\n' "$release_date" >>"$GITHUB_ENV"
+      - name: Build the optional MongoDB program as the release does
+        run: |
+          cargo build --release --locked --target "$TARGET" \
+            --manifest-path crates/hive-cloud-mongodb/Cargo.toml --target-dir target
+          file "target/$TARGET/release/hive-cloud-mongodb"
+          # A cross-built program cannot run here. A native one ends when its input ends.
+          if [ "$TARGET" != aarch64-apple-darwin ] || [ "$(uname -m)" = arm64 ]; then
+            "target/$TARGET/release/hive-cloud-mongodb" </dev/null
+          fi
       - name: Verify architecture and package exact release layout
         env:
           EXPECTED_FILE_ARCHITECTURE: ${{ matrix.file_architecture }}
@@ -400,6 +418,14 @@ jobs:
           "VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "RELEASE_DATE=$releaseDate" |
             Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build the optional MongoDB program as the release does
+        shell: bash
+        env:
+          AWS_LC_SYS_PREBUILT_NASM: "1"
+        run: |
+          cargo build --release --locked --target "$TARGET" \
+            --manifest-path crates/hive-cloud-mongodb/Cargo.toml --target-dir target
+          "target/$TARGET/release/hive-cloud-mongodb.exe" </dev/null
       - name: Verify architecture and package exact release layout
         shell: pwsh
         run: |

@@ -1,9 +1,9 @@
 //! User-facing removal requires a stable, displayed inventory. Internal repair stays separate.
 use super::{
-    build_plan, capability_parent, deactivation, emit_action_result, failure, file_permissions,
+    capability_parent, deactivation, emit_action_result, failure, file_permissions,
     host_uninstall_root, io_internal, open_canonical_user_root, owned_path_exists, parse_uninstall,
     portable, read_installed_manifest, read_optional_regular, FilePermissions, InstallError,
-    UserArguments, UserHost, UserMode, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
+    UserHost, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
 use crate::ActionResult;
 use cap_fs_ext::DirExt;
@@ -302,6 +302,8 @@ fn tree(
 }
 
 fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Preview, InstallError> {
+    #[cfg(test)]
+    tests::PREVIEWS.set(tests::PREVIEWS.get() + 1);
     let root = &arguments.root_cap;
     let mut entries = BTreeMap::new();
     let mut hosts = Vec::new();
@@ -309,16 +311,7 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
         let path = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
         let manifest = read_installed_manifest(root, &path, host)?;
         if let Some(manifest) = manifest {
-            let args = UserArguments {
-                host,
-                mode: UserMode::DryRun,
-                user_root: arguments.user_root.clone(),
-                root_cap: root
-                    .try_clone()
-                    .map_err(|e| InstallError::Internal(e.to_string()))?,
-                setup_override: None,
-            };
-            build_plan(&args)?;
+            // `deactivation::preview` below builds and checks this host's install plan.
             hosts.push(host);
             for owned in manifest.entries {
                 let path = Path::new(&owned.path);
@@ -570,14 +563,20 @@ fn execute(
             return report(&plan, "success", "hive.uninstall-declined", 0, ko);
         }
     }
-    verify(&request.target, &executable, &plan)?;
+    // `start` compares the confirmed plan with a fresh inventory under the setup lock, before
+    // its first write. A second comparison here only doubled that work (OV170-291).
     removal::start(&request.target, plan, ko)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, io::Cursor};
+    use std::{cell::Cell, fs, io::Cursor};
+
+    thread_local! {
+        /// How often this test thread took the whole removal inventory.
+        pub(super) static PREVIEWS: Cell<u32> = const { Cell::new(0) };
+    }
 
     fn request(root: &Path, flags: &[&str]) -> Request {
         parse(
@@ -647,6 +646,23 @@ mod tests {
     }
 
     #[test]
+    fn a_change_after_the_shown_plan_stops_the_removal_before_its_first_write() {
+        let root = tempfile::tempdir().unwrap();
+        let index = root.path().join(".hive/index");
+        fs::create_dir_all(&index).unwrap();
+        let file = index.join("derived.db");
+        fs::write(&file, b"before").unwrap();
+        let req = request(root.path(), &["--confirm"]);
+        let plan = preview(&req.target, &env::current_exe().unwrap()).unwrap();
+        fs::write(&file, b"after").unwrap();
+        let refused = removal::start(&req.target, plan, false).err().unwrap();
+        assert!(refused.message().contains("nothing was removed"));
+        assert_eq!(fs::read(&file).unwrap(), b"after");
+        assert!(!root.path().join(".hive/history").exists());
+        assert!(!root.path().join("hive-backups").exists());
+    }
+
+    #[test]
     fn a_legacy_plan_with_a_device_identity_keeps_its_digest_and_new_plans_omit_it() {
         let root = tempfile::tempdir().unwrap();
         let req = request(root.path(), &["--dry-run"]);
@@ -685,6 +701,7 @@ mod tests {
         assert_eq!(owners[1]["owner"], "claude-statusline");
         assert!(ledger.exists());
 
+        PREVIEWS.set(0);
         let removed = execute(
             &request(root.path(), &["--confirm", "--output", "json"]),
             false,
@@ -692,6 +709,9 @@ mod tests {
             &mut Vec::new(),
         )
         .unwrap();
+        // Once to show and once under the lock: each inventory reads every owned file and asks
+        // every host program, so a third one made removal needlessly slow (OV170-291).
+        assert_eq!(PREVIEWS.get(), 2);
         let data = removed.data.unwrap();
         assert_eq!(
             data["host_settings"],

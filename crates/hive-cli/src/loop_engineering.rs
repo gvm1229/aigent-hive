@@ -1270,7 +1270,7 @@ fn verify_usage_envelope(
     )?;
     require_digest(
         &envelope.usage_evidence_digest,
-        "usage enforcement evidence digest",
+        "usage check evidence digest",
     )?;
     require_digest(&envelope.session_id_digest, "usage session digest")?;
     if envelope.session_id.is_empty()
@@ -2515,7 +2515,7 @@ mod tests {
         fs::create_dir_all(target.join(".hive/config")).expect("config directory");
         fs::write(
             target.join(".hive/config/harness.toml"),
-            b"schema_version = 1\nharness_version = \"0.8.0\"\nsource_release_version = \"0.8.0\"\nprimary_host = \"antigravity\"\nusage_guard_enabled = true\ncodexbar_fallback_enabled = false\nusage_stop_remaining_percent = 60\n",
+            b"schema_version = 1\nharness_version = \"0.8.0\"\nsource_release_version = \"0.8.0\"\nprimary_host = \"antigravity\"\nusage_monitor_enabled = true\ncodexbar_fallback_enabled = false\nusage_stop_remaining_percent = 60\n",
         )
         .expect("installed usage config");
         let plan_bytes = format!(
@@ -2570,7 +2570,7 @@ mod tests {
             .strip_prefix("sha256:")
             .expect("session digest prefix");
         let session_root = target
-            .join(".hive/runtime/usage-guard/sessions")
+            .join(".hive/runtime/usage-readings/sessions")
             .join(session_key);
         fs::create_dir_all(&session_root).expect("usage session directory");
         fs::write(
@@ -2580,7 +2580,7 @@ mod tests {
                 "host_scope": "antigravity",
                 "session_id_digest": session_digest,
                 "process_id": 4242,
-                "guard_enabled": true,
+                "threshold_enabled": true,
                 "revision": 1,
             }))
             .expect("usage control bytes"),
@@ -2814,7 +2814,7 @@ mod tests {
         let digest = session_scope_digest("antigravity", "loop-session");
         fixture
             .target
-            .join(".hive/runtime/usage-guard/sessions")
+            .join(".hive/runtime/usage-readings/sessions")
             .join(
                 digest
                     .strip_prefix("sha256:")
@@ -3133,30 +3133,29 @@ mod tests {
     }
 
     #[test]
-    fn master_off_loop_preserves_old_halts_and_reenablement_invalidates_authorization() {
+    fn master_off_loop_preserves_old_runtime_and_reenablement_invalidates_authorization() {
         for reenable in [false, true] {
             let mut fixture = fixture(CapabilitySupportLevel::Supported);
             let user = fixture.root.join("user");
             let config_path = user.join(".hive/config/user-setup.yml");
             fs::create_dir_all(config_path.parent().unwrap()).unwrap();
-            let mut policy = hive_core::preferences::UsageProtection::from_legacy(true, true, true);
-            policy.enforcement_enabled = false;
+            let mut policy =
+                hive_core::preferences::UsageMonitorPolicy::from_legacy(true, true, true);
+            policy.monitor_enabled = false;
             let mut config = json!({
                 "schema_version": 2, "interface_language": "en",
                 "wiki": {"enabled": true, "language": "both", "backend": "markdown"},
                 "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
                 "selected_hosts": ["antigravity"], "skills": {"mode": "all"},
-                "update_check": {"enabled": false}, "usage_guard": policy,
+                "update_check": {"enabled": false}, "usage_monitor": policy,
             });
-            config["usage_guard"]["stop_remaining_percent"] = json!(20);
-            config["usage_guard"]["codexbar_fallback_enabled"] = json!(false);
+            config["usage_monitor"]["threshold_remaining_percent"] = json!(20);
+            config["usage_monitor"]["codexbar_fallback_enabled"] = json!(false);
             let saved = serde_yaml::to_string(&config).unwrap();
             fs::write(&config_path, &saved).unwrap();
             fixture.user_root = Some(user.clone());
             let runtime = fixture_usage_session_root(&fixture);
-            for file in ["control.json", "halt.json"] {
-                fs::write(runtime.join(file), b"damaged old runtime").unwrap();
-            }
+            fs::write(runtime.join("control.json"), b"damaged old runtime").unwrap();
             let checked = crate::usage_control::authorize_automatic_dispatch(
                 &crate::usage_control::AutomaticRequest {
                     target: &fixture.target,
@@ -3166,7 +3165,7 @@ mod tests {
                     user_root: Some(&user),
                     kind: crate::usage_control::AutomaticKind::LoopIteration,
                     task_id: RUN_ID,
-                    run_id: Some(RUN_ID),
+                    run_id: None,
                     account: None,
                 },
                 |_| panic!("disabled loop requested a sensor"),
@@ -3182,7 +3181,7 @@ mod tests {
             let current = usage_checkpoint(&fixture, LoopDispatchKind::Node, &brief);
             let request = prepare_request(&fixture, &current, &brief);
             if reenable {
-                config["usage_guard"]["enforcement_enabled"] = json!(true);
+                config["usage_monitor"]["monitor_enabled"] = json!(true);
                 fs::write(&config_path, serde_yaml::to_string(&config).unwrap()).unwrap();
                 assert!(prepare((fixture.target.clone(), request)).is_err());
                 assert!(!fixture_prepared_path(&fixture, &brief).exists());
@@ -3195,45 +3194,11 @@ mod tests {
                 assert!(replay.next_action.is_none());
                 assert_eq!(fs::read_to_string(&config_path).unwrap(), saved);
             }
-            for file in ["control.json", "halt.json"] {
-                assert_eq!(
-                    fs::read(runtime.join(file)).unwrap(),
-                    b"damaged old runtime"
-                );
-            }
+            assert_eq!(
+                fs::read(runtime.join("control.json")).unwrap(),
+                b"damaged old runtime"
+            );
         }
-    }
-
-    #[test]
-    fn usage_halt_blocks_prepare_without_mutation() {
-        let fixture = fixture(CapabilitySupportLevel::Supported);
-        initialize_fixture(&fixture);
-        let brief_digest = digest("brief-a-1");
-        let current = usage_checkpoint(&fixture, LoopDispatchKind::Node, &brief_digest);
-        fs::write(
-            fixture_usage_session_root(&fixture).join("halt.json"),
-            serde_json_canonicalizer::to_vec(&json!({
-                "schema_version": 1,
-                "host_scope": "antigravity",
-                "session_id_digest": session_scope_digest("antigravity", "loop-session"),
-                "process_id": 4242,
-                "decision": "halted",
-                "selected_window": "session",
-                "threshold_remaining_percent": 60,
-                "measured_at": 1,
-                "evidence_digest": digest("halt-observation"),
-                "revision": 2,
-            }))
-            .expect("halt marker bytes"),
-        )
-        .expect("halt marker");
-        let request = prepare_request(&fixture, &current, &brief_digest);
-        let error = expect_loop_error(prepare((fixture.target.clone(), request)));
-        assert!(matches!(
-            error,
-            LoopCliError::Adapter(AdapterError::OwnerBlocked(_))
-        ));
-        assert!(!fixture_prepared_path(&fixture, &brief_digest).exists());
     }
 
     #[test]

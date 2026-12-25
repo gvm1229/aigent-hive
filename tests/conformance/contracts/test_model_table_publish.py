@@ -605,7 +605,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(set(check_workflow.get("on", check_workflow.get(True))), {"pull_request"})
         self.assertEqual(check_workflow["permissions"], {"contents": "read"})
         self.assertIn(PUB.RENEWAL_BRANCH, renew)
-        self.assertIn("--base develop", renew)
+        self.assertIn("ref: develop", renew)
+        self.assertIn("scripts/sync-notice.py changed --job model-table-renew", renew)
+        self.assertNotIn("gh pr create", renew)
 
     def test_codeowners_cover_signing_paths(self) -> None:
         owners = (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")

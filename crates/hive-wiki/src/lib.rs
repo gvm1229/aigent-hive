@@ -1,10 +1,13 @@
 //! Canonical Markdown knowledge operations and a disposable `SQLite` projection.
 
 pub mod bundle_io;
+mod bundle_lifetime_merge;
 pub mod bundle_store;
+pub mod cloud_sync;
 pub mod collection;
 pub mod graph;
 mod knowledge_lock;
+pub use knowledge_lock::take_set_aside_locks;
 use knowledge_lock::CapabilityKnowledgeLock;
 pub mod graphify;
 pub mod notion;
@@ -57,6 +60,11 @@ const SUPPRESSION_RELATIVE: &str = ".hive/knowledge/suppression.yml";
 const WIKI_RELATIVE: &str = ".hive/knowledge/Wiki";
 const RAW_RELATIVE: &str = ".hive/knowledge/Raw";
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const NOT_A_FOLDER_MESSAGE: &str = "managed knowledge ancestor is not a directory";
+const NOFOLLOW_FOLDER_MESSAGE: &str = "cannot open managed knowledge ancestor no-follow";
+const FOREIGN_LOCK_MESSAGE: &str = "unrecognized knowledge lock object";
+const FOREIGN_INDEX_MESSAGE: &str = "knowledge index path is not a regular file";
+const LOCK_TIMEOUT_MESSAGE: &str = "timed out waiting for canonical knowledge integration lock";
 const MAX_RAW_BYTES: usize = 5 * 1024 * 1024;
 const MAX_WIKI_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CANONICAL_CONTROL_BYTES: u64 = 1024 * 1024;
@@ -112,6 +120,26 @@ impl WikiError {
             Self::Conflict(_) => "conflict",
             Self::Verification(_) => "verification-failed",
         }
+    }
+
+    /// Whether another knowledge command held the store for the whole waiting time.
+    #[must_use]
+    pub fn is_lock_timeout(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message.starts_with(LOCK_TIMEOUT_MESSAGE))
+    }
+
+    /// Whether a link or another object that is not a plain file or folder sits in the index
+    /// path. Hive never follows, moves or replaces one, so this is refused, not repaired.
+    #[must_use]
+    pub fn is_unsafe_index_path(&self) -> bool {
+        matches!(self, Self::Conflict(message) if [
+            NOT_A_FOLDER_MESSAGE,
+            NOFOLLOW_FOLDER_MESSAGE,
+            FOREIGN_LOCK_MESSAGE,
+            FOREIGN_INDEX_MESSAGE,
+        ]
+        .iter()
+        .any(|prefix| message.starts_with(prefix)))
     }
 
     /// Stable product code.
@@ -3568,7 +3596,7 @@ fn capability_parent(
                 Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => {
                     return Err(WikiError::Conflict(format!(
-                        "managed knowledge ancestor is not a directory: {}",
+                        "{NOT_A_FOLDER_MESSAGE}: {}",
                         relative.display()
                     )));
                 }
@@ -3594,7 +3622,7 @@ fn capability_parent(
             }
             current = current.open_dir_nofollow(component).map_err(|error| {
                 WikiError::Conflict(format!(
-                    "cannot open managed knowledge ancestor no-follow {}: {error}",
+                    "{NOFOLLOW_FOLDER_MESSAGE} {}: {error}",
                     relative.display()
                 ))
             })?;

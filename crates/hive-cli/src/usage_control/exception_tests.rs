@@ -33,9 +33,9 @@ fn relay_raw(fixture: &Fixture, session: &str, process_id: u32, answer: &[u8]) {
     );
 }
 
-/// An `auto` project whose session relayed `not_applicable` (an API-key desktop account).
+/// A project whose session relayed `not_applicable` (an API-key desktop account).
 fn structural() -> Fixture {
-    let fixture = setup(Some("auto"), None);
+    let fixture = setup(None);
     relay_raw(&fixture, SESSION, 1, NOT_APPLICABLE);
     fixture
 }
@@ -142,10 +142,10 @@ fn write_record(fixture: &Fixture, record: &ExceptionRecord) {
     fs::write(path, serde_json::to_vec(record).unwrap()).unwrap();
 }
 
-fn set_mode(fixture: &Fixture, mode: &str) {
+fn change_threshold(fixture: &Fixture) {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["mode"] = json!(mode);
+    config["usage_monitor"]["threshold_remaining_percent"] = json!(25);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 
@@ -281,10 +281,10 @@ fn fifty_four_slot_cap_follows_unknown_pace_slots_up_to_two() {
     let fixture = structural();
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["auto"] = json!({"unknown_pace_slots": 1});
+    config["usage_monitor"]["auto"] = json!({"unknown_pace_slots": 1});
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     assert_eq!(preview(&fixture).data.unwrap()["max_slots"], 1);
-    config["usage_guard"]["auto"] = json!({"unknown_pace_slots": 3});
+    config["usage_monitor"]["auto"] = json!({"unknown_pace_slots": 3});
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     assert_eq!(preview(&fixture).data.unwrap()["max_slots"], 2);
 }
@@ -297,7 +297,7 @@ fn fifty_five_every_end_condition_ends_the_exception() {
     let fixture = structural();
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["structural_exception_hours"] = json!(3);
+    config["usage_monitor"]["structural_exception_hours"] = json!(3);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
     grant(&fixture);
     let mut stored = record(&fixture, SESSION);
@@ -329,7 +329,7 @@ fn fifty_five_every_end_condition_ends_the_exception() {
     // A policy change.
     let fixture = structural();
     grant(&fixture);
-    set_mode(&fixture, "hard-cap");
+    change_threshold(&fixture);
     assert_eq!(
         refusal_code(authorize(&fixture, AutomaticKind::Slot, "slot-a")),
         STRUCTURALLY_UNAVAILABLE
@@ -368,18 +368,19 @@ fn fifty_five_every_end_condition_ends_the_exception() {
 /// Plan test 56: a temporary failure in an environment that measures is never an exception.
 #[test]
 fn fifty_six_temporary_failure_is_not_eligible() {
-    let fixture = setup(Some("auto"), None);
+    let fixture = setup(None);
     relay_raw(&fixture, SESSION, 1, UNAVAILABLE);
     let refused = preview(&fixture);
     assert_eq!(refused.code, NOT_ELIGIBLE, "{}", refused.message);
     assert_eq!(refused.exit_code, 3);
     assert!(refused.message.contains("temporary-failure"));
-    assert_ne!(
-        refusal_code(authorize(&fixture, AutomaticKind::Slot, "slot-a")),
-        STRUCTURALLY_UNAVAILABLE
+    let unknown = authorize(&fixture, AutomaticKind::Slot, "slot-a").unwrap();
+    assert_eq!(
+        unknown.permit.unwrap().usage_code,
+        "hive.usage-observation-warning"
     );
     // An old status-line reading is a temporary failure too.
-    let stale = setup(Some("auto"), None);
+    let stale = setup(None);
     capture_aged(stale.project.path(), HEALTHY, 600);
     assert_eq!(preview(&stale).code, NOT_ELIGIBLE);
     assert!(!stale
@@ -406,9 +407,10 @@ fn fifty_seven_other_sessions_and_damaged_records_are_refused() {
         )),
         STRUCTURALLY_UNAVAILABLE
     );
-    // The same session from another process (a subagent) is refused too.
-    let foreign = refusal_code(authorize_as(&fixture, SESSION, 9, AutomaticKind::Slot, "x"));
-    assert_ne!(foreign, STRUCTURAL_EXCEPTION);
+    // The same session from another process (a subagent) never uses the record; Hive only knows
+    // that its usage is unknown (OV170-329).
+    let foreign = authorize_as(&fixture, SESSION, 9, AutomaticKind::Slot, "x").unwrap();
+    assert_ne!(foreign.permit.unwrap().usage_code, STRUCTURAL_EXCEPTION);
     // A record written for another process of this session does not cover this one.
     let mut moved = record(&fixture, SESSION);
     moved.process_id = 9;
@@ -447,8 +449,6 @@ fn fifty_eight_session_bypass_and_exception_are_different() {
         host: Some("claude".into()),
         action: SessionAction::Disable,
         confirm_disable: true,
-        confirm_reset_guard_disable: false,
-        confirm_zero_quota_guard_disable: false,
     })
     .unwrap();
     assert_eq!(disabled.exit_code, 0, "{}", disabled.message);
@@ -485,7 +485,7 @@ fn sixty_eight_not_applicable_is_structural_and_unavailable_is_not() {
     };
     assert!(basis.contains("plan.status=not_applicable"), "{basis}");
 
-    let flaky = setup(Some("auto"), None);
+    let flaky = setup(None);
     relay_raw(&flaky, SESSION, 1, UNAVAILABLE);
     assert!(matches!(
         verdict(&authorize_dispatch_preflight(&flaky, SESSION, 1)),
@@ -497,7 +497,7 @@ fn sixty_eight_not_applicable_is_structural_and_unavailable_is_not() {
 /// gets no exception.
 #[test]
 fn seventy_three_desktop_subscription_account_gets_no_exception() {
-    let fixture = setup(Some("auto"), None);
+    let fixture = setup(None);
     let result = relay::relay_answer_for_test(
         fixture.project.path(),
         fixture.user.path(),
@@ -525,7 +525,6 @@ fn authorize_dispatch_preflight(
         session,
         process_id,
         Some(fixture.user.path()),
-        None,
         None,
         |_| Ok(()),
     )

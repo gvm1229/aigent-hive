@@ -1,8 +1,10 @@
+mod support;
+
 use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn prune(root: &Path, mode: &str) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_hive"))
+    let output = support::hive()
         .args(["prune", "--user-root"])
         .arg(root)
         .args([mode, "--output", "json"])

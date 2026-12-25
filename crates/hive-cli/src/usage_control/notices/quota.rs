@@ -1,7 +1,7 @@
 //! Consume existing validated measurements; this module never acquires usage data.
 use super::super::{AdapterError, InstalledUsageConfig, PinnedTarget};
 use hive_core::sha256_digest;
-use hive_core::usage_guard::{
+use hive_core::usage_policy::{
     evaluate_observation_only, UsageDecision, UsagePolicy, UsageSnapshot,
 };
 use serde::{Deserialize, Serialize};
@@ -264,8 +264,8 @@ fn notice(config: &InstalledUsageConfig, sample: &UsageSnapshot, kind: &str) -> 
 mod tests {
     use super::*;
     use hive_core::{
-        preferences::UsageProtection,
-        usage_guard::{SourceConfidence, UsageWindow},
+        preferences::UsageMonitorPolicy,
+        usage_policy::{SourceConfidence, UsageWindow},
     };
 
     fn config() -> InstalledUsageConfig {
@@ -273,7 +273,7 @@ mod tests {
             super::super::super::tests::installed_config("codex", true, false),
         )
         .unwrap();
-        config.policy = Some(UsageProtection::default());
+        config.policy = Some(UsageMonitorPolicy::default());
         config.threshold = 20;
         config
     }

@@ -17,6 +17,7 @@ pub mod file_ops;
 pub mod flow;
 pub mod hook_events;
 pub mod host_receipt;
+pub mod host_requirements;
 pub mod judge;
 pub mod judge_auth;
 pub mod korean;
@@ -43,7 +44,8 @@ pub mod slot_ledger;
 pub mod state_registry;
 pub mod sub_functions;
 pub mod token_accounting;
-pub mod usage_guard;
+pub mod usage_name_migration;
+pub mod usage_policy;
 pub mod workspace;
 
 /// Validate a JSON value against one embedded Draft 2020-12 schema.
@@ -391,14 +393,19 @@ fn is_hive_skill_projection_portable(path: &str) -> bool {
     {
         return matches!(
             (parts[2], parts[4]),
-            ("usage-guard", "control.md" | "sensors.md")
+            // `usage-guard` was renamed in 0.17.0 (OV170-255); kept so authenticated upgrades
+            // can remove it.
+            ("usage-monitor" | "usage-guard", "control.md" | "sensors.md")
                 | (
                     "project-setup",
                     "advanced-setup.md" | "directive-recovery.md" | "structured-choices.md"
                 )
                 | ("knowledge-recall", "confidential.md")
                 | ("knowledge-capture", "ingest.md" | "scan.md")
-                | ("knowledge-manage", "maintenance.md" | "promote.md" | "transfer.md")
+                | (
+                    "knowledge-manage",
+                    "cloud.md" | "maintenance.md" | "promote.md" | "transfer.md"
+                )
                 | (
                     // `run` and `team-execution` retired in 0.17.0; kept so authenticated
                     // upgrades can remove them.
@@ -406,6 +413,7 @@ fn is_hive_skill_projection_portable(path: &str) -> bool {
                     "checkpoint.md" | "handoff.md" | "resume.md" | "policy-review.md"
                 )
                 | ("advisor" | "judge", "adversarial.md" | "evidence.md")
+                | ("orchestrator", "worker-sessions.md")
                 | ("poseidon" | "team-execution", "mediation.md")
                 | (
                     "ai-slop-cleaner",

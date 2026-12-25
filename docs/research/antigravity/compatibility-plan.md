@@ -8,7 +8,7 @@
 
 1. **Antigravity 플러그인 훅(`hooks.json`) 및 CLI 어댑터**
    - `harness/plugins/aigent-hive/hooks.json`: `SessionStart`, `PreInvocation`, `PreToolUse` 등록
-   - `project_upgrade/sync.rs`, `knowledge/prompt_context.rs`, `knowledge/rule_reminder.rs`, `workspace/hooks.rs`, `policy/native.rs`, `policy/configure.rs`, `usage_guard_tools.rs`에 Antigravity JSON 입출력 및 도구 이름(`write_file`, `edit_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`, `run_command`, `ask_question`) 지원
+   - `project_upgrade/sync.rs`, `knowledge/prompt_context.rs`, `knowledge/rule_reminder.rs`, `workspace/hooks.rs`, `policy/native.rs`, `policy/configure.rs`, `usage_tools.rs`에 Antigravity JSON 입출력 및 도구 이름(`write_file`, `edit_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`, `run_command`, `ask_question`) 지원
    - `user_install.rs`, `host_state.rs`, `agy-stub.py`에 `hooks.json`·로고·`bin/hive-antigravity-usage-capture` 포함
    - 로컬 `agy 1.5.21` 격리 검증 후 반영
 2. **핵심 Rust 호환성 수정**

@@ -14,7 +14,10 @@ use super::slot::{
     WorkerLimit, MAX_RECORD_BYTES,
 };
 use super::{emit, open_or_create_directory, SessionResult};
-use crate::usage_control::{usage_view, AutomaticKind, AutomaticRequest, UsageView};
+use crate::usage_control::{
+    usage_view, AutomaticKind, AutomaticRequest, UsageView, POLICY_CHANGED,
+    STRUCTURALLY_UNAVAILABLE, USAGE_UNKNOWN,
+};
 use cap_std::fs::Dir;
 use hive_core::overclock::{
     end_condition, format_utc, history_file_name, new_id, parse_duration, EndReason, History,
@@ -137,6 +140,8 @@ fn parse(arguments: &[String]) -> Result<(Action, Arguments), (Action, String)> 
         return Err(fail("overclock accepts only --output json".to_owned()));
     }
     parsed.target = target.unwrap_or_else(|| PathBuf::from("."));
+    parsed.user_root =
+        crate::usage_control::folder_user_root(&parsed.target, parsed.user_root.take());
     Ok((action, parsed))
 }
 
@@ -311,7 +316,7 @@ pub(super) struct Checks<'a> {
     /// Measure the disk floor for the target and the user root.
     pub(super) disk: bool,
     pub(super) user_root: Option<&'a Path>,
-    /// The usage guard's stop, when the caller judged it.
+    /// The usage monitor's automatic work limit, when the caller judged it.
     pub(super) usage_stop: Option<String>,
     /// Renew the lease for this generation when it is the switch's.
     pub(super) renew: Option<u32>,
@@ -415,20 +420,47 @@ pub(super) fn evaluate(record: &Record<'_>, checks: &Checks<'_>) -> Result<Evalu
     })
 }
 
-/// End a switch that is on because the usage guard or the disk floor refused a claim.
+/// OV170-317: the same orchestrator session took the next generation, so a switch of the
+/// generation before it moves with it. Another session's takeover still ends it.
+pub(super) fn carry_to_generation(
+    record: &Record<'_>,
+    from: u32,
+    to: u32,
+) -> Result<Option<String>, String> {
+    let Read::On(mut switch, _) = read_switch(record.root) else {
+        return Ok(None);
+    };
+    if switch.generation != from {
+        return Ok(None);
+    }
+    switch.generation = to;
+    replace_json(record.root, SWITCH_NAME, &*switch)?;
+    Ok(Some(switch_path(record)))
+}
+
+/// Which end a refused claim means, or `None` when the refusal says only that the account has no
+/// limit to measure or that the check must run again (OV170-311). Unknown usage refuses no claim
+/// (OV170-329). Any other code ends overclock, a new one included.
+fn refusal_end(code: &str) -> Option<EndReason> {
+    match code {
+        STRUCTURALLY_UNAVAILABLE | POLICY_CHANGED => None,
+        hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
+            Some(EndReason::DiskFloor)
+        }
+        _ => Some(EndReason::UsageStop),
+    }
+}
+
+/// End a switch that is on because the usage monitor or the disk floor refused a claim; `None`
+/// when the refusal leaves it on.
 pub(super) fn end_for_refusal(
     record: &Record<'_>,
     switch: &Switch,
     code: &str,
     reason: &str,
-) -> Result<Ended, String> {
-    let why = if matches!(
-        code,
-        hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE
-    ) {
-        EndReason::DiskFloor
-    } else {
-        EndReason::UsageStop
+) -> Result<Option<Ended>, String> {
+    let Some(why) = refusal_end(code) else {
+        return Ok(None);
     };
     end(
         record,
@@ -437,6 +469,7 @@ pub(super) fn end_for_refusal(
         format!("{code}: {reason}"),
         running(record)?,
     )
+    .map(Some)
 }
 
 /// Record the overclock state on a slot result (`data.overclock`) and renew the lease after a
@@ -563,7 +596,7 @@ fn failure(
     }
 }
 
-/// The usage guard as the current orchestrator sees it; `None` without an owner record.
+/// The usage monitor as the current orchestrator sees it; `None` without an owner record.
 fn usage_of(record: &Record<'_>, arguments: &Arguments) -> Result<Option<UsageView>, String> {
     let Some(owner) = record.current()?.and_then(|current| current.owner) else {
         return Ok(None);
@@ -653,8 +686,8 @@ fn data(view: &View<'_>) -> Value {
             "running": view.workers,
             "setting_cap": view.limit.limit,
             "effective_cap": effective_cap,
-            "usage_guard_state": view.usage.and_then(|usage| usage.state.clone()),
-            "usage_guard_slots": usage_slots,
+            "usage_monitor_state": view.usage.and_then(|usage| usage.state.clone()),
+            "usage_monitor_slots": usage_slots,
             "measurement_cap": measurement_cap,
             "disk_free_percent": view.disk,
         },
@@ -960,13 +993,22 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
             "free disk space first (`hive storage`, `hive prune --dry-run`); overclock never passes the disk floor",
         ));
     }
-    let usage = usage_of(record, arguments)?.unwrap_or_default();
+    let mut usage = usage_of(record, arguments)?.unwrap_or_default();
+    // Unknown usage is no limit reached (OV170-311): overclock turns on, and the first claim whose
+    // reading shows a limit ends it.
+    let unknown = usage
+        .stop
+        .take_if(|(code, _)| refusal_end(code).is_none())
+        .map(|(code, _)| code);
+    if unknown.is_some() {
+        usage.state = Some(USAGE_UNKNOWN.to_owned());
+    }
     if let Some((code, reason)) = &usage.stop {
         return Ok(refused(
             Action::On,
             "hive.overclock-blocked-usage",
             format!("{code}: {reason}"),
-            "wait until the usage guard allows automatic work; overclock never passes its stop",
+            "wait until the usage monitor allows automatic work; overclock never passes that limit",
         ));
     }
     let limit = worker_limit(record.checkout, user_root)?;
@@ -1011,8 +1053,14 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
         0,
         "hive.overclock-on",
         format!(
-            "overclock is on for {} minutes; tell the user every end condition",
-            limit_seconds / 60
+            "overclock is on for {} minutes; tell the user every end condition{}",
+            limit_seconds / 60,
+            match unknown {
+                Some(code) => format!(". Claims are refused for now ({code})"),
+                None if usage.state.as_deref() == Some(USAGE_UNKNOWN) =>
+                    ". Usage is not known now; claims go on, and the first reading that shows a limit ends overclock".to_owned(),
+                None => String::new(),
+            }
         ),
         changed,
         Some(format!(
@@ -1075,6 +1123,8 @@ fn usage_words(state: &Value, korean: bool) -> String {
         (Some("normal" | "large-now"), false) => "normal".to_owned(),
         (Some("small-only"), true) => "작은 작업만".to_owned(),
         (Some("defer-large"), true) => "큰 작업 미룸".to_owned(),
+        (Some(USAGE_UNKNOWN), true) => "아직 모름".to_owned(),
+        (Some(USAGE_UNKNOWN), false) => "not known yet".to_owned(),
         (Some(other), _) => other.to_owned(),
         (None, true) => "고정 상한 방식".to_owned(),
         (None, false) => "fixed limit".to_owned(),
@@ -1091,7 +1141,7 @@ fn condition_lines(overclock: &Value, workers: &Value, korean: bool) -> Vec<Stri
     let disk = workers["disk_free_percent"]
         .as_u64()
         .map_or_else(|| "?".to_owned(), |percent| percent.to_string());
-    let usage = usage_words(&workers["usage_guard_state"], korean);
+    let usage = usage_words(&workers["usage_monitor_state"], korean);
     let task = overclock["task_id"].as_str();
     let lease = LEASE_SECONDS / 60;
     if korean {
@@ -1107,7 +1157,9 @@ fn condition_lines(overclock: &Value, workers: &Value, korean: bool) -> Vec<Stri
             ),
             "- 사용자가 끌 때: hive overclock off".to_owned(),
             format!("- 디스크 여유 공간이 전체의 10% 아래로 내려갈 때(지금 {disk}%)"),
-            format!("- 사용량 보호의 정지 판정(속도 조절 숫자는 풀리지만 정지선은 그대로. 지금 상태: {usage})"),
+            format!(
+                "- 자동 작업 제한(속도 조절 숫자는 풀리지만 기준선은 그대로. 지금 상태: {usage})"
+            ),
             format!("- 지휘 세션이 {lease}분 동안 살아 있다는 신호를 보내지 않을 때"),
             "- 지휘 세션이 바뀔 때".to_owned(),
         ]
@@ -1124,7 +1176,7 @@ fn condition_lines(overclock: &Value, workers: &Value, korean: bool) -> Vec<Stri
             ),
             "- you turn it off: hive overclock off".to_owned(),
             format!("- free disk space falls below 10% of the drive (now {disk}%)"),
-            format!("- the usage guard says stop (its pacing slot count is lifted, its stop line is not; now: {usage})"),
+            format!("- the automatic work limit (the pacing slot count is lifted, the threshold is not; now: {usage})"),
             format!("- the orchestrator sends no keep-alive for {lease} minutes"),
             "- another orchestrator takes over".to_owned(),
         ]

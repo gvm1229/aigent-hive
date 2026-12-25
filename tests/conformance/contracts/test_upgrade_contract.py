@@ -18,6 +18,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -361,6 +362,7 @@ DAMAGED_AROUND_PROGRESS = {
     f"{claim_folder(PROGRESS)}/claimed.bin": b"orphan claim",
     ".hive/config/setup-progress/writes/" + "a" * 64 + ".json": b"{broken",
     ".hive/config/setup-progress/monitor-handoff.json": b"[]",
+    ".hive/config/setup-progress/monitor-activation.json": b'{"schema_version": 1}',
     ".hive/config/setup-progress/abandoned/" + "c" * 64 + ".yml": b"not: a-draft\n",
     ".hive/history/lifecycle/" + "b" * 64 + ".json": b"not json",
 }
@@ -1004,7 +1006,9 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("HIVE_")}
         environment.update({
             "PATH": str(self.fake_bin) + os.pathsep + environment.get("PATH", ""),
-            "HIVE_TEST_HOST_LOG": str(self.host_log), "HIVE_TEST_USER_ROOT": str(user_root),
+            # The fake hosts keep their state beside the log: one log for each user root, so
+            # that forms can run side by side.
+            "HIVE_TEST_HOST_LOG": f"{self.host_log}.{user_root.name}", "HIVE_TEST_USER_ROOT": str(user_root),
             "USERPROFILE" if os.name == "nt" else "HOME": str(user_root),
         })
         return environment
@@ -1072,31 +1076,139 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
 
     def test_every_historical_handoff_form_runs_to_its_expected_result(self) -> None:
         ran = 0
-        for path in sorted((REPOSITORY_ROOT / "tests/fixtures/handoff-forms").glob("*.json")):
-            for index, form in enumerate(json.loads(path.read_text(encoding="utf-8"))["forms"]):
-                arguments = form["arguments"]
-                terminal = arguments[arguments.index("--interaction") + 1] == "terminal" \
-                    if "--interaction" in arguments else False
-                expected = form["expected"]
-                with self.subTest(form=f"{path.stem}[{index}]"):
-                    if terminal:
-                        # Without a terminal the same form gives the contracted unfinished row.
-                        code, result = self.run_form(arguments, self.installed_root(f"{path.stem}-{index}-no-tty"),
-                                                     terminal=False)
+        # Each run has its own user root, and almost all the time is spent in `hive` processes:
+        # the runs start side by side, one per processor, and each form is checked in order.
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            def start(arguments: list[str], name: str, terminal: bool):
+                return pool.submit(lambda: self.run_form(arguments, self.installed_root(name), terminal=terminal))
+
+            rows = []
+            for path in sorted((REPOSITORY_ROOT / "tests/fixtures/handoff-forms").glob("*.json")):
+                for index, form in enumerate(json.loads(path.read_text(encoding="utf-8"))["forms"]):
+                    arguments = form["arguments"]
+                    terminal = arguments[arguments.index("--interaction") + 1] == "terminal" \
+                        if "--interaction" in arguments else False
+                    name = f"{path.stem}-{index}"
+                    # Without a terminal the same form gives the contracted unfinished row.
+                    no_terminal = start(arguments, name + "-no-tty", False) if terminal else None
+                    # No pseudo-terminal on Windows: the terminal row runs on Linux and macOS.
+                    complete = None if terminal and os.name == "nt" else start(arguments, name, terminal)
+                    rows.append((f"{path.stem}[{index}]", form["expected"], no_terminal, complete))
+            for label, expected, no_terminal, complete in rows:
+                with self.subTest(form=label):
+                    if no_terminal is not None:
+                        code, result = no_terminal.result()
                         self.assertEqual((code, result["action"], result["status"], result["code"]),
                                          (2, expected["action"], "needs-input", "hive.update-input-pending"))
-                        if os.name == "nt":
-                            # No pseudo-terminal on Windows: the terminal row runs on Linux and macOS.
+                        if complete is None:
                             ran += 1
                             continue
-                    code, result = self.run_form(arguments, self.installed_root(f"{path.stem}-{index}"),
-                                                 terminal=terminal)
+                    code, result = complete.result()
                     self.assertEqual(code, result["exit_code"], result)
                     self.assertEqual(
                         {"action": result["action"], "status": result["status"], "exit_code": code},
                         expected, result.get("message"))
                     ran += 1
         self.assertEqual(ran, 10)
+
+
+# Derived files whose damage still stops a command, each with its reason. They are open
+# decisions, not passes: docs/research/overhaul/OV170-088.md chapter 9 lists them.
+DAMAGE_STILL_STOPS = {
+    ".hive/install/user-projection.json": "ownership proof of the user projection",
+    ".hive/marketplaces/": "a changed plugin copy counts as an edit of a managed file; that host is not updated",
+}
+DAMAGE_KINDS = {
+    "broken-bytes": b"{{{ damaged \x00\xff",
+    "foreign-document": b"not: [what, hive, wrote\n",
+    "empty": b"",
+}
+
+
+class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
+    """U4 (OV170-088): damage to derived state never stops the update or an ordinary command.
+
+    The targets come from the state registry: every derived file a real install and user setup
+    wrote, plus every derived file path the product code names. `DAMAGE_STILL_STOPS` is the
+    only exclusion."""
+
+    # The parent's own test runs once, in the parent.
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    def derived_targets(self, root: Path) -> list[str]:
+        check = load_script("check-state-registry.py")
+        entries = check.registry_entries(ROOT)
+
+        def derived(path: str) -> bool:
+            owner = max((entry for entry in entries
+                         if path == entry[0] or (entry[0].endswith("/") and path.startswith(entry[0]))),
+                        key=lambda entry: len(entry[0]), default=None)
+            return owner is not None and owner[1] == "derived"
+
+        written = sorted(path.relative_to(root).as_posix() for path in (root / ".hive").rglob("*")
+                         if path.is_file())
+        named = sorted({item["path"] for item in check.constants(ROOT)
+                        if "." in item["path"].rsplit("/", 1)[-1][1:]})
+        return [path for path in dict.fromkeys(written + named)
+                if derived(path) and not any(path == stop or (stop.endswith("/") and path.startswith(stop))
+                                             for stop in DAMAGE_STILL_STOPS)]
+
+    def test_an_update_finishes_over_damaged_derived_state(self) -> None:
+        root = self.installed_root("damaged-derived")
+        targets = self.derived_targets(root)
+        for required in (".hive/config/user-active-skills.yml", ".hive/config/user-setup-progress.yml",
+                         PROGRESS, ".hive/migrations/0.17.0.done", ".hive/install/host-packages.json",
+                         ".hive/install/codex.json", ".hive/install/claude.json",
+                         ".hive/index/rag-dirty.json", ".hive/index/rag-generation.json",
+                         ".hive/index/.knowledge.lock"):
+            self.assertIn(required, targets)
+        self.assertGreaterEqual(len(targets), 40, targets)
+        complete = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",
+                    "non-interactive", "--protocol", "1"]
+        ordinary = ["knowledge", "subjects", "list", "--user-root", "{user_root}", "--output", "json"]
+        for kind, data in DAMAGE_KINDS.items():
+            with self.subTest(damage=kind):
+                for relative in targets:
+                    path = root / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                for arguments in (complete, ordinary, complete):
+                    code, result = self.run_form(arguments, root, terminal=False)
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result["status"], "success", result)
+
+
+class InterruptedInstallFinishes(HistoricalHandoffRuns):
+    """OV170-328: an install that was killed after its journal was gone leaves a file only in its
+    claim folder. The next command puts it back, also when two commands start together."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    def test_the_next_install_or_update_puts_the_missing_file_back(self) -> None:
+        install = ["install", "--scope", "user", "--hosts", "codex,claude", "--user-root", "{user_root}",
+                   "--apply", "--output", "json"]
+        update = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",
+                  "non-interactive", "--protocol", "1"]
+        root = self.installed_root("interrupted")
+        logos = [f".hive/marketplaces/{host}/plugins/aigent-hive/assets/hive-logo-plugin.png"
+                 for host in ("codex", "claude")]
+        content = [(root / logo).read_bytes() for logo in logos]
+        for name, commands in (("two installs", (install, install)), ("update", (update,))):
+            with self.subTest(command=name):
+                for logo, data in zip(logos, content, strict=True):
+                    claim = root / claim_folder(logo)
+                    claim.mkdir()
+                    (root / logo).rename(claim / "claimed.bin")
+                    (claim / "replacement.bin").write_bytes(data)
+                shutil.rmtree(root / ".hive/backups/user-install")
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    runs = [pool.submit(self.run_form, command, root, terminal=False) for command in commands]
+                    for run in runs:
+                        code, result = run.result()
+                        self.assertEqual(code, 0, result)
+                self.assertEqual([(root / logo).read_bytes() for logo in logos], content)
+                self.assertEqual(list((root / ".hive").rglob(".hive-user-claim-*")), [])
+                self.assertFalse((root / ".hive/install-transactions").exists())
 
 
 class ScopedRememberAfterUpdate(Phase1CliTestCase):

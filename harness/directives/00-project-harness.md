@@ -24,7 +24,7 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 - Use Hive-enabled mode only with a working executable and this host's existing local setup.
   Let the owning command validate its configuration and authority. Never treat a version string
   or the project's recorded primary host as proof of setup, capability, or consent.
-- A failed command, inaccessible executable, malformed setup, unknown state, usage halt, or
+- A failed command, inaccessible executable, malformed setup, unknown state, or
   missing checker for a locally approved protection is an error or protected stop, not evidence
   of non-installation. Stop the affected protected action and report the reason. Do not switch
   modes to retry a denied action, disable a hook, erase state, or bypass an existing bound run.
@@ -39,8 +39,8 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   requests another language for the current response. Prompt language is a separate current-request
   choice. A message written in another language does not by itself change this preference.
 - Unless the user explicitly requests another language for the current prompt, write that prompt in English.
-- Ask every user decision as a choice question (host question tool or numbered options); this
-  rule is fixed, and no setting turns it off.
+- Ask every user decision as a choice question through the host question tool, or as numbered
+  options only when the host has none; this rule is fixed, and no setting turns it off.
 - English responses use ASD-STE100 Simplified Technical English. In Korean, Translate meaning rather than English word order.
 - In Korean, do not write `benign한 source claim ID`; use `원본 지식 항목 식별자` and avoid replaceable mixed-language compounds.
 - Before producing Korean, load `04-korean-language.md` and apply its draft, local inspection,
@@ -73,14 +73,15 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 - Never hand the user a step you can do yourself: run every command or step unless it needs the
   user's own credentials, login or 2FA, a physical or out-of-band action (offline machine, hardware,
   a GUI you cannot drive), or an approval-required action. Ask for that approval right away as a
-  choice question, then do the step yourself; never park it in a plan or notes. A step a
+  choice question, then do the step yourself; never park it in a plan or notes. In autonomous work
+  ask when nothing else is left to do alone, or at once if it blocks all later work. A step a
   safety check refused is no exception: never bypass the check; name the cause and ask once how to
   fix it for good. If permissions or the command changed since, try again before calling it blocked.
   A step waiting only for a merge is your own follow-up.
 - Before marking a whole Goal or task `blocked`, require no independent agent-owned criterion.
   Keep a partial host, fixture, test, stale-reference, or evidence failure attached to its criterion
   and continue the rest.
-- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, a usage halt, or
+- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, observed quota exhaustion, or
   completed criteria. User cancel or interrupt takes priority and permits immediate stop.
 - Hive hooks may return only their bounded approved result. They never mutate the host Goal, task,
   or canonical run state.
@@ -111,7 +112,7 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   new work. Preserve existing external owner pins as historical provenance without migration.
 - The host owns model, subagent, and Judge launches. Hive prepares declarative envelopes and typed
   receipts; `spawned=false` is mandatory.
-- In Hive-enabled mode, require the installed session-bound `hive usage enforce` contract
+- In Hive-enabled mode, require the installed session-bound `hive usage check` contract
   immediately before automatic dispatch. Exit `0` is only preflight; dispatch still requires one authorized `hive run resume`
   brief. CLI-confirmed disabled preflight checks need no sensing. This result never authorizes dispatch.
 - Missing or unverified capability returns truthful unsupported or `dispatch-uncertain` without a

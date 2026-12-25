@@ -21,6 +21,12 @@ pub(super) fn pending_disabled_configuration(
         .map(Option::flatten)
 }
 
+/// Set activation records this build cannot read aside, as data for the command result.
+/// The caller holds `control.lock`.
+pub(super) fn set_aside_unreadable(root: &PinnedTarget) -> serde_json::Value {
+    serde_json::json!(journal::set_aside_unreadable(root))
+}
+
 /// The caller holds the verified disable's control and stopped-controller leases.
 pub(super) fn retire_disabled(root: &PinnedTarget) -> Result<bool, AdapterError> {
     let binding = Binding::capture(root)?;
@@ -139,7 +145,10 @@ mod tests {
         .unwrap();
         let third = super::super::preview(temp.path()).unwrap();
         assert_ne!(second["preview_digest"], third["preview_digest"]);
-        assert_eq!(third["supports_current_os"], cfg!(windows));
+        assert_eq!(
+            third["supports_current_os"],
+            super::super::os::autostart().available
+        );
     }
 
     #[test]

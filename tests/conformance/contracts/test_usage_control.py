@@ -23,7 +23,7 @@ from tests.conformance.support.harness import (
     write_yaml,
 )
 
-RAW_ACCOUNT = "usage-guard@example.invalid"
+RAW_ACCOUNT = "usage-monitor@example.invalid"
 ACCOUNT_DIGEST = "sha256:" + hashlib.sha256(RAW_ACCOUNT.encode()).hexdigest()
 CODEXBAR_FIXTURE = (
     REPOSITORY_ROOT / "tests/fixtures/usage/codexbar_fixture.py"
@@ -38,7 +38,7 @@ harness_version = "0.7.0"
 source_release_version = "0.7.0"
 project_name = "usage-control"
 primary_host = "codex"
-usage_guard_enabled = true
+usage_monitor_enabled = true
 codexbar_fallback_enabled = true
 usage_stop_remaining_percent = 10
 foreign_preserved = "exact bytes"
@@ -62,9 +62,9 @@ skills:
   mode: all
 update_check:
   enabled: false
-usage_guard:
+usage_monitor:
   enabled: true
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: false
   project_overrides: {}
   discord:
@@ -80,12 +80,12 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
     def manual_policy(self, fallback: bool) -> None:
         path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = read_yaml(path)
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["interface_language"] = "ko"
-        config["usage_guard"].pop("enabled", None)
-        config["usage_guard"].pop("quota_reset_guard_enabled", None)
-        config["usage_guard"].update({
-            "enforcement_enabled": False, "warnings_enabled": True, "codexbar_fallback_enabled": fallback,
+        config["usage_monitor"].pop("enabled", None)
+        config["usage_monitor"].pop("quota_reset_enabled", None)
+        config["usage_monitor"].update({
+            "monitor_enabled": False, "warnings_enabled": True, "codexbar_fallback_enabled": fallback,
             "preflight": {"threshold_enabled": True, "reset_enabled": True,
                           "zero_quota_enabled": True, "observation_failure": "block"},
             "midway": {"enabled": True, "threshold_enabled": True, "reset_enabled": True,
@@ -95,8 +95,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
 
     def test_manual_usage_zero_is_observation_only_with_protection_off(self) -> None:
         self.manual_policy(True)
-        self.write_halt(session_id="kept-manual", process_id=77, decision="usage-reset")
-        marker = self.setup_user_root / ".hive/runtime/usage-guard/foreign-history.txt"
+        marker = self.setup_user_root / ".hive/runtime/usage-readings/foreign-history.txt"
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_bytes(b"old opaque state must stay unchanged")
         before_user, before_project = snapshot_tree(self.setup_user_root), snapshot_tree(self.consumer)
@@ -154,12 +153,12 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
     def test_v2_failure_notice_quiet_mode_does_not_claim_or_repeat_the_notice(self) -> None:
         path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = read_yaml(path)
-        config["schema_version"] = 2
+        config["schema_version"] = 3
         config["selected_hosts"] = ["claude"]
-        config["usage_guard"].pop("enabled", None)
-        config["usage_guard"].pop("quota_reset_guard_enabled", None)
-        config["usage_guard"].update({
-            "enforcement_enabled": True, "warnings_enabled": True, "codexbar_fallback_enabled": False,
+        config["usage_monitor"].pop("enabled", None)
+        config["usage_monitor"].pop("quota_reset_enabled", None)
+        config["usage_monitor"].update({
+            "monitor_enabled": True, "warnings_enabled": True, "codexbar_fallback_enabled": False,
             "preflight": {"threshold_enabled": True, "reset_enabled": False,
                           "zero_quota_enabled": False, "observation_failure": "warn"},
             "midway": {"enabled": False, "threshold_enabled": False, "reset_enabled": False,
@@ -168,7 +167,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         write_yaml(path, config)
         (self.consumer / ".hive/config/harness.toml").write_text(
             HARNESS_CONFIG.replace('primary_host = "codex"', 'primary_host = "claude"'), encoding="utf-8")
-        args = ("usage", "enforce", "--target", str(self.consumer), "--host", "claude",
+        args = ("usage", "check", "--target", str(self.consumer), "--host", "claude",
                 "--process-id", "101", "--user-root", str(self.setup_user_root))
         process, quiet = self.invoke(*args, "--session-id", "quiet", "--quiet")
         self.assertEqual(process.returncode, 0, quiet)
@@ -181,7 +180,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         process, repeated = self.invoke(*args, "--session-id", "different-session")
         self.assertEqual(process.returncode, 0, repeated)
         self.assertIsNone(repeated["data"]["notice"])
-        config["usage_guard"]["preflight"]["observation_failure"] = "block"
+        config["usage_monitor"]["preflight"]["observation_failure"] = "block"
         write_yaml(path, config)
         # OV160-013 U1: the strict choice applies to invalid data, not to a missing measurement.
         process, strict = self.invoke(*args, "--session-id", "strict", "--quiet")
@@ -191,11 +190,11 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
     def test_v2_master_off_skips_sensors_and_preserves_legacy_runtime(self) -> None:
         config_path = self.setup_user_root / ".hive/config/user-setup.yml"
         config = read_yaml(config_path)
-        config["schema_version"] = 2
-        config["usage_guard"].pop("enabled", None)
-        config["usage_guard"].pop("quota_reset_guard_enabled", None)
-        config["usage_guard"].update({
-            "enforcement_enabled": False, "warnings_enabled": True,
+        config["schema_version"] = 3
+        config["usage_monitor"].pop("enabled", None)
+        config["usage_monitor"].pop("quota_reset_enabled", None)
+        config["usage_monitor"].update({
+            "monitor_enabled": False, "warnings_enabled": True,
             "preflight": {"threshold_enabled": True, "reset_enabled": True,
                           "zero_quota_enabled": True, "observation_failure": "block"},
             "midway": {"enabled": True, "threshold_enabled": True, "reset_enabled": True,
@@ -204,8 +203,10 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         write_yaml(config_path, config)
         harness = self.consumer / ".hive/config/harness.toml"
         harness.write_text(HARNESS_CONFIG.replace("0.7.0", "0.13.1"), encoding="utf-8")
-        halt = self.write_halt(session_id="master-off", process_id=101, decision="usage-reset")
-        halt.with_name("control.json").write_bytes(b"damaged predecessor control")
+        digest = hashlib.sha256(b"codex\0master-off").hexdigest()
+        control = self.consumer / ".hive/runtime/usage-readings/sessions" / digest / "control.json"
+        control.parent.mkdir(parents=True, exist_ok=True)
+        control.write_bytes(b"damaged predecessor control")
         log = self.work_root / "unexpected-sensor.txt"
         program = "import os\nfrom pathlib import Path\nPath(os.environ['HIVE_SENSOR_CALL_LOG']).write_text('called')\nraise SystemExit(89)\n"
         for name in ("codex", "codexbar"):
@@ -213,7 +214,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             script.write_text(("" if os.name == "nt" else f"#!{os.sys.executable}\n") + program, encoding="utf-8")
         before_project = snapshot_tree(self.consumer)
         before_user = snapshot_tree(self.setup_user_root)
-        for command, action in (("enforce", "CheckUsage"), ("status", "ShowUsageStatus")):
+        for command, action in (("check", "CheckUsage"), ("status", "ShowUsageStatus")):
             process, result = self.invoke(
                 "usage", command, "--target", str(self.consumer), "--host", "codex",
                 "--session-id", "master-off", "--process-id", "101", "--user-root", str(self.setup_user_root),
@@ -221,7 +222,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             )
             self.assert_result(process, result, action=action, exit_code=0, status="success", code="hive.usage-disabled")
             self.assertTrue(result["data"]["policy_evaluated"])
-            self.assertFalse(result["data"]["enforcement_enabled"])
+            self.assertFalse(result["data"]["monitor_enabled"])
             self.assertFalse(result["data"]["observation_required"])
             self.assertFalse(result["data"]["authorizes_dispatch"])
         self.assertFalse(log.exists(), "a disabled policy invoked a sensor command")
@@ -233,7 +234,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         (source / "hive-source.json").write_text("{}", encoding="utf-8")
         source_before = snapshot_tree(source)
         process, result = self.invoke(
-            "usage", "enforce", "--target", str(source), "--host", "codex",
+            "usage", "check", "--target", str(source), "--host", "codex",
             "--session-id", "master-off", "--process-id", "101", "--user-root", str(self.setup_user_root),
             extra_environment={"HIVE_SENSOR_CALL_LOG": str(log)},
         )
@@ -242,10 +243,10 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertEqual(snapshot_tree(self.setup_user_root), before_user)
         self.assertFalse(log.exists())
 
-        config["usage_guard"]["enforcement_enabled"] = "false"
+        config["usage_monitor"]["monitor_enabled"] = "false"
         write_yaml(config_path, config)
         process, result = self.invoke(
-            "usage", "enforce", "--target", str(self.consumer), "--host", "codex",
+            "usage", "check", "--target", str(self.consumer), "--host", "codex",
             "--session-id", "master-off", "--process-id", "101", "--user-root", str(self.setup_user_root),
             extra_environment={"HIVE_SENSOR_CALL_LOG": str(log)},
         )
@@ -253,20 +254,20 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertNotEqual(result["code"], "hive.usage-disabled")
         self.assertFalse(log.exists())
 
-    def test_zero_threshold_keeps_protection_and_rejects_exhausted_credits(self) -> None:
+    def test_a_zero_threshold_holds_automatic_work_only_at_zero(self) -> None:
         process, result = self.invoke("usage", "threshold", "--target", str(self.consumer),
                                       "--remaining-percent", "0")
         self.assertEqual(process.returncode, 0, result)
-        arguments = ("usage", "enforce", "--target", str(self.consumer), "--session-id", "zero-floor",
+        arguments = ("usage", "check", "--target", str(self.consumer), "--session-id", "zero-floor",
                      "--process-id", "101", "--account-digest", ACCOUNT_DIGEST)
         allowed, allowed_result = self.invoke(*arguments, sensor_case="threshold")
         self.assertEqual(allowed.returncode, 0, allowed_result)
-        self.assertTrue(allowed_result["data"]["guard_enabled"])
-        self.assertTrue(allowed_result["data"]["zero_quota_guard_enabled"])
+        self.assertTrue(allowed_result["data"]["threshold_enabled"])
+        self.assertIsNone(allowed_result["data"]["auto"]["block"])
         for case in ("zero", "zero-with-credits", "weekly-zero-session-high"):
-            blocked, blocked_result = self.invoke(*arguments, sensor_case=case)
-            self.assertEqual(blocked.returncode, 3, blocked_result)
-            self.assertEqual(blocked_result["code"], "hive.usage-quota-exhausted")
+            empty, empty_result = self.invoke(*arguments, sensor_case=case)
+            self.assertEqual(empty.returncode, 0, empty_result)
+            self.assertEqual(empty_result["data"]["auto"]["reason_code"], "hive.usage-auto-exhausted")
         before = snapshot_tree(self.consumer)
         for value in ("-1", "0.5", "100", "00"):
             rejected, _ = self.invoke("usage", "threshold", "--target", str(self.consumer),
@@ -282,7 +283,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         process, result = self.invoke("usage", "threshold", "--user-root", str(user_root),
                                       "--remaining-percent", "0")
         self.assertEqual(process.returncode, 0, result)
-        self.assertIn("stop_remaining_percent: 0", config.read_text(encoding="utf-8"))
+        self.assertIn("threshold_remaining_percent: 0", config.read_text(encoding="utf-8"))
         status, result = self.invoke("usage", "status", "--target", str(self.consumer),
                                     "--user-root", str(user_root), "--session-id", "zero-project",
                                     "--process-id", "101")
@@ -297,22 +298,22 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         config.write_text(USER_CONFIG.replace(
             "  project_overrides: {}\n",
             "  project_overrides: {}\n  host_windows:\n    codex:\n      five_hour_limit: true\n"
-            "      guard: both\n      five_hour_stop_remaining_percent: 30\n"
-            "      weekly_stop_remaining_percent: 10\n"), encoding="utf-8")
+            "      guard: both\n      five_hour_threshold_remaining_percent: 30\n"
+            "      weekly_threshold_remaining_percent: 10\n"), encoding="utf-8")
         process, result = self.invoke("usage", "threshold", "--user-root", str(user_root),
                                       "--remaining-percent", "15")
         self.assertEqual(process.returncode, 0, result)
         self.assertEqual(result["code"], "hive.usage-global-threshold-updated")
         self.assertEqual(result["data"]["host_windows_updated"], ["codex"])
         text = config.read_text(encoding="utf-8")
-        self.assertIn("five_hour_stop_remaining_percent: 15", text)
-        self.assertIn("weekly_stop_remaining_percent: 15", text)
+        self.assertIn("five_hour_threshold_remaining_percent: 15", text)
+        self.assertIn("weekly_threshold_remaining_percent: 15", text)
         status, result = self.invoke("usage", "status", "--target", str(self.consumer),
                                     "--user-root", str(user_root), "--session-id", "windows-project",
                                     "--process-id", "101")
         self.assertEqual(status.returncode, 0, result)
         self.assertEqual(result["data"]["threshold_remaining_percent"], 15)
-        self.assertEqual(result["data"]["guarded_windows"], [
+        self.assertEqual(result["data"]["checked_windows"], [
             {"window": "session", "threshold_remaining_percent": 15},
             {"window": "weekly", "threshold_remaining_percent": 15}])
 
@@ -428,43 +429,6 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         ).validate(result)
         return process, result
 
-    def write_halt(
-        self,
-        *,
-        session_id: str,
-        process_id: int,
-        decision: str = "halted",
-    ) -> Path:
-        digest = hashlib.sha256(b"codex\0" + session_id.encode()).hexdigest()
-        path = (
-            self.consumer
-            / ".hive/runtime/usage-guard/sessions"
-            / digest
-            / "halt.json"
-        )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "host_scope": "codex",
-                    "session_id_digest": f"sha256:{digest}",
-                    "process_id": process_id,
-                    "decision": decision,
-                    "selected_window": "session",
-                    "threshold_remaining_percent": 10,
-                    "measured_at": 1_750_000_000,
-                    "evidence_digest": "sha256:" + "a" * 64,
-                    "revision": 1,
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        return path
-
     def assert_result(
         self,
         process: object,
@@ -511,9 +475,8 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             code="hive.usage-status",
         )
         self.assertEqual(result["data"]["threshold_remaining_percent"], 10)
-        self.assertTrue(result["data"]["guard_enabled"])
+        self.assertTrue(result["data"]["threshold_enabled"])
         self.assertEqual(result["data"]["session_override"], "absent")
-        self.assertEqual(result["data"]["halt_marker"], "absent")
         self.assertEqual(result["changed_paths"], [])
         self.assertEqual(snapshot_tree(self.consumer), before)
 
@@ -572,7 +535,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         )
         self.assertEqual(repeated_result["changed_paths"], [])
 
-    def test_non_hive_targets_have_no_guard_control_or_runtime_state(self) -> None:
+    def test_non_hive_targets_follow_the_user_setup_and_stay_untouched(self) -> None:
+        # OV170-318: the user-wide setup judges a folder that is not a Hive project; its
+        # runtime state stays in the user root.
         user_root = self.work_root / "usage-non-hive-user"
         user_config = user_root / ".hive/config"
         user_config.mkdir(parents=True, exist_ok=True)
@@ -585,7 +550,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         for index, target in enumerate(targets):
             process, result = self.invoke(
                 "usage",
-                "enforce",
+                "check",
                 "--target",
                 str(target),
                 "--host",
@@ -603,10 +568,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 action="CheckUsage",
                 exit_code=0,
                 status="success",
-                code="hive.usage-not-configured",
+                code="hive.usage-observation-warning",
             )
-            self.assertIs(result["data"]["guard_enabled"], False)
-            self.assertIsNone(result["data"]["threshold_remaining_percent"])
+            self.assertIs(result["data"]["threshold_enabled"], True)
             threshold, threshold_result = self.invoke(
                 "usage",
                 "threshold",
@@ -624,7 +588,6 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 code="hive.usage-control-blocked",
             )
             self.assertFalse((target / ".hive").exists())
-        self.assertFalse((user_root / ".hive/runtime").exists())
 
     def test_source_uses_explicit_global_threshold_without_source_runtime(self) -> None:
         user_root = self.work_root / "source-user"
@@ -686,79 +649,6 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertIsNone(
             status_result["data"]["project_threshold_remaining_percent"]
         )
-        self.assertFalse((source / ".hive").exists())
-
-    def test_source_rechecks_and_removes_a_legacy_halt_in_user_runtime(self) -> None:
-        user_root = self.work_root / "source-recovery-user"
-        user_config = user_root / ".hive/config"
-        user_config.mkdir(parents=True, exist_ok=True)
-        (user_config / "user-setup.yml").write_text(
-            USER_CONFIG.replace("codexbar_fallback_enabled: false", "codexbar_fallback_enabled: true"),
-            encoding="utf-8",
-        )
-        source = self.work_root / "source-recovery"
-        source.mkdir()
-        (source / "hive-source.json").write_text("{}\n", encoding="utf-8")
-        session_id = "source-legacy-session"
-        session_digest = hashlib.sha256(
-            b"codex" + bytes([0]) + session_id.encode()
-        ).hexdigest()
-        target_scope = hashlib.sha256(str(source).encode()).hexdigest()
-        marker = (
-            user_root
-            / ".hive/runtime/usage-guard/targets"
-            / target_scope
-            / "sessions"
-            / session_digest
-            / "halt.json"
-        )
-        marker.parent.mkdir(parents=True)
-        marker.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "host_scope": "codex",
-                    "session_id_digest": f"sha256:{session_digest}",
-                    "process_id": 901,
-                    "decision": "halted",
-                    "selected_window": "weekly",
-                    "threshold_remaining_percent": 20,
-                    "measured_at": 1_750_000_000,
-                    "evidence_digest": "sha256:" + "a" * 64,
-                    "revision": 1,
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-
-        process, result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(source),
-            "--host",
-            "codex",
-            "--session-id",
-            session_id,
-            "--process-id",
-            "902",
-            "--user-root",
-            str(user_root),
-            sensor_case="allow",
-        )
-        self.assert_result(
-            process,
-            result,
-            action="CheckUsage",
-            exit_code=0,
-            status="success",
-            code="hive.usage-allowed",
-        )
-        self.assertEqual(result["data"]["recheck_reason"], "legacy-format")
-        self.assertFalse(marker.exists())
         self.assertFalse((source / ".hive").exists())
 
     def test_threshold_rejects_invalid_primary_host_without_mutation(self) -> None:
@@ -855,7 +745,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             status="success",
             code="hive.usage-session-disabled",
         )
-        runtime = self.consumer / ".hive/runtime/usage-guard"
+        runtime = self.consumer / ".hive/runtime/usage-readings"
         persisted = b"".join(
             path.read_bytes() for path in runtime.rglob("*") if path.is_file()
         )
@@ -879,7 +769,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             status="success",
             code="hive.usage-status",
         )
-        self.assertFalse(status_result["data"]["guard_enabled"])
+        self.assertFalse(status_result["data"]["threshold_enabled"])
         self.assertEqual(status_result["data"]["session_override"], "current")
 
     def test_override_is_not_transferred_to_another_session_or_process(self) -> None:
@@ -914,119 +804,28 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                     process_id,
                 )
                 self.assertEqual(process.returncode, 0, process.stderr)
-                self.assertTrue(result["data"]["guard_enabled"])
+                self.assertTrue(result["data"]["threshold_enabled"])
                 self.assertEqual(
                     result["data"]["session_override"], expected_override
                 )
 
-    def test_legacy_halt_requires_same_session_recheck_without_bypass(self) -> None:
-        marker = self.write_halt(session_id="session-a", process_id=606)
-
-        for _ in range(2):
-            process, result = self.invoke(
-                "usage",
-                "status",
-                "--target",
-                str(self.consumer),
-                "--session-id",
-                "session-a",
-                "--process-id",
-                "606",
-            )
-            self.assert_result(
-                process,
-                result,
-                action="ShowUsageStatus",
-                exit_code=3,
-                status="blocked",
-                code="hive.usage-recheck-required",
-            )
-            self.assertTrue(result["data"]["guard_enabled"])
-            self.assertEqual(result["data"]["halt_marker"], "current")
-            self.assertTrue(result["data"]["session_recheck_required"])
-
-        allowed, allowed_result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "session-a",
-            "--process-id",
-            "606",
-            sensor_case="allow",
-        )
-        self.assert_result(
-            allowed,
-            allowed_result,
-            action="CheckUsage",
-            exit_code=0,
-            status="success",
-            code="hive.usage-allowed",
-        )
-        self.assertTrue(allowed_result["data"]["guard_enabled"])
-        self.assertEqual(
-            allowed_result["data"]["halt_transition"], "cleared-after-recheck"
-        )
-        self.assertFalse(marker.exists())
-        self.assertFalse(marker.with_name("control.json").exists())
-
-    def test_halt_marker_is_not_replayed_to_another_binding(self) -> None:
-        self.write_halt(session_id="session-a", process_id=707)
-        for session_id, process_id, expected in (
-            ("session-b", "707", "absent"),
-            ("session-a", "808", "stale"),
-        ):
-            process, result = self.invoke(
-                "usage",
-                "status",
-                "--target",
-                str(self.consumer),
-                "--session-id",
-                session_id,
-                "--process-id",
-                process_id,
-            )
-            self.assertEqual(process.returncode, 0, process.stderr)
-            self.assertTrue(result["data"]["guard_enabled"])
-            self.assertEqual(result["data"]["halt_marker"], expected)
-
-    def test_enforce_rechecks_a_legacy_halt_from_another_process_without_bypass(
-        self,
-    ) -> None:
-        self.write_halt(session_id="replayed-session", process_id=707)
-        sensor_log = self.work_root / "replay-sensor.log"
-        process, result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "replayed-session",
-            "--process-id",
-            "808",
-            sensor_case="allow",
-            extra_environment={"FAKE_CODEXBAR_LOG": str(sensor_log)},
-        )
-
-        self.assert_result(
-            process,
-            result,
-            action="CheckUsage",
-            exit_code=0,
-            status="success",
-            code="hive.usage-allowed",
-        )
-        self.assertTrue(sensor_log.exists())
-        self.assertFalse(
-            self.consumer
-            .joinpath(".hive/runtime/usage-guard/sessions")
-            .joinpath(
-                hashlib.sha256(b"codex" + bytes([0]) + b"replayed-session").hexdigest()
-            )
-            .joinpath("halt.json")
-            .exists()
-        )
+    def test_a_stop_record_of_an_earlier_hive_is_ignored_whatever_it_holds(self) -> None:
+        digest = hashlib.sha256(b"codex\0session-a").hexdigest()
+        marker = self.consumer / ".hive/runtime/usage-readings/sessions" / digest / "halt.json"
+        marker.parent.mkdir(parents=True)
+        binding = ("--target", str(self.consumer), "--session-id", "session-a", "--process-id", "606")
+        halted = json.dumps({"schema_version": 1, "host_scope": "codex", "process_id": 606,
+                             "session_id_digest": f"sha256:{digest}", "decision": "halted"}).encode()
+        for payload in (halted, b"{not-json\n", b"x" * (16 * 1024 + 1)):
+            with self.subTest(size=len(payload)):
+                marker.write_bytes(payload)
+                process, result = self.invoke("usage", "status", *binding)
+                self.assert_result(process, result, action="ShowUsageStatus", exit_code=0,
+                                   status="success", code="hive.usage-status")
+                process, result = self.invoke("usage", "check", *binding, sensor_case="allow")
+                self.assert_result(process, result, action="CheckUsage", exit_code=0,
+                                   status="success", code="hive.usage-allowed")
+                self.assertEqual(marker.read_bytes(), payload)
 
     def test_enable_and_toggle_apply_only_to_the_current_binding(self) -> None:
         disabled, _ = self.invoke(
@@ -1134,7 +933,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
     ) -> None:
         process, result = self.invoke(
             "usage",
-            "enforce",
+            "check",
             "--target",
             str(self.consumer),
             "--session-id",
@@ -1157,14 +956,10 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertEqual(result["data"]["selected_window"], "session")
         self.assertEqual(result["data"]["host_scope"], "codex")
         self.assert_preflight_only(result)
-        marker_path = self.consumer / result["changed_paths"][0]
-        marker = json.loads(marker_path.read_text(encoding="utf-8"))
-        self.assertEqual(marker["decision"], "observed")
-        self.assertTrue(result["data"]["quota_reset_guard_baseline_updated"])
-        self.assertNotIn(RAW_ACCOUNT, marker_path.read_text(encoding="utf-8"))
+        self.assertEqual(result["changed_paths"], [])
         self.assertNotIn(RAW_ACCOUNT, process.stdout)
 
-    def test_claude_capture_is_sanitized_session_bound_and_native_limited(self) -> None:
+    def test_claude_capture_is_sanitized_session_bound_and_native_first(self) -> None:
         config = self.consumer / ".hive/config/harness.toml"
         config.write_text(
             config.read_text(encoding="utf-8").replace(
@@ -1216,9 +1011,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertNotIn("/private/", persisted)
 
         sensor_log = self.work_root / "claude-sensor.log"
-        enforced, enforced_result = self.invoke(
+        evaluated, enforced_result = self.invoke(
             "usage",
-            "enforce",
+            "check",
             "--target",
             str(self.consumer),
             "--session-id",
@@ -1232,17 +1027,17 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             },
         )
         self.assert_result(
-            enforced,
+            evaluated,
             enforced_result,
             action="CheckUsage",
-            exit_code=3,
-            status="blocked",
-            code="hive.usage-limited",
+            exit_code=0,
+            status="success",
+            code="hive.usage-allowed",
         )
-        self.assertEqual(enforced_result["data"]["selected_window"], "session")
-        self.assertFalse(sensor_log.exists(), "native limited must not call CodexBar")
+        self.assertEqual(enforced_result["data"]["auto"]["block"]["window"], "session")
+        self.assertFalse(sensor_log.exists(), "a native reading must not call CodexBar")
 
-    def test_antigravity_capture_blocks_low_pool_without_fallback_or_raw_identity(self) -> None:
+    def test_antigravity_capture_reports_a_low_pool_without_fallback_or_raw_identity(self) -> None:
         config = self.consumer / ".hive/config/harness.toml"
         config.write_text(config.read_text(encoding="utf-8").replace(
             'primary_host = "codex"', 'primary_host = "antigravity"'), encoding="utf-8")
@@ -1265,12 +1060,13 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         for secret in [RAW_ACCOUNT, payload["conversation_id"], "/private/"]:
             self.assertNotIn(secret, persisted)
         sensor_log = self.work_root / "antigravity-fallback.log"
-        process, result = self.invoke("usage", "enforce", "--target", str(self.consumer),
+        process, result = self.invoke("usage", "check", "--target", str(self.consumer),
             "--session-id", payload["conversation_id"], "--process-id", "991",
             "--account-digest", ACCOUNT_DIGEST, sensor_case="allow",
             extra_environment={"FAKE_CODEXBAR_LOG": str(sensor_log), "FAKE_CODEXBAR_PROVIDER": "antigravity"})
-        self.assert_result(process, result, action="CheckUsage", exit_code=3,
-            status="blocked", code="hive.usage-limited")
+        self.assert_result(process, result, action="CheckUsage", exit_code=0,
+            status="success", code="hive.usage-allowed")
+        self.assertEqual(result["data"]["auto"]["allowed_slots"], 0)
         self.assertFalse(sensor_log.exists())
         before = capture_path.read_bytes()
         del payload["quota"]["3p-weekly"]
@@ -1320,6 +1116,44 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assert_result(process, result, action="RelayUsage", exit_code=3,
             status="blocked", code="hive.usage-relay-session-mismatch")
 
+    def test_unmeasurable_terminal_authorizes_automatic_work_with_one_notice(self) -> None:
+        # OV170-246 (D6): the command runs in the session's own shell and no source sent a value.
+        config = self.consumer / ".hive/config/harness.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                'primary_host = "codex"', 'primary_host = "claude"'
+            ),
+            encoding="utf-8",
+        )
+        user_root = self.work_root / "unmeasurable-user"
+        setup = user_root / ".hive/config/user-setup.yml"
+        setup.parent.mkdir(parents=True)
+        setup.write_text(
+            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n"
+            "profile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\n"
+            "skills:\n  mode: individual\n  selected:\n    - user-setup\nusage_monitor:\n  enabled: true\n"
+            "  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+            encoding="utf-8",
+        )
+        arguments = ("usage", "authorize", "--kind", "slot", "--task-id", "work-1", "--host",
+            "claude", "--target", str(self.consumer), "--session-id", "terminal-session",
+            "--process-id", "77", "--user-root", str(user_root))
+        shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "terminal-session"}
+        # OV170-329: the desktop app does not wait for a relay either.
+        process, result = self.invoke(*arguments,
+            extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
+        self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=0,
+            status="success", code="hive.usage-automatic-authorized")
+        self.assertEqual(result["data"]["report_label"], "usage unconfirmed")
+        self.assertNotIn("unmeasured_notice", result["data"])
+        for index in range(2):
+            process, result = self.invoke(*arguments,
+                extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "cli"})
+            self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=0,
+                status="success", code="hive.usage-automatic-authorized")
+            self.assertEqual(result["data"]["permit"]["measurement_trust"], "unmeasured")
+            self.assertEqual("unmeasured_notice" in result["data"], index == 0, result)
+
     def test_antigravity_native_unsupported_never_uses_codexbar(self) -> None:
         # Google's Antigravity terms prohibit third-party tools such as CodexBar from
         # accessing Antigravity, so only its own statusLine callback counts.
@@ -1334,7 +1168,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         sensor_log = self.work_root / "antigravity-sensor.log"
         process, result = self.invoke(
             "usage",
-            "enforce",
+            "check",
             "--target",
             str(self.consumer),
             "--session-id",
@@ -1362,182 +1196,43 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertNotEqual(process.returncode, 0, result)
         self.assertIn("Antigravity terms", json.dumps(result))
 
-    def test_enforce_rechecks_a_latched_marker_and_blocks_quota_increase(
-        self,
-    ) -> None:
+    def test_um_1_no_measured_value_blocks_a_request_and_each_request_measures_again(self) -> None:
         sensor_log = self.work_root / "sensor.log"
-        arguments = (
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "session-limited",
-            "--process-id",
-            "902",
-            "--account-digest",
-            ACCOUNT_DIGEST,
-        )
-        first, first_result = self.invoke(
-            *arguments,
-            sensor_case="threshold",
-            extra_environment={"FAKE_CODEXBAR_LOG": str(sensor_log)},
-        )
-        self.assert_result(
-            first,
-            first_result,
-            action="CheckUsage",
-            exit_code=3,
-            status="blocked",
-            code="hive.usage-limited",
-        )
-        self.assertEqual(first_result["data"]["selected_window"], "session")
-        self.assertEqual(len(sensor_log.read_text(encoding="utf-8").splitlines()), 2)
-        marker_path = self.consumer / first_result["changed_paths"][0]
-        marker = json.loads(marker_path.read_text(encoding="utf-8"))
-        self.assertEqual(marker["host_scope"], "codex")
-        self.assertEqual(marker["process_id"], 902)
-        self.assertEqual(marker["decision"], "halted")
-        self.assertEqual(marker["schema_version"], 2)
-        self.assertEqual(marker["threshold_remaining_percent"], 10)
-        self.assertEqual(marker["revision"], 1)
-        self.assertNotIn(RAW_ACCOUNT, marker_path.read_text(encoding="utf-8"))
-
-        repeated, repeated_result = self.invoke(
-            *arguments,
-            sensor_case="allow",
-            extra_environment={"FAKE_CODEXBAR_LOG": str(sensor_log)},
-        )
-        self.assert_result(
-            repeated,
-            repeated_result,
-            action="CheckUsage",
-            exit_code=3,
-            status="blocked",
-            code="hive.usage-reset",
-        )
-        self.assertEqual(len(sensor_log.read_text(encoding="utf-8").splitlines()), 4)
-        self.assertEqual(json.loads(marker_path.read_text(encoding="utf-8"))["decision"], "usage-reset")
-
-        # A fresh request can proceed without acknowledging or disabling protection.
-        resumed, resumed_result = self.invoke(*arguments, sensor_case="allow",
-            extra_environment={"FAKE_CODEXBAR_LOG": str(sensor_log)})
-        self.assertEqual(resumed.returncode, 0, resumed.stderr)
-        self.assertEqual(resumed_result["code"], "hive.usage-allowed")
-        self.assertEqual(json.loads(marker_path.read_text(encoding="utf-8"))["decision"], "observed")
-        self.assertEqual(len(sensor_log.read_text(encoding="utf-8").splitlines()), 6)
-        restarted = list(arguments)
-        restarted[restarted.index("--process-id") + 1] = "915"
-        process, result = self.invoke(*restarted, sensor_case="allow")
-        self.assertEqual(process.returncode, 0, process.stderr)
-        self.assertEqual(result["code"], "hive.usage-allowed")
-        limited_again, limited_result = self.invoke(*restarted, sensor_case="threshold")
-        self.assertEqual(limited_again.returncode, 3)
-        self.assertEqual(limited_result["code"], "hive.usage-limited")
-
-    def test_reset_comparison_reestablishes_baseline_after_process_change_or_expiry(self) -> None:
-        for stale in ("process-changed", "expired"):
-            with self.subTest(stale=stale):
-                arguments = ["usage", "enforce", "--target", str(self.consumer),
-                             "--session-id", "stale-reset-" + stale, "--process-id", "902"]
-                first, result = self.invoke(*arguments, sensor_case="allow")
-                self.assertEqual(first.returncode, 0, first.stderr)
-                marker_path = self.consumer / result["changed_paths"][0]
-                if stale == "process-changed":
-                    arguments[-1] = "915"
+        arguments = ("usage", "check", "--target", str(self.consumer), "--session-id", "session-low",
+                     "--process-id", "902", "--account-digest", ACCOUNT_DIGEST)
+        for index, (case, reason) in enumerate((
+            ("threshold", "hive.usage-auto-weekly-floor"),
+            ("zero", "hive.usage-auto-exhausted"),
+            ("weekly-zero-session-high", "hive.usage-auto-exhausted"),
+            ("allow", None),
+            ("remaining-increase", None),
+        ), 1):
+            with self.subTest(case=case):
+                before = snapshot_tree(self.consumer)
+                process, result = self.invoke(*arguments, sensor_case=case,
+                                              extra_environment={"FAKE_CODEXBAR_LOG": str(sensor_log)})
+                self.assert_result(process, result, action="CheckUsage", exit_code=0,
+                                   status="success", code="hive.usage-allowed")
+                self.assertEqual(len(sensor_log.read_text(encoding="utf-8").splitlines()), index * 2)
+                auto = result["data"]["auto"]
+                if reason:
+                    self.assertEqual(auto["reason_code"], reason)
+                    self.assertEqual(auto["allowed_slots"], 0)
                 else:
-                    marker = json.loads(marker_path.read_bytes())
-                    marker["measured_at"] -= 120
-                    for snapshot in marker["snapshots"]:
-                        snapshot["measured_at_unix_seconds"] -= 120
-                        snapshot["expires_at_unix_seconds"] -= 120
-                    marker_path.write_text(json.dumps(marker), encoding="utf-8")
-                fresh, result = self.invoke(*arguments, sensor_case="remaining-increase")
-                self.assertEqual(fresh.returncode, 0, result)
-                self.assertEqual(result["code"], "hive.usage-allowed")
-                self.assertTrue(result["data"]["quota_reset_guard_enabled"])
-                self.assertEqual(json.loads(marker_path.read_bytes())["decision"], "observed")
-                for sensor_case, code in (("threshold", "hive.usage-limited"),
-                                          ("zero", "hive.usage-quota-exhausted")):
-                    blocked, result = self.invoke(*arguments, sensor_case=sensor_case)
-                    self.assertEqual(blocked.returncode, 3, blocked.stderr)
-                    self.assertEqual(result["code"], code)
+                    self.assertIsNone(auto["block"])
+                self.assertEqual(result["changed_paths"], [])
+                self.assertEqual(snapshot_tree(self.consumer), before)
 
-    def test_first_resume_does_not_repeat_a_reset_already_handled_by_the_monitor(self) -> None:
-        arguments = ("usage", "enforce", "--target", str(self.consumer), "--session-id", "handled-reset", "--process-id", "902")
-        first, result = self.invoke(*arguments, sensor_case="allow")
-        self.assertEqual(first.returncode, 0, first.stderr)
-        marker_path = self.consumer / result["changed_paths"][0]
-        before_reset = marker_path.read_bytes()
-        refill, result = self.invoke(*arguments, sensor_case="remaining-increase")
-        self.assertEqual(refill.returncode, 3, refill.stderr)
-        marker = json.loads(marker_path.read_text(encoding="utf-8"))
-        monitor = self.consumer / ".hive/runtime/usage-monitor/state.json"
-        monitor.parent.mkdir(parents=True, exist_ok=True)
-        monitor.write_text(json.dumps({"schema_version": 2, "generation": 1,
-            "baseline": marker["snapshots"], "last_reset_dispatched_at": marker["measured_at"],
-            "last_success": marker["measured_at"], "heartbeat": marker["measured_at"], "incident": None}), encoding="utf-8")
-        marker_path.write_bytes(before_reset)  # A different observer still has the old baseline.
-        resumed, result = self.invoke(*arguments, sensor_case="remaining-increase")
-        self.assertEqual(resumed.returncode, 0, resumed.stderr)
-        self.assertEqual(result["code"], "hive.usage-allowed")
-        limited, result = self.invoke(*arguments, sensor_case="threshold")
-        self.assertEqual(limited.returncode, 3, limited.stderr)
-        self.assertEqual(result["code"], "hive.usage-limited")
-
-    def test_reset_only_opt_out_preserves_threshold_and_is_bound_to_session_process(self) -> None:
-        binding = ("--target", str(self.consumer), "--session-id", "reset-only",
-                   "--process-id", "902")
-        config_before = (self.consumer / ".hive/config/harness.toml").read_bytes()
-        first, _ = self.invoke("usage", "enforce", *binding, sensor_case="allow")
-        self.assertEqual(first.returncode, 0, first.stderr)
-        disabled, result = self.invoke("usage", "session", *binding,
-            "--action", "disable-reset-guard", "--confirm-reset-guard-disable")
-        self.assertEqual(disabled.returncode, 0, disabled.stderr)
-        self.assertTrue(result["data"]["guard_enabled"])
-        self.assertFalse(result["data"]["quota_reset_guard_enabled"])
-        self.assertFalse(result["data"]["authorizes_dispatch"])
-        self.assertTrue(result["data"]["session_recheck_required"])
-        increased, result = self.invoke("usage", "enforce", *binding,
-                                        sensor_case="remaining-increase")
-        self.assertEqual(increased.returncode, 0, increased.stderr)
-        self.assertEqual(result["code"], "hive.usage-allowed")
-        self.assertFalse(result["data"]["quota_reset_guard_enabled"])
-        self.assertEqual((self.consumer / ".hive/config/harness.toml").read_bytes(), config_before)
-        for variant in (binding, (*binding[:-1], "903"),
-                        ("--target", str(self.consumer), "--session-id", "other", "--process-id", "902")):
-            shown, status = self.invoke("usage", "status", *variant)
-            self.assertEqual(shown.returncode, 0, shown.stderr)
-            self.assertTrue(status["data"]["guard_enabled"])
-            self.assertEqual(status["data"]["quota_reset_guard_enabled"], variant != binding)
-        for case, code in (("threshold", "hive.usage-limited"), ("malformed", "hive.usage-unknown")):
-            stopped, result = self.invoke("usage", "enforce", *binding, sensor_case=case)
-            self.assertEqual(stopped.returncode, 3, stopped.stderr)
-            self.assertEqual(result["code"], code)
-        allowed, _ = self.invoke("usage", "enforce", *binding, sensor_case="allow")
-        self.assertEqual(allowed.returncode, 0, allowed.stderr)
-        enabled, result = self.invoke("usage", "session", *binding, "--action", "enable-reset-guard")
-        self.assertEqual(enabled.returncode, 0, enabled.stderr)
-        self.assertTrue(result["data"]["quota_reset_guard_enabled"])
-        self.invoke("usage", "enforce", *binding, sensor_case="allow")
-        reset, result = self.invoke("usage", "enforce", *binding, sensor_case="remaining-increase")
-        self.assertEqual(reset.returncode, 3, reset.stderr)
-        self.assertEqual(result["code"], "hive.usage-reset")
-        changed, result = self.invoke("usage", "session", *binding,
-            "--action", "disable-reset-guard", "--confirm-reset-guard-disable")
-        self.assertEqual(changed.returncode, 0, changed.stderr)
-        self.assertTrue(result["data"]["guard_enabled"])
-        self.assertFalse(result["data"]["quota_reset_guard_enabled"])
-
-    def test_reset_only_confirmation_cannot_disable_the_whole_guard(self) -> None:
-        binding = ("--target", str(self.consumer), "--session-id", "reset-consent",
+    def test_removed_stop_options_are_refused_without_a_change(self) -> None:
+        binding = ("--target", str(self.consumer), "--session-id", "removed-options",
                    "--process-id", "902")
         before = snapshot_tree(self.consumer)
         for arguments in (
-            ("--action", "disable-reset-guard"),
-            ("--action", "disable-reset-guard", "--confirm-session-disable"),
+            ("--action", "disable-reset-guard", "--confirm-reset-guard-disable"),
+            ("--action", "enable-reset-guard"),
+            ("--action", "disable-zero-quota-guard", "--confirm-zero-quota-guard-disable"),
+            ("--action", "enable-zero-quota-guard"),
             ("--action", "disable", "--confirm-reset-guard-disable"),
-            ("--action", "enable", "--confirm-reset-guard-disable"),
         ):
             with self.subTest(arguments=arguments):
                 refused, result = self.invoke("usage", "session", *binding, *arguments)
@@ -1545,128 +1240,34 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 self.assertEqual(result["changed_paths"], [])
                 self.assertEqual(snapshot_tree(self.consumer), before)
 
-    def test_ordinary_disable_keeps_zero_guard_until_separate_opt_out(self) -> None:
-        latched, latched_result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "session-bypass",
-            "--process-id",
-            "903",
-            sensor_case="threshold",
-        )
-        self.assertEqual(latched.returncode, 3, latched.stderr)
-        self.assertEqual(latched_result["code"], "hive.usage-limited")
-        disabled, _ = self.invoke(
-            "usage",
-            "session",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "session-bypass",
-            "--process-id",
-            "903",
-            "--action",
-            "disable",
-            "--confirm-session-disable",
-        )
-        self.assertEqual(disabled.returncode, 0, disabled.stderr)
-
-        empty_path = self.work_root / "empty-path"
-        empty_path.mkdir()
+    def test_a_switched_off_session_is_not_measured_until_it_is_switched_on(self) -> None:
         binding = ("--target", str(self.consumer), "--session-id", "session-bypass", "--process-id", "903")
-        unknown, unknown_result = self.invoke("usage", "enforce", *binding,
-                                             extra_environment={"PATH": str(empty_path)})
-        # A session opt-out turns a missing measurement into a non-blocking result without a halt.
-        self.assertEqual(unknown.returncode, 0, unknown_result)
-        self.assertTrue(unknown_result["data"]["zero_quota_guard_enabled"])
-        self.assertEqual(unknown_result["code"], "hive.usage-session-bypassed")
-        self.assertFalse(unknown_result["data"]["observation_available"])
-        self.assertFalse(any("halt" in path for path in unknown_result["changed_paths"]))
-        opted_out, opt_out_result = self.invoke("usage", "session", *binding,
-            "--action", "disable-zero-quota-guard", "--confirm-zero-quota-guard-disable")
-        self.assertEqual(opted_out.returncode, 0, opt_out_result)
-        bypassed, bypassed_result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "session-bypass",
-            "--process-id",
-            "903",
-            extra_environment={"PATH": str(empty_path)},
-        )
-        self.assert_result(
-            bypassed,
-            bypassed_result,
-            action="CheckUsage",
-            exit_code=0,
-            status="success",
-            code="hive.usage-session-bypassed",
-        )
-        self.assert_preflight_only(bypassed_result)
-
-        enabled, _ = self.invoke(
-            "usage",
-            "session",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "session-bypass",
-            "--process-id",
-            "903",
-            "--action",
-            "enable",
-        )
+        sensor_log = self.work_root / "bypass-sensor.log"
+        log = {"FAKE_CODEXBAR_LOG": str(sensor_log)}
+        disabled, _ = self.invoke("usage", "session", *binding, "--action", "disable",
+                                  "--confirm-session-disable")
+        self.assertEqual(disabled.returncode, 0, disabled.stderr)
+        for case in ("zero", "allow", "malformed"):
+            process, result = self.invoke("usage", "check", *binding, sensor_case=case,
+                                          extra_environment=log)
+            self.assert_result(process, result, action="CheckUsage", exit_code=0,
+                               status="success", code="hive.usage-session-bypassed")
+            self.assert_preflight_only(result)
+        self.assertFalse(sensor_log.exists())
+        enabled, _ = self.invoke("usage", "session", *binding, "--action", "enable")
         self.assertEqual(enabled.returncode, 0, enabled.stderr)
-        # The non-blocking unknown kept the latched measurement as the reset baseline, so the
-        # first recheck reports the increase once; the next request rechecks normally.
-        reset, reset_result = self.invoke("usage", "enforce", *binding, sensor_case="allow")
-        self.assertEqual(reset.returncode, 3, reset_result)
-        self.assertEqual(reset_result["code"], "hive.usage-reset")
-        blocked, blocked_result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "session-bypass",
-            "--process-id",
-            "903",
-            sensor_case="allow",
-        )
-        self.assertEqual(blocked.returncode, 0, blocked.stderr)
-        self.assertEqual(blocked_result["code"], "hive.usage-allowed")
-        self.assertFalse(blocked_result["data"]["zero_quota_guard_enabled"])
-
-    def test_zero_quota_overrides_session_disable_and_cannot_be_acknowledged(self) -> None:
-        binding = ("--target", str(self.consumer), "--session-id", "zero-bypass", "--process-id", "907")
-        disabled, _ = self.invoke("usage", "session", *binding, "--action", "disable", "--confirm-session-disable")
-        self.assertEqual(disabled.returncode, 0)
-        for case in ("zero", "weekly-zero-session-high"):
-            process, result = self.invoke("usage", "enforce", *binding, sensor_case=case)
-            self.assertEqual(process.returncode, 3, result)
-            self.assertEqual(result["code"], "hive.usage-quota-exhausted")
-            self.assertTrue(result["data"]["zero_quota_guard_enabled"])
-            self.assertFalse(result["data"]["guard_enabled"])
-            self.assertFalse(result["data"]["active_turn_interruption_verified"])
-            halted, status = self.invoke("usage", "status", *binding)
-            self.assertEqual(halted.returncode, 3, status)
-            rejected, _ = self.invoke("usage", "session", *binding, "--action", "acknowledge-reset", "--confirm-reset", status["data"]["halt_digest"])
-            self.assertNotEqual(rejected.returncode, 0)
-        restored, result = self.invoke("usage", "enforce", *binding, sensor_case="one-window-low")
-        self.assertEqual(restored.returncode, 0, result)
+        process, result = self.invoke("usage", "check", *binding, sensor_case="allow",
+                                      extra_environment=log)
+        self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(result["code"], "hive.usage-allowed")
+        self.assertTrue(sensor_log.exists())
 
-    def test_enforce_uses_weekly_only_as_fallback_and_supports_unique_account(
+    def test_enforce_uses_weekly_only_as_fallback(
         self,
     ) -> None:
         process, result = self.invoke(
             "usage",
-            "enforce",
+            "check",
             "--target",
             str(self.consumer),
             "--session-id",
@@ -1680,136 +1281,20 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertEqual(result["data"]["selected_window"], "weekly")
         self.assert_preflight_only(result)
 
-        duplicate, duplicate_result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "ambiguous-account",
-            "--process-id",
-            "905",
-            sensor_case="duplicate-account",
-        )
-        self.assertEqual(duplicate.returncode, 3, duplicate.stderr)
-        self.assertEqual(duplicate_result["code"], "hive.usage-unknown")
-        self.assertEqual(duplicate_result["data"]["selected_window"], "unknown")
-
-    def test_unknown_sensor_state_is_latched_without_raw_payload(self) -> None:
-        process, result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            "unknown",
-            "--process-id",
-            "906",
-            "--account-digest",
-            ACCOUNT_DIGEST,
-            sensor_case="malformed",
-        )
-        self.assertEqual(process.returncode, 3, process.stderr)
-        self.assertEqual(result["code"], "hive.usage-unknown")
-        marker = (self.consumer / result["changed_paths"][0]).read_text(
-            encoding="utf-8"
-        )
-        self.assertNotIn(RAW_ACCOUNT, marker)
-        self.assertNotIn("{not-json", marker)
-        self.assertEqual(json.loads(marker)["decision"], "usage-unknown")
-
-    def test_enforce_rejects_malformed_oversized_and_symlink_halt_markers(
-        self,
-    ) -> None:
-        session_id = "hostile-marker"
-        digest = hashlib.sha256(b"codex\0" + session_id.encode()).hexdigest()
-        marker = (
-            self.consumer
-            / ".hive/runtime/usage-guard/sessions"
-            / digest
-            / "halt.json"
-        )
-        marker.parent.mkdir(parents=True)
-        invalid_evidence = (
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "host_scope": "codex",
-                    "session_id_digest": "sha256:" + digest,
-                    "process_id": 907,
-                    "decision": "halted",
-                    "selected_window": "session",
-                    "threshold_remaining_percent": 10,
-                    "measured_at": 1_750_000_000,
-                    "evidence_digest": "raw-provider-payload",
-                    "revision": 1,
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            )
-            + "\n"
-        ).encode()
-        marker.write_bytes(b"{not-json\n")
-        recovered, recovered_result = self.invoke(
-            "usage",
-            "enforce",
-            "--target",
-            str(self.consumer),
-            "--session-id",
-            session_id,
-            "--process-id",
-            "907",
-            sensor_case="allow",
-        )
-        self.assert_result(
-            recovered,
-            recovered_result,
-            action="CheckUsage",
-            exit_code=0,
-            status="success",
-            code="hive.usage-allowed",
-        )
-        self.assertEqual(json.loads(marker.read_text(encoding="utf-8"))["decision"], "observed")
-        self.assertTrue(recovered_result["data"]["quota_reset_guard_baseline_updated"])
-        self.assertNotIn("{not-json", marker.read_text(encoding="utf-8"))
-
-        for payload in (b"x" * (16 * 1024 + 1), invalid_evidence):
-            with self.subTest(size=len(payload)):
-                marker.write_bytes(payload)
-                process, result = self.invoke(
-                    "usage",
-                    "enforce",
-                    "--target",
-                    str(self.consumer),
-                    "--session-id",
-                    session_id,
-                    "--process-id",
-                    "907",
-                    sensor_case="allow",
-                )
-                self.assertEqual(process.returncode, 3, process.stderr)
-                self.assertEqual(result["code"], "hive.usage-control-blocked")
-                self.assertEqual(marker.read_bytes(), payload)
-
-        if os.name != "nt":
-            outside = self.work_root / "outside-marker"
-            outside.write_bytes(b"user-owned\n")
-            marker.unlink()
-            marker.symlink_to(outside)
-            process, result = self.invoke(
-                "usage",
-                "enforce",
-                "--target",
-                str(self.consumer),
-                "--session-id",
-                session_id,
-                "--process-id",
-                "907",
-                sensor_case="allow",
-            )
-            self.assertEqual(process.returncode, 3, process.stderr)
-            self.assertEqual(result["code"], "hive.usage-control-blocked")
-            self.assertEqual(outside.read_bytes(), b"user-owned\n")
+    def test_um_3_an_invalid_measurement_warns_without_raw_payload_or_a_block(self) -> None:
+        for case in ("malformed", "duplicate-account"):
+            with self.subTest(case=case):
+                process, result = self.invoke("usage", "check", "--target", str(self.consumer),
+                                              "--session-id", "unknown", "--process-id", "906",
+                                              sensor_case=case)
+                self.assert_result(process, result, action="CheckUsage", exit_code=0,
+                                   status="success", code="hive.usage-observation-warning")
+                self.assertNotIn(RAW_ACCOUNT, process.stdout)
+                self.assertNotIn("{not-json", process.stdout)
+                self.assertNotIn("discord_notification", result["data"])
+                # OV170-329: a damaged value is unknown usage and holds nothing back.
+                self.assertEqual(result["data"]["auto"]["allowed_slots"], 3)
+                self.assertEqual(result["data"]["auto"]["unmeasurable"], "no-host-value")
 
     def test_host_scope_changes_session_digest_and_wrong_fallback_provider_fails_closed(
         self,
@@ -1822,7 +1307,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         sensor_log = self.work_root / "unused-sensor.log"
         process, result = self.invoke(
             "usage",
-            "enforce",
+            "check",
             "--target",
             str(self.consumer),
             "--session-id",
@@ -1863,7 +1348,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
 
         process, result = self.invoke(
             "usage",
-            "enforce",
+            "check",
             "--target",
             str(self.consumer),
             "--session-id",

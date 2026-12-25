@@ -24,7 +24,7 @@ use hive_core::autonomous_loop::{
 };
 use hive_core::roster::Roster;
 use hive_core::sha256_digest;
-use hive_core::usage_guard::auto::{AutoDecision, AutoState, AutoWindow, FloorSource};
+use hive_core::usage_policy::auto::{AutoDecision, AutoState, AutoWindow, FloorSource};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -92,7 +92,7 @@ decision_channel.allowed_user_ids is optional too: without it, the people saved 
 hive discord register answer; with nobody saved, ask reports users-not-configured and
 never calls Discord.
 
-No answer in time (saved in setup as usage_guard.discord.no_reply_mode):
+No answer in time (saved in setup as usage_monitor.discord.no_reply_mode):
   auto (default)  the agent that starts the loop chooses per loop with
                   decision_channel.on_timeout: \"pause\" for important or irreversible
                   decisions, \"independent-work\" otherwise (absent = independent-work).
@@ -112,9 +112,8 @@ work.
 
 Usage-floor pause: a loop stopped at the usage floor resumes only after the blocked limits
 reset. Three floors apply and the strictest one wins: the loop budget's usage_floor_percent
-(every limit), the auto weekly floor (long limits) and a project threshold (in auto it
-raises the weekly floor; in hard-cap it raises the stop threshold on every limit). The
-pause names the floor it met (usage_pause.binding_floor). status shows usage_resume: the
+(every limit), the weekly floor (long limits; the stricter of the auto floor and your weekly
+threshold) and a project threshold, which raises the weekly floor. The pause names the floor it met (usage_pause.binding_floor). status shows usage_resume: the
 target time is the latest reset among the limits at or under their floor; after it, every
 fresh reading must be at or above min(floor + 5, 100) and the weekly limit must be read.
 Readings come only from Hive's usage monitor (Aither). resume without --decision resumes a
@@ -122,7 +121,7 @@ ready pause and sends one Discord loop notice. A loop a person stopped, one that
 budget or stop condition, and one past budget.deadline_unix_seconds never resume. Paused
 time does not count toward max_wall_seconds.
 
-Reset wait (auto mode): when a continued event finds auto answering wait-reset, no
+Reset wait: when a continued event finds auto answering wait-reset, no
 iteration starts and the loop pauses with usage_pause.reason auto-wait-reset until the
 5-hour limit's reset time. It resumes only when that time has passed, a fresh reading
 confirms the reset (the official recovery signal first, otherwise a new reset time) and auto
@@ -928,7 +927,7 @@ fn user_root_of(options: &[(&str, &str)]) -> Option<PathBuf> {
 #[cfg(test)]
 thread_local! {
     /// Tests set the loop's usage policy directly instead of writing a user setup.
-    static TEST_POLICY: std::cell::RefCell<Option<Result<Option<crate::usage_control::LoopUsagePolicy>, String>>> =
+    static TEST_POLICY: std::cell::RefCell<Option<Result<Option<crate::usage_control::AutoView>, String>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -937,7 +936,7 @@ fn usage_policy(
     target: &PinnedTarget,
     options: &[(&str, &str)],
     host: &str,
-) -> Result<Option<crate::usage_control::LoopUsagePolicy>, String> {
+) -> Result<Option<crate::usage_control::AutoView>, String> {
     #[cfg(test)]
     if let Some(policy) = TEST_POLICY.with(|policy| policy.borrow().clone()) {
         return policy;
@@ -949,31 +948,23 @@ fn usage_policy(
 /// The floors a loop applies, the loop budget's first (design "한도 길이와 세 가지 하한").
 fn loop_floors(
     input: &LoopInput,
-    policy: Option<&crate::usage_control::LoopUsagePolicy>,
+    policy: Option<&crate::usage_control::AutoView>,
 ) -> Vec<LoopFloor> {
     let mut floors = vec![LoopFloor::loop_budget(input.budget.usage_floor_percent)];
-    let Some(policy) = policy else {
+    let Some(view) = policy else {
         return floors;
     };
-    if let Some(view) = &policy.auto {
-        floors.push(LoopFloor {
-            kind: FloorKind::WeeklyFloor,
-            percent: view.settings.weekly_floor_percent,
-            long_only: true,
-        });
-        if view.floor.source == FloorSource::Project {
-            floors.push(LoopFloor {
-                kind: FloorKind::ProjectThreshold,
-                percent: view.floor.percent,
-                long_only: true,
-            });
-        }
-    }
-    if let Some(percent) = policy.hard_cap_project {
+    let raised = view.floor.source == FloorSource::Project;
+    floors.push(LoopFloor {
+        kind: FloorKind::WeeklyFloor,
+        percent: if raised { view.auto_floor } else { view.floor }.percent,
+        long_only: true,
+    });
+    if raised {
         floors.push(LoopFloor {
             kind: FloorKind::ProjectThreshold,
-            percent,
-            long_only: false,
+            percent: view.floor.percent,
+            long_only: true,
         });
     }
     floors
@@ -1006,7 +997,7 @@ fn other_floor_hit(
 /// The `auto` answer for `host` from the usage monitor's fresh readings. The monitor keeps the
 /// window name, so `session` counts as 5 hours and `weekly` as one week.
 fn auto_decision(
-    view: &crate::usage_control::ModeView,
+    view: &crate::usage_control::AutoView,
     host: &str,
     readings: &[UsageReading],
     now: u64,
@@ -1032,27 +1023,23 @@ fn auto_decision(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    hive_core::usage_guard::auto::evaluate_auto(&windows, &[], now, &view.settings, view.floor)
+    view.judge(&windows, &[], now)
         .map_err(|unknown| format!("the auto state cannot be computed ({})", unknown.cause()))
 }
 
 /// The fresh `auto` answer a reset-wait resume needs (design: the new state must not be
 /// `wait-reset` or a block).
 fn auto_gate(
-    policy: Result<Option<crate::usage_control::LoopUsagePolicy>, String>,
+    policy: Result<Option<crate::usage_control::AutoView>, String>,
     host: &str,
     readings: &[UsageReading],
     now: u64,
 ) -> AutoGate {
     let view = match policy {
         Err(reason) => return AutoGate::Unknown(reason),
-        // `hard-cap` (or the guard switched off) has no reset wait to keep.
-        Ok(None | Some(crate::usage_control::LoopUsagePolicy { auto: None, .. })) => {
-            return AutoGate::Clear
-        }
-        Ok(Some(crate::usage_control::LoopUsagePolicy {
-            auto: Some(view), ..
-        })) => view,
+        // With the check switched off there is no reset wait to keep.
+        Ok(None) => return AutoGate::Clear,
+        Ok(Some(view)) => view,
     };
     match auto_decision(&view, host, readings, now) {
         Err(reason) => AutoGate::Unknown(reason),
@@ -1136,15 +1123,12 @@ fn reset_wait(
     if !matches!(run.status, LoopStatus::Running) {
         return Ok(None);
     }
-    let Ok(Some(policy)) = usage_policy(target, options, host) else {
-        return Ok(None);
-    };
-    let Some(view) = &policy.auto else {
+    let Ok(Some(view)) = usage_policy(target, options, host) else {
         return Ok(None);
     };
     let now = now();
     let readings = usage_readings(options);
-    let Ok(decision) = auto_decision(view, host, &readings, now) else {
+    let Ok(decision) = auto_decision(&view, host, &readings, now) else {
         return Ok(None);
     };
     let (AutoState::WaitReset, Some(wait)) = (decision.state, decision.wait.as_ref()) else {
@@ -1154,7 +1138,7 @@ fn reset_wait(
         host,
         window: &wait.window,
         until: wait.until_unix_seconds,
-        floors: loop_floors(input, Some(&policy)),
+        floors: loop_floors(input, Some(&view)),
     };
     if let Err(reason) = run.pause_for_reset(input, reset, now) {
         // The deadline comes first (or the loop cannot wait): nothing changes and no iteration
@@ -1232,12 +1216,12 @@ fn readings_at(user_root: &Path, now: u64) -> Vec<UsageReading> {
                         // A limit without a reported reset time has none (OV170-177).
                         resets_at: unsigned(&snapshot["resets_at_unix_seconds"]).filter(|at| {
                             i64::try_from(*at).ok()
-                                != Some(hive_core::usage_guard::UNKNOWN_RESET_UNIX_SECONDS)
+                                != Some(hive_core::usage_policy::UNKNOWN_RESET_UNIX_SECONDS)
                         }),
                         // An unreadable signal is never read as "no signal": it stays unknown.
                         recovery_signal: snapshot.get("recovery_signal").map(|value| {
                             serde_json::from_value(value.clone())
-                                .unwrap_or(hive_core::usage_guard::RecoverySignal::Unknown)
+                                .unwrap_or(hive_core::usage_policy::RecoverySignal::Unknown)
                         }),
                     })
             })
@@ -1593,7 +1577,7 @@ mod review_fix_tests {
 
     #[test]
     fn monitor_readings_carry_the_official_recovery_signal() {
-        use hive_core::usage_guard::RecoverySignal;
+        use hive_core::usage_policy::RecoverySignal;
         let user = tempfile::tempdir().unwrap();
         let state = user.path().join(".hive/runtime/usage-monitor");
         std::fs::create_dir_all(&state).unwrap();

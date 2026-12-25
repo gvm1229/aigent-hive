@@ -44,7 +44,7 @@ release policy.
 
 ## Product workflow decisions
 
-`usage-guard`·`ship`·`amend-directive`와 폐기 source route의 상세 정본:
+`usage-monitor`·`ship`·`amend-directive`와 폐기 source route의 상세 정본:
 [`docs/skills.md`](../../skills.md)·[`ADR-0012`](../../decisions/ADR-0012-global-onboarding-shared-index.md).
 
 ## Checklist

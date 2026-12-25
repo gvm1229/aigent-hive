@@ -153,6 +153,9 @@ pub struct Request<'a> {
     /// The session's own model, when the host cannot name a model for a new agent and the
     /// agent would inherit it.
     pub session_model: Option<&'a str>,
+    /// The one review right before a stable release, the only agent besides the commanding
+    /// session that may inherit a tier 1 model. Read for `advisor` only.
+    pub pre_stable_review: bool,
 }
 
 fn effort_rank(effort: &str) -> Option<usize> {
@@ -281,6 +284,7 @@ pub fn select(
         role,
         difficulty,
         session_model,
+        pre_stable_review,
     } = request;
     if !ROLES.contains(&role) {
         return refuse("hive.model-role-unknown", format!("unknown role {role}"));
@@ -301,6 +305,10 @@ pub fn select(
 
     if let Some(session) = session_model {
         note_prohibited(session, &mut notices);
+        let tier_one_allowed = role == "orchestrator" || (role == "advisor" && pre_stable_review);
+        if let (false, Some(table), Some(host_table)) = (tier_one_allowed, table, host_table) {
+            refuse_top_tier(table, host_table, &policy, role, difficulty, session)?;
+        }
         return inherit(host_table, &policy, role, difficulty, session, notices);
     }
 
@@ -453,6 +461,68 @@ impl PolicyNames {
     }
 }
 
+/// The tier only the commanding session runs on.
+const TOP_TIER: u8 = 1;
+
+/// The table entry a session model ID names. Hosts also report an ID with a bracketed suffix
+/// (`model[1m]`) or in the host's `id_template` form (`model-effort`).
+fn session_entry<'t>(host: &'t HostTable, session: &str) -> Option<&'t HostModel> {
+    let id = session.split('[').next().unwrap_or(session).trim();
+    host.models.iter().find(|model| {
+        let templated = host.id_template.as_ref().is_some_and(|template| {
+            EFFORTS.iter().any(|effort| {
+                template
+                    .replace("{model}", &model.model)
+                    .replace("{effort}", effort)
+                    .eq_ignore_ascii_case(id)
+            })
+        });
+        templated
+            || ModelPolicy::names(model)
+                .iter()
+                .flatten()
+                .any(|name| name.eq_ignore_ascii_case(id))
+    })
+}
+
+/// No agent but the commanding session inherits a tier 1 model (OV170-312). The refusal names
+/// the table's model below tier 1 for the role, to set at launch instead.
+fn refuse_top_tier(
+    table: &ModelTable,
+    host_table: &HostTable,
+    policy: &ModelPolicy,
+    role: &str,
+    difficulty: Option<&str>,
+    session: &str,
+) -> Result<(), Refusal> {
+    if session_entry(host_table, session).is_none_or(|model| model.tier != TOP_TIER) {
+        return Ok(());
+    }
+    let mut tier = table.roles[role].tier;
+    if let Some(row) = difficulty.and_then(|d| table.difficulty.get(d)) {
+        tier = tier.saturating_add(row.tier_shift);
+    }
+    tier = tier.max(policy.max_tier.unwrap_or(0)).max(TOP_TIER + 1);
+    let candidates: Vec<&HostModel> = host_table
+        .models
+        .iter()
+        .filter(|m| m.tier > TOP_TIER && policy.permits(m) && !is_prohibited_model(&m.model))
+        .collect();
+    let instead = match pick(&candidates, tier, &mut Vec::new()) {
+        Some(model) => format!(
+            "use {} (tier {}) instead, on a start route that sets the model",
+            model.model, model.tier
+        ),
+        None => "no model below tier 1 is allowed, so start nothing and tell the user".to_owned(),
+    };
+    refuse(
+        "hive.model-inherit-top-tier",
+        format!(
+            "the session model {session} is tier 1 and only the commanding session runs on tier 1; for {role} {instead}"
+        ),
+    )
+}
+
 /// Inheriting the session model is allowed only inside the policy.
 fn inherit(
     host_table: Option<&HostTable>,
@@ -462,8 +532,7 @@ fn inherit(
     session: &str,
     mut notices: Vec<String>,
 ) -> Result<Answer, Refusal> {
-    let listed =
-        host_table.and_then(|h| h.models.iter().find(|m| PolicyNames::matches(m, session)));
+    let listed = host_table.and_then(|h| session_entry(h, session));
     let allowed = if let Some(model) = listed {
         policy.permits(model)
     } else {

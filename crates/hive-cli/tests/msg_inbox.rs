@@ -1,7 +1,9 @@
 //! Process-level checks for `hive msg`: separate processes race for one claim, and the
 //! human inbox labels another session's text as data. No host or provider is involved.
+mod support;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 struct Project {
     _root: tempfile::TempDir,
@@ -28,7 +30,7 @@ fn project(language: &str) -> Project {
 }
 
 fn hive(project: &Project, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(arguments)
         .arg("--target")
         .arg(&project.target)
@@ -83,7 +85,7 @@ fn msg_concurrent_processes_claim_exactly_once() {
     let id = send(&project, "one consumer only");
     let children: Vec<_> = (0..6)
         .map(|_| {
-            Command::new(env!("CARGO_BIN_EXE_hive"))
+            support::hive()
                 .args([
                     "msg", "claim", "--id", &id, "--role", "artemis", "--output", "json",
                 ])
@@ -144,7 +146,7 @@ fn msg_human_inbox_shows_injection_text_as_labelled_data() {
 
 fn run_hook(project: &Project, binding: &str, stdin: &str) -> Output {
     use std::io::Write;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hive"))
+    let mut child = support::hive()
         .args([
             "msg",
             "hook",
@@ -241,7 +243,7 @@ fn msg_hook_process_exits_zero_with_one_json_document_and_no_stderr() {
 }
 
 fn hive_clock(project: &Project, arguments: &[&str], test_clock: bool) -> serde_json::Value {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hive"));
+    let mut command = support::hive();
     command
         .args(arguments)
         .args(["--output", "json"])
@@ -329,7 +331,7 @@ fn msg_concurrent_processes_respect_max_workers() {
     let children: Vec<_> = (0..8)
         .map(|index| {
             let id = if index % 2 == 0 { &first } else { &second };
-            Command::new(env!("CARGO_BIN_EXE_hive"))
+            support::hive()
                 .args([
                     "msg", "claim", "--id", id, "--role", "artemis", "--output", "json",
                 ])

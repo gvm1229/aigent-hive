@@ -4,8 +4,9 @@
 use super::super::auto_mode::tests::{
     arguments, capture, capture_aged, fixture, now, Fixture, SESSION,
 };
-use super::super::{enforce, relay};
+use super::super::{check, relay};
 use super::*;
+use crate::usage_tools::reading;
 use std::fs;
 
 const HEALTHY: &[(&str, u32, f64, u64)] =
@@ -76,69 +77,76 @@ fn owner<'a>(
 fn set_stop_percent(fixture: &Fixture, percent: u8) {
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["usage_guard"]["stop_remaining_percent"] = json!(percent);
+    config["usage_monitor"]["threshold_remaining_percent"] = json!(percent);
     fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
 }
 
-/// Plan test 49: with no measurement, every automatic kind is refused by this one function and
-/// no permit exists, while the same request typed by the user only warns. No automatic path
-/// passes on `hive.usage-observation-warning`. A Claude session's fix is a fresh relay.
+/// UM-3 and OV170-329: without a measurement a typed request warns, and every automatic kind goes
+/// on with a permit that says usage is unconfirmed.
 #[test]
-fn forty_nine_every_kind_refuses_a_missing_measurement_in_both_modes() {
-    for mode in ["auto", "hard-cap"] {
-        let fixture = fixture(Some(mode), None);
-        let direct = enforce(&arguments(&fixture)).unwrap();
-        assert_eq!(direct.code, "hive.usage-observation-warning", "{mode}");
-        for kind in AutomaticKind::ALL {
-            let code = refusal_code(authorize(&fixture, kind, "work-1"));
-            assert_eq!(code, relay::RELAY_REQUIRED, "{mode} {}", kind.as_str());
-        }
-        assert_eq!(permits(&fixture), 0, "{mode}");
+fn forty_nine_a_missing_measurement_holds_no_kind_back() {
+    let fixture = fixture(None);
+    let direct = check(&arguments(&fixture)).unwrap();
+    assert_eq!(direct.code, "hive.usage-observation-warning");
+    for kind in AutomaticKind::ALL {
+        unconfirmed(&authorize(&fixture, kind, "work-1").unwrap());
     }
+    assert_eq!(permits(&fixture), AutomaticKind::ALL.len());
 }
 
-/// Plan tests 33 and 59 with OV170-172: while the mode question waits, the paths that existed
-/// before 0.17.0 keep warn-and-continue; the new paths are refused.
+fn unconfirmed(answer: &AutomaticAuthorization) {
+    let permit = answer.permit.as_ref().unwrap();
+    assert_eq!(permit.usage_code, "hive.usage-observation-warning");
+    assert_eq!(permit.measurement_trust.as_deref(), Some("unmeasured"));
+    assert_eq!(permit.report_label.as_deref(), Some("usage unconfirmed"));
+    assert_eq!(permit.allowed_slots, Some(3));
+}
+
+/// UM-2: every automatic kind is refused at a threshold, and none gets a permit.
 #[test]
-fn pending_question_keeps_old_paths_and_refuses_new_ones() {
-    let fixture = fixture(None, None);
-    for kind in AutomaticKind::ALL {
-        let answer = authorize(&fixture, kind, "work-1");
-        match kind {
-            AutomaticKind::RunResume | AutomaticKind::LoopIteration | AutomaticKind::Lane => {
-                let answer = answer.unwrap();
-                assert_eq!(
-                    answer.preflight.result.code,
-                    "hive.usage-observation-warning"
-                );
-                assert_eq!(
-                    answer.permit.unwrap().usage_code,
-                    "hive.usage-observation-warning"
-                );
-            }
-            _ => assert_eq!(refusal_code(answer), relay::RELAY_REQUIRED, "{kind:?}"),
+fn um_2_every_kind_is_refused_at_a_threshold() {
+    let fixture = fixture(None);
+    for (windows, code) in [
+        (
+            [("session", 300, 20.0, 120), ("weekly", 10_080, 80.0, 120)],
+            "hive.usage-auto-threshold",
+        ),
+        (
+            [("session", 300, 80.0, 120), ("weekly", 10_080, 20.0, 120)],
+            "hive.usage-auto-weekly-floor",
+        ),
+    ] {
+        capture(fixture.project.path(), &windows);
+        for kind in AutomaticKind::ALL {
+            assert_eq!(refusal_code(authorize(&fixture, kind, "work-1")), code);
         }
     }
+    assert_eq!(permits(&fixture), 0);
 }
 
 /// Plan test 50: a typed request's pass is not a permit for the work it hands on. The
-/// delegation is checked again when it starts and refused once the measurement is old.
+/// delegation is checked again when it starts, by the measurement of that moment.
 #[test]
 fn fifty_a_typed_request_pass_never_covers_its_delegation() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     capture(fixture.project.path(), HEALTHY);
-    let direct = enforce(&arguments(&fixture)).unwrap();
+    let direct = check(&arguments(&fixture)).unwrap();
     assert_eq!(direct.code, "hive.usage-allowed");
     assert_eq!(permits(&fixture), 0, "a typed request issues no permit");
     let first = authorize(&fixture, AutomaticKind::Delegation, "handoff-1").unwrap();
     assert!(first.permit.is_some());
     assert_eq!(permits(&fixture), 1);
     capture_aged(fixture.project.path(), HEALTHY, 121);
-    let direct = enforce(&arguments(&fixture)).unwrap();
+    let direct = check(&arguments(&fixture)).unwrap();
     assert_eq!(direct.code, "hive.usage-observation-warning");
+    unconfirmed(&authorize(&fixture, AutomaticKind::Delegation, "handoff-2").unwrap());
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 80.0, 120), ("weekly", 10_080, 3.0, 120)],
+    );
     assert_eq!(
-        refusal_code(authorize(&fixture, AutomaticKind::Delegation, "handoff-2")),
-        relay::RELAY_REQUIRED
+        refusal_code(authorize(&fixture, AutomaticKind::Delegation, "handoff-3")),
+        "hive.usage-auto-weekly-floor"
     );
 }
 
@@ -146,7 +154,7 @@ fn fifty_a_typed_request_pass_never_covers_its_delegation() {
 /// 60 seconds and under the same policy.
 #[test]
 fn fifty_one_reuse_policy_change_expiry_and_other_sessions_are_refused() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let user = fixture.user.path().to_path_buf();
     capture(fixture.project.path(), HEALTHY);
     let answer = authorize(&fixture, AutomaticKind::Slot, "task-a").unwrap();
@@ -209,43 +217,37 @@ fn fifty_one_reuse_policy_change_expiry_and_other_sessions_are_refused() {
     );
 }
 
-/// Plan test 71: a relay 121 seconds old, no relay, and another process's relay are refused.
-/// A fresh relay of the own session passes with at most the relayed slot ceiling.
+/// Plan test 71, changed by OV170-329: no relay is unknown usage and holds nothing back. A relay
+/// too old for its own session, or of another process, still judges as the user's newest reading
+/// for 15 minutes, with the trust of a relay.
 #[test]
-fn seventy_one_relay_age_absence_and_other_sessions_are_refused() {
-    let fixture = fixture(Some("auto"), None);
+fn seventy_one_relay_age_absence_and_other_processes() {
+    let fixture = fixture(None);
     let user = fixture.user.path().to_path_buf();
     let project = fixture.project.path();
-    assert_eq!(
-        refusal_code(authorize(&fixture, AutomaticKind::Scheduled, "wake-1")),
-        relay::RELAY_REQUIRED
-    );
+    unconfirmed(&authorize(&fixture, AutomaticKind::Scheduled, "wake-1").unwrap());
     let recorded = relay::relay_answer_for_test(project, &user, SESSION, 1, (10, 10), now() - 121);
     assert_eq!(recorded.exit_code, 0, "{}", recorded.message);
-    assert_eq!(
-        refusal_code(authorize(&fixture, AutomaticKind::Slot, "slot-1")),
-        relay::RELAY_REQUIRED
-    );
+    let relayed = |answer: AutomaticAuthorization| {
+        let permit = answer.permit.unwrap();
+        assert_eq!(permit.usage_code, "hive.usage-allowed");
+        assert_eq!(permit.measurement_trust.as_deref(), Some("agent-relayed"));
+    };
+    relayed(authorize(&fixture, AutomaticKind::Slot, "slot-1").unwrap());
     relay::relay_answer_for_test(project, &user, SESSION, 1, (10, 10), now());
     let answer = authorize(&fixture, AutomaticKind::Slot, "slot-1").unwrap();
     let permit = answer.permit.unwrap();
     assert_eq!(permit.measurement_trust.as_deref(), Some("agent-relayed"));
     assert!(permit.allowed_slots.is_some_and(|slots| slots <= 3));
-    // The same session from another process never reads this relay.
-    assert_eq!(
-        refusal_code(authorize_automatic_dispatch(
-            &request(&fixture, &user, AutomaticKind::Slot, "slot-2", 2),
-            |_| Ok(())
-        )),
-        relay::SESSION_MISMATCH
-    );
+    let other = request(&fixture, &user, AutomaticKind::Slot, "slot-2", 2);
+    relayed(authorize_automatic_dispatch(&other, |_| Ok(())).unwrap());
 }
 
 /// Design row "루프 시작·반복 이어가기·재개" and `hive run resume`: zero `auto` slots refuse with
 /// the `auto` code; a healthy measurement gives a permit bound to the work.
 #[test]
 fn loop_iteration_and_run_resume_follow_the_auto_answer() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     capture(
         fixture.project.path(),
         &[("session", 300, 90.0, 60), ("weekly", 10_080, 4.0, 120)],
@@ -256,8 +258,7 @@ fn loop_iteration_and_run_resume_follow_the_auto_answer() {
             "hive.usage-auto-weekly-floor"
         );
     }
-    // A fresh session: a jump from 4% to 80% left in one session is the reset guard's case.
-    let fixture = super::super::auto_mode::tests::fixture(Some("auto"), None);
+    // A refilled limit starts automatic work again in the same session.
     capture(fixture.project.path(), HEALTHY);
     let answer = authorize(&fixture, AutomaticKind::LoopIteration, "run-1:exec").unwrap();
     let permit = answer.permit.unwrap_or_else(|| {
@@ -274,7 +275,7 @@ fn loop_iteration_and_run_resume_follow_the_auto_answer() {
 /// The user's own choices stay passes and are recorded on the permit.
 #[test]
 fn a_session_opt_out_still_passes_and_is_recorded() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let session = super::super::control_session(&super::super::SessionArguments {
         target: fixture.project.path().into(),
         binding: ParsedBinding {
@@ -285,8 +286,6 @@ fn a_session_opt_out_still_passes_and_is_recorded() {
         host: Some("claude".into()),
         action: super::super::SessionAction::Disable,
         confirm_disable: true,
-        confirm_reset_guard_disable: false,
-        confirm_zero_quota_guard_disable: false,
     })
     .unwrap();
     assert_eq!(session.exit_code, 0, "{}", session.message);
@@ -300,7 +299,7 @@ fn a_session_opt_out_still_passes_and_is_recorded() {
 /// `hive usage authorize` and `consume`: blocked answers have their own code and exit 3.
 #[test]
 fn the_command_issues_and_spends_one_permit() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let base = |extra: &[&str]| {
         let mut list = extra
             .iter()
@@ -327,8 +326,15 @@ fn the_command_issues_and_spends_one_permit() {
         );
         list
     };
+    let unknown = run(&base(&[])).unwrap();
+    assert_eq!(unknown.code, AUTHORIZED);
+    assert!(unknown.message.starts_with("usage unconfirmed: "));
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 15.0, 120), ("weekly", 10_080, 80.0, 120)],
+    );
     let refused = run(&base(&[])).unwrap();
-    assert_eq!(refused.code, relay::RELAY_REQUIRED);
+    assert_eq!(refused.code, "hive.usage-auto-threshold");
     assert_eq!(refused.exit_code, 3);
     assert_eq!(refused.data.as_ref().unwrap()["started"], false);
     capture(fixture.project.path(), HEALTHY);
@@ -358,7 +364,7 @@ fn the_command_issues_and_spends_one_permit() {
 /// Old permits are removed when a new one is issued; current ones stay.
 #[test]
 fn permits_an_hour_past_expiry_are_pruned() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     capture(fixture.project.path(), HEALTHY);
     let old = authorize(&fixture, AutomaticKind::Slot, "old")
         .unwrap()
@@ -387,7 +393,7 @@ fn permits_an_hour_past_expiry_are_pruned() {
 /// session, found from the folder the tool runs in; never one of another session or kind.
 #[test]
 fn the_hook_spends_one_subagent_permit_of_its_own_session() {
-    let fixture = fixture(Some("auto"), None);
+    let fixture = fixture(None);
     let user = fixture.user.path().to_path_buf();
     capture(fixture.project.path(), HEALTHY);
     let nested = fixture.project.path().join("src/deep");
@@ -413,37 +419,12 @@ fn the_hook_spends_one_subagent_permit_of_its_own_session() {
     assert!(!spend_hook_permit(&nested, &user, "claude", SESSION, now()));
 }
 
-/// Design "실행 중 감시의 중단 요청": a session that was given an automatic permit is one the
-/// live monitor may interrupt in `auto`; a subagent permit or another session does not count.
-#[test]
-fn a_session_with_an_automatic_permit_is_marked_for_the_monitor() {
-    let fixture = fixture(Some("auto"), None);
-    capture(fixture.project.path(), HEALTHY);
-    let target = PinnedTarget::open(fixture.project.path()).unwrap();
-    let digest = session_digest("claude", SESSION, 1);
-    assert!(!session_ran_automatic(&target, &digest, now()));
-    authorize(&fixture, AutomaticKind::Subagent, "agent-1").unwrap();
-    assert!(!session_ran_automatic(&target, &digest, now()));
-    authorize(&fixture, AutomaticKind::LoopIteration, "loop-1").unwrap();
-    assert!(session_ran_automatic(&target, &digest, now()));
-    assert!(!session_ran_automatic(
-        &target,
-        &session_digest("claude", "other", 1),
-        now()
-    ));
-    assert!(!session_ran_automatic(
-        &target,
-        &digest,
-        now() + PERMIT_SECONDS + PRUNE_AFTER_SECONDS + 1
-    ));
-}
-
 /// OV170-188: every automatic kind stops below 10% free space and without a measurement, even
 /// with healthy usage, and issues no permit; at the floor it passes as before.
 #[test]
 fn the_disk_floor_refuses_every_automatic_kind() {
     use hive_core::disk_floor::DiskSpace;
-    let fixture = super::super::auto_mode::tests::fixture(Some("auto"), None);
+    let fixture = super::super::auto_mode::tests::fixture(None);
     capture(fixture.project.path(), HEALTHY);
     let space = |available_bytes| {
         Some(Ok(DiskSpace {
@@ -486,7 +467,200 @@ fn overclock_keeps_only_the_measurement_trust_limits() {
         "windows": [{"cadence": "unknown"}, {"cadence": "long"}]});
     assert_eq!(kept_cap(None, Some(&known)), None);
     assert_eq!(kept_cap(None, None), None);
+    let unmeasured = json!({"allowed_slots": 3, "unmeasurable": "no-current-value", "windows": []});
+    assert_eq!(kept_cap(None, Some(&unmeasured)), None);
     assert_eq!(kept_cap(None, Some(&unknown)), Some(2));
     assert_eq!(kept_cap(Some(1), Some(&known)), Some(1));
     assert_eq!(kept_cap(Some(1), Some(&unknown)), Some(1));
+}
+
+/// OV170-298 UG-5: the automatic check obeys the user's go-ahead and the switched-off limit for every
+/// kind with real slots; another session stays refused.
+#[test]
+fn ug_5_every_kind_passes_on_the_users_word() {
+    // The second value is old and lacks a window, but its crossing holds until the reset.
+    let past: &[(&str, u32, f64, u64)] =
+        &[("session", 300, 15.0, 120), ("weekly", 10_080, 80.0, 120)];
+    for (windows, age) in [(past, 0), (&past[..1], 600)] {
+        let fixture = fixture(None);
+        let user = fixture.user.path().to_path_buf();
+        capture_aged(fixture.project.path(), windows, age);
+        let refused = authorize(&fixture, AutomaticKind::Slot, "work-1")
+            .err()
+            .unwrap();
+        assert!(
+            refused.message().contains("hive usage monitor continue"),
+            "{}",
+            refused.message()
+        );
+        crate::usage_monitor::reminder::continue_for_test(&user, "other", false, now());
+        assert!(authorize(&fixture, AutomaticKind::Slot, "work-1").is_err());
+        crate::usage_monitor::reminder::continue_for_test(&user, SESSION, false, now());
+        for kind in AutomaticKind::ALL {
+            let permit = authorize(&fixture, kind, "work-1")
+                .unwrap()
+                .spend()
+                .unwrap();
+            assert_eq!(permit.usage_code, USER_GO_AHEAD, "{kind:?}");
+            assert_eq!(permit.allowed_slots, Some(3), "{kind:?}");
+        }
+    }
+    let fixture = fixture(None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 0.0, 120), ("weekly", 10_080, 80.0, 120)],
+    );
+    assert_eq!(
+        refusal_code(authorize(&fixture, AutomaticKind::Slot, "work-1")),
+        "hive.usage-auto-exhausted"
+    );
+    crate::user_setup::set_usage_switches(fixture.user.path(), None, Some(false)).unwrap();
+    assert!(authorize(&fixture, AutomaticKind::Slot, "work-1").is_ok());
+}
+
+/// OV170-318: a folder that is not a Hive project is judged by the user-wide threshold, the
+/// user's word lets work start there, and nothing is written into the folder.
+#[test]
+fn a_folder_that_is_not_a_project_follows_the_user_setup() {
+    let fixture = fixture(None);
+    let folder = tempfile::tempdir().unwrap();
+    let user = fixture.user.path().to_path_buf();
+    let mut asked = request(&fixture, &user, AutomaticKind::Subagent, "work-1", 1);
+    asked.target = folder.path();
+    let relayed = |used| {
+        let answer = super::super::relay_answer_for_test(
+            folder.path(),
+            &user,
+            SESSION,
+            1,
+            (used, 10),
+            now(),
+        );
+        assert_eq!(
+            answer.code, "hive.usage-relay-recorded",
+            "{}",
+            answer.message
+        );
+    };
+    relayed(90);
+    assert_eq!(
+        refusal_code(authorize_automatic_dispatch(&asked, |_| Ok(()))),
+        "hive.usage-auto-threshold"
+    );
+    crate::usage_monitor::reminder::continue_for_test(&user, SESSION, false, now());
+    let passed = authorize_automatic_dispatch(&asked, |_| Ok(())).unwrap();
+    assert_eq!(passed.spend().unwrap().usage_code, USER_GO_AHEAD);
+    assert!(!folder.path().join(".hive").exists());
+}
+
+/// OV170-318: a value the session sent from another folder counts for the folder the work is
+/// for.
+#[test]
+fn a_session_value_from_another_folder_counts() {
+    let fixture = fixture(None);
+    let elsewhere = tempfile::tempdir().unwrap();
+    unconfirmed(&authorize(&fixture, AutomaticKind::Slot, "work-1").unwrap());
+    super::super::relay_answer_for_test(
+        elsewhere.path(),
+        fixture.user.path(),
+        SESSION,
+        1,
+        (10, 10),
+        now(),
+    );
+    let permit = authorize(&fixture, AutomaticKind::Slot, "work-1")
+        .unwrap()
+        .permit;
+    assert_eq!(permit.unwrap().usage_code, "hive.usage-allowed");
+}
+
+/// OV170-318: a check that cannot start automatic work says which answer it got and what next.
+#[test]
+fn an_unusable_check_names_its_reason_and_next_step() {
+    let refused = unusable_refusal(&super::super::inactive_target_result("CheckUsage"));
+    let (code, reason) = refusal_parts(&refused).unwrap();
+    assert_eq!(code, CHECK_NOT_USABLE);
+    assert!(reason.contains("hive.usage-not-configured"), "{reason}");
+    assert!(reason.contains("not a Hive project"), "{reason}");
+    assert!(reason.contains("Next: "), "{reason}");
+}
+
+/// OV170-329: the project's own line refused, so the go-ahead lasts until that limit's reset and
+/// not only until the 5-hour one.
+#[test]
+fn a_go_ahead_covers_the_projects_own_line_until_its_reset() {
+    // The session's own value refuses, or the user-level one where it has none.
+    for own in [true, false] {
+        let fixture = fixture(Some(30));
+        let user = fixture.user.path();
+        let windows: &[(&str, u32, f64, u64)] =
+            &[("session", 300, 80.0, 60), ("weekly", 10_080, 25.0, 1_440)];
+        if own {
+            capture(fixture.project.path(), windows);
+        }
+        let stored = reading::ToolReading::new("claude", "claude-statusline", now())
+            .with_limit(Limit::FiveHour, 80.0, now() + 3_600)
+            .with_limit(Limit::Weekly, 25.0, now() + 86_400);
+        assert!(reading::write(user, &stored, now()).unwrap());
+        assert_eq!(
+            refusal_code(authorize(&fixture, AutomaticKind::Slot, "work-1")),
+            "hive.usage-auto-weekly-floor"
+        );
+        crate::usage_monitor::reminder::continue_for_test(user, SESSION, false, now());
+        let covers = |limit: Limit, after: u64| {
+            let at = now() + after;
+            session_choice::read(Some(user), SESSION, at)
+                .is_some_and(|choices| choices.lets_start(Some(limit), false, at))
+        };
+        assert!(covers(Limit::Weekly, 0) && covers(Limit::Weekly, 7_200));
+        assert!(!covers(Limit::FiveHour, 7_200), "only the refusing limit");
+        assert!(!covers(Limit::Weekly, 86_500), "the reset ends it");
+    }
+}
+
+/// OV170-329: a refill ends the go-ahead for that limit as its reset would. The next crossing asks
+/// again, and a new go-ahead counts.
+#[test]
+fn a_refill_ends_the_go_ahead_for_its_limit() {
+    let fixture = fixture(None);
+    let user = fixture.user.path();
+    let (start, reset) = (now(), now() + 4 * 3_600);
+    let relay = |used: (u8, u8), step: u64| {
+        let at = start - 60 + step;
+        let relayed = super::super::relay_answer_until_for_test(
+            fixture.project.path(),
+            user,
+            SESSION,
+            1,
+            used,
+            (at, reset),
+        );
+        assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+    };
+    let go = || crate::usage_monitor::reminder::continue_for_test(user, SESSION, false, now());
+    let ask = || authorize(&fixture, AutomaticKind::Slot, "work-1");
+    // Weekly, then the 5-hour limit: `(used before, used after the refill, refusal)`.
+    for (index, (low, code)) in [
+        ((10, 97), "hive.usage-auto-weekly-floor"),
+        ((90, 10), "hive.usage-auto-threshold"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let step = index as u64 * 10;
+        relay(low, step);
+        assert_eq!(refusal_code(ask()), code);
+        go();
+        assert!(ask().is_ok(), "{code}");
+        // A little more use keeps it; the refill and the next crossing do not.
+        relay((low.0 + 1, low.1 + 1), step + 1);
+        assert!(ask().is_ok(), "{code}");
+        relay((0, 0), step + 2);
+        assert!(ask().is_ok(), "{code}: full again");
+        relay(low, step + 3);
+        assert_eq!(refusal_code(ask()), code, "asked again");
+        go();
+        assert!(ask().is_ok(), "{code}: a new go-ahead");
+        relay((0, 0), step + 4);
+    }
 }

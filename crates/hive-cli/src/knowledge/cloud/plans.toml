@@ -1,0 +1,90 @@
+# Prices and limits of the cloud services Hive can sync with. Hive never spends the user's
+# money (ADR-0034): this table only feeds messages, limits and the sync rule of each plan.
+# Update `checked_on` only after reading every page listed here again.
+# `sync`: "free" = no cost, "spend-cap" = only with a confirmed spending limit, "never".
+checked_on = "2026-12-24"
+
+[[provider]]
+id = "neon"
+name = "Neon"
+pricing_url = "https://neon.com/pricing"
+billing_url = "https://console.neon.tech/app/billing"
+
+[[provider.plan]]
+id = "free"
+name = "Free"
+sync = "free"
+db_bytes = 1_000_000_000
+price_ko = "0원. 한도를 넘으면 청구 없이 멈춤"
+price_en = "$0. It stops at the limit and is not billed"
+
+[[provider.plan]]
+id = "launch"
+name = "Launch"
+sync = "never"
+price_ko = "기본요금 없이 쓴 만큼. 저장 1GB당 월 $0.35, 계산 CU시간당 $0.106"
+price_en = "No base fee, billed by use: $0.35 per GB a month and $0.106 per CU-hour"
+
+[[provider.plan]]
+id = "scale"
+name = "Scale"
+sync = "never"
+price_ko = "기본요금 없이 쓴 만큼. 저장 1GB당 월 $0.35, 계산 CU시간당 $0.222"
+price_en = "No base fee, billed by use: $0.35 per GB a month and $0.222 per CU-hour"
+
+[[provider]]
+id = "mongodb"
+name = "MongoDB Atlas"
+pricing_url = "https://www.mongodb.com/pricing"
+billing_url = "https://cloud.mongodb.com/"
+
+[[provider.plan]]
+id = "M0"
+name = "M0"
+sync = "free"
+db_bytes = 500_000_000
+price_ko = "0원"
+price_en = "$0"
+
+[[provider.plan]]
+id = "FLEX"
+name = "Flex"
+sync = "never"
+price_ko = "쓴 만큼. 시간당 $0.01부터 월 최대 $30"
+price_en = "Billed by use, from $0.01 an hour up to $30 a month"
+
+[[provider.plan]]
+id = "M10"
+name = "M10"
+sync = "never"
+price_ko = "시간당 $0.08부터, 월 약 $57부터"
+price_en = "From $0.08 an hour, about $57 a month"
+
+[[provider]]
+id = "supabase"
+name = "Supabase"
+pricing_url = "https://supabase.com/pricing"
+billing_url = "https://supabase.com/dashboard/org/_/billing"
+
+[[provider.plan]]
+id = "free"
+name = "Free"
+sync = "free"
+db_bytes = 500_000_000
+price_ko = "0원. 한도를 넘으면 청구 없이 기능 제한"
+price_en = "$0. Over the limit, features are restricted and nothing is billed"
+
+[[provider.plan]]
+id = "pro"
+name = "Pro"
+sync = "spend-cap"
+db_bytes = 8_000_000_000
+price_ko = "월 $25부터, 추가 프로젝트마다 월 약 $10부터"
+price_en = "From $25 a month, plus about $10 a month for each extra project"
+
+[[provider.plan]]
+id = "team"
+name = "Team·Enterprise"
+sync = "never"
+price_ko = "월 $599부터"
+price_en = "From $599 a month"

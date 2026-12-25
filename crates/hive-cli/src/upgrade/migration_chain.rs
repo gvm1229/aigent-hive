@@ -23,7 +23,7 @@ struct Link {
     apply: fn(&str) -> Result<Option<String>, String>,
 }
 
-const LINKS: [Link; 2] = [
+const LINKS: [Link; 4] = [
     // `hive update` (user roster) and the project upgrade (project roster) both call it.
     Link {
         kind: "roster",
@@ -42,6 +42,27 @@ const LINKS: [Link; 2] = [
         extension: "json",
         apply: migrate_saved_answers,
     },
+    // Every `hive update` and the first ordinary command (`first_run::rename_usage_settings`).
+    Link {
+        kind: "user-setup",
+        from: 2,
+        to: 3,
+        function: "hive_core::usage_name_migration::stored_user_setup",
+        extension: "json",
+        apply: hive_core::usage_name_migration::stored_user_setup,
+    },
+    // Read this way until the project upgrade renders the file again; the format stays v1.
+    Link {
+        kind: "project-harness",
+        from: 1,
+        to: 1,
+        function: "hive_core::usage_name_migration::project_harness",
+        extension: "toml",
+        apply: |text| {
+            let current = hive_core::usage_name_migration::project_harness(text);
+            Ok((current != text).then(|| current.into_owned()))
+        },
+    },
 ];
 
 /// Adjacent versions `(kind, from)` that no rewrite joins: both stay as written and this Hive
@@ -50,7 +71,7 @@ const KEPT_AS_WRITTEN: [(&str, u64, &str); 5] = [
     (
         "user-setup",
         1,
-        "no command rewrites a v1 file by itself (ADR-0031: the first run lists it with an AI agent prompt, hive migration old-formats; test_mixed_version_root_converts_once_and_keeps_newer_files); the next hive setup --scope user apply writes v2 from the answers it reads",
+        "no command rewrites a v1 file by itself (ADR-0031: the first run lists it with an AI agent prompt, hive migration old-formats; test_mixed_version_root_converts_once_and_keeps_newer_files); the next hive setup --scope user apply writes v3 from the answers it reads",
     ),
     (
         "roster",

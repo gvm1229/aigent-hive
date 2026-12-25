@@ -17,7 +17,7 @@
 
 <!-- AIGENT-HIVE:PUBLIC-STABLE version=0.16.1 release-date=2026-11-26 -->
 
-Hive: 지금 쓰는 AI 코딩 앱에 같은 설정, 프로젝트 지식, Skill 선택, 사용량 보호, 안전한 업데이트 제공.
+Hive: 지금 쓰는 AI 코딩 앱에 같은 설정, 프로젝트 지식, Skill 선택, 사용량 모니터, 안전한 업데이트 제공.
 모델 회사 API 키 요청·API 호출·앱의 모델 실행 대체 없음.
 
 현재 stable `0.16.1`. 버전별 변경 내용은 [GitHub Releases](https://github.com/gvm1229/aigent-hive/releases) 참고.
@@ -91,7 +91,8 @@ an optional third-party Skill.
 ## 업데이트
 
 대화형 터미널에서 `hive update` 실행. 새 버전 확인, 정확한 갱신 내용 표시, 승인 뒤에만 설치.
-거절·입력 종료·비대화형 실행은 설치 변경 없음. 승인 없는 업데이트 없음, 바꾸기 전 설정과 바뀔 파일을
+거절·입력 종료·`--confirm` 없는 비대화형 실행은 설치 변경 없음. AI 앱이 대신 갱신할 때는 사용자 승인 뒤
+`hive update --non-interactive --confirm` 실행. 답을 기다리며 멈추는 일 없음. 승인 없는 업데이트 없음, 바꾸기 전 설정과 바뀔 파일을
 `~/hive-backups`에 복사.
 
 명령 결과는 읽기 쉬운 한국어·영어. 프로그램이 결과를 읽을 때만 `--output json` 추가.
@@ -122,23 +123,28 @@ hive knowledge import --user-root $env:USERPROFILE --bundle "$env:USERPROFILE\Do
 hive knowledge import --user-root $env:USERPROFILE --bundle "$env:USERPROFILE\Downloads\hive.hivekb" --apply
 ```
 
-## Automatic dispatch safeguard
+## 사용량 모니터
 
-자동 작업자 실행은 꺼져 있고 이 버전에는 켜는 방법 없음. 사용량 보호를 켜면 새 자동 실행 직전에
-아래 사전 확인 실행. 이 확인만으로 실행 승인 없음. 일반 응답과 수동 작업에는 미적용:
+요금제 사용량을 재고, 기준 도달과 초기화를 알리고, 지금 큰 작업을 해도 좋은지 추천. 진행 중인 세션과
+직접 시킨 일은 남은 0%에서도 계속. 보류 대상은 Hive가 스스로 시작하는 새 자동 작업뿐:
 
-```console
-hive usage enforce --target <project> --session-id <id> --process-id <pid> --output json
-```
-
-사용량 보호 방식은 둘. 새 설치의 기본인 `auto`(자동 조절)는 남은 양과 초기화 시각을 보고 자동으로 도는
-작업의 수와 크기를 정하고, 초기화가 가까우면 기다리며, 주간 한도의 마지막 5%는 자동 작업에서 제외.
-직접 시킨 일은 한 줄 안내 뒤 계속. `hard-cap`(고정 하한)은 정한 남은 비율(기본 20%)에서 멈춤.
-0.17.0 전에 만든 설정은 고를 때까지 `hard-cap` 유지:
+- 정한 남은 비율(기본 20%) 이하
+- 주간 한도의 마지막 5%
+- 초기화 직전
 
 ```console
-hive usage-guard set --mode auto
+hive usage monitor status
+hive usage monitor set --tool claude --limit weekly --threshold 20
 ```
+
+자동 작업자 실행은 꺼져 있고 이 버전에는 켜는 방법 없음. 아래 명령은 새 자동 작업 직전의 사용량 확인용이며
+이 확인만으로 실행 승인 없음:
+
+```console
+hive usage check --target <project> --session-id <id> --process-id <pid> --output json
+```
+
+돈이 나가지 않게 하는 확실한 방법은 각 AI 앱 계정의 유료 사용 끄기.
 
 ## Gemini Antigravity 지원 범위
 

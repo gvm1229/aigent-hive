@@ -48,7 +48,7 @@ pub(super) fn validate_scope(
         || handoff
             .replacement
             .answers
-            .pointer("/usage_guard/midway/enabled")
+            .pointer("/usage_monitor/midway/enabled")
             != Some(&json!(false))
     {
         return Err(SetupError::Conflict(
@@ -61,21 +61,21 @@ pub(super) fn validate_scope(
 
 fn unchanged_choices(old: &SetupProgress, new: &SetupProgress) -> Result<(), SetupError> {
     if old.monitor_start.is_none()
-        || old.answers.pointer("/usage_guard/midway/enabled") != Some(&json!(true))
+        || old.answers.pointer("/usage_monitor/midway/enabled") != Some(&json!(true))
     {
         return Err(SetupError::Conflict(
             "monitor setup has no pending activation to withdraw".into(),
         ));
     }
     let mut desired = old.answers.clone();
-    desired["usage_guard"]["midway"]["enabled"] = json!(false);
+    desired["usage_monitor"]["midway"]["enabled"] = json!(false);
     let mut replacement = new.answers.clone();
     for answers in [&mut desired, &mut replacement] {
         if let Some(records) = answers
             .get_mut("preference_decisions")
             .and_then(Value::as_object_mut)
         {
-            records.remove("/usage_guard/midway/enabled");
+            records.remove("/usage_monitor/midway/enabled");
         }
     }
     if desired != replacement {
@@ -269,7 +269,7 @@ mod tests {
             let (root, store, old, mut handoff) = fixture();
             match change {
                 "enabled" => {
-                    handoff.replacement.answers["usage_guard"]["midway"]["enabled"] = json!(true);
+                    handoff.replacement.answers["usage_monitor"]["midway"]["enabled"] = json!(true);
                 }
                 "scope" => {
                     handoff.binding.path_digest = hive_core::sha256_digest(b"outside-target");
@@ -316,8 +316,8 @@ mod tests {
     ) {
         let root = tempfile::tempdir().unwrap();
         let mut answers = user_setup::setup_engine::default_answers(Some(InterfaceLanguage::En));
-        answers["usage_guard"]["enforcement_enabled"] = json!(true);
-        answers["usage_guard"]["midway"]["enabled"] = json!(true);
+        answers["usage_monitor"]["monitor_enabled"] = json!(true);
+        answers["usage_monitor"]["midway"]["enabled"] = json!(true);
         let config =
             user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
@@ -333,7 +333,7 @@ mod tests {
         old.phase = ProgressPhase::Applying;
         store.save(&store.load().unwrap(), &old).unwrap();
         store.record_applying(&old).unwrap();
-        answers["usage_guard"]["midway"]["enabled"] = json!(false);
+        answers["usage_monitor"]["midway"]["enabled"] = json!(false);
         let mut replacement = store.new_progress("file-apply".into(), answers).unwrap();
         replacement.phase = ProgressPhase::Applying;
         let handoff = MonitorHandoff {

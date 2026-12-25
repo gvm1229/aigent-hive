@@ -9,7 +9,7 @@ summary: "A fresh session resumes from canonical criteria, events, receipts, rol
 tags: [recovery, run]
 aliases: ["Fresh-session resume"]
 sources:
-  - "repo:docs/architecture/run-lifecycle.md#sha256:0726ec849ebde6fe4c98ab6429a22d09c5ac11c808698ebc5ebc23c9ebf16619"
+  - "repo:docs/architecture/run-lifecycle.md#sha256:7ec7b847c2f24ae58c5e8f7a6b88821903e996cc150f37d6c9759935a4e75595"
 links: [automatic-dispatch-guard, role-state]
 reviewed_revision: "git:a86bb5bc4aa01c9823fa670e83cb538b9f031cbf"
 status: active

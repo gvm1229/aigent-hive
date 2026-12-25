@@ -18,7 +18,7 @@ Hive 세부:
 
 - Prefix 정규화 뒤 고유 Skill 이름 약 19개
 - Global·plugin·source projection 사이 중복 entry 18개
-- `hive-prompt-refine`와 `hive-usage-guard` 각 3개 노출
+- `hive-prompt-refine`와 `hive-usage-monitor` 각 3개 노출
 - 전체 설명 문자의 약 45%를 차지하는 Hive entry
 - 250K context의 2%에 해당하는 약 5K token metadata 한도 추정
 
@@ -48,7 +48,7 @@ Hive 세부:
    - update, migrate, judge package, checkpoint·resume, role handoff,
      project upgrade, knowledge maintenance·promotion
 4. 자동 routing 최소 집합
-   - setup, usage guard, prompt refine intent, simple question 경계
+   - setup, usage monitor, prompt refine intent, simple question 경계
    - 설치 상태와 implicit context injection의 분리
 5. 설명 metadata 압축
    - Trigger와 negative boundary 중심

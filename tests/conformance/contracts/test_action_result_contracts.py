@@ -37,6 +37,7 @@ EXPECTED_ACTIONS = {
     "ConfigurePolicyHooks",
     "ReviewPolicyCandidate",
     "UnknownAction",
+    "ProtectRealUserFolder",
     "SetupHarness",
     "SetupHiveUser",
     "DescribeHiveUserSetup",
@@ -67,6 +68,8 @@ EXPECTED_ACTIONS = {
     "CaptureUsage",
     "RelayUsage",
     "CheckUsageRelay",
+    "AuthorizeAutomaticWork",
+    "ConsumeUsagePermit",
     "InstallUsageFallback",
     "AnswerSimpleQuestion",
     "RefinePrompt",
@@ -88,6 +91,10 @@ EXPECTED_ACTIONS = {
     "RememberKnowledge",
     "RetrieveKnowledge",
     "PlanKnowledgeOptimization",
+    "ConnectCloudKnowledge",
+    "ShowCloudKnowledge",
+    "SyncCloudKnowledge",
+    "DisconnectCloudKnowledge",
     "AuthorizeConfidentialKnowledge",
     "MapKnowledgeCollection",
     "RefreshKnowledge",
@@ -104,6 +111,8 @@ EXPECTED_ACTIONS = {
     "UpdateProjectHarness",
     "ValidateProjectUpgrade",
     "RecoverProjectUpgrade",
+    "RepairProjectUpgrade",
+    "RepairUserUpdate",
     "BeginSession",
     "CheckSession",
     "UpdateSession",
@@ -186,6 +195,8 @@ class ActionResultActionTests(unittest.TestCase):
     def test_v09_source_actions_are_exactly_represented(self) -> None:
         knowledge = KNOWLEDGE_SOURCE.read_text(encoding="utf-8")
         knowledge += KNOWLEDGE_SOURCE.with_name("vector.rs").read_text(encoding="utf-8")
+        cloud = KNOWLEDGE_SOURCE.with_suffix("") / "cloud/command.rs"
+        knowledge += cloud.read_text(encoding="utf-8")
         loop = LOOP_SOURCE.read_text(encoding="utf-8")
         knowledge_actions = set(
             re.findall(r'"([A-Z][A-Za-z]*Knowledge[A-Za-z]*)"', knowledge)

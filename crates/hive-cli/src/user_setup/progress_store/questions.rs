@@ -62,6 +62,21 @@ pub(super) fn validate_bindings(
     Ok(())
 }
 
+/// Questions about stopping work, asked by earlier versions and removed with ADR-0032. An answer
+/// to one of them in an unfinished draft is dropped; it never blocks the rest of the draft.
+const RETIRED: [&str; 10] = [
+    "usage-mode",
+    "usage-host-desktop-stop-codex",
+    "usage-preflight-reset",
+    "usage-preflight-zero-quota",
+    "usage-preflight-failure",
+    "usage-midway-threshold",
+    "usage-midway-reset",
+    "usage-midway-zero-quota",
+    "usage-midway-failure",
+    "monitor-popup",
+];
+
 /// Whether the draft answered a question that the current catalog no longer asks. Per-app
 /// questions are expanded from templates, so they count as current while their template exists.
 pub(super) fn removed_question(
@@ -70,7 +85,9 @@ pub(super) fn removed_question(
 ) -> Result<bool, SetupError> {
     let current = capture(scope)?;
     Ok(progress.answered_questions.keys().any(|id| {
-        !current.contains_key(id) && !crate::user_setup::setup_engine::expanded_question(id)
+        !current.contains_key(id)
+            && !RETIRED.contains(&id.as_str())
+            && !crate::user_setup::setup_engine::expanded_question(id)
     }))
 }
 
@@ -100,6 +117,10 @@ impl ProgressStore {
             ));
         }
         let mut progress = prior.clone();
+        for id in RETIRED {
+            progress.answered_questions.remove(id);
+            progress.question_bindings.remove(id);
+        }
         // Keep the prior definitions for answered fields. The terminal rechecks only those
         // whose meaning revision, key, input type, or current value no longer matches.
         for (id, binding) in current {
@@ -194,6 +215,9 @@ mod tests {
         assert!(after
             .answered_questions
             .contains_key("usage-host-weekly-threshold-claude"));
+        assert!(!after
+            .answered_questions
+            .contains_key("usage-host-desktop-stop-codex"));
     }
 
     #[test]

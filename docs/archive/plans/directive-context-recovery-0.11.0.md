@@ -20,7 +20,7 @@
 - [x] [DCR-005] 반복 0·1·3·5·10회와 손상·변조·예산·우회 경계 시험, 비용·의미 준수의 증거 분리
   - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:02c4b554a1692c34491a1ce1c17b53ebe52881184422df4c944cf357f7e5bd5d
 - [x] [DCR-006] 전체 회귀·test.9·실제 반복 압축의 의미 준수와 모델 사용량 수용
-  - state: complete; evidence: repo:docs/research/directive-context-host-acceptance-2026-09-27.md#sha256:670bb8023a7f655cfcc97ef67f01bf561e1b56e6a48436f760415513348f51d8
+  - state: complete; evidence: repo:docs/research/directive-context-host-acceptance-2026-09-27.md#sha256:58d39b1926a59a53388273f754b2fae0fbbe370d3ad6191a69dddaf3cf27bf9a
 
 ## 구현 선택
 

@@ -1,0 +1,46 @@
+---
+name: usage-monitor
+description: (usage-monitor) Control the installed Hive usage monitor and run its automatic-dispatch preflight; also use it to switch usage suggestions or limits off, change a threshold, or go ahead past a held start.
+---
+
+# Hive Usage Monitor
+
+Check or control only the installed Hive usage policy and the current host session binding. It never runs a model, continues a task, or owns orchestration. Details: [control reference](references/control.md); read only the named section.
+
+## Workflow
+
+1. In any folder, the user decides last. Told to go ahead past a held start, obey with *The user's go-ahead*. Suggestions or the limit off (`사용량 제안 꺼 줘`):
+   *Switching suggestions and the limit off*. A request about the background measurement, such as “백그라운드 측정을 꺼 줘”,
+   means the monitor's `disable`: *Windows midway monitor*. If unclear, ask.
+2. Otherwise classify the target: installed project harness, Hive source workspace, or
+   non-Hive folder. A non-Hive folder follows the global policy and gets no files of its own.
+   Read *Target and policy*.
+3. Run `hive usage check --help`. If unavailable, report unsupported; never reconstruct it. Take the exact current session ID and process ID
+   from the host context. Never invent, reuse, persist, or transfer a binding.
+4. Run `hive usage check` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, ordinary read-only audits, other non-dispatch manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified
+   local sensor. Read *Automatic-dispatch preflight*.
+5. Exit `0` from `check` never authorizes dispatch. Require a fresh same-binding
+   `hive run resume --dispatch-intent automatic` result with
+   `data.usage_monitor.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief.
+   Other automatic starts: `hive usage authorize` (*One automatic check*).
+   Accept only `outcome=authorized` (`evaluated=true`), `outcome=disabled` (`monitor_enabled=false`,
+   `observation_required=false`) or `outcome=observation-unavailable`. Report cause and fix; never
+   fabricate an observation or turn on a check.
+6. If native sensing is unavailable or unsupported, read [sensor fallback](references/sensors.md).
+   Never install a fallback without explicit current-action acceptance.
+7. Before any requested threshold or session control, read the control sections. Never
+   guess a percentage. Without a held start, a bare continue or urgency switches nothing off.
+8. To read `data.auto`, use *Automatic work limits*.
+9. `status` is inspection only. Treat `session_override=absent` or `stale` as enabled.
+10. Report saved thresholds, window, session state, changed path, and exact CLI code.
+    Discord receives only run title and checklist count, never raw prompts or credentials.
+
+## Boundaries
+
+- Change usage settings and bindings only through installed CLI flows; never edit them directly
+  or persist the raw session identifier.
+- Never install a fallback hook, rewrite a prompt, activate another Skill, start a watcher, spawn a
+  subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
+- It never stops a session or refuses work the user asked for; only new automatic work is held back.
+  Paid credits never replace quota; never claim it prevents spending.
+- Also: *Setup and manual inspection* and *Boundaries detail*.

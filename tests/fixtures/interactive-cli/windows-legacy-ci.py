@@ -88,7 +88,7 @@ public static class FixtureInstaller {
 from pathlib import Path
 user=Path(os.environ['HIVE_TEST_USER_ROOT']).resolve();stage=user/'.gemini/config/plugins/aigent-hive';args=sys.argv[1:]
 assert stage.resolve().is_relative_to(user)
-if args==['--version']:print('1.1.7');raise SystemExit(0)
+if args==['--version']:print('1.1.18');raise SystemExit(0)
 if args[:2]==['plugin','install']:
  source=Path(args[2]).resolve();expected=user/'.hive/marketplaces/antigravity/plugins/aigent-hive'
  assert expected.resolve().is_relative_to(user) and source.samefile(expected)
@@ -171,8 +171,8 @@ else:print('{}')
                            env=environment, capture_output=True, timeout=30)
     assert shown.returncode == 0, shown.stderr
     saved = json.loads(shown.stdout)["data"]["stored"]
-    assert saved["schema_version"] == 2 and saved["interface_language"] == "ko"
-    assert saved["selected_hosts"] == ["antigravity"] and not saved["usage_guard"]["enforcement_enabled"]
+    assert saved["schema_version"] == 3 and saved["interface_language"] == "ko"
+    assert saved["selected_hosts"] == ["antigravity"] and not saved["usage_monitor"]["monitor_enabled"]
     if prior is not None:
         assert saved["preference_decisions"]["/interface_language"] == prior["answers"]["preference_decisions"]["/interface_language"]
         state = (user / ".hive/config/setup-progress/user.yml").read_text(encoding="utf-8")

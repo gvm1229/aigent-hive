@@ -10,6 +10,7 @@ use super::{
     read_bounded_optional, read_mergeable, BaseLedger, PackageRelation, ProjectEvidence,
     ProjectResult, BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES, MAX_LOCK_BYTES, OVERRIDES_PATH,
 };
+use crate::user_setup::SelectedHost;
 use cap_std::fs::Dir;
 use hive_core::project_store::{toml_string, Contents, Home, STORED};
 use hive_core::sha256_digest;
@@ -488,7 +489,7 @@ fn has_hive(target: &Path) -> bool {
     std::fs::symlink_metadata(target.join(".hive")).is_ok_and(|meta| meta.is_dir())
 }
 
-fn git(target: &Path, arguments: &[&str]) -> Option<String> {
+pub(super) fn git(target: &Path, arguments: &[&str]) -> Option<String> {
     let output = crate::user_install::git_command()
         .arg("-C")
         .arg(target)
@@ -590,6 +591,8 @@ struct SyncArguments {
     target: PathBuf,
     mode: Mode,
     hook: Hook,
+    /// The session the start hook named on standard input.
+    session: Option<String>,
 }
 
 fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
@@ -597,6 +600,7 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
     let mut mode = Mode::Apply;
     let mut hook = Hook::None;
     let mut stdin_json = false;
+    let mut session = None;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -636,6 +640,10 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
         std::io::Read::read_to_string(&mut std::io::stdin().take(64 * 1024), &mut input)
             .map_err(|error| UpdateError::Input(error.to_string()))?;
         let value: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
+        session = value["session_id"]
+            .as_str()
+            .or_else(|| value["conversationId"].as_str())
+            .map(str::to_owned);
         target = value["cwd"]
             .as_str()
             .or_else(|| value["workspacePaths"][0].as_str())
@@ -657,7 +665,12 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
             "--check cannot run as a hook".to_owned(),
         ));
     }
-    Ok(SyncArguments { target, mode, hook })
+    Ok(SyncArguments {
+        target,
+        mode,
+        hook,
+        session,
+    })
 }
 
 use std::io::Read as _;
@@ -930,14 +943,17 @@ fn convert(
     if matches!(outcome, Err(UpdateError::RecoveryRequired(_))) {
         // A journal left by an interrupted project upgrade: finish it, then convert.
         let recovered = open_target_capability(target).and_then(|dir| super::recover(&dir));
-        if recovered.is_ok() {
-            outcome = sync_with(
-                target,
-                env!("HIVE_PACKAGE_VERSION"),
-                Some(Range::of(global)),
-                true,
-            );
+        if let Err(error) = recovered {
+            return FirstRun::Failed {
+                reason: format!("finishing the interrupted project upgrade failed: {error}"),
+            };
         }
+        outcome = sync_with(
+            target,
+            env!("HIVE_PACKAGE_VERSION"),
+            Some(Range::of(global)),
+            true,
+        );
     }
     match outcome {
         Ok(result)
@@ -971,7 +987,7 @@ fn convert(
 }
 
 /// A merge, rebase, cherry-pick or revert in progress in the project's Git repository.
-fn merge_in_progress(target: &Path) -> bool {
+pub(super) fn merge_in_progress(target: &Path) -> bool {
     git(target, &["rev-parse", "--absolute-git-dir"]).is_some_and(|git_dir| {
         let git_dir = PathBuf::from(git_dir);
         [
@@ -998,7 +1014,7 @@ const HOST_FILES: [&str; 6] = [
 
 /// Copy the project's `.hive/`, its Hive-managed files and its host files, byte for byte,
 /// before any change. Returns the backup folder.
-fn back_up_project(
+pub(super) fn back_up_project(
     target: &Path,
     managed: &[String],
     backup_root: &Path,
@@ -1113,9 +1129,9 @@ persona:
 selected_hosts: [codex]
 skills:
   mode: all
-usage_guard:
+usage_monitor:
   enabled: true
-  stop_remaining_percent: 20
+  threshold_remaining_percent: 20
   codexbar_fallback_enabled: true
   discord:
     enabled: false
@@ -1140,7 +1156,10 @@ fn default_answers(target: &Path) -> String {
 /// Render this Hive's project files into a disposable folder from the project's own answers.
 /// The render uses a disposable user root holding only a copy of the user's settings, so the
 /// disposable folder is never registered as a project.
-fn render_fresh(target: &Path, user_root: &Path) -> Result<(tempfile::TempDir, PathBuf), String> {
+pub(super) fn render_fresh(
+    target: &Path,
+    user_root: &Path,
+) -> Result<(tempfile::TempDir, PathBuf), String> {
     render_fresh_in(target, user_root, &std::env::temp_dir())
 }
 
@@ -1171,7 +1190,10 @@ fn render_fresh_in(
         .unwrap_or_else(|_| DEFAULT_USER_SETTINGS.as_bytes().to_vec());
     std::fs::write(settings.join("user-setup.yml"), user_settings)
         .map_err(|error| error.to_string())?;
-    let saved = std::fs::read(target.join(".hive/setup-answers.yml")).ok();
+    // An upgrade can stop while it holds the answers file in its claim folder (OV170-307).
+    let saved = std::fs::read(target.join(".hive/setup-answers.yml"))
+        .ok()
+        .or_else(|| super::repair::claimed_answers(target));
     let mut attempts = Vec::new();
     if let Some(saved) = saved {
         attempts.push(saved);
@@ -1221,7 +1243,7 @@ fn unstage_settings(stage: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-fn relative_files(root: &Path) -> Vec<PathBuf> {
+pub(super) fn relative_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
@@ -1313,7 +1335,7 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
 }
 
 /// A base ledger without its package binding, with its digest recomputed.
-fn untrusted_base(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn untrusted_base(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut value: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let object = value
         .as_object_mut()
@@ -1392,6 +1414,18 @@ impl Rollback {
         }
         self.folders.extend(folders);
         Ok(())
+    }
+
+    /// Keep one file's exact bytes even inside a [`NAMES_ONLY`] folder (OV170-307).
+    pub(super) fn hold(&mut self, file: &str) -> std::io::Result<()> {
+        match std::fs::read(self.target.join(file)) {
+            Ok(bytes) => {
+                self.files.insert(PathBuf::from(file), Some(bytes));
+                Ok(())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Put every covered file back to its bytes, remove files and folders added since.
@@ -1545,7 +1579,7 @@ fn record_kept_overrides(
 /// `sync_as`, with the range a project without `project.toml` takes (the first-run migration
 /// passes this Hive's range; a session start passes `None` and keeps the base's range).
 #[allow(clippy::too_many_lines)]
-fn sync_with(
+pub(super) fn sync_with(
     target: &Path,
     to_package: &str,
     range_when_missing: Option<Range>,
@@ -1866,6 +1900,9 @@ fn sync_with(
         )
         .expect("formatting a String");
     }
+    if code != "hive.project-sync-current" && super::pages::mediation_tracked(target) {
+        message.push_str(super::pages::TRACKED_NOTICE);
+    }
     if code == "hive.project-synced" {
         message.push_str("; set HIVE_PROJECT_SYNC=off to turn automatic project sync off");
     }
@@ -2112,34 +2149,60 @@ pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<Stri
     }
 }
 
-/// A usage-guard notice Discord did not receive, named once per project (OV170-053).
-///
-/// Hive no longer opens a window for the usage guard; without Discord the notice waits in the
-/// user's monitor state and this hook line tells the session about it.
-fn usage_guard_line(target: &Path) -> Option<String> {
+/// A usage monitor that is not running or cannot measure, named at every session start until it
+/// works again (#484, OV170-230).
+fn usage_monitor_line() -> Option<String> {
     let user_root = crate::user_install::resolve_user_root_path().ok()?;
     let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-    // A stopped monitor is named at every session start until it runs again (#484, OV170-230).
-    let stopped = crate::usage_monitor::stopped_monitor_line(&user_root, ko);
-    let undelivered =
-        crate::usage_monitor::undelivered_notice_line(&user_root, ko).and_then(|(key, line)| {
-            if shown_notices(target).contains(&key) {
-                return None;
-            }
-            remember_notice(target, &key);
-            Some(line)
-        });
-    match (stopped, undelivered) {
-        (Some(stopped), Some(undelivered)) => Some(format!("{stopped}\n{undelivered}")),
-        (stopped, undelivered) => stopped.or(undelivered),
-    }
+    crate::usage_monitor::stopped_monitor_line(&user_root, ko)
 }
 
-fn hook_line(target: &Path, result: &ProjectResult) -> Option<String> {
-    match (session_line(target, result), usage_guard_line(target)) {
-        (Some(project), Some(usage)) => Some(format!("{project}\n{usage}")),
-        (project, usage) => project.or(usage),
-    }
+/// The hosts the last `hive update` skipped, named at every session start until one refreshes
+/// them (OV170-260). A change in a host's own plugin copy is saved first (OV170-315).
+fn skipped_host_line() -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    crate::user_install::user_edits::host_copies::keep_at_session_start(&user_root);
+    crate::user_install::pending_host::notice(&user_root, ko)
+}
+
+/// A host program too old for a Hive feature, once per version (OV170-248).
+fn host_version_line() -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    crate::host_update::session_start(&user_root)
+}
+
+/// What to do now with the usage that is left, when that advice changed (OV170-257).
+fn usage_advice_line(hook: Hook, session: Option<&str>) -> Option<String> {
+    let host = match hook {
+        Hook::None => return None,
+        Hook::Claude => SelectedHost::Claude,
+        Hook::Codex => SelectedHost::Codex,
+        Hook::Antigravity => SelectedHost::Antigravity,
+    };
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    crate::usage_tools::session_start_line(&user_root, host, session, crate::usage_tools::now())
+}
+
+fn hook_line(
+    target: &Path,
+    result: &ProjectResult,
+    hook: Hook,
+    session: Option<&str>,
+) -> Option<String> {
+    let lines = [
+        // A stopped upgrade is named every time until an agent repairs it (OV170-306); the
+        // sync's own refusal would only repeat it with another command.
+        super::repair_notice::session_text(target).or_else(|| session_line(target, result)),
+        usage_monitor_line(),
+        usage_advice_line(hook, session),
+        skipped_host_line(),
+        host_version_line(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 pub(super) fn run(arguments: &[String]) -> ExitCode {
@@ -2177,7 +2240,15 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 json!({}),
             )),
             Hook::Antigravity => println!("{{}}"),
-            Hook::Claude | Hook::Codex => {}
+            // Codex has no workspace hook, so only this one can name a skipped or old host here.
+            Hook::Codex => {
+                let lines = [skipped_host_line(), host_version_line()];
+                let lines = lines.into_iter().flatten().collect::<Vec<_>>();
+                if !lines.is_empty() {
+                    println!("{}", session_start_output(&lines.join("\n")));
+                }
+            }
+            Hook::Claude => {}
         }
         return ExitCode::SUCCESS;
     }
@@ -2190,6 +2261,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         failed.action = ACTION;
         failed
     });
+    let mut result = result;
+    super::repair::point_to_repair(&parsed.target, &mut result);
     match parsed.hook {
         Hook::None => {
             super::emit(&result);
@@ -2197,13 +2270,23 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         }
         // Hooks never block a session: the line is the whole output.
         Hook::Claude | Hook::Codex => {
-            if let Some(line) = hook_line(&parsed.target, &result) {
+            if let Some(line) = hook_line(
+                &parsed.target,
+                &result,
+                parsed.hook,
+                parsed.session.as_deref(),
+            ) {
                 println!("{}", session_start_output(&line));
             }
             ExitCode::SUCCESS
         }
         Hook::Antigravity => {
-            match hook_line(&parsed.target, &result) {
+            match hook_line(
+                &parsed.target,
+                &result,
+                parsed.hook,
+                parsed.session.as_deref(),
+            ) {
                 Some(line) => println!("{}", antigravity_session_start_output(&line)),
                 None => println!("{{}}"),
             }

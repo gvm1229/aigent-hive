@@ -45,7 +45,7 @@ fn workspace() -> Workspace {
 fn set_relayed_max_slots(workspace: &Workspace, slots: u8) {
     let path = workspace.user.path().join(".hive/config/user-setup.yml");
     let mut global: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
-    global["usage_guard"]["relayed_max_slots"] = json!(slots);
+    global["usage_monitor"]["relayed_max_slots"] = json!(slots);
     fs::write(&path, serde_yaml::to_string(&global).unwrap()).unwrap();
 }
 
@@ -391,13 +391,13 @@ fn sixty_nine_a_drop_before_reset_is_rejected_and_exhaustion_applies_at_once() {
     );
     let path = record_path(&workspace, &arguments);
     let before = fs::read(&path).unwrap();
-    let dropped = relay_at(&arguments, &answer(30, 50, reset), now + 1);
+    let dropped = relay_at(&arguments, &answer(31, 50, reset), now + 1);
     assert_eq!(dropped.code, REGRESSION, "{}", dropped.message);
     assert_eq!(dropped.exit_code, 3);
     let data = dropped.data.as_ref().unwrap();
     assert_eq!(data["window"], "session");
     assert_eq!(data["previous_used_percent"], 40.0);
-    assert_eq!(data["relayed_used_percent"], 30.0);
+    assert_eq!(data["relayed_used_percent"], 31.0);
     assert_eq!(
         fs::read(&path).unwrap(),
         before,
@@ -460,12 +460,12 @@ fn seventy_a_relay_admits_up_to_its_setting_and_a_local_measurement_three() {
 fn seventy_relayed_max_slots_setting_accepts_one_to_three_only() {
     let workspace = workspace();
     set_relayed_max_slots(&workspace, 4);
-    assert!(crate::usage_guard_tools::load_config(workspace.user.path()).is_none());
+    assert!(crate::usage_tools::load_config(workspace.user.path()).is_none());
     set_relayed_max_slots(&workspace, 3);
     assert_eq!(
-        crate::usage_guard_tools::load_config(workspace.user.path())
+        crate::usage_tools::load_config(workspace.user.path())
             .unwrap()
-            .usage_guard
+            .usage_monitor
             .relayed_max_slots,
         Some(3)
     );
@@ -560,11 +560,11 @@ fn seventy_two_local_measurement_leads_and_the_more_cautious_value_applies() {
 }
 
 #[test]
-fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
-    use crate::usage_control::{enforce, EnforceArguments};
+fn check_reads_a_fresh_relay_and_names_an_old_one() {
+    use crate::usage_control::{check, CheckArguments};
     let now = now_unix();
     let workspace = workspace();
-    let enforce_arguments = |session: &str| EnforceArguments {
+    let check_arguments = |session: &str| CheckArguments {
         target: workspace.source.path().into(),
         binding: ParsedBinding {
             session_id: session.into(),
@@ -573,17 +573,20 @@ fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
         account_digest: None,
         user_root: Some(workspace.user.path().into()),
         host: Some("claude".into()),
-        run_id: None,
-        automatic: false,
     };
     let fresh = arguments(&workspace, "desktop", 41);
     relay_at(&fresh, &answer(30, 37, now + 3_600), now);
-    let allowed = enforce(&enforce_arguments("desktop")).unwrap();
+    let allowed = check(&check_arguments("desktop")).unwrap();
     assert_eq!(allowed.code, "hive.usage-allowed", "{}", allowed.message);
 
     let old = arguments(&workspace, "desktop-old", 41);
     relay_at(&old, &answer(30, 37, now + 3_600), now - 200);
-    let warned = enforce(&enforce_arguments("desktop-old")).unwrap();
+    // The user's newest reading answers for it (OV170-329); without one, the cause is named.
+    let shared = check(&check_arguments("desktop-old")).unwrap();
+    assert_eq!(shared.code, "hive.usage-allowed", "{}", shared.message);
+    let stored = ".hive/runtime/usage-readings/tools/claude.json";
+    fs::remove_file(workspace.user.path().join(stored)).unwrap();
+    let warned = check(&check_arguments("desktop-old")).unwrap();
     assert_eq!(
         warned.code, "hive.usage-observation-warning",
         "{}",
@@ -829,7 +832,7 @@ fn a_fresh_relay_stands_in_for_an_old_local_reading() {
 /// 5-hour and all-models weekly limits are kept, in remaining percent.
 #[test]
 fn ov170_234_a_relay_also_updates_the_reading_the_host_hook_reads() {
-    use crate::usage_guard_tools::reading::{self, Limit};
+    use crate::usage_tools::reading::{self, Limit};
     let workspace = workspace();
     let arguments = arguments(&workspace, "desktop-hook", 4242);
     let result = relay_at(&arguments, FIXTURE, FIXTURE_NOW);
@@ -843,4 +846,6 @@ fn ov170_234_a_relay_also_updates_the_reading_the_host_hook_reads() {
     );
     assert_eq!(stored.limit(Limit::Weekly).unwrap().remaining_percent, 63.0);
     assert!(stored.limit(Limit::Weekly).unwrap().resets_at_unix_seconds > FIXTURE_NOW);
+    // OV170-258: the wrap-up reminder tells known paid usage from possible paid usage.
+    assert_eq!(stored.paid_usage_on, Some(false));
 }

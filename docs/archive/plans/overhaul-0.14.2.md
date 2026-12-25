@@ -40,7 +40,7 @@
   - 변경: 03의 공개 시험 절차와 OV141-009 근거를 따라 test.1 후보·게시. macOS 임시 경로 보완 뒤 test.2 후보·게시·공개 수용, 최종 수용 번호만 정식에 승격
   - 확인: Windows x64·macOS arm64·Linux x64 공개 설치 수용 실행 ID와 제품 지문. 실행 ID·소스 SHA·제품 지문 결합
 - [x] [OV142-008] 정식 0.14.2 출시와 이 PC 갱신
-  - state: complete; depends: OV142-007; evidence: repo:docs/research/overhaul/OV142-008.md#sha256:c95277586522b5b471f3e2e4968999bda076573c5dd68dbaf16919f30dded9d0
+  - state: complete; depends: OV142-007; evidence: repo:docs/research/overhaul/OV142-008.md#sha256:3ecf719a27c420dc624a9195c8053b057de12c616a4f334ad7c45a65cd4d07f2
   - 변경: 버전별 사전 승인 범위의 develop→main·정식 게시·구독자 안내·이 PC 갱신
   - 확인: 공개 버전·감시 bin 파일 수 2 이하·`hive prune --dry-run` 후보 0. OV141-011 실패 조건의 해결 증거 연결. 실제 관측 전 완료 금지
 

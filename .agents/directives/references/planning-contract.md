@@ -13,6 +13,8 @@ below must be concrete. Length and step count are not quality measures.
 
 - State the requested outcome, observable acceptance criteria, exclusions, active version,
   authority already granted, and actions needing separate approval.
+- State the support of Claude, Codex and Antigravity in the fragment header before you choose the
+  approach ([host coverage](product-rules.md#host-coverage)).
 - Inspect current code before naming files, symbols, commands, interfaces or dependencies.
   Label an unverified assumption; never invent an API or silently treat a guess as fact.
 - Choose the approach and give its decisive reason. Record constraints and rejected alternatives
@@ -40,6 +42,20 @@ Use this compact record; omit fields only with a clear not-applicable reason:
 Finish with execution order, final integration checks, scoped completion criteria and the
 handoff state. Store detailed step records in concern-owned fragments; keep the root index small.
 Use existing plan IDs and avoid counting the same acceptance assertion twice.
+
+## State lines
+
+Format: [plan state](../../../docs/guides/plan-state.md).
+
+- `depends:` lists items that must be complete before work can start. `completes-after:` lists items
+  needed only before the checkbox is ticked. Put an ID in one of them, never both.
+- When a PR merges and only a real check remains, the commander sets the item to
+  `awaiting-external-evidence` with `owner` and that check in one line as `reason`. In open items
+  that need only the merged code, the commander moves its ID from `depends:` to `completes-after:`.
+- `python scripts/plan-ready.py` shows which items can start now and what the others wait for.
+
+- The plan files store no counts. `python scripts/check-plan-state.py --summary` prints them; never
+  write them into `PLAN.md` or `CURRENT.md`.
 
 ## Unknowns and execution discipline
 

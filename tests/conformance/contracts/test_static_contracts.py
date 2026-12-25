@@ -38,9 +38,9 @@ CURRENT = {
 
     "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
     "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
-    "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
+    "knowledge-recall", "usage-monitor", "ship", "amend-directive", "user-setup",
     "project-transition", "product-update", "project-refresh", "advisor",
-    "orchestrator", "orchestrator-cloud", "overclock",
+    "orchestrator", "orchestrator-cloud", "overclock", "wrap-up",
         "custom-subagent-create",
 }
 
@@ -326,7 +326,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
         self.assertNotIn("Automatically load installed `aigent-hive:prompt-refine`", behavior)
         self.assertIn("Source Wiki lookup", behavior)
         self.assertIn("hive source-wiki query --target", agents)
-        self.assertIn("First source action: [installed usage guard]", agents)
+        self.assertIn("First source action: [installed usage monitor]", agents)
         self.assertIn("07-installed-usage-guard.md", agents)
 
     def test_source_binds_unspecified_development_to_the_active_version(self) -> None:

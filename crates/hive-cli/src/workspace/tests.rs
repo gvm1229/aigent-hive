@@ -151,3 +151,21 @@ fn workspace_choice_excludes_the_folder_in_git_only() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn a_failed_save_names_one_command_for_the_users_terminal() {
+    let folder = Path::new("/work/it's");
+    let result = save_failure(folder, FolderChoice::Direct, "cannot stage".to_owned());
+    assert_eq!(result.code, "hive.workspace-save-failed");
+    assert_eq!(result.exit_code, 2);
+    let command = result.next_action.unwrap();
+    let quoted = if cfg!(windows) {
+        "'/work/it''s'"
+    } else {
+        "'/work/it'\"'\"'s'"
+    };
+    assert_eq!(
+        command,
+        format!("hive workspace set --target {quoted} direct")
+    );
+}

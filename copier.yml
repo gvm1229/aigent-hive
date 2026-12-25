@@ -73,8 +73,10 @@ _exclude:
   - "{% if 'research-best-practices' not in selected_project_skills %}.claude/skills/research-best-practices{% endif %}"
   - "{% if 'ship' not in selected_project_skills %}.agents/skills/ship{% endif %}"
   - "{% if 'ship' not in selected_project_skills %}.claude/skills/ship{% endif %}"
-  - "{% if 'usage-guard' not in selected_project_skills %}.agents/skills/usage-guard{% endif %}"
-  - "{% if 'usage-guard' not in selected_project_skills %}.claude/skills/usage-guard{% endif %}"
+  - "{% if 'usage-monitor' not in selected_project_skills %}.agents/skills/usage-monitor{% endif %}"
+  - "{% if 'usage-monitor' not in selected_project_skills %}.claude/skills/usage-monitor{% endif %}"
+  - "{% if 'wrap-up' not in selected_project_skills %}.agents/skills/wrap-up{% endif %}"
+  - "{% if 'wrap-up' not in selected_project_skills %}.claude/skills/wrap-up{% endif %}"
   # Claude project projection carries Skill bodies only, matching the Rust renderer.
   - ".claude/skills/*/agents"
   # The Discord onboarding guide belongs to the user-level installation.
@@ -271,7 +273,7 @@ persona_id:
   when: false
   default: balanced
 
-usage_guard_enabled:
+usage_monitor_enabled:
   type: bool
   when: false
   default: true
@@ -281,7 +283,7 @@ codexbar_fallback_enabled:
   when: false
   default: true
 
-discord_guard_enabled:
+discord_notice_enabled:
   type: bool
   when: false
   default: false
@@ -315,6 +317,7 @@ selected_project_skills:
     - artemis
     - athena
     - autonomous-workflow
+    - custom-subagent-create
     - demeter
     - design-curate
     - eileithyia
@@ -330,8 +333,11 @@ selected_project_skills:
     - poseidon
     - product-update
     - project-refresh
+    - project-setup
+    - project-transition
     - prompt-refine
     - quick-answer
     - research-best-practices
     - ship
-    - usage-guard
+    - usage-monitor
+    - wrap-up

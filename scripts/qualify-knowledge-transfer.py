@@ -79,7 +79,7 @@ def main() -> int:
             "wiki": {"enabled": True, "language": "both"},
             "profile": {"contexts": ["web-developer"]}, "persona": {"id": "balanced"},
             "selected_hosts": ["codex", "claude", "antigravity"], "skills": {"mode": "all"},
-            "usage_guard": {"enabled": True, "stop_remaining_percent": 20,
+            "usage_monitor": {"enabled": True, "threshold_remaining_percent": 20,
                             "codexbar_fallback_enabled": True, "discord": {"enabled": False}},
         }), encoding="utf-8", newline="\n")
         wiki = path / ".hive/knowledge/Wiki"
@@ -186,4 +186,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))

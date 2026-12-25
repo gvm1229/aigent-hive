@@ -149,10 +149,9 @@ fn storage_preview_and_session_changes_report_outcomes_without_rewriting_user_te
     assert!(output.contains("위치: active"));
     assert!(output.contains("--confirm"));
     let session = json!({"action":"ControlUsageSession","status":"success","exit_code":0,
-        "data":{"guard_enabled":false,"quota_reset_guard_enabled":true,"session_recheck_required":true}});
+        "data":{"threshold_enabled":false,"session_recheck_required":true}});
     let output = render(&session, InterfaceLanguage::Ko, "usage");
-    assert!(output.contains("일반 사용량 보호: 아니요"));
-    assert!(output.contains("사용량 초기화 보호: 예"));
+    assert!(output.contains("남은 사용량 기준 확인: 아니요"));
     assert!(output.contains("다음 단계:"));
     let page = json!({"action":"ReadKnowledge","status":"success","exit_code":0,"data":{"body":"prepared"}});
     assert!(render(&page, InterfaceLanguage::Ko, "knowledge").contains("내용: prepared"));
@@ -561,4 +560,19 @@ fn storage_shows_free_space_and_the_disk_floor() {
         korean.contains("디스크(/work): 여유 공간을 측정하지 못해"),
         "{korean}"
     );
+}
+
+/// OV170-257: the check and the status show the advice a person can act on.
+#[test]
+fn usage_results_show_the_recommendation_once() {
+    let advice = "5시간 한도가 30%만 남았으니 작은 작업부터 하시는 것이 좋습니다.";
+    for (action, code) in [
+        ("CheckUsage", "hive.usage-allowed"),
+        ("ShowUsageStatus", "hive.usage-status"),
+    ] {
+        let value = json!({"action":action,"status":"success","exit_code":0,"code":code,
+            "message":advice,"data":{"auto_notice":advice}});
+        let text = render(&value, InterfaceLanguage::Ko, "usage");
+        assert_eq!(text.matches(advice).count(), 1, "{text}");
+    }
 }

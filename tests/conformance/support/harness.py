@@ -9,7 +9,6 @@ import time
 import os
 import subprocess
 import tempfile
-import site
 import tomllib
 import unittest
 from pathlib import Path
@@ -17,6 +16,8 @@ from unittest import mock
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
+
+from scripts import isolated_home
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -37,6 +38,7 @@ BUILTIN_REFERENCE_PATHS = (
     "amend-directive/references/transplant.md",
     "knowledge-capture/references/ingest.md",
     "knowledge-capture/references/scan.md",
+    "knowledge-manage/references/cloud.md",
     "knowledge-manage/references/maintenance.md",
     "knowledge-manage/references/promote.md",
     "knowledge-manage/references/transfer.md",
@@ -47,8 +49,9 @@ BUILTIN_REFERENCE_PATHS = (
     "athena/references/policy-review.md",
     "advisor/references/adversarial.md",
     "advisor/references/evidence.md",
-    "usage-guard/references/control.md",
-    "usage-guard/references/sensors.md",
+    "usage-monitor/references/control.md",
+    "usage-monitor/references/sensors.md",
+    "orchestrator/references/worker-sessions.md",
     "poseidon/references/mediation.md",
     "ai-slop-cleaner/references/code.md",
     "ai-slop-cleaner/references/design.md",
@@ -213,9 +216,9 @@ def write_operational_user_setup(root: Path) -> None:
             "persona": {"id": "balanced"},
             "selected_hosts": ["codex", "claude", "antigravity"],
             "skills": {"mode": "all"},
-            "usage_guard": {
+            "usage_monitor": {
                 "enabled": True,
-                "stop_remaining_percent": 20,
+                "threshold_remaining_percent": 20,
                 "codexbar_fallback_enabled": True,
                 "discord": {"enabled": False},
             },
@@ -223,66 +226,15 @@ def write_operational_user_setup(root: Path) -> None:
     )
 
 
-def isolated_home_environment(home: Path) -> dict[str, str]:
-    """Environment that points every user-folder lookup at the disposable `home` (OV170-091).
-
-    Hive finds the user root through `USERPROFILE` on Windows and `HOME` elsewhere, so a test
-    that leaves either one pointing at the real user folder reads the real `~/.hive` (its
-    interface language and folder answers). Toolchain folders that default to the user folder
-    keep their real location so `cargo`, `rustup` and user-site Python packages still work.
-    """
-    real_home = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
-    environment = {
-        "HOME": str(home),
-        "USERPROFILE": str(home),
-        "XDG_CONFIG_HOME": str(home / ".config"),
-        "XDG_DATA_HOME": str(home / ".local/share"),
-        "XDG_STATE_HOME": str(home / ".local/state"),
-        "XDG_CACHE_HOME": str(home / ".cache"),
-        "CARGO_HOME": os.environ.get("CARGO_HOME") or str(real_home / ".cargo"),
-        "RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or str(real_home / ".rustup"),
-        "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE") or site.getuserbase(),
-        # Git reads its global settings from the home folder; the disposable home has none,
-        # so commits made by tests use a fixed fixture identity instead of the real one.
-        "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
-        # The machine-wide Git settings (Git for Windows sets `core.autocrlf`) also stay out,
-        # so line ends match the Linux CI runners.
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_AUTHOR_NAME": os.environ.get("GIT_AUTHOR_NAME", "Hive Fixture"),
-        "GIT_AUTHOR_EMAIL": os.environ.get("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
-        "GIT_COMMITTER_NAME": os.environ.get("GIT_COMMITTER_NAME", "Hive Fixture"),
-        "GIT_COMMITTER_EMAIL": os.environ.get("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
-    }
-    if os.name == "nt":
-        drive, rest = os.path.splitdrive(str(home))
-        environment.update({"HOMEDRIVE": drive, "HOMEPATH": rest or "\\"})
-    return environment
-
-
-def assert_home_is_isolated(test: unittest.TestCase, work_root: Path) -> None:
-    """Fail fast when the user folder Hive would resolve is outside the test's temporary root."""
-    for name in ("USERPROFILE", "HOME"):
-        value = os.environ.get(name)
-        test.assertIsNotNone(value, f"{name} must name the disposable home")
-        resolved = Path(value).resolve()
-        test.assertTrue(
-            resolved.is_relative_to(work_root),
-            f"{name}={resolved} lies outside the temporary root {work_root}",
-        )
-
-
 def isolate_user_folder(test: unittest.TestCase, work_root: Path) -> Path:
-    """Point the user folder at `work_root/home` for the rest of `test` and return it.
+    """Point every user-level folder at `work_root/home` for the rest of `test` and return it.
 
     Every Hive child process inherits this environment, so a command run without
-    `--user-root` reads an empty disposable home instead of the real user folder.
+    `--user-root` reads an empty disposable home instead of the real user folder (OV170-091).
+    `isolated_home.enter` raises when one folder still leads elsewhere (OV170-323).
     """
-    home = work_root / "home"
-    home.mkdir()
-    home.joinpath(".gitconfig").write_text("", encoding="utf-8")
-    test.enterContext(mock.patch.dict(os.environ, isolated_home_environment(home)))
-    assert_home_is_isolated(test, work_root)
-    return home
+    test.enterContext(mock.patch.dict(os.environ))
+    return isolated_home.enter(work_root / "home")
 
 
 def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str]]:
@@ -306,7 +258,7 @@ def assert_initial_file_provenance(test, answers: dict, supplied: dict, started_
     Draft202012Validator(json.loads((REPOSITORY_ROOT / "schemas/setup-answers.schema.json").read_text())).validate(answers)
     inherited = {
         "/interface_language": "/interface_language", "/wiki": "/wiki", "/persona": "/persona",
-        "/skills": "/project_defaults/skills", "/usage_stop_remaining_percent": "/usage_guard/stop_remaining_percent",
+        "/skills": "/project_defaults/skills", "/usage_stop_remaining_percent": "/usage_monitor/threshold_remaining_percent",
     } if answers["setup_mode"] == "expedited" else {}
     records = answers["preference_decisions"]
     expected_paths = {"/" + key for key in answers if key not in {"schema_version", "preference_decisions", "user_store_binding"}} | inherited.keys()
@@ -383,6 +335,11 @@ def unregistered_state(user_root: Path) -> list[str]:
         ):
             found.append(relative)
     return found
+
+
+# Limit for a command that must not block, such as one that must refuse to read a FIFO. A blocked
+# read never ends, so a long limit gives the same verdict and stays safe on a busy machine.
+BLOCKED_SECONDS = 30.0
 
 
 class Phase1CliTestCase(unittest.TestCase):

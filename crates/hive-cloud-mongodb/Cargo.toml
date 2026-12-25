@@ -1,0 +1,32 @@
+# A separate program on purpose (OV170-285): only people who choose MongoDB download it.
+# Its own workspace and lock file keep the MongoDB driver out of the Hive binary.
+[package]
+name = "hive-cloud-mongodb"
+version = "1.0.0"
+edition = "2021"
+publish = false
+repository = "https://github.com/gvm1229/aigent-hive"
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+futures-util = { version = "0.3.31", default-features = false }
+mongodb = "=3.11.0"
+rustls = { version = "0.23.48", default-features = false, features = ["std"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+tokio = { version = "1.52", default-features = false, features = ["rt", "time"] }
+
+[dev-dependencies]
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+
+[profile.release]
+strip = true

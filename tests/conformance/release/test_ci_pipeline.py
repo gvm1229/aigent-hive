@@ -5,10 +5,15 @@ import contextlib
 import importlib.util
 import hashlib
 import io
+import json
+import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +21,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+# `bash` on a Windows PATH may be the WSL launcher, which does not see this environment.
+GIT_BASH = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/bin/bash.exe"
 
 
 def load(name: str, folder: str = "scripts/ci"):
@@ -28,7 +35,9 @@ def load(name: str, folder: str = "scripts/ci"):
 
 CLASSIFY = load("classify-changes.py")
 RETRY = load("retry-runner-loss.py")
+FULL_RUN = load("develop-full-run.py")
 MAC = load("mac-local-checks.py", "scripts")
+LANES = load("test-lanes.py", "scripts")
 
 
 class ChangeClassification(unittest.TestCase):
@@ -45,7 +54,7 @@ class ChangeClassification(unittest.TestCase):
         self.assertEqual(self.classify()["platform"], "full")
 
     def test_documentation_only_changes_keep_the_documentation_lane(self) -> None:
-        result = self.classify("README.md", "docs/guides/x.md", "docs/site/page.html", ".github/workflows/ci.yml")
+        result = self.classify("README.md", "docs/guides/x.md", "docs/site/page.html")
         self.assertEqual((result["scope"], result["platform"]), ("documentation", "skip"))
 
     def test_markdown_that_builds_read_is_product_and_platform(self) -> None:
@@ -61,7 +70,7 @@ class ChangeClassification(unittest.TestCase):
                      "scripts/install.ps1", "scripts/install.sh", "scripts/qualify-interactive-cli.py",
                      "scripts/test_artifacts.py", "tests/conformance/integration/test_project_sync.py",
                      "tests/conformance/support/harness.py", "tests/conformance/__init__.py",
-                     "harness/manifest.toml", "schemas/run-status.schema.json", "packaging/npm/x.json",
+                     "scripts/test-lanes.py", "scripts/ci/cargo-shard-runner.py", "harness/manifest.toml", "schemas/run-status.schema.json", "packaging/npm/x.json",
                      "scripts/ci/classify-changes.py", ".config/nextest.toml", "copier.yml",
                      "requirements-conformance.txt", ".gitattributes", "a-new-top-level-file.txt"):
             with self.subTest(path=path):
@@ -70,13 +79,16 @@ class ChangeClassification(unittest.TestCase):
     def test_linux_only_product_paths_skip_windows_and_macos(self) -> None:
         result = self.classify("scripts/check-plan-state.py", "tests/conformance/documentation/test_plan_state.py",
                                ".github/workflows/release.yml", "website/index.html", "docs/plans/data.json",
-                               "scripts/update-matrix/run.py", "tests/conformance/lanes.toml", "docs/a.md")
+                               "scripts/update-matrix/run.py", "tests/conformance/lanes.toml",
+                               "tests/conformance/lane-times.json", "docs/a.md")
         self.assertEqual((result["scope"], result["platform"]), ("product", "skip"))
         self.assertIn("Linux-only", result["reason"])
 
-    def test_ci_workflow_with_product_changes_runs_every_platform(self) -> None:
-        result = self.classify(".github/workflows/ci.yml", "scripts/check-plan-state.py")
-        self.assertEqual((result["scope"], result["platform"]), ("product", "full"))
+    def test_ci_workflow_changes_run_every_platform(self) -> None:
+        for others in ((), ("scripts/check-plan-state.py",), ("docs/a.md",)):
+            with self.subTest(others=others):
+                result = self.classify(".github/workflows/ci.yml", *others)
+                self.assertEqual((result["scope"], result["platform"]), ("product", "full"))
 
     def test_command_line_writes_github_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -84,7 +96,299 @@ class ChangeClassification(unittest.TestCase):
             output = Path(directory) / "output"
             paths.write_text("scripts/check-plan-state.py\n", encoding="utf-8")
             CLASSIFY.main(["--event", "pull_request", "--paths-from", str(paths), "--github-output", str(output)])
-            self.assertEqual(output.read_text(encoding="utf-8"), "scope=product\nplatform=skip\n")
+            values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(tuple(values), CLASSIFY.OUTPUTS)
+            self.assertEqual((values["scope"], values["platform"]), ("product", "skip"))
+            for name in ("conformance", "windows", "rust", "unit"):
+                self.assertEqual(json.loads(values[name]), [])
+            self.assertEqual((values["selection"], values["quick"], values["compile"]), ("quick", "true", "false"))
+
+
+def table(**changes) -> dict:
+    """A small link table for tests of the rules, not of the recorded links."""
+    return {"modules": {"tests.conformance.contracts.test_a": ["docs/a.md", "crates/hive-cli/src/usage*"],
+                        "tests.conformance.contracts.test_setup": ["harness/skills/*"]},
+            "packages": {"hive-core": ["crates/hive-core/*"], "hive-cli": ["crates/*", "harness/*"]},
+            "jobs": {name: ["crates/hive-cli/src/setup*"] for name in CLASSIFY.SPECIAL_JOBS},
+            "cli_modules": ["tests.conformance.contracts.test_setup"], "no_linked_module": [".vscode/*"], **changes}
+
+
+class PullRequestChecks(unittest.TestCase):
+    """A pull request runs the fast checks; `main` and the label full-ci run everything (OV170-301)."""
+    everything = {"scope": "product", "platform": "full", **CLASSIFY.full_plan()}
+
+    def assert_full(self, plan: dict) -> None:
+        self.assertEqual({name: plan[name] for name in self.everything}, self.everything)
+
+    def test_a_pull_request_into_develop_selects_no_test_job(self) -> None:
+        for path, compiles in (("docs/guides/ci-pipeline.md", False), ("scripts/check-plan-state.py", False),
+                               (".github/workflows/ci.yml", False), ("tests/conformance/support/harness.py", False),
+                               ("a-new-top-level-file.txt", False), ("crates/hive-cli/src/msg.rs", True),
+                               ("harness/skills/x/SKILL.md", True), ("Cargo.lock", True),
+                               ("docs/decisions/host-memory-off.md", True)):
+            for base in ("develop", "feature/other"):
+                with self.subTest(path=path, base=base):
+                    plan = CLASSIFY.decide("pull_request", base, ["docs/a.md", path])
+                    self.assertEqual((plan["selection"], plan["quick"], plan["compile"]), ("quick", True, compiles))
+                    left = set(CLASSIFY.full_plan()) - {"selection", "quick", "compile"}
+                    self.assertFalse(any(plan[name] for name in left))
+
+    def test_main_pushes_and_the_label_run_everything(self) -> None:
+        paths = ["docs/guides/ci-pipeline.md"]
+        for event, base, full in (("push", "", False), ("pull_request", "main", False), ("pull_request", "develop", True)):
+            with self.subTest(event=event, base=base, full=full):
+                self.assert_full(CLASSIFY.decide(event, base, paths, full))
+        self.assertFalse(self.everything["quick"])
+
+    def test_every_file_that_a_crate_embeds_starts_the_compile_check(self) -> None:
+        compiled = CLASSIFY.compiled_markdown(ROOT)
+        found = set()
+        for source in (ROOT / "crates").rglob("*.rs"):
+            for literal in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', source.read_text(encoding="utf-8")):
+                target = (source.parent / literal).resolve()
+                if target.is_file() and target.is_relative_to(ROOT):
+                    found.add(target.relative_to(ROOT).as_posix())
+        self.assertGreater(len(found), 100)
+        self.assertEqual([path for path in sorted(found) if not CLASSIFY.quick_plan([path], compiled)["compile"]], [])
+
+    def test_every_error_in_the_decision_runs_everything(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = Path(directory) / "paths.txt"
+            paths.write_text("docs/guides/ci-pipeline.md\n", encoding="utf-8")
+            for name, error in (("classify", KeyError("x")), ("compiled_markdown", OSError("gone\ntwice"))):
+                output = Path(directory) / name
+                with self.subTest(error=name), mock.patch.object(CLASSIFY, name, side_effect=error), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    CLASSIFY.main(["--event", "pull_request", "--paths-from", str(paths),
+                                   "--github-output", str(output)])
+                    self.assert_everything(output)
+            for name, arguments in (("git", ["--base", "0" * 40]),
+                                    ("label", ["--base-ref", "develop", "--paths-from", str(paths), "--full", "true"])):
+                output = Path(directory) / name
+                with self.subTest(case=name), contextlib.redirect_stdout(io.StringIO()):
+                    CLASSIFY.main(["--event", "pull_request", *arguments, "--github-output", str(output)])
+                    self.assert_everything(output)
+
+    def assert_everything(self, output: Path) -> None:
+        values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(values, {name: CLASSIFY.render(self.everything[name]) for name in CLASSIFY.OUTPUTS})
+
+
+class RelatedTests(unittest.TestCase):
+    links = json.loads((ROOT / CLASSIFY.LINKS).read_text(encoding="utf-8"))
+    history = json.loads((ROOT / "tests/conformance/related-history.json").read_text(encoding="utf-8"))
+    inventory = CLASSIFY.read_inventory()
+    setup = "tests.conformance.contracts.test_setup"
+    first = "tests.conformance.contracts.test_a"
+
+    def select(self, *paths, tables=None, inventory=None) -> dict:
+        tables = tables or [table()]
+        return CLASSIFY.select(list(paths), tables, inventory or sorted(tables[0]["modules"]))
+
+    def test_the_table_covers_every_module_package_and_job(self) -> None:
+        self.assertEqual(sorted(self.links["modules"]), self.inventory)
+        self.assertEqual(self.inventory, sorted(LANES.expected_modules()))
+        self.assertLessEqual(set(self.links["cli_modules"]), set(self.inventory))
+        self.assertEqual(set(self.links["jobs"]), set(CLASSIFY.SPECIAL_JOBS))
+        members = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]
+        self.assertEqual(set(self.links["packages"]), {member.removeprefix("crates/") for member in members})
+        for kind in ("modules", "packages", "jobs"):
+            for name, patterns in self.links[kind].items():
+                self.assertTrue(patterns, name)
+
+    def test_modules_that_name_a_runner_or_workflow_file_are_linked_to_it(self) -> None:
+        # A pull request with such a change runs no test by itself, so --related must find them.
+        listed = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout
+        files = [path for path in listed.splitlines() if CLASSIFY.matches(path, CLASSIFY.RUN_EVERYTHING)
+                 and not path.startswith("vendor/") and not path.endswith(("/Cargo.toml", "__init__.py"))]
+        self.assertGreater(len(files), 20)
+        for module, patterns in self.links["modules"].items():
+            source = (ROOT / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
+            helpers = "|".join(re.findall(r"support(?:\.| import )(.*)", source))
+            for path in files:
+                name = path.rsplit("/", 1)[-1]
+                helper = path.startswith("tests/conformance/support/") and name.removesuffix(".py") in helpers
+                if name in source or helper:
+                    with self.subTest(module=module, path=path):
+                        self.assertTrue(CLASSIFY.matches(path, patterns))
+
+    def test_a_package_change_selects_every_package_that_builds_on_it(self) -> None:
+        uses = {}
+        for name in self.links["packages"]:
+            manifest = tomllib.loads((ROOT / "crates" / name / "Cargo.toml").read_text(encoding="utf-8"))
+            uses[name] = {key for part in ("dependencies", "dev-dependencies", "build-dependencies")
+                          for key in manifest.get(part, {}) if key in self.links["packages"]}
+        for changed in uses:
+            wanted = {changed}
+            while True:
+                more = {name for name, needs in uses.items() if needs & wanted} - wanted
+                if not more:
+                    break
+                wanted |= more
+            found, _ = CLASSIFY.related([f"crates/{changed}/src/lib.rs"], self.links)
+            with self.subTest(package=changed):
+                self.assertEqual(found["packages"], wanted)
+
+    def test_unknown_paths_shared_helpers_runners_and_workflows_need_a_full_run(self) -> None:
+        for path in ("a-new-top-level-file.txt", "a-new-folder/file.md", "crates/hive-cli/src/brand_new.rs",
+                     "crates/hive-new/src/lib.rs", "scripts/a-new-tool.py", "schemas/brand-new.schema.json",
+                     "tests/conformance/support/harness.py", "tests/conformance/support/new_helper.py",
+                     "tests/conformance/contracts/a_new_helper.py", "scripts/test-lanes.py", "scripts/test_artifacts.py",
+                     "scripts/ci/classify-changes.py", "scripts/ci/cargo-shard-runner.py", ".github/workflows/ci.yml",
+                     ".github/workflows/release.yml", "requirements-conformance.txt", "Cargo.lock",
+                     "crates/hive-core/Cargo.toml", "rust-toolchain.toml"):
+            for others in ((), ("docs/guides/ci-pipeline.md",)):
+                with self.subTest(path=path, others=others):
+                    chosen = self.select(*others, path, tables=[self.links], inventory=self.inventory)
+                    self.assertEqual(chosen["everything"], path)
+        chosen = self.select(".github/workflows/ci.yml", tables=[self.links], inventory=self.inventory)
+        self.assertIn("tests.conformance.release.test_ci_pipeline", chosen["modules"])
+
+    def test_related_tests_are_selected_and_others_left_out(self) -> None:
+        chosen = self.select("docs/a.md")
+        self.assertEqual(chosen, {"modules": [self.first], "cli": [], "packages": [], "jobs": [], "everything": None})
+        chosen = self.select("harness/skills/x/SKILL.md")
+        self.assertEqual((chosen["modules"], chosen["cli"], chosen["packages"]),
+                         ([self.setup], [self.setup], ["hive-cli"]))
+        self.assertEqual(self.select("crates/hive-cli/src/setup.rs")["jobs"], list(CLASSIFY.SPECIAL_JOBS))
+        self.assertEqual(self.select(".vscode/settings.json")["modules"], [])
+
+    def test_a_changed_or_new_test_module_always_runs(self) -> None:
+        self.assertEqual(self.select("tests/conformance/contracts/test_a.py")["modules"], [self.first])
+        new = "tests.conformance.contracts.test_new"
+        chosen = self.select("docs/a.md", inventory=[self.first, new, self.setup])
+        self.assertEqual((chosen["modules"], chosen["cli"]), ([self.first, new], [new]))
+
+    def test_a_change_cannot_drop_a_link_of_the_base_commit(self) -> None:
+        changed = table()
+        changed["modules"][self.setup] = ["docs/other.md"]
+        path = "harness/skills/x/SKILL.md"
+        changed["modules"][self.first].append("harness/skills/*")
+        self.assertEqual(self.select(path, tables=[changed])["modules"], [self.first])
+        self.assertEqual(self.select(path, tables=[changed, table()])["modules"], [self.first, self.setup])
+        # A path that only the new table knows needs a full run once.
+        changed["no_linked_module"].append("new-folder/*")
+        self.assertIsNone(self.select("new-folder/a", tables=[changed])["everything"])
+        self.assertEqual(self.select("new-folder/a", tables=[changed, table()])["everything"], "new-folder/a")
+
+    def test_no_failure_of_the_last_30_merged_pull_requests_is_missed(self) -> None:
+        self.assertEqual(len(self.history["pull_requests"]), 30)
+        for run in self.history["failed_runs"]:
+            self.assertIn(run["pull_request"], self.history["pull_requests"])
+            chosen = self.select(*run["paths"], tables=[self.links], inventory=self.inventory)
+            for failed in run["failed"]:
+                with self.subTest(run=run["run"], failed=failed):
+                    kind, _, name = failed.partition(":")
+                    group = {"module": "modules", "windows-module": "modules", "package": "packages",
+                             "job": "jobs"}[kind]
+                    self.assertTrue(chosen["everything"] or name in chosen[group])
+
+
+class DevelopFullRun(unittest.TestCase):
+    sha = "a" * 40
+    repository = "owner/repo"
+
+    def run_record(self, **changes) -> dict:
+        return {"id": 5, "head_sha": self.sha, "event": "push", "head_branch": "develop", "status": "completed",
+                "conclusion": "success", "run_attempt": 1, "html_url": "https://example.test/5", **changes}
+
+    def judge(self, *runs, gate="success") -> bool:
+        return FULL_RUN.judge(self.sha, list(runs), lambda _: [job(1, FULL_RUN.GATE, gate)])[0]
+
+    def test_only_a_passed_full_run_of_this_commit_counts(self) -> None:
+        self.assertTrue(self.judge(self.run_record()))
+        self.assertFalse(self.judge())
+        for change in ({"head_sha": "b" * 40}, {"event": "pull_request"}, {"head_branch": "main"},
+                       {"status": "in_progress", "conclusion": None}, {"conclusion": "failure"},
+                       {"conclusion": "cancelled"}):
+            with self.subTest(change=change):
+                self.assertFalse(self.judge(self.run_record(**change)))
+        self.assertIn("proves nothing", FULL_RUN.judge(
+            self.sha, [self.run_record(conclusion="cancelled")], lambda _: [])[1])
+        self.assertFalse(self.judge(self.run_record(), gate="failure"))
+        self.assertFalse(self.judge(self.run_record(), self.run_record(id=6, conclusion="failure")))
+        self.assertTrue(self.judge(self.run_record(id=4, conclusion="failure"), self.run_record()))
+
+    def test_an_unanswered_request_never_passes(self) -> None:
+        with mock.patch.object(FULL_RUN, "require", side_effect=FULL_RUN.ApiError("no answer")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(FULL_RUN.main(["require", "--repository", self.repository, "--sha", self.sha]), 1)
+
+    def report(self, passed: bool, open_issues: list[int], head: str | None = None) -> tuple[str, list]:
+        calls = []
+
+        def api(path, method="GET", payload=None):
+            if method != "GET":
+                calls.append((method, path.removeprefix(f"repos/{self.repository}/"), payload))
+                return {"number": 9}
+            if "/issues?" in path:
+                return [{"number": number} for number in open_issues] + [{"number": 1, "pull_request": {}}]
+            if "/jobs?" in path:
+                return {"jobs": [job(1, "Rust (Linux · 1/2)", "failure"), job(2, "Passed job", "success"),
+                                 job(3, FULL_RUN.GATE, "failure")]}
+            return {"sha": head or self.sha}
+
+        return FULL_RUN.report(self.repository, self.sha, 5, "https://example.test/5", passed, api), calls
+
+    def test_a_failure_creates_one_issue_and_then_updates_it(self) -> None:
+        message, calls = self.report(False, [])
+        self.assertEqual(message, "created issue 9")
+        method, path, payload = calls[-1]
+        self.assertEqual((method, path, payload["labels"]), ("POST", "issues", [FULL_RUN.LABEL]))
+        self.assertIn("Rust (Linux · 1/2)", payload["body"])
+        self.assertIn(self.sha, payload["body"])
+        self.assertNotIn("Passed job", payload["body"])
+        message, calls = self.report(False, [7, 8])
+        self.assertEqual(message, "updated issue 7")
+        self.assertEqual([(method, path) for method, path, _ in calls],
+                         [("PATCH", "issues/7"), ("POST", "issues/7/comments")])
+
+    def test_only_a_pass_of_the_newest_commit_closes_the_issue(self) -> None:
+        self.assertEqual(self.report(True, [])[1], [])
+        self.assertEqual(self.report(True, [7], head="b" * 40)[1], [])
+        _, calls = self.report(True, [7])
+        self.assertEqual(calls[-1], ("PATCH", "issues/7", {"state": "closed", "state_reason": "completed"}))
+
+    def test_a_superseded_run_never_touches_the_issue(self) -> None:
+        for passed in (True, False):
+            for issues in ([], [7]):
+                with self.subTest(passed=passed, issues=issues):
+                    message, calls = self.report(passed, issues, head="b" * 40)
+                    self.assertEqual((message, calls), ("a newer develop commit decides about the issue", []))
+
+    def test_only_the_newest_develop_commit_keeps_a_full_run(self) -> None:
+        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        main = "github.ref == 'refs/heads/main'"
+        self.assertEqual(ci["concurrency"], {
+            "group": "ci-${{ github.workflow }}-${{ github.event_name }}-${{ " + main
+                     + " && github.sha || github.head_ref || github.ref }}",
+            "cancel-in-progress": "${{ " + main.replace("==", "!=") + " }}"})
+
+    def test_workflows_report_the_develop_run_and_require_it_before_a_test_build(self) -> None:
+        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        self.assertEqual(ci[True]["push"]["branches"], ["main", "develop"])
+        self.assertEqual(ci["permissions"], {"contents": "read"})
+        report = ci["jobs"]["develop-full-run"]
+        self.assertEqual(report["needs"], "protected-merge-gate")
+        # always() would also report a run that a newer push cancelled.
+        for part in ("!cancelled()", "github.event_name == 'push'", "refs/heads/develop"):
+            self.assertIn(part, report["if"])
+        self.assertEqual(report["permissions"], {"actions": "read", "contents": "read", "issues": "write"})
+        self.assertEqual(report["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
+        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+        self.assertEqual(release["permissions"]["actions"], "read")
+        gate = release["jobs"]["test-release-gate"]
+        step = next(step for step in gate["steps"] if "develop-full-run.py" in str(step.get("run")))
+        self.assertEqual(step["if"], "${{ inputs.channel == 'test' }}")
+        self.assertIn('require --sha "$GITHUB_SHA"', step["run"])
+        self.assertNotIn("continue-on-error", {**gate, **step})
+        # Every job that builds or uploads waits for this gate, directly or through another job.
+        jobs = release["jobs"]
+        def waits(name: str) -> bool:
+            needs = jobs[name].get("needs", [])
+            needs = [needs] if isinstance(needs, str) else needs
+            return "test-release-gate" in needs or any(map(waits, needs))
+        self.assertEqual({name for name in jobs if not waits(name)}, {"public-stable-docs", "test-release-gate"})
 
 
 def job(identifier, name, conclusion):
@@ -177,11 +481,104 @@ class UnittestShards(unittest.TestCase):
         self.assertIn("shard 1/2: 1 of 2 tests", outputs[0])
         self.assertIn("shard 2/2: 1 of 2 tests", outputs[1])
 
+    def test_an_empty_shard_passes_only_on_request_and_never_without_tests(self) -> None:
+        module = "tests.conformance.release.test_ci_pipeline.NextestFreeWorkflow"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(sys, "path", list(sys.path)):
+            self.assertEqual(self.shard.main(["--shard", "3/3", module]), 1)
+            self.assertEqual(self.shard.main(["--allow-empty", "--shard", "3/3", module]), 0)
+            self.assertEqual(self.shard.main(["--allow-empty", "--shard", "1/1", "tests.conformance"]), 1)
+
     def test_shard_argument_is_bounded(self) -> None:
         self.assertEqual(self.shard.parse_shard("2/3"), (2, 3))
         for value in ("0/3", "4/3", "x/3", "3"):
             with self.subTest(value=value), self.assertRaises(Exception):
                 self.shard.parse_shard(value)
+
+
+class CargoShards(unittest.TestCase):
+    runner = load("cargo-shard-runner.py")
+
+    def run_shard(self, shard, listing, *options, codes=()):
+        started = []
+        results = iter(codes)
+
+        def run(command, **_):
+            if "--list" in command:
+                return subprocess.CompletedProcess(command, 0, stdout=listing)
+            started.append(command)
+            return subprocess.CompletedProcess(command, next(results, 0))
+
+        with mock.patch.dict(os.environ, HIVE_TEST_SHARD=shard), \
+                mock.patch.object(self.runner.subprocess, "run", side_effect=run), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return self.runner.main(["binary", *options]), started
+
+    def test_every_rust_test_runs_in_exactly_one_shard(self) -> None:
+        names = [f"module::test_{number}" for number in range(11)]
+        listing = "".join(f"{name}: test\n" for name in reversed(names)) + "speed: benchmark\n"
+        chosen = []
+        for index in (1, 2, 3):
+            code, started = self.run_shard(f"{index}/3", listing)
+            self.assertEqual(code, 0)
+            for command in started:
+                self.assertEqual(command[:2], ["binary", "--exact"])
+                chosen += command[2:]
+        self.assertEqual(sorted(chosen), sorted(names))
+
+    def test_long_name_lists_are_split_without_loss(self) -> None:
+        names = [f"test_{number:04}" for number in range(100)]
+        batches = self.runner.batches(names, 200)
+        self.assertGreater(len(batches), 1)
+        self.assertEqual([name for batch in batches for name in batch], names)
+        self.assertTrue(all(sum(len(name) + 3 for name in batch) <= 200 for batch in batches))
+
+    def test_failures_bad_shards_and_filters_never_pass(self) -> None:
+        with mock.patch.object(self.runner, "batches", return_value=[["a"], ["b"]]):
+            self.assertEqual(self.run_shard("1/1", "a: test\nb: test\n", codes=(101, 0))[0], 101)
+        self.assertEqual(self.run_shard("1/1", "a: test\n", "a_filter"), (2, []))
+        for shard in ("", "0/2", "3/2", "x/2"):
+            with self.subTest(shard=shard), self.assertRaises(ValueError):
+                self.run_shard(shard, "a: test\n")
+
+
+class SharedHive(unittest.TestCase):
+    shared = load("shared-hive.py")
+
+    def test_only_the_binary_of_this_commit_and_system_with_the_described_bytes_is_installed(self) -> None:
+        shared = self.shared
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            built = root / "target" / "debug" / shared.NAME
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b"binary one")
+            folder = root / "target" / "shared-hive"
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}):
+                record = shared.pack(folder, root=root)
+                self.assertEqual(record["commit"], "a" * 40)
+                built.unlink()
+                self.assertEqual(shared.install(folder, root=root).read_bytes(), b"binary one")
+                (folder / shared.NAME).write_bytes(b"binary two")
+                with self.assertRaisesRegex(shared.SharedHiveError, "SHA-256"):
+                    shared.install(folder, root=root)
+                (folder / shared.NAME).write_bytes(b"binary one")
+                for key, value in (("system", "Other"), ("schema_version", 2), ("file", "other"), ("commit", "")):
+                    with self.subTest(key=key):
+                        (folder / shared.RECORD).write_text(json.dumps({**record, key: value}), encoding="utf-8")
+                        with self.assertRaisesRegex(shared.SharedHiveError, key):
+                            shared.install(folder, root=root)
+                (folder / shared.RECORD).write_text(json.dumps(record), encoding="utf-8")
+                shared.install(folder, root=root)
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "b" * 40}), \
+                    self.assertRaisesRegex(shared.SharedHiveError, "commit"):
+                shared.install(folder, root=root)
+            environment = {key: value for key, value in os.environ.items() if key != "GITHUB_SHA"}
+            with mock.patch.dict(os.environ, environment, clear=True), \
+                    self.assertRaisesRegex(shared.SharedHiveError, "GITHUB_SHA"):
+                shared.install(folder, root=root)
+            (folder / shared.RECORD).unlink()
+            with mock.patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}), self.assertRaises(shared.SharedHiveError):
+                shared.install(folder, root=root)
 
 
 class NextestFreeWorkflow(unittest.TestCase):
@@ -197,39 +594,158 @@ class NextestFreeWorkflow(unittest.TestCase):
 class WorkflowShape(unittest.TestCase):
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
 
-    def test_platform_jobs_run_only_for_platform_relevant_changes(self) -> None:
+    def test_each_job_runs_only_when_the_classification_selects_it(self) -> None:
         jobs = self.workflow["jobs"]
-        self.assertEqual(jobs["changes"]["outputs"]["platform"], "${{ steps.classify.outputs.platform }}")
         self.assertIn("scripts/ci/classify-changes.py", jobs["changes"]["steps"][1]["run"])
-        for job_id in ("conformance-windows", "platform-smoke", "transfer-produce"):
+        for job_id, condition in (("conformance", "conformance != '[]'"), ("conformance-windows", "windows != '[]'"),
+                                  ("rust", "rust != '[]'"), ("platform-unit", "unit != '[]'"),
+                                  ("copier", "copier == 'true'"), ("platform-smoke", "smoke == 'true'"),
+                                  ("transfer-produce", "transfer == 'true'"), ("quick", "quick == 'true'")):
             with self.subTest(job=job_id):
-                self.assertIn("needs.changes.outputs.platform == 'full'", jobs[job_id]["if"])
-        for job_id in ("rust", "conformance", "copier"):
-            with self.subTest(job=job_id):
-                self.assertEqual(jobs[job_id]["if"], "needs.changes.outputs.scope == 'product'")
+                self.assertEqual(jobs[job_id]["if"], f"needs.changes.outputs.{condition}")
+                output = condition.split(" ")[0]
+                self.assertEqual(jobs["changes"]["outputs"][output], f"${{{{ steps.classify.outputs.{output} }}}}")
 
-    def test_gate_requires_platform_lanes_unless_the_classifier_skipped_them(self) -> None:
-        gate = self.workflow["jobs"]["protected-merge-gate"]["steps"][0]["run"]
-        common = gate[:gate.index("full)")]
-        full = gate[gate.index("full)"):gate.index("skip)")]
-        skip = gate[gate.index("skip)"):]
-        for result in ("CONFORMANCE_WINDOWS", "PLATFORM", "TRANSFER"):
-            with self.subTest(result=result):
-                self.assertIn(f'test "${result}_RESULT" = success', full)
-                self.assertIn(f'test "${result}_RESULT" = skipped', skip)
-                self.assertNotIn(f"${result}_RESULT", common.replace("grep '_RESULT='", ""))
-        for result in ("RUST", "CONFORMANCE", "COPIER"):
-            self.assertIn(f'test "${result}_RESULT" = success', common)
+    def test_a_pull_request_runs_the_fast_checks_on_one_linux_runner(self) -> None:
+        self.assertEqual(self.workflow[True]["pull_request"]["types"], ["opened", "synchronize", "reopened", "labeled"])
+        classify = self.workflow["jobs"]["changes"]["steps"][1]
+        self.assertEqual(classify["env"]["FULL"], "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}")
+        self.assertIn('--full "$FULL"', classify["run"])
+        quick = self.workflow["jobs"]["quick"]
+        self.assertEqual((quick["runs-on"], "strategy" in quick), ("ubuntu-latest", False))
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["compile"], "${{ steps.classify.outputs.compile }}")
+        steps = {step["run"]: step.get("if") for step in quick["steps"] if "run" in step}
+        self.assertEqual(steps, {
+            "python3 scripts/dev-check.py quick --base HEAD^1": None,
+            "cargo check --workspace --all-targets --all-features --locked": "needs.changes.outputs.compile == 'true'"})
+
+    def test_linux_shards_hold_every_module_of_every_lane_exactly_once(self) -> None:
+        lanes = LANES.load_manifest()
+        LANES.validate_manifest(lanes)
+        times = LANES.load_times("posix")
+        job = self.workflow["jobs"]["conformance"]
+        self.assertFalse(job["strategy"]["fail-fast"])
+        self.assertEqual(job["strategy"]["matrix"],
+                         {"include": "${{ fromJSON(needs.changes.outputs.conformance) }}"})
+        run = []
+        for row in CLASSIFY.full_plan()["conformance"]:
+            index, total = LANES.parse_shard(row["shard"])
+            run += LANES.split_modules(lanes[row["select"].removeprefix("--lane ")]["modules"], total, times)[index - 1]
+            self.assertTrue(row["build"])
+        self.assertEqual(sorted(run), sorted(LANES.expected_modules()))
+        self.assertEqual(sum(row["terminals"] for row in CLASSIFY.full_plan()["conformance"]), 1)
+        command = next(step["run"] for step in job["steps"] if "test-lanes.py" in str(step.get("run")))
+        self.assertIn("test-lanes.py ${{ matrix.select }} --shard ${{ matrix.shard }}", command)
+
+    def test_rust_shards_cover_every_slice_once(self) -> None:
+        plan = CLASSIFY.full_plan()
+        self.assertEqual(plan["rust_packages"], "--workspace")
+        self.assertEqual(plan["unit_packages"], "-p hive-core -p hive-render -p hive-update -p hive-cli")
+        for job_id, name, triple in (("rust", "rust", "X86_64_UNKNOWN_LINUX_GNU"),
+                                     ("platform-unit", "unit", "X86_64_PC_WINDOWS_MSVC")):
+            with self.subTest(job=job_id):
+                job = self.workflow["jobs"][job_id]
+                matrix = job["strategy"]["matrix"]
+                self.assertEqual(matrix["shard"], f"${{{{ fromJSON(needs.changes.outputs.{name}) }}}}")
+                self.assertEqual(plan[name], CLASSIFY.shards(len(plan[name])))
+                self.assertFalse(job["strategy"]["fail-fast"])
+                step = next(step for step in job["steps"] if "cargo test" in str(step.get("run")))
+                self.assertIn(f"${{{{ needs.changes.outputs.{name}_packages }}}}", step["run"])
+                self.assertEqual(step["env"]["HIVE_TEST_SHARD"], "${{ matrix.shard }}")
+                self.assertIn("cargo-shard-runner.py", step["env"][f"CARGO_TARGET_{triple}_RUNNER"])
+
+    def test_windows_tests_use_a_work_drive_folder_that_is_always_deleted(self) -> None:
+        folder = "${{ runner.temp }}\\hive-tests"
+        for job_id, command in (("conformance-windows", "test-lanes.py"), ("platform-unit", "cargo test")):
+            with self.subTest(job=job_id):
+                steps = self.workflow["jobs"][job_id]["steps"]
+                test = next(index for index, step in enumerate(steps) if command in str(step.get("run")))
+                self.assertEqual((steps[test]["env"]["TEMP"], steps[test]["env"]["TMP"]), (folder, folder))
+                self.assertIn("New-Item -ItemType Directory", steps[test - 1]["run"])
+                self.assertIn("'hive-tests'", steps[test - 1]["run"])
+                clean = steps[test + 1]
+                self.assertEqual(clean["if"], "always()")
+                self.assertIn("Remove-Item -LiteralPath $folder -Recurse -Force", clean["run"])
+                self.assertIn("throw", clean["run"])
+        # One Windows job keeps the default folder on drive C, with its short path name.
+        self.assertNotIn("hive-tests", str(self.workflow["jobs"]["platform-smoke"]))
+
+    def test_conformance_jobs_test_the_one_binary_the_build_job_made(self) -> None:
+        jobs = self.workflow["jobs"]
+        build = str(jobs["build"]["steps"])
+        self.assertIn("cargo build --bin hive --all-features --locked", build)
+        self.assertIn("scripts/ci/shared-hive.py pack", build)
+        self.assertEqual((jobs["build"]["runs-on"], jobs["conformance"]["runs-on"]), ("ubuntu-latest",) * 2)
+        self.assertEqual(jobs["build"]["if"], jobs["conformance"]["if"])
+        self.assertEqual(jobs["conformance"]["needs"], ["changes", "build"])
+        self.assertNotIn("cargo build", str(jobs["conformance"]["steps"]))
+        # Exactly the rows that start the CLI download and check the shared binary.
+        shared = [step for step in jobs["conformance"]["steps"]
+                  if "download-artifact" in str(step.get("uses")) or "shared-hive.py install" in str(step.get("run"))]
+        self.assertEqual([step["if"] for step in shared], ["matrix.build"] * 2)
+        # Windows builds in each job: the wait for a shared build costs more than it saves.
+        self.assertIn("cargo build --bin hive --all-features --locked", str(jobs["conformance-windows"]["steps"]))
+
+    def test_the_rust_cache_generation_changes_with_the_cargo_profiles(self) -> None:
+        # The cache key of Swatinem/rust-cache does not include Cargo.toml profile settings. After
+        # a profile change, give RUST_CACHE_GENERATION in ci.yml a new value and record both here.
+        profiles = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]
+        digest = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual((self.workflow["env"]["RUST_CACHE_GENERATION"], digest), ("2", "366ce9a564d0fbca"))
+
+    def test_the_gate_waits_for_every_other_job(self) -> None:
+        jobs = self.workflow["jobs"]
+        # transfer-consume needs transfer-produce, so its result covers both. The report runs after the gate.
+        self.assertEqual(set(jobs["protected-merge-gate"]["needs"]),
+                         set(jobs) - {"protected-merge-gate", "transfer-produce", "develop-full-run"})
+
+    def gate(self, **results: str) -> int:
+        """Run the real gate script; every job is selected and passed unless `results` says otherwise."""
+        step = self.workflow["jobs"]["protected-merge-gate"]["steps"][0]
+        jobs = {name: "true success" for name in self.workflow["jobs"]["protected-merge-gate"]["env"]}
+        jobs["CHANGES"] = "success"
+        bash = GIT_BASH if os.name == "nt" else shutil.which("bash")
+        if not bash or not Path(bash).is_file():
+            self.skipTest("bash is required for the gate script")
+        return subprocess.run([str(bash), "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                              env={**os.environ, **jobs, **results}, capture_output=True, check=False).returncode
+
+    def test_gate_accepts_a_job_left_out_and_refuses_a_failed_one(self) -> None:
+        names = [name for name in self.workflow["jobs"]["protected-merge-gate"]["env"] if name != "CHANGES"]
+        self.assertEqual(len(names), 9)
+        self.assertEqual(self.gate(), 0)
+        self.assertEqual(self.gate(**dict.fromkeys(names, "false skipped")), 0)
+        for name in names:
+            for value in ("true failure", "true cancelled", "true skipped", "false success", "false failure",
+                          "false cancelled", " skipped", " success"):
+                with self.subTest(job=name, value=value):
+                    self.assertEqual(self.gate(**{name: value}), 1)
+        for value in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(changes=value):
+                self.assertEqual(self.gate(CHANGES=value), 1)
+
+    def test_gate_reads_the_same_selection_as_each_job(self) -> None:
+        jobs = self.workflow["jobs"]
+        for name, value in jobs["protected-merge-gate"]["env"].items():
+            if name == "CHANGES":
+                self.assertEqual(value, "${{ needs.changes.result }}")
+                continue
+            selected, result = re.fullmatch(r"\$\{\{ (.+?) \}\} \$\{\{ needs\.([\w-]+)\.result \}\}", value).groups()
+            with self.subTest(job=result):
+                condition = jobs["transfer-produce" if result == "transfer-consume" else result]["if"]
+                self.assertEqual(selected, condition.removesuffix(" == 'true'"))
 
     def test_windows_conformance_shards_cover_every_slice_once(self) -> None:
         job = self.workflow["jobs"]["conformance-windows"]
-        matrix = job["strategy"]["matrix"]
-        self.assertEqual(matrix["shard"], list(range(1, matrix["total"][0] + 1)))
+        self.assertEqual(job["strategy"]["matrix"], {"include": "${{ fromJSON(needs.changes.outputs.windows) }}"})
+        rows = CLASSIFY.full_plan()["windows"]
+        self.assertEqual([row["shard"] for row in rows], CLASSIFY.shards(len(rows)))
+        self.assertEqual({row["modules"] for row in rows}, {" ".join(CLASSIFY.WINDOWS_MODULES)})
         self.assertFalse(job["strategy"]["fail-fast"])
-        self.assertIn("--shard ${{ matrix.shard }}/${{ matrix.total }}", str(job["steps"]))
+        self.assertIn("--shard ${{ matrix.shard }} --jobs 4 --modules ${{ matrix.modules }}", str(job["steps"]))
 
     def test_upgrade_contract_conformance_runs_on_windows_and_the_mac(self) -> None:
-        windows = str(self.workflow["jobs"]["conformance-windows"]["steps"])
+        windows = CLASSIFY.WINDOWS_MODULES
         mac = dict(MAC.steps())["contracts"]
         for module in ("tests.conformance.contracts.test_upgrade_contract",
                        "tests.conformance.contracts.test_static_contracts"):
@@ -237,6 +753,22 @@ class WorkflowShape(unittest.TestCase):
                 self.assertIn(module, windows)
                 self.assertIn(module, mac)
                 self.assertIn(module.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
+
+    def test_tests_that_only_windows_can_run_have_a_windows_job_and_product_links(self) -> None:
+        # OV170-291: Linux skips these modules, so a job or a link recorded there proves nothing.
+        links = json.loads((ROOT / CLASSIFY.LINKS).read_text(encoding="utf-8"))["modules"]
+        # Not console tests. No CI job runs them; docs/research/overhaul/OV170-291.md says why.
+        left_out = {"tests.conformance.contracts.test_usage_monitor",
+                    "tests.conformance.contracts.test_developer_digest"}
+        only = {name for name in CLASSIFY.read_inventory() if re.search(
+            r"^@unittest\.skipUnless\(os\.name == .nt.", (ROOT / (name.replace(".", "/") + ".py")).read_text(
+                encoding="utf-8"), re.MULTILINE)}
+        self.assertGreaterEqual(len(only), 6)
+        self.assertEqual(only - left_out - set(CLASSIFY.WINDOWS_MODULES), set())
+        for name in CLASSIFY.WINDOWS_MODULES:
+            with self.subTest(module=name):
+                self.assertIn(name.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
+                self.assertTrue(any(path.startswith(("crates/", "harness/")) for path in links[name]))
 
     def test_everyday_ci_never_waits_for_a_mac(self) -> None:
         for job_id, job in self.workflow["jobs"].items():

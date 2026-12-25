@@ -187,8 +187,9 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertEqual(
             workflow["concurrency"],
             {
-                "group": "ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}",
-                "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+                "group": "ci-${{ github.workflow }}-${{ github.event_name }}-"
+                         "${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}",
+                "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
             },
         )
         jobs = workflow["jobs"]
@@ -197,9 +198,8 @@ class Phase6StaticContracts(unittest.TestCase):
             "${{ github.event_name == 'pull_request' && 'Protected merge gate' || 'Develop push gate' }}",
         )
         classify = jobs["changes"]["steps"][1]
-        self.assertIn('if [[ "$GITHUB_EVENT_NAME" == "push" ]]', classify["run"])
-        self.assertIn('echo "scope=product"', classify["run"])
-        self.assertEqual(jobs["documentation"]["if"], "needs.changes.outputs.scope == 'documentation'")
+        # test_ci_pipeline.py proves that a push selects every job and every test.
+        self.assertIn('classify-changes.py --event "$GITHUB_EVENT_NAME"', classify["run"])
         self.assertEqual(jobs["rust"]["runs-on"], "ubuntu-latest")
         self.assertEqual(jobs["conformance"]["runs-on"], "ubuntu-latest")
         self.assertEqual(jobs["platform-smoke"]["strategy"]["matrix"]["os"], ["windows-latest"])
@@ -216,17 +216,9 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "documentation", "rust", "conformance", "conformance-windows", "copier", "platform-smoke", "transfer-consume"],
+            ["changes", "quick", "build", "rust", "conformance", "conformance-windows", "copier", "platform-smoke",
+             "platform-unit", "transfer-consume"],
         )
-        self.assertIn(
-            'test "$DOCUMENTATION_RESULT" = success',
-            jobs["protected-merge-gate"]["steps"][0]["run"],
-        )
-        self.assertIn(
-            'test "$PLATFORM_RESULT" = success',
-            jobs["protected-merge-gate"]["steps"][0]["run"],
-        )
-        self.assertIn('test "$TRANSFER_RESULT" = success', jobs["protected-merge-gate"]["steps"][0]["run"])
         self.assertIn("--require-cross-os", str(jobs["transfer-consume"]["steps"]))
         self.assertEqual(
             yaml.safe_load(

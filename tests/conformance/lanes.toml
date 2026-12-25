@@ -10,6 +10,7 @@ modules = [
   "tests.conformance.documentation.test_branch_name",
   "tests.conformance.documentation.test_branch_policy",
   "tests.conformance.documentation.test_plan_state",
+  "tests.conformance.documentation.test_plan_ready",
   "tests.conformance.documentation.test_dev_check",
   "tests.conformance.documentation.test_dev_install_script",
   "tests.conformance.documentation.test_docs_wiki",
@@ -20,27 +21,39 @@ modules = [
   "tests.conformance.documentation.test_markdown_links",
   "tests.conformance.documentation.test_public_stable_docs",
   "tests.conformance.documentation.test_product_rules",
+  "tests.conformance.documentation.test_removed_features",
   "tests.conformance.documentation.test_test_lanes",
   "tests.conformance.documentation.test_test_artifacts",
 ]
 
 [lanes.security]
 owner = "platform-safety"
-contract = "installed usage guard and hostile ownership boundaries"
+contract = "installed usage monitor and hostile ownership boundaries"
 release_gate = true
+# Short time limits are part of these tests: they run alone after the parallel modules.
+serial = [
+  "tests.conformance.security.test_usage_monitor",
+]
 modules = [
   "tests.conformance.security.test_ownership_hostile",
   "tests.conformance.security.test_setup_security",
-  "tests.conformance.security.test_usage_guard",
+  "tests.conformance.security.test_usage_monitor",
 ]
 
 [lanes.contract]
 owner = "harness-core"
 contract = "CLI capabilities, setup schema, Skills, projections, roles, scheduling, and result contracts"
 release_gate = true
+# Short time limits are part of these tests: they run alone after the parallel modules.
+serial = [
+  "tests.conformance.contracts.test_usage_control",
+  "tests.conformance.contracts.test_source_draft_devlog",
+]
 modules = [
   "tests.conformance.contracts.test_qualify_local_hosts",
   "tests.conformance.contracts.test_acceptance_workflow_has_no_version_pins",
+  "tests.conformance.contracts.test_cloud_database",
+  "tests.conformance.contracts.test_cloud_mongodb",
   "tests.conformance.contracts.test_legacy_bridge_transport",
   "tests.conformance.contracts.test_legacy_bridge_posix",
   "tests.conformance.contracts.test_setup_connection_loss",
@@ -61,6 +74,7 @@ modules = [
   "tests.conformance.contracts.test_prompt_refinement",
   "tests.conformance.contracts.test_skill_routing",
   "tests.conformance.contracts.test_sync_upstream",
+  "tests.conformance.contracts.test_sync_notice",
   "tests.conformance.contracts.test_sync_role_models",
   "tests.conformance.contracts.test_model_table_new_keys",
   "tests.conformance.contracts.test_model_table_publish",
@@ -73,8 +87,6 @@ modules = [
   "tests.conformance.contracts.test_usage_monitor",
   "tests.conformance.contracts.test_developer_digest",
   "tests.conformance.contracts.test_dev_install_recovery",
-  "tests.conformance.contracts.test_monitor_qualification",
-  "tests.conformance.contracts.test_session_events",
   "tests.conformance.contracts.test_usage_notice",
   "tests.conformance.contracts.test_vector_feasibility",
   "tests.conformance.contracts.test_vector_requalification",
@@ -82,12 +94,15 @@ modules = [
   "tests.conformance.contracts.test_vector_parent",
   "tests.conformance.contracts.test_vector_onboarding",
   "tests.conformance.contracts.test_action_result_contracts",
+  "tests.conformance.contracts.test_isolated_home",
   "tests.conformance.contracts.test_native_policy_hooks",
   "tests.conformance.contracts.test_directive_context",
   "tests.conformance.contracts.test_hive_skills",
   "tests.conformance.contracts.test_roster_subfunctions",
   "tests.conformance.contracts.test_host_reference",
   "tests.conformance.contracts.test_host_capabilities",
+  "tests.conformance.contracts.test_host_requirements",
+  "tests.conformance.contracts.test_terminal_stand_ins",
   "tests.conformance.contracts.test_knowledge_schemas",
   "tests.conformance.contracts.test_knowledge_graph_contracts",
   "tests.conformance.contracts.test_knowledge_rot_benchmark",
@@ -104,6 +119,7 @@ modules = [
   "tests.conformance.integration.test_wiki_lifecycle",
   "tests.conformance.integration.test_project_lifecycle",
   "tests.conformance.integration.test_project_sync",
+  "tests.conformance.integration.test_project_repair",
   "tests.conformance.integration.test_real_old_install",
   "tests.conformance.integration.test_root_knowledge_promotion",
   "tests.conformance.integration.test_shared_knowledge_index",

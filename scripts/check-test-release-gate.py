@@ -241,6 +241,9 @@ def verify_candidate_receipt(
     result, receipt = check_receipt_text(
         text, path.name, head, product_version, package_version, digest
     )
+    # OV170-252: the runner installs Claude Code itself, so an unverified Claude is a defect.
+    if receipt["hosts"]["claude"]["result"] != "pass":
+        raise GateError("Windows candidate check did not pass for claude: " + result["unverified_hosts"]["claude"])
     candidate = receipt.get("candidate")
     if not isinstance(candidate, dict):
         raise GateError("Windows candidate check receipt is not bound to a candidate run")

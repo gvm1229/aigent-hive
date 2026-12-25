@@ -61,8 +61,7 @@ provider-neutral 로컬 agent harness.
 | Knowledge | Canonical Markdown, shared disposable SQLite FTS5 RAG, cross-project provenance와 portable bundle | [ADR-0016](../decisions/ADR-0016-global-knowledge-rag.md) |
 | Persistent role·run | Role identity·handoff·criterion·owner pin과 fresh-session recovery | [Role](../architecture/role-lifecycle.md) · [Run](../architecture/run-lifecycle.md) |
 | 반복 실행 | Default-off Hive-native scheduler·receipt·cancel·team·multi-goal 계획 | [ADR-0019](../decisions/ADR-0019-hive-native-iterative-execution.md) |
-| Usage guard | Native-first sensor, configured Hive target only, automatic dispatch fail-closed | [Installed policy](../guides/installed-usage-guard.md) |
-| 실행 중 중단·알림 | 선택형 Windows 11 x64·Codex26.1013.4894.0·26.1016.6573.0의 하한·실제 초기화·60초 조회 공백 중단, 앱 유지·직접 재개·이유 안내 | [0.13.1 안내](../releases/0.13.1.md) |
+| 사용량 모니터 | 사용량 측정, 기준 도달과 초기화 알림, 작업 크기 추천, 새 자동 작업의 제한. 진행 중인 작업은 계속 | [사용 안내](../guides/usage-monitor.md) |
 | Judge quorum | Clean-context package와 detached Ed25519 verification | [Judge boundary](../architecture/judge-trust-boundary.md) |
 | Release·update | Attestation·local integrity, version gate, backup·journal·recovery | [Release boundary](../architecture/release-update-trust-boundary.md) |
 | Direct install | npm과 digest-pinned curl·PowerShell·CMD channel | [`0.16.1` release](../releases/0.16.1.md) |
@@ -92,11 +91,11 @@ flowchart LR
 - `0.15.0`: 하위 기능 입구 9개·역할별 모델 설정·비활성 작업 봉투 미리보기, 기존 명령·고정 역할 보존
 - `0.14.2`: 1 MiB 초과·128 MiB 이하인 오래된 감시 프로그램 정리 복구, 현재·직전·Windows 잠금 파일 보존
 - `0.14.0`: 모델 없는 터미널 설정·저장 선택 재사용·취소 후 재개·자료 보존 제거·보호 설정 선택
-- `0.13.1`: 기존 하한의 실행 중 중단·조회 회복·초기화 비교·보존 갱신 보정
-- `0.13.0`: 선택형 Windows Codex 실행 중단·공식 로고의 알림 전용 창, 직접 재개 지원
-- `0.12.0`: 기본 활성0% 보호·지식 관계 검증과 저장 보호·검색 오류 안내·시험판 출처 구분
+- `0.13.1`: 조회 회복·보존 갱신 보정
+- `0.13.0`: 선택형 Windows Codex 사용량 감시
+- `0.12.0`: 지식 관계 검증과 저장 보호·검색 오류 안내·시험판 출처 구분
 - `0.11.1`: Codex 기본 스킬 중복 정리·Windows Claude 전역 설치 수정·안전 진단과 설정 복구 안내
-- `0.11.0`: 선택형 Hook 파일 보호·긴 대화 지침 복구·오래된 안정판 프로젝트 갱신·사용량 리셋 중단
+- `0.11.0`: 선택형 Hook 파일 보호·긴 대화 지침 복구·오래된 안정판 프로젝트 갱신
 - `0.10.1`: authenticated general harness migration and immediate same-session usage-threshold rechecks without disabling protection
 - `0.9.4`: 교차 프로젝트 명시 지식 조회, index-time 일반 지식 자동 승격과 harness 개선
 - Major: exact 사용자 지시 전 자동 준비·추론 금지

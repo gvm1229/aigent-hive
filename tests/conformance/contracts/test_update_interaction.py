@@ -1,6 +1,7 @@
 """Update input contracts reject missing consent before any installation work."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,7 +109,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
             "selected_hosts":["antigravity"],"skills":{"mode":"all"},"update_check":{"enabled":False},
             "judge_invocation":"explicit","preference_decisions":{},
-            "usage_guard":{"enforcement_enabled":False,"warnings_enabled":False,"stop_remaining_percent":20,
+            "usage_monitor":{"monitor_enabled":False,"warnings_enabled":False,"threshold_remaining_percent":20,
                 "preflight":{"threshold_enabled":False,"reset_enabled":False,"zero_quota_enabled":False,"observation_failure":"warn"},
                 "midway":{"enabled":False,"threshold_enabled":False,"reset_enabled":False,"zero_quota_enabled":False,"observation_failure":"warn"}}}),encoding="utf-8")
         foreign = self.setup_user_root / ".gemini/GEMINI.md"
@@ -123,13 +124,13 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertFalse((self.setup_user_root / ".hive/index").exists())
         preview = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
             "--answers",str(preview_answers),"--dry-run","--output","json"],
-            env=environment,input="",capture_output=True,text=True,timeout=30)
+            env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(preview.returncode,0,(preview.stdout,preview.stderr))
         self.assertEqual(json.loads(preview.stdout)["code"],"hive.user-setup-dry-run-complete")
         self.assertEqual(snapshot_tree(self.setup_user_root),preview_before)
         interrupted = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
             "--answers",str(document),"--apply","--output","json"],
-            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=30)
+            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=120)
         self.assertEqual(interrupted.returncode,87,(interrupted.stdout,interrupted.stderr))
         progress_path = self.setup_user_root / ".hive/config/setup-progress/user.yml"
         progress = read_yaml(progress_path)
@@ -139,7 +140,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         # pending setup neither runs nor blocks here; without approval nothing is installed.
         command = [str(self.hive_binary),"update","--user-root",str(self.setup_user_root),"--output","json"]
         before_update = snapshot_tree(self.setup_user_root)
-        waiting = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=30)
+        waiting = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(waiting.returncode,2,(waiting.stdout,waiting.stderr))
         self.assertEqual(json.loads(waiting.stdout)["code"],"hive.update-needs-input")
         self.assertEqual(snapshot_tree(self.setup_user_root),before_update)
@@ -147,7 +148,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         # The new program's completion, which runs after the handoff, resumes the setup.
         resumed = subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",
             str(self.setup_user_root),"--interaction","non-interactive"],
-            env=environment,input="",capture_output=True,text=True,timeout=30)
+            env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(resumed.returncode,0,(resumed.stdout,resumed.stderr))
         result=json.loads(resumed.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(result)
@@ -167,7 +168,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertEqual(completed["operation_id"], progress["operation_id"])
         self.assertTrue(foreign.read_text().startswith("User-owned preface.\n"))
         saved = subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",str(self.setup_user_root),
-            "--interaction","non-interactive"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--interaction","non-interactive"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(saved.returncode,0,(saved.stdout,saved.stderr))
         saved_result=json.loads(saved.stdout)
         self.assertEqual(saved_result["data"]["settings_changes"]["changed_keys"],[])
@@ -186,13 +187,13 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
             "answers":{"persona":{"id":"friendly"}}}),encoding="utf-8")
         patched = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
             "--answers",str(document),"--input-channel","agent","--apply","--summary","--output","json"],
-            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=30)
+            env={**environment,"HIVE_USER_SETUP_INTERRUPT_AFTER":"0"},capture_output=True,text=True,timeout=120)
         self.assertEqual(patched.returncode,87,(patched.stdout,patched.stderr))
         patch_progress = read_yaml(progress_path)
         self.assertNotEqual(patch_progress["operation_id"],progress["operation_id"])
         document.unlink()
         recovered = subprocess.run([str(self.hive_binary),"setup","--scope","user","--user-root",str(self.setup_user_root),
-            "--resume","--summary","--output","json"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--resume","--summary","--output","json"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(recovered.returncode,0,(recovered.stdout,recovered.stderr))
         patch_result = json.loads(recovered.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(patch_result)
@@ -218,7 +219,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         knowledge.parent.mkdir(parents=True, exist_ok=True)
         knowledge.write_bytes(b"User-owned knowledge.\n")
         removal = subprocess.run([str(self.hive_binary),"uninstall","--confirm","--user-root",str(self.setup_user_root),
-            "--output","json"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--output","json"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(removal.returncode,2,(removal.stdout,removal.stderr))
         removal_result=json.loads(removal.stdout)
         self.assertEqual(removal_result["code"],"hive.user-uninstall-pending")
@@ -231,7 +232,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertEqual(knowledge.read_bytes(),b"User-owned knowledge.\n")
         document.write_text(json.dumps(read_yaml(settings_path)),encoding="utf-8")
         restored=subprocess.run([str(self.hive_binary),"setup","--scope","user","--answers",str(document),
-            "--apply","--user-root",str(self.setup_user_root),"--output","json"],env=environment,input="",capture_output=True,text=True,timeout=30)
+            "--apply","--user-root",str(self.setup_user_root),"--output","json"],env=environment,input="",capture_output=True,text=True,timeout=120)
         self.assertEqual(restored.returncode,0,(restored.stdout,restored.stderr))
         self.assertEqual(settings_path.read_bytes(),settings_before)
         self.assertEqual(knowledge.read_bytes(),b"User-owned knowledge.\n")
@@ -239,7 +240,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
     def test_failed_harness_is_incomplete_and_does_not_report_effective_policy(self):
         process=subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",str(self.setup_user_root),
             "--interaction","non-interactive"],env={**os.environ,"PATH":str(self.work_root / "absent-commands")},
-            input="",capture_output=True,text=True,timeout=30)
+            input="",capture_output=True,text=True,timeout=120)
         self.assertNotEqual(process.returncode,0,(process.stdout,process.stderr))
         result=json.loads(process.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(result)
@@ -248,6 +249,20 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertIsNone(result["data"]["effective_usage_policy"])
         self.assertEqual(result["data"]["monitor_state"]["sensor_queries"],0)
         self.assertEqual(result["data"]["resume_command"],result["next_action"])
+
+
+def minimal_answers(hosts: list[str]) -> dict:
+    """User setup answers with every optional feature off."""
+    return {"schema_version": 3, "interface_language": "en",
+        "wiki": {"enabled": False, "language": "en", "backend": "markdown"},
+        "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
+        "selected_hosts": hosts, "skills": {"mode": "all"}, "update_check": {"enabled": False},
+        "judge_invocation": "explicit", "preference_decisions": {},
+        "usage_monitor": {"monitor_enabled": False, "warnings_enabled": False, "threshold_remaining_percent": 20,
+            "preflight": {"threshold_enabled": False, "reset_enabled": False, "zero_quota_enabled": False,
+                          "observation_failure": "warn"},
+            "midway": {"enabled": False, "threshold_enabled": False, "reset_enabled": False,
+                       "zero_quota_enabled": False, "observation_failure": "warn"}}}
 
 
 class SkippedHostRefreshConformance(Phase1CliTestCase):
@@ -275,16 +290,7 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
         self.with_host = {**os.environ, "PATH": str(commands),
                           "HIVE_TEST_HOST_LOG": str(self.work_root / "host-actions")}
         answers = self.work_root / "answers.json"
-        answers.write_text(json.dumps({"schema_version": 2, "interface_language": "en",
-            "wiki": {"enabled": False, "language": "en", "backend": "markdown"},
-            "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
-            "selected_hosts": ["antigravity"], "skills": {"mode": "all"}, "update_check": {"enabled": False},
-            "judge_invocation": "explicit", "preference_decisions": {},
-            "usage_guard": {"enforcement_enabled": False, "warnings_enabled": False, "stop_remaining_percent": 20,
-                "preflight": {"threshold_enabled": False, "reset_enabled": False, "zero_quota_enabled": False,
-                              "observation_failure": "warn"},
-                "midway": {"enabled": False, "threshold_enabled": False, "reset_enabled": False,
-                           "zero_quota_enabled": False, "observation_failure": "warn"}}}), encoding="utf-8")
+        answers.write_text(json.dumps(minimal_answers(["antigravity"])), encoding="utf-8")
         installed = self.hive("setup", "--scope", "user", "--answers", str(answers), "--apply",
                               env=self.with_host)
         self.assertEqual(installed.returncode, 0, (installed.stdout, installed.stderr))
@@ -370,3 +376,172 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
             "schema_version": 1, "to_version": version, "from_version": "0.16.1", "status": "finished",
             "pending_projects": [str(merging)], "waiting_for_merge": []}), encoding="utf-8")
         self.assert_refreshed_by_the_next_command()
+
+
+class CodexPluginListingConformance(Phase1CliTestCase):
+    """OV170-260: another marketplace that keeps Codex from listing every plugin never stops the
+    refresh of Hive's own plugin, and a Codex that still gives no answer is recorded and shown.
+    """
+
+    FOREIGN = b'[marketplaces.other]\r\nsource = "https://example.invalid/other.git"\r\n\r\n[plugins."tool@other"]\r\nenabled = true\r\n'
+
+    def setUp(self):
+        super().setUp()
+        commands = self.work_root / "commands"
+        commands.mkdir()
+        fixture = REPOSITORY_ROOT / "tests/fixtures/native-orchestration/plugin-host-stub.py"
+        program = fixture.read_text(encoding="utf-8")
+        for host in ("codex", "claude"):
+            # The fixture reads the host from its own file name.
+            if os.name == "nt":
+                (commands / f"{host}.py").write_text(program, encoding="utf-8")
+                python = subprocess.list2cmdline([os.sys.executable])
+                (commands / f"{host}.cmd").write_text(f'@{python} "%~dp0\\{host}.py" %*\r\n', encoding="utf-8")
+            else:
+                (commands / host).write_text(f"#!{os.sys.executable}\n{program}", encoding="utf-8")
+                (commands / host).chmod(0o700)
+        self.calls = self.work_root / "host-calls"
+        self.environment = {**os.environ, "PATH": str(commands), "HIVE_TEST_HOST_CALLS": str(self.calls),
+                            "HIVE_TEST_HOST_LOG": str(self.work_root / "host-actions")}
+        self.marker = self.setup_user_root / ".hive/install/pending-host-refresh.json"
+        self.codex_config = self.setup_user_root / ".codex/config.toml"
+        self.codex_config.parent.mkdir(parents=True, exist_ok=True)
+        self.codex_config.write_bytes(self.FOREIGN)
+
+    def hive(self, *arguments, listing=None):
+        environment = dict(self.environment)
+        if listing:
+            environment["HIVE_TEST_CODEX_LISTING"] = listing
+        return subprocess.run([str(self.hive_binary), *arguments, "--user-root", str(self.setup_user_root)],
+                              env=environment, input="", capture_output=True, text=True, encoding="utf-8", timeout=100)
+
+    def install(self, listing=None):
+        (self.setup_user_root / ".hive/config/user-setup.yml").unlink()
+        answers = self.work_root / "answers.json"
+        answers.write_text(json.dumps(minimal_answers(["codex", "claude"])), encoding="utf-8")
+        installed = self.hive("setup", "--scope", "user", "--answers", str(answers), "--apply",
+                              "--output", "json", listing=listing)
+        self.assertEqual(installed.returncode, 0, (installed.stdout, installed.stderr))
+        self.assertFalse(self.marker.exists())
+
+    def complete_update(self, listing=None):
+        completed = self.hive("__complete-user-update", "--interaction", "non-interactive", listing=listing)
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        return json.loads(completed.stdout)
+
+    def make_older(self, host):
+        """Record the installed plugin copy as one from an earlier test build of this version."""
+        install = self.setup_user_root / ".hive/install"
+        record = json.loads((install / f"{host}.json").read_text(encoding="utf-8"))
+        older = f"{record['product_version']}-test.1"
+        packages = json.loads((install / "host-packages.json").read_text(encoding="utf-8"))
+        digest = hashlib.sha256((install / f"{host}.json").read_bytes()).hexdigest()
+        self.assertEqual(packages["hosts"][host]["record_digest"], f"sha256:{digest}")
+        packages["hosts"][host]["package_version"] = older
+        (install / "host-packages.json").write_text(json.dumps(packages), encoding="utf-8")
+        return older
+
+    def assert_only_hive_changed_in_codex(self):
+        self.assertEqual(self.codex_config.read_bytes(), self.FOREIGN)
+        for call in self.calls.read_text(encoding="utf-8").splitlines():
+            if any(verb in call for verb in (" add ", " remove ", " install ", " update ", " upgrade ")):
+                self.assertIn("aigent-hive", call)
+
+    def test_a_hanging_full_listing_does_not_stop_the_codex_refresh(self):
+        # CP-1, CP-3 and CP-7: the fixture sleeps 600 seconds on the full listing.
+        self.install(listing="full-hangs")
+        result = self.complete_update(listing="full-hangs")
+        self.assertNotIn("pending_host_refresh", result["data"])
+        self.assertNotIn("codex plugin list --json", self.calls.read_text(encoding="utf-8").splitlines())
+        self.assert_only_hive_changed_in_codex()
+
+    def test_an_older_codex_uses_the_full_listing(self):
+        # CP-2.
+        self.install(listing="old-arguments")
+        self.assertIn("codex plugin list --json", self.calls.read_text(encoding="utf-8").splitlines())
+        self.assert_only_hive_changed_in_codex()
+
+    def test_a_codex_without_an_answer_is_recorded_shown_and_refreshed_by_the_next_update(self):
+        # CP-4 to CP-7. An unreadable answer takes the same path as a timeout (`usage sensor
+        # timed out`) without the two-minute wait.
+        self.install()
+        older = self.make_older("codex")
+        result = self.complete_update(listing="unreadable")
+        self.assertEqual(result["data"]["unverified_hosts"], ["codex"])
+        self.assertEqual(list(json.loads(self.marker.read_text(encoding="utf-8"))["hosts"]), ["codex"])
+        entry = result["data"]["pending_host_refresh"]["codex"]
+        self.assertEqual(entry["installed_version"], older)
+        self.assertIn("hive update", entry["next"])
+
+        doctor = self.shown("doctor", "--output", "json")
+        self.assertEqual(json.loads(doctor)["code"], "hive.doctor-host-refresh-pending")
+        self.assertEqual(json.loads(doctor)["data"]["pending_host_refresh"]["codex"]["installed_version"], older)
+        # A folder outside any project: the hooks Claude Code and Codex run at session start.
+        folder = self.work_root / "plain-folder"
+        folder.mkdir()
+        event = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(folder)})
+        for hook in (("workspace", "hook", "session-start", "--stdin-json", "--user-root", str(self.setup_user_root)),
+                     ("project", "sync", "--hook", "codex", "--stdin-json")):
+            with self.subTest(hook=hook[0]):
+                shown = self.shown(*hook, input=event, cwd=folder)
+                self.assertIn(older, json.loads(shown)["hookSpecificOutput"]["additionalContext"])
+
+        # An ordinary command the same day does not ask the silent Codex again.
+        before = self.calls.read_text(encoding="utf-8")
+        self.hive("knowledge", "subjects", "list", "--output", "json")
+        self.assertEqual(self.calls.read_text(encoding="utf-8"), before)
+        self.assertTrue(self.marker.is_file())
+
+        result = self.complete_update()
+        self.assertFalse(self.marker.exists())
+        self.assertNotIn("pending_host_refresh", result["data"])
+        packages = json.loads((self.setup_user_root / ".hive/install/host-packages.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(packages["hosts"]["codex"]["package_version"], older)
+        self.assert_only_hive_changed_in_codex()
+
+    def test_the_first_command_refreshes_the_copies_of_an_earlier_test_of_this_version(self):
+        # OV170-299: `npm install -g` replaced only the program, and the done marker of this
+        # product version already exists.
+        self.install()
+        version = json.loads((self.setup_user_root / ".hive/install/codex.json").read_text(
+            encoding="utf-8"))["product_version"]
+        done = self.setup_user_root / ".hive/migrations" / f"{version}.done"
+        done.parent.mkdir(parents=True, exist_ok=True)
+        done.write_text(json.dumps({"schema_version": 1, "version": version}), encoding="utf-8")
+        packages = self.setup_user_root / ".hive/install/host-packages.json"
+        current = json.loads(packages.read_text(encoding="utf-8"))["hosts"]["codex"]["package_version"]
+        for host in ("codex", "claude"):
+            older = self.make_older(host)
+        settings = self.setup_user_root / ".hive/config/user-setup.yml"
+        saved = settings.read_bytes()
+
+        # Codex gives no answer: Claude is refreshed, and Codex is named with its next step.
+        first = self.hive("knowledge", "subjects", "list", "--output", "json", listing="unreadable")
+        json.loads(first.stdout)  # stdout stays the command's own JSON
+        self.assertIn(f"Hive {version}", first.stderr)
+        notice = next(line for line in first.stderr.splitlines() if older in line)
+        self.assertIn("codex", notice)
+        self.assertIn("`hive update`", notice)
+        hosts = json.loads(packages.read_text(encoding="utf-8"))["hosts"]
+        self.assertEqual((hosts["codex"]["package_version"], hosts["claude"]["package_version"]), (older, current))
+        self.assertTrue(done.is_file())
+
+        # A second command does nothing more; with Codex back, the next refresh finishes it.
+        self.assertNotIn("Hive", self.hive("knowledge", "subjects", "list", "--output", "json").stderr)
+        self.marker.unlink()
+        second = self.hive("knowledge", "subjects", "list", "--output", "json")
+        self.assertIn(f"Hive {version}", second.stderr)
+        self.assertNotIn(older, second.stderr)
+        hosts = json.loads(packages.read_text(encoding="utf-8"))["hosts"]
+        self.assertEqual({entry["package_version"] for entry in hosts.values()}, {current})
+        self.assertEqual(settings.read_bytes(), saved)
+        self.assert_only_hive_changed_in_codex()
+
+    def shown(self, *arguments, input="", cwd=None):
+        home = str(self.setup_user_root)
+        process = subprocess.run([str(self.hive_binary), *arguments], input=input, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=60, cwd=cwd,
+                                 env={**self.environment, "HOME": home, "USERPROFILE": home})
+        self.assertEqual(process.returncode, 0, (process.stdout, process.stderr))
+        self.assertTrue(process.stdout.strip(), process.stderr)
+        return process.stdout

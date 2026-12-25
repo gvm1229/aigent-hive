@@ -11,183 +11,6 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
-mod tests {
-    use super::{remaining_seconds, validate_window_inventory, WindowResult};
-    use serde_json::json;
-    use std::time::Duration;
-
-    fn scopes() -> (
-        tempfile::TempDir,
-        Vec<super::Target>,
-        Vec<(super::ScopeControl, String)>,
-    ) {
-        use crate::knowledge::vector::{
-            contract_digest, InstalledRuntime, ScopeControl, Selector, Target,
-        };
-        use hive_wiki::rag::{RagVisibility, SemanticPartition};
-        use hive_wiki::vector::VectorFiles;
-        let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/work");
-        std::fs::create_dir_all(&work).expect("work directory");
-        let work = work.canonicalize().expect("canonical work directory");
-        let temporary = tempfile::tempdir_in(work).expect("root");
-        let mut rows = Vec::new();
-        for name in ["first", "second"] {
-            let files = VectorFiles::open(temporary.path(), false).expect("files");
-            let selector = Selector::Collection {
-                partition: SemanticPartition {
-                    collection_id: name.to_owned(),
-                    visibility: RagVisibility::Shared,
-                },
-            };
-            let scope_id = files.scope_id(&selector).expect("scope");
-            let target = Target {
-                files,
-                selector: selector.clone(),
-                scope_id,
-                current_collection_id: None,
-            };
-            let control = ScopeControl {
-                schema_version: 1,
-                revision: 1,
-                selector,
-                enabled: true,
-                consent_digest: "sha256:".to_owned() + &"a".repeat(64),
-                runtime: InstalledRuntime {
-                    id: "b".repeat(64),
-                    python: temporary.path().join("must-not-run"),
-                    identity: json!({}),
-                    contract_digest: contract_digest().expect("contract"),
-                    receipt_digest: "sha256:".to_owned() + &"c".repeat(64),
-                    consent_digest: "sha256:".to_owned() + &"d".repeat(64),
-                },
-                checkpoint: None,
-                active: None,
-                previous: None,
-                retired: Vec::new(),
-            };
-            let lease = target.files.writer(Some(&target.scope_id)).expect("lease");
-            target
-                .files
-                .write_control(Some(&target.scope_id), None, &control)
-                .expect("control");
-            drop(lease);
-            let digest = super::value_digest(&control).expect("digest");
-            rows.push((target, (control, digest)));
-        }
-        rows.sort_by(|left, right| left.0.scope_id.cmp(&right.0.scope_id));
-        let (targets, controls) = rows.into_iter().unzip();
-        (temporary, targets, controls)
-    }
-
-    #[test]
-    fn window_rechecks_control_after_scope_leases_before_runtime_execution() {
-        let (_temporary, targets, controls) = scopes();
-        let mut altered = controls[1].0.clone();
-        altered.revision += 1;
-        let lease = targets[1]
-            .files
-            .writer(Some(&targets[1].scope_id))
-            .expect("lease");
-        targets[1]
-            .files
-            .write_control(Some(&targets[1].scope_id), Some(&controls[1].1), &altered)
-            .expect("external update");
-        drop(lease);
-        let mut phases = serde_json::Map::new();
-        let error = super::run_window(
-            &targets,
-            &controls,
-            false,
-            1,
-            std::time::Instant::now(),
-            Duration::from_mins(1),
-            &mut phases,
-        )
-        .expect_err("stale preflight");
-        assert!(error.to_string().contains("changed after list validation"));
-        assert_eq!(
-            phases.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["preparation"]
-        );
-        for target in &targets {
-            assert!(!target
-                .files
-                .database_path(&target.scope_id, hive_wiki::vector::DatabaseKind::Staging)
-                .expect("staging path")
-                .exists());
-        }
-    }
-
-    #[test]
-    fn window_list_never_substitutes_a_different_approved_runtime() {
-        let (_temporary, targets, controls) = scopes();
-        let mut altered = controls[1].0.clone();
-        altered.runtime.id = "e".repeat(64);
-        let lease = targets[1]
-            .files
-            .writer(Some(&targets[1].scope_id))
-            .expect("lease");
-        targets[1]
-            .files
-            .write_control(Some(&targets[1].scope_id), Some(&controls[1].1), &altered)
-            .expect("other runtime");
-        drop(lease);
-        let error = super::rebuild_many(&targets, &[]).expect_err("runtime mismatch");
-        assert!(error.to_string().contains("same approved runtime"));
-    }
-
-    #[test]
-    fn remaining_budget_keeps_a_positive_fraction_of_the_last_second() {
-        assert_eq!(remaining_seconds(Duration::ZERO), 0);
-        assert_eq!(remaining_seconds(Duration::from_nanos(1)), 1);
-        assert_eq!(remaining_seconds(Duration::from_nanos(999_999_999)), 1);
-        assert_eq!(remaining_seconds(Duration::from_secs(1)), 1);
-        assert_eq!(remaining_seconds(Duration::from_nanos(1_000_000_001)), 2);
-    }
-
-    #[test]
-    fn phase_timing_preserves_success_and_error_without_recording_payloads() {
-        let mut phases = serde_json::Map::new();
-        let value = super::measure_phase(&mut phases, "first", || Ok(42)).expect("success");
-        assert_eq!(value, 42);
-        let result = super::measure_phase(&mut phases, "second", || {
-            Err::<(), _>(hive_wiki::WikiError::Verification(
-                "private-payload".to_owned(),
-            ))
-        });
-        assert!(result
-            .expect_err("same failure")
-            .to_string()
-            .contains("private-payload"));
-        assert_eq!(phases.len(), 2);
-        assert!(phases.values().all(|value| value
-            .as_f64()
-            .is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0)));
-        assert!(!serde_json::to_string(&phases)
-            .expect("timings")
-            .contains("private-payload"));
-    }
-
-    #[test]
-    fn window_receipts_cover_each_started_and_unstarted_scope_exactly_once() {
-        let valid =
-            json!({"schema_version":1,"results":[{"index":0,"result":{}}],"not_started":[1,2]});
-        let output: WindowResult = serde_json::from_value(valid.clone()).expect("receipt");
-        assert_eq!(validate_window_inventory(&output, 3).expect("inventory"), 1);
-        for invalid in [
-            json!({"schema_version":1,"results":[{"index":1,"result":{}}],"not_started":[1,2]}),
-            json!({"schema_version":1,"results":[{"index":0,"result":{}},{"index":0,"result":{}}],"not_started":[2]}),
-            json!({"schema_version":1,"results":[{"index":0,"result":{}}],"not_started":[2]}),
-            json!({"schema_version":2,"results":[{"index":0,"result":{}}],"not_started":[1,2]}),
-        ] {
-            let output = serde_json::from_value(invalid).expect("typed invalid receipt");
-            assert!(validate_window_inventory(&output, 3).is_err());
-        }
-        assert!(validate_window_inventory(&output, 0).is_err());
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WindowResult {
@@ -548,4 +371,181 @@ fn publish_verified(
             .map(|target| state(target, "prepared-not-started")),
     );
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{remaining_seconds, validate_window_inventory, WindowResult};
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn scopes() -> (
+        tempfile::TempDir,
+        Vec<super::Target>,
+        Vec<(super::ScopeControl, String)>,
+    ) {
+        use crate::knowledge::vector::{
+            contract_digest, InstalledRuntime, ScopeControl, Selector, Target,
+        };
+        use hive_wiki::rag::{RagVisibility, SemanticPartition};
+        use hive_wiki::vector::VectorFiles;
+        let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/work");
+        std::fs::create_dir_all(&work).expect("work directory");
+        let work = work.canonicalize().expect("canonical work directory");
+        let temporary = tempfile::tempdir_in(work).expect("root");
+        let mut rows = Vec::new();
+        for name in ["first", "second"] {
+            let files = VectorFiles::open(temporary.path(), false).expect("files");
+            let selector = Selector::Collection {
+                partition: SemanticPartition {
+                    collection_id: name.to_owned(),
+                    visibility: RagVisibility::Shared,
+                },
+            };
+            let scope_id = files.scope_id(&selector).expect("scope");
+            let target = Target {
+                files,
+                selector: selector.clone(),
+                scope_id,
+                current_collection_id: None,
+            };
+            let control = ScopeControl {
+                schema_version: 1,
+                revision: 1,
+                selector,
+                enabled: true,
+                consent_digest: "sha256:".to_owned() + &"a".repeat(64),
+                runtime: InstalledRuntime {
+                    id: "b".repeat(64),
+                    python: temporary.path().join("must-not-run"),
+                    identity: json!({}),
+                    contract_digest: contract_digest().expect("contract"),
+                    receipt_digest: "sha256:".to_owned() + &"c".repeat(64),
+                    consent_digest: "sha256:".to_owned() + &"d".repeat(64),
+                },
+                checkpoint: None,
+                active: None,
+                previous: None,
+                retired: Vec::new(),
+            };
+            let lease = target.files.writer(Some(&target.scope_id)).expect("lease");
+            target
+                .files
+                .write_control(Some(&target.scope_id), None, &control)
+                .expect("control");
+            drop(lease);
+            let digest = super::value_digest(&control).expect("digest");
+            rows.push((target, (control, digest)));
+        }
+        rows.sort_by(|left, right| left.0.scope_id.cmp(&right.0.scope_id));
+        let (targets, controls) = rows.into_iter().unzip();
+        (temporary, targets, controls)
+    }
+
+    #[test]
+    fn window_rechecks_control_after_scope_leases_before_runtime_execution() {
+        let (_temporary, targets, controls) = scopes();
+        let mut altered = controls[1].0.clone();
+        altered.revision += 1;
+        let lease = targets[1]
+            .files
+            .writer(Some(&targets[1].scope_id))
+            .expect("lease");
+        targets[1]
+            .files
+            .write_control(Some(&targets[1].scope_id), Some(&controls[1].1), &altered)
+            .expect("external update");
+        drop(lease);
+        let mut phases = serde_json::Map::new();
+        let error = super::run_window(
+            &targets,
+            &controls,
+            false,
+            1,
+            std::time::Instant::now(),
+            Duration::from_mins(1),
+            &mut phases,
+        )
+        .expect_err("stale preflight");
+        assert!(error.to_string().contains("changed after list validation"));
+        assert_eq!(
+            phases.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["preparation"]
+        );
+        for target in &targets {
+            assert!(!target
+                .files
+                .database_path(&target.scope_id, hive_wiki::vector::DatabaseKind::Staging)
+                .expect("staging path")
+                .exists());
+        }
+    }
+
+    #[test]
+    fn window_list_never_substitutes_a_different_approved_runtime() {
+        let (_temporary, targets, controls) = scopes();
+        let mut altered = controls[1].0.clone();
+        altered.runtime.id = "e".repeat(64);
+        let lease = targets[1]
+            .files
+            .writer(Some(&targets[1].scope_id))
+            .expect("lease");
+        targets[1]
+            .files
+            .write_control(Some(&targets[1].scope_id), Some(&controls[1].1), &altered)
+            .expect("other runtime");
+        drop(lease);
+        let error = super::rebuild_many(&targets, &[]).expect_err("runtime mismatch");
+        assert!(error.to_string().contains("same approved runtime"));
+    }
+
+    #[test]
+    fn remaining_budget_keeps_a_positive_fraction_of_the_last_second() {
+        assert_eq!(remaining_seconds(Duration::ZERO), 0);
+        assert_eq!(remaining_seconds(Duration::from_nanos(1)), 1);
+        assert_eq!(remaining_seconds(Duration::from_nanos(999_999_999)), 1);
+        assert_eq!(remaining_seconds(Duration::from_secs(1)), 1);
+        assert_eq!(remaining_seconds(Duration::from_nanos(1_000_000_001)), 2);
+    }
+
+    #[test]
+    fn phase_timing_preserves_success_and_error_without_recording_payloads() {
+        let mut phases = serde_json::Map::new();
+        let value = super::measure_phase(&mut phases, "first", || Ok(42)).expect("success");
+        assert_eq!(value, 42);
+        let result = super::measure_phase(&mut phases, "second", || {
+            Err::<(), _>(hive_wiki::WikiError::Verification(
+                "private-payload".to_owned(),
+            ))
+        });
+        assert!(result
+            .expect_err("same failure")
+            .to_string()
+            .contains("private-payload"));
+        assert_eq!(phases.len(), 2);
+        assert!(phases.values().all(|value| value
+            .as_f64()
+            .is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0)));
+        assert!(!serde_json::to_string(&phases)
+            .expect("timings")
+            .contains("private-payload"));
+    }
+
+    #[test]
+    fn window_receipts_cover_each_started_and_unstarted_scope_exactly_once() {
+        let valid =
+            json!({"schema_version":1,"results":[{"index":0,"result":{}}],"not_started":[1,2]});
+        let output: WindowResult = serde_json::from_value(valid.clone()).expect("receipt");
+        assert_eq!(validate_window_inventory(&output, 3).expect("inventory"), 1);
+        for invalid in [
+            json!({"schema_version":1,"results":[{"index":1,"result":{}}],"not_started":[1,2]}),
+            json!({"schema_version":1,"results":[{"index":0,"result":{}},{"index":0,"result":{}}],"not_started":[2]}),
+            json!({"schema_version":1,"results":[{"index":0,"result":{}}],"not_started":[2]}),
+            json!({"schema_version":2,"results":[{"index":0,"result":{}}],"not_started":[1,2]}),
+        ] {
+            let output = serde_json::from_value(invalid).expect("typed invalid receipt");
+            assert!(validate_window_inventory(&output, 3).is_err());
+        }
+        assert!(validate_window_inventory(&output, 0).is_err());
+    }
 }

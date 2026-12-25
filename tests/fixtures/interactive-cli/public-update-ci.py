@@ -23,12 +23,22 @@ sys.path.insert(0, str(ROOT))
 from scripts.test_artifacts import Run
 
 
-def expected_usage_guard(installed):
-    """Saved usage protection after an update keeps every choice. Only the documented 0.17.0
-    Discord changes apply: the webhook variable name is dropped (one bot, fixed
+def expected_usage_monitor(installed):
+    """The saved usage settings after an update keep every choice under the current names
+    (OV170-255, OV170-302). Otherwise only the documented 0.17.0 Discord changes apply: the webhook variable name is dropped (one bot, fixed
     HIVE_DISCORD_BOT_TOKEN), a legacy channel_id becomes default_channel_id, and the new
     channel layout fields are written with their defaults (one channel, no split categories)."""
     guard = json.loads(json.dumps(installed))
+    for old, new in (("enforcement_enabled", "monitor_enabled"), ("quota_reset_guard_enabled", "quota_reset_enabled"),
+                     ("stop_remaining_percent", "threshold_remaining_percent")):
+        if old in guard:
+            guard[new] = guard.pop(old)
+    for windows in guard.get("host_windows", {}).values():
+        if "guard" in windows:
+            windows["windows"] = windows.pop("guard")
+        for limit in ("five_hour", "weekly"):
+            if f"{limit}_stop_remaining_percent" in windows:
+                windows[f"{limit}_threshold_remaining_percent"] = windows.pop(f"{limit}_stop_remaining_percent")
     discord = guard.get("discord")
     if isinstance(discord, dict):
         discord.pop("webhook_url_env", None)
@@ -36,7 +46,9 @@ def expected_usage_guard(installed):
         if legacy is not None:
             discord.setdefault("default_channel_id", legacy)
         discord.setdefault("layout", "single")
-        discord.setdefault("category_channels", {})
+        channels = discord.setdefault("category_channels", {})
+        if "usage-guard" in channels:
+            channels["usage-monitor"] = channels.pop("usage-guard")
     return guard
 
 
@@ -47,6 +59,15 @@ HIVE_BLOCK = (b"<!-- AIGENT-HIVE:START -->", b"<!-- AIGENT-HIVE:END -->")
 # conversion's own byte-for-byte backup. Knowledge, team roles, runs and the rest stay as they are.
 HIVE_CONVERSION_PATHS = (".hive/config/", ".hive/backups/project-upgrade/")
 HIVE_CONVERSION_FILES = (".hive/project.toml", ".hive/project.lock")
+# Hive's own pages inside `.hive/` (OV170-313, `project_upgrade/pages.rs`): the conversion replaces
+# one only while it still holds bytes a release shipped, and then with the current template. A page
+# the user edited keeps its bytes, so a changed page must equal the template and never disappear.
+HIVE_TEMPLATE_PAGES = (".hive/README.md", ".hive/team/roles/README.md", ".hive/.gitignore")
+
+
+def template_page(path):
+    """The current template bytes of one Hive page, with line endings normalized."""
+    return (ROOT / "harness/template" / path).read_bytes().replace(b"\r\n", b"\n")
 OLD_LEDGER = ".hive/config/project-base.json"
 
 
@@ -64,7 +85,8 @@ def assert_project_converted(before, after, done_marker):
     docs/architecture/upgrade-contract.md), and touches only what Hive manages there.
 
     `before` and `after` map project-relative paths to file bytes. Allowed: the `.hive/`
-    conversion paths above; Hive projections the old ledger (`.hive/config/project-base.json`)
+    conversion paths above; Hive's own pages there, only when the result is the current template;
+    Hive projections the old ledger (`.hive/config/project-base.json`)
     lists, rewritten or removed; new Hive projections under `.agents/`; and in the host entry
     files only the Hive-managed block. Every other file, user Skills and `.hive/` user data
     included, keeps its bytes."""
@@ -77,7 +99,12 @@ def assert_project_converted(before, after, done_marker):
     assert backups and all(path in after for path in backups), "conversion did not back up the old structure"
     wrong = []
     for path in sorted(changed):
-        if path.startswith(".hive/"):
+        if path in HIVE_TEMPLATE_PAGES:
+            if path not in after:
+                wrong.append(("removed a Hive page", path))
+            elif after[path].replace(b"\r\n", b"\n") != template_page(path):
+                wrong.append(("Hive page changed to something other than the current template", path))
+        elif path.startswith(".hive/"):
             if not (path.startswith(HIVE_CONVERSION_PATHS) or path in HIVE_CONVERSION_FILES):
                 wrong.append(("not a Hive conversion path", path))
         elif path in ENTRY_FILES:
@@ -200,7 +227,7 @@ def main():
                             for relative in ["System32", "System32/WindowsPowerShell/v1.0"]]
         env["PATH"] = os.pathsep.join(dict.fromkeys([str(fake_bin), str(node.parent), str(npm.parent), *system_paths]))
         stub = ROOT / "tests/fixtures/native-orchestration/agy-stub.py"
-        wrapper = r"""import os,runpy,shutil
+        wrapper = r"""import os,runpy,shutil,sys
 from pathlib import Path
 def normalized(path):
     resolved=Path(path).resolve()
@@ -215,6 +242,10 @@ def safe_remove(path,*args,**kwargs):
 def safe_copy(source,target,*args,**kwargs):
     confined(source);confined(target);return copy(source,target,*args,**kwargs)
 shutil.rmtree,shutil.copytree=safe_remove,safe_copy
+# The shared stand-in is older than Hive asks for, and this terminal answers no update question.
+if sys.argv[1:]==['--version']:
+    print('1.1.18')
+    raise SystemExit(0)
 runpy.run_path(STUB,run_name='__main__')
 """.replace("STUB", repr(str(stub)))
         (fake_bin / "agy.py").write_text(wrapper, encoding="utf-8")
@@ -284,6 +315,7 @@ runpy.run_path(STUB,run_name='__main__')
             runtime_note: b'{"synthetic_preservation_fixture":true}\n',
             history_note: b'{"synthetic_durable_history_fixture":true}\n',
             project / ".hive/team/roles/user-note.md": b"# Synthetic user role note\nPreserve this body.\n",
+            project / ".hive/team/roles/README.md": b"# Roles\n\nSynthetic user edit of a Hive page. Keep me.\n",
             project / ".agents/skills/my-own/SKILL.md": b"---\nname: my-own\ndescription: Synthetic user Skill.\n---\n\nKeep me.\n"}
         for path, data in sentinels.items():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -299,7 +331,7 @@ runpy.run_path(STUB,run_name='__main__')
             original = identity_row(platform_name, args.previous_version)
             details["terminal_trace"] = {"mac_probe": str(probe), "original_cdhash": original["code_directory_hash"], "probe_sha256": sha(probe)}
         installed = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
-        # Only schema 1 (0.13.x) is asked the usage-protection questions during an update.
+        # Only schema 1 (0.13.x) is asked the usage monitor questions during an update.
         migrating = installed["schema_version"] == 1
         details["settings_migration_expected"] = migrating
         update = [*entry, "update", "--channel", "test", "--user-root", user]
@@ -332,7 +364,7 @@ runpy.run_path(STUB,run_name='__main__')
             else:
                 outcome = terminal.posix_terminal(Path(entry[0]), list(map(str, update[1:])), env, user,
                     preserve_legacy=True, timeout_seconds=610, language="en", trace=details.setdefault("terminal_trace", {}))
-                assert any(s["step"] == "usage-enforcement" for s in outcome["steps"]) == migrating, outcome
+                assert any(s["step"] == "usage-monitor-enabled" for s in outcome["steps"]) == migrating, outcome
                 events.append({"command": list(map(str, update)), **outcome})
         current = old
         assert current.is_file() and sha(current) == wanted_hash
@@ -344,13 +376,13 @@ runpy.run_path(STUB,run_name='__main__')
         settings = shown["data"]["stored"]
         for key in ["interface_language", "selected_hosts", "wiki", "profile", "persona", "skills", "update_check", "judge_invocation"]:
             assert settings[key] == choices[key], key
-        guard = settings["usage_guard"]
-        assert guard["stop_remaining_percent"] == 20 and not guard["codexbar_fallback_enabled"]
+        guard = settings["usage_monitor"]
+        assert guard["threshold_remaining_percent"] == 20 and not guard["codexbar_fallback_enabled"]
         if not migrating:
             saved = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
-            assert settings["schema_version"] == installed["schema_version"]
-            assert saved["usage_guard"] == expected_usage_guard(installed["usage_guard"]), "update changed saved usage protection"
-        elif settings["schema_version"] == 2:
+            assert settings["schema_version"] == 3
+            assert saved["usage_monitor"] == expected_usage_monitor(installed["usage_guard"]), "update changed the saved usage settings"
+        elif settings["schema_version"] == 3:
             assert guard["preflight"]["zero_quota_enabled"] and not guard["preflight"]["threshold_enabled"]
             assert not guard["preflight"]["reset_enabled"] and not guard["midway"]["enabled"]
         else:

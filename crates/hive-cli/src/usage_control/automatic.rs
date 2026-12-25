@@ -6,32 +6,34 @@
 //! and measurement digest, valid for [`PERMIT_SECONDS`]. [`consume_automatic_permit`] spends it
 //! once; a changed policy, a passed minute, another session or a second use is refused.
 //!
-//! Rules on top of `hive usage enforce` (decision 32, design 7th round):
-//! - `hive.usage-observation-warning` is never an automatic pass once a mode is chosen. Before
-//!   the mode question is answered, only the paths that existed before 0.17.0 (`run-resume`,
-//!   `loop-iteration`, `lane`) keep warn-and-continue; every new path is refused.
-//! - A Claude session whose only measurement is a relay needs one from the last 120 seconds
-//!   (`hive.usage-relay-required`); another session's relay is refused.
-//! - `auto` with zero allowed slots starts nothing.
+//! Rules on top of `hive usage check` (decision 32, design 7th round):
+//! - A session without its own current measurement is judged by the user's newest reading of the
+//!   same tool, when that is at most 15 minutes old (OV170-329).
+//! - Without any usable measurement every kind goes on with the "usage unconfirmed" label
+//!   (`hive.usage-observation-warning`): the usage monitor never acts because usage is unknown.
+//! - `auto` with zero allowed slots, or a limit at or below the user's threshold, starts nothing.
 //! - `hive.usage-session-bypassed` and `hive.usage-disabled` stay passes because the user chose
 //!   them; the permit records the code so reports can show it.
 //! - An account with nothing to measure is refused (`hive.usage-structurally-unavailable`)
 //!   unless the user granted this session the structural exception (OV170-173); then it passes
 //!   as `hive.usage-structural-exception` with at most 2 slots and the "usage unconfirmed" label.
+//! - The user decides last (OV170-298): a usage refusal passes as `hive.usage-user-go-ahead` when
+//!   the user said to go ahead in this session or switched the automatic limit off.
 //! - A drive under the work folder or the user root with less free space than 10% of its size
 //!   refuses new automatic work (`hive.disk-floor`), and so does a failed measurement
 //!   (`hive.disk-unmeasured`, OV170-188). Usage choices never pass this floor.
 
 use super::{
-    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception,
-    read_effective_config, relay, verify_dispatch_preflight, ActionResult, AdapterError,
+    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception, held,
+    read_effective_config, unmeasured, verify_dispatch_preflight, ActionResult, AdapterError,
     DispatchPreflight, ParsedBinding,
 };
 use crate::run::{FileSnapshot, PinnedTarget};
 use crate::usage;
-use crate::user_setup::ModeSource;
+use crate::usage_monitor::session_choice;
+use crate::usage_tools::reading::Limit;
 use hive_core::sha256_digest;
-use hive_core::usage_guard::relay::MeasurementTrust;
+use hive_core::usage_policy::relay::MeasurementTrust;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -44,12 +46,15 @@ const PERMITS: &str = ".hive/runtime/usage-permits";
 const MAX_PERMIT_BYTES: usize = 8 * 1024;
 const MAX_TASK_ID_BYTES: usize = 256;
 /// Permits this long past expiry are removed when a new one is issued; they can never be
-/// spent. They mark a session as automatic for the live monitor until then.
+/// spent.
 const PRUNE_AFTER_SECONDS: u64 = 12 * 3_600;
 
 pub(crate) const AUTHORIZED: &str = "hive.usage-automatic-authorized";
 pub(crate) const CONSUMED: &str = "hive.usage-permit-consumed";
-pub(crate) const UNKNOWN_AUTOMATIC: &str = "hive.usage-unknown-automatic";
+/// The user told this session to go ahead, or switched the automatic limit off (OV170-298).
+pub(crate) const USER_GO_AHEAD: &str = "hive.usage-user-go-ahead";
+/// The check ran but its answer cannot start automatic work; the reason names that answer.
+pub(crate) const CHECK_NOT_USABLE: &str = "hive.usage-check-not-usable";
 pub(crate) const PERMIT_UNKNOWN: &str = "hive.usage-permit-unknown";
 pub(crate) const PERMIT_USED: &str = "hive.usage-permit-used";
 pub(crate) const PERMIT_EXPIRED: &str = "hive.usage-permit-expired";
@@ -109,12 +114,6 @@ impl AutomaticKind {
     pub(crate) fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
-
-    /// Paths that existed before 0.17.0. While the mode question waits they keep the old
-    /// warn-and-continue for a missing measurement (design "이전 대기 중 유지되는 동작").
-    const fn existed_before_modes(self) -> bool {
-        matches!(self, Self::RunResume | Self::LoopIteration | Self::Lane)
-    }
 }
 
 /// One request for automatic work.
@@ -127,7 +126,7 @@ pub(crate) struct AutomaticRequest<'a> {
     pub(crate) user_root: Option<&'a Path>,
     pub(crate) kind: AutomaticKind,
     pub(crate) task_id: &'a str,
-    /// The run whose `PLAN.md` names a halt notice; only `hive run resume` has one.
+    /// The run whose `PLAN.md` describes it in a held-back notice; only `hive run resume` has one.
     pub(crate) run_id: Option<&'a str>,
     pub(crate) account: Option<&'a str>,
 }
@@ -145,25 +144,26 @@ pub(crate) struct PermitRecord {
     pub(crate) process_id: u32,
     pub(crate) policy_digest: String,
     pub(crate) measurement_digest: String,
-    /// The session-guard digest of the same check (policy, control and halt records).
+    /// The session-policy digest of the same check (policy and control records).
     pub(crate) session_guard_digest: String,
     pub(crate) usage_code: String,
-    /// What `auto` allows; `None` in `hard-cap` and when the user switched protection off.
+    /// What `auto` allows; `None` when the user switched the usage monitor off.
     pub(crate) allowed_slots: Option<u8>,
+    /// `local`, `agent-relayed`, or `unmeasured` without a usable value (OV170-246).
     pub(crate) measurement_trust: Option<String>,
     pub(crate) issued_at_unix_millis: u64,
     pub(crate) expires_at_unix_seconds: u64,
     pub(crate) state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) consumed_at_unix_seconds: Option<u64>,
-    /// "사용량 미확인 상태" (or its English words) while the structural exception admits this
-    /// work; every report of the work shows it (OV170-173).
+    /// "사용량 미확인 상태" (or its English words) while the structural exception admits this work
+    /// (OV170-173) or no usable measurement exists (OV170-329); every report of the work shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) report_label: Option<String>,
 }
 
 /// The answer of [`authorize_automatic_dispatch`]: the usage check and, when it passed, the
-/// permit. A blocked check (limit reached, halted) has no permit and is reported as before.
+/// permit. A blocked check (the policy changed meanwhile) has no permit.
 pub(crate) struct AutomaticAuthorization {
     pub(crate) preflight: DispatchPreflight,
     pub(crate) permit: Option<PermitRecord>,
@@ -178,6 +178,11 @@ impl AutomaticAuthorization {
         })?;
         verify_dispatch_preflight(&self.preflight)?;
         consume_at(&self.owner.as_use(), &permit.permit_id, now_millis()?)
+    }
+
+    /// The one notice for work that starts where nothing can measure; `None` once shown.
+    pub(crate) fn unmeasured_notice(&self) -> Option<String> {
+        unmeasured::start_notice(self.owner.user_root.as_deref(), &self.preflight.result)
     }
 }
 
@@ -249,88 +254,29 @@ fn session_digest(host: &str, session_id: &str, process_id: u32) -> String {
     .session_digest
 }
 
-fn mode_chosen(result: &ActionResult) -> bool {
-    result
-        .data
-        .as_ref()
-        .and_then(|data| data["mode_source"].as_str())
-        .is_some_and(|source| source != ModeSource::PendingQuestion.as_str())
-}
-
 fn refusal(code: &str, reason: impl std::fmt::Display) -> AdapterError {
     AdapterError::Safety(format!("{code}: {reason}"))
 }
 
-/// The relay rule for a Claude session without a usable measurement (decision 35). A snapshot
-/// the policy accepted answers by itself, also one held past its age (OV170-240).
-fn relay_refusal(
-    request: &AutomaticRequest<'_>,
-    snapshot: Option<&usage::NormalizedSnapshot>,
-) -> Result<(), AdapterError> {
-    if request.host != "claude" || snapshot.is_some() {
-        return Ok(());
-    }
-    let parsed = ParsedBinding {
-        session_id: request.session_id.to_owned(),
-        process_id: request.process_id,
-    };
-    // The Hive source repository keeps its relay in the user root, keyed by the folder, where
-    // `hive usage relay` writes it (OV170-235).
-    let source = PinnedTarget::open_usage(request.target)?
-        .read_optional(Path::new("hive-source.json"), 4096)?
-        .is_some();
-    let (target, binding) = if source {
-        let mut scope = None;
-        let Some((inspected, runtime, global)) =
-            super::claude_runtime(request.target, request.user_root, &mut scope)?
-        else {
-            return Ok(());
-        };
-        let binding =
-            super::bind_runtime_session(&parsed, "claude", &inspected, global, Some(&runtime))?;
-        (runtime, binding)
-    } else {
-        (
-            PinnedTarget::open(request.target)?,
-            bind_session(&parsed, "claude"),
-        )
-    };
-    let relayed = relay::read_snapshot(&target, &binding, SystemTime::now());
-    match relay::slot_admission(false, &relayed, u8::MAX) {
-        Ok(_) => Ok(()),
-        Err(relay::SlotRefusal::SessionMismatch) => Err(refusal(
-            relay::SESSION_MISMATCH,
-            "this session's relay is bound to another process; relayed values of other sessions or subagents are never reused",
-        )),
-        Err(relay::SlotRefusal::RelayRequired) => Err(refusal(
-            relay::RELAY_REQUIRED,
-            "this session has no usage measurement of its own yet, so automatic work starts nothing. The Hive plugin records one after a Claude response",
-        )),
-    }
-}
-
-fn unknown_refusal(result: &ActionResult) -> AdapterError {
-    if let Some(reason) = auto_mode::automatic_refusal(result) {
-        return AdapterError::Safety(reason);
-    }
-    let data = result.data.as_ref().unwrap_or(&Value::Null);
+/// A check that passed but cannot start automatic work, with its own words (OV170-318).
+fn unusable_refusal(result: &ActionResult) -> AdapterError {
     refusal(
-        UNKNOWN_AUTOMATIC,
+        CHECK_NOT_USABLE,
         format!(
-            "usage is not measured (cause {}), so automatic work starts nothing. Fix: `{}`",
-            data["observation_cause"]
-                .as_str()
-                .unwrap_or("no-measurement"),
-            data["fix_command"]
-                .as_str()
-                .unwrap_or("hive setup --scope user --section usage"),
+            "the usage check answered `{}` ({}), so automatic work starts nothing. Next: {}",
+            result.code,
+            result.message,
+            result
+                .next_action
+                .as_deref()
+                .unwrap_or("run `hive setup --scope user --section usage`, then check again"),
         ),
     )
 }
 
 /// The one check every automatic path calls before it spends usage.
 ///
-/// `Err(Safety)` names the refusal code first (`hive.usage-unknown-automatic: ...`). `Ok` with
+/// `Err(Safety)` names the refusal code first (`hive.usage-auto-threshold: ...`). `Ok` with
 /// no permit is a usage block (`exit_code != 0`) the caller reports as before.
 pub(crate) fn authorize_automatic_dispatch(
     request: &AutomaticRequest<'_>,
@@ -339,7 +285,7 @@ pub(crate) fn authorize_automatic_dispatch(
     let judged = judge(request, validate_observation)?;
     let permit = match judged.verdict {
         Verdict::Blocked => None,
-        Verdict::Pass { exception } => Some(issue(request, &judged.preflight, exception)?),
+        Verdict::Pass { waiver } => Some(issue(request, &judged.preflight, waiver)?),
     };
     Ok(AutomaticAuthorization {
         preflight: judged.preflight,
@@ -351,10 +297,24 @@ pub(crate) fn authorize_automatic_dispatch(
 enum Verdict {
     /// The usage result blocks (`exit_code != 0`); no permit.
     Blocked,
-    /// A permit may be issued; `exception` is the structural exception's cap and label.
-    Pass {
-        exception: Option<(u8, &'static str)>,
-    },
+    /// A permit may be issued; `waiver` is what let it pass a refusal.
+    Pass { waiver: Option<Waiver> },
+}
+
+/// Why work passed although the usage rules would refuse it.
+#[derive(Clone, Copy, Debug)]
+struct Waiver {
+    code: &'static str,
+    slots: u8,
+    /// The structural exception's words for every report.
+    label: Option<&'static str>,
+}
+
+impl Waiver {
+    /// The slot cap overclock keeps: only the structural exception's.
+    fn kept_slots(self) -> Option<u8> {
+        (self.code == exception::STRUCTURAL_EXCEPTION).then_some(self.slots)
+    }
 }
 
 struct Judged {
@@ -376,7 +336,6 @@ fn judge(
         request.session_id,
         request.process_id,
         request.user_root,
-        request.run_id,
         request.account,
         validate_observation,
     )?;
@@ -390,30 +349,19 @@ fn judge(
         task_id: request.task_id.to_owned(),
     };
     let result = &preflight.result;
-    let strict = mode_chosen(result) || !request.kind.existed_before_modes();
     // OV170-173: nothing to measure needs the user's exception; a measurement ends it.
-    let structural = if strict {
-        exception::gate(request, &preflight)?
-    } else {
-        exception::Gate::Usual
-    };
-    if let exception::Gate::Pass { max_slots, label } = structural {
+    if let exception::Gate::Pass { max_slots, label } = exception::gate(request, &preflight)? {
         return Ok(Judged {
             preflight,
             owner,
             verdict: Verdict::Pass {
-                exception: Some((max_slots, label)),
+                waiver: Some(Waiver {
+                    code: exception::STRUCTURAL_EXCEPTION,
+                    slots: max_slots,
+                    label: Some(label),
+                }),
             },
         });
-    }
-    // A missing, old or foreign relay may also have halted the session; name the relay rule.
-    if strict
-        && matches!(
-            result.code,
-            "hive.usage-allowed" | "hive.usage-observation-warning" | "hive.usage-unknown"
-        )
-    {
-        relay_refusal(request, preflight.observed())?;
     }
     if result.exit_code != 0 {
         return Ok(Judged {
@@ -422,6 +370,152 @@ fn judge(
             verdict: Verdict::Blocked,
         });
     }
+    let waiver = match usage_refusal(&preflight.result) {
+        Ok(()) => None,
+        Err(refused) => {
+            let waiver = go_ahead(request, result, &refused.error);
+            if waiver.is_none() {
+                if let Some(run_id) = request.run_id.filter(|_| refused.held) {
+                    super::notify_held_run(
+                        request.target,
+                        request.user_root,
+                        request.host,
+                        run_id,
+                        &preflight,
+                    )?;
+                }
+                return Err(with_next_step(request, &preflight, refused.error));
+            }
+            waiver
+        }
+    };
+    Ok(Judged {
+        preflight,
+        owner,
+        verdict: Verdict::Pass { waiver },
+    })
+}
+
+/// Usage refusals the user's word overrides. The disk floor is no usage choice.
+const USER_DECIDES: [&str; 4] = [
+    "hive.usage-auto-threshold",
+    "hive.usage-auto-weekly-floor",
+    "hive.usage-auto-wait-reset",
+    EXHAUSTED,
+];
+const EXHAUSTED: &str = "hive.usage-auto-exhausted";
+
+fn go_ahead(
+    request: &AutomaticRequest<'_>,
+    result: &ActionResult,
+    error: &AdapterError,
+) -> Option<Waiver> {
+    let (code, _) = refusal_parts(error).filter(|(code, _)| USER_DECIDES.contains(code))?;
+    let auto = result.data.as_ref().map(|data| &data["auto"]);
+    let limit = auto
+        .and_then(|auto| auto["block"]["window"].as_str())
+        .map(window_limit);
+    let now = now_millis().ok()? / 1000;
+    session_choice::read(request.user_root, request.session_id, now)
+        .filter(|choices| choices.lets_start(limit, code == EXHAUSTED, now))
+        .map(|_| Waiver {
+            code: USER_GO_AHEAD,
+            slots: auto
+                .and_then(|auto| auto["effective"]["max_slots"].as_u64())
+                .and_then(|slots| u8::try_from(slots).ok())
+                .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            label: None,
+        })
+}
+
+/// Note every limit past the line that refused `request`, so a later go-ahead covers it until its
+/// reset. That line can be the project's, which the go-ahead command does not see (OV170-329).
+fn note_crossed(request: &AutomaticRequest<'_>, preflight: &DispatchPreflight, now: u64) {
+    let Some(root) = request
+        .user_root
+        .map(Path::to_path_buf)
+        .or_else(super::default_user_root)
+    else {
+        return;
+    };
+    let Some(view) = preflight.trace.auto.as_ref().map(|auto| &auto.view) else {
+        return;
+    };
+    let mut crossed: Vec<(Limit, u64)> = Vec::new();
+    if let Some(snapshot) = preflight.observed() {
+        for window in &snapshot.windows {
+            // A spend limit has no name of its own in a go-ahead.
+            if window.quota_pool != Some(super::CLAUDE_SPEND_LIMIT_POOL)
+                && held::past_line(view, request.host, snapshot, window, now)
+            {
+                crossed.push((window_limit(window.name), window.resets_at));
+            }
+        }
+    }
+    // The user-level reading answered for a session without a usable value.
+    let unknown = preflight
+        .result
+        .data
+        .as_ref()
+        .is_some_and(|data| data["auto"]["unknown"].is_object());
+    if unknown {
+        crossed.extend(unmeasured::crossed_limits(&root, request.host, view, now));
+    }
+    // Without the note a go-ahead still covers every limit until the 5-hour reset.
+    let _ = session_choice::note_limits(&root, request.session_id, request.host, &crossed, now);
+}
+
+/// The limit a go-ahead names for a measured window.
+fn window_limit(name: &str) -> Limit {
+    match name {
+        "session" => Limit::FiveHour,
+        _ => Limit::Weekly,
+    }
+}
+
+/// Add how the user's go-ahead is recorded to a refusal it overrides.
+fn with_next_step(
+    request: &AutomaticRequest<'_>,
+    preflight: &DispatchPreflight,
+    error: AdapterError,
+) -> AdapterError {
+    match refusal_parts(&error).filter(|(code, _)| USER_DECIDES.contains(code)) {
+        Some((code, reason)) => {
+            if let Ok(now) = now_millis() {
+                note_crossed(request, preflight, now / 1000);
+            }
+            refusal(
+                code,
+                format!(
+                    "{reason}. {}",
+                    session_choice::next_step(
+                        request.host,
+                        request.session_id,
+                        code == EXHAUSTED,
+                        false
+                    )
+                )
+                .trim_end_matches([' ', '.']),
+            )
+        }
+        None => error,
+    }
+}
+
+struct Refused {
+    error: AdapterError,
+    /// A measured value holds the work back, which a run reports once.
+    held: bool,
+}
+
+impl From<AdapterError> for Refused {
+    fn from(error: AdapterError) -> Self {
+        Self { error, held: false }
+    }
+}
+
+/// The usage rules alone: why a passed check still starts no automatic work.
+fn usage_refusal(result: &ActionResult) -> Result<(), Refused> {
     if !matches!(
         result.code,
         "hive.usage-allowed"
@@ -430,33 +524,30 @@ fn judge(
             | "hive.usage-preflight-disabled"
             | "hive.usage-observation-warning"
     ) {
-        return Err(AdapterError::Safety(
-            "automatic dispatch requires configured current usage protection".to_owned(),
-        ));
-    }
-    if result.code == "hive.usage-observation-warning" && strict {
-        return Err(unknown_refusal(result));
+        return Err(unusable_refusal(result).into());
     }
     if let Some(reason) = auto_mode::automatic_refusal(result) {
-        return Err(AdapterError::Safety(reason));
+        return Err(Refused {
+            error: AdapterError::Safety(reason),
+            held: result.code != "hive.usage-observation-warning",
+        });
     }
-    Ok(Judged {
-        preflight,
-        owner,
-        verdict: Verdict::Pass { exception: None },
-    })
+    Ok(())
 }
 
-/// What the usage guard says for overclock (OV170-197): its stop, its slots and the
+/// The `auto` state while usage is not known.
+pub(crate) const USAGE_UNKNOWN: &str = "unknown";
+
+/// What the usage monitor says for overclock (OV170-197): its automatic work limit, its slots and the
 /// measurement-trust limit that overclock keeps.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UsageView {
     /// `Some((code, reason))` when new automatic work must not start: the disk floor (its own
     /// codes) or any usage refusal.
     pub(crate) stop: Option<(String, String)>,
-    /// The `auto` state, such as `normal` or `small-only`; `None` outside `auto`.
+    /// The `auto` state, such as `normal` or `small-only`; `None` without one.
     pub(crate) state: Option<String>,
-    /// The slots usage protection allows without overclock.
+    /// The slots the usage monitor allows without overclock.
     pub(crate) slots: Option<u8>,
     /// The measurement-trust limit: unknown pace or the structural exception.
     pub(crate) measurement_cap: Option<u8>,
@@ -482,6 +573,7 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
             let auto = result.data.as_ref().map(|data| &data["auto"]);
             let state = auto
                 .and_then(|auto| auto["state"].as_str())
+                .or_else(|| unmeasured::unmeasurable(result).then_some(USAGE_UNKNOWN))
                 .map(str::to_owned);
             match judged.verdict {
                 Verdict::Blocked => UsageView {
@@ -489,25 +581,45 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
                     state,
                     ..UsageView::default()
                 },
-                Verdict::Pass { exception } => UsageView {
+                Verdict::Pass { waiver } => UsageView {
                     stop: None,
                     state,
-                    slots: Some(exception.map_or_else(
+                    slots: Some(waiver.map_or_else(
                         || {
                             auto.and_then(|auto| auto["allowed_slots"].as_u64())
                                 .and_then(|slots| u8::try_from(slots).ok())
                                 .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS)
                         },
-                        |(slots, _)| slots,
+                        |waiver| waiver.slots,
                     )),
                     measurement_cap: measurement_cap(
                         &judged.preflight,
-                        exception.map(|(slots, _)| slots),
+                        waiver.and_then(Waiver::kept_slots),
                     ),
                 },
             }
         }
     }
+}
+
+/// The `auto` bundle that judges `request` now, without a permit and without the disk floor.
+/// `None` when there is none, such as with the monitor off; a failed check is unknown usage.
+pub(crate) fn automatic_bundle(request: &AutomaticRequest<'_>) -> Option<Value> {
+    let preflight = dispatch_preflight(
+        request.target,
+        request.host,
+        request.session_id,
+        request.process_id,
+        request.user_root,
+        request.account,
+        |_| Ok(()),
+    )
+    .ok()?;
+    preflight
+        .result
+        .data
+        .map(|mut data| data["auto"].take())
+        .filter(|auto| auto["state"].is_string())
 }
 
 impl AutomaticAuthorization {
@@ -522,10 +634,11 @@ impl AutomaticAuthorization {
     }
 }
 
-/// Overclock keeps these limits (design "사용량 보호와의 관계"): the structural exception's
-/// cap, and `unknown_pace_slots` when a limit's length is unknown. The smallest applies; `None`
-/// when none does. A relayed measurement adds none (OV170-244): the automatic check already
-/// refuses a relay older than 120 seconds, so every claim still rests on a fresh reading.
+/// Overclock keeps these limits (design "사용량 모니터와의 관계"): the structural exception's cap
+/// and `unknown_pace_slots` when a measured limit's length is unknown. The smallest applies;
+/// `None` when none does. A relayed measurement adds none (OV170-244), and neither does unknown
+/// usage: the user lifted the worker limit, and Hive never acts because usage is unknown
+/// (OV170-329).
 fn measurement_cap(preflight: &DispatchPreflight, exception: Option<u8>) -> Option<u8> {
     kept_cap(
         exception,
@@ -570,18 +683,22 @@ fn disk_floor(request: &AutomaticRequest<'_>) -> Result<(), AdapterError> {
 static PERMIT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// The folder whose `.hive/runtime/` keeps the permits of automatic work started for `target`:
-/// the project itself, or the user root for the Hive source repository (`hive-source.json`),
-/// which never gets a `.hive` folder (OV170-235). The owner check names the target, so permits
-/// of several targets in one user root never mix.
+/// the project itself, or the user root for the Hive source repository (`hive-source.json`,
+/// OV170-235) and for a folder that is not a Hive project (OV170-318). Neither of those gets a
+/// `.hive` folder.
 pub(super) fn permit_runtime(
     target: &Path,
     user_root: Option<&Path>,
 ) -> Result<PinnedTarget, AdapterError> {
     let inspected = PinnedTarget::open_usage(target)?;
-    if inspected
+    let source = inspected
         .read_optional(Path::new("hive-source.json"), 4096)?
-        .is_none()
-    {
+        .is_some();
+    let project = inspected
+        .read_optional(Path::new(super::CONFIG_PATH), super::MAX_CONFIG_BYTES)?
+        .is_some();
+    let set_up = user_root.is_some_and(|root| crate::usage_tools::load_config(root).is_some());
+    if !source && (project || !set_up) {
         return PinnedTarget::open(target);
     }
     let user_root = match user_root {
@@ -603,19 +720,20 @@ fn permit_path(permit_id: &str) -> Result<PathBuf, AdapterError> {
     Ok(Path::new(PERMITS).join(format!("{hex}.json")))
 }
 
-/// Issue the permit. `exception` is the structural exception's slot cap and report label.
+/// Issue the permit. `waiver` is what let it pass a refusal.
 fn issue(
     request: &AutomaticRequest<'_>,
     preflight: &DispatchPreflight,
-    exception: Option<(u8, &str)>,
+    waiver: Option<Waiver>,
 ) -> Result<PermitRecord, AdapterError> {
     let issued = now_millis()?;
     let observed = preflight.observed();
+    let unconfirmed = unmeasured::unmeasurable(&preflight.result);
     let measurement_digest = preflight.snapshot().map_or_else(
         || "absent".to_owned(),
         usage::NormalizedSnapshot::evidence_digest,
     );
-    let allowed_slots = exception.map(|(slots, _)| slots).or_else(|| {
+    let allowed_slots = waiver.map(|waiver| waiver.slots).or_else(|| {
         preflight
             .result
             .data
@@ -654,24 +772,31 @@ fn issue(
         policy_digest,
         measurement_digest,
         session_guard_digest: preflight.binding_digest(),
-        usage_code: if exception.is_some() {
-            exception::STRUCTURAL_EXCEPTION.to_owned()
-        } else {
-            preflight.result.code.to_owned()
-        },
+        usage_code: waiver
+            .map_or(preflight.result.code, |waiver| waiver.code)
+            .to_owned(),
         allowed_slots,
-        measurement_trust: observed.map(|snapshot| {
-            if snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str() {
-                MeasurementTrust::AgentRelayed.as_str().to_owned()
-            } else {
-                MeasurementTrust::Local.as_str().to_owned()
-            }
-        }),
+        measurement_trust: if unconfirmed {
+            Some("unmeasured".to_owned())
+        } else {
+            observed.map(|snapshot| {
+                if snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str() {
+                    MeasurementTrust::AgentRelayed
+                } else {
+                    MeasurementTrust::Local
+                }
+                .as_str()
+                .to_owned()
+            })
+        },
         issued_at_unix_millis: issued,
         expires_at_unix_seconds: issued / 1000 + PERMIT_SECONDS,
         state: "issued".to_owned(),
         consumed_at_unix_seconds: None,
-        report_label: exception.map(|(_, label)| label.to_owned()),
+        report_label: waiver
+            .and_then(|waiver| waiver.label)
+            .or_else(|| unconfirmed.then(|| unmeasured::label(request.user_root)))
+            .map(str::to_owned),
     };
     let target = permit_runtime(request.target, request.user_root)?;
     prune(&target, issued / 1000);
@@ -785,33 +910,6 @@ pub(super) fn consume_at(
     }
 }
 
-/// Whether this session was given an automatic permit in the last 12 hours, so the live
-/// monitor may interrupt it in `auto` (design: "실행 중 감시의 중단 요청").
-pub(crate) fn session_ran_automatic(target: &PinnedTarget, session_digest: &str, now: u64) -> bool {
-    let Ok(entries) = target.requested_path().join(PERMITS).read_dir() else {
-        return false;
-    };
-    entries.flatten().take(256).any(|entry| {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            return false;
-        };
-        target
-            .read_optional(&Path::new(PERMITS).join(name), MAX_PERMIT_BYTES)
-            .ok()
-            .flatten()
-            .and_then(|bytes| serde_json::from_slice::<PermitRecord>(&bytes).ok())
-            .is_some_and(|record| {
-                record.session_id_digest == session_digest
-                    && record.kind != AutomaticKind::Subagent.as_str()
-                    && record
-                        .expires_at_unix_seconds
-                        .saturating_add(PRUNE_AFTER_SECONDS)
-                        >= now
-            })
-    })
-}
-
 /// The hook's way to honor a permit (OV170-172): a Claude `PreToolUse` hook knows the host
 /// session and its folder, not the process. It spends one current `subagent` permit of this
 /// session under the current policy, issued for the project that holds `cwd`. Any failure
@@ -823,21 +921,22 @@ pub(crate) fn spend_hook_permit(
     session_id: &str,
     now: u64,
 ) -> bool {
-    let Some(project) = cwd
+    let project = cwd
         .ancestors()
         .take(64)
-        .find(|path| path.join(super::CONFIG_PATH).is_file())
-    else {
+        .find(|path| path.join(super::CONFIG_PATH).is_file());
+    let Ok(target) = PinnedTarget::open(project.unwrap_or(user_root)) else {
         return false;
     };
-    let Ok(target) = PinnedTarget::open(project) else {
+    // A folder that is not a Hive project keeps its permits and policy with the user (OV170-318).
+    let Ok(policy_folder) = PinnedTarget::open_usage(project.unwrap_or(cwd)) else {
         return false;
     };
-    let Ok(entries) = project.join(PERMITS).read_dir() else {
+    let Ok(entries) = project.unwrap_or(user_root).join(PERMITS).read_dir() else {
         return false;
     };
     let session = session_digest(host, session_id, 0);
-    let Some(policy) = read_effective_config(&target, Some(user_root), Some(host))
+    let Some(policy) = read_effective_config(&policy_folder, Some(user_root), Some(host))
         .ok()
         .and_then(|config| effective_policy_digest(&config).ok())
     else {
@@ -911,12 +1010,21 @@ fn parse(arguments: &[String], consume: bool) -> Result<AuthorizeArguments, Adap
         ))
     })?;
     let target = PathBuf::from(super::required(&options, "--target")?);
-    let user_root = super::optional(&options, "--user-root").map(PathBuf::from);
+    let user_root = super::folder_user_root(
+        &target,
+        super::optional(&options, "--user-root").map(PathBuf::from),
+    );
     let host = if let Some(host) = super::parse_optional_host(&options)? {
         host
     } else {
         let pinned = PinnedTarget::open_usage(&target)?;
-        read_effective_config(&pinned, user_root.as_deref(), None)?.primary_host
+        let host = read_effective_config(&pinned, user_root.as_deref(), None)?.primary_host;
+        if host == "unconfigured" {
+            return Err(AdapterError::Input(
+                "name the AI tool with --host outside a Hive project".to_owned(),
+            ));
+        }
+        host
     };
     Ok(AuthorizeArguments {
         target,
@@ -948,7 +1056,7 @@ pub(crate) fn automatic_check_host(
     let config = read_effective_config(target, Some(user_root), None)?;
     if !config.target_class.is_configured()
         || config.preflight_disabled()
-        || config.enforcement_disabled()
+        || config.monitor_disabled()
     {
         return Ok(None);
     }
@@ -967,13 +1075,12 @@ pub(crate) fn refusal_parts(error: &AdapterError) -> Option<(&'static str, Strin
 
 fn known_code(code: &str) -> Option<&'static str> {
     [
-        UNKNOWN_AUTOMATIC,
+        CHECK_NOT_USABLE,
         exception::STRUCTURALLY_UNAVAILABLE,
         exception::STRUCTURAL_EXCEPTION,
-        relay::RELAY_REQUIRED,
-        relay::SESSION_MISMATCH,
         "hive.usage-auto-wait-reset",
         "hive.usage-auto-weekly-floor",
+        "hive.usage-auto-threshold",
         "hive.usage-auto-exhausted",
         PERMIT_UNKNOWN,
         PERMIT_USED,
@@ -985,6 +1092,21 @@ fn known_code(code: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|known| *known == code)
+}
+
+/// What to do after each refusal.
+fn next_step_for(code: &str) -> &'static str {
+    match code {
+        exception::STRUCTURALLY_UNAVAILABLE => exception::GRANT_STEPS,
+        "hive.usage-auto-wait-reset"
+        | "hive.usage-auto-weekly-floor"
+        | "hive.usage-auto-threshold"
+        | EXHAUSTED => "tell the user the reason and ask once; after their go-ahead run the command in the message, then check again",
+        hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
+            "free disk space or find why it cannot be measured (`hive storage`), then check again"
+        }
+        _ => "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes",
+    }
 }
 
 fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
@@ -999,14 +1121,7 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
         message: reason,
         changed_paths: Vec::new(),
         evidence: Vec::new(),
-        next_action: Some(
-            if code == exception::STRUCTURALLY_UNAVAILABLE {
-                exception::GRANT_STEPS
-            } else {
-                "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes"
-            }
-            .to_owned(),
-        ),
+        next_action: Some(next_step_for(code).to_owned()),
         data: Some(json!({"started": false})),
     })
 }
@@ -1054,6 +1169,10 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     };
     match authorize_automatic_dispatch(&request, |_| Ok(())) {
         Ok(authorization) => {
+            let notice = authorization
+                .permit
+                .as_ref()
+                .and_then(|_| authorization.unmeasured_notice());
             let mut result = authorization.preflight.result;
             result.action = "AuthorizeAutomaticWork";
             let Some(permit) = authorization.permit else {
@@ -1088,6 +1207,9 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
             }
             data["permit"] = serde_json::to_value(&permit)
                 .map_err(|error| AdapterError::Internal(error.to_string()))?;
+            if let Some(line) = notice {
+                unmeasured::add(&mut result, &line);
+            }
             Ok(result)
         }
         Err(error) => refused("AuthorizeAutomaticWork", &error).ok_or(error),

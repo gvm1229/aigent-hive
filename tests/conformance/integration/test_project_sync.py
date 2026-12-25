@@ -397,9 +397,13 @@ class ProjectSyncConformance(Phase1CliTestCase):
         journal = target / ".hive/runtime/project-upgrade-journal.json"
         journal.parent.mkdir(parents=True, exist_ok=True)
         journal.write_text("{}\n", encoding="utf-8")
-        recovery = self.hook(target)
-        self.assertIn("--recover", recovery)
-        self.assertEqual(self.hook(target), "")
+        # OV170-306: a stopped upgrade is named at every start until an agent repairs it, with
+        # the repair command instead of `--recover`, which cannot finish it.
+        for _ in range(2):
+            stopped = self.hook(target)
+            self.assertIn("hive project repair --target", stopped)
+            self.assertIn("--output json", stopped)
+            self.assertNotIn("--recover", stopped)
         journal.unlink()
 
         subfolder = target / "src" / "deep"

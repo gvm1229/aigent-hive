@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import unittest
 from pathlib import Path
 
@@ -40,7 +41,7 @@ EXPECTED_SKILLS = frozenset(
         "prompt-refine",
         "research-best-practices",
         "knowledge-recall",
-        "usage-guard",
+        "usage-monitor",
         "ship",
         "amend-directive",
         "user-setup",
@@ -51,8 +52,39 @@ EXPECTED_SKILLS = frozenset(
         "orchestrator",
         "orchestrator-cloud",
         "overclock",
+        "wrap-up",
     }
 )
+
+
+# OV170-292: the one sentence both orchestrator Skills carry, word for word.
+ORCHESTRATOR_SINGLE_DIFFERENCE = (
+    "orchestrator and orchestrator-cloud differ in one thing only: orchestrator gives every task to a local "
+    "worker; orchestrator-cloud gives each task that can run in the cloud to a cloud worker."
+)
+# A citation of an orchestrator section in orchestrator-cloud: the exact heading in double quotes.
+SECTION_CITATION = re.compile(r'"(\d+\. [^"]+)"')
+
+
+def flat_skill(root: Path, name: str) -> str:
+    return " ".join((root / name / "SKILL.md").read_text(encoding="utf-8").split())
+
+
+def numbered_sections(root: Path, name: str) -> list[str]:
+    text = (root / name / "SKILL.md").read_text(encoding="utf-8")
+    return re.findall(r"^## (\d+\. .+)$", text, flags=re.MULTILINE)
+
+
+def restated_runs(cloud: str, orchestrator: str, *, words: int = 6) -> list[str]:
+    """Runs of `words` consecutive words of orchestrator-cloud that orchestrator also holds.
+
+    The shared single-difference sentence and the quoted section headings are references, not
+    restatements, so both are left out.
+    """
+    own = SECTION_CITATION.sub(" | ", cloud.replace(ORCHESTRATOR_SINGLE_DIFFERENCE, " | ")).split()
+    other = orchestrator.replace(ORCHESTRATOR_SINGLE_DIFFERENCE, " | ")
+    runs = (" ".join(own[index:index + words]) for index in range(len(own) - words + 1))
+    return [run for run in runs if "|" not in run and run in other]
 
 
 def skill_names(root: Path) -> set[str]:
@@ -161,26 +193,26 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn(expected, text)
 
     def test_skills_check_before_reporting_a_missing_source(self) -> None:
-        """OV170-183 (decision 36): orchestrator and usage-guard name the paths checked before a "missing"."""
+        """OV170-183 (decision 36): orchestrator and usage-monitor name the paths checked before a "missing"."""
         orchestrator = " ".join((SKILL_ROOT / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("Before calling a source or capability missing, check host tools (deferred too), "
                       "CLI help, hook and status-line fields and docs; name them.", orchestrator)
-        control = " ".join((SKILL_ROOT / "usage-guard/references/control.md").read_text(encoding="utf-8").split())
+        control = " ".join((SKILL_ROOT / "usage-monitor/references/control.md").read_text(encoding="utf-8").split())
         boundaries = control.split("## Boundaries detail", 1)[1]
         self.assertIn("Before reporting that a usage source or capability is missing, check host tools", boundaries)
         self.assertIn("report the result's `basis` as given.", boundaries)
         for root in (ROOT / "harness/plugins/aigent-hive/skills",
                      ROOT / "harness/template/.claude/skills",
                      ROOT / "harness/template/.agents/skills"):
-            for relative in ("orchestrator/SKILL.md", "usage-guard/references/control.md"):
+            for relative in ("orchestrator/SKILL.md", "usage-monitor/references/control.md"):
                 self.assertEqual((root / relative).read_bytes(), (SKILL_ROOT / relative).read_bytes(),
                                  f"{root}/{relative}")
 
-    def test_usage_guard_core_stays_short_and_names_its_detail_sections(self) -> None:
+    def test_usage_monitor_core_stays_short_and_names_its_detail_sections(self) -> None:
         # OV160-008: whitespace word count of the whole SKILL.md, as `wc -w` measures it.
-        core = (SKILL_ROOT / "usage-guard/SKILL.md").read_text(encoding="utf-8")
+        core = (SKILL_ROOT / "usage-monitor/SKILL.md").read_text(encoding="utf-8")
         self.assertLessEqual(len(core.split()), 500)
-        details = (SKILL_ROOT / "usage-guard/references/control.md").read_text(encoding="utf-8")
+        details = (SKILL_ROOT / "usage-monitor/references/control.md").read_text(encoding="utf-8")
         headings = {line[3:] for line in details.splitlines() if line.startswith("## ")}
         for section in (
             "Target and policy",
@@ -195,7 +227,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "Never guess a percentage",
             "Never install a fallback without explicit current-action acceptance",
             "never raw prompts or credentials",
-            "cannot clear an exhaustion halt",
+            "never stops a session or refuses work the user asked for",
         ):
             self.assertIn(rule, " ".join(core.split()))
 
@@ -250,11 +282,80 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "Never wait without a wake-up.",
             "start one background command that blocks until that job ends",
-            "Never end a turn that only says \"waiting\", and never poll.",
+            "so its end wakes this session again, and never poll.",
             "rerun jobs the host cancelled for lack of capacity, start a new watch and wait again",
-            "end your turn with a short final report",
+            "When everything passes or only the user can unblock it, end the stage as rule 4 says.",
         ):
             self.assertIn(rule, flat)
+
+    def test_autonomous_workflow_decides_logs_and_asks_only_at_the_end_of_the_stage(self) -> None:
+        """OV170-290: obvious choices are taken and logged, the rest waits for the end, one question channel."""
+        text = " ".join((SKILL_ROOT / "autonomous-workflow" / "SKILL.md").read_text(encoding="utf-8").split())
+        for rule in (
+            # Three classes of decision, and what "obvious" means.
+            "**Obvious: choose it, record it, continue.**",
+            "one option is clearly best and it is reversible, inside the rules, costs no money, touches no "
+            "security boundary and is not marked approval-required",
+            "**The user's decision, but other work remains: postpone it to the end of the stage.**",
+            "every choice about money, security, an irreversible step or an approval-required action",
+            "Take a safe provisional path if one exists, and keep doing everything that does not depend on the answer",
+            "**A serious blocker: ask now.** Only a blocker that stops all later work counts.",
+            # OV170-327: self-check before a question, and one approval covers its repeats.
+            "**Check yourself right before every question.**",
+            "The question tool halts the whole session until the user answers, so mid-stage call it for nothing else.",
+            "it is a decision, not a question: decide and log it",
+            "never makes money, security, irreversible steps or product direction yours to decide",
+            "**An approval covers its repeats:**",
+            "for the same purpose, on the same target, at equal or lower risk",
+            "Ask again when the action, target or risk changes.",
+            "approve per version, such as a stable release, is never a repeat",
+            # Four-part decision log that survives compaction, with a place on every host.
+            "four things: the question, the options, the option chosen and why",
+            "the scratchpad folder Claude Code names, the conversation's artifact folder in Antigravity, or, in "
+            "Codex and any host that names no such folder, a new folder for this task in the system temporary folder",
+            "read it again after a compaction, never commit it, and put no secret in it",
+            # End-of-stage timing, once.
+            "runs from a clear request until nothing is left that you can do alone",
+            "the decision log, one line per choice with its four parts",
+            "Show the log and the questions once, not every turn",
+            # Question tool only.
+            "**Ask only through the host's question tool.**",
+            "Claude Code `AskUserQuestion`, Codex `request_user_input` or Antigravity `ask_question`",
+            "A question written as closing text, or placed only in a host's end-of-turn summary box or buttons, "
+            "does not count",
+            "Only when the host offers no question tool in this session, write numbered options",
+            "Give two to four concrete options per question, recommended option first",
+            "Each question stands alone",
+            # Persistence and unclear goals.
+            "Be persistent by default: work until the goal is met",
+            "first do your own remaining work",
+            'only reports "waiting" or "nothing new" is not a valid stop unless a wake-up is armed and none of '
+            "your own work remains",
+            "keep asking until it is clear, and offer two to four candidate goals as options",
+            # Approval stays gated but follows the same timing.
+            "ask for each approval as a choice question at the end of the stage, or at once when it blocks all later work",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+        orchestrator = " ".join((SKILL_ROOT / "orchestrator" / "SKILL.md").read_text(encoding="utf-8").split())
+        for rule in (
+            "In the Claude desktop app a turn started by an automated event (worker notice) cannot start a session, "
+            "and Remote Control hides the fallback card",
+            "in user-started turns start every ready task up to the cap; leave no slot for later",
+            "If nothing needs the user, send only that line.",
+            "an approval-required step goes in its report as a choice question",
+            "Workers report choices and postponed questions; show both once at the end",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, orchestrator)
+        rust = (ROOT / "crates/hive-cli/src/user_directives.rs").read_text(encoding="utf-8")
+        self.assertIn("ask for approval right away (in autonomous work, once nothing else is left to do alone)", rust)
+        self.assertIn("바로(자율 진행 중에는 혼자 할 일이 끝난 뒤) 선택형 질문으로", rust)
+        for path in ("harness/directives/00-project-harness.md", "harness/template/.agents/directives/00-project-harness.md"):
+            directive = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+            self.assertIn("In autonomous work ask when nothing else is left to do alone, or at once if it blocks "
+                          "all later work.", directive, path)
+            self.assertIn("or as numbered options only when the host has none", directive, path)
 
     def test_orchestrator_product_body_matches_the_source_copy_and_carries_worker_rules(self) -> None:
         """OV170-158: one orchestrator body for the product and this source repository."""
@@ -265,9 +366,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
             self.assertEqual(
                 {path.relative_to(root / "orchestrator").as_posix() for path in (root / "orchestrator").rglob("*") if path.is_file()},
-                {"SKILL.md", "agents/openai.yaml"},
+                {"SKILL.md", "agents/openai.yaml", "references/worker-sessions.md"},
             )
-        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator").iterdir()], ["SKILL.md"])
+        self.assertEqual(
+            sorted(path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator").iterdir()), ["SKILL.md", "references"]
+        )
+        details = (SOURCE_SKILL_ROOT / "orchestrator/references/worker-sessions.md").read_bytes()
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((root / "orchestrator/references/worker-sessions.md").read_bytes(), details, root)
         flat = " ".join(source.decode("utf-8").split())
         brief = flat.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
         for rule in (
@@ -291,6 +397,28 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "`start_session` with a local target",
                 "never a cloud session, cloud scheduled task or cloud-agent issue",
                 "the user calls `orchestrator-cloud` for those",
+                # OV170-262, amended 2026-12-24: every turn ends with progress as a percentage.
+                "End every turn, wake-up turns and turns with no merge too, by reporting plan progress as "
+                '"63% (24/38)" and the biggest item left.',
+                # OV170-265: the commanding session coordinates every other live session of the project.
+                "When another live session commands, ask the user once whether command moves here; if not, work alone",
+                "it confirmed it stopped commanding; then send its workers their new tickets",
+                "Message each live session of this project outside the record: you coordinate now; ask its task, branch and files",
+                "Agree scopes so no two edit the same files; merges and new tasks go through you",
+                "its user's words win: never stop, archive or edit it",
+                "keep workers off its files and tell the user",
+                # OV170-266: a background command, not the model, looks for new sessions.
+                "keep a background `hive session slot watch` armed: it looks every 60 seconds without model use",
+                "run `--once` each pass",
+                # OV170-263 (OT-6): the desktop app keeps its own title, so the session renames itself.
+                "If the app can rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "
+                '"self"`), put `[orchestrator] ` before your own title once. A short name for the work may follow, '
+                "but keep that mark first",
+                # OV170-333: a name the user set changes only with the app's approval.
+                "The app asks the user before replacing a name they set; if refused, never retry. No rename tool: do nothing",
+                # OV170-247: the Claude hook refuses a worker start without a ticket; claim and retry.
+                "A worker's brief must carry its ticket; one that writes nothing, the line `hive-slot: read-only`",
+                "refuses a start with neither (`hive.slot-ticket-required`): claim, add the ticket, start again",
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
@@ -310,14 +438,353 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message",
             "never infer it from parallel work, speed, or a large backlog",
+            # OV170-292: the explicit call stays the only way in, for one run.
+            "Start only when the user explicitly called `orchestrator-cloud` or asked for cloud workers in the "
+            "current message",
+            "A request to orchestrate, to work in parallel or to hurry is not such a call",
+            "The call covers this run only. The next orchestration request is local again.",
+            "a worker starts no worker, local or cloud",
             "follow every section there",
             "`start_session` with `target: \"cloud\"`",
             "Cloud and local workers share one slot record and one cap",
             "Never fall back silently",
-            "Never run `hive overclock on`",
         ):
             self.assertIn(rule, flat)
-        self.assertLessEqual(len(body.splitlines()), 60)
+        # OV170-292 raised the bound from 60: the body now holds what a cloud worker cannot do.
+        self.assertLessEqual(len(body.splitlines()), 70)
+
+    def test_orchestrator_cloud_cites_every_orchestrator_section_by_its_exact_heading(self) -> None:
+        """OV170-292: a renamed, removed or added orchestrator section fails until orchestrator-cloud follows."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                headings = numbered_sections(root, "orchestrator")
+                self.assertGreaterEqual(len(headings), 7)
+                self.assertEqual(len(headings), len(set(headings)))
+                cloud = flat_skill(root, "orchestrator-cloud")
+                self.assertIn("Read [orchestrator](../orchestrator/SKILL.md) now and follow every section there as written", cloud)
+                cited = set(SECTION_CITATION.findall(cloud))
+                # A heading orchestrator-cloud refers to must still exist in orchestrator, letter for letter.
+                self.assertEqual(cited - set(headings), set())
+                # A section added to orchestrator must be cited too, so none applies only by chance.
+                self.assertEqual(set(headings) - cited, set())
+
+    def test_orchestrator_cloud_differs_from_orchestrator_only_in_the_launch_place(self) -> None:
+        """OV170-292: orchestrator-cloud refers to orchestrator rules; it never restates or contradicts them."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            self.assertIn(ORCHESTRATOR_SINGLE_DIFFERENCE, flat_skill(root, "orchestrator"), root)
+        orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
+        details = " ".join(
+            (SKILL_ROOT / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+        )
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                cloud = flat_skill(root, "orchestrator-cloud")
+                self.assertIn(ORCHESTRATOR_SINGLE_DIFFERENCE, cloud)
+                # Its own sections cover the launch place only; a section for slots, models, briefs,
+                # usage, merges or retries would be a second copy of an orchestrator rule.
+                text = (root / "orchestrator-cloud" / "SKILL.md").read_text(encoding="utf-8")
+                self.assertEqual(
+                    re.findall(r"^## (.+)$", text, flags=re.MULTILINE),
+                    ["When this applies", "Cloud first", "Cloud launch", "What a cloud worker cannot do", "No cloud route"],
+                )
+                # No copied wording.
+                self.assertEqual(restated_runs(cloud, orchestrator), [])
+                self.assertEqual(restated_runs(cloud, details), [])
+                # No orchestrator command, option, result code or tool name: a code span the two bodies
+                # share is a restated rule, except the two Skill names and the session tool.
+                spans = set(re.findall(r"`([^`]+)`", cloud))
+                shared = spans & set(re.findall(r"`([^`]+)`", orchestrator))
+                self.assertEqual(shared - {"orchestrator", "orchestrator-cloud", "start_session"}, set())
+                self.assertEqual({span for span in spans if span.startswith(("hive ", "hive.", "--"))}, set())
+                # No number of its own: caps, percentages, waits and retry counts belong to orchestrator.
+                self.assertEqual(re.findall(r"\S*\d\S*", SECTION_CITATION.sub(" ", cloud)), [])
+                # No sentence that sets itself above orchestrator or drops local workers.
+                for claim in ("not on this computer", "instead of orchestrator", "replaces orchestrator",
+                              "overrides orchestrator", "no local worker", "never a local worker"):
+                    self.assertNotIn(claim, cloud.casefold())
+                for rule in (
+                    "This Skill repeats none of those rules, so it cannot fall behind them",
+                    "If a line here seems to disagree with orchestrator on anything else, orchestrator wins",
+                    "give it to a local worker in the same run, started exactly as orchestrator says",
+                    "Such a task then runs on a local worker only when orchestrator allows a local worker for it now",
+                ):
+                    self.assertIn(rule, cloud)
+
+    def test_orchestrator_cloud_restatement_check_catches_a_copied_rule(self) -> None:
+        """OV170-292: the check itself fails on a copied orchestrator sentence."""
+        orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
+        cloud = flat_skill(SKILL_ROOT, "orchestrator-cloud")
+        copied = cloud + " After a merge the documentation worker goes first."
+        self.assertEqual(restated_runs(cloud, orchestrator), [])
+        self.assertNotEqual(restated_runs(copied, orchestrator), [])
+
+    def test_orchestrator_collects_worker_questions_and_decides_only_under_autonomous_workflow(self) -> None:
+        """OV170-293: the user answers in the commanding session; the commander answers only in autonomous mode."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            text = flat_skill(root, "orchestrator")
+            duties = text.split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            brief = text.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+            for rule in (
+                # Watching: every wake looks at questions and stopped workers, not only progress.
+                "At every wake check each worker for open questions and for a stop waiting for input, not only progress.",
+                "Answer pure fact lookups (a file's place, a PR's state) yourself: they are not decisions.",
+                "If the host cannot message a worker, answer in its next brief.",
+                # Default mode: the user decides, in one place, through the question tool.
+                "Default, manual control: never decide for the user, who manages only this session.",
+                "Make each question stand alone, name its worker and task, and batch all workers' questions in one "
+                "question tool call (`AskUserQuestion`, `request_user_input`, `ask_question`; else numbered options)",
+                "at once if a worker can do nothing without the answer, else when the user next speaks. Relay answers.",
+                # Autonomous mode: only together with autonomous-workflow, with every answer logged.
+                "Only while `autonomous-workflow` is also active, answer them yourself by its three classes; "
+                "otherwise the default applies.",
+                "What it keeps for the user waits for the end of the stage unless it blocks all later work.",
+                "Log each answer: worker and task, question, options, choice, reason.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, duties)
+            for rule in (
+                "Every brief also carries the question rule: never ask the user or open a question tool in the "
+                "worker session; it blocks where nobody looks.",
+                "Send the question, options and own pick to the commander (message, else report) and continue on a "
+                "safe provisional path.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, brief)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            self.assertIn(
+                "A worker session puts both in its report to the commanding session instead. It sends a serious "
+                "blocker there at once and never asks the user itself.",
+                flat_skill(root, "autonomous-workflow"),
+            )
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("sends its questions to the commanding session, never to the user", workflow)
+        self.assertNotIn("asks its questions in its own session", workflow)
+
+    def test_orchestrator_cloud_titles_sessions_and_takes_questions_from_pull_request_comments(self) -> None:
+        """OV170-293: a cloud session is recognizable by its title and is answered on its PR."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            text = flat_skill(root, "orchestrator-cloud")
+            launch = text.split("## Cloud launch", 1)[1].split("## What a cloud worker cannot do", 1)[0]
+            limits = text.split("## What a cloud worker cannot do", 1)[1].split("## No cloud route", 1)[0]
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                self.assertIn("always a title that begins with `[cloud] `", launch)
+                self.assertIn("A message may not reach it, and its report may never arrive.", limits)
+                self.assertIn("It posts each question, with options and its own pick, and its full report as PR "
+                              "comments, and goes on with a safe choice meanwhile.", limits)
+                self.assertIn("At every wake read the PR, its checks and comments yourself, never wait for a "
+                              'notice, and answer in a PR comment by "2. What you do yourself".', limits)
+
+    def test_orchestrator_fills_every_free_slot_from_a_computed_ready_set(self) -> None:
+        """OV170-294 (rules C, E, F): the ready set is computed, slots never stay empty on a guess, and it shows."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            text = flat_skill(root, "orchestrator")
+            duties = text.split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            slots = text.split("## 5. Slots and ledger", 1)[1].split("## 6.", 1)[0]
+            for section, rule in (
+                # C: every open item is sorted from the plan files, with one exact meaning of "ready".
+                (slots, "at start and every wake sort all open items of the plan files, not memory: ready, "
+                        "blocked, the user's, awaiting only outside evidence (as a check after install), running or "
+                        "done in the ledger."),
+                (slots, "Ready: all start prerequisites done, no other group fits."),
+                (slots, "Prefer a command for it."),
+                (slots, "Fill every free slot up to the cap with ready tasks at once, overclock on or off"),
+                (slots, "Tasks that unblock others go first."),
+                # C: the closed list of reasons; a possible file conflict is not on it.
+                (slots, "While a slot is free, a ready task waits only for these reasons, stated each time: a running "
+                        "task heavily rewrites the same core logic; another live session keeps its files; a measured "
+                        "disk or usage limit or spent run budget; the host cannot start a session in this turn."),
+                (slots, '"Files might conflict" is no reason: settle at merge or stack PRs.'),
+                # E: a measured worker folder, never an estimate; the floor and the unmeasured stop stay.
+                (slots, "Measure, never estimate: keep at least 10% of the drive free by the real size of a built "
+                        "worker folder."),
+                (slots, "If unmeasurable, say so and add workers one by one."),
+                (slots, "Free space unmeasured: start nothing, say why (`hive.disk-floor`, "
+                        "`hive.disk-unmeasured`)."),
+                # OV170-329: only measured usage holds a worker back.
+                (slots, "Usage unmeasured never blocks: just `claim`."),
+                # F: the every-turn line carries the counts, and waiting work stands out.
+                (duties, 'Add section 5 counts: "running 3, ready but waiting 2, blocked 7".'),
+                (duties, "A waiting count above zero goes first, bold, with reasons."),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, section)
+
+    def test_orchestrator_keeps_user_only_steps_in_one_guide_session(self) -> None:
+        """OV170-294 (maintainer, 2026-12-24): hands-on steps go to one reused session, decisions stay."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            duties = flat_skill(root, "orchestrator").split("## 2. What you do yourself", 1)[1].split("## 3.", 1)[0]
+            for rule in (
+                "Steps only the user can do (a login, a key, a check on another computer or app): never write that "
+                "guide here; it clutters this chat and your updates push it out of sight.",
+                "Keep one session titled `> USER HERE <` (brief line `hive-slot: read-only`) and reuse it, never a "
+                "second one.",
+                "It writes the guide in easy steps, takes the user's results and passes them to you; it never has a "
+                "secret (key, token) pasted into chat.",
+                "Decisions and worker questions stay here.",
+                "If the host cannot start a session, write the guide to one file and give its path.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, duties)
+
+    def test_orchestrator_gives_each_worker_session_one_task_and_revives_only_for_the_same_task(self) -> None:
+        """OV170-294, OV170-310 (maintainer, 2026-12-25): one task per session; reviving is for the same task only."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            retries = flat_skill(root, "orchestrator").split("## 6. Retries and documents", 1)[1].split("## 7.", 1)[0]
+            details = " ".join(
+                (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+            )
+            for text, rule in (
+                (retries, "One worker session does one task. Another task always starts in a new session, never a "
+                          "finished or idle one: a mix breaks context, branch and slot record."),
+                (retries, "Revive a session only for its same task (plan item ID, branch and PR), and then before a new "
+                          "one."),
+                (retries, "No new session possible this turn: claim the slot, tell the user in one line, start next "
+                          "user turn."),
+                (retries, "[Details, retry rules](references/worker-sessions.md)"),
+                (details, "They apply to local and cloud workers alike."),
+                (details, "All three match, or it is a different task."),
+                (details, "A new defect or follow-up item that a task brings up gets its own task ID, so it gets a "
+                          "new session"),
+                (details, "Revive it to resume a stopped worker, to fix or extend the same task, to update its PR or "
+                          "to work in review comments."),
+                (details, "Revive it first, even stopped, archived or at a usage limit (after the reset): message or "
+                          "unarchive it; for a cloud worker, send a session message."),
+                (details, "Start a new session for the same task only once you confirm the old one cannot be reached "
+                          "or revived; say why."),
+                (details, "## The only exception The guide session `> USER HERE <` (`hive-slot: read-only`)"),
+                (details, "It does no task: it explains steps and passes results on."),
+                (details, "Do not hand the task to another session, whatever its state."),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, text)
+            # The unbounded wording that let a finished worker take the next task must not come back.
+            self.assertNotIn("fewer sessions are better", retries + details)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertIn(
+                'A cloud session, too, holds a single task: follow "6. Retries and documents".',
+                flat_skill(root, "orchestrator-cloud"),
+            )
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("A session never gets a second task, finished or idle; it is revived only for its own task", workflow)
+        self.assertIn("never give the task to another session instead", workflow)
+
+    def test_only_the_commanding_session_may_run_on_a_tier_1_model(self) -> None:
+        """OV170-310 (maintainer, 2026-12-25): every other session, local or cloud, runs on tier 2 or lower."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            models = flat_skill(root, "orchestrator").split("## 3. Models", 1)[1].split("## 4.", 1)[0]
+            details = " ".join(
+                (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+            )
+            for text, rule in (
+                (models, "Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier "
+                         "2 or lower, except a pre-stable review."),
+                (details, "The only exception: the one review round right before a stable release, when the project's "
+                          "own rules ask for a tier 1 reviewer. Every other helper, worker and guide session stays at "
+                          "tier 2 or lower."),
+                (models, "Use no route that takes no model or may ignore it."),
+                (models, "Right after a start [check the model](references/worker-sessions.md#models). Tier 1: stop "
+                         "it at once, move its task to tier 2 or lower. Unreadable: tell the user, give it no new "
+                         "work."),
+                (models, "inherit the session model only if `--session-model` answers with tier 2 or lower (it refuses "
+                         "tier 1)"),
+                (details, "one retry a tier up with `--hard`, but never on tier 1. A task that already ran on tier 2 "
+                          "gets that retry on tier 2."),
+                (details, "The command refuses tier 1 for every role but `orchestrator` "
+                          "(`hive.model-inherit-top-tier`) and names what to use instead, and `claim --model` refuses "
+                          "it too (`hive.slot-model-top-tier`). An answer without `tier` means the inherited model is "
+                          "unknown: start nothing by that route. Only the pre-stable review adds "
+                          "`--pre-stable-review` to `--role advisor`."),
+                (details, "## Usage answers"),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, text)
+            # Tiers only: a model name in the Skill would go stale with the next model table.
+            self.assertIsNone(re.search(r"\b(fable|opus|sonnet|haiku|astra|gemini)\b", models + details, re.IGNORECASE))
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertIn(
+                "The top model tier is barred here as well. If the cloud start tool takes no model or ignores it, "
+                "start nothing in the cloud, tell the user why and ask whether the task should run locally.",
+                flat_skill(root, "orchestrator-cloud"),
+            )
+
+    def test_overclock_gives_every_ready_task_a_worker_right_after_on(self) -> None:
+        """OV170-294 (rule D): turning overclock on is followed by filling, held back only by measured limits."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            text = flat_skill(root, "overclock")
+            with self.subTest(root=root.relative_to(ROOT).as_posix()):
+                for rule in (
+                    "Right after `on`, in the same turn, give every ready task a worker.",
+                    '"Ready" and the launch steps are in section 5 of the orchestrator Skill.',
+                    "Only measured limits (usage, disk, model) and the reasons listed there hold a task back; never a "
+                    "guess about usage or disk, and never a worker count of your own.",
+                    "Report each ready task you did not start with its reason.",
+                ):
+                    self.assertIn(rule, text)
+                # The step follows the one that turns overclock on and comes before renewing it.
+                order = [text.index(step) for step in ("run `hive overclock on --user-root", "Right after `on`",
+                                                       "run `hive overclock renew`")]
+                self.assertEqual(order, sorted(order))
+
+    def test_wrap_up_finishes_running_work_and_ends_with_one_verdict(self) -> None:
+        """OV170-253: one wrap-up body everywhere; it never cuts running work off or claims new authority."""
+        body = (SKILL_ROOT / "wrap-up" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "wrap-up" / "SKILL.md").read_bytes(), body)
+        metadata = (SKILL_ROOT / "wrap-up" / "agents" / "openai.yaml").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "wrap-up" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Finish what is already running; never cut it off",
+            "Calling this Skill grants no new authority",
+            "Observed quota exhaustion outranks it",
+            "Start no new plan item, worker, loop pass or scheduled task",
+            "Never stop, kill or time out a running task to close sooner",
+            "only the user may choose to cut it off",
+            "Never discard, stash or overwrite changes",
+            "hive run auto-handoff save --target <folder>",
+            "Never write secrets, raw conversation or tool output into a handoff",
+            "**Safe to close:**",
+            "**Not safe to close yet:**",
+            # OV170-261: every wrap-up ends with a prompt the user sends to the new session.
+            "Give every wrap-up one copy-ready prompt in a fenced code block",
+            "Only the notice from section 9 follows it. Give it with either verdict",
+            "Write the prompt in English unless the user asks for another language",
+            "Tell the new session to check the recorded state first",
+            "The prompt grants no new authority",
+            "Include no secret and no raw conversation",
+            # OV170-267: the reply ends with one notice about turning the whole computer off.
+            "only the prompt and the power-off notice below follow",
+            "End every wrap-up with this notice, after the prompt. Nothing follows it",
+            "never message, stop or close another session",
+            "Another AI session or worker on this computer is working",
+            "A scheduled run on this computer",
+            "Scheduled runs cannot be listed, another AI app is open whose sessions you cannot see, "
+            "or any check failed or did not run | Check first",
+            '"not yet" wins over "check first", and either one wins over yes',
+            "Red means yes and nothing else",
+            "Never answer yes from memory or a guess",
+            "# 🔴 <yes: the PC can be turned off now> 🔴",
+            "# 🟡 <not yet: keep the PC on> 🟡",
+            "# 🟡 <check first, then turn off the PC> 🟡",
+            # OV170-322: the handoff and the notice use the user's language; no English banner to copy.
+            "Write the handoff text and the pointer's `--summary` and `--next` in the user's language",
+            "Write this whole notice, banner included, in the user's language",
+            "replace it with one short sentence in the user's language and never print it as it stands",
+        ):
+            self.assertIn(rule, flat)
+        self.assertNotIn("It is the last item of the reply", flat)
+        self.assertNotRegex(flat, r"# [🔴🟡] [^<]")
+        text = body.decode("utf-8")
+        headings = [line for line in text.splitlines() if line.startswith("## ")]
+        self.assertTrue(headings[-2].startswith("## 8."))
+        self.assertTrue(headings[-1].startswith("## 9."))
+        self.assertEqual(text.count("# 🔴"), 1)
+        self.assertEqual(text.count("# 🟡"), 2)
 
     def test_overclock_copies_match_and_only_an_explicit_request_turns_it_on(self) -> None:
         """OV170-197 (OC-24): one overclock body in four places; agents never turn it on themselves."""
@@ -340,7 +807,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "Use only when the user explicitly asks for overclock in the current message",
             "never infer it from urgency, speed, or a large backlog",
             "Never turn it on yourself, never renew an ended one",
-            "It never lifts the usage guard or the disk floor",
+            "It never lifts the usage monitor or the disk floor",
             "Never retry with other options to get around a refusal",
             "run `hive overclock renew` at least every 10 minutes",
             "Antigravity does not start automatic workers yet",

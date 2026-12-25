@@ -117,7 +117,7 @@ state_path.write_text(json.dumps(state), encoding="utf-8")
 if command == "plugin marketplace list --json":
     entries = [{"name": "aigent-hive", "root": str(marketplace)}] if state["marketplace"] else []
     print(json.dumps({"marketplaces": entries}))
-elif command == "plugin list --json":
+elif command in {"plugin list --json", "plugin list --json --marketplace aigent-hive"}:
     installed = []
     if state["plugin"]:
         installed.append({
@@ -168,7 +168,13 @@ class RealOldInstall(Phase1CliTestCase):
             self.assertEqual(hashlib.sha256(payload).hexdigest(), PINNED[version][triple],
                              f"{asset} differs from the published release")
             CACHE.mkdir(parents=True, exist_ok=True)
-            cached.write_bytes(payload)
+            # Another test process may read or write the same file: publish it whole.
+            partial = CACHE / f"{asset}.{os.getpid()}"
+            partial.write_bytes(payload)
+            try:
+                os.replace(partial, cached)
+            except PermissionError:  # Windows: the other process holds its own verified copy open.
+                partial.unlink()
         folder = self.work_root / f"release-{version}"
         folder.mkdir()
         if windows:

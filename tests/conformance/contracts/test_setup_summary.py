@@ -22,7 +22,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
         choices = json.loads((REPOSITORY_ROOT / "tests/fixtures/interactive-cli/model-fixed-choices.json").read_text(encoding="utf-8"))["project-quick"]
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         global_settings = read_yaml(config)
-        global_settings["usage_guard"].update(enabled=False, codexbar_fallback_enabled=False)
+        global_settings["usage_monitor"].update(enabled=False, codexbar_fallback_enabled=False)
         write_yaml(config, global_settings)
         global_before = config.read_bytes()
         target = self.work_root / "recorded-project"
@@ -225,7 +225,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
     def test_minimal_new_project_patch_applies_shared_defaults_without_invented_choices(self):
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         global_settings = read_yaml(config)
-        global_settings["usage_guard"]["stop_remaining_percent"] = 37
+        global_settings["usage_monitor"]["threshold_remaining_percent"] = 37
         write_yaml(config, global_settings)
         global_before = config.read_bytes()
         for channel in ("agent", "answers-file"):
@@ -446,7 +446,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
                 self.assertNotIn("\x1b", stream)
             self.assertIn("\nPreview\n", process.stderr)
             self.assertIn("\nUsage\n", process.stderr)
-            self.assertIn("  Remaining-quota threshold  : 20\n", process.stderr)
+            self.assertIn("  Remaining-quota threshold : 20\n", process.stderr)
             screens.append(process.stderr)
         self.assertEqual(screens[0], screens[1])
 
@@ -522,7 +522,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
             {"schema_version": 1, "kind": "hive.setup-answer-patch", "answers": {}})
         self.assertFalse(status["data"]["authorizes_dispatch"])
         self.assertGreater(status["data"]["source_counts"]["legacy-unknown"], 0)
-        question = self.setup_result("--scope", "user", "--describe", "--question", "usage-enforcement")
+        question = self.setup_result("--scope", "user", "--describe", "--question", "usage-monitor-enabled")
         entries = question["data"]["questions"]
         self.assertEqual(len(entries), 1)
         self.assertTrue(entries[0]["current"])

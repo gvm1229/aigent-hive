@@ -48,7 +48,7 @@
   - 변경: 단계 브랜치 `fix/overhaul-1-0.14.1`를 최신 `develop`에 병합(fast-forward 우선, 아니면 merge 커밋), `develop` push. 정식 출시 항목은 이후 `develop`에서 진행(`main` PR의 head는 `develop`), 단계 브랜치 삭제는 정식 뒤
   - 확인: `git branch --merged develop`에 단계 브랜치 포함, `develop`과 `origin/develop` 일치
 - [x] [OV141-011] 정식 0.14.1 출시와 이 PC 갱신
-  - state: complete; depends: OV141-010; evidence: repo:docs/research/overhaul/OV141-011.md#sha256:6f4c9051ad8a3ed70fae9af7027ee92c71cbe319e44d5d62cc3c7deb4b245f1b
+  - state: complete; depends: OV141-010; evidence: repo:docs/research/overhaul/OV141-011.md#sha256:68628d26122ebf8a7f46548e02dcee93f3aa775a00dedba87e4b3594a06dcc80
   - 변경: 승인 범위의 main 통합·태그·게시, 이 PC 갱신 뒤 감시 실행 파일 2개·갱신 완료 상태 확인
   - 확인: 공개 패키지 버전, `~/.hive/runtime/usage-monitor/bin` 파일 수 2 이하
   - 당시 진행(0.14.2 갱신 전): 복구 게시 43075315269·GitHub 정식 출시·Discord 단계·PC 0.14.1 설치 성공. 감시 파일 6개로 조건 실패. 2026-11-12 사용자 결정: 0.14.2 선행 수정 단계로 이관, 이 항목의 완료 처리 제외([재정비 현재 위치](../../plans/overhaul/README.md#현재-위치))

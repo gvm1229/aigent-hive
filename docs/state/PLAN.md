@@ -1,11 +1,11 @@
 # Aigent Hive 활성 계획
 
-> Revision: 524
+> Revision: 525
 > 기준일: 2026-12-16
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
-> 공개 시험: `0.17.0-test.27`
+> 공개 시험: `0.17.0-test.29`
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정
@@ -16,38 +16,19 @@
 - [전역 업데이트로 프로젝트 맞추기](../plans/active/0.17.0-project-sync.md): 전역 Hive만 업데이트하면 `.hive/`가 있는 프로젝트가 따라옴, `.hive/project.toml`·`.hive/project.lock`, Hive 없는 프로젝트는 영원히 수동
 - [세션 작업 폴더](../plans/active/0.17.0-home-workspace.md): 사용자 폴더 세션은 묻지 않고 전용 작업 폴더 사용, 그 밖의 폴더는 작업 폴더 사용 여부를 한 번 질문
 - [정식판 전 수정](../plans/active/0.17.0-prerelease-fixes.md): 이 PC 확인에서 나온 잠자기 알림·중첩 Skill·Codex 훅·CRLF·날짜·Antigravity 중복 수정
+- [업그레이드 계약 닫기](../plans/active/0.17.0-upgrade-closure.md): 옛 버전 무사고 갱신, Hive 자기 상태 격리, 계약 정본과 남은 증거
 - [정식판 전 수정 2](../plans/active/0.17.0-prerelease-fixes-2.md): 시험판 설치 뒤 반복되는 지식 조회 실패, 사용자에게 넘기기 과잉 금지, npm 갱신 직후 활성 확인 실패
 - [업데이트 경로 감사 결함](../plans/active/0.17.0-update-path-audit.md): 0.8.0–0.16.1 → 0.17.0 정적 감사(#407)에서 검증된 결함 24건, 결함 1–9는 정식판 전 필수
-- [갱신 실패 안내](../plans/active/0.17.0-update-help.md): 옛 버전 갱신 실패 때 CLI 도움 페이지 링크·Discord 공지, 갱신 행렬 대표 칸, 계획 밖 PR #262 유지·Antigravity 2.0 호환 포함 등록
+- [갱신 실패 안내](../plans/active/0.17.0-update-help.md): 옛 버전 갱신 실패 때 CLI 도움 페이지 링크·Discord 공지, 갱신 행렬, 계획 밖 변경 등록
 - [전역 지식 오염 방지·고정 규칙 전달](../plans/active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 기록 차단·lint 경고, 전역·현재 프로젝트 고정 규칙을 요청마다 전달, 사용자 지식 정리
 - [자율 루프 자동 재개와 이름 변경](../plans/active/0.17.0-loop-resume-rename.md): 사용량 하한 정지 뒤 초기화되면 공식 경로로 자동 재개·Discord 알림, 옛 루프 이름을 자율 루프로 바꾸고 옛 이름 호환(OV170-161에서 호환 제거)
-- [orchestrator](../plans/active/0.17.0-orchestrator-skill.md): 지휘 세션이 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](../plans/active/0.17.0-orchestrator-source.md), [서명된 모델 표](../plans/active/0.17.0-model-table.md), [사용량 보호 auto 방식](../plans/active/0.17.0-usage-auto.md). 설계 근거: [orchestrator Skill 설계](../plans/orchestrator-skill-design.md)
+- [orchestrator](../plans/active/0.17.0-orchestrator-skill.md): 지휘 세션이 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](../plans/active/0.17.0-orchestrator-source.md), [서명된 모델 표](../plans/active/0.17.0-model-table.md), [사용량 모니터 auto 방식](../plans/active/0.17.0-usage-auto.md).
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](../plans/overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
 ## Completion index
 
-<!-- HIVE:PLAN-STATE:START -->
-| 범위 | 완료 | 미완료 | 진행률 |
-| --- | ---: | ---: | ---: |
-| 자율 루프와 넘어온 항목 | 33 | 6 | 84.6% |
-| 하위 기능 역할 재배치 | 6 | 1 | 85.7% |
-| 자율 진행·정리 Skill·브라우저 | 3 | 1 | 75.0% |
-| 전역 업데이트로 프로젝트 맞추기 | 5 | 2 | 71.4% |
-| 세션 작업 폴더 | 5 | 1 | 83.3% |
-| 정식판 전 수정 | 23 | 3 | 88.5% |
-| 정식판 전 수정 2 | 7 | 5 | 58.3% |
-| 업데이트 경로 감사 결함 | 23 | 2 | 92.0% |
-| 갱신 실패 안내·계획 밖 작업 등록 | 11 | 3 | 78.6% |
-| 전역 지식 오염 방지·고정 규칙 전달 | 4 | 0 | 100.0% |
-| 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
-| orchestrator 소스 Skill과 지침 | 6 | 0 | 100.0% |
-| orchestrator 제품 Skill·자율 루프·출시 자격 | 18 | 4 | 81.8% |
-| 서명된 모델 표 | 3 | 2 | 60.0% |
-| 사용량 보호 auto 방식 | 14 | 10 | 58.3% |
-| 사용량 모니터 전환 | 0 | 5 | 0.0% |
-| **현재 범위 합계** | **163** | **45** | **78.4%** |
-<!-- HIVE:PLAN-STATE:END -->
+- 완료·미완료 집계: 파일에 저장하지 않음(OV170-297). `python scripts/check-plan-state.py --summary`로 출력, 또는 [`develop` CI 실행](https://github.com/gvm1229/aigent-hive/actions/workflows/ci.yml?query=branch%3Adevelop+event%3Apush)의 요약 화면
 
 ## Active fragments
 
@@ -58,17 +39,21 @@
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
 | [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
-| [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–102`, `OV170-195` | 정식판 전 수정 |
+| [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087`, `OV170-091–102`, `OV170-195`, `OV170-303–304`, `OV170-306` | 정식판 전 수정 |
+| [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090`, `OV170-299–300`, `OV170-313–314`, `OV170-323–325`, `OV170-328`, `OV170-330` | 업그레이드 계약 닫기 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
-| [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241` | 업데이트 경로 감사 결함 |
-| [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252` | 갱신 실패 안내·계획 밖 작업 등록 |
+| [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241`, `OV170-305`, `OV170-307` | 업데이트 경로 감사 결함 |
+| [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252,260` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108`, `OV170-242` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197`, `OV170-244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
+| [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293`, `OV170-311`, `OV170-317`, `OV170-327`, `OV170-333` | orchestrator 규칙 보완 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
-| [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 보호 auto 방식 |
-| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258` | 사용량 모니터 전환 |
+| [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 모니터 auto 방식 |
+| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258`, `OV170-329`, `OV170-332` | 사용량 모니터 전환 |
+| [0.17.0-cloud-sync.md](../plans/active/0.17.0-cloud-sync.md) | `OV170-271–285` | 클라우드 지식 동기화 |
+| [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289`, `OV170-297`, `OV170-301`, `OV170-331` | CI 속도 |
 
 ## 이전 근거
 

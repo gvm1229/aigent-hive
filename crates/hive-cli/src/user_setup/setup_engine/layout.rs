@@ -217,6 +217,17 @@ pub(super) fn values(
             if !selected.is_empty() {
                 lines.push(selected.join(", "));
             }
+            // What an "all" choice turns off: whole purposes first, then single features.
+            let excluded: Vec<&str> = ["excluded_groups", "excluded"]
+                .iter()
+                .filter_map(|key| record.get(*key).and_then(Value::as_array))
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !excluded.is_empty() {
+                let label = if korean { "끈 기능" } else { "Turned off" };
+                lines.push(format!("{label}: {}", excluded.join(", ")));
+            }
             lines
         }
         Value::Object(record) => {
@@ -283,39 +294,42 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-providers" => ("다른 AI 제공자", "Other AI providers"),
         "user-worker-limit" => ("작업자 최대 개수", "Most workers at once"),
         "user-worker-limit-count" => ("작업자 개수", "Worker count"),
-        "usage-mode" => ("사용량 보호 방식", "Usage protection mode"),
         "usage-auto-settings" => ("자동 조절 세부 값", "Auto pacing details"),
         "user-skills" | "project-skills" => ("기능 묶음", "Feature bundle"),
         "user-contexts" => ("배경과 관심사", "Background"),
         "user-context-description" => ("추가 배경", "More background"),
         "user-hosts" => ("사용할 앱", "Apps"),
         "user-update-check" => ("새 버전 확인", "Update check"),
-        "usage-enforcement" => ("사용량 보호", "Usage protection"),
+        "usage-monitor-enabled" => ("사용량 모니터", "Usage monitor"),
         "usage-warnings" => ("사용량 안내", "Usage notices"),
         "usage-threshold" | "project-threshold" => ("잔여량 기준", "Remaining-quota threshold"),
         "usage-project-overrides" => ("프로젝트별 기준", "Project thresholds"),
         "usage-host-five-hour-threshold" => ("5시간 잔여량 기준", "5-hour threshold"),
         "usage-host-weekly-threshold" => ("주간 잔여량 기준", "Weekly threshold"),
-        "usage-host-desktop-stop" => ("Codex Desktop 작업 중단", "Codex Desktop stop"),
-        "usage-preflight-threshold" => ("시작 전 기준 이하", "Before start: threshold"),
-        "usage-preflight-reset" => ("시작 전 기간 초기화", "Before start: period reset"),
-        "usage-preflight-zero-quota" => ("시작 전 0%", "Before start: zero quota"),
-        "usage-preflight-failure" => ("시작 전 조회 실패", "Before start: failed check"),
-        "usage-monitor" => ("실행 중 감시", "Usage monitoring"),
-        "user-monitor-activation" => ("감시 등록", "Monitor registration"),
-        "user-monitor-withdrawal" => ("감시 동의 철회", "Monitor consent withdrawal"),
-        "usage-midway-threshold" => ("실행 중 기준 이하", "During work: threshold"),
-        "usage-midway-reset" => ("실행 중 기간 초기화", "During work: period reset"),
-        "usage-midway-zero-quota" => ("실행 중 0%", "During work: zero quota"),
-        "usage-midway-failure" => ("실행 중 조회 실패", "During work: failed check"),
+        "usage-preflight-threshold" => ("자동 작업 제한", "Automatic work limit"),
+        "usage-wrap-up-reminder" => ("마무리 알림", "Wrap-up reminder"),
+        "usage-wrap-up-slow-down" => ("줄이기 알림 시점", "Slow-down point"),
+        "usage-wrap-up-finish" => ("마무리 알림 시점", "Wrap-up point"),
+        "usage-wrap-up-paid" => ("유료 사용 알림", "Paid-usage reminder"),
+        "usage-wrap-up-apps" => ("마무리 알림을 받을 앱", "Apps with the reminder"),
+        "usage-monitor" => ("백그라운드 측정", "Background measurement"),
+        "user-monitor-activation" => (
+            "백그라운드 측정 등록",
+            "Background measurement registration",
+        ),
+        "user-monitor-withdrawal" => (
+            "백그라운드 측정 동의 철회",
+            "Background measurement consent withdrawal",
+        ),
         "codexbar-fallback" => ("CodexBar 대체 조회", "CodexBar fallback"),
         "discord-enabled" => ("Discord 알림", "Discord notices"),
         "discord-layout" => ("Discord 채널 배치", "Discord channel layout"),
         "discord-channel" => ("Discord 기본 채널", "Discord default channel"),
         "discord-review" => ("Discord 채널 확인", "Discord channel check"),
-        "discord-channel-usage-guard" => {
-            ("Discord 사용량 보호 채널", "Discord usage-guard channel")
-        }
+        "discord-channel-usage-monitor" => (
+            "Discord 사용량 모니터 채널",
+            "Discord usage-monitor channel",
+        ),
         "discord-channel-loop" => ("Discord 반복 작업 채널", "Discord loop channel"),
         "discord-channel-decision" => ("Discord 결정 질문 채널", "Discord decision channel"),
         "discord-channel-mediation" => ("Discord 팀 중재 채널", "Discord mediation channel"),
@@ -328,7 +342,6 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "discord-dashboard" => ("자리 현황판", "Slot dashboard"),
         "discord-privacy" => ("Discord 공개 범위", "Discord privacy"),
         "discord-fields" => ("Discord 항목", "Discord fields"),
-        "monitor-popup" => ("중단 알림(Discord)", "Interruption notice (Discord)"),
         "project-name" => ("프로젝트 이름", "Project name"),
         "project-kind" => ("프로젝트 종류", "Project kind"),
         "project-host" => ("사용할 앱", "App"),
@@ -448,7 +461,7 @@ mod tests {
             let mut screen = String::new();
             for (id, value, step, input) in [
                 ("usage-host-five-hour-threshold-codex", None, (5, 9), "20\n"),
-                ("usage-host-desktop-stop-codex", None, (7, 9), "\n"),
+                ("usage-host-weekly-threshold-codex", None, (6, 9), "\n"),
             ] {
                 let question = questions.iter().find(|q| q.id == id).unwrap();
                 let mut terminal = super::super::terminal::Terminal {

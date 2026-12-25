@@ -17,7 +17,10 @@ if ($request.operation -in @('register', 'start', 'inspect-task', 'unregister'))
 }
 function Emit($value) { ConvertTo-Json -InputObject $value -Depth 12 -Compress }
 function Owned-Task($task,$expected) {
-    if(-not $task -or $task.Description -ne 'Aigent Hive version-bound Codex usage protection' -or @($task.Actions).Count -ne 1 -or
+    # A task an earlier Hive registered keeps its older description until it is replaced.
+    $descriptions=@('Aigent Hive version-bound Codex usage monitor')
+    if($expected.former_task_description){$descriptions+=[string]$expected.former_task_description}
+    if(-not $task -or $task.Description -notin $descriptions -or @($task.Actions).Count -ne 1 -or
         $task.Actions[0].Execute -ne $expected.executable -or $task.Actions[0].Arguments -ne $expected.arguments){return $false}
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
     if($task.Principal.LogonType -notin @('Interactive',3) -or $task.Principal.RunLevel -notin @('Limited',0)){return $false}
@@ -112,7 +115,7 @@ try {
             $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
             $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-            $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Aigent Hive version-bound Codex usage protection'
+            $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Aigent Hive version-bound Codex usage monitor'
             Emit @{ registered = $true }
         }
         'start' {

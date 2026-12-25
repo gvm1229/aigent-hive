@@ -153,11 +153,9 @@ class DocsWikiConformance(unittest.TestCase):
                     self.assertIsNotNone(match, source)
                     source_path = ROOT / match.group(1)
                     self.assertTrue(source_path.is_file(), source)
-                    # CRLF checkouts (`*.ps1 eol=crlf`) give the same digest as LF ones.
-                    self.assertEqual(
-                        pin_digest(source_path.read_bytes(), match.group(1), match.group(2)),
-                        match.group(3),
-                    )
+                    # The cited section must exist. Its digest must be current only for a
+                    # release: `computed_state.py check --release` (OV170-297).
+                    pin_digest(source_path.read_bytes(), match.group(1), match.group(2))
                 pages[(language, slug)] = (frontmatter, body)
 
         slugs = {slug for _, slug in pages}

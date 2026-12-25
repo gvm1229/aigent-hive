@@ -14,6 +14,7 @@ import time
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+BACKUP_QUESTION = b"Where should Hive keep the backups"
 sys.path.insert(0, str(ROOT))
 from scripts.test_artifacts import Run
 from tests.conformance.support.harness import write_operational_user_setup
@@ -31,6 +32,9 @@ def fake_codex(directory, environment):
     method = next(n for n in klass.body if isinstance(n, ast.FunctionDef) and n.name == "_write_fake_host")
     body = next(n.value for n in ast.walk(method) if isinstance(n, ast.Constant)
                 and isinstance(n.value, str) and n.value.startswith("import json"))
+    # New enough for every Hive feature, so setup ends without the host update question (OV170-248).
+    assert "codex-cli 0.145.0" in body
+    body = body.replace("codex-cli 0.145.0", "codex-cli 0.147.0")
     program = directory / "codex.py"
     program.write_text(body.replace("__HIVE_TEST_HOST__", repr("codex"))
                        .replace("__HIVE_TEST_PRODUCT_VERSION__", repr("0.17.0")), encoding="utf-8")
@@ -89,7 +93,7 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
     steps = []
     status = None
     replied = set()
-    software_answered = False
+    software_answered = backup_answered = False
     observed_images = set()
     began = time.monotonic()
     try:
@@ -153,6 +157,12 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
                 os.write(descriptor, b"yes\n")
                 software_answered = True
                 steps.append({"phase": "software-confirmation", "step": "legacy-update-approval"})
+            # An update from before 0.17.0 asks once where backups go (OV170-189). The question comes
+            # before the setup journal exists, so only the screen shows it. Enter keeps the default.
+            if preserve_legacy and not backup_answered and BACKUP_QUESTION in output and output.rstrip().endswith(b">"):
+                os.write(descriptor, b"\n")
+                backup_answered = True
+                steps.append({"phase": "backup-location", "step": "backup-location"})
             state = journal(user, project)
             phase, step = state.get("phase"), state.get("step")
             key = (phase, step)
@@ -164,7 +174,7 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
                 else:
                     if preserve_legacy and step == "user-language":
                         raise AssertionError("saved language was asked again during update")
-                    answer = ("yes" if phase == "previewed" or preserve_legacy and step == "usage-enforcement"
+                    answer = ("yes" if phase == "previewed" or preserve_legacy and step == "usage-monitor-enabled"
                               else "no" if preserve_legacy and step == "usage-warnings" else ("1" if language == "ko" else "2")
                               if step == "user-language" else "terminal-project" if step == "project-name" else "")
                     os.write(descriptor, (answer + "\n").encode())
@@ -172,7 +182,7 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
             if ended:
                 status = os.waitstatus_to_exitcode(raw)
                 break
-        assert status is not None, "private terminal timed out"
+        assert status is not None, ("private terminal timed out", steps, output[-2000:].decode(errors="replace"))
         assert (status != 0 if cancel else status == 0), (status, output[-2000:].decode(errors="replace"))
     finally:
         if status is None:
@@ -326,8 +336,8 @@ def main():
             settings_path = user / ".hive/config/user-setup.yml"
             values = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
             values["interface_language"] = args.language
-            values["usage_guard"]["enabled"] = False
-            values["usage_guard"]["codexbar_fallback_enabled"] = False
+            values["usage_monitor"]["enabled"] = False
+            values["usage_monitor"]["codexbar_fallback_enabled"] = False
             settings_path.write_text(yaml.safe_dump(values), encoding="utf-8")
             before = settings_path.read_bytes()
             terminal(["setup", "--target", str(project), "--user-root", str(user), "--interactive"],
@@ -358,7 +368,7 @@ def main():
             terminal(base + (["--resume"] if previous else []) + ["--interactive"], "complete",
                      "user-resume" if previous else "user-quick-" + args.language)
             actual = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
-            assert not actual["usage_guard"]["enforcement_enabled"]
+            assert not actual["usage_monitor"]["monitor_enabled"]
             final = journal(user, False)
             assert final["phase"] == "complete"
             assert actual["interface_language"] == (previous["answers"]["interface_language"] if previous else args.language)

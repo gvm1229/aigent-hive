@@ -56,7 +56,7 @@ aigent-hive/
 비출하 source-project Skill `update-summary|draft-devlog` 2건만 `.agents/skills/`에 유지. 제품
 Skill·consumer projection은 `0건`.
 
-Source 개발의 pre-task gate: 설치된 `hive usage enforce` 1회. Source 전용 Python
+Source 개발의 pre-task gate: 설치된 `hive usage check` 1회. Source 전용 Python
 guard·watcher·threshold state 없음. Product Skill은 `harness/skills/<name>/` 정본을 설치 product namespace로 사용. current product ID와
 retired-name migration: [`../skills.md`](../skills.md). Installed consumer copy, `.hive/`
 state와 user knowledge의 source import 금지.
@@ -122,9 +122,9 @@ Core `cap-std`의 stable public surface만으로는 cross-platform no-follow dir
 
 각 live replacement는 handle-relative `create_new`로 만든 충돌하지 않는 임의 이름의 temp를 사용. Windows의 기존 destination 교체는 같은 parent capability 아래 backup/복원을 거치며, operation snapshot 기준 rollback과 staged exact bytes·삭제 부재·known hook 집합의 post-validation까지 통과해야 transaction이 성공. Read-only `--validate`와 activation 전 render/preflight는 기존 lexical/no-follow 검사를 유지.
 
-## Phase 5 usage guard와 judge
+## Phase 5 usage monitor와 judge
 
-`hive-core::usage_guard`는 provider-neutral snapshot 검증, configured inclusive 중지선과 one-shot dispatch permit만 소유. Session window가 있으면 우선하고, host가 session limit을 노출하지 않을 때 weekly를 fallback으로 선택. `hive-cli`의 CodexBar adapter는 optional local executable을 fixed argv로 bounded 실행해 snapshot을 정규화하며 provider SDK, API key와 model call은 소유 범위 밖.
+`hive-core::usage_policy`는 provider-neutral snapshot 검증, configured inclusive 자동 작업 하한과 one-shot dispatch permit만 소유. Session window가 있으면 우선하고, host가 session limit을 노출하지 않을 때 weekly를 fallback으로 선택. `hive-cli`의 CodexBar adapter는 optional local executable을 fixed argv로 bounded 실행해 snapshot을 정규화하며 provider SDK, API key와 model call은 소유 범위 밖.
 
 Session은 weekly의 low, malformed 또는 duplicate 상태보다 우선. Session
 없을 때만 exact 단일 weekly를 fallback으로 선택. `hive run resume`의 automatic

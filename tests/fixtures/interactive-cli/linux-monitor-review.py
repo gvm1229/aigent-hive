@@ -51,9 +51,9 @@ def prepare(language="ko"):
     pending["phase"] = "applying"
     pending["step"] = "user-monitor-activation"
     pending["answers"]["interface_language"] = language
-    pending["answers"]["usage_guard"]["enforcement_enabled"] = True
-    pending["answers"]["usage_guard"]["midway"]["enabled"] = True
-    for key in ("/usage_guard/enforcement_enabled", "/usage_guard/midway/enabled"):
+    pending["answers"]["usage_monitor"]["monitor_enabled"] = True
+    pending["answers"]["usage_monitor"]["midway"]["enabled"] = True
+    for key in ("/usage_monitor/monitor_enabled", "/usage_monitor/midway/enabled"):
         pending["answers"]["preference_decisions"].pop(key, None)
     selections = copy.deepcopy(pending["answers"])
     selections.pop("preference_decisions", None)
@@ -85,10 +85,10 @@ def answer(pending, channel="answers-file"):
 def verify(pending, channel):
     shown = invoke(["--show"])["data"]
     stored = copy.deepcopy(shown["stored"])
-    assert stored["usage_guard"]["enforcement_enabled"]
-    assert not stored["usage_guard"]["midway"]["enabled"]
+    assert stored["usage_monitor"]["monitor_enabled"]
+    assert not stored["usage_monitor"]["midway"]["enabled"]
     desired = copy.deepcopy(pending["answers"])
-    desired["usage_guard"]["midway"]["enabled"] = False
+    desired["usage_monitor"]["midway"]["enabled"] = False
     for value in (desired, stored):
         value.pop("preference_decisions", None)
     assert desired == stored, (desired, stored)
@@ -97,7 +97,7 @@ def verify(pending, channel):
     replacement = json.loads((history / (record["cancelled_by_operation"] + ".json")).read_text())
     assert replacement["phase"] == "complete"
     current = invoke(["--show"])["data"]["stored"]
-    decision = current["preference_decisions"]["/usage_guard/midway/enabled"]
+    decision = current["preference_decisions"]["/usage_monitor/midway/enabled"]
     assert decision["input_channel"] == channel and decision["question_id"] == "user-monitor-withdrawal"
     assert not (user / ".hive/config/setup-progress/monitor-handoff.json").exists()
     assert not (user / ".hive/runtime/usage-monitor/config.json").exists()
@@ -182,7 +182,7 @@ path = answer(pending)
 invoke(["--resume", "--review", "--review-answers", str(path)], 89,
        {"HIVE_TEST_SETUP_REVIEW_EXIT_AFTER": "checkpoint"})
 off = config.read_bytes()
-assert not invoke(["--show"])["data"]["stored"]["usage_guard"]["midway"]["enabled"]
+assert not invoke(["--show"])["data"]["stored"]["usage_monitor"]["midway"]["enabled"]
 host_command = root / "shim/agy"
 host_bytes = host_command.read_bytes()
 host_command.write_text("#!/usr/bin/python3\nraise SystemExit(42)\n")

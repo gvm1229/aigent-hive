@@ -1,5 +1,7 @@
 //! The newly activated executable completes settings and harness work on the selected input channel.
 use super::{interactive, legacy, recovery, terminal::Terminal};
+use crate::user_install::record_recovery::{self, Recovered};
+use crate::user_install::user_edits;
 use crate::user_setup::{
     self,
     progress_store::{ProgressPhase, ProgressSnapshot, ProgressStore},
@@ -244,89 +246,23 @@ fn ask_backup_once<R: BufRead, W: Write>(
     }
 }
 
-/// OV170-165: while the mode question waits, the update says so once; the stored floors keep
-/// working as before.
-fn note_usage_mode_question(
-    saved: &UserSetupConfig,
-    language: InterfaceLanguage,
-    result: &mut ActionResult,
-) {
-    if saved.usage_guard.mode.is_some() {
-        return;
-    }
-    result.data.get_or_insert_with(|| json!({}))["usage_mode_question_pending"] = json!(true);
-    if !result.message.ends_with('.') {
-        result.message.push('.');
-    }
-    result.message.push_str(match language {
-        InterfaceLanguage::Ko => {
-            " 사용량 보호 방식 선택 필요: `hive setup --scope user --section usage`"
-        }
-        InterfaceLanguage::En => {
-            " Choose a usage protection mode: `hive setup --scope user --section usage`"
-        }
-    });
-}
-
-/// OV170-165, decision 29: a setup made before the two usage protection modes keeps its
-/// stored floors as `hard-cap` until the person chooses. A terminal update asks once; any other
-/// update only marks the question as pending, so nothing changes without an answer.
-fn with_usage_mode<R: BufRead, W: Write>(
-    saved: &UserSetupConfig,
-    mode: InteractionMode,
-    legacy_parent: Option<&LegacyCompletion<'_>>,
-    terminal: &mut Terminal<R, W>,
-) -> Result<Option<UserSetupConfig>, SetupError> {
-    if saved.usage_guard.mode.is_some() {
-        return Ok(None);
-    }
-    let mut config = saved.clone();
-    if mode == InteractionMode::Terminal && legacy_parent.is_none() {
-        if let Some(answer) = ask_usage_mode_once(saved, terminal)? {
-            config.usage_guard.mode = Some(answer);
-            config.usage_guard.mode_question_pending = false;
-            return Ok(Some(config));
-        }
-    }
-    if saved.usage_guard.mode_question_pending {
-        return Ok(None);
-    }
-    config.usage_guard.mode_question_pending = true;
-    Ok(Some(config))
-}
-
-/// Ask the mode question once, with the current setting. `None` when the person stops: the
-/// stored floors stay and the question waits for the next setup.
-fn ask_usage_mode_once<R: BufRead, W: Write>(
-    saved: &UserSetupConfig,
-    terminal: &mut Terminal<R, W>,
-) -> Result<Option<hive_core::usage_guard::auto::GuardMode>, SetupError> {
-    use hive_core::setup::AnswerInput;
-    let catalog = super::catalog()?;
-    let question = catalog
-        .questions
-        .iter()
-        .find(|question| question.id == "usage-mode")
-        .ok_or_else(|| SetupError::Internal("missing setup question usage-mode".to_owned()))?;
-    let floor = saved.usage_guard.stop_remaining_percent;
-    terminal.say(
-        &format!("이번 버전부터 사용량 보호 방식을 고를 수 있습니다. 지금 설정은 고정 하한(남은 {floor}% 아래에서 정지)이며 고르기 전까지 그대로입니다. 자동 조절을 고르면 자동으로 도는 작업의 수와 크기를 사용량에 맞추고 주간 한도의 마지막 5%는 자동 작업에 쓰지 않으며, 직접 시키는 일은 그대로 진행합니다. 고정 하한을 고르면 지금과 같습니다. 이 질문은 한 번만 묻습니다."),
-        &format!("From this version you can choose how usage is protected. Your current setting is a hard cap (stop below {floor}% left), and it stays until you choose. Auto pacing sets how many automatic tasks run and how large they are from your usage, keeps the last 5% of the weekly limit away from automatic work, and lets work you ask for continue. Hard cap keeps today's behavior. This is asked only once."),
-    )?;
-    let AnswerInput::Answered { value, .. } = terminal.ask(question, None)? else {
-        return Ok(None);
-    };
-    Ok(value
-        .as_str()
-        .and_then(hive_core::usage_guard::auto::GuardMode::parse))
-}
-
 pub(super) fn complete<R: BufRead, W: Write>(
     root: &Path,
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
 ) -> Result<ActionResult, SetupError> {
-    complete_bound(root, mode, terminal, None)
+    let mut result = complete_bound(root, mode, terminal, None)?;
+    // OV170-248: only a person in this terminal can answer. An older parent waits with a
+    // deadline and never comes here, so its user is asked in the next session instead.
+    if mode == InteractionMode::Terminal {
+        crate::host_update::ask_in_terminal(
+            root,
+            &mut terminal.reader,
+            &mut terminal.writer,
+            &mut result,
+        );
+    }
+    Ok(result)
 }
 
 struct LegacyCompletion<'a> {
@@ -446,6 +382,7 @@ fn complete_bound<R: BufRead, W: Write>(
         restart.questions,
         mode,
     );
+    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent.is_some())?;
     let before = super::update_summary::baseline(&root, config.as_ref());
     let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
@@ -473,19 +410,43 @@ fn complete_bound<R: BufRead, W: Write>(
             let saved = config.as_ref().expect("saved configuration");
             let answered = with_backup_answer(&root, saved, mode, legacy_parent, terminal)?;
             let base = answered.as_ref().unwrap_or(saved);
-            let moded = with_usage_mode(base, mode, legacy_parent, terminal)?;
-            let chosen = moded.as_ref().unwrap_or(base);
+            if mode == InteractionMode::Terminal && legacy_parent.is_none() {
+                terminal.finishing_update()?;
+            }
             let prior = existing.as_deref();
-            apply_saved(&root, cap, &store, &snapshot, chosen, prior, legacy_parent)
+            apply_saved(&root, cap, &store, &snapshot, base, prior, legacy_parent)
         }
     };
-    finish_result(
+    let mut result = finish_result(
         &root,
         (selected, restart.fresh),
         terminal,
         (before.as_ref(), prior_version.as_deref()),
         application,
-    )
+    )?;
+    record_recovery::attach(&recovered, terminal.language, &mut result);
+    Ok(result)
+}
+
+/// OV170-309: before any setting or host changes, list what the user changed in Hive's own
+/// installed files, so the update always ends with the program, settings and hosts in step.
+fn settle_user_edits(
+    root: &Path,
+    cap: &cap_std::fs::Dir,
+    selected: Route,
+    legacy_parent: bool,
+) -> Result<Vec<Recovered>, SetupError> {
+    // These routes only ask or report, so they change nothing.
+    if selected == Route::NeedsInput || (legacy_parent && selected == Route::PreserveDraft) {
+        return Ok(Vec::new());
+    }
+    // An older parent already holds the setup lock.
+    let _lease = if legacy_parent {
+        None
+    } else {
+        Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
+    };
+    user_edits::settle(root, cap).map_err(SetupError::Conflict)
 }
 
 /// How the update restarts after an unfinished operation it cannot resume.
@@ -687,7 +648,7 @@ fn retire_stale_monitor_preview(
         |error: crate::run::AdapterError| SetupError::Conflict(error.message().into());
     if crate::usage_monitor::setup_stop_recorded(root, &progress.operation_id, &saved.config_digest)
         .map_err(monitor_error)?
-        || crate::usage_monitor::inspect_saved_choice(root).map_err(monitor_error)? == *saved
+        || crate::usage_monitor::inspect_setup_choice(root).map_err(monitor_error)? == *saved
     {
         return Ok(false);
     }
@@ -770,10 +731,9 @@ fn finish_result<R: BufRead, W: Write>(
             json!(selected == Route::PreserveDraft);
         super::update_summary::complete(root, before, prior_version, &saved, &mut result)?;
         result.message = match terminal.language {
-            InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 보호 선택을 보존했으며 선택 질문은 보류했습니다."},
-            InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
+            InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 사용량 모니터 선택을 보존했으며 선택 질문은 보류했습니다."},
+            InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Your usage monitor choice was kept; optional questions remain."},
         }.into();
-        note_usage_mode_question(&saved, terminal.language, &mut result);
         if saved.backup.mode.is_none() {
             // OV170-189: no terminal answered the one-time backup question; it waits. Only a
             // flag, so the machine result stays within its 8 KiB budget.
@@ -781,6 +741,7 @@ fn finish_result<R: BufRead, W: Write>(
         }
         rename_sub_function_settings(root, terminal.language, &mut result);
     }
+    user_edits::attach(root, terminal.language, &mut result);
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
 }
 
@@ -928,7 +889,7 @@ mod tests {
     fn existing() -> UserSetupConfig {
         user_setup::parse_and_validate_installed_config(&serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
-            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":{"enabled":false,"stop_remaining_percent":5}})).unwrap()).unwrap()
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_monitor":{"enabled":false,"threshold_remaining_percent":5}})).unwrap()).unwrap()
     }
 
     /// OV170-189 (d): a setup made before 0.17.0 has no backup answer. A terminal update asks
@@ -1037,7 +998,6 @@ mod tests {
     fn an_update_never_asks_the_worker_limit() {
         let mut answered = existing();
         answered.backup = user_setup::BackupPreferences::default_answer();
-        answered.usage_guard.mode = Some(hive_core::usage_guard::auto::GuardMode::HardCap);
         let mut custom = answered.clone();
         custom.worker_limit = user_setup::WorkerLimitPreferences {
             mode: Some(user_setup::WorkerLimitMode::Custom),
@@ -1071,102 +1031,6 @@ mod tests {
                     .contains("worker_limit"));
             }
         }
-    }
-
-    fn mode_update(
-        saved: &UserSetupConfig,
-        mode: InteractionMode,
-        input: &str,
-    ) -> (Option<UserSetupConfig>, String, u64) {
-        let mut terminal = Terminal {
-            reader: Cursor::new(input.as_bytes().to_vec()),
-            writer: Vec::new(),
-            language: InterfaceLanguage::En,
-        };
-        let updated = with_usage_mode(saved, mode, None, &mut terminal).unwrap();
-        (
-            updated,
-            String::from_utf8(terminal.writer).unwrap(),
-            terminal.reader.position(),
-        )
-    }
-
-    /// OV170-165 plan tests 33 and 34 (decision 29): a setup made before the two modes keeps
-    /// hard-cap. A terminal update asks once and saves the answer; a machine update, or a
-    /// terminal update the person stops, only marks the question pending. An answered setup
-    /// is never asked.
-    #[test]
-    fn an_update_asks_the_usage_mode_once_or_marks_it_pending() {
-        use hive_core::usage_guard::auto::GuardMode;
-        let old = existing();
-        assert_eq!(old.usage_guard.mode, None);
-        let (marked, screen, read) = mode_update(&old, InteractionMode::NonInteractive, "1\n");
-        let marked = marked.unwrap();
-        assert_eq!((screen.as_str(), read), ("", 0));
-        assert_eq!(marked.usage_guard.mode, None);
-        assert!(marked.usage_guard.mode_question_pending);
-        assert_eq!(
-            marked.usage_guard.effective_mode("codex"),
-            (GuardMode::HardCap, user_setup::ModeSource::PendingQuestion)
-        );
-        // Marking twice changes nothing.
-        assert!(mode_update(&marked, InteractionMode::NonInteractive, "")
-            .0
-            .is_none());
-
-        let (answered, screen, _) = mode_update(&old, InteractionMode::Terminal, "1\n");
-        let answered = answered.unwrap();
-        assert_eq!(answered.usage_guard.mode, Some(GuardMode::Auto));
-        assert!(!answered.usage_guard.mode_question_pending);
-        assert!(screen.contains("This is asked only once"), "{screen}");
-        assert!(screen.contains("stop below 5% left"), "{screen}");
-        let (hard, _, _) = mode_update(&marked, InteractionMode::Terminal, "2\n");
-        assert_eq!(hard.unwrap().usage_guard.mode, Some(GuardMode::HardCap));
-        let (stopped, _, _) = mode_update(&old, InteractionMode::Terminal, "");
-        let stopped = stopped.unwrap();
-        assert_eq!(stopped.usage_guard.mode, None);
-        assert!(stopped.usage_guard.mode_question_pending);
-        let (again, screen, read) = mode_update(&answered, InteractionMode::Terminal, "2\n");
-        assert!(again.is_none());
-        assert_eq!((screen.as_str(), read), ("", 0));
-    }
-
-    /// OV170-165 plan test 33: the update result says once that the mode question waits,
-    /// and says nothing once a mode is saved.
-    #[test]
-    fn the_update_result_names_a_pending_usage_mode_question() {
-        let old = existing();
-        let fresh = || ActionResult {
-            schema_version: 1,
-            action: "update",
-            status: "ok",
-            exit_code: 0,
-            code: "hive.user-update-complete",
-            message: "done.".into(),
-            changed_paths: Vec::new(),
-            evidence: Vec::new(),
-            next_action: None,
-            data: None,
-        };
-        let mut result = fresh();
-        note_usage_mode_question(&old, InterfaceLanguage::En, &mut result);
-        assert_eq!(
-            result.data.as_ref().unwrap()["usage_mode_question_pending"],
-            true
-        );
-        assert_eq!(
-            result.message,
-            "done. Choose a usage protection mode: `hive setup --scope user --section usage`"
-        );
-        let mut unpunctuated = fresh();
-        unpunctuated.message = "updated".into();
-        note_usage_mode_question(&old, InterfaceLanguage::En, &mut unpunctuated);
-        assert!(unpunctuated.message.starts_with("updated. Choose"));
-        let mut chosen = old.clone();
-        chosen.usage_guard.mode = Some(hive_core::usage_guard::auto::GuardMode::Auto);
-        let mut quiet = fresh();
-        note_usage_mode_question(&chosen, InterfaceLanguage::En, &mut quiet);
-        assert_eq!((quiet.data, quiet.message.as_str()), (None, "done."));
     }
 
     #[test]
@@ -1368,7 +1232,7 @@ mod tests {
         progress.phase = ProgressPhase::Applying;
         progress
             .answered_questions
-            .insert("usage-enforcement".into(), 1);
+            .insert("usage-monitor-enabled".into(), 1);
         earlier.save(&earlier.load().unwrap(), &progress).unwrap();
         earlier.record_applying(&progress).unwrap();
 
@@ -1434,7 +1298,7 @@ mod tests {
     }
 
     /// The PC state after a 0.17.0-test.14 update failed midway (an Antigravity plugin move was
-    /// denied), anonymized: progress mid-apply at `usage-enforcement` with saved answers, and a
+    /// denied), anonymized: progress mid-apply at `usage-monitor-enabled` with saved answers, and a
     /// `recoverable-failure` record without `package_version` whose intent digest that build
     /// computed over its own `target_id` form (device-bound, before U5 re-binding). Returns the
     /// store, the saved settings, the record path and the saved progress answers.
@@ -1450,7 +1314,7 @@ mod tests {
         let store = ProgressStore::open(root, None).unwrap();
         let mut progress = legacy::transition_progress(root, &store, &config).unwrap();
         progress.phase = ProgressPhase::Applying;
-        progress.step = "usage-enforcement".into();
+        progress.step = "usage-monitor-enabled".into();
         progress.setup_mode = Some("custom".into());
         progress.answers["preference_decisions"] = json!({"/interface_language": {
             "changed_in_version": "0.15.2", "decided_at": 1_794_741_780_u64,
@@ -1668,6 +1532,53 @@ mod tests {
         assert_eq!(plain.message, "done");
     }
 
+    /// OV170-309: a waiting change is named in every result, with the conflict section's link after
+    /// a success, and the suggested command holds no Windows verbatim prefix.
+    #[test]
+    fn every_result_names_the_waiting_user_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let path = ".hive/marketplaces/antigravity/plugins/aigent-hive/skills/ship/SKILL.md";
+        let folder = root.path().join(".hive/backups/user-edits");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("record.json"),
+            serde_json::to_vec(&json!({"schema_version":1,"files":[{"host":"antigravity",
+                "path":path,"original_digest":"sha256:00","edited_digest":"sha256:11",
+                "waiting":true,"in_place":true}]}))
+            .unwrap(),
+        )
+        .unwrap();
+        for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+            for exit_code in [0, 5] {
+                let mut result = interactive::pending(language, "test");
+                result.exit_code = exit_code;
+                user_edits::attach(root.path(), language, &mut result);
+                assert!(result.message.contains(path), "{}", result.message);
+                let data = result.data.unwrap();
+                assert_eq!(data["user_edits"]["count"], 1);
+                assert_eq!(data["user_edits"]["files"][0]["path"], path);
+                assert_eq!(
+                    data["help_url"]
+                        .as_str()
+                        .is_some_and(|url| url.ends_with("#conflict")),
+                    exit_code == 0
+                );
+                let next = result.next_action.unwrap_or_default();
+                assert_eq!(next.contains("hive update repair"), exit_code == 0);
+            }
+        }
+        let empty = tempfile::tempdir().unwrap();
+        let mut quiet = interactive::pending(InterfaceLanguage::En, "test");
+        let before = quiet.message.clone();
+        user_edits::attach(empty.path(), InterfaceLanguage::En, &mut quiet);
+        assert_eq!(quiet.message, before);
+        #[cfg(windows)]
+        assert_eq!(
+            crate::update_bridge::resume_command(Path::new(r"\\?\C:\Users\me")),
+            r"hive update --user-root 'C:\Users\me'"
+        );
+    }
+
     /// After this build's own update failed (an Antigravity-only user whose plugin folder was
     /// locked), the rerun resumes the recorded operation with its saved answers: no restart, no
     /// retirement and no question, in a terminal too.
@@ -1784,7 +1695,7 @@ mod tests {
         let (store, original) = stale_legacy_progress(answered.path(), |progress| {
             progress
                 .answered_questions
-                .insert("usage-enforcement".into(), 1);
+                .insert("usage-monitor-enabled".into(), 1);
         });
         assert!(!retire(answered.path(), &store, &original));
         assert!(store.load().unwrap().progress.is_some());
@@ -1921,11 +1832,11 @@ mod tests {
     }
 
     // #407 결함 12 재현: `preserve_draft` hands the saved v1 bytes to the strict parser, so a
-    // `skills.mode: all` setup without `usage_guard.stop_remaining_percent` (0.8.0) fails.
+    // `skills.mode: all` setup without `usage_monitor.threshold_remaining_percent` (0.8.0) fails.
     #[test]
     fn issue_407_defect_12_preserve_draft_accepts_an_installed_v1_setup() {
         let root = tempfile::tempdir().unwrap();
-        let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_guard:\n  enabled: false\n";
+        let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n";
         user_setup::parse_and_validate_installed_config(bytes)
             .expect("precondition: the installed setup is valid");
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);

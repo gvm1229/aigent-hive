@@ -12,6 +12,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 
 from tests.conformance.support.harness import (
+    BLOCKED_SECONDS,
     ACTION_RESULT_SCHEMA,
     FIXTURE_ROOT,
     Phase1CliTestCase,
@@ -109,7 +110,7 @@ class Phase1NoFollowReadBoundary(Phase1CliTestCase):
             process, result = self.invoke_setup(
                 target,
                 mode=mode,
-                timeout=2.0,
+                timeout=BLOCKED_SECONDS,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(

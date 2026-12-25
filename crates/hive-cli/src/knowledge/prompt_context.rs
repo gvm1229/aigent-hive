@@ -267,11 +267,13 @@ fn knowledge_text(
         companion_recency: recency,
     };
     // A failed search still lets the pinned rules through.
-    let mut result = store
-        .checked_retrieve_with_policy(&request, &policy)
-        .ok()
-        .and_then(|retrieved| serde_json::to_value(retrieved).ok())
-        .unwrap_or_else(|| serde_json::json!({"hits": []}));
+    let mut result = super::index_state::search(&store, || {
+        store.checked_retrieve_with_policy(&request, &policy)
+    })
+    .ok()
+    .flatten()
+    .and_then(|retrieved| serde_json::to_value(retrieved).ok())
+    .unwrap_or_else(|| serde_json::json!({"hits": []}));
     // OV170-076 S7: ended or review-due facts stay out of the automatic context.
     super::lifetime::apply_to_hits(user_root, &mut result, true);
     // OV170-076 S10: the memory a hit replaced goes with it as one "now wrong" line.
@@ -284,11 +286,14 @@ fn knowledge_text(
         hits.retain(|hit| !pins.contains(hit["text"].as_str().unwrap_or_default()));
     }
     super::usage_log::record_hits(user_root, &result, &super::lifetime::today());
-    let text = compose(
+    let mut text = compose(
         pins.block().unwrap_or_default(),
         result["hits"].as_array()?,
         pointer,
     );
+    if let Some(line) = super::index_state::take_context_line() {
+        let _ = writeln!(text, "{line}");
+    }
     (!text.is_empty()).then_some(text)
 }
 

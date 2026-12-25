@@ -14,8 +14,9 @@ use super::{
     process_liveness, Evidence, Liveness, Lock, SessionResult,
 };
 use crate::usage_control::{
-    authorize_automatic_dispatch, refusal_parts, AutomaticKind, AutomaticRequest,
+    authorize_automatic_dispatch, automatic_bundle, refusal_parts, AutomaticKind, AutomaticRequest,
 };
+use crate::usage_monitor::session_choice::{self, ModelLimit};
 use cap_fs_ext::OpenOptionsFollowExt;
 use cap_primitives::fs::FollowSymlinks;
 use cap_std::ambient_authority;
@@ -41,8 +42,17 @@ pub(crate) const USAGE: &str = include_str!("slot_help.snap");
 #[path = "slot_context.rs"]
 pub(crate) mod context;
 
+#[path = "slot_branch.rs"]
+mod branch;
+
 #[path = "slot_dashboard.rs"]
 mod dashboard;
+
+#[path = "slot_start.rs"]
+pub(crate) mod start;
+
+#[path = "slot_watch.rs"]
+mod watch;
 
 /// OV170-235: the record's folder in the Hive source repository, which never gets `.hive/`.
 /// Git ignores `.agents/work/`; the `record` folder keeps the record apart from any notes an
@@ -55,6 +65,7 @@ pub(super) const DONE: &str = "done";
 const OWNER_FILE: &str = "owner.json";
 const TASK_FILE: &str = "task.json";
 const INDEX_FILE: &str = "index.jsonl";
+const OWNER_RELEASES_FILE: &str = "owner-releases.jsonl";
 pub(super) const MAX_RECORD_BYTES: u64 = 16 * 1024;
 const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
 /// How long a command waits for another command holding the record lock.
@@ -72,6 +83,7 @@ enum Action {
     Verify,
     Update,
     Release,
+    Watch,
 }
 
 impl Action {
@@ -84,11 +96,13 @@ impl Action {
             Self::Verify => "SlotVerify",
             Self::Update => "SlotUpdate",
             Self::Release => "SlotRelease",
+            Self::Watch => "SlotWatch",
         }
     }
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // each is one command-line flag
 struct Arguments {
     target: PathBuf,
     host: Option<String>,
@@ -111,6 +125,8 @@ struct Arguments {
     retry: bool,
     hard: bool,
     previous_owner_ended: bool,
+    once: bool,
+    worker_ended: bool,
 }
 
 pub(super) fn run(arguments: &[String]) -> ExitCode {
@@ -157,9 +173,10 @@ fn parse_action(value: Option<&str>) -> Result<Action, String> {
         Some("verify") => Action::Verify,
         Some("update") => Action::Update,
         Some("release") => Action::Release,
+        Some("watch") => Action::Watch,
         _ => {
             return Err(
-                "session slot requires status, takeover, claim, confirm-launch, verify, update, or release"
+                "session slot requires status, takeover, claim, confirm-launch, verify, update, release, or watch"
                     .to_owned(),
             )
         }
@@ -207,6 +224,7 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--worktree",
             "--model",
             "--pull-request",
+            "--user-root",
             "--output",
         ],
         Action::Release => &[
@@ -218,6 +236,20 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--session-id",
             "--generation",
             "--slot",
+            "--process-id",
+            "--task",
+            "--worker",
+            "--worker-ended",
+            "--user-root",
+            "--output",
+        ],
+        Action::Watch => &[
+            "--target",
+            "--host",
+            "--session-id",
+            "--generation",
+            "--user-root",
+            "--once",
             "--output",
         ],
     }
@@ -262,10 +294,15 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
                 "unknown session slot {option} option for this action"
             ));
         }
-        if matches!(option, "--retry" | "--hard" | "--previous-owner-ended") {
+        if matches!(
+            option,
+            "--retry" | "--hard" | "--previous-owner-ended" | "--once" | "--worker-ended"
+        ) {
             let flag = match option {
                 "--retry" => &mut parsed.retry,
                 "--hard" => &mut parsed.hard,
+                "--once" => &mut parsed.once,
+                "--worker-ended" => &mut parsed.worker_ended,
                 _ => &mut parsed.previous_owner_ended,
             };
             if *flag {
@@ -349,6 +386,8 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
     }
     parsed.target = target.ok_or_else(|| "missing required option --target".to_owned())?;
     require(action, &parsed)?;
+    parsed.user_root =
+        crate::usage_control::folder_user_root(&parsed.target, parsed.user_root.take());
     Ok(parsed)
 }
 
@@ -372,6 +411,7 @@ fn require(action: Action, parsed: &Arguments) -> Result<(), String> {
     match action {
         Action::Status => Ok(()),
         Action::Takeover => identity(true),
+        Action::Watch => identity(false),
         Action::Claim => {
             identity(true)?;
             if parsed.task.is_none() {
@@ -406,22 +446,43 @@ fn require(action: Action, parsed: &Arguments) -> Result<(), String> {
                 if parsed.host.is_some()
                     || parsed.session_id.is_some()
                     || parsed.generation.is_some()
+                    || parsed.process_id.is_some()
+                    || parsed.task.is_some()
+                    || parsed.worker.is_some()
+                    || parsed.worker_ended
                 {
                     return Err(
-                        "session slot release with --ticket takes no --host, --session-id or --generation"
+                        "session slot release with --ticket takes no --host, --session-id, --process-id, --generation, --task, --worker or --worker-ended"
                             .to_owned(),
                     );
                 }
                 Ok(())
             }
-            (None, Some(_)) => {
-                if parsed.outcome.is_some() || parsed.pull_request.is_some() {
+            (None, Some(_)) if parsed.task.is_none() && parsed.outcome.is_none() => {
+                if parsed.pull_request.is_some() || parsed.worker.is_some() || parsed.worker_ended {
                     return Err(
-                        "session slot release --slot records never-started; it takes no --outcome or --pull-request"
+                        "session slot release --slot without --task clears a folder that has no record; it takes no --pull-request, --worker or --worker-ended"
                             .to_owned(),
                     );
                 }
                 identity(false)
+            }
+            // The owner returns a recorded reservation whose ticket is lost (OV170-317).
+            (None, Some(_)) => {
+                identity(true)?;
+                if parsed.task.is_none() {
+                    return missing("--task");
+                }
+                if parsed.outcome.is_none() {
+                    return missing("--outcome");
+                }
+                if !parsed.worker_ended {
+                    return Err(
+                        "missing required option --worker-ended: first confirm in the host session list that no worker of this reservation is still running, or stop it"
+                            .to_owned(),
+                    );
+                }
+                Ok(())
             }
             _ => Err("session slot release needs either --ticket or --slot".to_owned()),
         },
@@ -1168,7 +1229,7 @@ fn failure(
 }
 
 const SINGLE_AGENT: &str =
-    "work as a single agent and start no worker; take over only after the host session list shows the owner ended";
+    "work as a single agent and start no worker; take over only after the host session list shows the owner ended, or the user moved command here and the owner confirmed it stopped commanding";
 const STOP_WORKER: &str =
     "stop without editing and report: this reservation belongs to an older generation or was released";
 
@@ -1191,6 +1252,10 @@ impl<'a> Record<'a> {
 }
 
 fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionResult, String> {
+    // The watch takes the record lock once per pass, never while it waits.
+    if action == Action::Watch {
+        return watch::run(arguments);
+    }
     let checkout = resolve_checkout(&arguments.target)?;
     let root = match open_record(&checkout) {
         Ok(root) => root,
@@ -1216,7 +1281,7 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
 /// The generation a slot command acts for, which renews overclock's lease (OV170-197).
 fn command_generation(action: Action, arguments: &Arguments) -> Option<u32> {
     match action {
-        Action::Status | Action::Takeover => None,
+        Action::Status | Action::Takeover | Action::Watch => None,
         Action::Claim | Action::Release if arguments.ticket.is_none() => arguments.generation,
         _ => arguments
             .ticket
@@ -1238,8 +1303,10 @@ fn act(
         Action::ConfirmLaunch | Action::Verify | Action::Update => {
             with_ticket(record, action, arguments)
         }
+        Action::Release if arguments.task.is_some() => release_as_owner(record, arguments),
         Action::Release if arguments.slot.is_some() => release_orphan(record, arguments),
         Action::Release => with_ticket(record, action, arguments),
+        Action::Watch => Err("the watch runs without the record lock".to_owned()),
     }
 }
 
@@ -1312,6 +1379,10 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         .collect();
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let capacity = record.checkout.capacity(&limit);
+    let unticketed = start::unticketed_starts(
+        record.root,
+        current.as_ref().and_then(|current| current.owner.as_ref()),
+    );
     let mut data = json!({
         "ledger": record.checkout.ledger(),
         "shared_from_main_checkout": record.checkout.main != record.checkout.target,
@@ -1325,6 +1396,7 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         "slots": slots,
         "done_full_records": record.done_records()?.len(),
         "done_trimmed_records": record.trimmed()?.len(),
+        "unticketed_starts": unticketed,
     });
     let mut message = format!(
         "generation {generation} ({generation_state}); {} of {capacity} slots held",
@@ -1498,6 +1570,10 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
         "{}/{GENERATIONS}/{folder}/{OWNER_FILE}",
         record.checkout.ledger()
     ));
+    // The same session keeps its overclock: the orchestrator did not change (OV170-317).
+    if owner.reason == "same-session" {
+        changed.extend(super::overclock::carry_to_generation(record, latest, next)?);
+    }
     let next_action = (!tickets.is_empty()).then(|| {
         "record the carried-over worktrees as \"transferred from <session> gen N\" in your session record before removing any, then reconcile each slot with host sessions, `git worktree list`, branches and pull requests".to_owned()
     });
@@ -1586,13 +1662,27 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         Err(refusal) => return Ok(refusal),
     };
     let task_id = arguments.task.as_deref().unwrap_or_default();
+    let choice = ModelChoice {
+        action: Action::Claim,
+        target: &arguments.target,
+        user_root: arguments.user_root.as_deref(),
+        host: arguments.host.as_deref().unwrap_or_default(),
+        session_id: arguments.session_id.as_deref().unwrap_or_default(),
+        model: arguments.model.as_deref().unwrap_or_default(),
+        difficulty: arguments.difficulty.as_deref(),
+        now: record.now,
+    };
+    // Checked before anything is reserved or spent.
+    if let Some(refusal) = choice.top_tier()? {
+        return Ok(refusal);
+    }
     let attempt = match record.find_task(task_id)? {
         TaskRecord::Reserved(_) => {
             return Ok(refused(
                 Action::Claim,
                 "hive.slot-task-reserved",
                 format!("task {task_id} already holds a slot"),
-                "do not start it again; check its slot with `hive session slot status`",
+                "do not start it again; check its slot with `hive session slot status`. If its ticket is lost and no worker of it runs, the owner releases it with `release --slot <n> --task <id> --outcome <o> --worker-ended` and its owner options, then claims again",
             ))
         }
         TaskRecord::Done(done) if arguments.retry && done.outcome == Outcome::Failed => {
@@ -1638,7 +1728,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     let occupied = u8::try_from(entries.len()).unwrap_or(u8::MAX);
     // OV170-197: the overclock switch is read again before every claim. A time limit, lease,
     // generation or finished task that ended it is recorded now; the disk floor and the usage
-    // guard are judged by the automatic check below and end it there.
+    // monitor are judged by the automatic check below and end it there.
     let evaluation = super::overclock::evaluate(record, &super::overclock::Checks::default())?;
     let switch = evaluation.on;
     let ended = evaluation.ended;
@@ -1670,12 +1760,12 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         ));
     }
     // A refusal of the automatic check while overclock is on ends it (`disk-floor` or
-    // `usage-stop`) in the same lock.
+    // `usage-stop`) in the same lock, unless it says only that usage is unknown (OV170-311).
     let stop = |answer: SessionResult, code: &str, reason: &str| -> Result<SessionResult, String> {
         Ok(match &switch {
             Some((switch, _)) => {
                 let ended = super::overclock::end_for_refusal(record, switch, code, reason)?;
-                with_end(answer, Some(&ended))
+                with_end(answer, ended.as_ref())
             }
             None => with_end(answer, ended.as_ref()),
         })
@@ -1709,14 +1799,13 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             record
                 .auto
                 .replace(Some(dashboard::auto_snapshot(None, code)));
-            // The one place that asks an agent to relay usage (OV170-240).
-            let next = if code == crate::usage_control::RELAY_REQUIRED {
-                crate::usage_control::RELAY_STEPS
-            } else {
-                "start nothing automatically; report the reason"
-            };
             return stop(
-                refused(Action::Claim, code, reason.clone(), next),
+                refused(
+                    Action::Claim,
+                    code,
+                    reason.clone(),
+                    "start nothing automatically; report the reason",
+                ),
                 code,
                 &reason,
             );
@@ -1739,8 +1828,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             &usage.message,
         );
     };
-    // The slots usage protection allows now: the `auto` number, or the fixed 3 of `hard-cap`
-    // and of every result without one (design "사용량 보호의 auto 방식", test 18). A larger
+    // The slots the usage monitor allows now: the `auto` number, or 3 for a result without one (design "사용량 모니터의 auto 방식", test 18). A larger
     // setting or "no limit" never passes it (OV170-187). Overclock lifts these count limits
     // and keeps only the measurement-trust limit (OV170-197); the `auto` size, tier and model
     // checks below still apply while it is on (design "상한 계산", "유지").
@@ -1752,7 +1840,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     } else {
         Some(allowed)
     };
-    // The `auto` bundle; `hard-cap` and the pending mode question have none (test 18).
+    // The `auto` bundle; none when the check is off.
     let bundle = authorization
         .preflight
         .result
@@ -1775,7 +1863,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         let why = if switch.is_some() {
             "overclock is on, and the usage measurement is trusted for"
         } else {
-            "usage protection allows"
+            "the usage monitor allows"
         };
         return Ok(with_end(
             refused(
@@ -1808,7 +1896,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 Action::Claim,
                 "hive.slot-task-too-large",
                 with_report(format!(
-                    "usage protection allows small tasks only now and task {task_id} is not claimed with --size small"
+                    "the usage monitor allows small tasks only now and task {task_id} is not claimed with --size small"
                 )),
                 "split it into small tasks that merge on their own and claim those with --size small, or defer it and report the reason",
             ), ended.as_ref()))
@@ -1818,13 +1906,13 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 Action::Claim,
                 "hive.slot-task-deferred",
                 with_report(format!(
-                    "usage protection lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"
+                    "the usage monitor lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"
                 )),
                 "defer it until usage allows the table's tier and report the reason",
             ), ended.as_ref()))
         }
     };
-    if let Some(refusal) = model_limit(arguments, bundle, &entries, &with_report) {
+    if let Some(refusal) = choice.own_limit(bundle, &with_report) {
         return Ok(with_end(refusal, ended.as_ref()));
     }
     let spent = authorization
@@ -1912,6 +2000,26 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         locator: path,
         digest: sha256_digest(&render(&task)?),
     });
+    if let Some(label) = &spent.report_label {
+        answer.message = format!(
+            "{label}: {}; every report of this work shows \"{label}\"",
+            answer.message
+        );
+        let data = answer.data.get_or_insert_with(|| json!({}));
+        data["report_label"] = json!(label);
+        // The one place that suggests a relay (OV170-240), and only where the tool exists.
+        if host == "claude" && crate::usage_control::can_relay() {
+            data["measure_usage"] = json!(crate::usage_control::relay_steps(
+                session_id,
+                process_id,
+                arguments.user_root.as_deref(),
+            ));
+        }
+    }
+    if let Some(line) = authorization.unmeasured_notice() {
+        answer.message = format!("{}\n{line}", answer.message);
+        answer.data.get_or_insert_with(|| json!({}))["unmeasured_notice"] = json!(line);
+    }
     Ok(with_end(answer, ended.as_ref()))
 }
 
@@ -1933,75 +2041,133 @@ fn auto_report(bundle: &Value) -> String {
     )
 }
 
-/// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
-/// slot's model is linked to its own limit by model family, the same family `hive roster
-/// models` reports. A tight limit starts nothing for that model; an unknown one (unreadable, or
-/// a Claude session that cannot read per-model limits at all) holds at most
-/// `unknown_pace_slots` slots; spare or on-pace, or a model without a limit of its own where
-/// the limits were read, adds no cap. Hosts without per-model limits are never capped here.
-fn model_limit(
-    arguments: &Arguments,
-    bundle: Option<&Value>,
-    entries: &[SlotEntry],
-    with_report: &dyn Fn(String) -> String,
-) -> Option<SessionResult> {
-    let bundle = bundle?;
-    let model = arguments.model.as_deref()?;
-    let host = arguments.host.as_deref()?;
-    if !matches!(host, "claude" | "codex") {
-        return None;
+/// A worker's model as `claim` and `update --model` judge it: both use the same two rules
+/// (OV170-329). An empty model is no choice and passes.
+struct ModelChoice<'a> {
+    action: Action,
+    target: &'a Path,
+    user_root: Option<&'a Path>,
+    /// The host and session of the orchestrator that owns the generation.
+    host: &'a str,
+    session_id: &'a str,
+    model: &'a str,
+    difficulty: Option<&'a str>,
+    now: u64,
+}
+
+impl ModelChoice<'_> {
+    /// OV170-312: a slot is a worker's, and no worker runs on tier 1.
+    fn top_tier(&self) -> Result<Option<SessionResult>, String> {
+        let Some(user_root) = self.user_root.filter(|_| !self.model.is_empty()) else {
+            return Ok(None);
+        };
+        Ok(crate::roster_models::top_tier_worker(
+            user_root,
+            self.target,
+            self.host,
+            self.model,
+            self.difficulty,
+            i64::try_from(self.now).unwrap_or(i64::MAX),
+        )?
+        .map(|message| {
+            refused(
+                self.action,
+                "hive.slot-model-top-tier",
+                message,
+                "claim the task with a model below tier 1 and start the worker on it",
+            )
+        }))
     }
-    let family = hive_core::usage_guard::auto::model_family(host, model);
-    let windows = bundle["model_windows"].as_array();
-    let own = windows.and_then(|windows| {
-        windows
-            .iter()
-            .find(|window| family.is_some() && window["family"].as_str() == family.as_deref())
-    });
-    let readable = bundle["model_windows_readable"].as_bool().unwrap_or(false);
-    let pace = match own {
-        Some(window) => window["pace"].as_str(),
-        // Codex readings that carry no per-model map leave the account limit to answer.
-        None if readable || host != "claude" => Some("none"),
-        None => None,
-    };
-    match pace {
-        Some("spare" | "on-pace" | "none") => None,
-        Some("tight") => Some(refused(
-            Action::Claim,
-            "hive.slot-model-limit",
-            with_report(format!("the own limit of model {model} is tight now")),
-            "defer the task or claim it for the next allowed tier's model",
-        )),
-        _ => {
-            let cap = bundle["effective"]["unknown_pace_slots"]
-                .as_u64()
-                .and_then(|cap| usize::try_from(cap).ok())
-                .unwrap_or(usize::from(
-                    hive_core::usage_guard::auto::DEFAULT_AUTO_SETTINGS.unknown_pace_slots,
-                ));
-            let held = entries
-                .iter()
-                .filter(|entry| {
-                    matches!(&entry.task, Ok(Some(task)) if task.model.as_deref().is_some_and(|held| {
-                        held == model
-                            || (family.is_some()
-                                && hive_core::usage_guard::auto::model_family(host, held) == family)
-                    }))
-                })
-                .count();
-            (held >= cap).then(|| {
-                refused(
-                    Action::Claim,
-                    "hive.slot-model-limit",
-                    with_report(format!(
-                        "the own limit of model {model} is unknown here (not measured), so it holds at most {cap} slots and {held} are held"
-                    )),
-                    "claim the task for another tier's model, or wait until a slot of this model is released",
-                )
-            })
+
+    /// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
+    /// slot's model is linked to its own limit by model family, the same family `hive roster
+    /// models` reports. Only a measured tight limit refuses, until the user says to go ahead or
+    /// the limit resets; an unknown one never holds work back (OV170-329).
+    fn own_limit(
+        &self,
+        bundle: Option<&Value>,
+        with_report: &dyn Fn(String) -> String,
+    ) -> Option<SessionResult> {
+        let family = hive_core::usage_policy::auto::model_family(self.host, self.model)?;
+        let tight = bundle?["model_windows"].as_array()?.iter().find(|window| {
+            window["family"].as_str() == Some(family.as_str()) && window["pace"] == "tight"
+        })?;
+        let limit = ModelLimit {
+            key: format!("{}:{family}", self.host),
+            resets_at: tight["tight_until_unix_seconds"].as_u64()?,
+            used_up: tight["used_up"] == true,
+        };
+        if session_choice::model_may_start(self.user_root, self.session_id, &limit, self.now) {
+            return None;
         }
+        let state = if limit.used_up {
+            "used up"
+        } else {
+            "tight now"
+        };
+        Some(refused(
+            self.action,
+            "hive.slot-model-limit",
+            with_report(format!(
+                "the own limit of model {} is {state} and resets at {}",
+                self.model,
+                crate::discord::utc_time(limit.resets_at)
+            )),
+            &format!(
+                "defer the task or claim it for the next allowed tier's model. {}",
+                session_choice::next_step(self.host, self.session_id, limit.used_up, false)
+            ),
+        ))
     }
+}
+
+/// The refusal when `update --model` names another model that `claim` would refuse now, judged for
+/// the orchestrator that owns the generation.
+fn changed_model_refusal(
+    record: &Record<'_>,
+    arguments: &Arguments,
+    task: &SlotTask,
+) -> Result<Option<SessionResult>, String> {
+    let Some(model) = arguments
+        .model
+        .as_deref()
+        .filter(|model| task.model.as_deref() != Some(*model))
+    else {
+        return Ok(None);
+    };
+    let Some(owner) = record.current()?.and_then(|current| current.owner) else {
+        return Ok(None);
+    };
+    let user_root = arguments.user_root.as_deref();
+    let choice = ModelChoice {
+        action: Action::Update,
+        target: &arguments.target,
+        user_root,
+        host: &owner.host,
+        session_id: &owner.session_id,
+        model,
+        difficulty: task.difficulty.as_deref(),
+        now: record.now,
+    };
+    if let Some(refusal) = choice.top_tier()? {
+        return Ok(Some(refusal));
+    }
+    let bundle = automatic_bundle(&AutomaticRequest {
+        target: &arguments.target,
+        host: &owner.host,
+        session_id: &owner.session_id,
+        process_id: owner.process_id,
+        user_root,
+        kind: AutomaticKind::Slot,
+        task_id: &task.task_id,
+        run_id: None,
+        account: None,
+    });
+    let report = bundle.as_ref().map(auto_report);
+    Ok(choice.own_limit(bundle.as_ref(), &|message| match &report {
+        Some(report) => format!("{message}. {report}"),
+        None => message,
+    }))
 }
 
 /// Check a ticket against the current generation and its reservation; `Err` is the refusal.
@@ -2130,6 +2296,9 @@ fn with_ticket(
             ))
         }
         Action::Update => {
+            if let Some(refusal) = changed_model_refusal(record, arguments, &task)? {
+                return Ok(refusal);
+            }
             if let Some(state) = arguments.state {
                 if state != task.state && !task.state.may_update_to(state) {
                     return Ok(refused(
@@ -2184,9 +2353,21 @@ fn release(
             traces.push(format!("worktree {worktree}"));
         }
     }
+    let pull_request = arguments
+        .pull_request
+        .clone()
+        .or_else(|| task.pull_request.clone());
+    // A finished task's merged branch does not hold the slot (OV170-317).
+    let mut kept_branch = None;
     if let Some(branch) = &task.branch {
         if record.checkout.branch_exists(branch) {
-            traces.push(format!("branch {branch}"));
+            let merged = (outcome == Outcome::Done && pull_request.is_some())
+                .then(|| branch::merged_into(record.checkout, branch))
+                .flatten();
+            match merged {
+                Some(base) => kept_branch = Some((branch.clone(), base)),
+                None => traces.push(format!("branch {branch}")),
+            }
         }
     }
     if outcome == Outcome::NeverStarted {
@@ -2224,7 +2405,7 @@ fn release(
                 task.task_id,
                 traces.join(", ")
             ),
-            "remove the worktree (it is kept if it holds changes) and delete the branch, check `git worktree list`, then release again",
+            "remove the worktree (it is kept if it holds changes) and delete the branch, check `git worktree list`, then release again. A branch of a merged pull request does not hold a `done` release once `git fetch --prune` shows its commits in origin/develop or origin/main and no origin branch of its name",
         ));
     }
     let done = DoneRecord {
@@ -2235,14 +2416,19 @@ fn release(
         attempt: task.attempt,
         outcome,
         finished_at_unix_seconds: record.now,
-        pull_request: arguments
-            .pull_request
-            .clone()
-            .or_else(|| task.pull_request.clone()),
+        pull_request,
         worker: task.worker.clone(),
     };
     let mut changed = record.finish(&done)?;
     changed.push(record.remove_slot(task.slot)?);
+    let mut data = json!({"slot": task.slot, "task_id": task.task_id, "outcome": outcome.as_str()});
+    let mut next = None;
+    if let Some((branch, base)) = kept_branch {
+        next = Some(format!(
+            "local branch {branch} was kept: all its commits are in {base} and origin has no branch of that name. Delete it with `git branch -d {branch}` once no worktree has it checked out"
+        ));
+        data["kept_branch"] = json!(branch);
+    }
     Ok(result(
         Action::Release,
         "hive.slot-released",
@@ -2253,8 +2439,101 @@ fn release(
             outcome.as_str()
         ),
         changed,
-        None,
-        json!({"slot": task.slot, "task_id": task.task_id, "outcome": outcome.as_str()}),
+        next,
+        data,
+    ))
+}
+
+/// OV170-317: the owner of the current generation returns a recorded reservation without its
+/// ticket, of this or an older generation. The record cannot see whether a worker runs, so the
+/// caller names the slot, its task and its recorded worker and states that the worker ended.
+fn release_as_owner(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    if let Err(refusal) = check_owner(record, Action::Release, arguments)? {
+        return Ok(refusal);
+    }
+    let process_id = record
+        .current()?
+        .and_then(|current| current.owner)
+        .map(|owner| owner.process_id);
+    if process_id != arguments.process_id {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-not-owner",
+            "the current generation was taken by another process of this session".to_owned(),
+            "run `hive session slot takeover` from this process first; the same session keeps its slots and overclock",
+        ));
+    }
+    let slot = arguments.slot.unwrap_or_default();
+    let task = record
+        .slot_entries()?
+        .into_iter()
+        .find(|entry| entry.slot == slot)
+        .and_then(|entry| entry.task.ok().flatten());
+    let Some(task) = task else {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-not-held",
+            format!("slot {slot} holds no readable reservation"),
+            "check `hive session slot status`",
+        ));
+    };
+    if arguments.task.as_deref() != Some(task.task_id.as_str()) {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-task-mismatch",
+            format!("slot {slot} holds task {}, not the named one", task.task_id),
+            "check `hive session slot status` and name the slot's own task",
+        ));
+    }
+    if arguments.worker != task.worker {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-worker-mismatch",
+            task.worker.as_ref().map_or_else(
+                || format!("slot {slot} records no worker; leave out --worker"),
+                |worker| format!("slot {slot} records worker {worker}"),
+            ),
+            "confirm that the recorded worker ended, then name it with --worker",
+        ));
+    }
+    let mut answer = release(record, &task, arguments)?;
+    if answer.exit_code == 0 {
+        answer
+            .changed_paths
+            .push(note_owner_release(record, &task, arguments)?);
+    }
+    Ok(answer)
+}
+
+/// One line per release without a ticket, beside the finished records. A separate file, so an
+/// older Hive still reads every finished record.
+fn note_owner_release(
+    record: &Record<'_>,
+    task: &SlotTask,
+    arguments: &Arguments,
+) -> Result<String, String> {
+    let line = json!({
+        "task_id": task.task_id,
+        "slot": task.slot,
+        "generation": task.generation,
+        "state": task.state.as_str(),
+        "worker": task.worker,
+        "outcome": arguments.outcome.map(Outcome::as_str),
+        "released_by_session": arguments.session_id,
+        "released_at_unix_seconds": record.now,
+    });
+    let mut options = OpenOptions::new();
+    options.append(true).create(true).follow(FollowSymlinks::No);
+    let mut file = record
+        .done
+        .open_with(OWNER_RELEASES_FILE, &options)
+        .map_err(|error| format!("cannot open {DONE}/{OWNER_RELEASES_FILE}: {error}"))?;
+    file.write_all(format!("{line}\n").as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("cannot write {DONE}/{OWNER_RELEASES_FILE}: {error}"))?;
+    Ok(format!(
+        "{}/{DONE}/{OWNER_RELEASES_FILE}",
+        record.checkout.ledger()
     ))
 }
 
@@ -2292,7 +2571,7 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
                 "slot {slot} has a reservation record or is still being written ({})",
                 recovery.as_str()
             ),
-            "release a recorded reservation with its ticket",
+            "release a recorded reservation with its ticket, or as its owner with --task, --outcome and --worker-ended",
         ));
     }
     let done = DoneRecord {
@@ -2328,3 +2607,7 @@ pub(super) mod tests;
 #[cfg(test)]
 #[path = "slot_source_tests.rs"]
 pub(super) mod source_tests;
+
+#[cfg(test)]
+#[path = "slot_reclaim_tests.rs"]
+mod reclaim_tests;

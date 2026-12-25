@@ -2238,9 +2238,9 @@ mod tests {
                     .iter()
                     .map(|name| (*name).to_owned())
                     .collect(),
-                usage_guard_enabled: false,
+                usage_monitor_enabled: false,
                 codexbar_fallback_enabled: false,
-                discord_guard_enabled: false,
+                discord_notice_enabled: false,
                 discord_channel_id: None,
                 discord_message_fields: vec![
                     "remaining-usage".to_owned(),
@@ -2302,9 +2302,9 @@ mod tests {
             persona_id: "balanced".to_owned(),
             persona_custom_description: None,
             selected_project_skills: Vec::new(),
-            usage_guard_enabled: false,
+            usage_monitor_enabled: false,
             codexbar_fallback_enabled: false,
-            discord_guard_enabled: false,
+            discord_notice_enabled: false,
             discord_channel_id: None,
             discord_message_fields: vec![
                 "remaining-usage".to_owned(),

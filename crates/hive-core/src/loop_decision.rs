@@ -65,7 +65,7 @@ impl TimeoutAction {
 }
 
 /// What the user chose in setup for decision questions that get no answer in time (OV170-075).
-/// Saved as `usage_guard.discord.no_reply_mode`; absent means [`NoReplyMode::Auto`].
+/// Saved as `usage_monitor.discord.no_reply_mode`; absent means [`NoReplyMode::Auto`].
 #[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NoReplyMode {
@@ -135,7 +135,7 @@ pub struct DecisionChannel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
     /// Discord user ids whose reactions count as answers. Never the bot's own id. Empty (or
-    /// absent) means the user's saved `usage_guard.discord.allowed_user_ids` (OV170-074); with
+    /// absent) means the user's saved `usage_monitor.discord.allowed_user_ids` (OV170-074); with
     /// neither, nothing is sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_user_ids: Vec<String>,

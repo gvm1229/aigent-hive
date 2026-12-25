@@ -12,7 +12,7 @@
 
 ## P140-001 — 자료 형식
 
-- 진입: 기존 `user_setup.rs::UserSetupConfig/UsageGuardPreferences`, `hive-render`의 설정 답안, 사용자·프로젝트 설정 스키마 확인. 기존 설치 journal·동시 변경 확인 재사용
+- 진입: 기존 `user_setup.rs::UserSetupConfig/UsageMonitorPreferences`, `hive-render`의 설정 답안, 사용자·프로젝트 설정 스키마 확인. 기존 설치 journal·동시 변경 확인 재사용
 - 변경: 사용자 `user-setup.yml`과 프로젝트 `setup-answers.yml`의 schema_version2 읽기/쓰기 추가. v1 입력은 계속 읽기 가능, 성공한 새 적용에서만 v2 저장. 역사 원본 변경 없음
 - 두 설정 파일에 `preference_decisions` 추가. 키는 설정의 JSON Pointer, 값은 아래 필드. 설정값과 출처의 같은 저장 단위 유지, 별도 SQLite 정본 금지
 

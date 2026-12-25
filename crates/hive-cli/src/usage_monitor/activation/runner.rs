@@ -1,8 +1,8 @@
 //! Deterministic activation; an uncertain native call is reconciled by its exact owned task.
 use super::super::{
     configuration, error, load, lock, now, platform, prepare_activation, preview, preview_bound,
-    require_app_safe_control, require_desktop_inspection, serialize, task_request,
-    usage_policy_disabled, AdapterError, Configuration, MonitorState, PinnedTarget, CONFIG, STATE,
+    require_autostart, require_desktop_inspection, serialize, task_request, usage_policy_disabled,
+    AdapterError, Configuration, MonitorState, PinnedTarget, CONFIG, STATE,
 };
 use super::{
     digest,
@@ -19,10 +19,10 @@ pub(in crate::usage_monitor) fn enable(
     root: &PinnedTarget,
     approval: &str,
 ) -> Result<Value, AdapterError> {
-    require_app_safe_control()?;
+    require_autostart()?;
     if usage_policy_disabled(root)? {
         return Err(error(
-            "enable usage enforcement and select midway monitoring in setup first",
+            "turn on the usage monitor and the background measurement in setup first",
         ));
     }
     run_with(
@@ -44,14 +44,13 @@ fn run_with(
     if usage_policy_disabled(root)? {
         return Err(error("monitor activation policy is disabled"));
     }
-    let manifest: Value = load(root, ".hive/install/codex.json")?
-        .ok_or_else(|| error("matching Codex installation required for monitor activation"))?;
-    if manifest["product_version"] != env!("CARGO_PKG_VERSION") {
-        return Err(error(
-            "Codex installation differs from this monitor version",
-        ));
-    }
+    // Any installed host counts: the monitor also watches the values Claude Code and
+    // Antigravity hand over, so it does not need Codex (OV170-232).
+    super::super::upgrade::require_matching_installation(root).map_err(|_| {
+        error("a Hive host installation of this version is required for monitor activation")
+    })?;
     let control = lock(root, "control.lock")?;
+    let set_aside = super::set_aside_unreadable(root);
     let (mut store, saved) = Store::open(root)?;
     let mut record = match saved {
         Some(record) if record.phase == Phase::Cancelled && record.approval == approval => return Err(error("this monitor activation consent was cancelled; request a fresh preview")),
@@ -234,7 +233,7 @@ fn run_with(
     }
     Ok(
         json!({"enabled":true,"activation":"verified","operation_id":record.operation_id,"health":health,
-        "history_preserved":true,"changed_paths":[CONFIG,STATE,super::journal::PATH,record.desired.executable]}),
+        "quarantined":set_aside,"history_preserved":true,"changed_paths":[CONFIG,STATE,super::journal::PATH,record.desired.executable]}),
     )
 }
 
@@ -359,20 +358,20 @@ pub(super) mod tests {
     ) -> (tempfile::TempDir, PinnedTarget, String) {
         let temp = tempfile::tempdir().unwrap();
         let root = PinnedTarget::open_usage(temp.path()).unwrap();
-        let policy = hive_core::preferences::UsageProtection {
-            enforcement_enabled: true,
+        let policy = hive_core::preferences::UsageMonitorPolicy {
+            monitor_enabled: true,
             midway: hive_core::preferences::MidwayPreferences {
                 enabled: true,
                 ..Default::default()
             },
             ..Default::default()
         };
-        let mut guard = serde_json::to_value(policy).unwrap();
-        guard["stop_remaining_percent"] = json!(20);
-        guard["popup_enabled"] = json!(false);
+        let mut prefs = serde_json::to_value(policy).unwrap();
+        prefs["threshold_remaining_percent"] = json!(20);
+        prefs["popup_enabled"] = json!(false);
         let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"enabled":false,"language":"en"},
             "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],
-            "skills":{"mode":"all"},"usage_guard":guard});
+            "skills":{"mode":"all"},"usage_monitor":prefs});
         std::fs::create_dir_all(temp.path().join(".hive/config")).unwrap();
         std::fs::create_dir_all(temp.path().join(".hive/install")).unwrap();
         std::fs::write(
@@ -459,7 +458,7 @@ pub(super) mod tests {
 
     #[test]
     fn activation_phase_recovery_preserves_one_registration_and_start() {
-        for phase in [
+        let phases = [
             Phase::Prepared,
             Phase::BinaryStaged,
             Phase::Pausing,
@@ -471,37 +470,54 @@ pub(super) mod tests {
             Phase::Starting,
             Phase::Checking,
             Phase::Complete,
-        ] {
-            let (_temp, root, approval) = fixture();
-            let scheduler = Scheduler::default();
-            STOP_AT.with(|point| point.set(Some(phase)));
-            assert!(run_with(
-                &root,
-                &approval,
-                |a, b| scheduler.call(a, b),
-                |a, b| scheduler.ready(a, b)
-            )
-            .is_err());
-            let resumed = run_with(
-                &root,
-                &approval,
-                |a, b| scheduler.call(a, b),
-                |a, b| scheduler.ready(a, b),
-            )
-            .unwrap();
-            assert_eq!(resumed["activation"], "verified");
-            assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
-            let before = root.read_required(Path::new(STATE), 65536).unwrap();
-            run_with(
-                &root,
-                &approval,
-                |a, b| scheduler.call(a, b),
-                |a, b| scheduler.ready(a, b),
-            )
-            .unwrap();
-            assert_eq!(root.read_required(Path::new(STATE), 65536).unwrap(), before);
-            assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
-        }
+        ];
+        // Each phase has its own fixture and its own thread-local stop point, and almost all
+        // the time is spent hashing the test binary: the phases run side by side.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+            for _ in 0..workers.min(phases.len()) {
+                scope.spawn(|| {
+                    while let Some(phase) =
+                        phases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        recover_after_stop_at(*phase);
+                    }
+                });
+            }
+        });
+    }
+
+    fn recover_after_stop_at(phase: Phase) {
+        let (_temp, root, approval) = fixture();
+        let scheduler = Scheduler::default();
+        STOP_AT.with(|point| point.set(Some(phase)));
+        assert!(run_with(
+            &root,
+            &approval,
+            |a, b| scheduler.call(a, b),
+            |a, b| scheduler.ready(a, b)
+        )
+        .is_err());
+        let resumed = run_with(
+            &root,
+            &approval,
+            |a, b| scheduler.call(a, b),
+            |a, b| scheduler.ready(a, b),
+        )
+        .unwrap();
+        assert_eq!(resumed["activation"], "verified");
+        assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
+        let before = root.read_required(Path::new(STATE), 65536).unwrap();
+        run_with(
+            &root,
+            &approval,
+            |a, b| scheduler.call(a, b),
+            |a, b| scheduler.ready(a, b),
+        )
+        .unwrap();
+        assert_eq!(root.read_required(Path::new(STATE), 65536).unwrap(), before);
+        assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
     }
 
     #[test]

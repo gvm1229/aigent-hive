@@ -9,10 +9,10 @@ summary: "전역 개발 덮어쓰기 차단과 실제 Windows 공개판 전환�
 tags: [development, installation, version]
 aliases: ["Dev install", "Local developer build"]
 sources:
-  - "repo:crates/hive-cli/build.rs#sha256:82cec2b8550d0190d5265a8982228dcba8984e97effd18d09ce533b553932cd8"
-  - "repo:crates/hive-cli/src/main.rs#sha256:593ae6fb466e8fd90cb11a6c254f895ce24608571158b74c9190434ae6e72465"
+  - "repo:crates/hive-cli/build.rs#sha256:74e2cb4a038ff9c156e7bccaeacb8f64b3059fb63c58589440b80891144df98e"
+  - "repo:crates/hive-cli/src/main.rs#sha256:921f772a6e4ea95e7b7498cfcc74bc0a9c5355e9513729812f9773733fc04daf"
   - "repo:crates/hive-cli/src/user_install.rs#fn:developer_authenticated_user_inventory#sha256:a90861a65f61d9a9aaacc04bc92f1d9dcc961f51a4f632b35acb022519b031ae"
-  - "repo:docs/research/developer-install-recovery.md#sha256:552390190deb914cf2dfd84106461b994b7ee3587a5ce954102cfa62f74d9925"
+  - "repo:docs/research/developer-install-recovery.md#sha256:5c32aca721c85f231944b29ec3bb741104199a38de315c250625bb310fbb0de6"
   - "repo:scripts/dev-install.sh#sha256:49d7e923900b37bf30b8678e150bfb7f21ad4427876da5031b46aac04df8560e"
   - "repo:scripts/recover-dev-install.py#sha256:128ee7d1aa5dbd883f963df2ec9eb1449771d4343bda1deef1e94161d7bf964b"
 links: [interactive-binary-update, source-development, version-policy]
