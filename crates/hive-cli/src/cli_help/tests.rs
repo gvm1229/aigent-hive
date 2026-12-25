@@ -342,6 +342,7 @@ fn all_help(language: InterfaceLanguage) -> Vec<(String, String)> {
     for arguments in [
         vec!["install", "--help"],
         vec!["setup", "--help"],
+        vec!["setup", "--join", "--help"],
         vec!["update", "--help"],
         vec!["knowledge", "--help"],
         vec!["knowledge", "retrieve", "--help"],
@@ -514,6 +515,34 @@ fn option_shaped_value_after_a_known_option_reaches_the_parser() {
     };
     assert!(precheck(&arguments(&["knowledge", "query", "--text", "--verbose"])).is_none());
     assert!(precheck(&arguments(&["install", "--scope", "user", "--flags"])).is_some());
+}
+
+/// OV170-354: help is found anywhere in a knowledge command, but a sentence to save or to look
+/// for may read `--help` itself.
+#[test]
+fn knowledge_help_is_found_after_other_words_and_free_text_is_kept() {
+    let help = |line: &str| {
+        let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        help_request(&words, InterfaceLanguage::En)
+    };
+    let first = |line: &str| help(line).unwrap().lines().next().unwrap().to_owned();
+    assert_eq!(
+        first("knowledge subjects list --help"),
+        "hive knowledge subjects list"
+    );
+    assert_eq!(
+        first("knowledge remember --scope global -h"),
+        "hive knowledge remember"
+    );
+    assert_eq!(first("knowledge cloud --help"), "hive knowledge cloud");
+    for line in [
+        "knowledge query --text --help",
+        "knowledge remember --user-statement --help",
+        "knowledge vector --help",
+        "setup --join neon",
+    ] {
+        assert_eq!(help(line), None, "{line}");
+    }
 }
 
 #[test]
