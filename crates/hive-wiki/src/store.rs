@@ -482,6 +482,7 @@ impl RagStore {
         const NEEDS_REBUILD: &str =
             "index recovery needs an explicit hive index rebuild --user-root action";
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.refuse_foreign_index()?;
         let declarations = [
             COLLECTION_REGISTRY_RELATIVE,
             crate::shared::PROJECT_REGISTRY_RELATIVE,

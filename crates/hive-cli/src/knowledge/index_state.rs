@@ -98,11 +98,14 @@ pub(super) fn search<T>(
     let reason = match operation() {
         Ok(found) => return Ok(Some(found)),
         Err(error @ WikiError::InvalidInput(_)) => return Err(error),
+        // A link in the index path is a refusal, not a missing index.
+        Err(error) if error.is_unsafe_index_path() => return Err(error),
         // Waiting a second time for the same lock would only double the delay.
         Err(error) if error.is_lock_timeout() => error,
         Err(_) => match prepare(store) {
             Ok(None) => return operation().map(Some),
             Ok(Some(_)) => return Ok(None),
+            Err(error) if error.is_unsafe_index_path() => return Err(error),
             Err(error) => error,
         },
     };
