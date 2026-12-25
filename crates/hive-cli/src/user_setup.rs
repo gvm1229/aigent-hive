@@ -176,7 +176,7 @@ const HISTORICAL_SKILL_RELEASES: [&str; 15] = [
     "0.9.2", "0.9.3", "0.9.4", "0.9.5", "0.10.0",
 ];
 
-const USER_SETUP_USAGE: &str = "\
+pub(crate) const USER_SETUP_USAGE: &str = "\
 Configure or validate Aigent Hive user preferences.
 
 USAGE:

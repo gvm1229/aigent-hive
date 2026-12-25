@@ -136,6 +136,42 @@ file setup uses the same saved or detected host capability data as terminal
 setup; no command generates a capability file. Detection never verifies
 execution support or grants hooks.
 
+=== hive setup --join --help (ko)
+hive setup --join: 다른 컴퓨터의 지식을 이 컴퓨터에 연결
+
+다른 컴퓨터가 클라우드에 올려 둔 Hive 지식을 이 컴퓨터에서도 사용.
+새 컴퓨터에서는 처음 설정(hive setup)이 먼저.
+단계마다 다음에 할 일을 하나씩 표시. 그 일을 마치고 같은 명령을 다시 실행.
+확인하기 전에는 지식을 받거나 보내지 않음.
+
+필수 옵션
+  없음
+
+선택 옵션
+  neon|mongodb|supabase        다른 컴퓨터가 쓰는 서비스
+  unsure                       서비스를 기억하지 못할 때
+  separate                     이 컴퓨터의 지식을 따로 사용
+  first                        다른 컴퓨터 없음
+  --project <id>               여러 개를 찾았을 때 쓸 프로젝트
+  --plan <plan>                화면에서 물은 요금제의 답
+  --address <answer>           인터넷 주소 등록 질문의 답
+  --key-file yes               key를 파일에 보관하는 데 동의
+  --merge cloud|one-by-one     지식이 서로 다를 때 합치는 방법
+  --confirm <code>             화면에 나온 코드로 연결 확인
+  --user-root <폴더>           사용자 폴더 (기본: 홈 폴더)
+  --output json                기계용 JSON 출력
+
+예시
+  hive setup --join neon
+  hive setup --join unsure
+
+전체 형식
+    hive setup --join [neon|mongodb|supabase|unsure|separate|first] [--user-root
+        <dir>] [--project <id>] [--plan free|pro-spend-cap|team|unknown]
+        [--address always|this-place|seven-days] [--key-file yes] [--merge
+        cloud|one-by-one] [--confirm <code>] [--output json] (uses the cloud
+        knowledge of another computer here; run it again after each step)
+
 === hive update --help (ko)
 hive update: Hive 갱신 또는 새 버전 확인
 
@@ -609,6 +645,42 @@ MODES:
 file setup uses the same saved or detected host capability data as terminal
 setup; no command generates a capability file. Detection never verifies
 execution support or grants hooks.
+
+=== hive setup --join --help (en)
+hive setup --join: use another computer's knowledge here
+
+Uses the Hive knowledge another computer keeps in the cloud on this one too.
+On a new computer, the first setup (hive setup) comes first.
+Each step names one thing to do. Do it, then run the same command again.
+No knowledge is received or sent before you confirm.
+
+Required options
+  None
+
+Optional
+  neon|mongodb|supabase        Service the other computer uses
+  unsure                       You do not remember the service
+  separate                     Keep this computer's knowledge separate
+  first                        There is no other computer
+  --project <id>               Project to use when several are found
+  --plan <plan>                Answer to the plan question
+  --address <answer>           Answer to the internet address question
+  --key-file yes               Agree to keep the key in a file
+  --merge cloud|one-by-one     How to merge knowledge that differs
+  --confirm <code>             Confirm with the code on the screen
+  --user-root <폴더>           User folder (default: home)
+  --output json                Machine-readable JSON output
+
+Examples
+  hive setup --join neon
+  hive setup --join unsure
+
+Full syntax
+    hive setup --join [neon|mongodb|supabase|unsure|separate|first] [--user-root
+        <dir>] [--project <id>] [--plan free|pro-spend-cap|team|unknown]
+        [--address always|this-place|seven-days] [--key-file yes] [--merge
+        cloud|one-by-one] [--confirm <code>] [--output json] (uses the cloud
+        knowledge of another computer here; run it again after each step)
 
 === hive update --help (en)
 hive update: update Hive or check for a new version

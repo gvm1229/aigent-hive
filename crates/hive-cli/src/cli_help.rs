@@ -978,13 +978,26 @@ pub(crate) fn precheck(arguments: &[String]) -> Option<ExitCode> {
             .filter(|o| **o != "--quiet" && **o != "--version"),
     );
     let known_sub = subcommand.filter(|sub| command.subcommands.contains(sub));
+    let narrow = narrowed(arguments);
+    if let Some((_, lines)) = &narrow {
+        let accepted: Vec<&str> = lines
+            .iter()
+            .flat_map(|line| line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')))
+            .collect();
+        candidates.retain(|option| GLOBAL_OPTIONS.contains(option) || accepted.contains(option));
+    }
+    let narrow = narrow.map(|(name, _)| name);
     Some(reject(&Rejection {
         problem: Problem::Option,
         command: Some(command),
         input: unknown,
         suggestions: suggest(unknown, &candidates),
-        example: example_for(command.name, known_sub).map(str::to_owned),
-        help: help_command(command.name),
+        // The family's example may use options that the narrower command refuses.
+        example: narrow
+            .as_deref()
+            .map_or_else(|| example_for(command.name, known_sub), narrowed_example)
+            .map(str::to_owned),
+        help: help_command(narrow.as_deref().unwrap_or(command.name)),
     }))
 }
 
@@ -1233,6 +1246,30 @@ const SETUP_HELP: Detailed = Detailed {
 };
 
 #[rustfmt::skip]
+const JOIN_HELP: Detailed = Detailed {
+    title: "hive setup --join",
+    summary: ("다른 컴퓨터의 지식을 이 컴퓨터에 연결", "use another computer's knowledge here"),
+    about: ("다른 컴퓨터가 클라우드에 올려 둔 Hive 지식을 이 컴퓨터에서도 사용.\n새 컴퓨터에서는 처음 설정(hive setup)이 먼저.\n단계마다 다음에 할 일을 하나씩 표시. 그 일을 마치고 같은 명령을 다시 실행.\n확인하기 전에는 지식을 받거나 보내지 않음.",
+            "Uses the Hive knowledge another computer keeps in the cloud on this one too.\nOn a new computer, the first setup (hive setup) comes first.\nEach step names one thing to do. Do it, then run the same command again.\nNo knowledge is received or sent before you confirm."),
+    required: &[],
+    optional: &[
+        ("neon|mongodb|supabase", "다른 컴퓨터가 쓰는 서비스", "Service the other computer uses"),
+        ("unsure", "서비스를 기억하지 못할 때", "You do not remember the service"),
+        ("separate", "이 컴퓨터의 지식을 따로 사용", "Keep this computer's knowledge separate"),
+        ("first", "다른 컴퓨터 없음", "There is no other computer"),
+        ("--project <id>", "여러 개를 찾았을 때 쓸 프로젝트", "Project to use when several are found"),
+        ("--plan <plan>", "화면에서 물은 요금제의 답", "Answer to the plan question"),
+        ("--address <answer>", "인터넷 주소 등록 질문의 답", "Answer to the internet address question"),
+        ("--key-file yes", "key를 파일에 보관하는 데 동의", "Agree to keep the key in a file"),
+        ("--merge cloud|one-by-one", "지식이 서로 다를 때 합치는 방법", "How to merge knowledge that differs"),
+        ("--confirm <code>", "화면에 나온 코드로 연결 확인", "Confirm with the code on the screen"),
+        ("--user-root <폴더>", "사용자 폴더 (기본: 홈 폴더)", "User folder (default: home)"),
+        ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
+    ],
+    examples: &["hive setup --join neon", "hive setup --join unsure"],
+};
+
+#[rustfmt::skip]
 const UPDATE_HELP: Detailed = Detailed {
     title: "hive update",
     summary: ("Hive 갱신 또는 새 버전 확인", "update Hive or check for a new version"),
@@ -1443,24 +1480,58 @@ fn knowledge_usage() -> String {
     usage
 }
 
+/// The narrowest command that `arguments` name below its family (`setup --join`,
+/// `knowledge cloud status`), with its syntax lines. Help and the option check both read it, so
+/// a refused option is only ever answered with options and help of the same command.
+fn narrowed(arguments: &[String]) -> Option<(String, Vec<String>)> {
+    let (family, rest) = arguments.split_first()?;
+    match family.as_str() {
+        "setup" if rest.iter().any(|argument| argument == "--join") => {
+            let name = "setup --join".to_owned();
+            let lines = syntax_lines(crate::user_setup::USER_SETUP_USAGE, &format!("hive {name}"));
+            Some((name, lines))
+        }
+        // `vector` has its own help.
+        "knowledge" if rest.first().is_some_and(|sub| sub != "vector") => {
+            let usage = knowledge_usage();
+            let words = rest
+                .iter()
+                .take(3)
+                .take_while(|word| !word.starts_with('-'))
+                .count();
+            (1..=words).rev().find_map(|count| {
+                let name = format!("knowledge {}", rest[..count].join(" "));
+                let lines = syntax_lines(&usage, &format!("hive {name}"));
+                (!lines.is_empty()).then_some((name, lines))
+            })
+        }
+        _ => None,
+    }
+}
+
+/// An example of exactly the command `name`.
+fn narrowed_example(name: &str) -> Option<&'static str> {
+    if name == "setup --join" {
+        return JOIN_HELP.examples.first().copied();
+    }
+    let prefix = format!("hive {name} ");
+    let family = find(name.split(' ').next()?)?;
+    let mut examples = family.examples.iter();
+    examples
+        .find(|example| example.starts_with(&prefix))
+        .copied()
+}
+
 /// Help for one knowledge subcommand, or `None` when the subcommand has its own help.
-fn knowledge_subcommand_help(sub: &str, ko: bool) -> Option<String> {
-    if sub == "vector" {
-        return None;
-    }
-    let lines = syntax_lines(&knowledge_usage(), &format!("hive knowledge {sub}"));
-    if lines.is_empty() {
-        return None;
-    }
-    let mut text = format!("hive knowledge {sub}\n\n");
+fn knowledge_subcommand_help(arguments: &[String], ko: bool) -> Option<String> {
+    let (name, lines) = narrowed(arguments)?;
+    let mut text = format!("hive {name}\n\n");
     text.push_str(if ko { "형식\n" } else { "Syntax\n" });
     for line in lines {
         text.push_str(&line);
         text.push('\n');
     }
-    if let Some(example) = example_for("knowledge", Some(sub))
-        .filter(|example| example.starts_with(&format!("hive knowledge {sub} ")))
-    {
+    if let Some(example) = narrowed_example(&name) {
         text.push_str(if ko { "\n예시\n" } else { "\nExample\n" });
         writeln!(text, "  {example}").expect("formatting a String");
     }
@@ -1470,6 +1541,28 @@ fn knowledge_subcommand_help(sub: &str, ko: bool) -> Option<String> {
         "\nAll knowledge commands: hive knowledge --help\n"
     });
     Some(wrap(&text))
+}
+
+/// Knowledge options whose value is free text, which may itself read `--help`.
+const FREE_TEXT_OPTIONS: &[&str] = &[
+    "--alias",
+    "--category",
+    "--expansions",
+    "--query",
+    "--reason",
+    "--tag",
+    "--text",
+    "--user-statement",
+];
+
+/// Whether a help word stands anywhere except as the value of a free-text option.
+fn asks_knowledge_help(arguments: &[String]) -> bool {
+    arguments.iter().enumerate().any(|(index, argument)| {
+        (argument == "--help" || argument == "-h")
+            && !index
+                .checked_sub(1)
+                .is_some_and(|before| FREE_TEXT_OPTIONS.contains(&arguments[before].as_str()))
+    })
 }
 
 fn asks_help(arguments: &[String]) -> bool {
@@ -1493,16 +1586,17 @@ pub(crate) fn help_request(arguments: &[String], language: InterfaceLanguage) ->
             ko,
         )),
         "setup" if only_help(rest) => Some(detailed_text(&SETUP_HELP, &setup_syntax(ko), ko)),
+        "setup" if asks_help(rest) && rest.iter().any(|word| word == "--join") => {
+            let (_, syntax) = narrowed(arguments)?;
+            Some(detailed_text(&JOIN_HELP, &syntax, ko))
+        }
         "update" if only_help(rest) => Some(detailed_text(&UPDATE_HELP, &update_syntax(), ko)),
         "knowledge" if only_help(rest) => Some(detailed_text(
             &KNOWLEDGE_HELP,
             &syntax_lines(&knowledge_usage(), "hive knowledge"),
             ko,
         )),
-        "knowledge" => match rest {
-            [sub, help] if help == "--help" || help == "-h" => knowledge_subcommand_help(sub, ko),
-            _ => None,
-        },
+        "knowledge" if asks_knowledge_help(rest) => knowledge_subcommand_help(arguments, ko),
         "usage" if rest.is_empty() || only_help(rest) => Some(detailed_text(
             &USAGE_HELP,
             &syntax_lines(crate::USAGE, "hive usage"),
