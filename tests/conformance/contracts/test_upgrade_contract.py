@@ -1242,10 +1242,16 @@ class DamagedUserProjectionRecordHeals(HistoricalHandoffRuns):
         (root / self.DIRECTIVE).write_bytes(directive)
         self.damage(record, kind)
         if command is self.ORDINARY:
-            # Without its marker the first ordinary command runs the update itself.
-            for done in (root / ".hive/migrations").glob("*.done"):
-                done.unlink()
-        expected = [directive, *(self.guidance(block, "block") for block in blocks.values())]
+            # Hosts that still hold an older Hive make the first ordinary command update them.
+            packages = root / ".hive/install/host-packages.json"
+            note = json.loads(packages.read_bytes())
+            for host in note["hosts"].values():
+                host["package_version"] = "0.16.1"
+            packages.write_bytes(json.dumps(note).encode("utf-8"))
+        # A file without a block gets it at its end; any other state keeps the block's place.
+        healed = [self.ABOVE + self.BELOW + b"\n" + block if state == "no block"
+                  else self.guidance(block, "block") for block in blocks.values()]
+        expected = [directive, *healed]
         records = []
         for _ in range(2):
             code, result = self.run_form(command, root, terminal=False)
