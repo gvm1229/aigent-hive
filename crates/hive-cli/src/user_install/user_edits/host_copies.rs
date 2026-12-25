@@ -419,6 +419,10 @@ pub(crate) fn keep_at_session_start(user_root: &Path) {
     let Ok(root) = open_user_root_for_setup(user_root) else {
         return;
     };
+    // The next install or update rebuilds a damaged list first (OV170-337).
+    if super::list_repair::damaged(&root) {
+        return;
+    }
     for host in super::HOSTS {
         let Ok(Some(changes)) = unsettled(&root, host) else {
             // Nothing to save, but the host may have copied the plugin folder again since.

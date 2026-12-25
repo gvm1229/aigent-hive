@@ -377,7 +377,7 @@ fn settle_claim(
 }
 
 /// Moves what nobody can name to the quarantine, unchanged.
-fn set_aside(root: &Dir, locator: &Path) -> Result<String, InstallError> {
+pub(super) fn set_aside(root: &Dir, locator: &Path) -> Result<String, InstallError> {
     let date = hive_core::workspace::civil_date(
         i64::try_from(unix_seconds()? / 86_400).unwrap_or(i64::MAX),
     );

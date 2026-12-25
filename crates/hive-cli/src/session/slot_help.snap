@@ -7,17 +7,16 @@ USAGE:
         --session-id <id> --process-id <pid> --generation <seen>
         [--previous-owner-ended] [--user-root <home>]
     hive session slot claim --target <dir> --host <host> --session-id <id>
-        --process-id <pid> --generation <n> --task <id> [--retry]
-        [--size large|small] [--difficulty standard|light|trivial] [--hard]
-        [--branch <name>] [--worktree <path>] [--model <id>]
-        [--user-root <home>]
+        --process-id <pid> --generation <n> --task <id> --model <id>
+        [--retry] [--size large|small] [--difficulty standard|light|trivial]
+        [--hard] [--branch <name>] [--worktree <path>] [--user-root <home>]
     hive session slot confirm-launch --target <dir> --ticket <ticket>
         --worker <id>
     hive session slot verify --target <dir> --ticket <ticket>
     hive session slot update --target <dir> --ticket <ticket>
         [--state running|pr-open|merging|cleanup|uncertain]
         [--worker <id>] [--branch <name>] [--worktree <path>]
-        [--model <id>] [--pull-request <ref>]
+        [--model <id>] [--pull-request <ref>] [--user-root <home>]
     hive session slot release --target <dir> --ticket <ticket>
         --outcome done|never-started|failed|cancelled [--pull-request <ref>]
     hive session slot release --target <dir> --host <host>
@@ -29,7 +28,8 @@ USAGE:
     hive session slot watch --target <dir> --host <host>
         --session-id <id> --generation <n> [--once] [--user-root <home>]
 
-Every release form also accepts --user-root <home>.
+Every release form also accepts --user-root <home>. Without it every
+form uses the signed-in user's home folder.
 Every form accepts --output json. <host> is codex, claude or antigravity.
 
 The record lives in the main checkout's .hive/runtime/orchestrator/ (in
@@ -41,15 +41,20 @@ also stops at the slots the usage monitor allows now: the auto number, or
 3 otherwise, so "unlimited" reaches exactly that. Under auto it also
 refuses a task without --size small while only small tasks may start,
 defers a --hard task while tiers are lowered (an easy one gets the next
-lighter --difficulty), and gives a Claude model whose own limit is unknown
-at most 2 slots. The largest generation owns the record.
+lighter --difficulty), and refuses a model whose own limit is measured
+tight until the user says to go ahead or it resets. Usage that is not known
+refuses nothing: the claim carries the label "usage unconfirmed". update
+refuses a new --model that claim would refuse. The largest generation
+owns the record.
 takeover makes the next generation (--generation 0 when there is none);
 of two at the same time only one succeeds. The same session's takeover keeps
 overclock on; another session's ends it. Another live owner refuses it
 until --previous-owner-ended says the host session list shows it ended, or
 that the user moved command and the owner confirmed it stopped commanding.
-claim refuses a --model the last verified model table puts on tier 1:
-only the commanding session runs on tier 1.
+claim needs the worker's --model and refuses one on tier 1: only the
+commanding session runs on tier 1. The model is judged by the table of the
+host it belongs to. Without a current table, the last verified one and the
+names built into Hive still tell a tier 1 model.
 claim runs the automatic-dispatch usage check, spends its permit and
 returns a ticket once. confirm-launch, update and release need the ticket,
 and a ticket from an older generation changes nothing. A worker runs
@@ -70,7 +75,10 @@ released as never-started ran nothing, so claim takes it again as it is.
 The Claude plugin hook refuses a worker session the orchestrator starts
 without the ticket of a claimed slot in its brief: claim, add the ticket and
 start again. A session that writes nothing carries the line
-"hive-slot: read-only" instead. A session that took no command is never
+"hive-slot: read-only" instead. The hook also refuses a session or subagent
+the orchestrator starts on a tier 1 model, without naming a model (it would
+inherit the orchestrator's), or on another model than the slot records.
+A session that took no command is never
 refused; from its fourth start on it gets a one-line notice. status shows as
 unticketed_starts how many workers the orchestrator started from a proposal,
 whose ticket the hook cannot see. Codex and Antigravity have no such check.
