@@ -131,6 +131,9 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - 클라우드 세션의 개인정보 보호 장치가 브랜치 정책 스크립트의 직접 실행을 거부하는 경우(2026-12-24 확인): 커밋 훅 설치 불가, `dev-check.py quick`은 첫 단계에서 중단. 나머지 단계는 `CI=1 python scripts/dev-check.py quick`으로 실행하고, 작성자·커밋 메시지는 `git log`로 직접 확인. 커밋 검사는 PR의 CI 담당
 - `cargo build` 출력을 `tail`로 넘기면 종료 코드가 `tail`의 값. 빌드 성공 여부는 `cargo`의 종료 코드로 확인
 
+- 클라우드 세션은 GitHub Actions 묶음(artifact) 내려받기 불가(저장소 호스트가 허용 목록 밖). 갱신 행렬 영수증 대신 작업 기록(`gh api repos/<소유자>/<저장소>/actions/jobs/<번호>/logs`)의 실행별 한 줄과 판정 작업의 요약 표로 진단
+- 갱신 행렬을 `test-release` 범위로 시작하는 방법(`request.py --start-nightly`는 `nightly`만): 요청 파일 `.github/update-matrix-request.json` 하나만 더한 커밋을 `test/update-matrix-run/<이름>`으로 푸시. 같은 시험판의 `nightly`는 표시 묶음이 생긴 뒤 조용히 건너뜀
+
 ## Claude Code 클라우드 세션 권한
 
 [`.claude/settings.json`](../../.claude/settings.json): 이 저장소만 연 Claude Code 세션의 공용 권한 설정.

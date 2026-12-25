@@ -31,6 +31,9 @@ pub const MAX_LIMIT_SECONDS: u64 = 24 * 3_600;
 pub const LEASE_SECONDS: u64 = 30 * 60;
 /// Recommended renewal interval: 10 minutes, so one missed wake-up does not end it.
 pub const RENEW_EVERY_SECONDS: u64 = 10 * 60;
+/// How far back the clock may read without ending overclock (OV170-311): a time sync sets a
+/// clock back by seconds, while a larger step could stretch the time limit.
+pub const CLOCK_SLACK_SECONDS: u64 = 30;
 /// Only the user starts overclock (design "Skill 문구"); no agent path writes another value.
 pub const STARTED_BY_USER: &str = "user";
 
@@ -230,8 +233,12 @@ impl Switch {
         Ok(times)
     }
 
-    /// Renew the lease at `now`: 30 minutes, never past the time limit.
+    /// Renew the lease at `now`: 30 minutes, never past the time limit. A renewal before the
+    /// recorded one changes nothing, so small steps back never add up past the slack.
     pub fn renew(&mut self, now: u64, expires_at: u64) {
+        if parse_utc(&self.lease.renewed_at).is_some_and(|renewed| now < renewed) {
+            return;
+        }
         self.lease = Lease {
             renewed_at: format_utc(now),
             expires_at: format_utc(now.saturating_add(LEASE_SECONDS).min(expires_at)),
@@ -277,7 +284,8 @@ pub struct Surroundings {
 
 /// The first end condition that holds at `now`, with its detail, or `None` while it stays on.
 ///
-/// Order: a clock that moved back first (every other time is unreliable then), then the
+/// Order: a clock that moved back past [`CLOCK_SLACK_SECONDS`] first (every other time is
+/// unreliable then), then the
 /// orchestrator changing, the task finishing, the disk floor, the usage monitor, the time limit and
 /// the lease.
 #[must_use]
@@ -287,13 +295,14 @@ pub fn end_condition(
     now: u64,
     around: &Surroundings,
 ) -> Option<(EndReason, String)> {
-    if now < times.started_at || now < times.lease_renewed_at {
+    let latest = now.saturating_add(CLOCK_SLACK_SECONDS);
+    if latest < times.started_at || latest < times.lease_renewed_at {
         return Some((
             EndReason::ClockChanged,
             format!(
                 "the clock reads {} before the recorded {}",
                 format_utc(now),
-                if now < times.started_at {
+                if latest < times.started_at {
                     &switch.started_at
                 } else {
                     &switch.lease.renewed_at
@@ -539,12 +548,24 @@ mod tests {
         );
     }
 
+    /// OV170-311: many small steps back must not add up to a longer lease.
+    #[test]
+    fn a_renewal_never_moves_the_recorded_time_back() {
+        let mut switch = switch();
+        let expires = switch.times().unwrap().expires_at;
+        switch.renew(START + 600, expires);
+        let latest = switch.lease.clone();
+        switch.renew(START + 600 - CLOCK_SLACK_SECONDS, expires);
+        assert_eq!(switch.lease, latest);
+    }
+
     #[test]
     fn each_end_condition_is_found() {
         let switch = switch();
         assert_eq!(end(&switch, START + 60, &around()), None);
+        assert_eq!(end(&switch, START - CLOCK_SLACK_SECONDS, &around()), None);
         assert_eq!(
-            end(&switch, START - 1, &around()),
+            end(&switch, START - CLOCK_SLACK_SECONDS - 1, &around()),
             Some(EndReason::ClockChanged)
         );
         let mut renewed = switch.clone();

@@ -1113,6 +1113,74 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
         self.assertEqual(ran, 10)
 
 
+# Derived files whose damage still stops a command, each with its reason. They are open
+# decisions, not passes: docs/research/overhaul/OV170-088.md chapter 9 lists them.
+DAMAGE_STILL_STOPS = {
+    ".hive/install/codex.json": "ownership proof of the host files; without it Hive cannot tell its files from the user's",
+    ".hive/install/claude.json": "ownership proof of the host files",
+    ".hive/install/user-projection.json": "ownership proof of the user projection",
+    ".hive/index/rag-dirty.json": "its presence means an interrupted knowledge write; the index fails closed",
+    ".hive/index/rag-generation.json": "bound to the index trust record; the index fails closed",
+    ".hive/index/.knowledge.lock": "an unknown lock marker is never assumed stale",
+    ".hive/marketplaces/": "a changed plugin copy counts as an edit of a managed file; that host is not updated",
+}
+DAMAGE_KINDS = {
+    "broken-bytes": b"{{{ damaged \x00\xff",
+    "foreign-document": b"not: [what, hive, wrote\n",
+    "empty": b"",
+}
+
+
+class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
+    """U4 (OV170-088): damage to derived state never stops the update or an ordinary command.
+
+    The targets come from the state registry: every derived file a real install and user setup
+    wrote, plus every derived file path the product code names. `DAMAGE_STILL_STOPS` is the
+    only exclusion."""
+
+    # The parent's own test runs once, in the parent.
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    def derived_targets(self, root: Path) -> list[str]:
+        check = load_script("check-state-registry.py")
+        entries = check.registry_entries(ROOT)
+
+        def derived(path: str) -> bool:
+            owner = max((entry for entry in entries
+                         if path == entry[0] or (entry[0].endswith("/") and path.startswith(entry[0]))),
+                        key=lambda entry: len(entry[0]), default=None)
+            return owner is not None and owner[1] == "derived"
+
+        written = sorted(path.relative_to(root).as_posix() for path in (root / ".hive").rglob("*")
+                         if path.is_file())
+        named = sorted({item["path"] for item in check.constants(ROOT)
+                        if "." in item["path"].rsplit("/", 1)[-1][1:]})
+        return [path for path in dict.fromkeys(written + named)
+                if derived(path) and not any(path == stop or (stop.endswith("/") and path.startswith(stop))
+                                             for stop in DAMAGE_STILL_STOPS)]
+
+    def test_an_update_finishes_over_damaged_derived_state(self) -> None:
+        root = self.installed_root("damaged-derived")
+        targets = self.derived_targets(root)
+        for required in (".hive/config/user-active-skills.yml", ".hive/config/user-setup-progress.yml",
+                         PROGRESS, ".hive/migrations/0.17.0.done", ".hive/install/host-packages.json"):
+            self.assertIn(required, targets)
+        self.assertGreaterEqual(len(targets), 40, targets)
+        complete = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",
+                    "non-interactive", "--protocol", "1"]
+        ordinary = ["knowledge", "subjects", "list", "--user-root", "{user_root}", "--output", "json"]
+        for kind, data in DAMAGE_KINDS.items():
+            with self.subTest(damage=kind):
+                for relative in targets:
+                    path = root / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                for arguments in (complete, ordinary, complete):
+                    code, result = self.run_form(arguments, root, terminal=False)
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result["status"], "success", result)
+
+
 class ScopedRememberAfterUpdate(Phase1CliTestCase):
     """U2 (cross-project PR-B): after the update rewrites the Hive-managed guidance blocks, every
     `hive knowledge remember` command in the blocks and in the installed knowledge Skills names a
