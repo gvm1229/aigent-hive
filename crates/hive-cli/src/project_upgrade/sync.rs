@@ -489,7 +489,7 @@ fn has_hive(target: &Path) -> bool {
     std::fs::symlink_metadata(target.join(".hive")).is_ok_and(|meta| meta.is_dir())
 }
 
-fn git(target: &Path, arguments: &[&str]) -> Option<String> {
+pub(super) fn git(target: &Path, arguments: &[&str]) -> Option<String> {
     let output = crate::user_install::git_command()
         .arg("-C")
         .arg(target)
@@ -1887,6 +1887,9 @@ pub(super) fn sync_with(
             store::ROSTER_PATH
         )
         .expect("formatting a String");
+    }
+    if code != "hive.project-sync-current" && super::pages::mediation_tracked(target) {
+        message.push_str(super::pages::TRACKED_NOTICE);
     }
     if code == "hive.project-synced" {
         message.push_str("; set HIVE_PROJECT_SYNC=off to turn automatic project sync off");
