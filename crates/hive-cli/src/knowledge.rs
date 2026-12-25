@@ -5,6 +5,7 @@ use remember::run_remember;
 mod cloud;
 pub(crate) use cloud::{human as cloud_human, setup_offer as cloud_offer, CloudProvider};
 mod host_memory;
+pub(crate) mod index_state;
 mod lifetime;
 mod named_project;
 mod optimize;
@@ -284,7 +285,7 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
         print!("{NOTION_KNOWLEDGE_USAGE}");
         return ExitCode::SUCCESS;
     }
-    let result =
+    let mut result =
         match arguments.first().map(String::as_str) {
             Some("ingest") => run_ingest(&arguments[1..])
                 .unwrap_or_else(|error| failure("IngestKnowledge", &error)),
@@ -352,6 +353,7 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
                 &WikiError::InvalidInput("knowledge requires an action".to_owned()),
             ),
         };
+    index_state::annotate(&mut result);
     emit(&result);
     ExitCode::from(result.exit_code)
 }
@@ -2003,7 +2005,12 @@ fn read_json_bounded<T: for<'de> Deserialize<'de>>(
 
 fn ensure_rag_registry(user_root: &Path, store: &RagStore) -> Result<StoreCommit, WikiError> {
     let project_registry = ensure_project_registry(user_root)?;
-    let mut commit = hive_wiki::shared::sync_current_project_registry(user_root, store)?;
+    // While the index files cannot be replaced, the project list stays as it is and the caller
+    // works from the canonical Markdown.
+    let mut commit = match index_state::prepare(store)? {
+        None => hive_wiki::shared::sync_current_project_registry(user_root, store)?,
+        Some(_) => store.pending_index_base()?,
+    };
     commit.changed_paths.extend(project_registry.changed_paths);
     commit.changed_paths.sort();
     commit.changed_paths.dedup();
@@ -2015,7 +2022,7 @@ pub(crate) fn run_index(arguments: &[String]) -> ExitCode {
         print!("{KNOWLEDGE_USAGE}");
         return ExitCode::SUCCESS;
     }
-    let result = if arguments.first().map(String::as_str) == Some("rebuild") {
+    let mut result = if arguments.first().map(String::as_str) == Some("rebuild") {
         parse_options(&arguments[1..], &["--target", "--user-root"]).and_then(|options| {
             let user_root = optional(&options, "--user-root");
             let target = optional(&options, "--target");
@@ -2023,17 +2030,8 @@ pub(crate) fn run_index(arguments: &[String]) -> ExitCode {
                 (None, Some(user_root)) => {
                     require_shared_wiki_enabled(Path::new(user_root))?;
                     let store = RagStore::open(Path::new(user_root))?;
-                    // Rebuild is the repair for an interrupted write, so recover first
-                    // instead of letting the registry sync refuse the dirty store.
-                    let recovered = if store.is_dirty()? {
-                        Some(store.rebuild()?)
-                    } else {
-                        None
-                    };
-                    let mut initialized = ensure_rag_registry(Path::new(user_root), &store)?;
-                    if let Some(recovered) = recovered {
-                        initialized.changed_paths.extend(recovered.changed_paths);
-                    }
+                    // This also recovers an interrupted write before the registry sync.
+                    let initialized = ensure_rag_registry(Path::new(user_root), &store)?;
                     let mut outcome = store.rebuild()?;
                     outcome.changed_paths.extend(initialized.changed_paths);
                     outcome.changed_paths.sort();
@@ -2075,6 +2073,7 @@ pub(crate) fn run_index(arguments: &[String]) -> ExitCode {
         ))
     }
     .unwrap_or_else(|error| failure("RebuildKnowledgeIndex", &error));
+    index_state::annotate(&mut result);
     emit(&result);
     ExitCode::from(result.exit_code)
 }
@@ -3518,7 +3517,7 @@ fn run_shared_query(
                 })?,
         )
     };
-    let hits = query_shared_filtered(
+    let hits = query_index(
         user_root,
         (canonical_target != canonical_user).then_some(canonical_target.as_path()),
         text,
@@ -3576,7 +3575,7 @@ fn run_list(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         let tag = optional(&options, "--tag");
         let category = optional(&options, "--category");
         let mut hits = if tag.is_some() || category.is_some() {
-            query_shared_filtered(
+            query_index(
                 &shared.user_root,
                 current_project,
                 None,
@@ -3596,7 +3595,7 @@ fn run_list(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
                 "decision",
                 "workflow",
             ] {
-                hits.extend(query_shared_filtered(
+                hits.extend(query_index(
                     &shared.user_root,
                     current_project,
                     None,
@@ -4471,7 +4470,23 @@ fn shared_lint_target(target: &Path, user_root: &Path) -> Result<SharedMutationT
     })
 }
 
+/// [`query_shared_filtered`] that repairs a damaged index first when the query fails.
+fn query_index(
+    user_root: &Path,
+    current_project: Option<&Path>,
+    text: Option<&str>,
+    tag: Option<&str>,
+    category: Option<&str>,
+    limit: usize,
+) -> Result<Vec<hive_wiki::shared::SharedQueryHit>, WikiError> {
+    index_state::search(&RagStore::open(user_root)?, || {
+        query_shared_filtered(user_root, current_project, text, tag, category, limit)
+    })?
+    .ok_or_else(|| WikiError::Verification("the knowledge query did not run".to_owned()))
+}
+
 fn prepare_shared_mutation(shared: &SharedMutationTarget) -> Result<Vec<String>, WikiError> {
+    index_state::prepare(&RagStore::open(&shared.user_root)?)?;
     Ok(rebuild_shared_index(&shared.user_root)?
         .changed_paths
         .into_iter()
@@ -10168,6 +10183,9 @@ mod tests {
 
     /// Pinned rules reach every prompt with the session project's pins (OV170-107).
     mod pinned_delivery_tests;
+
+    /// A damaged or held index never stops a knowledge command (OV170-300).
+    mod index_state_tests;
 
     /// The saved response language reaches every prompt and survives compaction (OV170-242).
     mod response_language_tests;

@@ -51,15 +51,23 @@ impl RagStore {
     pub fn preview_setup_index_rebuild(&self) -> Result<Option<SetupIndexPreview>, WikiError> {
         // Preview grants no write authority. Its declaration snapshots detect drift;
         // validation and rebuilding still recheck the scope under the publication lock.
-        self.reject_dirty_mutation()?;
-        let result = if self.index_state_is_complete()? && self.load_registry_optional()?.is_some()
-        {
+        // An unreadable journal grants nothing and is set aside by the write that follows.
+        let unreadable = matches!(self.journal(), super::Journal::Unreadable);
+        let reject = || {
+            if unreadable {
+                Ok(())
+            } else {
+                self.reject_journal()
+            }
+        };
+        reject()?;
+        let result = if self.index_state_is_complete() && self.load_registry_optional()?.is_some() {
             None
         } else {
             let (preview, _) = self.setup_rebuild_scope()?;
             (!preview.sources.is_empty()).then_some(preview)
         };
-        self.reject_dirty_mutation()?;
+        reject()?;
         Ok(result)
     }
 
@@ -77,11 +85,13 @@ impl RagStore {
             ));
         }
         let recovering = self.validate_setup_recovery(&scope)?;
-        if !recovering
-            && self.index_state_is_complete()?
-            && self.load_registry_optional()?.is_some()
+        if !recovering && self.index_state_is_complete() && self.load_registry_optional()?.is_some()
         {
             return self.current_commit();
+        }
+        if !recovering {
+            self.set_aside_damaged_locked()
+                .map_err(WikiError::Conflict)?;
         }
         self.commit_scoped_canonical_writes_locked(
             vec![(
@@ -93,18 +103,9 @@ impl RagStore {
     }
 
     fn validate_setup_recovery(&self, scope: &UserSetupIndexScope) -> Result<bool, WikiError> {
-        let Some(bytes) = super::read_bounded_optional(
-            &self.root,
-            Path::new(super::RAG_DIRTY_RELATIVE),
-            super::MAX_DIRTY_BYTES,
-            "setup index recovery journal",
-        )?
-        else {
+        let super::Journal::Valid(dirty) = self.journal() else {
             return Ok(false);
         };
-        let dirty: super::PersistentDirtyState = serde_json::from_slice(&bytes)
-            .map_err(|_| WikiError::Verification("invalid setup index recovery journal".into()))?;
-        super::validate_dirty_state(&dirty)?;
         if dirty.entries.len() != 1
             || dirty.entries[0].locator != COLLECTION_REGISTRY_RELATIVE
             || dirty.entries[0].delete

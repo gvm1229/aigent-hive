@@ -26,6 +26,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions as CapOpenOptions};
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
@@ -283,7 +284,10 @@ struct UserSetupIndexScope {
     external_approved: bool,
 }
 
+pub(crate) mod index_repair;
 mod setup_index;
+pub use index_repair::{IndexReadiness, SetAsideIndexFile};
+use index_repair::{Journal, Repair};
 pub use setup_index::{SetupIndexPreview, SetupIndexSource};
 
 impl UserSetupIndexScope {
@@ -456,7 +460,7 @@ impl RagStore {
             Some(registry) => registry,
             None => self.default_registry()?,
         };
-        if self.index_state_is_complete()? && self.load_registry_optional()?.is_some() {
+        if self.index_state_is_complete() && self.load_registry_optional()?.is_some() {
             return self.current_commit();
         }
         let bytes = registry_bytes(&registry)?;
@@ -475,8 +479,9 @@ impl RagStore {
     /// # Errors
     /// Preserves dirty, invalid, or externally scoped state that cannot be repaired in user setup.
     pub fn ensure_user_setup_index(&self) -> Result<StoreCommit, WikiError> {
+        const NEEDS_REBUILD: &str =
+            "index recovery needs an explicit hive index rebuild --user-root action";
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
-        self.reject_dirty_mutation()?;
         let declarations = [
             COLLECTION_REGISTRY_RELATIVE,
             crate::shared::PROJECT_REGISTRY_RELATIVE,
@@ -485,8 +490,15 @@ impl RagStore {
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
         let prior = self.load_registry_optional()?;
-        if self.index_state_is_complete()? && prior.is_some() {
-            return self.current_commit();
+        if let Some(commit) = self.usable_commit(prior.as_ref()) {
+            return Ok(commit);
+        }
+        // An interrupted write is finished by the next knowledge command, which may read every
+        // attached collection. Setup may not, and must not stop for it (OV170-300).
+        if matches!(self.journal(), Journal::Valid(_)) {
+            return Err(WikiError::Conflict(format!(
+                "{NEEDS_REBUILD}; an interrupted knowledge write is waiting"
+            )));
         }
         let projects = crate::shared::load_project_registry_metadata(&self.root_path)?;
         let registry = prior.unwrap_or(self.default_registry()?);
@@ -496,10 +508,13 @@ impl RagStore {
                     && collection.kind != CollectionKind::UserRoot
             })
         {
-            return Err(WikiError::Conflict(
-                "index recovery needs an explicit hive index rebuild --user-root action; user setup did not inspect other collections".to_owned(),
-            ));
+            return Err(WikiError::Conflict(format!(
+                "{NEEDS_REBUILD}; user setup did not inspect other collections"
+            )));
         }
+        // A file another program holds is left for the next knowledge command as well.
+        self.set_aside_damaged_locked()
+            .map_err(|reason| WikiError::Conflict(format!("{NEEDS_REBUILD}; {reason}")))?;
         let writes = vec![(
             PathBuf::from(COLLECTION_REGISTRY_RELATIVE),
             registry_bytes(&registry)?,
@@ -552,7 +567,7 @@ impl RagStore {
         }
         let prior = self.load_registry_optional()?;
         let registry = self.synchronize_project_collections(&projects, prior.clone())?;
-        if prior.as_ref() == Some(&registry) && self.index_state_is_complete()? {
+        if prior.as_ref() == Some(&registry) && self.index_state_is_complete() {
             return self.current_commit();
         }
         self.commit_canonical_writes_locked(vec![(
@@ -616,7 +631,7 @@ impl RagStore {
         let collection_bytes = registry_bytes(&collections)?;
         if prior_project_bytes.as_deref() == Some(project_bytes.as_slice())
             && prior_collections.as_ref() == Some(&collections)
-            && self.index_state_is_complete()?
+            && self.index_state_is_complete()
         {
             return Ok(ProjectRegistrationCommit {
                 registry: projects,
@@ -984,6 +999,18 @@ impl RagStore {
     pub fn apply_remember_plans(&self, plans: &[RememberPlan]) -> Result<StoreCommit, WikiError> {
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
         self.reject_dirty_mutation()?;
+        let writes = self.plan_remember_writes(plans)?;
+        if writes.is_empty() {
+            return self.current_commit();
+        }
+        self.commit_canonical_writes_locked(writes)
+    }
+
+    /// The exact canonical writes of ordered remember plans; empty when nothing changes.
+    fn plan_remember_writes(
+        &self,
+        plans: &[RememberPlan],
+    ) -> Result<Vec<(PathBuf, Vec<u8>)>, WikiError> {
         for plan in plans {
             validate_remember_plan_shape(plan)?;
         }
@@ -991,7 +1018,7 @@ impl RagStore {
             .iter()
             .all(|plan| plan.disposition == RememberDisposition::Noop)
         {
-            return self.current_commit();
+            return Ok(Vec::new());
         }
         let registry = self.load_registry()?;
         let known = registry
@@ -1011,10 +1038,7 @@ impl RagStore {
             }
             stage_remember_plan_writes(plan, &known, &mut current, &mut writes)?;
         }
-        if writes.is_empty() {
-            return self.current_commit();
-        }
-        self.commit_canonical_writes_locked(writes.into_iter().collect())
+        Ok(writes.into_iter().collect())
     }
 
     /// Atomically replace active claims whose current canonical value is exactly known.
@@ -1610,36 +1634,10 @@ impl RagStore {
     /// concurrent replacement, or failed rollback.
     pub fn rebuild(&self) -> Result<StoreCommit, WikiError> {
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
-        let artifact = self.rebuild_artifact_locked()?;
-        self.publish_rebuild_locked(&artifact)
-    }
-
-    fn rebuild_artifact_locked(&self) -> Result<RagIndexArtifact, WikiError> {
-        let dirty = read_bounded_optional(
-            &self.root,
-            Path::new(RAG_DIRTY_RELATIVE),
-            MAX_DIRTY_BYTES,
-            "RAG dirty journal",
-        )?;
-        if dirty.is_some() {
-            let generation = self.recovery_generation()?;
-            let snapshot = self.load_canonical_snapshot(generation)?;
-            return build_rag_index(&snapshot).map_err(rag_error);
+        match self.repair_locked()? {
+            Repair::Done(_, commit) => Ok(commit),
+            Repair::Blocked(reason) => Err(WikiError::Conflict(reason)),
         }
-        if let Some(base) = self.load_manifest_repairable()? {
-            let same_generation = self.load_canonical_snapshot(base.generation)?;
-            let candidate = build_rag_index(&same_generation).map_err(rag_error)?;
-            if candidate.manifest == base {
-                return Ok(candidate);
-            }
-            let generation = base.generation.checked_add(1).ok_or_else(|| {
-                WikiError::Conflict("RAG generation counter is exhausted".to_owned())
-            })?;
-            let snapshot = self.load_canonical_snapshot(generation)?;
-            return build_rag_index(&snapshot).map_err(rag_error);
-        }
-        let snapshot = self.load_canonical_snapshot(1)?;
-        build_rag_index(&snapshot).map_err(rag_error)
     }
 
     /// Persist fail-closed recovery evidence before an external canonical-only mutation.
@@ -1722,13 +1720,7 @@ impl RagStore {
     /// Returns an error when the journal path is unsafe or cannot be inspected.
     pub fn is_dirty(&self) -> Result<bool, WikiError> {
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
-        Ok(read_bounded_optional(
-            &self.root,
-            Path::new(RAG_DIRTY_RELATIVE),
-            MAX_DIRTY_BYTES,
-            "RAG dirty journal",
-        )?
-        .is_some())
+        Ok(!matches!(self.journal(), Journal::None))
     }
 
     /// Query canonical Wiki pages from one complete serialized RAG generation.
@@ -2642,7 +2634,8 @@ impl RagStore {
         let expected_generation = if recovery {
             self.external_recovery_generation_locked(ledger_relative)?
         } else {
-            self.reject_dirty_mutation()?;
+            // The remote inventory is canonical here, so nothing is rebuilt from Markdown.
+            self.reject_journal()?;
             self.next_generation()?
         };
         if artifact.manifest.generation != expected_generation {
@@ -2706,7 +2699,7 @@ impl RagStore {
     /// cannot be read safely.
     pub fn next_external_generation(&self) -> Result<u64, WikiError> {
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
-        self.reject_dirty_mutation()?;
+        self.reject_journal()?;
         self.next_generation()
     }
 
@@ -2738,7 +2731,7 @@ impl RagStore {
     /// bytes are missing, stale, corrupt, or use the legacy shared-index schema.
     pub fn validate_current(&self) -> Result<StoreCommit, WikiError> {
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
-        self.reject_dirty_mutation()?;
+        self.reject_journal()?;
         self.current_commit()
     }
 
@@ -3265,11 +3258,22 @@ impl RagStore {
         self.commit_scoped_canonical_writes_locked(writes, None)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn commit_scoped_canonical_writes_locked(
+        &self,
+        writes: Vec<(PathBuf, Vec<u8>)>,
+        scope: Option<&UserSetupIndexScope>,
+    ) -> Result<StoreCommit, WikiError> {
+        self.commit_tracked_canonical_writes_locked(writes, scope, &Cell::new(false))
+    }
+
+    /// `index_refused` becomes true when the failure came from an index file, not a canonical
+    /// one: every canonical write was valid and has been rolled back.
+    #[allow(clippy::too_many_lines)]
+    fn commit_tracked_canonical_writes_locked(
         &self,
         mut writes: Vec<(PathBuf, Vec<u8>)>,
         scope: Option<&UserSetupIndexScope>,
+        index_refused: &Cell<bool>,
     ) -> Result<StoreCommit, WikiError> {
         writes.sort_by(|left, right| left.0.cmp(&right.0));
         if writes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -3287,7 +3291,19 @@ impl RagStore {
         paths.push(PathBuf::from(RAG_TRUST_RELATIVE));
         let mut snapshots = paths
             .iter()
-            .map(|path| crate::CapabilityFileSnapshot::capture(&self.root, path))
+            .map(|path| {
+                crate::CapabilityFileSnapshot::capture(&self.root, path).inspect_err(|_| {
+                    index_refused.set(
+                        [
+                            SHARED_INDEX_RELATIVE,
+                            RAG_MANIFEST_RELATIVE,
+                            RAG_TRUST_RELATIVE,
+                        ]
+                        .iter()
+                        .any(|index| path == Path::new(index)),
+                    );
+                })
+            })
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(scope) = scope {
             scope.verify_original(&self.root, &snapshots)?;
@@ -3339,6 +3355,7 @@ impl RagStore {
             }
             let manifest_bytes = json_bytes(&artifact.manifest, "RAG generation manifest")?;
             let trust_bytes = rag_trust_bytes_for_manifest(&artifact.manifest, &manifest_bytes)?;
+            index_refused.set(true);
             if snapshots[write_count + 1].install_staged(&self.root, &artifact.sqlite_bytes)? {
                 changed.push(SHARED_INDEX_RELATIVE.to_owned());
             }
@@ -3483,41 +3500,24 @@ impl RagStore {
         })
     }
 
-    fn recovery_generation(&self) -> Result<u64, WikiError> {
+    fn recovery_generation(&self, dirty: &PersistentDirtyState) -> Result<u64, WikiError> {
         let base = self.load_manifest_repairable()?;
-        let next = base.as_ref().map_or(Ok(1), |manifest| {
-            manifest.generation.checked_add(1).ok_or_else(|| {
-                WikiError::Conflict("RAG generation counter is exhausted".to_owned())
-            })
-        })?;
-        let Some(bytes) = read_bounded_optional(
-            &self.root,
-            Path::new(RAG_DIRTY_RELATIVE),
-            MAX_DIRTY_BYTES,
-            "RAG dirty journal",
-        )?
-        else {
-            return Ok(next);
-        };
-        let dirty = serde_json::from_slice::<PersistentDirtyState>(&bytes).map_err(|error| {
-            WikiError::Verification(format!(
-                "RAG dirty journal is corrupt and cannot authorize recovery: {error}"
-            ))
-        })?;
-        validate_dirty_state(&dirty)?;
-        let lineage_matches = base.as_ref().map_or_else(
-            || dirty.base_generation == 0 && dirty.base_manifest_digest == empty_manifest_digest(),
-            |manifest| {
-                dirty.base_generation == manifest.generation
-                    && dirty.base_manifest_digest == manifest.logical_digest
-            },
-        );
+        // Without a usable trust record there is no lineage left to compare; the canonical
+        // targets below still have to match.
+        let lineage_matches = base.as_ref().is_none_or(|manifest| {
+            dirty.base_generation == manifest.generation
+                && dirty.base_manifest_digest == manifest.logical_digest
+        });
         if !lineage_matches {
             return Err(WikiError::Conflict(
                 "RAG dirty journal lineage differs from the published generation".to_owned(),
             ));
         }
-        self.verify_dirty_targets(&dirty)?;
+        self.verify_dirty_targets(dirty)?;
+        let next = base
+            .map_or(0, |manifest| manifest.generation)
+            .checked_add(1)
+            .ok_or_else(|| WikiError::Conflict("RAG generation counter is exhausted".to_owned()))?;
         Ok(next.max(dirty.target_generation))
     }
 
@@ -3579,6 +3579,35 @@ impl RagStore {
     /// the canonical files in their prior consistent state, so rebuilding from disk is safe and
     /// must not leave the user blocked until a manual cleanup.
     fn verify_dirty_targets(&self, dirty: &PersistentDirtyState) -> Result<(), WikiError> {
+        let (landed, pending) = self.journal_progress(dirty)?;
+        // A journal with nothing written yet may belong to a write that is still waiting for
+        // its lock (at most a few seconds). Only an older one is treated as abandoned.
+        if pending.is_some() && landed == 0 && !self.dirty_journal_is_abandoned() {
+            return Err(WikiError::Verification(
+                "a knowledge write is still starting; retry the rebuild in a minute".to_owned(),
+            ));
+        }
+        match pending {
+            Some(entry) if landed > 0 => Err(WikiError::Verification(if entry.delete {
+                format!(
+                    "RAG recovery is blocked until deletion completes: {}",
+                    entry.locator
+                )
+            } else {
+                format!(
+                    "RAG recovery is blocked until the exact canonical write completes: {}",
+                    entry.locator
+                )
+            })),
+            _ => Ok(()),
+        }
+    }
+
+    /// How many journaled targets hold their intended bytes, and the first one that does not.
+    fn journal_progress<'a>(
+        &self,
+        dirty: &'a PersistentDirtyState,
+    ) -> Result<(usize, Option<&'a PersistentDirtyEntry>), WikiError> {
         let registry = self.load_registry()?;
         let mut pending = None;
         let mut landed = 0_usize;
@@ -3602,27 +3631,7 @@ impl RagStore {
                 pending = Some(entry);
             }
         }
-        // A journal with nothing written yet may belong to a write that is still waiting for
-        // its lock (at most a few seconds). Only an older one is treated as abandoned.
-        if pending.is_some() && landed == 0 && !self.dirty_journal_is_abandoned() {
-            return Err(WikiError::Verification(
-                "a knowledge write is still starting; retry the rebuild in a minute".to_owned(),
-            ));
-        }
-        match pending {
-            Some(entry) if landed > 0 => Err(WikiError::Verification(if entry.delete {
-                format!(
-                    "RAG recovery is blocked until deletion completes: {}",
-                    entry.locator
-                )
-            } else {
-                format!(
-                    "RAG recovery is blocked until the exact canonical write completes: {}",
-                    entry.locator
-                )
-            })),
-            _ => Ok(()),
-        }
+        Ok((landed, pending))
     }
 
     fn dirty_journal_is_abandoned(&self) -> bool {
@@ -3708,7 +3717,14 @@ impl RagStore {
         Ok((root, relative.to_path_buf()))
     }
 
+    /// Refuse a new canonical write over an interrupted one. A journal nobody can read is
+    /// moved aside and the index is built again instead (OV170-300).
     fn reject_dirty_mutation(&self) -> Result<(), WikiError> {
+        self.heal_unreadable_journal_locked()?;
+        self.reject_journal()
+    }
+
+    fn reject_journal(&self) -> Result<(), WikiError> {
         if read_bounded_optional(
             &self.root,
             Path::new(RAG_DIRTY_RELATIVE),
@@ -3827,23 +3843,8 @@ impl RagStore {
         })
     }
 
-    fn index_state_is_complete(&self) -> Result<bool, WikiError> {
-        let Some(manifest) = self.load_manifest_repairable()? else {
-            return Ok(false);
-        };
-        let Some(registry) = self.load_registry_optional()? else {
-            return Ok(false);
-        };
-        let Some(sqlite_bytes) = read_bounded_optional(
-            &self.root,
-            Path::new(SHARED_INDEX_RELATIVE),
-            MAX_SERIALIZED_INDEX_BYTES,
-            "RAG SQLite index",
-        )?
-        else {
-            return Ok(false);
-        };
-        Ok(probe_rag_index(&sqlite_bytes, &manifest, &registry).is_ok())
+    fn index_state_is_complete(&self) -> bool {
+        self.current_commit().is_ok()
     }
 }
 
@@ -8080,38 +8081,6 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_rejects_corrupt_dirty_authority_without_mutation() {
-        let (temporary, store) = store();
-        std::fs::write(
-            temporary.path().join(SHARED_INDEX_RELATIVE),
-            b"corrupt SQLite",
-        )
-        .expect("corrupt disposable index");
-        std::fs::write(temporary.path().join(RAG_MANIFEST_RELATIVE), b"{")
-            .expect("corrupt disposable manifest");
-        std::fs::write(temporary.path().join(RAG_DIRTY_RELATIVE), b"{")
-            .expect("corrupt disposable dirty state");
-
-        let error = store
-            .rebuild()
-            .expect_err("corrupt recovery authority must fail closed");
-        assert!(matches!(error, WikiError::Verification(_)));
-        assert_eq!(
-            std::fs::read(temporary.path().join(SHARED_INDEX_RELATIVE)).expect("unchanged index"),
-            b"corrupt SQLite"
-        );
-        assert_eq!(
-            std::fs::read(temporary.path().join(RAG_MANIFEST_RELATIVE))
-                .expect("unchanged manifest"),
-            b"{"
-        );
-        assert_eq!(
-            std::fs::read(temporary.path().join(RAG_DIRTY_RELATIVE)).expect("retained journal"),
-            b"{"
-        );
-    }
-
-    #[test]
     fn wiki_page_query_reads_only_the_complete_serialized_snapshot() {
         let (temporary, store) = store();
         let wiki = temporary.path().join(WIKI_RELATIVE);
@@ -8466,9 +8435,7 @@ mod tests {
         crate::shared::rebuild_legacy_shared_index_for_test(temporary.path())
             .expect("legacy shared index");
 
-        assert!(!store
-            .index_state_is_complete()
-            .expect("repairable index probe"));
+        assert!(!store.index_state_is_complete());
         let error = store
             .current_commit()
             .expect_err("legacy SQLite must require repair");
@@ -8483,9 +8450,7 @@ mod tests {
             .changed_paths
             .iter()
             .any(|path| path == SHARED_INDEX_RELATIVE));
-        assert!(store
-            .index_state_is_complete()
-            .expect("normalized index probe"));
+        assert!(store.index_state_is_complete());
         assert_eq!(
             store.current_commit().expect("current normalized commit"),
             StoreCommit {
