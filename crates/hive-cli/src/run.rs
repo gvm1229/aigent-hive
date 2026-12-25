@@ -655,7 +655,7 @@ impl PinnedTarget {
 }
 
 /// One lock for every record under `.hive/runtime`.
-const RUNTIME_LOCK: &str = ".hive/runtime/.publish.lock";
+pub(crate) const RUNTIME_LOCK: &str = ".hive/runtime/.publish.lock";
 const REPLACE_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 /// Three seconds: a hook ends after ten.
 const RUNTIME_LOCK_ATTEMPTS: u32 = 300;
