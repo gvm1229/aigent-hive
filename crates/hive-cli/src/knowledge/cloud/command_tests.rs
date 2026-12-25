@@ -1,0 +1,1005 @@
+//! Tests SB-11 to SB-14 and SB-21 of OV170-274: the commands with a made-up outside world. No
+//! account, network or credential store is used.
+
+use super::command::{human, run_in};
+use super::cost::{CloudCommand, CloudProvider};
+use super::credential::{CredentialError, CredentialName, CredentialStore, Secret};
+use super::official_cli::{listed, region, CliFailure, CliSource};
+use super::record::Records;
+use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome};
+use super::world::World;
+use crate::knowledge::KnowledgeResult;
+use crate::user_setup::{operational_wiki_preferences, CloudWikiPreferences, InterfaceLanguage};
+use hive_wiki::bundle_store::cloud_apply::CloudUpload;
+use hive_wiki::cloud_sync::CloudItem;
+use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::fs;
+use std::net::Ipv4Addr;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
+
+const TODAY: &str = "2026-12-25";
+const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n";
+/// Parts of every secret the made-up services hand out.
+const SECRETS: [&str; 4] = ["owner-secret", "sb_secret_", "Hv7-", "computer-secret"];
+
+#[derive(Default)]
+struct Database {
+    installed: bool,
+    items: BTreeMap<String, CloudItem>,
+    version: u64,
+    bytes: u64,
+}
+
+#[derive(Clone)]
+struct Link {
+    database: Rc<RefCell<Database>>,
+    refuse: Option<CloudError>,
+}
+
+impl CloudStore for Link {
+    fn probe(&mut self) -> Result<CloudProbe, CloudError> {
+        if let Some(error) = self.refuse {
+            return Err(error);
+        }
+        let database = self.database.borrow();
+        if !database.installed {
+            return Err(CloudError::NotInstalled);
+        }
+        Ok(CloudProbe {
+            schema_version: 1,
+            min_client_schema: 1,
+            last_version: database.version,
+            database_bytes: database.bytes,
+        })
+    }
+
+    fn push(&mut self, items: &[CloudUpload]) -> Result<Vec<PushOutcome>, CloudError> {
+        let mut database = self.database.borrow_mut();
+        Ok(items
+            .iter()
+            .map(|item| {
+                let known = database
+                    .items
+                    .get(&item.path)
+                    .map_or(0, |known| known.version);
+                if known != item.base_version {
+                    return PushOutcome::Conflict;
+                }
+                database.version += 1;
+                let version = database.version;
+                database.items.insert(
+                    item.path.clone(),
+                    CloudItem {
+                        path: item.path.clone(),
+                        collection_id: item.collection_id.clone(),
+                        content: item.content.clone(),
+                        sha256: item.sha256.clone(),
+                        version,
+                        deleted: item.deleted,
+                    },
+                );
+                PushOutcome::Stored(version)
+            })
+            .collect())
+    }
+
+    fn pull(&mut self, since: u64) -> Result<Vec<CloudItem>, CloudError> {
+        let database = self.database.borrow();
+        let mut items: Vec<_> = database
+            .items
+            .values()
+            .filter(|item| item.version > since)
+            .cloned()
+            .collect();
+        items.sort_by_key(|item| item.version);
+        Ok(items)
+    }
+}
+
+#[derive(Default)]
+struct Keys(RefCell<BTreeMap<String, String>>);
+
+struct KeyView<'a> {
+    keys: &'a Keys,
+    available: bool,
+}
+
+impl CredentialStore for KeyView<'_> {
+    fn save(&self, name: &CredentialName, secret: &Secret) -> Result<(), CredentialError> {
+        if !self.available {
+            return Err(CredentialError::Unavailable);
+        }
+        let name = format!("{name:?}");
+        self.keys
+            .0
+            .borrow_mut()
+            .insert(name, secret.expose().to_owned());
+        Ok(())
+    }
+    fn load(&self, name: &CredentialName) -> Result<Option<Secret>, CredentialError> {
+        let keys = self.keys.0.borrow();
+        Ok(keys.get(&format!("{name:?}")).cloned().map(Secret::new))
+    }
+    fn remove(&self, name: &CredentialName) -> Result<(), CredentialError> {
+        self.keys.0.borrow_mut().remove(&format!("{name:?}"));
+        Ok(())
+    }
+}
+
+/// Three services with one account each.
+#[allow(clippy::struct_excessive_bools)] // Each one is a separate thing that can go wrong.
+struct Fake {
+    missing_cli: bool,
+    signed_in: bool,
+    /// Identifier, name and plan.
+    organizations: Vec<(&'static str, &'static str, &'static str)>,
+    /// Service, identifier, name and state.
+    projects: Vec<(CloudProvider, String, String, &'static str)>,
+    cluster: Option<&'static str>,
+    databases: BTreeMap<&'static str, Rc<RefCell<Database>>>,
+    /// Creating works, but its answer gets lost.
+    lose_answer: bool,
+    refuse_creation: bool,
+    refuse_link: Rc<Cell<Option<CloudError>>>,
+    addresses: Vec<String>,
+    keys: Keys,
+    no_store: bool,
+    program: Result<bool, CloudError>,
+    ran: Vec<String>,
+    inputs: Vec<String>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self {
+            missing_cli: false,
+            signed_in: true,
+            organizations: vec![("org-one", "Home", "free")],
+            projects: Vec::new(),
+            cluster: None,
+            databases: CloudProvider::ALL
+                .iter()
+                .map(|provider| (provider.as_str(), Rc::default()))
+                .collect(),
+            lose_answer: false,
+            refuse_creation: false,
+            refuse_link: Rc::default(),
+            addresses: Vec::new(),
+            keys: Keys::default(),
+            no_store: false,
+            program: Ok(false),
+            ran: Vec::new(),
+            inputs: Vec::new(),
+        }
+    }
+
+    fn database(&self, provider: CloudProvider) -> Rc<RefCell<Database>> {
+        Rc::clone(&self.databases[provider.as_str()])
+    }
+
+    /// Commands that create or change something in the cloud.
+    fn changes(&self) -> Vec<&String> {
+        self.ran
+            .iter()
+            .filter(|line| {
+                [
+                    "create",
+                    "db query",
+                    "--yes",
+                    "updateDatabaseUser",
+                    "neon-install",
+                    "neon-add",
+                ]
+                .iter()
+                .any(|word| line.contains(word))
+            })
+            .collect()
+    }
+
+    fn cluster_json(&self) -> Value {
+        json!({
+            "name": "hive-knowledge",
+            "id": "cluster",
+            "stateName": "IDLE",
+            "connectionStrings": { "standardSrv": "mongodb+srv://hive-knowledge.ab1.mongodb.net" },
+            "replicationSpecs": [{ "regionConfigs": [{ "electableSpecs": { "instanceSize": self.cluster } }] }],
+        })
+    }
+}
+
+impl World for Fake {
+    fn cli(&self, _provider: CloudProvider) -> CliSource {
+        if self.missing_cli {
+            CliSource::Missing
+        } else {
+            CliSource::Npx
+        }
+    }
+
+    fn run(
+        &mut self,
+        provider: CloudProvider,
+        command: &CloudCommand,
+        input: Option<&Secret>,
+    ) -> Result<Secret, CliFailure> {
+        let line = command.arguments().join(" ");
+        self.ran.push(line.clone());
+        self.inputs
+            .extend(input.map(|input| input.expose().to_owned()));
+        if !self.signed_in {
+            return Err(CliFailure);
+        }
+        let projects = |fake: &Self| {
+            fake.projects
+                .iter()
+                .filter(|(owner, ..)| *owner == provider)
+                .map(|(_, id, name, status)| json!({ "id": id, "name": name, "status": status }))
+                .collect::<Vec<_>>()
+        };
+        let mut words = line.split(' ');
+        let answer = match (words.next().unwrap(), words.next().unwrap_or("")) {
+            ("orgs" | "organizations", _) => Value::Array(
+                self.organizations
+                    .iter()
+                    .map(|(id, name, plan)| json!({ "id": id, "name": name, "plan": plan }))
+                    .collect(),
+            ),
+            ("projects", "list") => json!({ "projects": projects(self) }),
+            ("projects", "create") => {
+                if self.refuse_creation {
+                    return Err(CliFailure);
+                }
+                let id = match provider {
+                    CloudProvider::Supabase => "abcdefghijklmnopqrst",
+                    _ => "project-1",
+                };
+                let entry = (
+                    provider,
+                    id.into(),
+                    "hive-knowledge".into(),
+                    "ACTIVE_HEALTHY",
+                );
+                self.projects.push(entry);
+                if self.lose_answer {
+                    self.signed_in = false;
+                    return Err(CliFailure);
+                }
+                json!({ "connection_uris": "postgresql://owner:owner-secret@x" })
+            }
+            ("projects", "api-keys") => {
+                json!([{ "api_key": "sb_publishable_x" }, { "api_key": "sb_secret_hidden" }])
+            }
+            ("connection-string", _) => {
+                return Ok(Secret::new(
+                    "postgresql://neondb_owner:owner-secret@ep-x.neon.tech/neondb\n".into(),
+                ))
+            }
+            ("db", "query") => {
+                self.database(provider).borrow_mut().installed = true;
+                json!({})
+            }
+            ("clusters", "list") => match self.cluster {
+                Some(_) => json!({ "results": [self.cluster_json()], "totalCount": 1 }),
+                None => json!({ "totalCount": 0 }),
+            },
+            ("clusters", "create") => {
+                self.cluster = Some("M0");
+                json!({})
+            }
+            ("clusters", "describe") => self.cluster_json(),
+            ("accessLists", "list") => json!({
+                "results": self.addresses.iter().map(|address| json!({ "ipAddress": address })).collect::<Vec<_>>(),
+                "totalCount": self.addresses.len(),
+            }),
+            ("accessLists", "create") => {
+                self.addresses.push(words.next().unwrap().to_owned());
+                self.refuse_link.set(None);
+                json!({})
+            }
+            ("api", "databaseUsers") => json!({}),
+            other => panic!("unexpected command {other:?}"),
+        };
+        Ok(Secret::new(answer.to_string()))
+    }
+
+    fn keys(&self, key_file: bool) -> Box<dyn CredentialStore + '_> {
+        Box::new(KeyView {
+            keys: &self.keys,
+            available: key_file || !self.no_store,
+        })
+    }
+
+    fn offers_key_file(&self) -> bool {
+        true
+    }
+
+    fn open(
+        &mut self,
+        provider: CloudProvider,
+        _target: &str,
+        key: Secret,
+        computer_id: &str,
+    ) -> Result<Box<dyn CloudStore>, CloudError> {
+        assert!(SECRETS.iter().any(|secret| key.expose().contains(secret)));
+        assert_eq!(computer_id.len(), 16);
+        Ok(Box::new(Link {
+            database: self.database(provider),
+            refuse: self.refuse_link.get(),
+        }))
+    }
+
+    fn neon_installed(&mut self, owner: &Secret) -> Result<bool, CloudError> {
+        assert!(owner.expose().starts_with("postgresql://neondb_owner:"));
+        Ok(self.database(CloudProvider::Neon).borrow().installed)
+    }
+
+    fn neon_install(&mut self, _owner: &Secret) -> Result<(), CloudError> {
+        self.ran.push("neon-install".into());
+        self.database(CloudProvider::Neon).borrow_mut().installed = true;
+        Ok(())
+    }
+
+    fn neon_add(&mut self, _owner: &Secret, _computer: &str) -> Result<Secret, CloudError> {
+        self.ran.push("neon-add".into());
+        Ok(Secret::new("computer-secret".into()))
+    }
+
+    fn mongodb_install(&mut self, _key: &Secret, _computer: &str) -> Result<(), CloudError> {
+        self.database(CloudProvider::Mongodb).borrow_mut().installed = true;
+        Ok(())
+    }
+
+    fn mongodb_program(&mut self) -> Result<(), CloudError> {
+        self.program = self.program.map(|_| true);
+        self.program.map(|_| ())
+    }
+
+    fn remove_mongodb_program(&mut self) -> Result<(), CloudError> {
+        self.program = self.program.map(|_| false);
+        Ok(())
+    }
+
+    fn public_address(&mut self) -> Result<Ipv4Addr, CloudError> {
+        Ok(Ipv4Addr::new(8, 8, 4, 4))
+    }
+
+    fn wait(&mut self, _time: Duration) {}
+}
+
+struct Computer {
+    root: tempfile::TempDir,
+    world: Fake,
+}
+
+impl Computer {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".hive/config")).unwrap();
+        fs::write(root.path().join(".hive/config/user-setup.yml"), SETUP).unwrap();
+        let computer = Self {
+            root,
+            world: Fake::new(),
+        };
+        computer.remember("editor", "The user prefers a dark editor");
+        computer
+    }
+
+    fn remember(&self, key: &str, fact: &str) {
+        let root = self.root.path().to_str().unwrap();
+        let arguments = [
+            "--user-root",
+            root,
+            "--scope",
+            "global",
+            "--user-statement",
+            fact,
+            "--claim-key",
+            key,
+            "--kind",
+            "preference",
+            "--subject",
+            "tools/editor",
+            "--output",
+            "json",
+        ]
+        .map(str::to_owned);
+        let result = crate::knowledge::remember::run_remember(&arguments).unwrap();
+        assert_eq!(result.exit_code, 0, "{}", result.message);
+    }
+
+    fn claims(&self) -> Vec<String> {
+        let folder = self.root.path().join(".hive/knowledge/Claims/user-root");
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn cloud(&self) -> Option<CloudWikiPreferences> {
+        operational_wiki_preferences(self.root.path())
+            .unwrap()
+            .cloud
+    }
+
+    fn on(&mut self, day: &str, line: &str) -> KnowledgeResult {
+        let mut words = line.split(' ');
+        let action = match words.next().unwrap() {
+            "connect" => "ConnectCloudKnowledge",
+            "sync" => "SyncCloudKnowledge",
+            "disconnect" => "DisconnectCloudKnowledge",
+            _ => "ShowCloudKnowledge",
+        };
+        let arguments: Vec<_> = words.map(str::to_owned).collect();
+        let result = run_in(
+            action,
+            &arguments,
+            self.root.path(),
+            InterfaceLanguage::En,
+            day.to_owned(),
+            &mut self.world,
+        );
+        self.assert_no_secret(&serde_json::to_string(&result).unwrap());
+        result
+    }
+
+    fn run(&mut self, line: &str) -> KnowledgeResult {
+        self.on(TODAY, line)
+    }
+
+    /// Run the command of one offered choice.
+    fn choose(&mut self, result: &KnowledgeResult, index: usize) -> KnowledgeResult {
+        let command = choices(result)[index]
+            .clone()
+            .expect("a choice with a command");
+        let line = command.strip_prefix("hive knowledge cloud ").unwrap();
+        self.run(line)
+    }
+
+    fn connect(&mut self, provider: &str) -> KnowledgeResult {
+        let screen = self.run(&format!("connect --provider {provider}"));
+        assert_eq!(
+            screen.code, "hive.cloud-confirmation-needed",
+            "{}",
+            screen.message
+        );
+        let done = self.choose(&screen, 0);
+        assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+        done
+    }
+
+    /// No output, record, setting or command argument may hold a secret.
+    fn assert_no_secret(&self, text: &str) {
+        let mut texts = vec![text.to_owned()];
+        texts.extend(self.world.ran.iter().cloned());
+        for folder in [".hive/runtime/cloud", ".hive/config"] {
+            for entry in fs::read_dir(self.root.path().join(folder))
+                .into_iter()
+                .flatten()
+            {
+                texts.push(fs::read_to_string(entry.unwrap().path()).unwrap_or_default());
+            }
+        }
+        for text in texts {
+            for secret in SECRETS {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+        }
+    }
+}
+
+fn choices(result: &KnowledgeResult) -> Vec<Option<String>> {
+    result.data.as_ref().unwrap()["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["command"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn sb14_nothing_is_created_or_sent_before_the_confirmation() {
+    for provider in CloudProvider::ALL {
+        let mut computer = Computer::new();
+        let line = format!("connect --provider {}", provider.as_str());
+        let screen = computer.run(&line);
+        assert_eq!(screen.code, "hive.cloud-confirmation-needed");
+        assert_eq!((screen.status, screen.exit_code), ("needs-input", 2));
+        assert!(screen.message.contains("1 global"), "{}", screen.message);
+        // Neither an invented code nor every other answer replaces the shown screen.
+        for extra in ["", " --confirm yes", " --plan free --address always"] {
+            let again = computer.run(&format!("{line}{extra}"));
+            assert_eq!(again.code, "hive.cloud-confirmation-needed", "{extra}");
+        }
+        assert_eq!(computer.world.changes(), Vec::<&String>::new());
+        assert!(computer.world.keys.0.borrow().is_empty());
+        assert_eq!(computer.world.program, Ok(false));
+        assert!(computer.cloud().is_none());
+        let done = computer.choose(&screen, 0);
+        assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+        assert_ne!(computer.world.changes(), Vec::<&String>::new());
+        assert_eq!(computer.cloud().unwrap().provider, provider);
+        assert_eq!(computer.world.database(provider).borrow().items.len(), 1);
+    }
+}
+
+#[test]
+fn sb11_connecting_goes_on_after_a_stop_at_every_step() {
+    let mut computer = Computer::new();
+    computer.world.missing_cli = true;
+    let step = computer.run("connect --provider neon");
+    assert_eq!(step.code, "hive.cloud-cli-missing");
+    computer.world.missing_cli = false;
+
+    computer.world.signed_in = false;
+    let step = computer.run("connect --provider neon");
+    assert_eq!(step.code, "hive.cloud-sign-in-needed");
+    assert!(step
+        .next_action
+        .unwrap()
+        .contains("npx neon@9.23.0 login --keyring"));
+    computer.world.signed_in = true;
+
+    let screen = computer.run("connect --provider neon");
+    computer.world.no_store = true;
+    let step = computer.choose(&screen, 0);
+    assert_eq!(step.code, "hive.cloud-key-file-question");
+    assert_eq!(computer.world.changes(), Vec::<&String>::new());
+    computer.world.no_store = false;
+
+    // The project is created, but its answer gets lost together with the connection.
+    computer.world.lose_answer = true;
+    let step = computer.run("connect --provider neon");
+    assert_eq!(step.code, "hive.cloud-sign-in-needed");
+    assert!(computer.cloud().is_none());
+    let status = computer.run("status");
+    assert!(status.message.contains("unfinished"), "{}", status.message);
+    computer.world.signed_in = true;
+    computer.world.lose_answer = false;
+
+    // No second question and no second project.
+    let done = computer.run("connect --provider neon");
+    assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+    let created = |line: &&String| line.starts_with("projects create");
+    assert_eq!(computer.world.ran.iter().filter(created).count(), 1);
+    assert!(Records::new(computer.root.path()).connecting().is_none());
+
+    // Running it again only syncs.
+    let before = computer.world.changes().len();
+    let again = computer.run("connect --provider neon");
+    assert_eq!(again.code, "hive.cloud-connected");
+    assert_eq!(computer.world.changes().len(), before);
+}
+
+#[test]
+fn sb11_a_refused_creation_costs_nothing_and_can_run_again() {
+    let mut computer = Computer::new();
+    computer.world.refuse_creation = true;
+    let screen = computer.run("connect --provider supabase");
+    let step = computer.choose(&screen, 0);
+    assert_eq!(step.code, "hive.cloud-create-failed");
+    assert!(computer.cloud().is_none());
+    computer.world.refuse_creation = false;
+    let done = computer.run("connect --provider supabase");
+    assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+}
+
+#[test]
+fn sb12_organizations_free_limits_and_paid_plans() {
+    // Several organizations: the user picks, and the plan of each is shown.
+    let mut computer = Computer::new();
+    computer.world.organizations = vec![("org-a", "Work", "launch"), ("org-b", "집", "free")];
+    let step = computer.run("connect --provider neon");
+    assert_eq!(step.code, "hive.cloud-organization-question");
+    let labels = step.data.as_ref().unwrap()["choices"].to_string();
+    assert!(
+        labels.contains("Work · paid") && labels.contains("집 · free"),
+        "{labels}"
+    );
+    let paid = computer.choose(&step, 0);
+    assert_eq!(paid.code, "hive.cloud-not-free");
+    assert!(paid.message.contains("$0.35"), "{}", paid.message);
+    let screen = computer.choose(&step, 1);
+    assert_eq!(screen.code, "hive.cloud-confirmation-needed");
+    let done = computer.choose(&screen, 0);
+    assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+    assert!(computer
+        .world
+        .ran
+        .iter()
+        .all(|line| !line.contains("create") || line.contains("org-b")));
+
+    // No organization at all.
+    let mut computer = Computer::new();
+    computer.world.organizations.clear();
+    let step = computer.run("connect --provider mongodb");
+    assert_eq!(step.code, "hive.cloud-organization-missing");
+
+    // Both free Supabase projects are in use.
+    let mut computer = Computer::new();
+    for name in ["one", "two"] {
+        let entry = (
+            CloudProvider::Supabase,
+            name.into(),
+            name.into(),
+            "ACTIVE_HEALTHY",
+        );
+        computer.world.projects.push(entry);
+    }
+    let step = computer.run("connect --provider supabase");
+    assert_eq!(step.code, "hive.cloud-free-projects-used");
+    assert_eq!(
+        choices(&step)[0].as_deref(),
+        Some("hive knowledge cloud connect --provider neon")
+    );
+    computer.world.projects[0].3 = "INACTIVE";
+    let screen = computer.choose(&step, 1);
+    assert_eq!(screen.code, "hive.cloud-confirmation-needed");
+
+    // The user reads another plan, or cannot tell: consent changes nothing.
+    for index in [1, 2] {
+        let step = computer.choose(&screen, index);
+        assert_eq!(step.code, "hive.cloud-not-free", "{index}");
+    }
+    assert_eq!(computer.world.changes(), Vec::<&String>::new());
+
+    // A paid cluster in the Atlas project.
+    let mut computer = Computer::new();
+    let entry = (
+        CloudProvider::Mongodb,
+        "p1".into(),
+        "hive-knowledge".into(),
+        "",
+    );
+    computer.world.projects.push(entry);
+    computer.world.cluster = Some("M10");
+    let step = computer.run("connect --provider mongodb --address always");
+    assert_eq!(step.code, "hive.cloud-not-free");
+    assert_eq!(computer.world.changes(), Vec::<&String>::new());
+}
+
+#[test]
+fn sb12_a_foreign_project_with_the_same_name_is_not_used_without_asking() {
+    for provider in CloudProvider::ALL {
+        let mut computer = Computer::new();
+        let id = "abcdefghijklmnopqrst";
+        let entry = (
+            provider,
+            id.into(),
+            "hive-knowledge".into(),
+            "ACTIVE_HEALTHY",
+        );
+        computer.world.projects.push(entry);
+        computer.world.cluster = Some("M0");
+        let screen = computer.run(&format!("connect --provider {}", provider.as_str()));
+        assert!(
+            screen.message.contains("existing project"),
+            "{}",
+            screen.message
+        );
+        let step = computer.choose(&screen, 0);
+        assert_eq!(step.code, "hive.cloud-project-question", "{}", step.message);
+        assert!(!computer.world.database(provider).borrow().installed);
+        let done = computer.choose(&step, 0);
+        assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+        assert!(!computer
+            .world
+            .ran
+            .iter()
+            .any(|line| line.contains("projects create")));
+    }
+}
+
+#[test]
+fn sb13_settings_without_a_cloud_stay_as_they_are() {
+    let mut computer = Computer::new();
+    let file = computer.root.path().join(".hive/config/user-setup.yml");
+    assert!(computer.cloud().is_none());
+    for line in ["status", "sync", "disconnect"] {
+        assert_eq!(computer.run(line).exit_code, 0, "{line}");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), SETUP);
+    assert_eq!(computer.world.ran, Vec::<String>::new());
+    computer.connect("neon");
+    assert!(fs::read_to_string(&file)
+        .unwrap()
+        .contains("provider: neon"));
+    computer.run("disconnect");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("cloud") && !text.contains("neon"), "{text}");
+}
+
+#[test]
+fn sb21_another_service_keeps_the_knowledge_and_starts_a_new_first_sync() {
+    let mut computer = Computer::new();
+    computer.connect("mongodb");
+    let claims = computer.claims();
+    let screen = computer.run("connect --provider neon");
+    assert!(
+        screen.message.contains("replaces MongoDB Atlas"),
+        "{}",
+        screen.message
+    );
+    // Until the end the old connection keeps working.
+    assert_eq!(computer.run("sync").code, "hive.cloud-synced");
+    let done = computer.choose(&screen, 0);
+    assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+    assert_eq!(done.data.as_ref().unwrap()["sent"], 1);
+    assert_eq!(computer.claims(), claims);
+    assert_eq!(computer.cloud().unwrap().provider, CloudProvider::Neon);
+    let database = |provider| computer.world.database(provider).borrow().items.len();
+    assert_eq!(database(CloudProvider::Neon), 1);
+    assert_eq!(database(CloudProvider::Mongodb), 1, "the old copy stays");
+    assert_eq!(computer.world.keys.0.borrow().len(), 1);
+    assert_eq!(computer.world.program, Ok(false));
+}
+
+#[test]
+fn disconnecting_removes_only_what_this_computer_keeps_about_the_cloud() {
+    let mut computer = Computer::new();
+    computer.connect("mongodb");
+    let claims = computer.claims();
+    let done = computer.run("disconnect");
+    assert_eq!(done.code, "hive.cloud-disconnected");
+    assert!(done
+        .message
+        .contains("delete the project `hive-knowledge` yourself"));
+    assert!(computer.cloud().is_none());
+    assert!(computer.world.keys.0.borrow().is_empty());
+    assert_eq!(computer.world.program, Ok(false));
+    let records = Records::new(computer.root.path());
+    assert!(records.connection().is_none());
+    assert_eq!(computer.claims(), claims);
+    let items = computer.world.database(CloudProvider::Mongodb);
+    assert_eq!(items.borrow().items.len(), 1);
+    assert_eq!(computer.world.projects.len(), 1);
+}
+
+#[test]
+fn the_mongodb_password_travels_only_on_standard_input() {
+    let mut computer = Computer::new();
+    computer.connect("mongodb");
+    let request: Value = serde_json::from_str(&computer.world.inputs[0]).unwrap();
+    assert!(request["password"].as_str().unwrap().starts_with("Hv7-"));
+    assert_eq!(
+        request["roles"],
+        json!([{ "databaseName": "hive_knowledge", "roleName": "readWrite" }])
+    );
+    // `assert_no_secret` looked through every argument, record and result already.
+    assert!(computer
+        .world
+        .ran
+        .iter()
+        .any(|line| line.contains("createDatabaseUser")));
+    assert!(computer
+        .world
+        .ran
+        .iter()
+        .any(|line| line.contains("--tier M0")));
+}
+
+#[test]
+fn a_changed_address_is_added_only_with_consent() {
+    for (index, asks) in [(0, false), (1, true)] {
+        let mut computer = Computer::new();
+        let screen = computer.run("connect --provider mongodb");
+        computer.choose(&screen, index);
+        assert_eq!(computer.world.addresses, ["8.8.4.4"]);
+        computer.world.addresses.clear();
+        computer
+            .world
+            .refuse_link
+            .set(Some(CloudError::AddressNotAllowed));
+        let result = computer.run("sync");
+        if asks {
+            assert_eq!(result.code, "hive.cloud-address-question");
+            assert_eq!(computer.world.addresses, Vec::<String>::new());
+            let result = computer.choose(&result, 1);
+            assert_eq!(result.code, "hive.cloud-synced", "{}", result.message);
+            assert!(computer
+                .world
+                .ran
+                .iter()
+                .any(|line| line.contains("--deleteAfter")));
+        } else {
+            assert_eq!(result.code, "hive.cloud-synced", "{}", result.message);
+        }
+        assert_eq!(computer.world.addresses, ["8.8.4.4"]);
+    }
+}
+
+#[test]
+fn a_paid_plan_stops_sync_and_an_unread_one_falls_back_to_the_last_check() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    let orgs = |computer: &Computer| {
+        let read = |line: &&String| line.starts_with("orgs list");
+        computer.world.ran.iter().filter(read).count()
+    };
+    let before = orgs(&computer);
+    computer.run("sync");
+    assert_eq!(orgs(&computer), before, "once a day is enough");
+
+    computer.world.signed_in = false;
+    let result = computer.on("2026-12-26", "sync");
+    assert_eq!(result.code, "hive.cloud-synced");
+    assert!(
+        result.message.contains("Last checked on 2026-12-25"),
+        "{}",
+        result.message
+    );
+    let result = computer.on("2027-04-01", "sync");
+    assert_eq!(result.code, "hive.cloud-sync-stopped", "after ninety days");
+
+    computer.world.signed_in = true;
+    computer.world.organizations[0].2 = "launch";
+    computer.remember("shell", "The user prefers a quiet shell");
+    let sent = computer
+        .world
+        .database(CloudProvider::Neon)
+        .borrow()
+        .items
+        .len();
+    for _ in 0..2 {
+        let result = computer.on("2027-04-02", "sync");
+        assert_eq!(result.code, "hive.cloud-sync-stopped");
+    }
+    let now = computer
+        .world
+        .database(CloudProvider::Neon)
+        .borrow()
+        .items
+        .len();
+    assert_eq!(now, sent);
+    computer.world.organizations[0].2 = "free";
+    assert_eq!(computer.on("2027-04-02", "sync").code, "hive.cloud-synced");
+}
+
+#[test]
+fn a_full_database_stops_only_sending() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    let database = computer.world.database(CloudProvider::Neon);
+    database.borrow_mut().bytes = 960_000_000;
+    computer.remember("shell", "The user prefers a quiet shell");
+    let result = computer.run("sync");
+    assert_eq!(result.code, "hive.cloud-synced");
+    assert_eq!(result.data.as_ref().unwrap()["waiting"], 1);
+    assert!(
+        result.message.contains("Uploads have stopped"),
+        "{}",
+        result.message
+    );
+    database.borrow_mut().bytes = 1;
+    assert_eq!(computer.run("sync").data.unwrap()["sent"], 1);
+}
+
+#[test]
+fn a_deletion_from_another_computer_is_backed_up_first() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    let database = computer.world.database(CloudProvider::Neon);
+    let name = computer.claims()[0].clone();
+    {
+        let mut database = database.borrow_mut();
+        database.version += 1;
+        let version = database.version;
+        let item = database
+            .items
+            .values_mut()
+            .find(|item| item.path.ends_with(&name))
+            .unwrap();
+        item.deleted = true;
+        item.content = String::new();
+        item.sha256 = hive_core::sha256_digest(b"");
+        item.version = version;
+    }
+    let result = computer.run("sync");
+    assert_eq!(result.code, "hive.cloud-synced", "{}", result.message);
+    assert_eq!(computer.claims(), Vec::<String>::new());
+    let backup = result.data.unwrap()["backups"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let copy = computer
+        .root
+        .path()
+        .join(backup)
+        .join(".hive/portable/collections/user-root/Claims")
+        .join(name);
+    assert!(fs::read_to_string(copy).unwrap().contains("dark editor"));
+}
+
+#[test]
+fn two_commands_never_work_at_once() {
+    let mut computer = Computer::new();
+    let records = Records::new(computer.root.path());
+    let lock = records.lock().unwrap();
+    assert!(lock.is_some());
+    for line in ["connect --provider neon", "sync", "disconnect"] {
+        assert_eq!(computer.run(line).code, "hive.cloud-busy", "{line}");
+    }
+    assert_eq!(computer.run("status").exit_code, 0);
+    drop(lock);
+    computer.connect("neon");
+}
+
+#[test]
+fn a_person_sees_the_screen_and_the_command_of_each_choice() {
+    let mut computer = Computer::new();
+    let screen = computer.run("connect --provider neon");
+    let value = serde_json::to_value(&screen).unwrap();
+    let text = human(&value, false).unwrap();
+    assert!(
+        text.contains("1. Connect (recommended)\n   hive knowledge cloud connect"),
+        "{text}"
+    );
+    assert!(!text.contains("failed"), "{text}");
+    let rendered = crate::human_output::render(&value, InterfaceLanguage::Ko, "knowledge");
+    assert!(rendered.contains("고른 항목 아래의 명령"), "{rendered}");
+    let done = computer.choose(&screen, 0);
+    let mut value = serde_json::to_value(&done).unwrap();
+    assert!(crate::notice::decorate(&mut value, "knowledge"));
+    let text = crate::human_output::render(&value, InterfaceLanguage::En, "knowledge");
+    assert!(text.contains("Apollon"), "{text}");
+    assert!(text.contains("Files sent to the cloud: 1"), "{text}");
+    assert!(text.contains("Connected to Neon."), "{text}");
+}
+
+#[test]
+fn unknown_values_and_lists_are_refused() {
+    let mut computer = Computer::new();
+    for line in [
+        "connect",
+        "connect --provider firebase",
+        "connect --provider supabase --plan gratis",
+        "connect --provider mongodb --address everyone",
+        "sync --provider neon",
+        "sync --allow-mass-delete maybe",
+    ] {
+        assert_eq!(computer.run(line).exit_code, 2, "{line}");
+    }
+    assert_eq!(computer.world.ran, Vec::<String>::new());
+    let read = |text: &str| listed(&Secret::new(text.to_owned()));
+    assert_eq!(read("not json"), None);
+    assert_eq!(read(r#"{"error":"x"}"#), None);
+    assert_eq!(read(r#"{"totalCount":0}"#), Some(Vec::new()));
+}
+
+#[test]
+fn the_region_follows_the_time_zone() {
+    let near = |offset, language| {
+        CloudProvider::ALL.map(|provider| region(provider, Some(offset), language))
+    };
+    assert_eq!(
+        near(540, InterfaceLanguage::Ko),
+        ["aws-ap-southeast-1", "AP_NORTHEAST_2", "ap-northeast-2"]
+    );
+    assert_eq!(near(540, InterfaceLanguage::En)[2], "ap-northeast-1");
+    assert_eq!(near(60, InterfaceLanguage::En)[0], "aws-eu-central-1");
+    assert_eq!(near(-480, InterfaceLanguage::En)[1], "US_WEST_2");
+    assert_eq!(near(-300, InterfaceLanguage::En)[2], "us-east-1");
+}
+
+#[test]
+fn setup_offers_the_services_without_connecting() {
+    let computer = Computer::new();
+    let mut data = None;
+    let line = super::command::setup_offer(computer.root.path(), InterfaceLanguage::Ko, &mut data);
+    assert!(line.unwrap().contains("--provider neon"));
+    let offer = &data.unwrap()["cloud_sync"];
+    assert_eq!(offer["question_pending"], true);
+    let ids: Vec<_> = offer["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["off", "neon", "mongodb", "supabase"]);
+    assert!(!Path::new(&computer.root.path().join(".hive/runtime/cloud")).exists());
+}

@@ -2558,12 +2558,20 @@ fn doctor() -> Result<(), String> {
         |_| serde_json::json!({"configured":false,"hosts":[],"lines":[],"notices":[]}),
         |root| host_update::doctor_report(&root),
     );
+    // Read-only: Hive files the user changed that wait for the new Hive content (OV170-309).
+    let edits = user_install::resolve_user_root_path().ok();
+    let kept = edits.as_deref().and_then(|root| {
+        let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
+        user_install::user_edits::notice(root, korean)
+    });
+    let edits = edits.and_then(|root| user_install::user_edits::report_at(&root));
     // Read-only: projects whose Hive upgrade stopped and needs a repair (OV170-306).
     let stalled = project_upgrade::repair_notice::stalled_projects(
         &current_directory,
         user_install::resolve_user_root_path().ok().as_deref(),
     );
     let summary = doctor_message(&monitor, &skipped, &behind, &host_versions);
+    let summary = with_kept_files(summary, kept);
     let (code, message, next_action) = with_stalled_projects(summary, &stalled);
     emit_json_result(&ActionResult {
         schema_version: 1,
@@ -2585,10 +2593,25 @@ fn doctor() -> Result<(), String> {
             "stalled_projects":stalled.iter().map(|project| serde_json::json!({
                 "path":project.root,"reason":project.stall.reason,
                 "files":project.stall.files})).collect::<Vec<_>>(),
-            "host_versions":host_versions}),
+            "user_edits":edits,"host_versions":host_versions}),
         ),
     });
     Ok(())
+}
+
+/// Adds the changed Hive files to the doctor summary. Any other finding keeps its code.
+fn with_kept_files(
+    (code, message, next_action): (&'static str, String, Option<String>),
+    kept: Option<String>,
+) -> (&'static str, String, Option<String>) {
+    let Some(kept) = kept else {
+        return (code, message, next_action);
+    };
+    let message = format!("{message}; Hive files you changed wait for the new Hive content");
+    match next_action {
+        Some(next) => (code, message, Some(format!("{next}; {kept}"))),
+        None => ("hive.doctor-user-edits-waiting", message, Some(kept)),
+    }
 }
 
 /// A stopped project comes before the rest of the summary. JSON is read by an agent, which
@@ -2797,6 +2820,22 @@ mod tests {
         for part in ["codex", "0.17.0-test.27", "0.17.0-test.28", "hive update"] {
             assert!(next.contains(part), "{next}");
         }
+        let kept = Some("changed: SKILL.md".to_owned());
+        let quiet = ("hive.doctor-complete", "ok".to_owned(), None);
+        assert_eq!(super::with_kept_files(quiet.clone(), None), quiet);
+        let (code, _, next) = super::with_kept_files(quiet, kept.clone());
+        assert_eq!(
+            (code, next.as_deref()),
+            ("hive.doctor-user-edits-waiting", kept.as_deref())
+        );
+        let other = (
+            "hive.doctor-host-version",
+            String::new(),
+            Some("old".into()),
+        );
+        let (code, _, next) = super::with_kept_files(other, kept);
+        assert_eq!(code, "hive.doctor-host-version");
+        assert_eq!(next.as_deref(), Some("old; changed: SKILL.md"));
         let (code, ..) = super::doctor_message(
             &monitor,
             &serde_json::json!({}),

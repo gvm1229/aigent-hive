@@ -223,6 +223,11 @@ ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
+pattern = ".agents/skills/knowledge-manage/references/cloud.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
 pattern = ".agents/skills/knowledge-manage/references/maintenance.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
@@ -279,6 +284,11 @@ source = "compiled-skill-projection"
 
 [[paths]]
 pattern = ".claude/skills/knowledge-capture/references/scan.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".claude/skills/knowledge-manage/references/cloud.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 

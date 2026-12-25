@@ -3,6 +3,7 @@ mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod cloud;
+pub(crate) use cloud::{human as cloud_human, setup_offer as cloud_offer, CloudProvider};
 mod host_memory;
 mod lifetime;
 mod named_project;
@@ -103,6 +104,10 @@ USAGE:
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]   (undoes an apply, adopt or rehome)
     hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
     hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
+    hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root <dir>] [--organization <id>] [--project <id>] [--region <region>] [--plan free|pro-spend-cap|team|unknown] [--address always|this-place|seven-days] [--key-file yes] [--confirm <code>] [--output json]   (run it again after each step; the result names the next one)
+    hive knowledge cloud status [--user-root <dir>] [--output json]
+    hive knowledge cloud sync [--user-root <dir>] [--address always|this-place|seven-days] [--allow-mass-delete yes] [--output json]
+    hive knowledge cloud disconnect [--user-root <dir>] [--output json]   (removes the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
@@ -315,6 +320,7 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
                 .unwrap_or_else(|error| failure("KnowledgeSubjects", &error)),
             Some("host-memory") => host_memory::run(&arguments[1..])
                 .unwrap_or_else(|error| failure("ListHostMemory", &error)),
+            Some("cloud") => cloud::run(&arguments[1..]),
             Some("optimize") => optimize::run_optimize(&arguments[1..])
                 .unwrap_or_else(|error| failure("PlanKnowledgeOptimization", &error)),
             #[cfg(feature = "notion-preview")]

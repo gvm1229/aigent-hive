@@ -145,6 +145,14 @@ const SYNC: Words = Words {
     skipped: ("건너뜀", "skipped"),
     nothing: ("맞출 파일 없음", "project Hive already aligned"),
 };
+/// Apollon cloud copy (OV170-274). The items say what went where.
+const CLOUD: Words = Words {
+    operation: ("클라우드 동기화", "sync with the cloud"),
+    planned: ("동기화 예정", "planned sync"),
+    done: ("완료", "done"),
+    skipped: ("건너뜀", "skipped"),
+    nothing: ("바뀐 지식 없음", "no knowledge changes"),
+};
 /// Apollon project catalog: one project registered or extended (cross-project knowledge).
 const CATALOG: Words = Words {
     operation: ("프로젝트 목록 등록", "register in the project catalog"),
@@ -167,6 +175,7 @@ fn words(action: &str) -> Option<&'static Words> {
     Some(match action {
         "RememberKnowledge" => &KNOWLEDGE,
         "RegisterDiscordUser" => &SETTING,
+        "ConnectCloudKnowledge" | "SyncCloudKnowledge" | "DisconnectCloudKnowledge" => &CLOUD,
         "PruneStorage" => &PRUNE,
         "SyncProjectHarness" => &SYNC,
         "RegisterProject" => &CATALOG,
@@ -433,6 +442,12 @@ pub(crate) fn items(value: &Value) -> Option<Vec<Item>> {
         "PruneStorage" if data["report"].is_object() => prune_items(data, planned),
         "RegisterDiscordUser" => discord_user_items(data),
         "RegisterProject" => catalog_items(value),
+        _ if data["items"].is_array() => data["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Item::from_value)
+            .collect(),
         _ => path_items(value, planned),
     })
 }
