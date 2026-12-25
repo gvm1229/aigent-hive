@@ -7,10 +7,9 @@ USAGE:
         --session-id <id> --process-id <pid> --generation <seen>
         [--previous-owner-ended] [--user-root <home>]
     hive session slot claim --target <dir> --host <host> --session-id <id>
-        --process-id <pid> --generation <n> --task <id> [--retry]
-        [--size large|small] [--difficulty standard|light|trivial] [--hard]
-        [--branch <name>] [--worktree <path>] [--model <id>]
-        [--user-root <home>]
+        --process-id <pid> --generation <n> --task <id> --model <id>
+        [--retry] [--size large|small] [--difficulty standard|light|trivial]
+        [--hard] [--branch <name>] [--worktree <path>] [--user-root <home>]
     hive session slot confirm-launch --target <dir> --ticket <ticket>
         --worker <id>
     hive session slot verify --target <dir> --ticket <ticket>
@@ -53,8 +52,10 @@ of two at the same time only one succeeds. The same session's takeover keeps
 overclock on; another session's ends it. Another live owner refuses it
 until --previous-owner-ended says the host session list shows it ended, or
 that the user moved command and the owner confirmed it stopped commanding.
-claim refuses a --model the last verified model table puts on tier 1:
-only the commanding session runs on tier 1.
+claim needs the worker's --model and refuses one on tier 1: only the
+commanding session runs on tier 1. The model is judged by the table of the
+host it belongs to. Without a current table, the last verified one and the
+names built into Hive still tell a tier 1 model.
 claim runs the automatic-dispatch usage check, spends its permit and
 returns a ticket once. confirm-launch, update and release need the ticket,
 and a ticket from an older generation changes nothing. A worker runs
@@ -75,7 +76,10 @@ released as never-started ran nothing, so claim takes it again as it is.
 The Claude plugin hook refuses a worker session the orchestrator starts
 without the ticket of a claimed slot in its brief: claim, add the ticket and
 start again. A session that writes nothing carries the line
-"hive-slot: read-only" instead. A session that took no command is never
+"hive-slot: read-only" instead. The hook also refuses a session or subagent
+the orchestrator starts on a tier 1 model, without naming a model (it would
+inherit the orchestrator's), or on another model than the slot records.
+A session that took no command is never
 refused; from its fourth start on it gets a one-line notice. status shows as
 unticketed_starts how many workers the orchestrator started from a proposal,
 whose ticket the hook cannot see. Codex and Antigravity have no such check.

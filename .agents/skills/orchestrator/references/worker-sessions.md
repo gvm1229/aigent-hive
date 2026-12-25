@@ -62,6 +62,10 @@ What you may fix yourself (a few lines in one file) stays as section 2 says.
   refuses it too (`hive.slot-model-top-tier`). An answer without `tier` means the inherited model is
   unknown: start nothing by that route. Only the pre-stable review adds `--pre-stable-review` to
   `--role advisor`.
+- In Claude Code the hook refuses each start of yours that names a tier 1 model, names no model, or
+  names another model than the slot records: `hive.slot-model-top-tier`,
+  `hive.slot-model-required`, `hive.slot-model-mismatch`. It covers helpers without a slot, forks
+  and handoffs. Name the model in every start.
 - Check right after the start, before the worker goes far: read the real model from the host's
   session list or session details, never from what you asked for.
   - Tier 2 or lower: go on.

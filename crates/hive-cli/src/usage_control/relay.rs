@@ -1195,7 +1195,16 @@ pub(crate) fn relay_model_answer_for_test(
         user_root,
         session,
         1,
-        &tests::answer_with_model(used.0, used.1, used.2, now + 3_600),
+        // A worker's model: no worker runs on the tier 1 model the fixture names.
+        String::from_utf8(tests::answer_with_model(
+            used.0,
+            used.1,
+            used.2,
+            now + 3_600,
+        ))
+        .unwrap()
+        .replace("Fable", "Sonnet")
+        .as_bytes(),
         now,
     )
 }

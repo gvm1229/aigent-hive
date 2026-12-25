@@ -71,6 +71,9 @@ pub(in crate::session) fn run_at(action: &str, target: &Path, extra: &[&str], no
     serde_json::to_value(execute(action, &parsed, now).unwrap()).unwrap()
 }
 
+/// A model no table lists, so no tier is known for it.
+pub(in crate::session) const WORKER_MODEL: &str = "test-worker-model";
+
 pub(in crate::session) fn pid() -> String {
     std::process::id().to_string()
 }
@@ -119,6 +122,9 @@ impl Repo {
             task,
         ];
         extra.extend_from_slice(more);
+        if !more.contains(&"--model") {
+            extra.extend_from_slice(&["--model", WORKER_MODEL]);
+        }
         run_at("claim", target, &extra, *START)
     }
 
@@ -183,6 +189,8 @@ fn the_first_takeover_starts_generation_one_and_a_second_orchestrator_works_alon
             "1",
             "--task",
             "t-1",
+            "--model",
+            WORKER_MODEL,
         ],
         *START,
     );
@@ -324,6 +332,8 @@ fn slots_total_three_across_worktrees() {
                 "1",
                 "--task",
                 task,
+                "--model",
+                WORKER_MODEL,
             ],
             *START,
         )
@@ -776,7 +786,16 @@ fn a_claim_without_user_root_uses_the_signed_in_users_setup() {
     let claim = |task: &str| {
         run(
             "claim",
-            &["--process-id", "1", "--generation", "1", "--task", task],
+            &[
+                "--process-id",
+                "1",
+                "--generation",
+                "1",
+                "--task",
+                task,
+                "--model",
+                WORKER_MODEL,
+            ],
         )
     };
     crate::usage_control::set_default_user_root(Some(repo.home.clone()));
@@ -1531,20 +1550,20 @@ fn sixty_five_a_model_with_an_unknown_own_limit_has_no_cap() {
     }
 }
 
-/// Relay a plentiful desktop answer whose `Weekly · Fable` limit is `fable_used` percent used,
-/// with no local measurement, and return the claim answers for Fable and for Opus.
-fn claim_with_fable_limit(fable_used: u8) -> (Value, Value) {
-    let repo = repo_with_fable_limit(fable_used);
+/// Relay a plentiful desktop answer whose `Weekly · Sonnet` limit is `sonnet_used` percent used,
+/// with no local measurement, and return the claim answers for Sonnet and for Opus.
+fn claim_with_sonnet_limit(sonnet_used: u8) -> (Value, Value) {
+    let repo = repo_with_sonnet_limit(sonnet_used);
     let claim = |task: &str, model: &str| {
         repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", model])
     };
     (
-        claim("f-1", "claude-fable-5-2"),
+        claim("s-1", "claude-sonnet-5-6"),
         claim("o-1", "claude-opus-5-5"),
     )
 }
 
-fn repo_with_fable_limit(fable_used: u8) -> Repo {
+fn repo_with_sonnet_limit(sonnet_used: u8) -> Repo {
     let repo = repo();
     // The owner names the process that relayed, as an orchestrator session does.
     let owner = ["--host", "claude", "--session-id", TEST_SESSION];
@@ -1555,7 +1574,7 @@ fn repo_with_fable_limit(fable_used: u8) -> Repo {
         &repo.main,
         &repo.home,
         TEST_SESSION,
-        (10, 10, fable_used),
+        (10, 10, sonnet_used),
         super::now(),
     );
     assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
@@ -1563,26 +1582,26 @@ fn repo_with_fable_limit(fable_used: u8) -> Repo {
 }
 
 /// Test 24a: where per-model limits are read (the desktop relay's `Weekly · <model>`), their
-/// pace decides. A spare Fable limit adds no cap, and Opus, which has no limit of its own in
+/// pace decides. A spare Sonnet limit adds no cap, and Opus, which has no limit of its own in
 /// that answer, is not held to the unknown cap.
 #[test]
 fn twenty_four_a_a_read_spare_model_limit_adds_no_cap() {
-    let (fable, opus) = claim_with_fable_limit(17);
-    assert_eq!(code(&fable), "hive.slot-claimed", "{fable}");
+    let (sonnet, opus) = claim_with_sonnet_limit(17);
+    assert_eq!(code(&sonnet), "hive.slot-claimed", "{sonnet}");
     assert_eq!(code(&opus), "hive.slot-claimed", "{opus}");
 }
 
-/// Tests 24a and 25: a tight `Weekly · Fable` limit defers work that needs Fable and says to
+/// Tests 24a and 25: a tight `Weekly · Sonnet` limit defers work that needs Sonnet and says to
 /// take the next allowed tier, with the one-line report; another tier's model still starts.
 #[test]
 fn twenty_five_a_tight_model_limit_defers_that_model_only() {
     // 97% used with about a day of the week left runs out before the reset.
-    let (fable, opus) = claim_with_fable_limit(97);
-    assert_eq!(code(&fable), "hive.slot-model-limit", "{fable}");
-    let message = fable["message"].as_str().unwrap();
-    assert!(message.contains("tight"), "{fable}");
-    assert!(message.contains("usage auto state"), "{fable}");
-    assert!(fable.to_string().contains("next allowed tier"), "{fable}");
+    let (sonnet, opus) = claim_with_sonnet_limit(97);
+    assert_eq!(code(&sonnet), "hive.slot-model-limit", "{sonnet}");
+    let message = sonnet["message"].as_str().unwrap();
+    assert!(message.contains("tight"), "{sonnet}");
+    assert!(message.contains("usage auto state"), "{sonnet}");
+    assert!(sonnet.to_string().contains("next allowed tier"), "{sonnet}");
     assert_eq!(code(&opus), "hive.slot-claimed", "{opus}");
 }
 
@@ -1594,10 +1613,10 @@ fn a_tight_model_limit_follows_the_users_word_in_claim_and_update() {
     let go_on = |repo: &Repo, session: &str, paid: bool, at: u64| {
         crate::usage_monitor::reminder::continue_for_test(&repo.home, session, paid, at);
     };
-    let repo = repo_with_fable_limit(97);
+    let repo = repo_with_sonnet_limit(97);
     let home = repo.home.to_str().unwrap().to_owned();
-    let fable = ["--size", "large", "--model", "claude-fable-5-2"];
-    let refused = repo.claim_from(&repo.main, 1, "f-1", &fable);
+    let sonnet = ["--size", "large", "--model", "claude-sonnet-5-6"];
+    let refused = repo.claim_from(&repo.main, 1, "s-1", &sonnet);
     assert_eq!(code(&refused), "hive.slot-model-limit", "{refused}");
     let next = refused["next_action"].as_str().unwrap();
     let command = format!("hive usage monitor continue --session {TEST_SESSION}");
@@ -1606,22 +1625,22 @@ fn a_tight_model_limit_follows_the_users_word_in_claim_and_update() {
     let ticket = &other["data"]["ticket"];
     let update =
         |model: &str| repo.with_ticket("update", ticket, &["--model", model, "--user-root", &home]);
-    let refused = update("claude-fable-5-2");
+    let refused = update("claude-sonnet-5-6");
     assert_eq!(code(&refused), "hive.slot-model-limit", "{refused}");
     let slot = &other["data"]["slot"];
     assert_eq!(task_record(&repo, slot)["model"], "claude-opus-5-5");
-    assert_eq!(code(&update("claude-sonnet-5-5")), "hive.slot-updated");
+    assert_eq!(code(&update("claude-haiku-5-5")), "hive.slot-updated");
     // Another session's word changes nothing here.
     go_on(&repo, "another", false, super::now());
-    assert_eq!(code(&update("fable")), "hive.slot-model-limit");
+    assert_eq!(code(&update("sonnet")), "hive.slot-model-limit");
     go_on(&repo, TEST_SESSION, false, super::now());
-    let claimed = repo.claim_from(&repo.main, 1, "f-1", &fable);
+    let claimed = repo.claim_from(&repo.main, 1, "s-1", &sonnet);
     assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
-    assert_eq!(code(&update("claude-fable-5-2")), "hive.slot-updated");
+    assert_eq!(code(&update("claude-sonnet-5-6")), "hive.slot-updated");
 
     // Used up: the plain word is not enough; the answer about paid usage is.
-    let repo = repo_with_fable_limit(100);
-    let claim = || repo.claim_from(&repo.main, 1, "f-1", &fable);
+    let repo = repo_with_sonnet_limit(100);
+    let claim = || repo.claim_from(&repo.main, 1, "s-1", &sonnet);
     let refused = claim();
     assert!(refused.to_string().contains("paid-ok"), "{refused}");
     go_on(&repo, TEST_SESSION, false, super::now());
@@ -1991,4 +2010,65 @@ efforts = ["medium"]
     );
     assert_eq!(code(&refused), "hive.slot-model-top-tier", "{refused}");
     crate::roster_models::TEST_TABLE.set(None);
+}
+
+/// OV170-335: a worker's slot always records its model.
+#[test]
+fn a_claim_without_a_model_is_an_error() {
+    let words = |more: &[&str]| {
+        let all = [
+            "--target",
+            ".",
+            "--host",
+            "claude",
+            "--session-id",
+            TEST_SESSION,
+            "--process-id",
+            "1",
+            "--generation",
+            "1",
+            "--task",
+            "t-1",
+        ];
+        let all: Vec<String> = all
+            .iter()
+            .chain(more)
+            .map(|word| (*word).to_owned())
+            .collect();
+        parse(Action::Claim, &all)
+    };
+    let error = words(&[]).unwrap_err();
+    assert!(error.contains("--model"), "{error}");
+    assert!(words(&["--model", ""]).is_err());
+    assert!(words(&["--model", WORKER_MODEL]).is_ok());
+}
+
+/// OV170-335: without any verified table, the names built into Hive still keep every host's
+/// tier 1 model out, whichever host the orchestrator runs on.
+#[test]
+fn claim_refuses_every_hosts_tier_1_model_without_a_table() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let top = crate::roster_models::built_in_names(1);
+    assert!(top.len() >= 3, "{top:?}");
+    for (host, model) in &top {
+        for name in [model.clone(), format!("{model}[1m]"), model.to_uppercase()] {
+            let refused = repo.claim_from(&repo.main, 1, "OV-1", &["--model", &name]);
+            assert_eq!(
+                code(&refused),
+                "hive.slot-model-top-tier",
+                "{name}: {refused}"
+            );
+            assert!(
+                refused.to_string().contains(&format!("--host {host}")),
+                "{refused}"
+            );
+        }
+    }
+    assert_eq!(repo.slot_count(), 0);
+    // What is not known to be tier 1 is never held back.
+    for (_, model) in crate::roster_models::built_in_names(2).iter().take(1) {
+        let claimed = repo.claim_from(&repo.main, 1, "OV-1", &["--model", model]);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    }
 }

@@ -281,6 +281,9 @@ struct PolicyTrace {
 /// One in-memory observation shared with dispatch qualification; never a stored permission cache.
 pub(crate) struct DispatchPreflight {
     pub(crate) result: ActionResult,
+    /// When the check began. The recheck before the start judges the measurement at this time, so
+    /// one that ends between the two does not fail the call that accepted it (OV170-335).
+    checked_at: i64,
     arguments: CheckArguments,
     trace: PolicyTrace,
 }
@@ -413,10 +416,16 @@ fn dispatch_preflight(
         user_root: user_root.map(Path::to_path_buf),
         host: Some(host.to_owned()),
     };
+    let checked_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_secs()).ok())
+        .ok_or_else(|| AdapterError::Safety("dispatch clock is invalid".to_owned()))?;
     let mut trace = PolicyTrace::default();
     let result = check_captured(&arguments, &mut trace, &mut validate_observation)?;
     Ok(DispatchPreflight {
         result,
+        checked_at,
         arguments,
         trace,
     })
@@ -477,11 +486,10 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
         let snapshot = preflight.snapshot().ok_or_else(|| {
             AdapterError::Safety("evaluated dispatch lacks a fresh sensor observation".to_owned())
         })?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|duration| i64::try_from(duration.as_secs()).ok())
-            .ok_or_else(|| AdapterError::Safety("dispatch clock is invalid".to_owned()))?;
+        // A value measured during the check itself is a moment newer than its beginning.
+        let now = preflight
+            .checked_at
+            .max(i64::try_from(snapshot.measured_at).unwrap_or(i64::MAX));
         let policy = UsagePolicy::new(
             &snapshot.sensor_id,
             &snapshot.sensor_version,
@@ -489,7 +497,7 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
             &snapshot.account_digest,
         );
         // The thresholds and used-up limits already gave the permit 0 slots; this recheck asks
-        // only whether the measurement is still current.
+        // only whether the check accepted a current measurement.
         let snapshots = snapshot.core_snapshots();
         let decision =
             check_observation(&policy, config.checked_windows.as_deref(), &snapshots, now);
@@ -4154,6 +4162,42 @@ mod tests {
         })
         .expect("disable");
         assert!(super::verify_dispatch_preflight(&preflight).is_err());
+    }
+
+    /// OV170-335: a value that ends between the check and the start does not fail the claim.
+    #[test]
+    fn a_measurement_that_ends_after_the_check_still_spends_its_permit() {
+        let user = claude_user_root();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        capture_from(
+            user.path(),
+            &status_line_input("ends", source.path(), Some((3.0, 3.0))),
+        )
+        .unwrap();
+        let mut answer = super::authorize_automatic_dispatch(
+            &super::AutomaticRequest {
+                target: source.path(),
+                host: "claude",
+                session_id: "ends",
+                process_id: 1,
+                user_root: Some(user.path()),
+                kind: super::AutomaticKind::Slot,
+                task_id: "t-1",
+                run_id: None,
+                account: None,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(answer.preflight.result.code, "hive.usage-allowed");
+        // As if the check had run an hour ago and its value ended just after it.
+        let preflight = &mut answer.preflight;
+        preflight.checked_at -= 3_600;
+        let snapshot = preflight.trace.normalized.as_mut().unwrap();
+        snapshot.measured_at -= 3_600;
+        snapshot.expires_at -= 3_600;
+        answer.spend().expect("the value of the check counts");
     }
 
     fn read_capture_bytes(

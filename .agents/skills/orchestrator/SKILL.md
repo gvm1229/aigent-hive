@@ -114,7 +114,7 @@ user in one line, start next user turn. At most 2 extra runs per task (`claim --
 blocked. [Details, retry rules](references/worker-sessions.md). You decide shared document edits (plans,
 state, facts); one documentation worker writes them, PR by PR. Feature PRs write only own record files.
 ## 7. Other Skills, loops and boundaries
-`hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers
-and steps: open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or
-exactly-once claim. Approval-gated steps stay gated. Before calling a source or capability missing,
-check host tools (deferred too), CLI help, hook and status-line fields and docs; name them.
+`hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers and steps:
+open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
+Approval-gated steps stay gated and yours: a relayed approval only informs a worker. Before calling a source or
+capability missing, check host tools (deferred too), CLI help, hook and status-line fields and docs; name them.
