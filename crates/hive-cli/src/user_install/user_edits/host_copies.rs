@@ -17,12 +17,12 @@ use cap_std::fs::Dir;
 use serde_json::Value;
 
 use super::{
-    claim_recovery, fits, hive_exclusive_entry, is_managed_ownership, load, lock_user_setup,
-    manifest_relative, pending_host, plan_digest, read_folder, read_installed_manifest,
-    read_optional_regular, record_recovery, selected_host, sha256_digest, stage_path, Drift, Edit,
-    InstallError, Ledger, UserHost, UserOwnershipEntry, UserOwnershipManifest, MAX_USER_FILE_BYTES,
+    claim_recovery, fits, hive_exclusive_entry, is_managed_ownership, load, manifest_relative,
+    pending_host, plan_digest, read_folder, read_installed_manifest, read_optional_regular,
+    record_recovery, selected_host, sha256_digest, stage_path, Drift, Edit, InstallError, Ledger,
+    UserHost, UserOwnershipEntry, UserOwnershipManifest, MAX_USER_FILE_BYTES,
 };
-use crate::user_install::{has_open_transaction_at, open_user_root_for_setup};
+use crate::user_install::{has_open_transaction_at, open_user_root_for_setup, setup_lock};
 
 /// Changed in the source folder and, differently, in the host's copy.
 pub(super) type SecondVersion = (UserOwnershipEntry, Vec<u8>);
@@ -211,6 +211,8 @@ fn loadable(root: &Dir, changes: &[SecondVersion]) -> bool {
     })
 }
 
+/// Reads only, but the caller holds the setup lock: on Windows even an open folder can stop the
+/// installer that wants to remove it (OV170-336).
 fn unsettled(root: &Dir, host: UserHost) -> Result<Option<Vec<SecondVersion>>, InstallError> {
     if cache_of(host).is_none()
         || has_open_transaction_at(root, host)?
@@ -241,9 +243,20 @@ pub(in crate::user_install) fn keep(root: &Dir, host: UserHost) -> Result<(), In
 
 /// At a session start: the same, so a change also survives when the user reinstalls the plugin
 /// with the host's own command. Nothing waits to be merged yet, and a problem is left to the
-/// next update, which reports it.
+/// next update, which reports it. It never waits: while another command holds the lock, the
+/// change is left to that command or to the next session start.
 pub(crate) fn keep_at_session_start(user_root: &Path) {
     let Ok(root) = open_user_root_for_setup(user_root) else {
+        return;
+    };
+    if !super::HOSTS
+        .into_iter()
+        .filter_map(cache_of)
+        .any(|(source, cache)| root.is_dir(source) && root.is_dir(cache))
+    {
+        return;
+    }
+    let Ok(_lease) = setup_lock::try_lock(&root) else {
         return;
     };
     for host in super::HOSTS {
@@ -253,10 +266,6 @@ pub(crate) fn keep_at_session_start(user_root: &Path) {
         if !loadable(&root, &changes) {
             continue;
         }
-        // Another Hive command is at work and settles the change itself.
-        let Ok(_lease) = lock_user_setup(&root) else {
-            return;
-        };
         let _ = keep(&root, host);
     }
 }

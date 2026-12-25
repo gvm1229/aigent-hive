@@ -39,13 +39,13 @@ use crate::ActionResult;
 use super::claim_recovery;
 use super::record_recovery::{self, Recovered};
 use super::{
-    file_permissions, has_open_transaction_at, hive_exclusive_entry, installed_unix_mode,
-    inventory_digest, is_managed_ownership, json_line, lock_user_setup, pending_host,
-    permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
-    remove_regular_if_exists, selected_host, source_release_digest_from_entries,
-    write_atomic_with_permissions, FilePermissions, InstallError, PlannedFile, UserHost,
-    UserOwnershipEntry, UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE,
-    ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
+    file_permissions, hive_exclusive_entry, installed_unix_mode, inventory_digest,
+    is_managed_ownership, json_line, pending_host, permissions_match_managed_mode,
+    read_installed_manifest, read_optional_regular, remove_regular_if_exists, selected_host,
+    settle_open_transaction, source_release_digest_from_entries, write_atomic_with_permissions,
+    FilePermissions, InstallError, PlannedFile, UserHost, UserOwnershipEntry,
+    UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE,
+    MAX_USER_FILE_BYTES,
 };
 
 pub(super) const FOLDER: &str = ".hive/backups/user-edits";
@@ -731,7 +731,7 @@ pub(super) fn settle_hosts(
     let damaged = record_recovery::damaged(user_root);
     let mut recovered = Vec::new();
     for host in hosts.iter().copied() {
-        if has_open_transaction_at(root, host)? {
+        if settle_open_transaction(root, host)? {
             continue;
         }
         let selected = selected_host(host);
