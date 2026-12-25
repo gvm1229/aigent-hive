@@ -655,6 +655,15 @@ pub(super) fn settle_host(root: &Dir, host: UserHost, updating: bool) -> Result<
     store(root, &mut ledger)?;
     let mut digests = BTreeMap::new();
     for (entry, bytes) in settled {
+        // Only an interrupted install leaves a changed file out of the record.
+        if bytes.is_some()
+            && !manifest
+                .entries
+                .iter()
+                .any(|known| known.path == entry.path)
+        {
+            manifest.entries.push(entry.clone());
+        }
         let stage = stage_path(root, &entry);
         if let Some(bytes) = &bytes {
             write_managed(root, Path::new(&entry.path), &entry, bytes)?;
@@ -679,6 +688,9 @@ pub(super) fn settle_host(root: &Dir, host: UserHost, updating: bool) -> Result<
             Some(None) => false,
             None => true,
         });
+    manifest
+        .entries
+        .sort_by(|left, right| left.path.cmp(&right.path));
     manifest.source_release_digest = source_release_digest_from_entries(&manifest.entries);
     manifest.plan_digest = plan_digest(&manifest);
     let before = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?;

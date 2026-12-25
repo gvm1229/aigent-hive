@@ -8,8 +8,9 @@
 //! [`super`] does for a changed source file applies.
 //!
 //! A cache copy may also just be old. A file counts as changed only in a copy of the installed
-//! version, and only when its bytes are neither Hive's own nor a version this list already has.
+//! version, or in the only copy the host has, and only when its bytes are neither Hive's own nor a version this list already has.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cap_std::fs::Dir;
@@ -51,15 +52,42 @@ fn version(root: &Dir, plugin: &str) -> Option<String> {
     value["version"].as_str().map(str::to_owned)
 }
 
-/// The cache folder that holds the version Hive installed for `host`.
-fn cache_folder(root: &Dir, host: UserHost) -> Option<(&'static str, String)> {
+/// The host's cache copy of the plugin folder Hive installed.
+struct Copy {
+    source: &'static str,
+    folder: String,
+    /// The copy holds the installed version. Otherwise an install stopped after it replaced the
+    /// plugin folder (OV170-328) and the host still loads its only, older copy.
+    current: bool,
+}
+
+fn cache_copy(root: &Dir, host: UserHost) -> Option<Copy> {
     let (source, cache) = cache_of(host)?;
     let installed = version(root, source)?;
-    read_folder(root, cache)
+    let folders = read_folder(root, cache)
         .into_iter()
         .map(|name| format!("{cache}/{name}"))
-        .find(|folder| version(root, folder).as_deref() == Some(installed.as_str()))
-        .map(|folder| (source, folder))
+        .filter_map(|folder| Some((version(root, &folder)?, folder)))
+        .collect::<Vec<_>>();
+    if let Some((_, folder)) = folders.iter().find(|(found, _)| *found == installed) {
+        return Some(Copy {
+            source,
+            folder: folder.clone(),
+            current: true,
+        });
+    }
+    // Claude Code marks a copy it no longer loads.
+    let mut loaded = folders.into_iter().filter(|(_, folder)| {
+        !read_folder(root, folder)
+            .iter()
+            .any(|name| name == ".orphaned_at")
+    });
+    let (_, folder) = loaded.next()?;
+    loaded.next().is_none().then_some(Copy {
+        source,
+        folder,
+        current: false,
+    })
 }
 
 /// Whether the list already accounts for these bytes, so an old cache copy never replaces a
@@ -79,9 +107,27 @@ fn changed(
     ledger: &Ledger,
 ) -> Result<Vec<SecondVersion>, InstallError> {
     let host = manifest.host;
-    let cache = cache_folder(root, host);
+    let cache = cache_copy(root, host);
+    let mut entries = manifest.entries.clone();
+    if let Some(copy) = cache.as_ref().filter(|copy| !copy.current) {
+        // The interrupted install may have taken a file away, so the record lacks it.
+        let shipped = record_recovery::Evidence::of_installs(root, host);
+        let recorded = entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect::<BTreeSet<_>>();
+        entries.extend(
+            shipped
+                .paths()
+                .into_iter()
+                .filter(|path| path.starts_with(copy.source) && !recorded.contains(path))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|path| shipped.entry(&path, record_recovery::UNKNOWN.to_owned())),
+        );
+    }
     let mut found = Vec::new();
-    for entry in &manifest.entries {
+    for entry in &entries {
         if !is_managed_ownership(&entry.ownership) || !hive_exclusive_entry(host, entry) {
             continue;
         }
@@ -91,9 +137,9 @@ fn changed(
             };
             read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)?
         } else {
-            let Some(copy) = cache.as_ref().and_then(|(source, folder)| {
-                let relative = entry.path.strip_prefix(source)?;
-                Some(PathBuf::from(format!("{folder}{relative}")))
+            let Some(copy) = cache.as_ref().and_then(|copy| {
+                let relative = entry.path.strip_prefix(copy.source)?;
+                Some(PathBuf::from(format!("{}{relative}", copy.folder)))
             }) else {
                 continue;
             };
@@ -120,6 +166,12 @@ fn changed(
     if host != UserHost::Antigravity && !found.is_empty() {
         let shipped = record_recovery::Evidence::of_installs(root, host);
         found.retain(|(entry, bytes)| !shipped.proves(&entry.path, &sha256_digest(bytes)));
+        if cache.is_some_and(|copy| !copy.current) {
+            // The record names newer content than the user changed, so the change must be merged.
+            for (entry, _) in &mut found {
+                record_recovery::UNKNOWN.clone_into(&mut entry.digest);
+            }
+        }
     }
     Ok(found)
 }
