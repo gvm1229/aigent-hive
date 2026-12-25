@@ -21,6 +21,10 @@ import tempfile
 import time
 import uuid
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import isolated_home
+
 ROOT = Path(__file__).resolve().parents[1]
 UTC = timezone.utc
 MAX_REUSE = timedelta(hours=72)
@@ -796,7 +800,12 @@ def cli(arguments=None):
             )
             code, terminal = 1, None
             try:
-                code = run.execute(args.command)
+                # The command inherits no real user folder and must not change one (OV170-323).
+                with isolated_home.guarded():
+                    code = run.execute(args.command)
+            except isolated_home.IsolationError as error:
+                code = code or 1
+                print(f"test-artifacts: {error}", file=sys.stderr)
             except KeyboardInterrupt:
                 code, terminal = 130, "cancelled"
             finally:
