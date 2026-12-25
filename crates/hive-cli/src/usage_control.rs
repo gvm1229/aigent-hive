@@ -522,6 +522,9 @@ struct ClaudeStatusInput {
     /// Read loosely here so a new shape never breaks the usage capture.
     #[serde(default)]
     context_window: Option<Value>,
+    /// Session totals; two of them show when `rate_limits` was measured (OV170-332). Read loosely.
+    #[serde(default)]
+    cost: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -865,8 +868,8 @@ fn capture_claude_bytes(
         .map_err(|_| AdapterError::Input("Claude status-line JSON is malformed".to_owned()))?;
     // OV170-053 fix 3: the per-tool floors use one user-level Claude reading, from every
     // folder and surface (CLI and desktop Code tab), when Claude is a selected host.
-    if let Some(user_root) = user_root {
-        if let Some(reading) = claude_tool_reading(&parsed) {
+    if let Some(user_root) = user_root.filter(|root| host_selected(Some(root), "claude")) {
+        if let Some(reading) = claude_tool_reading(&parsed, user_root) {
             crate::usage_tools::record_reading_and_notify(user_root, &reading);
         }
     }
@@ -1093,13 +1096,16 @@ fn claude_runtime(
     }
 }
 
-/// The per-tool Claude reading: remaining percent of each limit from `rate_limits`.
+/// The per-tool Claude reading: remaining percent of each limit from `rate_limits`, with the time
+/// it was measured. An idle session's status line repeats an old value (OV170-332).
 fn claude_tool_reading(
     input: &ClaudeStatusInput,
+    user_root: &Path,
 ) -> Option<crate::usage_tools::reading::ToolReading> {
+    use crate::usage_tools::measured::{observed_at, SessionClock};
     use crate::usage_tools::reading::{Limit, ToolReading};
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let mut reading = ToolReading::new("claude", "claude-statusline", now);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let mut reading = ToolReading::new("claude", "claude-statusline", now.as_secs());
     for (limit, window) in [
         (Limit::FiveHour, input.rate_limits.five_hour.as_ref()),
         (Limit::Weekly, input.rate_limits.seven_day.as_ref()),
@@ -1108,6 +1114,23 @@ fn claude_tool_reading(
             reading = reading.with_limit(limit, 100.0 - window.used_percentage, window.resets_at);
         }
     }
+    let total = |name: &str| {
+        let total = input.cost.as_ref()?.get(name)?.as_f64()?;
+        std::time::Duration::try_from_secs_f64(total / 1000.0)
+            .ok()
+            .and_then(|total| u64::try_from(total.as_millis()).ok())
+    };
+    reading.observed_at_unix_seconds = observed_at(
+        user_root,
+        "claude",
+        &input.session_id,
+        SessionClock {
+            api_ms: total("total_api_duration_ms"),
+            running_ms: total("total_duration_ms"),
+        },
+        &reading.limits,
+        u64::try_from(now.as_millis()).ok()?,
+    );
     (!reading.limits.is_empty()).then_some(reading)
 }
 
@@ -5795,6 +5818,44 @@ usage_monitor:
             assert_eq!(block.is_object(), kept, "{:?}", checked.data);
             assert_eq!(checked.exit_code, 0);
         }
+    }
+
+    /// OV170-332: an idle session draws its old value again; it does not replace the newer one.
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn an_idle_status_line_does_not_replace_a_newer_reading() {
+        let user = claude_user_root();
+        let folder = temporary_target();
+        let now = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let reset = now() + 86_400;
+        let draw = |session: &str, used: f64, api_ms: f64, running_ms: u64| {
+            let input = json!({
+                "session_id": session,
+                "version": "2.1.0",
+                "workspace": {"project_dir": folder.path().to_str().unwrap()},
+                "cost": {"total_api_duration_ms": api_ms, "total_duration_ms": running_ms},
+                "rate_limits": {"seven_day": {"used_percentage": used, "resets_at": reset}},
+            });
+            capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+            let stored = crate::usage_tools::reading::read(user.path(), "claude").unwrap();
+            (
+                stored.limits["weekly"].remaining_percent,
+                now() - stored.observed_at_unix_seconds,
+            )
+        };
+        // The first sight of a session proves only that it has been running for ten minutes.
+        let (left, age) = draw("old", 87.0, 5_000.0, 600_000);
+        assert_eq!(left, 13.0);
+        assert!((600..660).contains(&age), "{age}");
+        assert_eq!(draw("new", 0.0, 900.5, 2_000).0, 100.0);
+        assert_eq!(draw("old", 87.0, 5_000.0, 601_000).0, 100.0);
+        // An answer that began five minutes ago is older than the other session's value.
+        assert_eq!(draw("old", 87.0, 305_000.0, 602_000).0, 100.0);
     }
 
     /// OV160-024: status-line input through to the exact words a person reads.
