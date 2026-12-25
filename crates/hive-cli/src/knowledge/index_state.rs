@@ -29,9 +29,17 @@ fn note(notice: Notice) {
     NOTICE.with(|slot| *slot.borrow_mut() = Some(notice));
 }
 
-/// Record that new facts are saved while the index still waits.
-pub(super) fn note_pending(reason: String) {
-    note(Notice::Pending(reason));
+/// Record whether the index still waits after new facts were saved. An index that was held
+/// before the write and released since is current again, so that notice is dropped.
+pub(super) fn note_recorded(pending: Option<String>) {
+    if let Some(reason) = pending {
+        note(Notice::Pending(reason));
+    } else {
+        NOTICE.with(|slot| {
+            slot.borrow_mut()
+                .take_if(|notice| matches!(notice, Notice::Unavailable(_)));
+        });
+    }
 }
 
 /// Repair the index when it needs it. `Some(reason)` means it cannot be used right now.

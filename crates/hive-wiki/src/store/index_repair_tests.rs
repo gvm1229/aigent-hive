@@ -85,8 +85,7 @@ fn markdown(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     found
 }
 
-/// Holds one file the way a program without sharing does. Unix has no such lock, so there the
-/// file's folder refuses changes and the file itself refuses reads.
+/// Holds one file the way a program without sharing does. Unix has no such lock.
 #[cfg(windows)]
 fn hold(root: &Path, relative: &str) -> fs::File {
     use std::os::windows::fs::OpenOptionsExt;
@@ -145,7 +144,7 @@ fn a_truncated_or_missing_database_is_built_again() {
     let IndexReadiness::Rebuilt { set_aside, .. } = store.ensure_index_ready().unwrap() else {
         panic!("missing database was not built");
     };
-    assert!(set_aside.is_empty());
+    assert_eq!(set_aside, []);
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
 
