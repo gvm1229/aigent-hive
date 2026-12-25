@@ -31,25 +31,68 @@ pub(super) struct GoAhead {
     /// The user also accepted going on with a used-up limit, until its reset.
     #[serde(default)]
     paid_until: u64,
-    /// Limits of single models that had held work back, each until its reset (OV170-329).
+    /// Limits a claim noted as holding work back, each until its reset: a single model's own
+    /// limit (OV170-329), or an account limit spent too fast (OV170-334).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    models: BTreeMap<String, ModelGoAhead>,
+    noted: BTreeMap<String, NotedGoAhead>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-struct ModelGoAhead {
+struct NotedGoAhead {
     until: u64,
     /// The user also accepted going on with this limit used up.
     paid: bool,
 }
 
-/// One model's own limit that holds work back.
+/// One limit that holds a claim back.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelLimit {
-    /// The host and the model family.
-    pub(crate) key: String,
+pub(crate) struct HeldLimit {
+    key: String,
+    /// The account limit this is, whose crossed line a go-ahead may already cover.
+    account: Option<Limit>,
     pub(crate) resets_at: u64,
     pub(crate) used_up: bool,
+}
+
+/// Ends the key of a 5-hour account limit.
+const FIVE_HOUR_KEY: &str = "#five-hour";
+
+impl HeldLimit {
+    /// One model's own limit.
+    pub(crate) fn model(host: &str, family: &str, resets_at: u64, used_up: bool) -> Self {
+        Self {
+            key: format!("{host}:{family}"),
+            account: None,
+            resets_at,
+            used_up,
+        }
+    }
+
+    /// An account limit; `name` tells its pools apart and `limit` is its length, when known.
+    pub(crate) fn account(
+        host: &str,
+        name: &str,
+        limit: Option<Limit>,
+        resets_at: u64,
+        used_up: bool,
+    ) -> Self {
+        let length = match limit {
+            Some(Limit::FiveHour) => FIVE_HOUR_KEY,
+            Some(Limit::Weekly) => "#long",
+            None => "#unknown",
+        };
+        Self {
+            key: format!("{host}:account/{name}{length}"),
+            account: limit,
+            resets_at,
+            used_up,
+        }
+    }
+
+    /// What the session record keeps of it.
+    pub(super) fn note(&self) -> (&str, u64) {
+        (&self.key, self.resets_at)
+    }
 }
 
 impl GoAhead {
@@ -57,12 +100,22 @@ impl GoAhead {
         config: Option<&UserSetupConfig>,
         host: &str,
         stored: Option<&ToolReading>,
+        noted: &BTreeMap<String, u64>,
         paid_ok: bool,
         now: u64,
     ) -> Self {
+        let owned = |key: &str| key.split_once(':').is_some_and(|(owner, _)| owner == host);
         let five_hour_reset = stored
             .and_then(|reading| reading.limit(Limit::FiveHour))
             .map(|value| value.resets_at_unix_seconds)
+            .or_else(|| {
+                // A session whose reading no other screen stored still told a claim the reset.
+                noted
+                    .iter()
+                    .filter(|(key, _)| owned(key) && key.ends_with(FIVE_HOUR_KEY))
+                    .map(|(_, until)| *until)
+                    .min()
+            })
             .filter(|at| *at > now && *at <= now + FIVE_HOURS);
         let mut crossed = BTreeMap::new();
         if let (Some(config), Some(stored), Some(tool)) = (config, stored, parse_tool(host)) {
@@ -101,26 +154,21 @@ impl GoAhead {
             } else {
                 0
             },
-            models: BTreeMap::new(),
+            noted: noted
+                .iter()
+                .filter(|(key, _)| owned(key))
+                .map(|(key, until)| {
+                    let until = *until;
+                    (
+                        key.clone(),
+                        NotedGoAhead {
+                            until,
+                            paid: paid_ok,
+                        },
+                    )
+                })
+                .collect(),
         }
-    }
-
-    /// Cover the model limits that held work of `host` back in this session until their resets.
-    pub(super) fn with_models(
-        mut self,
-        host: &str,
-        held: &BTreeMap<String, u64>,
-        paid: bool,
-    ) -> Self {
-        self.models = held
-            .iter()
-            .filter(|(key, _)| key.split_once(':').is_some_and(|(owner, _)| owner == host))
-            .map(|(key, until)| {
-                let until = *until;
-                (key.clone(), ModelGoAhead { until, paid })
-            })
-            .collect();
-        self
     }
 
     /// Keep what an earlier go-ahead still covers.
@@ -134,8 +182,8 @@ impl GoAhead {
             let kept = self.crossed.entry(limit).or_insert(until);
             *kept = until.max(*kept);
         }
-        for (key, before) in earlier.models {
-            let kept = self.models.entry(key).or_insert(before);
+        for (key, before) in earlier.noted {
+            let kept = self.noted.entry(key).or_insert(before);
             if kept.until == before.until {
                 kept.paid |= before.paid;
             }
@@ -146,15 +194,15 @@ impl GoAhead {
     pub(super) fn live(&self, now: u64) -> bool {
         self.any_until > now
             || self.crossed.values().any(|until| *until > now)
-            || self.models.values().any(|model| model.until > now)
+            || self.noted.values().any(|noted| noted.until > now)
     }
 
-    fn covers_model(&self, limit: &ModelLimit, now: u64) -> bool {
-        self.covers(None, limit.used_up, now)
+    fn covers_held(&self, limit: &HeldLimit, now: u64) -> bool {
+        self.covers(limit.account, limit.used_up, now)
             || self
-                .models
+                .noted
                 .get(&limit.key)
-                .is_some_and(|model| model.until > now && (!limit.used_up || model.paid))
+                .is_some_and(|noted| noted.until > now && (!limit.used_up || noted.paid))
     }
 
     /// `limit` is `None` when the refusal names no limit, such as a missing measurement.
@@ -171,10 +219,10 @@ impl GoAhead {
             "crossed_limits_until": self.crossed,
             "every_limit_until": self.any_until,
             "paid_until": self.paid_until,
-            "model_limits_until": self
-                .models
+            "noted_limits_until": self
+                .noted
                 .iter()
-                .map(|(key, model)| (key.clone(), model.until))
+                .map(|(key, noted)| (key.clone(), noted.until))
                 .collect::<BTreeMap<_, _>>(),
         })
     }
@@ -239,13 +287,17 @@ impl Choices {
                 .is_some_and(|go_ahead| go_ahead.covers(limit, used_up, now))
     }
 
-    /// [`Self::lets_start`] for the own limit of one model.
-    fn lets_model_start(&self, limit: &ModelLimit, now: u64) -> bool {
+    /// [`Self::lets_start`] for the limits that hold a claim back. Without one, such as at the
+    /// monitor's own maximum of slots, only a go-ahead for every limit counts.
+    fn lets_claim(&self, limits: &[HeldLimit], now: u64) -> bool {
+        if limits.is_empty() {
+            return self.lets_start(None, false, now);
+        }
         !self.automatic_limit
             || self
                 .go_ahead
                 .as_ref()
-                .is_some_and(|go_ahead| go_ahead.covers_model(limit, now))
+                .is_some_and(|go_ahead| limits.iter().all(|limit| go_ahead.covers_held(limit, now)))
     }
 }
 
@@ -263,23 +315,26 @@ pub(crate) fn read(user_root: Option<&Path>, session: &str, now: u64) -> Option<
     ))
 }
 
-/// Whether the user lets work start on a model whose own limit holds it back. A refusal is noted,
-/// so that a later go-ahead covers this limit until its reset.
-pub(crate) fn model_may_start(
+/// Whether the user lets a claim start although `limits` hold it back. A refusal notes them, so
+/// that a later go-ahead covers each until its reset.
+pub(crate) fn may_claim(
     user_root: Option<&Path>,
     session: &str,
-    limit: &ModelLimit,
+    limits: &[HeldLimit],
     now: u64,
 ) -> bool {
-    if read(user_root, session, now).is_some_and(|choices| choices.lets_model_start(limit, now)) {
+    if read(user_root, session, now).is_some_and(|choices| choices.lets_claim(limits, now)) {
         return true;
+    }
+    if limits.is_empty() {
+        return false;
     }
     if let Some(root) = user_root
         .map(Path::to_path_buf)
         .or_else(|| crate::user_install::resolve_user_root_path().ok())
     {
         // Without the note a go-ahead still covers every limit until the 5-hour reset.
-        let _ = reminder::note_model_limit(&root, session, limit, now);
+        let _ = reminder::note_limits(&root, session, limits, now);
     }
     false
 }
