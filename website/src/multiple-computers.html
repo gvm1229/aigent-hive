@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Aigent Hive 지식을 여러 컴퓨터에서 쓰는 방법">
+  <title>여러 컴퓨터에서 쓰기 · Aigent Hive</title>
+  <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <style>
+    :root {
+      --gold: #F5A623; --gold-tint: #FFF6DF; --gold-text: #8A5800; --navy: #0B1B31;
+      --ink: #15171B; --charcoal: #30343B; --gray: #626873; --line: #E4E6EA; --soft: #F6F7F9; --white: #FFFFFF;
+      --sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+      --mono: "Cascadia Code", SFMono-Regular, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--white); color: var(--ink); font: 15.5px/1.72 var(--sans); word-break: keep-all; overflow-wrap: anywhere; }
+    .brand-bar { height: 6px; background: linear-gradient(90deg, var(--gold) 0 160px, var(--navy) 160px); }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 0 28px; }
+    header { border-bottom: 1px solid var(--line); }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; text-decoration: none; color: var(--navy); }
+    select { font: 600 13.5px var(--sans); color: var(--navy); background: var(--white); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+    :is(a, button, select, pre):focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+    main.wrap { padding-top: 40px; padding-bottom: 64px; }
+    /* Without the script both languages stay visible, one below the other. */
+    [hidden] { display: none; }
+    h1 { font-size: clamp(28px, 4.4vw, 39px); line-height: 1.25; color: var(--navy); margin: 0 0 12px; }
+    h2 { font-size: 23px; line-height: 1.35; color: var(--navy); margin: 46px 0 14px; padding-bottom: 8px; border-bottom: 3px solid var(--gold); }
+    h3 { font-size: 17.5px; color: var(--navy); margin: 28px 0 8px; }
+    p, ul, ol { margin: 10px 0; }
+    a { color: var(--gold-text); font-weight: 600; }
+    code { font: 13px var(--mono); background: var(--soft); border-radius: 5px; padding: 1px 5px; }
+    .toc { background: var(--gold-tint); border-left: 4px solid var(--gold); border-radius: 0 10px 10px 0; padding: 12px 18px; }
+    .toc ul { margin: 0; padding-left: 18px; }
+    pre { margin: 12px 0; border-radius: 10px; padding: 12px 14px; white-space: pre-wrap; }
+    pre code { background: none; padding: 0; font-size: 13.5px; }
+    .command { display: flex; align-items: center; gap: 12px; margin: 12px 0; background: var(--navy); border-radius: 10px; padding: 0 12px 0 0; }
+    .command pre { flex: 1; min-width: 0; margin: 0; color: #E6EAF0; }
+    .command button { flex: none; font: 600 12.5px var(--sans); color: var(--navy); background: var(--gold); border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+    pre.screen { background: var(--soft); border: 1px solid var(--line); color: var(--charcoal); }
+    .table { overflow-x: auto; }
+    table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; }
+    th, td { overflow-wrap: break-word; text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+    th { color: var(--gray); font-size: 13px; }
+    :lang(en) { word-break: normal; }
+    @media (max-width: 520px) { .wrap { padding: 0 16px; } }
+    @media print { header select, .command button { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="brand-bar" aria-hidden="true"></div>
+  <header>
+    <div class="wrap">
+      <a class="logo" href="index.html"><img src="{{HIVE_LOGO}}" width="30" height="30" alt="">Aigent Hive</a>
+      <select id="language" aria-label="언어 / Language">
+        <option value="ko" lang="ko">한국어</option>
+        <option value="en" lang="en">English</option>
+      </select>
+    </div>
+  </header>
+  <main class="wrap">
+    <article lang="ko">
+{{GUIDE_KO}}
+    </article>
+    <article lang="en">
+{{GUIDE_EN}}
+    </article>
+  </main>
+  <script>
+    // The same order as on the front page: address, last choice, browser. Other languages get English.
+    const KEY = "aigent-hive-lang";
+    const select = document.getElementById("language");
+    const articles = [...document.querySelectorAll("article")];
+    const stored = () => { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
+    function show(lang) {
+      select.value = lang;
+      document.documentElement.lang = lang;
+      articles.forEach((article) => { article.hidden = article.lang !== lang; });
+      document.title = `${document.querySelector(`article[lang=${lang}] h1`).textContent} · Aigent Hive`;
+    }
+    const wanted = new URLSearchParams(location.search).get("lang") || stored() || (navigator.language || "en").slice(0, 2);
+    const linked = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    show(linked ? linked.closest("article").lang : wanted === "ko" ? "ko" : "en");
+    if (linked) linked.scrollIntoView();
+    select.addEventListener("change", () => {
+      try { localStorage.setItem(KEY, select.value); } catch (e) { /* storage is off */ }
+      history.replaceState(null, "", `${location.pathname}?lang=${select.value}`);
+      show(select.value);
+    });
+    document.querySelectorAll(".command button").forEach((button) => {
+      const label = button.textContent;
+      button.addEventListener("click", async () => {
+        const code = button.parentElement.querySelector("code");
+        try {
+          await navigator.clipboard.writeText(code.textContent);
+          button.textContent = button.dataset.done;
+          setTimeout(() => { button.textContent = label; }, 1600);
+        } catch (e) { getSelection().selectAllChildren(code); }
+      });
+    });
+  </script>
+</body>
+</html>

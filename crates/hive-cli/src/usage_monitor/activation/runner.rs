@@ -491,31 +491,25 @@ pub(super) mod tests {
     fn recover_after_stop_at(phase: Phase) {
         let (_temp, root, approval) = fixture();
         let scheduler = Scheduler::default();
+        // As setup does it. On Linux a program that another test starts at the same moment can
+        // hold a copy of the lock this step just gave back; a lock that stays taken still fails.
+        let step = || {
+            super::super::super::upgrade::past_races(|| {
+                run_with(
+                    &root,
+                    &approval,
+                    |a, b| scheduler.call(a, b),
+                    |a, b| scheduler.ready(a, b),
+                )
+            })
+        };
         STOP_AT.with(|point| point.set(Some(phase)));
-        assert!(run_with(
-            &root,
-            &approval,
-            |a, b| scheduler.call(a, b),
-            |a, b| scheduler.ready(a, b)
-        )
-        .is_err());
-        let resumed = run_with(
-            &root,
-            &approval,
-            |a, b| scheduler.call(a, b),
-            |a, b| scheduler.ready(a, b),
-        )
-        .unwrap();
+        assert!(step().is_err());
+        let resumed = step().unwrap();
         assert_eq!(resumed["activation"], "verified");
         assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
         let before = root.read_required(Path::new(STATE), 65536).unwrap();
-        run_with(
-            &root,
-            &approval,
-            |a, b| scheduler.call(a, b),
-            |a, b| scheduler.ready(a, b),
-        )
-        .unwrap();
+        step().unwrap();
         assert_eq!(root.read_required(Path::new(STATE), 65536).unwrap(), before);
         assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
     }
