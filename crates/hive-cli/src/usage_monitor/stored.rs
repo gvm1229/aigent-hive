@@ -257,7 +257,7 @@ mod tests {
     fn a_stored_claude_or_antigravity_value_at_its_floor_sends_one_notice() {
         for (tool, name) in [("claude", "Claude"), ("antigravity", "Antigravity")] {
             let root = user_root();
-            reading::write(root.path(), &value(tool, 60, 12.0, NOW + 3_600)).unwrap();
+            reading::write(root.path(), &value(tool, 60, 12.0, NOW + 3_600), NOW).unwrap();
             let sent = pass(root.path());
             assert_eq!(sent.len(), 1, "{sent:?}");
             assert!(sent[0].contains(name), "{sent:?}");
@@ -281,7 +281,7 @@ mod tests {
         assert!(hook(root.path()).is_some());
         assert_eq!(pass(root.path()), Vec::<String>::new());
         let root = user_root();
-        reading::write(root.path(), &crossing).unwrap();
+        reading::write(root.path(), &crossing, NOW).unwrap();
         assert_eq!(pass(root.path()).len(), 1);
         assert!(hook(root.path()).is_none());
         assert_eq!(pass(root.path()), Vec::<String>::new());
@@ -293,7 +293,7 @@ mod tests {
         let root = user_root();
         let age = reading::STALE_AFTER_SECONDS + 60;
         for tool in ["claude", "antigravity"] {
-            reading::write(root.path(), &value(tool, age, 5.0, NOW + 3_600)).unwrap();
+            reading::write(root.path(), &value(tool, age, 5.0, NOW + 3_600), NOW).unwrap();
         }
         assert_eq!(pass(root.path()), Vec::<String>::new());
         for tool in ["claude", "antigravity"] {
@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn a_passed_reset_time_is_shown_and_its_old_value_raises_no_notice() {
         let root = user_root();
-        reading::write(root.path(), &value("claude", 60, 5.0, NOW - 10)).unwrap();
+        reading::write(root.path(), &value("claude", 60, 5.0, NOW - 10), NOW).unwrap();
         assert_eq!(pass(root.path()), Vec::<String>::new());
         let entry = provider(root.path(), "claude");
         assert_eq!(entry["limits"][0]["reset_passed"], true);
@@ -364,7 +364,7 @@ mod tests {
         let login = root.path().join(".claude/.credentials.json");
         // A folder in place of the login file: any attempt to read it as a file fails.
         std::fs::create_dir_all(&login).unwrap();
-        reading::write(root.path(), &value("claude", 60, 12.0, NOW + 3_600)).unwrap();
+        reading::write(root.path(), &value("claude", 60, 12.0, NOW + 3_600), NOW).unwrap();
         assert_eq!(pass(root.path()).len(), 1);
         assert_eq!(std::fs::read_dir(&login).unwrap().count(), 0);
         let source = include_str!("stored.rs");

@@ -13,6 +13,12 @@ use std::path::{Path, PathBuf};
 /// A reading older than this is stale: usage unknown, never a block (15 minutes).
 pub(crate) const STALE_AFTER_SECONDS: u64 = 15 * 60;
 const MAX_READING_BYTES: usize = 16 * 1024;
+/// Hosts round a reset time and can move it by seconds; a later period moves it much further.
+pub(super) const NEW_PERIOD_SECONDS: u64 = 120;
+/// A rise this large inside one period is a refill, not rounding (OV170-332).
+pub(super) const REFILL_POINTS: f64 = 10.0;
+/// A stored time further ahead than this came from a wrong clock and holds back nothing.
+const CLOCK_SKEW_SECONDS: u64 = 5 * 60;
 pub(crate) const SETUP_PATH: &str = ".hive/config/user-setup.yml";
 
 /// The two limits every tool's floors use.
@@ -57,6 +63,34 @@ pub(crate) struct LimitReading {
     pub(crate) remaining_percent: f64,
     /// Unix seconds of the limit's reset; `0` when the source does not say.
     pub(crate) resets_at_unix_seconds: u64,
+}
+
+/// Whether two reset times name one limit period. `0` (not said) fits every period.
+pub(super) const fn same_period(one: u64, other: u64) -> bool {
+    one == 0 || other == 0 || one.abs_diff(other) <= NEW_PERIOD_SECONDS
+}
+
+/// Whether `new` may replace `old`: it was measured later. Measured in the same second, only what
+/// use can do counts: a later period, or a little less left. The next measurement settles a rest.
+pub(super) fn follows(
+    (old, old_at): (&LimitReading, u64),
+    (new, new_at): (&LimitReading, u64),
+    now: u64,
+) -> bool {
+    if old_at > now.saturating_add(CLOCK_SKEW_SECONDS)
+        || new_at > old_at
+        || (old == new && new_at == old_at)
+    {
+        return true;
+    }
+    if new_at < old_at {
+        return false;
+    }
+    if same_period(old.resets_at_unix_seconds, new.resets_at_unix_seconds) {
+        let used = old.remaining_percent - new.remaining_percent;
+        return (0.0..REFILL_POINTS).contains(&used);
+    }
+    new.resets_at_unix_seconds > old.resets_at_unix_seconds
 }
 
 /// The latest reading of one tool.
@@ -112,6 +146,23 @@ impl ToolReading {
         self.limits.get(limit.as_str())
     }
 
+    /// Whether this reading may replace `stored`: no limit of it is older than the stored one.
+    pub(crate) fn supersedes(&self, stored: &Self, now: u64) -> bool {
+        let (old_at, new_at) = (
+            stored.observed_at_unix_seconds,
+            self.observed_at_unix_seconds,
+        );
+        if old_at <= now.saturating_add(CLOCK_SKEW_SECONDS) && new_at < old_at {
+            return false;
+        }
+        self.limits.iter().all(|(name, new)| {
+            stored
+                .limits
+                .get(name)
+                .is_none_or(|old| follows((old, old_at), (new, new_at), now))
+        })
+    }
+
     pub(crate) fn age(&self, now: u64) -> u64 {
         now.saturating_sub(self.observed_at_unix_seconds)
     }
@@ -145,7 +196,11 @@ pub(crate) fn read(user_root: &Path, tool: &str) -> Option<ToolReading> {
 }
 
 /// Store `reading` unless a newer one is already there. Returns whether it was written.
-pub(crate) fn write(user_root: &Path, reading: &ToolReading) -> Result<bool, AdapterError> {
+pub(crate) fn write(
+    user_root: &Path,
+    reading: &ToolReading,
+    now: u64,
+) -> Result<bool, AdapterError> {
     let Some(root) = open_root(user_root) else {
         return Ok(false);
     };
@@ -159,7 +214,7 @@ pub(crate) fn write(user_root: &Path, reading: &ToolReading) -> Result<bool, Ada
             .bytes()
             .and_then(|old| serde_json::from_slice::<ToolReading>(old).ok())
         {
-            if existing.observed_at_unix_seconds > reading.observed_at_unix_seconds {
+            if !reading.supersedes(&existing, now) {
                 return Ok(false);
             }
         }
