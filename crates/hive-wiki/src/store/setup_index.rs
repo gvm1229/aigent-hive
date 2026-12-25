@@ -51,6 +51,7 @@ impl RagStore {
     pub fn preview_setup_index_rebuild(&self) -> Result<Option<SetupIndexPreview>, WikiError> {
         // Preview grants no write authority. Its declaration snapshots detect drift;
         // validation and rebuilding still recheck the scope under the publication lock.
+        self.refuse_foreign_index()?;
         // An unreadable journal grants nothing and is set aside by the write that follows.
         let unreadable = matches!(self.journal(), super::Journal::Unreadable);
         let reject = || {
@@ -78,6 +79,7 @@ impl RagStore {
     /// Rejects an obsolete digest, unavailable source, unrelated dirty state or failed publication.
     pub fn rebuild_setup_index(&self, approved_digest: &str) -> Result<StoreCommit, WikiError> {
         let _lock = self.acquire_authorization_lock()?;
+        self.refuse_foreign_index()?;
         let (preview, scope) = self.setup_rebuild_scope()?;
         if preview.scope_digest != approved_digest {
             return Err(WikiError::Conflict(

@@ -1,7 +1,7 @@
 //! Kernel-backed exclusion with conservative compatibility for predecessor marker locks.
 use super::{
-    capability_parent, capability_temp_name, WikiError, LOCK_RELATIVE, LOCK_TIMEOUT,
-    LOCK_TIMEOUT_MESSAGE, SHARED_OPERATION_LOCK_RELATIVE,
+    capability_parent, capability_temp_name, WikiError, FOREIGN_LOCK_MESSAGE, LOCK_RELATIVE,
+    LOCK_TIMEOUT, LOCK_TIMEOUT_MESSAGE, SHARED_OPERATION_LOCK_RELATIVE,
 };
 use crate::store::SetAsideIndexFile;
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
@@ -75,6 +75,14 @@ impl CapabilityKnowledgeLock {
     fn attempt(root: &Dir, relative: &Path, waited: Duration) -> Result<Option<Self>, WikiError> {
         let (parent, name) = capability_parent(root, relative, true)?
             .ok_or_else(|| WikiError::Io("knowledge lock parent disappeared".into()))?;
+        let foreign = || WikiError::Conflict(FOREIGN_LOCK_MESSAGE.to_owned());
+        // A link or folder here is refused before anything opens it.
+        if parent
+            .symlink_metadata(&name)
+            .is_ok_and(|metadata| !metadata.is_file())
+        {
+            return Err(foreign());
+        }
         let mut options = OpenOptions::new();
         options.read(true).write(true).follow(FollowSymlinks::No);
         let mut opened = match parent.open_with(&name, &options) {
@@ -87,9 +95,7 @@ impl CapabilityKnowledgeLock {
         };
         let metadata = opened.metadata().map_err(|error| failure(&error))?;
         if !metadata.is_file() {
-            return Err(WikiError::Conflict(
-                "unrecognized knowledge lock object".into(),
-            ));
+            return Err(foreign());
         }
         let mut bytes = Vec::new();
         match Read::by_ref(&mut opened).take(65).read_to_end(&mut bytes) {
