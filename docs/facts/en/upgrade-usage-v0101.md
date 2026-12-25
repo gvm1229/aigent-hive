@@ -10,15 +10,15 @@ tags: [migration, project-upgrade, usage, v0-10-1]
 aliases: ["0.10.1 upgrade repair"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:authenticate_historical_base#sha256:f862afeb71965129d43dce64e232d528ab8182b0e84992675dbaa9bbdd515fa0"
-  - "repo:crates/hive-cli/src/project_upgrade.rs#fn:prepare_candidate#sha256:fd9c9480eab61d00bb2d68123ee4f26f9ecef79c0a5d0960dc603f3103eb6207"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#fn:prepare_candidate#sha256:bab0775e235e4118352e846c1c6642a237b067fc23c40b1f5aef05dfea9e56dd"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:check_captured_inner#sha256:ddc723efa57e2f294d052ccbb5190aca3e4d5a4e9f541d1f4bf2d966c914a5ed"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_policy_digest#sha256:92af7613f1829e00acb208bdca244efeb9badcb46c1cdbcedc175881f67673fe"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_policy_digest#sha256:cec0a10e6257e05b21d3a749c837e5de4cd5593c426c44c7ace3ff6cc1bf64ef"
   - "repo:crates/hive-cli/src/user_install.rs#fn:historical_user_files#sha256:6086af0fb3452c80a040592acf64be9f555ba5293d411f49ef2f8bf42d1bdbbc"
-  - "repo:crates/hive-projection/src/lib.rs#sha256:a59d0861302d8e22f0a14e4f4681174cc9935f199ee93a456da9cf2f67b2fbba"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:b507a71b1f600ff3caeedd641efd263101de3084c853724dd213a6a9a557147b"
   - "repo:crates/hive-render/src/lib.rs#fn:historical_project_upgrade_candidate_in#sha256:9097888b561211ab262d470a8d437b9e1f22b46ac0c89dabf542c4fc77133323"
   - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:295367ae57095a31a6395f0f36705cb13d5be7753f92c3103c2d354c60887e35"
   - "repo:crates/hive-render/src/lib.rs#fn:project_upgrade_candidate_impl#sha256:31343a7be38268a6aea530d88626944dfc911700abffa0b6e301142dcaab6aab"
-  - "repo:docs/guides/usage-monitor.md#sha256:25a9ce261f6256f4401506290323a92f05e48c52754b9e35d57017ecc39ffb9b"
+  - "repo:docs/guides/usage-monitor.md#sha256:4986f7821cdba091d461e2ae64b05c27f4c4f2e3e7f33550668ef2b1916f7537"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
 links: [historical-project-base-coverage, skill-retirement-migration, usage-monitor-targets, usage-thresholds]

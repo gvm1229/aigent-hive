@@ -9,7 +9,7 @@ summary: "The planner resolves material design choices before another model impl
 tags: [directives, planning]
 aliases: []
 sources:
-  - "repo:.agents/directives/references/planning-contract.md#sha256:d4e3d982f2aeb55b04f021a5194656f2f6d25c8ac455013ea1387e28e3d6ab54"
+  - "repo:.agents/directives/references/planning-contract.md#sha256:8eb39afed11ed33ae1e72aaa94b1c3daceed53d92defa438e999187af00571ea"
 links: [agent-directive-ownership, plan-persistence]
 reviewed_revision: "git:453bda5786f55a11c6e2c03a88bcb13bce5171ac"
 status: active

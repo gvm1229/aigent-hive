@@ -9,10 +9,10 @@ summary: "Numbered test candidates are checked on a GitHub Actions Windows runne
 tags: [ci, release, windows]
 aliases: ["windows candidate receipt"]
 sources:
-  - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
-  - "repo:.github/workflows/release.yml#sha256:7d74f7f91cec40e39c3b6d1037cb84f19efc5e5753ff90de8d72838e20d2d8bd"
+  - "repo:.github/workflows/release-publish.yml#sha256:b7190f3817be0ef49b686dc10bc48e072609691f0c4b6ec4b968452010187a60"
+  - "repo:.github/workflows/release.yml#sha256:2ca38d9eac4b31b8d8f58ecac5db27700d7eb78f3d87c1375f4a45f9c07ac156"
   - "repo:scripts/check-test-release-gate.py#sha256:71655538ac3e730983ff9cc76bb1f30d904ddac5e22895daedeef29b7ba3cfcd"
-  - "repo:scripts/qualify-real-host-clients.py#sha256:7ded8b3adda6e3d7818abb6d5d82fd9b40e8d950a26065ba9f657e30e8cdac0d"
+  - "repo:scripts/qualify-real-host-clients.py#sha256:f016b70173c22565266fa6bd6331a16b60777faea8ed87673db1e9da5a5f1d99"
 links: [automatic-test-release-gate, release-verification]
 reviewed_revision: "git:08e54c7122adab7657f20ae0cc0346c356221d86"
 status: active

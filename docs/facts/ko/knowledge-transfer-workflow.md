@@ -14,7 +14,7 @@ sources:
   - "repo:crates/hive-cli/src/knowledge_transfer.rs#sha256:d1a6df6babfbed54b46bb505889921a30fe86fd14fbd4cc0230d51bf7a99de92"
   - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:4f1b2bae5fa79c2dd2bd8c3035c20df3802e6dc931db9211e31c1ae2e4e51f62"
   - "repo:docs/guides/knowledge-transfer.md#sha256:fddc8a5fe9061be13edb3258b3b33c2c52f0d47f53d526d7cbfc9ae86bbe180d"
-  - "repo:harness/skills/knowledge-manage/references/transfer.md#sha256:1a8315441461c1ee2c5d84a9a7a46a6d1ca3aa818b4886b78b7061f939953eca"
+  - "repo:harness/skills/knowledge-manage/references/transfer.md#sha256:6006ff557c811d20f8e75031ebe841dab377620ea9dea61d141e850ab3837a0d"
 links: [global-knowledge-bundle-transfer, knowledge-storage]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

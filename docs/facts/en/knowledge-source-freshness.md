@@ -9,7 +9,7 @@ summary: "Canonical integrity and current source availability are separate check
 tags: [freshness, knowledge, portability]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:1b770d59087cf77a9547275491477b78427156af7ca15fae505c78845bc3d129"
+  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:640c1095dca088e5ab717f17406085429d9125cdf6e4815d457e914256d4a354"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:7c963c287b9ec92d29f66e789ea03bb64c92e2dc469a805a7515d605ff8bd214"
   - "repo:schemas/knowledge-retrieval-result.schema.json#sha256:b57bb4de85f0e851dabf1dc0a39ccc6992c608a9a06ae44e0404e0f433f4f32a"
