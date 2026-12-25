@@ -91,6 +91,7 @@
 ## U4 파생·임시 상태는 버려도 되는 것
 
 - 규칙: 파생 상태는 만든 버전과 스키마를 기록. 현재와 다르거나, 읽을 수 없거나, 지문이 맞지 않으면 백업 뒤 격리하고 다시 생성. 막는 동작 금지
+- 사용량 모니터는 설정과 파일을 모두 적용한 뒤의 단계이므로, 다시 켜지 못해도 갱신과 설정은 성공(종료 0)이고 확인 못 함 알림만 표시([OV170-345](../research/overhaul/OV170-345.md)). 다른 Hive 명령이 이미 켠 이 버전의 모니터는 성공으로 처리. 사용자가 끄거나 다른 도구가 바꾼 모니터는 덮어쓰기 금지(강제: Rust `usage_monitor::upgrade::tests::a_refresh_that_cuts_in_after_the_restart_is_no_changed_choice`·`a_choice_somebody_changed_after_the_restart_is_kept_and_refused`)
 - 이유: 다시 만들 수 있는 것을 지키려고 갱신을 멈추면 사용자는 아무것도 얻지 못함
 - 강제: 상태 레지스트리 `crates/hive-core/src/state_registry.rs`(모든 상태 경로를 사용자 자료/파생으로 등록)와 시험 `test_upgrade_contract.py::test_every_state_file_is_registered`(코드의 경로 상수 전부의 등록 확인, 정적 검사)와 `test_files_written_by_install_and_setup_are_registered`(실제 설치·사용자 설정·프로젝트 설정 뒤 사용자 루트와 프로젝트 `.hive/`에 미등록 파일이 있으면 실패), `test_upgrade_contract.py::test_damaged_derived_state_is_quarantined`(레지스트리의 파생 항목마다 망가진 바이트를 심고 명령이 종료 0, 보고에 격리 위치). 설계 상세는 [OV170-088](../research/overhaul/OV170-088.md)
 
