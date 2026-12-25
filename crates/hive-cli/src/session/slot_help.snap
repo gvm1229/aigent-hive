@@ -42,6 +42,8 @@ takeover makes the next generation (--generation 0 when there is none);
 of two at the same time only one succeeds. Another live owner refuses it
 until --previous-owner-ended says the host session list shows it ended, or
 that the user moved command and the owner confirmed it stopped commanding.
+claim refuses a --model the last verified model table puts on tier 1:
+only the commanding session runs on tier 1.
 claim runs the automatic-dispatch usage check, spends its permit and
 returns a ticket once. confirm-launch, update and release need the ticket,
 and a ticket from an older generation changes nothing. A worker runs

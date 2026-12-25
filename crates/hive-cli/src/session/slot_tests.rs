@@ -1532,3 +1532,48 @@ fn the_dashboard_settings_are_validated_with_the_discord_switch() {
         .replace("    default_channel_id: \"200000000000000009\"\n", "");
     assert!(crate::user_setup::parse_and_validate_installed_config(off.as_bytes()).is_err());
 }
+
+/// OV170-312: a slot is a worker's, so claim refuses a tier 1 model and reserves nothing.
+#[test]
+fn claim_refuses_a_tier_1_model() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let table = hive_core::model_table::ModelTable::parse(
+        br#"schema_version = 1
+serial = 1
+published = "2026-12-16"
+expires = "2027-04-15"
+key_id = "mt-test-a"
+
+[roles]
+orchestrator = { tier = 2, effort = "high" }
+worker = { tier = 2, effort = "medium" }
+advisor = { tier = 2, effort = "high" }
+
+[hosts.claude]
+provider = "vendor-a"
+
+[[hosts.claude.models]]
+tier = 1
+name = "Test One"
+model = "test-one"
+efforts = ["medium"]
+
+[[hosts.claude.models]]
+tier = 2
+name = "Test Two"
+model = "test-two"
+efforts = ["medium"]
+"#,
+    )
+    .unwrap();
+    crate::roster_models::TEST_TABLE.set(Some(table));
+    let refused = repo.claim_from(&repo.main, 1, "OV-1", &["--model", "test-one"]);
+    assert_eq!(code(&refused), "hive.slot-model-top-tier", "{refused}");
+    assert!(refused
+        .to_string()
+        .contains("use test-two (tier 2) instead"));
+    let claimed = repo.claim_from(&repo.main, 1, "OV-1", &["--model", "test-two"]);
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    crate::roster_models::TEST_TABLE.set(None);
+}
