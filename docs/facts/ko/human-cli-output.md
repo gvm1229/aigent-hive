@@ -10,12 +10,12 @@ tags: [cli, compatibility, output]
 aliases: ["human-readable CLI"]
 sources:
   - "repo:.agents/directives/02-architecture.md#sha256:4c0dbdcd2149389edd2da95ca3e91a7bfc2929fb1c37cf7f93f647e606da042e"
-  - "repo:crates/hive-cli/src/human_output.rs#sha256:a5c8624ef76337f5f89e272acc5a8683f1af10721ef4a52724bc8261a0569207"
+  - "repo:crates/hive-cli/src/human_output.rs#sha256:b169b636ad6a2b5190c8bc1fec29bb6be61ddeb71235cc00a48b6cde51b5a295"
   - "repo:crates/hive-cli/src/main.rs#fn:check_target#sha256:de56a9256f885875ca5e72faa3b23e7e086edcf5328d14d3db3945d8d96ad304"
-  - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:b340aaca99c8ea482044f0f36230b7a12011b7e7dce6b7df49b3f281f499dc9c"
-  - "repo:crates/hive-cli/src/main.rs#fn:doctor#sha256:adeac68b4506cd3a105f3815fb0f7b5de2c229e6b43bf450c6ee5dc2ddc94298"
+  - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:869110f805e0ebd49e4f795581d91ee86d7e4f5b1ba1ae76625ff9caa00e2a12"
+  - "repo:crates/hive-cli/src/main.rs#fn:doctor#sha256:fe5027dea932c9122932db0fb1d14ca5865af5c0be531cfce643e8bceb3fdfc3"
   - "repo:crates/hive-cli/src/main.rs#fn:run_human#sha256:bddcb2bdb5bf00bc133ef136a76fe955969ddbbc8ec60e696a3e00b5f13ddda6"
-  - "repo:crates/hive-cli/tests/human_output.rs#sha256:9e0bd80cba065274e51ebe57aff61f7238067281b4ea59091d225a4fb06e0931"
+  - "repo:crates/hive-cli/tests/human_output.rs#sha256:0133a98659f4e0787f2dd6a08f98664fd59d5e7ca275a73b2dce08b2afad7cb1"
 links: [inert-summon-contract, usage-threshold-provenance]
 reviewed_revision: "git:43dad991f214a9afdc50524cf2b7f32c22ae46a1"
 status: active

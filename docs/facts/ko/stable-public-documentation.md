@@ -9,9 +9,9 @@ summary: "일반 사용자 공개 문서는 현재 안정판만 안내하고 번
 tags: [documentation, release, stable]
 aliases: ["공개 안정판 문서"]
 sources:
-  - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
-  - "repo:.github/workflows/release.yml#sha256:7d74f7f91cec40e39c3b6d1037cb84f19efc5e5753ff90de8d72838e20d2d8bd"
-  - "repo:README.md#sha256:302b1be3e238ea40259f17f2ea2fc1e8f71c25387e23099e1cabdb01851a0fef"
+  - "repo:.github/workflows/release-publish.yml#sha256:b7190f3817be0ef49b686dc10bc48e072609691f0c4b6ec4b968452010187a60"
+  - "repo:.github/workflows/release.yml#sha256:2ca38d9eac4b31b8d8f58ecac5db27700d7eb78f3d87c1375f4a45f9c07ac156"
+  - "repo:README.md#sha256:1e9669bc1cddf0ebbe5d87072a24d7f571ad76701617f79de4b65e669a73c89a"
   - "repo:docs/public-stable-release.json#sha256:45913c2779432631e5873c9f9f221c76673fea90a878a05cb5fee827aaf46474"
   - "repo:scripts/check-public-stable-docs.py#sha256:1b0ff65b6c7b7d37fd45554d2465885515ab5f9f06c6f3f46a0c08b99d5a89f9"
   - "repo:tests/conformance/release/test_release_notes.py#sha256:8adcec35619f4e934ca20bc314da6dd34f5d1babdb983122fff430284cf28e8d"

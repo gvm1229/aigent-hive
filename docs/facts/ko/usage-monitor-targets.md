@@ -12,8 +12,8 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_thresholds#sha256:e2b6a02d657a79fb51cdd3fa2676a4874ecee40b5593f140d12c6b05b79ef8eb"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:inactive_target_result#sha256:0153796ea237b6fcc8d4df51f14959ed1b42f2f4f6e44a364af5c0355f8b0477"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:open_global_runtime#sha256:375b01e1c5b4dbc24e19d935a4a79679418e0dccdd276a55565fa49080b7c975"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:read_effective_config#sha256:d1d09a1570c27250b2c3261731ab03ec06153198d72fe4ee61262da4b1ee91f5"
-  - "repo:docs/guides/usage-monitor.md#sha256:25a9ce261f6256f4401506290323a92f05e48c52754b9e35d57017ecc39ffb9b"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:read_effective_config#sha256:958820d7d130b16fab786f5a6722c43c0798c1e5b0246e45b0346cb18e4b1c0e"
+  - "repo:docs/guides/usage-monitor.md#sha256:4986f7821cdba091d461e2ae64b05c27f4c4f2e3e7f33550668ef2b1916f7537"
 links: [automatic-dispatch-guard, source-development, usage-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
