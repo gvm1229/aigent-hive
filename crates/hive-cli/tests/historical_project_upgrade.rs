@@ -920,12 +920,15 @@ fn seed_0_15_3_repository(target: &Path) {
 }
 
 fn upgrade(target: &Path) -> Value {
+    let user_root = target.parent().expect("consumer parent").join("user-root");
     let output = run_hive(&[
         "project",
         "upgrade",
         "--target",
         target.to_str().expect("target UTF-8"),
         "--apply",
+        "--user-root",
+        user_root.to_str().expect("user root UTF-8"),
         "--output",
         "json",
     ]);
