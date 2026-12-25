@@ -2,6 +2,7 @@
 
 use hive_wiki::bundle_store::cloud_apply::CloudUpload;
 use hive_wiki::cloud_sync::{CloudItem, CloudState};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// Structure version this Hive installs and understands.
@@ -102,6 +103,27 @@ impl CloudProbe {
     }
 }
 
+/// What a person needs to recognize one cloud copy among several.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub(crate) struct CloudContents {
+    /// Facts and pages that are not deleted.
+    pub(crate) knowledge: u64,
+    pub(crate) last_sync_on: Option<String>,
+}
+
+/// One computer that uses the cloud copy. It has no name of its own: `os` and `number` make
+/// the one people see.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct Computer {
+    /// Random; names the database user of the computer.
+    #[allow(clippy::struct_field_names)] // The name every part of the cloud copy uses.
+    pub(crate) computer_id: String,
+    /// `windows`, `macos`, `linux` or `other`.
+    pub(crate) os: String,
+    pub(crate) number: u32,
+    pub(crate) last_sync_on: String,
+}
+
 /// The cloud's answer for one sent change, in the order the changes were sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PushOutcome {
@@ -110,13 +132,22 @@ pub(crate) enum PushOutcome {
     Conflict,
 }
 
-/// One cloud database. Providers differ only behind these three calls.
+/// One cloud database. Providers differ only behind these calls.
 pub(crate) trait CloudStore {
     fn probe(&mut self) -> Result<CloudProbe, CloudError>;
     /// Send one batch in one transaction. The result has one entry per item, in order.
     fn push(&mut self, items: &[CloudUpload]) -> Result<Vec<PushOutcome>, CloudError>;
     /// Changes above `since` in rising version order; empty when there are none left.
     fn pull(&mut self, since: u64) -> Result<Vec<CloudItem>, CloudError>;
+    /// Note that this computer synced on `day` and return every computer in the order they
+    /// joined. `NotInstalled` when the tables come from a Hive that kept no such list.
+    fn seen(&mut self, os: &str, day: &str) -> Result<Vec<Computer>, CloudError>;
+    /// Take another computer off the list. This does not end its access.
+    fn forget(&mut self, computer_id: &str) -> Result<(), CloudError>;
+    /// Only a service whose key can be read before connecting answers this.
+    fn contents(&mut self) -> Result<CloudContents, CloudError> {
+        Err(CloudError::NotInstalled)
+    }
 }
 
 /// Read every change above `since`.

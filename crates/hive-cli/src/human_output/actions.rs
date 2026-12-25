@@ -152,6 +152,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("ResolveCloudConflict", "지식 클라우드 충돌 선택 처리 완료", "Knowledge cloud choice processed"),
     ("SetCloudAutoSync", "지식 클라우드 자동 동기화 설정 완료", "Knowledge cloud automatic sync setting processed"),
     ("DisconnectCloudKnowledge", "지식 클라우드 연결 해제 처리 완료", "Knowledge cloud disconnection processed"),
+    ("ManageCloudComputers", "클라우드를 함께 쓰는 컴퓨터 관리 완료", "Computers of the knowledge cloud managed"),
     ("MapKnowledgeCollection", "지식 모음 연결 처리 완료", "Knowledge collection mapped"),
     ("RebuildKnowledgeIndex", "지식 검색 색인 재생성 완료", "Knowledge search index rebuilt"),
     ("LintSourceWiki", "소스 위키 검사 완료", "Source Wiki checked"),

@@ -3,13 +3,15 @@
 //! Every step can be repeated. A failure in the middle keeps what is done, and the next run
 //! compares again.
 
+use super::computers::this_system;
 use super::cost::{
     capacity, capacity_notice, judge_atlas_cluster, judge_neon_organization,
     judge_supabase_organization, read_command, sync_decision, sync_notice, CloudProvider,
     PlanJudgement, SupabasePage, SyncDecision, PROJECT_NAME,
 };
-use super::job::{question, Choice, Job, Stop};
-use super::record::{AddressAnswer, Connection, PlanPage};
+use super::job::{question, AddressFor, Choice, Job, Stop};
+use super::local_only::replaced_by_cloud;
+use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
 use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
 use crate::user_install::backup::location;
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
@@ -19,6 +21,7 @@ use hive_wiki::bundle_store::cloud_apply::{
 };
 use hive_wiki::cloud_sync::{CloudDecision, CloudItem, CloudPolicy, CloudState};
 use hive_wiki::WikiError;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
@@ -29,8 +32,20 @@ const PAUSE: Duration = Duration::from_secs(5);
 /// A new entry on Atlas' list can need a minute until it works.
 const ADDRESS_TRIES: usize = 13;
 
+/// The user's answer for knowledge that only this computer has.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum LocalOnly {
+    Upload,
+    /// It stays here and is not sent later either.
+    Keep,
+    /// Back it up, then delete it here.
+    Delete,
+}
+
 #[derive(Default)]
 pub(super) struct SyncOptions {
+    pub(super) local_only: Option<LocalOnly>,
     pub(super) address: Option<AddressAnswer>,
     pub(super) allow_mass_delete: bool,
 }
@@ -40,7 +55,9 @@ pub(super) struct SyncReport {
     pub(super) sent: usize,
     pub(super) written: Vec<String>,
     pub(super) deleted: Vec<String>,
-    /// Where the deleted files were copied first.
+    /// Paths only this computer has, kept back for the user's answer or because of it.
+    pub(super) held: Vec<String>,
+    /// Where the deleted and replaced files were copied first.
     pub(super) backups: Vec<String>,
     /// Paths changed on both sides; this computer keeps its own content.
     pub(super) conflicts: Vec<String>,
@@ -83,6 +100,7 @@ pub(super) fn unsent(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usiz
         .map(|outcome| outcome.uploads.len())
 }
 
+#[allow(clippy::too_many_lines)] // One run from the plan check to the list of computers.
 fn sync_once(
     job: &mut Job<'_>,
     connection: &mut Connection,
@@ -110,16 +128,55 @@ fn sync_once(
         report.notices.push(text);
     }
 
-    let policy = CloudPolicy {
-        allow_mass_delete: options.allow_mass_delete,
-        ..CloudPolicy::default()
-    };
     let problem = |job: &Job<'_>, error| job.cloud_problem(provider, error);
     let mut state = job.records.state(cloud);
+    if probe.last_version == 0 {
+        connection.merge = None;
+    } else if connection.merge.is_none()
+        && connection.last_sync_on.is_none()
+        && state.base.is_empty()
+    {
+        // This computer meets knowledge it never saw. What only it has may be deleted
+        // elsewhere already, so nothing goes up before the user looked at it.
+        connection.merge = Some(MergeAnswer::OneByOne);
+    }
+    // Saved first: a run that ends early must not forget the answer.
+    job.records.save_connection(connection)?;
+    let policy = CloudPolicy {
+        prefer_cloud: connection.merge == Some(MergeAnswer::Cloud),
+        hold_local_only: connection.merge.is_some(),
+        // Deleting these is the user's own answer.
+        allow_mass_delete: options.allow_mass_delete
+            || options.local_only == Some(LocalOnly::Delete),
+    };
+    let decision = match options.local_only {
+        Some(LocalOnly::Upload) => Some(CloudDecision::KeepLocal),
+        Some(LocalOnly::Delete) => Some(CloudDecision::UseCloud),
+        Some(LocalOnly::Keep) | None => None,
+    };
+    let mut decisions = BTreeMap::new();
+    if let Some(decision) = decision {
+        let topics = replaced_by_cloud(job.user_root, &state)?;
+        let answered = state.held.iter().filter(|path| !topics.contains(path));
+        decisions.extend(answered.map(|path| (path.clone(), decision)));
+    }
     for _ in 0..ROUNDS {
         let since = cloud_pull_from(job.user_root, &state)?;
         let pulled = pull_all(store.as_mut(), since).map_err(|error| problem(job, error))?;
-        let outcome = apply(job, &state, &pulled, policy, &BTreeMap::new(), &mut report)?;
+        let mut outcome = apply(job, &state, &pulled, policy, &decisions, &mut report)?;
+        if policy.prefer_cloud {
+            let old = replaced_by_cloud(job.user_root, &outcome.state)?;
+            if !old.is_empty() {
+                let use_cloud = old.into_iter().map(|path| (path, CloudDecision::UseCloud));
+                let use_cloud = use_cloud.collect();
+                let answered = CloudPolicy {
+                    allow_mass_delete: true,
+                    ..policy
+                };
+                let state = outcome.state;
+                outcome = apply(job, &state, &[], answered, &use_cloud, &mut report)?;
+            }
+        }
         state = outcome.state;
         job.records.save_state(cloud, &state)?;
         report.withheld = outcome.withheld;
@@ -151,10 +208,50 @@ fn sync_once(
         }
     }
     report.conflicts = state.conflicts.keys().cloned().collect();
+    note_local_only(job, connection, &state, options, &mut report)?;
     connection.waiting = report.waiting;
     connection.last_sync_on = Some(job.today.clone());
+    connection.merge = None;
     job.records.save_connection(connection)?;
+    // The knowledge is safe already, so a list that cannot be read now is no failure.
+    if let Ok(computers) = store.seen(this_system(), &job.today) {
+        job.records.save_computers(cloud, computers)?;
+    }
     Ok(report)
+}
+
+/// Name what only this computer has, and whether the user still has to decide about it.
+fn note_local_only(
+    job: &Job<'_>,
+    connection: &mut Connection,
+    state: &CloudState,
+    options: &SyncOptions,
+    report: &mut SyncReport,
+) -> Result<(), WikiError> {
+    // Two facts under one key are a question of their own (`questions`).
+    let topics = replaced_by_cloud(job.user_root, state)?;
+    report.held = state.held.iter().cloned().collect();
+    report.held.retain(|path| !topics.contains(path));
+    if options.local_only.is_some() {
+        connection.local_only_open = false;
+    } else if connection.merge.is_some() {
+        connection.local_only_open = true;
+    }
+    connection.local_only_open &= !report.held.is_empty();
+    if connection.local_only_open {
+        // A sync in the background cannot ask, so the next session passes this on.
+        let command = job.command("sync", &[]);
+        let count = report.held.len();
+        let text = if job.language == InterfaceLanguage::Ko {
+            format!("이 컴퓨터에만 있는 Hive 지식 {count}개를 올릴지 아직 정하지 않았습니다. `{command}`를 실행해 고르세요.")
+        } else {
+            format!("Whether to send {count} pieces of Hive knowledge only this computer has is still open. Run `{command}` to choose.")
+        };
+        report
+            .problems
+            .push(("hive.cloud-local-only-question", text));
+    }
+    Ok(())
 }
 
 /// Sending fails in the cloud or while saving the progress here.
@@ -278,7 +375,7 @@ fn limit_judgement(connection: &Connection) -> PlanJudgement {
 
 /// Connect and ask the database about itself. After an update the MongoDB program of the new
 /// version is downloaded first; a changed internet address is added when the user agreed.
-fn open(
+pub(super) fn open(
     job: &mut Job<'_>,
     connection: &Connection,
     cloud: &CloudWikiPreferences,
@@ -313,7 +410,7 @@ fn open(
                         .address
                         .filter(|answer| *answer == AddressAnswer::Always)
                 });
-                if !job.allow_address(&cloud.target, answer, "sync")? {
+                if !job.allow_address(&cloud.target, answer, AddressFor::Sync)? {
                     return Err(job.cloud_problem(provider, CloudError::AddressNotAllowed));
                 }
                 registered = true;
@@ -340,8 +437,9 @@ fn key_missing(job: &Job<'_>, provider: CloudProvider) -> Stop {
     }
 }
 
-/// Write the received changes here. Files that will go away are copied to the backup folder
-/// between the preview and the real run.
+/// Write the received changes here. Files that will go away, and files that differ and follow
+/// the cloud in a first sync, are copied to the backup folder between the preview and the real
+/// run.
 pub(super) fn apply(
     job: &Job<'_>,
     state: &CloudState,
@@ -357,8 +455,13 @@ pub(super) fn apply(
         policy,
     };
     let preview = sync_cloud_local(job.user_root, &request, CloudSyncMode::Preview)?;
-    if !preview.mass_delete && !preview.deleted.is_empty() {
-        report.backups.push(back_up(job, &preview.deleted)?);
+    let mut leaving = preview.deleted.clone();
+    if policy.prefer_cloud {
+        let replaced = cloud_local_files(job.user_root, &preview.written)?;
+        leaving.extend(replaced.into_keys());
+    }
+    if !preview.mass_delete && !leaving.is_empty() {
+        report.backups.push(back_up(job, &leaving)?);
     }
     let outcome = if preview.mass_delete {
         preview

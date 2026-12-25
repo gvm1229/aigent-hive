@@ -171,7 +171,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "vector_auth.rs", "vector_batch.rs", "vector_index.rs", "vector_query.rs"],
      &["knowledge", "source-wiki", "index"],
      // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
-     &["--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
+     // `--join` belongs to `hive setup`, which calls into knowledge/cloud/command.rs.
+     &["--join", "--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
        "--comment", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),

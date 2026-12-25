@@ -4,6 +4,7 @@
 //! Before the user confirmed the screen this only reads. Everything it creates comes from the
 //! commands of `cost`, which refuse a plan that is not free.
 
+use super::computers::remove_atlas_user;
 use super::cost::{
     atlas_project_command, atlas_user_command, creation_command, creation_notice,
     judge_atlas_cluster, judge_atlas_project, judge_neon_organization, judge_supabase_organization,
@@ -11,12 +12,13 @@ use super::cost::{
     PlanJudgement, PlanVerdict, SupabasePage, SyncDecision, PROJECT_NAME,
 };
 use super::credential::{new_password, role_name, CredentialError, Secret};
-use super::job::{question, Choice, Job, Stop};
+use super::job::{question, AddressFor, Choice, Job, Stop};
+use super::join;
 use super::mongodb::computer_address;
 use super::mongodb_access::address_service_notice;
 use super::official_cli::{self, CliSource, Listed};
-use super::record::{AddressAnswer, Connection, PlanPage};
-use super::store::CloudError;
+use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
+use super::store::{CloudContents, CloudError, CLOUD_SCHEMA_VERSION};
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::{sync_cloud_local, CloudSyncMode, CloudSyncRequest};
 use hive_wiki::cloud_sync::{CloudPolicy, CloudState};
@@ -35,6 +37,9 @@ const READY_TRIES: usize = 18;
 
 pub(super) struct ConnectOptions {
     pub(super) provider: CloudProvider,
+    /// Use the copy of another computer. Nothing is created when there is none.
+    pub(super) join: bool,
+    pub(super) merge: Option<MergeAnswer>,
     pub(super) organization: Option<String>,
     pub(super) project: Option<String>,
     pub(super) region: Option<String>,
@@ -49,6 +54,8 @@ pub(super) struct Connected {
     pub(super) connection: Connection,
     pub(super) cloud: CloudWikiPreferences,
     pub(super) changed_paths: Vec<String>,
+    /// This run made the connection; it was not there before.
+    pub(super) new: bool,
 }
 
 pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Connected, Stop> {
@@ -59,7 +66,12 @@ pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Con
     let provider = options.provider;
     let mut draft = match job.records.connecting() {
         Some(draft) if draft.provider == provider => draft,
-        _ => Connection::new(provider)?,
+        // The same computer comes back, for example after its key was refused: it keeps its
+        // identifier and the user's answers, but the first-sync question is over.
+        _ => match job.records.connection() {
+            Some(known) if known.provider == provider => known,
+            _ => Connection::new(provider)?,
+        },
     };
     if options.organization.is_some() && options.organization != draft.organization {
         draft.organization.clone_from(&options.organization);
@@ -71,12 +83,20 @@ pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Con
     }
     draft.key_file |= options.key_file;
     draft.address = options.address.or(draft.address);
+    draft.merge = options.merge.or(draft.merge);
 
     if job.world.cli(provider) == CliSource::Missing {
         return Err(job.install_cli(provider));
     }
+    let mut contents = None;
+    if options.join && !(draft.confirmed && draft.project.is_some()) {
+        contents = join::locate(job, &mut draft, options)?;
+    }
     let organization = choose_organization(job, &mut draft)?;
     choose_project(job, &mut draft, options)?;
+    if options.join && draft.project.is_none() {
+        return Err(join::not_found(job, provider, &[], 0));
+    }
     job.records.save_connecting(&draft)?;
     let judgement = judge(job, &draft, &organization, options)?;
     if let Some(judgement) = &judgement {
@@ -90,8 +110,19 @@ pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Con
         options,
         saved.as_ref(),
         judgement.is_some(),
+        contents.as_ref(),
     )?;
     let judgement = judgement.expect("the confirmation screen asks for a missing plan");
+    if options.join && draft.merge.is_none() {
+        let target = draft.project.clone().unwrap_or_default();
+        let place = CloudWikiPreferences { provider, target };
+        let Counts {
+            global, projects, ..
+        } = counts(job)?;
+        if global + projects > 0 && job.records.state(&place).base.is_empty() {
+            return Err(join::ask_merge(job, provider, global + projects));
+        }
+    }
     check_key_store(job, &mut draft)?;
     if provider == CloudProvider::Mongodb {
         // Before anything is created: without this program the database would be useless.
@@ -104,14 +135,14 @@ pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Con
     }
     let target = draft.project.clone().expect("the project is known now");
     let key = match provider {
-        CloudProvider::Neon => open_neon(job, &draft, &target)?,
-        CloudProvider::Supabase => open_supabase(job, &draft, &target)?,
-        CloudProvider::Mongodb => open_mongodb(job, &draft, &target)?,
+        CloudProvider::Neon => open_neon(job, &draft, &target, options.join)?,
+        CloudProvider::Supabase => open_supabase(job, &draft, &target, options.join)?,
+        CloudProvider::Mongodb => open_mongodb(job, &draft, &target, options.join)?,
     };
     finish(job, draft, target, &key, saved)
 }
 
-fn forget_place(draft: &mut Connection) {
+pub(super) fn forget_place(draft: &mut Connection) {
     draft.region = None;
     draft.project = None;
     draft.own_project = false;
@@ -141,7 +172,21 @@ fn already_connected(
     }
     let name = job.key_name(cloud.provider, &cloud.target);
     let key = job.world.keys(connection.key_file).load(&name);
-    if key.map_err(|error| job.key_problem(error))?.is_none() {
+    let Some(key) = key.map_err(|error| job.key_problem(error))? else {
+        return Ok(None);
+    };
+    let computer = connection.computer_id.clone();
+    let opened = job
+        .world
+        .open(cloud.provider, &cloud.target, key, &computer);
+    if opened.and_then(|mut store| store.probe()) == Err(CloudError::Unauthorized) {
+        // Another computer removed this one or replaced the shared key. The user is here now
+        // and signs in to the account, so this computer may get access again. Every other
+        // problem is for the sync that follows.
+        if cloud.provider == CloudProvider::Supabase {
+            connection.key_changed_on = Some(job.today.clone());
+        }
+        job.records.save_connection(&connection)?;
         return Ok(None);
     }
     if let (CloudProvider::Supabase, Some(page)) = (cloud.provider, options.plan) {
@@ -165,6 +210,7 @@ fn already_connected(
         connection,
         cloud: cloud.clone(),
         changed_paths: Vec::new(),
+        new: false,
     }))
 }
 
@@ -176,14 +222,22 @@ struct Organization {
     output: Secret,
 }
 
-fn choose_organization(job: &mut Job<'_>, draft: &mut Connection) -> Result<Organization, Stop> {
-    let provider = draft.provider;
+/// Every organization of the signed-in account.
+pub(super) fn organizations(
+    job: &mut Job<'_>,
+    provider: CloudProvider,
+) -> Result<(Secret, Vec<Listed>), Stop> {
     let arguments: &[&str] = match provider {
         CloudProvider::Neon => &["orgs", "list", "--output", "json"],
         CloudProvider::Mongodb => &["organizations", "list", "--output", "json"],
         CloudProvider::Supabase => &["orgs", "list", "--output-format", "json"],
     };
-    let (output, list) = job.read_list(provider, arguments)?;
+    job.read_list(provider, arguments)
+}
+
+fn choose_organization(job: &mut Job<'_>, draft: &mut Connection) -> Result<Organization, Stop> {
+    let provider = draft.provider;
+    let (output, list) = organizations(job, provider)?;
     let chosen = match (&draft.organization, list.as_slice()) {
         (Some(id), _) if list.iter().any(|entry| entry.id == *id) => {
             list.iter().find(|entry| entry.id == *id)
@@ -245,7 +299,7 @@ fn choose_organization(job: &mut Job<'_>, draft: &mut Connection) -> Result<Orga
 }
 
 /// A name from the service, without characters that could change how the screen looks.
-fn shown(entry: &Listed) -> String {
+pub(super) fn shown(entry: &Listed) -> String {
     let name: String = entry
         .name
         .chars()
@@ -260,7 +314,10 @@ fn shown(entry: &Listed) -> String {
 }
 
 /// The projects named `hive-knowledge` in the chosen organization, and how many run there.
-fn hive_projects(job: &mut Job<'_>, draft: &Connection) -> Result<(Vec<Listed>, usize), Stop> {
+pub(super) fn hive_projects(
+    job: &mut Job<'_>,
+    draft: &Connection,
+) -> Result<(Vec<Listed>, usize), Stop> {
     let provider = draft.provider;
     let organization = draft.organization.clone().unwrap_or_default();
     let arguments: Vec<&str> = match provider {
@@ -432,7 +489,7 @@ fn judge(
     })
 }
 
-fn clusters(job: &mut Job<'_>, project: &str) -> Result<(Secret, Vec<Listed>), Stop> {
+pub(super) fn clusters(job: &mut Job<'_>, project: &str) -> Result<(Secret, Vec<Listed>), Stop> {
     job.read_list(
         CloudProvider::Mongodb,
         &[
@@ -523,6 +580,7 @@ fn counts(job: &Job<'_>) -> Result<Counts, WikiError> {
 }
 
 /// Show what will happen and go on only with the code of exactly this screen.
+#[allow(clippy::too_many_arguments)] // Each one is a separate fact on the screen.
 fn confirm(
     job: &mut Job<'_>,
     draft: &mut Connection,
@@ -530,6 +588,7 @@ fn confirm(
     options: &ConnectOptions,
     saved: Option<&CloudWikiPreferences>,
     plan_known: bool,
+    contents: Option<&CloudContents>,
 ) -> Result<(), Stop> {
     let provider = draft.provider;
     if draft.region.is_none() {
@@ -556,7 +615,7 @@ fn confirm(
         return Ok(());
     }
     job.records.save_connecting(draft)?;
-    let text = confirmation_text(job, draft, organization, &region, saved)?;
+    let text = confirmation_text(job, draft, organization, &region, saved, contents)?;
     let choice = |label: &str, extra: Option<(&str, &str)>| Choice {
         label: label.to_owned(),
         command: Some({
@@ -608,12 +667,23 @@ fn confirm(
     Err(question("hive.cloud-confirmation-needed", text, choices))
 }
 
+/// The first line of the confirmation screen: what the user agrees to.
+fn purpose(job: &Job<'_>, name: &str) -> String {
+    match (job.join, job.language) {
+        (true, InterfaceLanguage::Ko) => format!("다른 컴퓨터가 쓰는 {name}의 Hive 지식을 이 컴퓨터에서도 쓸까요? 확인하기 전에는 아무것도 받거나 보내지 않습니다."),
+        (true, InterfaceLanguage::En) => format!("Use the Hive knowledge of your other computer in {name} here too? Nothing is received or sent before you confirm."),
+        (false, InterfaceLanguage::Ko) => format!("Hive 지식을 {name}에도 보관할까요? 확인하기 전에는 아무것도 만들거나 보내지 않습니다."),
+        (false, InterfaceLanguage::En) => format!("Keep a copy of your Hive knowledge in {name}? Nothing is created or sent before you confirm."),
+    }
+}
+
 fn confirmation_text(
     job: &Job<'_>,
     draft: &Connection,
     organization: &Organization,
     region: &str,
     saved: Option<&CloudWikiPreferences>,
+    contents: Option<&CloudContents>,
 ) -> Result<String, Stop> {
     let Counts {
         global,
@@ -624,13 +694,7 @@ fn confirmation_text(
     let provider = draft.provider;
     let name = provider.name();
     let ko = job.language == InterfaceLanguage::Ko;
-    let mut lines = vec![if ko {
-        format!(
-            "Hive 지식을 {name}에도 보관할까요? 확인하기 전에는 아무것도 만들거나 보내지 않습니다."
-        )
-    } else {
-        format!("Keep a copy of your Hive knowledge in {name}? Nothing is created or sent before you confirm.")
-    }];
+    let mut lines = vec![purpose(job, name)];
     lines.push(match (draft.project.is_some(), ko) {
         (true, true) => format!(
             "- 장소: 조직 {}에 이미 있는 프로젝트 `{PROJECT_NAME}`",
@@ -657,7 +721,20 @@ fn confirmation_text(
         (CloudProvider::Supabase, true) => format!("- 요금: Hive가 요금제를 읽을 수 없습니다. {SUPABASE_ORGANIZATIONS} 에서 이 조직에 `Free Plan`이 보이는지 확인해 주세요"),
         (CloudProvider::Supabase, false) => format!("- Price: Hive cannot read the plan. Please check on {SUPABASE_ORGANIZATIONS} that this organization shows `Free Plan`"),
     });
-    lines.push(if ko {
+    if let Some(contents) = contents {
+        let facts = join::describe(job, contents);
+        lines.push(if ko {
+            format!("- 받을 지식: {facts}")
+        } else {
+            format!("- Knowledge to receive: {facts}")
+        });
+    }
+    let joining = job.join;
+    lines.push(if joining && ko {
+        format!("- 이 컴퓨터의 지식: 전역 {global}개, 프로젝트 {projects}개, 이 가운데 기밀 표시 {confidential}개. 어떻게 합칠지는 다음 질문에서 선택")
+    } else if joining {
+        format!("- Knowledge on this computer: {global} global, {projects} from projects, {confidential} of them marked confidential. If there is any, the next question asks how to combine it")
+    } else if ko {
         format!("- 올릴 지식: 전역 {global}개, 프로젝트 {projects}개. 이 가운데 기밀 표시 {confidential}개도 함께 올림")
     } else {
         format!("- Knowledge to send: {global} global, {projects} from projects. This includes {confidential} marked confidential")
@@ -820,18 +897,51 @@ fn ask_foreign_project(job: &Job<'_>, provider: CloudProvider, target: &str) -> 
     question("hive.cloud-project-question", text.to_owned(), choices)
 }
 
-fn open_neon(job: &mut Job<'_>, draft: &Connection, target: &str) -> Result<Secret, Stop> {
+/// The owner's connection string of one Neon project. It is used at once and never stored.
+pub(super) fn neon_owner(job: &mut Job<'_>, target: &str) -> Result<Secret, Stop> {
     let provider = CloudProvider::Neon;
     let output = job.read(provider, &["connection-string", "--project-id", target])?;
-    let owner = official_cli::word(&output, "postgresql://")
+    official_cli::word(&output, "postgresql://")
         .or_else(|| official_cli::word(&output, "postgres://"))
-        .ok_or_else(|| job.cloud_problem(provider, CloudError::InvalidTarget))?;
+        .ok_or_else(|| job.cloud_problem(provider, CloudError::InvalidTarget))
+}
+
+/// The database holds no Hive tables and Hive did not create it.
+fn no_tables(
+    job: &Job<'_>,
+    draft: &Connection,
+    provider: CloudProvider,
+    target: &str,
+    join: bool,
+) -> Result<(), Stop> {
+    if join {
+        Err(join::not_found(job, provider, &[], 1))
+    } else if draft.own_project {
+        Ok(())
+    } else {
+        Err(ask_foreign_project(job, provider, target))
+    }
+}
+
+fn open_neon(
+    job: &mut Job<'_>,
+    draft: &Connection,
+    target: &str,
+    join: bool,
+) -> Result<Secret, Stop> {
+    let provider = CloudProvider::Neon;
+    let owner = neon_owner(job, target)?;
     let problem = |job: &Job<'_>, error| job.cloud_problem(provider, error);
-    let installed = job.world.neon_installed(&owner);
-    if !installed.map_err(|error| problem(job, error))? {
-        if !draft.own_project {
-            return Err(ask_foreign_project(job, provider, target));
-        }
+    let survey = job.world.neon_survey(&owner);
+    let outdated = if let Some(survey) = survey.map_err(|error| problem(job, error))? {
+        let supported = survey.probe.ensure_supported();
+        supported.map_err(|error| problem(job, error))?;
+        survey.outdated()
+    } else {
+        no_tables(job, draft, provider, target, join)?;
+        true
+    };
+    if outdated {
         let done = job.world.neon_install(&owner);
         done.map_err(|error| problem(job, error))?;
     }
@@ -839,7 +949,28 @@ fn open_neon(job: &mut Job<'_>, draft: &Connection, target: &str) -> Result<Secr
     key.map_err(|error| problem(job, error))
 }
 
-fn open_supabase(job: &mut Job<'_>, draft: &Connection, target: &str) -> Result<Secret, Stop> {
+/// The output with every key of one Supabase project. Only Hive reads it.
+pub(super) fn supabase_keys(job: &mut Job<'_>, target: &str) -> Result<Secret, Stop> {
+    let remote = format!("--remote={target}");
+    job.read(
+        CloudProvider::Supabase,
+        &[
+            "projects",
+            "api-keys",
+            &remote,
+            "--reveal",
+            "--output-format",
+            "json",
+        ],
+    )
+}
+
+fn open_supabase(
+    job: &mut Job<'_>,
+    draft: &Connection,
+    target: &str,
+    join: bool,
+) -> Result<Secret, Stop> {
     let provider = CloudProvider::Supabase;
     let mut ready = false;
     for attempt in 0..READY_TRIES {
@@ -865,24 +996,15 @@ fn open_supabase(job: &mut Job<'_>, draft: &Connection, target: &str) -> Result<
     if !ready {
         return Err(not_ready(job, provider));
     }
-    let remote = format!("--remote={target}");
-    let output = job.read(
-        provider,
-        &[
-            "projects",
-            "api-keys",
-            &remote,
-            "--reveal",
-            "--output-format",
-            "json",
-        ],
-    )?;
+    let output = supabase_keys(job, target)?;
     let key = official_cli::word(&output, "sb_secret_").ok_or_else(|| not_ready(job, provider))?;
     if probe(job, provider, target, &key, draft, 1)? {
-        return Ok(key);
-    }
-    if !draft.own_project {
-        return Err(ask_foreign_project(job, provider, target));
+        if !lacks_list(job, target, &key, draft) {
+            return Ok(key);
+        }
+        // Tables from before the list of computers: installing again adds it.
+    } else {
+        no_tables(job, draft, provider, target, join)?;
     }
     let mut file = tempfile::Builder::new()
         .prefix("hive-cloud-")
@@ -903,6 +1025,21 @@ fn open_supabase(job: &mut Job<'_>, draft: &Connection, target: &str) -> Result<
     } else {
         Err(not_ready(job, provider))
     }
+}
+
+/// Whether the Supabase tables come from a Hive that kept no list of computers. Those of a
+/// newer Hive stay as they are.
+fn lacks_list(job: &mut Job<'_>, target: &str, key: &Secret, draft: &Connection) -> bool {
+    let key = Secret::new(key.expose().to_owned());
+    let opened = job
+        .world
+        .open(CloudProvider::Supabase, target, key, &draft.computer_id);
+    opened.is_ok_and(|mut store| {
+        store
+            .probe()
+            .is_ok_and(|probe| probe.schema_version <= CLOUD_SCHEMA_VERSION)
+            && store.contents() == Err(CloudError::NotInstalled)
+    })
 }
 
 /// Whether the database answers with Hive's tables. Tries again while a new project, user or
@@ -950,12 +1087,20 @@ fn probe(
     }
 }
 
-fn open_mongodb(job: &mut Job<'_>, draft: &Connection, target: &str) -> Result<Secret, Stop> {
+fn open_mongodb(
+    job: &mut Job<'_>,
+    draft: &Connection,
+    target: &str,
+    join: bool,
+) -> Result<Secret, Stop> {
     let provider = CloudProvider::Mongodb;
     let (output, list) = clusters(job, target)?;
     let judgement = judge_atlas_project(output.expose(), target);
     refuse_costs(job, draft, &judgement)?;
     if !list.iter().any(|cluster| cluster.name == PROJECT_NAME) {
+        if join {
+            return Err(join::not_found(job, provider, &[], 1));
+        }
         if !list.is_empty() || !draft.own_project {
             // Atlas allows one free cluster per project, and this one is not Hive's.
             if !list.is_empty() {
@@ -970,12 +1115,14 @@ fn open_mongodb(job: &mut Job<'_>, draft: &Connection, target: &str) -> Result<S
         }
     }
     let host = ready_cluster(job, draft, target)?;
-    job.allow_address(target, draft.address, "connect --provider mongodb")?;
+    job.allow_address(target, draft.address, AddressFor::Connecting)?;
     let key = atlas_user(job, draft, target, &host)?;
     if !probe(job, provider, target, &key, draft, READY_TRIES)? {
-        if !draft.own_project {
-            return Err(ask_foreign_project(job, provider, target));
+        if join {
+            // Only a database user can see that nothing is here, so it was created for nothing.
+            let _ = remove_atlas_user(job, target, &draft.computer_id);
         }
+        no_tables(job, draft, provider, target, join)?;
         let done = job.world.mongodb_install(&key, &draft.computer_id);
         done.map_err(|error| job.cloud_problem(provider, error))?;
     }
@@ -1059,8 +1206,14 @@ fn finish(
     kept.map_err(|error| job.key_problem(error))?;
     connection.plan_checked_on = Some(job.today.clone());
     connection.plan_allowed_on = Some(job.today.clone());
-    job.records.save_connection(&connection)?;
     let cloud = CloudWikiPreferences { provider, target };
+    if saved.as_ref() != Some(&cloud) {
+        // Taken over from another place of the same service, or left by an older attempt.
+        connection.last_sync_on = None;
+        connection.waiting = 0;
+        connection.used_bytes = None;
+    }
+    job.records.save_connection(&connection)?;
     let changed_paths =
         set_cloud_wiki(job.user_root, Some(cloud.clone())).map_err(WikiError::Conflict)?;
     job.records.end_connecting()?;
@@ -1077,5 +1230,6 @@ fn finish(
         connection,
         cloud,
         changed_paths,
+        new: true,
     })
 }

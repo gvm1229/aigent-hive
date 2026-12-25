@@ -45,6 +45,13 @@ impl From<WikiError> for Stop {
     }
 }
 
+/// The command that goes on once the user answered about an internet address.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum AddressFor {
+    Connecting,
+    Sync,
+}
+
 pub(super) struct Job<'a> {
     pub(super) user_root: &'a Path,
     /// `--user-root` as given, repeated in every command Hive suggests.
@@ -52,6 +59,8 @@ pub(super) struct Job<'a> {
     pub(super) language: InterfaceLanguage,
     pub(super) today: String,
     pub(super) records: Records,
+    /// The command is `hive setup --join`, so every suggested command goes on with it.
+    pub(super) join: bool,
     pub(super) world: &'a mut dyn World,
 }
 
@@ -65,7 +74,16 @@ impl Job<'_> {
 
     /// A complete command to run next.
     pub(super) fn command(&self, action: &str, options: &[(&str, &str)]) -> String {
-        let mut text = format!("hive knowledge cloud {action}");
+        self.with_options(format!("hive knowledge cloud {action}"), options)
+    }
+
+    /// `answer` is a service or one of the other answers of the first setup question.
+    pub(super) fn join_command(&self, answer: &str, options: &[(&str, &str)]) -> String {
+        let text = format!("hive setup --join {answer}");
+        self.with_options(text.trim_end().to_owned(), options)
+    }
+
+    fn with_options(&self, mut text: String, options: &[(&str, &str)]) -> String {
         for (name, value) in options {
             let _ = write!(text, " {name} {value}");
         }
@@ -80,6 +98,9 @@ impl Job<'_> {
         provider: CloudProvider,
         options: &[(&str, &str)],
     ) -> String {
+        if self.join {
+            return self.join_command(provider.as_str(), options);
+        }
         let mut all = vec![("--provider", provider.as_str())];
         all.extend_from_slice(options);
         self.command("connect", &all)
@@ -242,8 +263,8 @@ impl Job<'_> {
         let ko = self.language == InterfaceLanguage::Ko;
         let name = provider.name();
         let why = match (error, ko) {
-            (CloudError::Unauthorized, true) => format!("{name}이(가) 이 컴퓨터의 접속 정보를 받지 않습니다. `hive knowledge cloud disconnect` 뒤 다시 연결하세요."),
-            (CloudError::Unauthorized, false) => format!("{name} does not accept the key of this computer. Run `hive knowledge cloud disconnect`, then connect again."),
+            (CloudError::Unauthorized, true) => format!("{name}이(가) 이 컴퓨터의 접속 정보를 받지 않습니다. 다른 컴퓨터에서 이 컴퓨터를 뺐거나 key를 바꿨을 수 있습니다. 계속 쓰려면 `{}`로 다시 연결하세요.", self.connect_command(provider, &[])),
+            (CloudError::Unauthorized, false) => format!("{name} does not accept the key of this computer. Another computer may have removed this one or replaced the key. To go on using it, connect again with `{}`.", self.connect_command(provider, &[])),
             (CloudError::RateLimited(Some(seconds)), true) => format!("{name}에 요청이 몰렸습니다. {seconds}초 뒤에 다시 실행하세요."),
             (CloudError::RateLimited(Some(seconds)), false) => format!("{name} got too many requests. Try again in {seconds} seconds."),
             (CloudError::RateLimited(None), true) => format!("{name}에 요청이 몰렸습니다. 잠시 뒤에 다시 실행하세요."),
@@ -292,7 +313,7 @@ impl Job<'_> {
         &mut self,
         project: &str,
         answer: Option<AddressAnswer>,
-        action: &str,
+        action: AddressFor,
     ) -> Result<bool, Stop> {
         let provider = CloudProvider::Mongodb;
         let address = self
@@ -362,7 +383,12 @@ impl Job<'_> {
             AccessStep::Ask => {
                 let choice = |label: &str, value: &str| Choice {
                     label: label.to_owned(),
-                    command: Some(self.command(action, &[("--address", value)])),
+                    command: Some(match action {
+                        AddressFor::Connecting => {
+                            self.connect_command(provider, &[("--address", value)])
+                        }
+                        AddressFor::Sync => self.command("sync", &[("--address", value)]),
+                    }),
                 };
                 let choices = vec![
                     choice(

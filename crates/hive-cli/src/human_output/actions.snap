@@ -602,6 +602,10 @@ DisconnectCloudKnowledge
 ko: 지식 클라우드 연결 해제 처리 완료.
 en: Success. Knowledge cloud disconnection processed.
 
+ManageCloudComputers
+ko: 클라우드를 함께 쓰는 컴퓨터 관리 완료.
+en: Success. Computers of the knowledge cloud managed.
+
 MapKnowledgeCollection
 ko: 지식 모음 연결 처리 완료.
 en: Success. Knowledge collection mapped.
