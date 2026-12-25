@@ -366,11 +366,29 @@ pub(super) fn finish_monitor(
     answers: &[u8],
     progress: &SetupProgress,
 ) -> Result<Option<serde_json::Value>, SetupError> {
+    finish_monitor_using(
+        root,
+        answers,
+        progress,
+        crate::usage_monitor::resume_after_setup,
+    )
+}
+
+/// `Some(report)` means every other step finished but the monitor stayed unverified. Settings
+/// and host files are already in place, so a monitor that does not come back is a notice and
+/// never a failed update (OV170-345).
+fn finish_monitor_using(
+    root: &Path,
+    answers: &[u8],
+    progress: &SetupProgress,
+    resume: impl FnOnce(&Path, &str) -> Result<serde_json::Value, crate::run::AdapterError>,
+) -> Result<Option<serde_json::Value>, SetupError> {
     super::monitor_stop::verify_finished(root, progress)?;
     let Some(binding) = &progress.legacy_migration else {
         return super::monitor_start::finish(root, answers, progress);
     };
     let config = user_setup::parse_and_validate_config(answers)?;
+    let mut report = None;
     if binding.monitor_choice.enabled
         && config
             .usage_monitor
@@ -378,10 +396,13 @@ pub(super) fn finish_monitor(
             .as_ref()
             .is_some_and(|policy| policy.monitor_enabled && policy.midway.enabled)
     {
-        crate::usage_monitor::resume_after_setup(root, &progress.operation_id)
-            .map_err(|failure| SetupError::Verification(failure.message().into()))?;
+        if let Err(failure) = resume(root, &progress.operation_id) {
+            // The prior monitor, if it can run, is replaced by the next command's refresh.
+            restore_monitor(root, answers, progress, false);
+            report = Some(super::monitor_start::not_resumed(&failure));
+        }
     }
-    super::monitor_start::finish(root, answers, progress)
+    Ok(super::monitor_start::finish(root, answers, progress)?.or(report))
 }
 
 pub(super) fn apply(
@@ -601,6 +622,61 @@ mod tests {
                     raw
                 );
             }
+        }
+    }
+
+    fn keep_the_running_monitor(progress: &mut Conversation) -> Vec<u8> {
+        progress
+            .record
+            .legacy_migration
+            .as_mut()
+            .unwrap()
+            .monitor_choice = crate::usage_monitor::SavedMonitorChoice {
+            enabled: true,
+            configured: true,
+            config_digest: hive_core::sha256_digest(b"monitor fixture"),
+        };
+        progress.answers["usage_monitor"]["monitor_enabled"] = json!(true);
+        progress.answers["usage_monitor"]["midway"]["enabled"] = json!(true);
+        serde_json::to_vec(&progress.answers).unwrap()
+    }
+
+    /// OV170-345: the update's own step, through the exact order that used to fail it.
+    #[test]
+    fn a_refresh_that_cuts_in_does_not_fail_the_update_step() {
+        let (_root, _store, mut progress, _raw) = fixture(7);
+        let answers = keep_the_running_monitor(&mut progress);
+        let monitor = crate::usage_monitor::paused_root(&progress.operation_id);
+        let report = finish_monitor_using(
+            monitor.path(),
+            &answers,
+            &progress.record,
+            crate::usage_monitor::resume_through_a_cut_in,
+        )
+        .unwrap();
+        assert_eq!(report, None, "the monitor is on, nothing to report");
+        assert!(crate::usage_monitor::monitor_is_on(monitor.path()));
+    }
+
+    /// OV170-345: every monitor failure after the files are in place is a notice.
+    #[test]
+    fn a_monitor_that_does_not_come_back_is_a_notice_and_not_a_failed_update() {
+        use crate::run::AdapterError;
+        for failure in [
+            AdapterError::Conflict("busy".into()),
+            AdapterError::Safety("changed".into()),
+            AdapterError::Internal("scheduler".into()),
+        ] {
+            let (root, _store, mut progress, _raw) = fixture(7);
+            let answers = keep_the_running_monitor(&mut progress);
+            let detail = failure.message().to_owned();
+            let report =
+                finish_monitor_using(root.path(), &answers, &progress.record, |_, _| Err(failure))
+                    .unwrap()
+                    .expect("the notice");
+            assert_eq!(report["runtime_verification"], "unverified");
+            assert_eq!(report["detail"], detail);
+            assert_eq!(report["retry_command"], "hive update");
         }
     }
 

@@ -266,12 +266,15 @@ pub(crate) fn inspect_saved_choice_or_reset(
     ),
     AdapterError,
 > {
+    let root = PinnedTarget::open_usage(user_root)?;
+    // OV170-345: a refresh halfway through its swap saves the monitor as off for a moment. Wait
+    // for it, so that moment is never read as the user's choice.
+    let settled = upgrade::past_races(|| existing_lock(&root, "control.lock")).ok();
     let failure = match inspect_setup_choice(user_root) {
         Ok(choice) => return Ok((choice, Vec::new())),
         Err(failure) => failure,
     };
-    let root = PinnedTarget::open_usage(user_root)?;
-    let Ok(_control) = lock(&root, "control.lock") else {
+    let Some(_control) = settled.or_else(|| lock(&root, "control.lock").ok()) else {
         return Err(failure);
     };
     if let Ok(choice) = inspect_setup_choice(user_root) {
@@ -326,17 +329,20 @@ pub(crate) fn quiesce_for_setup(
     operation_id: &str,
 ) -> Result<transition::StoppedReader, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
-    transition::quiesce_operation(
-        &root,
-        platform::call,
-        Duration::from_secs(15),
-        Some(&choice.config_digest),
-        Some(operation_id),
-    )
+    upgrade::past_races(|| {
+        transition::quiesce_operation(
+            &root,
+            platform::call,
+            Duration::from_secs(15),
+            Some(&choice.config_digest),
+            Some(operation_id),
+        )
+    })
 }
 
 pub(crate) fn verify_stopped_for_setup(user_root: &Path) -> Result<(), AdapterError> {
-    transition::verify_stopped(&PinnedTarget::open_usage(user_root)?)
+    let root = PinnedTarget::open_usage(user_root)?;
+    upgrade::past_races(|| transition::verify_stopped(&root))
 }
 
 pub(crate) fn quiesce_for_uninstall(
@@ -737,6 +743,10 @@ pub(crate) fn setup_activation_preview(root: &Path) -> Result<Value, AdapterErro
     preview(root)
 }
 
+/// A monitor stopped by a setup and another command's refresh in the way (OV170-345).
+#[cfg(test)]
+pub(crate) use upgrade::tests::{monitor_is_on, paused_root, resume_through_a_cut_in};
+
 /// Setup reads the adapter's own timeout source, never a copy of its text.
 pub(crate) fn is_inspect_task_timeout(failure: &AdapterError) -> bool {
     platform::is_timeout(failure, "inspect-task")
@@ -749,7 +759,8 @@ pub(crate) fn adapter_timeout(operation: &str) -> AdapterError {
 }
 
 pub(crate) fn activate_after_setup(root: &Path, approval: &str) -> Result<Value, AdapterError> {
-    enable(&PinnedTarget::open_usage(root)?, approval)
+    let root = PinnedTarget::open_usage(root)?;
+    upgrade::past_races(|| enable(&root, approval))
 }
 fn preview_bound(
     pinned: &PinnedTarget,

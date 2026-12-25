@@ -826,6 +826,16 @@ fn finish_result<R: BufRead, W: Write>(
             InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 사용량 모니터 선택을 보존했으며 선택 질문은 보류했습니다."},
             InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Your usage monitor choice was kept; optional questions remain."},
         }.into();
+        if result
+            .data
+            .as_ref()
+            .is_some_and(|data| data["monitor_activation"]["runtime_verification"] == "unverified")
+        {
+            result.message.push_str(match terminal.language {
+                InterfaceLanguage::Ko => " 사용량 모니터가 다시 켜졌는지는 확인하지 못했습니다. 확인: `hive usage monitor status`",
+                InterfaceLanguage::En => " Hive could not confirm that the usage monitor is running again. Check: `hive usage monitor status`",
+            });
+        }
         if saved.backup.mode.is_none() {
             // OV170-189: no terminal answered the one-time backup question; it waits. Only a
             // flag, so the machine result stays within its 8 KiB budget.
@@ -947,7 +957,7 @@ fn preserve_draft(
         user_root: root.to_owned(),
         root_cap: cap,
     };
-    let applied = if let Ok(validated) = user_setup::execute_answers(
+    let mut applied = if let Ok(validated) = user_setup::execute_answers(
         &arguments,
         existing,
         user_setup::SetupBase::Expected(Some(existing)),
@@ -964,8 +974,13 @@ fn preserve_draft(
         user_setup::execute_answers(&arguments, existing, user_setup::SetupBase::Current)?;
         applied
     };
-    crate::usage_monitor::upgrade_existing(root)
-        .map_err(|failure| SetupError::Verification(failure.message().into()))?;
+    // OV170-345: settings and host files are in place; a monitor that is not is only a notice.
+    if let Err(failure) = crate::usage_monitor::upgrade_existing(root) {
+        super::monitor_start::report_unverified(
+            &mut applied,
+            Some(super::monitor_start::not_resumed(&failure)),
+        );
+    }
     Ok(applied)
 }
 

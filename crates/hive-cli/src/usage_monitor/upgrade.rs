@@ -17,7 +17,62 @@ pub(super) const JOURNAL: &str = ".hive/runtime/usage-monitor/upgrade.json";
 
 pub(crate) fn upgrade_existing(user_root: &Path) -> Result<Option<Value>, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
-    upgrade_existing_with(&root, platform::call, await_ready, require_supported_os)
+    past_races(|| upgrade_existing_with(&root, platform::call, await_ready, require_supported_os))
+}
+
+/// Another Hive command changed the monitor records between two steps of this one. Nothing is
+/// wrong with the monitor: reading the records again tells what stands now.
+const CHANGED_BEFORE_UPDATE: &str = "monitor or policy changed before update";
+const CHANGED_DURING_UPDATE: &str =
+    "monitor choice changed during update; no automatic reactivation";
+const CHANGED_DURING_CHECK: &str =
+    "monitor selection changed during readiness check; changes preserved";
+
+/// How long an update or setup keeps trying while other commands hold or rewrite the records.
+const RACE_WAIT: Duration = Duration::from_secs(15);
+const RACE_PAUSE: Duration = Duration::from_millis(50);
+/// Left of an older updater's deadline, so its worker can still report a finished setup.
+const REPORT_RESERVE: Duration = Duration::from_secs(5);
+
+fn lost_a_race(failure: &AdapterError) -> bool {
+    match failure {
+        AdapterError::Conflict(_) => true,
+        AdapterError::Safety(reason) => [
+            CHANGED_BEFORE_UPDATE,
+            CHANGED_DURING_UPDATE,
+            CHANGED_DURING_CHECK,
+        ]
+        .contains(&reason.as_str()),
+        _ => false,
+    }
+}
+
+/// `requested`, cut to what an older updater's deadline leaves after the report.
+fn within_deadline(requested: Duration) -> Duration {
+    crate::user_setup::command_timeout(requested + REPORT_RESERVE).saturating_sub(REPORT_RESERVE)
+}
+
+/// OV170-345: run one monitor step again after it lost a race against another Hive command.
+///
+/// Every try reads the records from the start, so a choice the user made meanwhile is seen and
+/// kept. At least one more try follows a long step: a readiness check alone can outlast the wait.
+pub(super) fn past_races<T>(
+    mut step: impl FnMut() -> Result<T, AdapterError>,
+) -> Result<T, AdapterError> {
+    let began = Instant::now();
+    let budget = within_deadline(RACE_WAIT);
+    let mut tries = 0_u32;
+    loop {
+        tries += 1;
+        match step() {
+            Err(failure) if lost_a_race(&failure) && (tries < 2 || began.elapsed() < budget) => {
+                #[cfg(test)]
+                tests::between_tries();
+                thread::sleep(RACE_PAUSE);
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 fn upgrade_existing_with(
@@ -368,7 +423,91 @@ pub(crate) fn resume_after_setup(
     resume_with(&root, operation_id, &platform::call, &await_ready)
 }
 
+/// What stands when a setup returns to the monitor it stopped.
+enum Standing {
+    /// OV170-068: a failed run already restarted the exact prior monitor.
+    PriorRestarted,
+    /// Still off, as this setup left it.
+    Paused,
+    /// This setup already turned the new monitor on; only its record is unfinished.
+    SavedByThisSetup {
+        stopped: Value,
+        current: Configuration,
+        prior: Value,
+    },
+    /// OV170-345: another command turned the monitor of this version on meanwhile.
+    AlreadyOn {
+        stopped: Value,
+        current: Configuration,
+    },
+}
+
+/// Read under the control lock: a refresh that is halfway keeps that lock, and its paused copy
+/// must not look like a changed choice.
+///
+/// Whoever wants the monitor different leaves a trace that refuses here: turning it off rewrites
+/// the stop record without this operation, and an edited or foreign configuration is no verified
+/// Hive selection of this version.
+fn standing(root: &PinnedTarget, operation_id: &str) -> Result<Standing, AdapterError> {
+    let _control = lock(root, "control.lock")?;
+    let stopped: Value = load(root, super::transition::JOURNAL)?
+        .ok_or_else(|| error("setup monitor stop record is missing"))?;
+    let bytes = root.read_required(Path::new(CONFIG), 65536)?;
+    if stopped["operation_id"] != operation_id || stopped["phase"] != "complete" {
+        return Err(error("monitor choice changed after setup paused it"));
+    }
+    let digest = sha256_digest(&bytes);
+    if stopped["restore"]["restored"] == "prior" && stopped["before_digest"] == digest.as_str() {
+        return Ok(Standing::PriorRestarted);
+    }
+    if stopped["after_digest"] == digest
+        || super::transition::setup_pause(root)? == Some(super::transition::Pause::Moved)
+    {
+        return Ok(Standing::Paused);
+    }
+    let current: Configuration =
+        serde_json::from_slice(&bytes).map_err(|_| error("invalid monitor configuration"))?;
+    if let Some(prior) = load::<Value>(root, JOURNAL)? {
+        if prior["setup_operation"] == operation_id
+            && matches!(
+                prior["phase"].as_str(),
+                Some("complete" | "checking" | "incomplete")
+            )
+            && prior["to"]
+                == serde_json::to_value(&current)
+                    .map_err(|_| error("invalid monitor configuration"))?
+        {
+            return Ok(Standing::SavedByThisSetup {
+                stopped,
+                current,
+                prior,
+            });
+        }
+    }
+    if current.version == program_version()
+        && matches!(super::transition::selection(root), Ok(Some(true)))
+    {
+        return Ok(Standing::AlreadyOn { stopped, current });
+    }
+    Err(error(
+        "monitor changed after setup; no automatic reactivation",
+    ))
+}
+
 fn resume_with<C, R>(
+    root: &PinnedTarget,
+    operation_id: &str,
+    call: &C,
+    ready: &R,
+) -> Result<Value, AdapterError>
+where
+    C: Fn(&Value, Duration) -> Result<Value, AdapterError>,
+    R: Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
+{
+    past_races(|| resume_once(root, operation_id, call, ready))
+}
+
+fn resume_once<C, R>(
     root: &PinnedTarget,
     operation_id: &str,
     call: &C,
@@ -381,50 +520,44 @@ where
     if policy_disables_monitor(root)? {
         return super::transition::disable(root, call, Duration::from_secs(15));
     }
-    let stopped: Value = load(root, super::transition::JOURNAL)?
-        .ok_or_else(|| error("setup monitor stop record is missing"))?;
-    let bytes = root.read_required(Path::new(CONFIG), 65536)?;
-    if stopped["operation_id"] != operation_id || stopped["phase"] != "complete" {
-        return Err(error("monitor choice changed after setup paused it"));
-    }
-    let digest = sha256_digest(&bytes);
-    if stopped["restore"]["restored"] == "prior" && stopped["before_digest"] == digest.as_str() {
-        // OV170-068: a failed run already restarted the exact prior monitor. Upgrade it like
-        // any running monitor; its saved choice is the original one again.
-        require_supported_os()?;
-        return upgrade_with_choice(root, call, ready, None);
-    }
-    if stopped["after_digest"] != digest
-        && super::transition::setup_pause(root)? != Some(super::transition::Pause::Moved)
-    {
-        let prior: Value =
-            load(root, JOURNAL)?.ok_or_else(|| error("monitor changed after setup"))?;
-        let current: Configuration =
-            serde_json::from_slice(&bytes).map_err(|_| error("invalid monitor configuration"))?;
-        if prior["setup_operation"] == operation_id
-            && matches!(
-                prior["phase"].as_str(),
-                Some("complete" | "checking" | "incomplete")
-            )
-            && prior["to"]
-                == serde_json::to_value(&current)
-                    .map_err(|_| error("invalid monitor configuration"))?
-        {
-            return finish_saved_setup_upgrade(
-                root,
-                operation_id,
-                &stopped,
-                &current,
-                &prior,
-                ready,
-            );
+    match standing(root, operation_id)? {
+        Standing::PriorRestarted => {
+            // Upgrade it like any running monitor; its saved choice is the original one again.
+            require_supported_os()?;
+            upgrade_with_choice(root, call, ready, None)
         }
-        return Err(error(
-            "monitor changed after setup; no automatic reactivation",
-        ));
+        Standing::Paused => {
+            require_supported_os()?;
+            upgrade_with_choice(root, call, ready, Some(operation_id))
+        }
+        Standing::SavedByThisSetup {
+            stopped,
+            current,
+            prior,
+        } => finish_saved_setup_upgrade(root, operation_id, &stopped, &current, &prior, ready),
+        Standing::AlreadyOn { stopped, current } => {
+            confirm_already_on(root, &stopped, &current, ready)
+        }
     }
-    require_supported_os()?;
-    upgrade_with_choice(root, call, ready, Some(operation_id))
+}
+
+/// Another command turned the monitor on: only make sure it runs, and that nobody changed the
+/// choice during the check.
+fn confirm_already_on(
+    root: &PinnedTarget,
+    stopped: &Value,
+    current: &Configuration,
+    ready: impl FnOnce(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
+) -> Result<Value, AdapterError> {
+    let health = ready(root, current)?;
+    let _control = lock(root, "control.lock")?;
+    if policy_disables_monitor(root)?
+        || load::<Configuration>(root, CONFIG)?.as_ref() != Some(current)
+        || load::<Value>(root, super::transition::JOURNAL)?.as_ref() != Some(stopped)
+    {
+        return Err(error(CHANGED_DURING_CHECK));
+    }
+    Ok(health)
 }
 
 /// OV170-068: best effort after a setup that paused the monitor failed later.
@@ -505,7 +638,7 @@ where
             Err(failure) => new_error = json!(failure.message()),
         }
     }
-    let outcome = match restart_prior(root, &stopped, call) {
+    let outcome = match past_races(|| restart_prior(root, &stopped, call)) {
         Ok(version) => json!({"attempted":true,"state":"started","restored":"prior",
             "version":version,"health":"not-verified","new_monitor_error":new_error}),
         Err(failure) => json!({"attempted":true,"state":"stopped","restored":false,
@@ -634,9 +767,7 @@ fn finish_saved_setup_upgrade(
         || upgrade != *prior
         || prior["setup_operation"] != operation_id
     {
-        return Err(error(
-            "monitor selection changed during readiness check; changes preserved",
-        ));
+        return Err(error(CHANGED_DURING_CHECK));
     }
     if prior["phase"] != "complete" {
         let mut complete = prior.clone();
@@ -797,7 +928,7 @@ fn verify_upgrade_inputs(
     let current: Configuration =
         load(root, CONFIG)?.ok_or_else(|| error("monitor changed before update"))?;
     if super::serialize(&current)? != super::serialize(old)? || policy_disables_monitor(root)? {
-        return Err(error("monitor or policy changed before update"));
+        return Err(error(CHANGED_BEFORE_UPDATE));
     }
     if let Some(id) = setup_operation {
         let stopped: Value = load(root, super::transition::JOURNAL)?
@@ -899,14 +1030,12 @@ pub(super) fn await_ready(
     expected: &Configuration,
 ) -> Result<Value, AdapterError> {
     let began = Instant::now();
-    let budget = crate::user_setup::command_timeout(Duration::from_secs(70));
+    let budget = within_deadline(Duration::from_secs(70));
     while began.elapsed() < budget {
         let config: Configuration =
             load(root, CONFIG)?.ok_or_else(|| error("monitor update configuration missing"))?;
         if !config.enabled || config.executable_digest != expected.executable_digest {
-            return Err(error(
-                "monitor choice changed during update; no automatic reactivation",
-            ));
+            return Err(error(CHANGED_DURING_UPDATE));
         }
         if let Some(health) = readiness(&monitor_status(root)?) {
             return Ok(health);
@@ -941,10 +1070,66 @@ fn readiness(status: &Value) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::{MonitorState, STATE};
     use super::*;
     use std::cell::RefCell;
+
+    thread_local! {
+        /// What another command does between two tries of a step that lost a race.
+        static CUT_IN: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn between_tries() {
+        if let Some(cut_in) = CUT_IN.with(RefCell::take) {
+            cut_in();
+        }
+    }
+
+    /// Another command's refresh that passed its version check before the setup finished.
+    fn cut_in_with_a_refresh(path: &Path) {
+        let path = path.to_owned();
+        CUT_IN.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                let root = PinnedTarget::open_usage(&path).unwrap();
+                let result = upgrade_with(&root, native_ok, |_, _| Ok(json!({}))).unwrap();
+                assert_eq!(result["enabled"], true);
+                let journal: Value = load(&root, JOURNAL).unwrap().unwrap();
+                assert!(
+                    journal["setup_operation"].is_null(),
+                    "the record is the refresh's"
+                );
+            })));
+        });
+    }
+
+    /// The order of OV170-345: the setup turns the monitor on and ends with a conflict, a refresh
+    /// takes the record over, and the setup tries again.
+    pub(crate) fn resume_through_a_cut_in(
+        path: &Path,
+        operation_id: &str,
+    ) -> Result<Value, AdapterError> {
+        let root = PinnedTarget::open_usage(path)?;
+        cut_in_with_a_refresh(path);
+        let first = std::cell::Cell::new(true);
+        let outcome = resume_with(&root, operation_id, &native_ok, &|root, next| {
+            assert!(next.enabled && enabled(root));
+            if first.replace(false) {
+                return Err(AdapterError::Conflict("runtime records changed".into()));
+            }
+            Ok(json!({"controller_verified":true}))
+        });
+        assert!(CUT_IN.with(RefCell::take).is_none(), "the refresh cut in");
+        outcome
+    }
+
+    pub(crate) fn paused_root(operation_id: &str) -> tempfile::TempDir {
+        paused_by_setup(operation_id).0
+    }
+
+    pub(crate) fn monitor_is_on(path: &Path) -> bool {
+        enabled(&PinnedTarget::open_usage(path).unwrap())
+    }
 
     fn restore_owned_launcher(config: &mut Configuration) {
         // Keep the saved argument spelling, including legitimate Windows short paths.
@@ -2328,6 +2513,165 @@ mod tests {
                 .unwrap();
             assert!(!enabled(&root));
         }
+    }
+
+    /// OV170-345: a refresh that takes the record over after the setup turned the monitor on.
+    #[test]
+    fn a_refresh_that_cuts_in_after_the_restart_is_no_changed_choice() {
+        let (directory, root, _old) = paused_by_setup("setup-c1");
+        let health = resume_through_a_cut_in(directory.path(), "setup-c1").unwrap();
+        assert_eq!(health["controller_verified"], true);
+        assert!(enabled(&root));
+
+        // The same order when the setup process ended in between and a later one continues.
+        let (_directory, root, _old) = paused_by_setup("setup-c2");
+        assert!(
+            resume_with(&root, "setup-c2", &native_ok, &|_, _| Err(error(
+                "not ready in time"
+            )))
+            .is_err()
+        );
+        upgrade_with(&root, native_ok, |_, _| Ok(json!({}))).unwrap();
+        let config = root.read_required(Path::new(CONFIG), 65536).unwrap();
+        resume_with(
+            &root,
+            "setup-c2",
+            &|_: &Value, _: Duration| -> Result<Value, AdapterError> {
+                panic!("already on: no scheduler change")
+            },
+            &|_, _| Ok(json!({})),
+        )
+        .unwrap();
+        assert_eq!(
+            root.read_required(Path::new(CONFIG), 65536).unwrap(),
+            config
+        );
+    }
+
+    /// OV170-345: the same order, but someone really changed the monitor: never overwritten.
+    #[test]
+    fn a_choice_somebody_changed_after_the_restart_is_kept_and_refused() {
+        type Change = fn(&PinnedTarget);
+        let changes: [(&str, Change); 4] = [
+            ("turned off by the user", |root| {
+                super::super::transition::disable(root, native_ok, Duration::ZERO).unwrap();
+            }),
+            ("another task", |root| {
+                let mut config: Configuration = load(root, CONFIG).unwrap().unwrap();
+                config.task_name = "foreign-task".into();
+                write(root, CONFIG, &config).unwrap();
+            }),
+            ("another executable", |root| {
+                let mut config: Configuration = load(root, CONFIG).unwrap().unwrap();
+                config.executable_digest = sha256_digest(b"foreign program");
+                write(root, CONFIG, &config).unwrap();
+            }),
+            ("another version", |root| {
+                let mut config: Configuration = load(root, CONFIG).unwrap().unwrap();
+                config.version = "99.0.0".into();
+                write(root, CONFIG, &config).unwrap();
+            }),
+        ];
+        for (name, change) in changes {
+            // `during`: the change lands while the readiness check of an accepted monitor runs.
+            for during in [false, true] {
+                let (_directory, root, _old) = paused_by_setup("setup-c3");
+                upgrade_with_choice(&root, native_ok, |_, _| Ok(json!({})), Some("setup-c3"))
+                    .unwrap();
+                upgrade_with(&root, native_ok, |_, _| Ok(json!({}))).unwrap();
+                if !during {
+                    change(&root);
+                }
+                let outcome = resume_with(
+                    &root,
+                    "setup-c3",
+                    &|_: &Value, _: Duration| -> Result<Value, AdapterError> {
+                        panic!("{name}: no scheduler change")
+                    },
+                    &|root, _| {
+                        assert!(during, "{name}: refused before any check");
+                        change(root);
+                        Ok(json!({}))
+                    },
+                );
+                assert!(
+                    matches!(outcome, Err(AdapterError::Safety(_))),
+                    "{name}, during: {during}"
+                );
+                // Only the change itself is there: applying it again alters nothing but a stop time.
+                let kept: Configuration = load(&root, CONFIG).unwrap().unwrap();
+                change(&root);
+                assert_eq!(
+                    load::<Configuration>(&root, CONFIG).unwrap().unwrap(),
+                    kept,
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    /// OV170-345: a refresh between the preview of a setup and its stop keeps the same choice.
+    #[test]
+    fn a_refresh_between_the_preview_and_the_stop_is_the_same_choice() {
+        let stop = |root: &PinnedTarget, previewed: &str| {
+            super::super::transition::quiesce_operation(
+                root,
+                native_ok,
+                Duration::ZERO,
+                Some(previewed),
+                Some("setup-c5"),
+            )
+            .map(drop)
+        };
+        for edited in [false, true] {
+            let (directory, root, _old) = paused_by_setup("setup-c4");
+            resume_with(&root, "setup-c4", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+            let mut old: Configuration = load(&root, CONFIG).unwrap().unwrap();
+            old.version = "0.16.1".into();
+            write(&root, CONFIG, &old).unwrap();
+            let previewed = sha256_digest(&root.read_required(Path::new(CONFIG), 65536).unwrap());
+            upgrade_with(&root, native_ok, |_, _| Ok(json!({}))).unwrap();
+            if edited {
+                let mut config: Configuration = load(&root, CONFIG).unwrap().unwrap();
+                config.version = "0.16.0".into();
+                write(&root, CONFIG, &config).unwrap();
+                assert!(stop(&root, &previewed).is_err());
+                assert!(enabled(&root), "an edit no refresh recorded is preserved");
+                continue;
+            }
+            stop(&root, &previewed).unwrap();
+            assert!(!enabled(&root));
+            assert!(
+                super::super::setup_stop_recorded(directory.path(), "setup-c5", &previewed)
+                    .unwrap()
+            );
+            resume_with(&root, "setup-c5", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+            assert!(enabled(&root));
+        }
+    }
+
+    /// OV170-345: the moment a refresh saves the monitor as off is not the user's choice.
+    #[test]
+    fn a_setup_waits_for_a_refresh_that_is_halfway() {
+        let (directory, root, _old) = paused_by_setup("setup-c6");
+        resume_with(&root, "setup-c6", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+        let running: Configuration = load(&root, CONFIG).unwrap().unwrap();
+        let control = lock(&root, "control.lock").unwrap();
+        let mut paused = running.clone();
+        paused.enabled = false;
+        write(&root, CONFIG, &paused).unwrap();
+        let path = directory.path().to_owned();
+        CUT_IN.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                let root = PinnedTarget::open_usage(&path).unwrap();
+                write(&root, CONFIG, &running).unwrap();
+                drop(control);
+            })));
+        });
+        let (choice, moved) =
+            super::super::inspect_saved_choice_or_reset(directory.path()).unwrap();
+        assert!(choice.enabled);
+        assert!(moved.is_empty());
     }
 
     /// OV170-249 MR-4: commands that refresh while the setup stops and restarts the monitor.
