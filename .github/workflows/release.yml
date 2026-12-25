@@ -318,7 +318,10 @@ jobs:
           export AIGENT_HIVE_CLOUD_MONGODB_SHA256
           AIGENT_HIVE_PACKAGE_VERSION="$PACKAGE_VERSION" \
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
+            AIGENT_HIVE_PUBLISHED_BUILD=1 \
             cargo build --release --locked --target "$TARGET" --bin hive
+          # Without this mark an installed Hive refuses to change its user's folder (OV170-323).
+          "target/$TARGET/release/hive" doctor --output json | grep -E '"published_build": ?true' > /dev/null
       - name: Qualify exact and grounded source graph questions
         if: ${{ matrix.target != 'aarch64-apple-darwin' && (inputs.channel != 'stable' || inputs.promoted_test_version == '') }}
         run: |
@@ -516,7 +519,10 @@ jobs:
           export AIGENT_HIVE_CLOUD_MONGODB_SHA256
           AIGENT_HIVE_PACKAGE_VERSION="$PACKAGE_VERSION" \
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
+            AIGENT_HIVE_PUBLISHED_BUILD=1 \
             cargo build --release --locked --target "$TARGET" --bin hive
+          # Without this mark an installed Hive refuses to change its user's folder (OV170-323).
+          "target/$TARGET/release/hive" doctor --output json | grep -E '"published_build": ?true' > /dev/null
       - name: Qualify exact and grounded source graph questions
         if: ${{ inputs.channel != 'stable' || inputs.promoted_test_version == '' }}
         shell: pwsh

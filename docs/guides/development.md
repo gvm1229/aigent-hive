@@ -157,6 +157,9 @@ YYYY-MM-DD)` 형식. 개발 실행 파일은 별도 시험 폴더와 `--user-roo
 `--global`은 빌드·파일 변경 전에 거부. 과거 감시 배포 보조 스크립트도 입력 처리 전에
 거부. `--rollback`은 과거 실행 파일만 복원하므로 사용자용 Hive 파일까지 바뀐 설치의
 전체 원복으로 취급 금지. [무삭제 복구 절차와 실제 확인](../research/developer-install-recovery.md) 참조.
+공개되지 않은 빌드는 실제 사용자 폴더를 바꾸는 명령을 종료 코드 3으로 거부. `--user-root`와
+`HOME`·`USERPROFILE`·`APPDATA`·`LOCALAPPDATA`를 모두 임시 폴더로 지정한 뒤 사용. Python에서는
+`scripts/isolated_home.py`의 `guarded()` 사용. [보호 규칙](../research/overhaul/OV170-323.md) 참조.
 개발 빌드 확인만으로 실제 사용자의 지식·설정·실행 기록·프로젝트 `.hive` 변경 금지.
 
 ## CLI 진단 예시

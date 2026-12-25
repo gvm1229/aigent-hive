@@ -30,6 +30,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_home
+
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("claude", "codex", "antigravity")
 EXECUTABLES = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
@@ -53,7 +56,7 @@ class Sanitizer:
     """Remove local paths and the user name from text that goes into a report."""
 
     def __init__(self, *paths: Path) -> None:
-        home = Path.home()
+        home = isolated_home.account_home()
         spellings = {str(home), home.as_posix()}
         for path in paths:
             spellings.update({str(path), path.as_posix()})
@@ -89,12 +92,10 @@ def resolve_executable(name: str) -> str | None:
 
 def scoped_environment(root: Path) -> dict[str, str]:
     environment = os.environ.copy()
+    isolated_home.enter(root, fence=root, variables=environment)
     codex_home = root / ".codex"
     codex_home.mkdir(parents=True, exist_ok=True)
     environment["CODEX_HOME"] = str(codex_home)
-    environment["USERPROFILE" if os.name == "nt" else "HOME"] = str(root)
-    environment.pop("CLAUDE_CONFIG_DIR", None)
-    environment.pop("GEMINI_CLI_HOME", None)
     return environment
 
 
@@ -370,7 +371,8 @@ def main() -> int:
     work = Path(args.work).resolve()
     if work.exists() and any(work.iterdir()):
         parser.error("--work must be a new or empty throwaway directory")
-    if work == Path.home().resolve() or Path.home().resolve().is_relative_to(work):
+    home = isolated_home.account_home().resolve()
+    if work == home or home.is_relative_to(work):
         parser.error("--work must not be the user folder")
     requested = [item.strip() for item in args.hosts.split(",") if item.strip()]
     if not requested or any(item not in HOSTS for item in requested):
@@ -470,4 +472,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))

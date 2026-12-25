@@ -148,4 +148,6 @@ updated_at: 2026-10-05T00:00:00Z
     return int(report['status'] != 'measured')
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))

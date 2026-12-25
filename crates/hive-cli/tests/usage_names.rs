@@ -1,11 +1,13 @@
 //! OV170-255: old usage commands name the current one, and the first ordinary command moves the
 //! stored settings once.
+mod support;
+
 use serde_json::Value;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn hive(home: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(arguments)
         .env("USERPROFILE", home)
         .env("HOME", home)
