@@ -1,3 +1,4 @@
+use super::user_install::pending_host::held_by_app;
 use super::{emit_action_result, ActionResult, Evidence};
 use cap_std::fs::Dir;
 use hive_core::native_workflow::{JudgeInvocationPolicy, JudgeRoute};
@@ -2134,8 +2135,13 @@ fn execute_answers(
                             }
                         });
                 if let Err(error) = restored {
-                    unverified_hosts
-                        .push((*host, host_failure_reason(&arguments.user_root, &error)));
+                    if held_by_app(&arguments.user_root, *host, &error) {
+                        skipped.push(*host);
+                    }
+                    unverified_hosts.push((
+                        *host,
+                        failure_reason_of(&arguments.user_root, *host, &error),
+                    ));
                     continue;
                 }
                 if matches!(expected_config, SetupBase::Bound { .. }) {
@@ -2207,7 +2213,7 @@ fn execute_answers(
                         // app holding its own folder open only needs closing: the update
                         // finishes without it (its files as they were) and says so.
                         Ok(()) => {
-                            if host_folder_locked(&primary) {
+                            if held_by_app(&arguments.user_root, *host, &primary) {
                                 skipped.push(*host);
                             } else {
                                 apply_failed = true;
@@ -2220,8 +2226,19 @@ fn execute_answers(
                                     skipped.push(*host);
                                 }
                             }
-                            unverified_hosts
-                                .push((*host, host_failure_reason(&arguments.user_root, &primary)));
+                            unverified_hosts.push((
+                                *host,
+                                failure_reason_of(&arguments.user_root, *host, &primary),
+                            ));
+                        }
+                        // OV170-340: an open app also stops the recovery. Its transaction stays
+                        // open, and the refresh after the app closed finishes it first.
+                        Err(risk)
+                            if held_by_app(&arguments.user_root, *host, &primary)
+                                || held_by_app(&arguments.user_root, *host, &risk) =>
+                        {
+                            skipped.push(*host);
+                            unverified_hosts.push((*host, HOST_FOLDER_LOCKED.to_owned()));
                         }
                         // OV170-085: recovery of this host failed but preserved its external
                         // state and its own transaction, which stays open for the next update.
@@ -2521,7 +2538,7 @@ pub(crate) fn retry_pending_hosts(user_root: &Path) {
             }
             Err(error) => {
                 let _ = isolate_failed_host(user_root, host);
-                let reason = host_failure_reason(user_root, &error);
+                let reason = failure_reason_of(user_root, host, &error);
                 let hint = retry_hint(&[(host, reason.clone())], host.as_str());
                 let _ = pending_host::park(user_root, host, &reason, &hint);
             }
@@ -2590,6 +2607,22 @@ pub(crate) fn host_failure_reason(user_root: &Path, error: &str) -> String {
     }
 }
 
+/// [`host_failure_reason`] for a failure that may come from `host`'s open app.
+fn failure_reason_of(user_root: &Path, host: SelectedHost, error: &str) -> String {
+    if held_by_app(user_root, host, error) {
+        return HOST_FOLDER_LOCKED.to_owned();
+    }
+    host_failure_reason(user_root, error)
+}
+
+/// Records a host whose app holds its files open before anything of it changes, with the same
+/// reason and next step as a host whose install met the open app.
+pub(crate) fn park_held_host(user_root: &Path, host: SelectedHost) -> Result<(), String> {
+    let reason = HOST_FOLDER_LOCKED.to_owned();
+    let hint = retry_hint(&[(host, reason.clone())], host.as_str());
+    super::user_install::pending_host::park(user_root, host, &reason, &hint).map(|_| ())
+}
+
 fn unverified_warning(names: &str) -> String {
     format!("; {names} could not be updated or checked in this run and stays unverified")
 }
@@ -2633,13 +2666,13 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
 /// A host failure caused by the host app holding its own files open: a classified host command
 /// (`reason=host-folder-locked`), or Hive's own read or write of a host file refused because
 /// another process holds it (the shared list in `user_install`).
-fn host_folder_locked(error: &str) -> bool {
+pub(crate) fn host_folder_locked(error: &str) -> bool {
     error.contains("reason=host-folder-locked") || crate::user_install::file_locked_or_busy(error)
 }
 
 const HOST_UNRESPONSIVE: &str = "its read-only state check gave no readable answer in time";
 
-const HOST_FOLDER_LOCKED: &str =
+pub(crate) const HOST_FOLDER_LOCKED: &str =
     "host-folder-locked: the host app held its own files open (Access is denied or in use)";
 
 /// The next step for unverified hosts. A host app that holds its own folder open (Windows

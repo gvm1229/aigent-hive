@@ -1675,9 +1675,13 @@ pub(crate) fn settle_restored_host(
         .into_iter()
         .filter(|host| host.as_str() == selected.as_str())
         .collect::<Vec<_>>();
-    user_edits::settle_hosts(user_root, &root, &hosts)
-        .map(|_| ())
-        .map_err(|error| error.message().to_owned())
+    let settled = user_edits::settle_hosts(user_root, &root, &hosts)
+        .map_err(|error| error.message().to_owned())?;
+    if settled.held.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::user_setup::HOST_FOLDER_LOCKED.to_owned())
+    }
 }
 
 /// How long a direct install waits for another command that installs or sets up. One install of
@@ -1783,25 +1787,47 @@ fn execute_command(
     } else {
         None
     };
-    finish_command(operation, command, runner)
+    finish_command(operation, command, runner, &[])
 }
 
 /// An apply first rebuilds a damaged install record (OV170-314) and lists the files the user
-/// changed (OV170-309), as the update completion does, so neither stops it.
+/// changed (OV170-309), as the update completion does, so neither stops it. A host an update
+/// skipped gets its set-aside copy back before that, and one whose app holds its files open is
+/// skipped (OV170-340).
 fn finish_settled(
     operation: UserOperation,
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
 ) -> ActionResult {
-    let settled = open_user_root(&command.user_root)
-        .and_then(|root| user_edits::settle_hosts(&command.user_root, &root, &command.hosts));
-    let recovered = match settled {
-        Ok(recovered) => recovered,
+    let waiting = pending_host::pending(&command.user_root)
+        .into_iter()
+        .filter(|(host, _)| {
+            command
+                .hosts
+                .iter()
+                .any(|known| selected_host(*known) == *host)
+        })
+        .collect::<Vec<_>>();
+    let settled = open_user_root(&command.user_root).and_then(|root| {
+        for (host, _) in &waiting {
+            pending_host::restore(&command.user_root, *host).map_err(InstallError::Conflict)?;
+        }
+        user_edits::settle_hosts(&command.user_root, &root, &command.hosts)
+    });
+    let settled = match settled {
+        Ok(settled) => settled,
         Err(error) => return failure(action_name(operation, command.mode), &error),
     };
-    let mut result = finish_command(operation, command, runner);
+    let mut result = finish_command(operation, command, runner, &settled.held);
+    if result.exit_code != 0 {
+        // An older copy that was put back above does not stay live without its refresh.
+        for (host, reason) in &waiting {
+            let hint = crate::user_setup::retry_hint(&[(*host, reason.clone())], host.as_str());
+            let _ = pending_host::park(&command.user_root, *host, reason, &hint);
+        }
+    }
     let language = crate::human_output::language();
-    record_recovery::attach(&recovered, language, &mut result);
+    record_recovery::attach(&settled.recovered, language, &mut result);
     user_edits::attach(&command.user_root, language, &mut result);
     result
 }
@@ -1826,7 +1852,7 @@ fn validate_for_older_updater(
         })
         .collect::<Vec<_>>();
     if skipped.is_empty() {
-        return finish_command(operation, command, runner);
+        return finish_command(operation, command, runner, &[]);
     }
     let rest = command
         .hosts
@@ -1864,6 +1890,7 @@ fn validate_for_older_updater(
                 user_root: command.user_root.clone(),
             },
             runner,
+            &[],
         )
     };
     if result.exit_code == 0 {
@@ -1902,42 +1929,61 @@ fn report_parent_check(result: &mut ActionResult, parent_check: Option<&'static 
     }
 }
 
+/// `held`: hosts whose app already refused a file. They are skipped like a host whose program is
+/// gone, and so is one whose app refuses a file only now (OV170-340).
 fn finish_command(
     operation: UserOperation,
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
+    held: &[crate::user_setup::SelectedHost],
 ) -> ActionResult {
-    let removed = removed_hosts(command, runner);
-    let mut result = if removed.is_empty() {
-        execute_hosts(operation, command, runner)
-    } else {
+    let locked = |host| (host, crate::user_setup::HOST_FOLDER_LOCKED.to_owned());
+    let mut skipped = removed_hosts(command, runner);
+    for host in held {
+        if !skipped.iter().any(|(known, _)| known == host) {
+            skipped.push(locked(*host));
+        }
+    }
+    let mut changed_before = Vec::new();
+    let mut result = loop {
         let rest = UserCommandArguments {
             hosts: command
                 .hosts
                 .iter()
                 .copied()
-                .filter(|host| !removed.iter().any(|(gone, _)| gone == host))
+                .filter(|host| {
+                    !skipped
+                        .iter()
+                        .any(|(gone, _)| *gone == selected_host(*host))
+                })
                 .collect(),
             mode: command.mode,
             user_root: command.user_root.clone(),
         };
         if rest.hosts.is_empty() {
-            ActionResult {
-                schema_version: 1,
-                action: action_name(operation, command.mode),
-                status: "success",
-                exit_code: 0,
-                code: multi_host_success_code(operation, command.mode),
-                message: "user installation updated; no selected host program was found".to_owned(),
-                changed_paths: Vec::new(),
-                evidence: Vec::new(),
-                next_action: None,
-                data: Some(json!({"hosts": [], "scope": "user", "results": []})),
-            }
-        } else {
-            execute_hosts(operation, &rest, runner)
+            break no_usable_host(operation, command.mode, &skipped);
         }
+        let result = execute_hosts(operation, &rest, runner);
+        let Some(host) = refused_by_app(&rest, &result) else {
+            break result;
+        };
+        if command.mode == UserMode::Apply {
+            // A failed apply undoes itself; one that could not is finished by the later refresh.
+            let _ = host_arguments(command, host, UserMode::Recover).and_then(|arguments| {
+                if has_open_transaction(&arguments)? {
+                    execute(operation, &arguments, runner)?;
+                }
+                Ok(())
+            });
+        }
+        changed_before.extend(result.changed_paths);
+        skipped.push(locked(selected_host(host)));
     };
+    if !changed_before.is_empty() {
+        result.changed_paths.extend(changed_before);
+        result.changed_paths.sort();
+        result.changed_paths.dedup();
+    }
     if result.exit_code == 0
         && operation == UserOperation::Update
         && command.mode == UserMode::Apply
@@ -1971,15 +2017,61 @@ fn finish_command(
     }
     if result.exit_code == 0 && command.mode == UserMode::Apply {
         for host in &command.hosts {
-            if !removed.iter().any(|(gone, _)| gone == host) {
+            if !skipped
+                .iter()
+                .any(|(gone, _)| *gone == selected_host(*host))
+            {
                 pending_host::refreshed(&command.user_root, selected_host(*host));
             }
         }
     }
-    if result.exit_code == 0 && !removed.is_empty() {
-        park_removed_hosts(operation, command, &mut result, &removed);
+    if result.exit_code == 0 && !skipped.is_empty() {
+        park_skipped_hosts(operation, command, &mut result, &skipped);
     }
     result
+}
+
+/// The host whose app holds its files open, when that is why an apply or a recovery failed.
+fn refused_by_app(command: &UserCommandArguments, result: &ActionResult) -> Option<UserHost> {
+    if result.exit_code == 0 || !matches!(command.mode, UserMode::Apply | UserMode::Recover) {
+        return None;
+    }
+    let host = match command.hosts.as_slice() {
+        [only] => *only,
+        hosts => {
+            let failed = result.data.as_ref()?["failed_host"].as_str()?;
+            hosts.iter().copied().find(|host| host.as_str() == failed)?
+        }
+    };
+    pending_host::held_by_app(&command.user_root, selected_host(host), &result.message)
+        .then_some(host)
+}
+
+fn no_usable_host(
+    operation: UserOperation,
+    mode: UserMode,
+    skipped: &[(crate::user_setup::SelectedHost, String)],
+) -> ActionResult {
+    let locked = skipped
+        .iter()
+        .any(|(_, reason)| reason == crate::user_setup::HOST_FOLDER_LOCKED);
+    ActionResult {
+        schema_version: 1,
+        action: action_name(operation, mode),
+        status: "success",
+        exit_code: 0,
+        code: multi_host_success_code(operation, mode),
+        message: if locked {
+            "nothing was installed now; every selected host waits for its refresh"
+        } else {
+            "user installation updated; no selected host program was found"
+        }
+        .to_owned(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(json!({"hosts": [], "scope": "user", "results": []})),
+    }
 }
 
 /// OV170-089: selected hosts whose program is gone although Hive installed for them before.
@@ -1989,12 +2081,12 @@ fn finish_command(
 /// `update --scope user --hosts ... --apply`, and 0.10.1 runs `install --scope user --hosts
 /// ... --apply` (the test.22 matrix still failed there). Like the setup path
 /// (`is_missing_host_executable`), either command finishes without such a host: nothing of it
-/// changes here, and `park_removed_hosts` records its refresh as pending. A host Hive never
+/// changes here, and `park_skipped_hosts` records its refresh as pending. A host Hive never
 /// installed and without a program is not removed and still fails.
 fn removed_hosts(
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
-) -> Vec<(UserHost, crate::user_setup::SelectedHost)> {
+) -> Vec<(crate::user_setup::SelectedHost, String)> {
     if command.mode != UserMode::Apply {
         return Vec::new();
     }
@@ -2003,8 +2095,14 @@ fn removed_hosts(
         .iter()
         .copied()
         .filter(|host| runner.qualify(host_program(*host)).is_err())
-        .map(|host| (host, selected_host(host)))
-        .filter(|(_, selected)| pending_host::was_installed(&command.user_root, *selected))
+        .filter(|host| pending_host::was_installed(&command.user_root, selected_host(*host)))
+        .map(|host| {
+            let reason = format!(
+                "{} executable is unavailable; user installation was not changed",
+                host_program(host)
+            );
+            (selected_host(host), reason)
+        })
         .collect()
 }
 
@@ -2024,35 +2122,23 @@ const fn selected_host(host: UserHost) -> crate::user_setup::SelectedHost {
     }
 }
 
-/// Record each removed host as pending with its reason and next step, set Antigravity's older
+/// Record each skipped host as pending with its reason and next step, set Antigravity's older
 /// Hive copy aside (`pending_host::park`), and report the host unverified. A marker that cannot
 /// be written fails the update: Hive never leaves an older copy stale without saying so.
-fn park_removed_hosts(
+fn park_skipped_hosts(
     operation: UserOperation,
     command: &UserCommandArguments,
     result: &mut ActionResult,
-    removed: &[(UserHost, crate::user_setup::SelectedHost)],
+    unverified: &[(crate::user_setup::SelectedHost, String)],
 ) {
-    let unverified = removed
-        .iter()
-        .map(|(host, selected)| {
-            (
-                *selected,
-                format!(
-                    "{} executable is unavailable; user installation was not changed",
-                    host_program(*host)
-                ),
-            )
-        })
-        .collect::<Vec<_>>();
-    let names = removed
+    let names = unverified
         .iter()
         .map(|(host, _)| host.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let hint = crate::user_setup::retry_hint(&unverified, &names);
+    let hint = crate::user_setup::retry_hint(unverified, &names);
     let mut pending = serde_json::Map::new();
-    for (selected, reason) in &unverified {
+    for (selected, reason) in unverified {
         match pending_host::park(&command.user_root, *selected, reason, &hint) {
             Ok(_) => {
                 pending.extend(
@@ -2071,7 +2157,7 @@ fn park_removed_hosts(
             }
         }
     }
-    crate::user_setup::mark_unverified_hosts(result, &unverified);
+    crate::user_setup::mark_unverified_hosts(result, unverified);
     let data = result.data.get_or_insert_with(|| json!({}));
     data["hosts"] = json!(command
         .hosts
@@ -2602,6 +2688,10 @@ pub(crate) fn saved_projection_scope(
             Ok(()) => hosts.push(host.as_str().to_owned()),
             // OV170-309: files the user changed are listed and kept by the update completion.
             Err(_) if user_edits::has_drift(&root_cap, &manifest) => {
+                hosts.push(host.as_str().to_owned());
+            }
+            // OV170-340: the update completion skips a host whose app holds its files open.
+            Err(error) if pending_host::held_by_app(user_root, *selected, error.message()) => {
                 hosts.push(host.as_str().to_owned());
             }
             Err(error) => rejected.push(format!("{}: {}", host.as_str(), error.message())),
@@ -3860,6 +3950,8 @@ fn execute_apply(
     validate_codex_prestate(arguments, codex_before.as_ref())?;
     validate_claude_prestate(arguments, claude_before.as_ref())?;
     validate_antigravity_prestate(arguments, plan, antigravity_before.as_ref())?;
+    // Antigravity replaces its whole copy, which any open file stops half way (OV170-340).
+    pending_host::refuse_while_in_use(&arguments.user_root, selected_host(arguments.host))?;
     let recovery_backup = if plan.changed_paths.is_empty() {
         None
     } else {
@@ -7417,6 +7509,9 @@ fn recover(
         }
         Err(error) => return Err(error),
     };
+    if !backup.host_mutations.is_empty() || backup.pending_host_transition.is_some() {
+        pending_host::refuse_while_in_use(&arguments.user_root, selected_host(arguments.host))?;
+    }
     let qualified = qualify_recovery_host(arguments, &backup, runner);
     if journal.is_none()
         && (!backup.host_mutations.is_empty() || backup.pending_host_transition.is_some())
@@ -15339,7 +15434,7 @@ mod tests {
                 );
             }
             let root = open_user_root(home).expect("root");
-            let recovered = user_edits::settle(home, &root).expect("settle");
+            let recovered = user_edits::settle(home, &root).expect("settle").recovered;
             let report = record_recovery::report(&recovered);
             assert_eq!(report.as_array().expect("report").len(), 3);
             for entry in report.as_array().expect("report") {
@@ -15349,7 +15444,8 @@ mod tests {
             let text = record_recovery::sentence(&recovered, true);
             assert!(text.contains("codex, claude, antigravity"), "{text}");
             // A run that stops here and starts again rebuilds nothing twice.
-            assert!(user_edits::settle(home, &root).expect("again").is_empty());
+            let again = user_edits::settle(home, &root).expect("again");
+            assert!(again.recovered.is_empty());
             update_every_host(home);
             for (host, bytes) in EVERY_HOST.into_iter().zip(&edited) {
                 assert_eq!(&fs::read(skill(host)).expect("kept Skill"), bytes);
@@ -15780,6 +15876,155 @@ mod tests {
             fs::write(cache.join(".codex-plugin/plugin.json"), b"{ broken").expect("break");
             user_edits::host_copies::keep_at_session_start(home);
             assert_eq!(fs::read(home.join(&manifest)).expect("manifest"), source);
+        }
+    }
+
+    /// Opens a file like an app that refuses every other access while it runs.
+    #[cfg(windows)]
+    fn hold(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .expect("hold the file")
+    }
+
+    /// OV170-340: an open app holds back its own host only, a session start stays quiet, and the
+    /// change made in the held copy is saved once the app is closed.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_host_copy_never_stops_the_other_hosts() {
+        let temporary = tempdir().expect("tempdir");
+        let home = temporary.path();
+        write_operational_setup(home, &["codex", "claude"]);
+        let root = open_user_root(home).expect("root");
+        let edited = CACHE_HOSTS.map(|host| {
+            let runner = StatefulHostRunner::new(home, HostSabotage::None);
+            let apply = args(home, host, UserMode::Apply);
+            execute(UserOperation::Install, &apply, &runner).expect("install");
+            let cache = host_copies_plugin(home, host, env!("CARGO_PKG_VERSION"));
+            append(&cache.join(PRODUCT_UPDATE), "my line")
+        });
+        let source = |host| fs::read(home.join(plugin_file(host, PRODUCT_UPDATE))).expect("source");
+        let cache = home.join(format!(
+            ".claude/plugins/cache/aigent-hive/aigent-hive/{}",
+            env!("CARGO_PKG_VERSION")
+        ));
+        for name in [PRODUCT_UPDATE, ".claude-plugin/plugin.json"] {
+            let held = hold(&cache.join(name));
+            user_edits::host_copies::keep_at_session_start(home);
+            let settled = user_edits::settle(home, &root).expect("the run goes on");
+            assert_eq!(
+                settled.held,
+                [crate::user_setup::SelectedHost::Claude],
+                "{name}"
+            );
+            assert_eq!(source(UserHost::Codex), edited[0], "{name}");
+            assert_ne!(source(UserHost::Claude), edited[1], "{name}");
+            drop(held);
+        }
+        let settled = user_edits::settle(home, &root).expect("settle");
+        assert_eq!(settled.held, []);
+        assert_eq!(source(UserHost::Claude), edited[1]);
+
+        // OV170-338: a skipped copy is not noted as settled, so what the user did in it while
+        // the app was open still counts afterwards, also going back to Hive's own content.
+        let noted = || fs::read(home.join(user_edits::host_copies::SEEN)).expect("noted copies");
+        let before = noted();
+        let shipped = edited[1]
+            .strip_suffix(b"my line\n")
+            .expect("Hive's own content")
+            .to_vec();
+        for bytes in [&shipped, &edited[1]] {
+            fs::write(cache.join(PRODUCT_UPDATE), bytes).expect("the user's change");
+            for name in [PRODUCT_UPDATE, ".claude-plugin/plugin.json"] {
+                let known = noted();
+                let held = hold(&cache.join(name));
+                let settled = user_edits::settle(home, &root).expect("the run goes on");
+                assert_eq!(settled.held, [crate::user_setup::SelectedHost::Claude]);
+                assert_eq!(noted(), known, "{name}");
+                drop(held);
+            }
+            user_edits::settle(home, &root).expect("settle");
+            assert_eq!(&source(UserHost::Claude), bytes);
+        }
+        assert_eq!(noted(), before);
+    }
+
+    /// OV170-340: an install that was cut off keeps its transaction while the app is open, and
+    /// the first install after it was closed finishes it.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_host_with_an_open_transaction_waits_for_the_app_to_close() {
+        let temporary = tempdir().expect("tempdir");
+        let home = temporary.path();
+        write_operational_setup(home, &["antigravity"]);
+        let runner = AntigravityRunner::new(home);
+        let install = args(home, UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("install");
+        *runner.deny_install.lock().expect("deny install") = true;
+        execute(UserOperation::Update, &install, &runner)
+            .err()
+            .expect("the host refuses the refresh");
+        *runner.deny_install.lock().expect("deny install") = false;
+        assert!(has_open_transaction(&install).expect("transaction"));
+
+        let run = |mode| {
+            let command = UserCommandArguments {
+                hosts: vec![UserHost::Antigravity],
+                mode,
+                user_root: home.to_path_buf(),
+            };
+            execute_command(UserOperation::Install, &command, &runner)
+        };
+        let held = hold(&home.join(ANTIGRAVITY_STAGE_RELATIVE).join(PRODUCT_UPDATE));
+        for mode in [UserMode::Apply, UserMode::Recover] {
+            let result = run(mode);
+            assert_eq!(result.exit_code, 0, "{}", result.message);
+            assert_eq!(
+                pending_host::pending(home),
+                [(
+                    crate::user_setup::SelectedHost::Antigravity,
+                    crate::user_setup::HOST_FOLDER_LOCKED.to_owned()
+                )]
+            );
+            assert!(has_open_transaction(&install).expect("transaction"));
+        }
+        drop(held);
+        let result = run(UserMode::Apply);
+        assert_eq!(result.exit_code, 0, "{}", result.message);
+        assert_eq!(pending_host::pending(home), []);
+        assert!(!has_open_transaction(&install).expect("transaction"));
+    }
+
+    /// OV170-340: "Access is denied" counts as an open app only while a file really is open.
+    #[test]
+    fn a_missing_permission_is_not_an_open_app() {
+        use crate::user_setup::SelectedHost::{Antigravity, Claude};
+        let temporary = tempdir().expect("tempdir");
+        let home = temporary.path();
+        let file = home.join(ANTIGRAVITY_STAGE_RELATIVE).join(PRODUCT_UPDATE);
+        fs::create_dir_all(file.parent().expect("folder")).expect("stage");
+        fs::write(&file, b"skill").expect("file");
+        let denied = "cannot rename: Access is denied. (os error 5)";
+        assert!(pending_host::held_by_app(
+            home,
+            Claude,
+            "in use (os error 32)"
+        ));
+        assert!(!pending_host::held_by_app(
+            home,
+            Antigravity,
+            "gone (os error 2)"
+        ));
+        assert!(!pending_host::held_by_app(home, Antigravity, denied));
+        #[cfg(windows)]
+        {
+            let held = hold(&file);
+            assert!(pending_host::held_by_app(home, Antigravity, denied));
+            assert!(!pending_host::held_by_app(home, Claude, denied));
+            drop(held);
         }
     }
 

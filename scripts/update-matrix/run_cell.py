@@ -585,6 +585,12 @@ class Cell:
         return record
 
 
+def outcome_lines(record) -> list[str]:
+    """Job-log lines for one run: its status, then every violation on its own line."""
+    return [f"{record['id']}: {record['status']} {record.get('reason') or ''}".rstrip(),
+            *(f"  violation: {violation}" for violation in record["violations"])]
+
+
 def failure_trace(record, work: Path, limit: int = 400) -> list[str]:
     """Job-log lines for a failed run: every command with its exit number and the end of its
     output. The receipt holds the same; a session that cannot download artifacts reads these."""
@@ -661,7 +667,7 @@ def main(argv=None) -> int:
             for index, run in enumerate(runs):
                 record = cell.run_one(run, index)
                 records.append(record)
-                print(f"{run.id}: {record['status']} {record.get('reason') or ''} {record['violations'][:3]}", flush=True)
+                print("\n".join(outcome_lines(record)), flush=True)
                 if record["status"] == "fail":
                     print("\n".join(failure_trace(record, args.work)), flush=True)
         tag_at_end = test_tag()
