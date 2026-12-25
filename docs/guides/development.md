@@ -157,6 +157,7 @@ YYYY-MM-DD)` 형식. 개발 실행 파일은 별도 시험 폴더와 `--user-roo
 `--global`은 빌드·파일 변경 전에 거부. 과거 감시 배포 보조 스크립트도 입력 처리 전에
 거부. `--rollback`은 과거 실행 파일만 복원하므로 사용자용 Hive 파일까지 바뀐 설치의
 전체 원복으로 취급 금지. [무삭제 복구 절차와 실제 확인](../research/developer-install-recovery.md) 참조.
+소스에서 직접 만든 Hive로는 실제 설치 불가. 실제 설치는 npm이나 설치 스크립트로 받은 공개판 사용.
 공개되지 않은 빌드는 실제 사용자 폴더를 바꾸는 명령을 종료 코드 3으로 거부. `--user-root`와
 `HOME`·`USERPROFILE`·`APPDATA`·`LOCALAPPDATA`를 모두 임시 폴더로 지정한 뒤 사용. Python에서는
 `scripts/isolated_home.py`의 `guarded()` 사용. [보호 규칙](../research/overhaul/OV170-323.md) 참조.
@@ -170,6 +171,8 @@ cargo run -p hive-cli -- check-target /path/to/consumer-project
 cargo run -p hive-cli -- index rebuild --target /path/to/consumer-project --output json
 cargo run -p hive-cli -- knowledge query --target /path/to/consumer-project --text "search terms" --output json
 ```
+
+앞의 두 명령은 읽기 전용이라 바로 실행 가능. 뒤의 두 명령은 홈과 앱 자료 폴더를 임시 폴더로 지정한 셸에서만 실행.
 
 ## Verification tier
 

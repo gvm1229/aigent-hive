@@ -97,6 +97,12 @@ def disposable_runner() -> bool:
     ))
 
 
+def require_disposable_runner() -> int:
+    """Prove in CI that this module and `real_home_guard.rs` still know GitHub's account names."""
+    print(f"account home: {account_home()}; disposable runner: {disposable_runner()}")
+    return 0 if disposable_runner() else 1
+
+
 def is_real_home(path: Path) -> bool:
     return path.resolve() == account_home().resolve()
 
@@ -249,3 +255,7 @@ def run_script(main: Callable[[], int | None]) -> int | None:
     except IsolationError as error:
         print(f"isolated-home: {error}", file=sys.stderr)
         return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(require_disposable_runner())

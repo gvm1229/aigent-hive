@@ -17,8 +17,19 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
-/// Set by `build.rs`; `1` only in a build made by the release workflow.
-pub(crate) const PUBLISHED: bool = matches!(env!("HIVE_PUBLISHED_BUILD").as_bytes(), b"1");
+/// Set by `build.rs`; `published` only in a build made by the release workflow.
+pub(crate) const PUBLISHED: bool = matches!(env!("HIVE_BUILD_KIND").as_bytes(), b"published");
+/// The same value as text in the program file. The release workflow reads the file, because it
+/// cannot run every platform's program on its own runner.
+const MARK: &str = concat!("aigent-hive-build-mark:", env!("HIVE_BUILD_KIND"));
+
+/// `published` or `unpublished`, read from the text that the release workflow checks.
+pub(crate) fn build_kind() -> &'static str {
+    std::hint::black_box(MARK)
+        .rsplit(':')
+        .next()
+        .unwrap_or_default()
+}
 const FENCE: &str = "HIVE_USER_ROOT_FENCE";
 /// Debug builds only: one more folder to protect like the real home folder, for tests.
 #[cfg(debug_assertions)]
@@ -327,6 +338,16 @@ fn message(refusal: &Refusal, language: InterfaceLanguage) -> (&'static str, Str
     }
 }
 
+/// The extra `hive doctor` line of a build that was not published.
+pub(crate) fn unpublished_line() -> &'static str {
+    match human_output::language() {
+        InterfaceLanguage::Ko => "공개되지 않은 개발용 빌드: 실제 사용자 폴더 변경 불가",
+        InterfaceLanguage::En => {
+            "Unpublished developer build: it cannot change the real user folder"
+        }
+    }
+}
+
 /// Report a refusal as an ordinary action result with exit code 3.
 pub(crate) fn refuse(refusal: &Refusal) -> ExitCode {
     let (code, message, next) = message(refusal, human_output::language());
@@ -479,7 +500,37 @@ mod tests {
         let at = folders();
         let update = ["update"];
         let real: (&str, &Path) = ("HOME", &at.home);
-        assert_eq!(decided(&update, &[real], None, &at.other), Access::Open);
+        // Every command and every variable: exactly as before this check existed, so the
+        // automatic work around a command (`Access::Open`) also stays.
+        let all: Vec<(&str, &Path)> = FOLDER_VARIABLES
+            .iter()
+            .map(|name| (*name, at.home.as_path()))
+            .collect();
+        let home = at.home.to_str().expect("UTF-8");
+        for command in [
+            &[][..],
+            &["--version"],
+            &["doctor"],
+            &["update"],
+            &[
+                "install",
+                "--host",
+                "claude",
+                "--apply",
+                "--user-root",
+                home,
+            ],
+            &["setup", "--target", home],
+            &["knowledge", "subjects", "list"],
+            &["__complete-user-update", "--user-root", home],
+            &["added-later"],
+        ] {
+            assert_eq!(
+                decided(command, &all, None, &at.home),
+                Access::Open,
+                "{command:?}"
+            );
+        }
         assert!(matches!(
             decided(&update, &[real, (FENCE, &at.other)], None, &at.other),
             Access::Refused(Refusal::OutsideFence { .. })
@@ -560,6 +611,7 @@ mod tests {
     #[test]
     fn this_test_build_is_not_published_and_the_messages_name_the_next_step() {
         const { assert!(!PUBLISHED) };
+        assert_eq!(build_kind(), "unpublished");
         let refusal = Refusal::RealFolder {
             source: "HOME".to_owned(),
             path: PathBuf::from("x"),

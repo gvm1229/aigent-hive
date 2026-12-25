@@ -48,7 +48,7 @@ fn main() {
     );
     println!("cargo:rerun-if-env-changed=AIGENT_HIVE_PACKAGE_RELEASE_DATE");
     println!("cargo:rustc-env=HIVE_PACKAGE_RELEASE_DATE={package_release_date}");
-    println!("cargo:rustc-env=HIVE_PUBLISHED_BUILD={}", published_build());
+    println!("cargo:rustc-env=HIVE_BUILD_KIND={}", build_kind());
     // `knowledge/cloud/mongodb_program.rs` reads it. Only the release build sets it.
     println!("cargo:rerun-if-env-changed=AIGENT_HIVE_CLOUD_MONGODB_SHA256");
     if let Ok(digest) = env::var("AIGENT_HIVE_CLOUD_MONGODB_SHA256") {
@@ -87,10 +87,10 @@ fn main() {
     write_model_table_trust_root(&manifest_dir);
 }
 
-/// `1` for a build that the release workflow makes for publication, `0` for every other build
-/// (OV170-323). Only a published build may change the real user folder, so asking for the mark
+/// `published` for a build that the release workflow makes for publication, `unpublished` for
+/// every other build (OV170-323). Only a published build may change the real user folder, so asking for the mark
 /// anywhere else fails the build.
-fn published_build() -> &'static str {
+fn build_kind() -> &'static str {
     for name in [
         "AIGENT_HIVE_PUBLISHED_BUILD",
         "GITHUB_ACTIONS",
@@ -100,7 +100,7 @@ fn published_build() -> &'static str {
     }
     let value = |name: &str| env::var(name).unwrap_or_default();
     if value("AIGENT_HIVE_PUBLISHED_BUILD").is_empty() {
-        return "0";
+        return "unpublished";
     }
     assert!(
         value("AIGENT_HIVE_PUBLISHED_BUILD") == "1"
@@ -110,7 +110,7 @@ fn published_build() -> &'static str {
             && value("PROFILE") == "release",
         "AIGENT_HIVE_PUBLISHED_BUILD belongs to release builds of .github/workflows/release.yml only"
     );
-    "1"
+    "published"
 }
 
 /// Embed the model table trust root (OV170-156): `recovery-key.json`, `trust.json` and

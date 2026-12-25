@@ -111,6 +111,8 @@ fn doctor_and_target_are_readable_and_accept_json_output() {
             // Release and install workflows match this exact line.
             let identity = format!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
             assert_eq!(lines.next(), Some(identity.as_str()));
+            // Only a build that was not published adds this line.
+            assert!(lines.next().unwrap().starts_with("공개되지 않은"));
         }
         let first = lines.next().unwrap_or("");
         assert!(

@@ -447,6 +447,7 @@
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
   ],
   "tests.conformance.contracts.test_isolated_home": [
+   ".github/workflows/public-test-acceptance.yml",
    ".github/workflows/release.yml",
    "scripts/accept-public-hive.py",
    "scripts/benchmark-knowledge-graph-scale.py",

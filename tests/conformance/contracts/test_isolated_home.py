@@ -112,8 +112,12 @@ class IsolatedHome(unittest.TestCase):
                  for path in (ROOT / ".github/workflows").glob("*.yml")}
         self.assertEqual({name: count for name, count in users.items() if count}, {"release.yml": 2})
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertEqual(release.count("--bin hive\n          # Without this mark"), 2)
-        self.assertEqual(release.count('"published_build": ?true'), 2)
+        mark = "grep -aq 'aigent-hive-build-mark:published'"
+        # Every target, also the one its build runner cannot run, and the public package.
+        self.assertEqual(release.count(mark), 2)
+        self.assertEqual(release.count("cargo build --release --locked --target \"$TARGET\" --bin hive"), 2)
+        acceptance = (ROOT / ".github/workflows/public-test-acceptance.yml").read_text(encoding="utf-8")
+        self.assertEqual(acceptance.count(mark), 1)
 
 
 if __name__ == "__main__":

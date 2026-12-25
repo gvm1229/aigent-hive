@@ -2547,6 +2547,9 @@ fn doctor() -> Result<(), String> {
     // Release and install checks match this exact identity line; JSON stays one document.
     if !human_output::machine() {
         println!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
+        if !real_home_guard::PUBLISHED {
+            println!("{}", real_home_guard::unpublished_line());
+        }
     }
     // Read-only: the installed usage monitor copy and whether it matches this program.
     let monitor = user_install::resolve_user_root_path().map_or_else(
@@ -2619,7 +2622,7 @@ fn doctor() -> Result<(), String> {
         data: Some(
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
             "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
-            "published_build":real_home_guard::PUBLISHED,
+            "published_build":real_home_guard::PUBLISHED,"build_kind":real_home_guard::build_kind(),
             "usage_monitor":monitor,"usage_tools":tools,"pending_host_refresh":skipped,
             "unfinished_update":behind.iter().map(|entry| serde_json::json!({
                 "host":entry.host.as_str(),"installed_version":entry.installed,

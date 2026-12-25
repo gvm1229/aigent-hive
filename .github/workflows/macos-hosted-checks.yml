@@ -32,6 +32,8 @@ jobs:
           cache-dependency-path: requirements-conformance.txt
       - run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
       - run: python scripts/test-artifacts.py run --purpose '격리 OS 실제 명령 시험용 CLI 빌드' --path target/debug --command cargo build -p hive-cli --locked
+      - name: Check the account name of the disposable runner
+        run: python scripts/isolated_home.py
       # Registers and removes a launchd user agent of the runner user (OV170-232).
       - name: Qualify the usage monitor with the real launchd user session
         run: python tests/fixtures/interactive-cli/unix-monitor-ci.py real
