@@ -59,6 +59,7 @@ const SUPPRESSION_RELATIVE: &str = ".hive/knowledge/suppression.yml";
 const WIKI_RELATIVE: &str = ".hive/knowledge/Wiki";
 const RAW_RELATIVE: &str = ".hive/knowledge/Raw";
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCK_TIMEOUT_MESSAGE: &str = "timed out waiting for canonical knowledge integration lock";
 const MAX_RAW_BYTES: usize = 5 * 1024 * 1024;
 const MAX_WIKI_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CANONICAL_CONTROL_BYTES: u64 = 1024 * 1024;
@@ -114,6 +115,12 @@ impl WikiError {
             Self::Conflict(_) => "conflict",
             Self::Verification(_) => "verification-failed",
         }
+    }
+
+    /// Whether another knowledge command held the store for the whole waiting time.
+    #[must_use]
+    pub fn is_lock_timeout(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message.starts_with(LOCK_TIMEOUT_MESSAGE))
     }
 
     /// Stable product code.

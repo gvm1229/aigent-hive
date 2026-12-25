@@ -1,7 +1,7 @@
 //! Kernel-backed exclusion with conservative compatibility for predecessor marker locks.
 use super::{
     capability_parent, capability_temp_name, WikiError, LOCK_RELATIVE, LOCK_TIMEOUT,
-    SHARED_OPERATION_LOCK_RELATIVE,
+    LOCK_TIMEOUT_MESSAGE, SHARED_OPERATION_LOCK_RELATIVE,
 };
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
@@ -14,7 +14,12 @@ use std::{
 };
 
 const MARKER: &[u8] = b"schema_version=2\n";
-const LEGACY: &[u8] = b"schema_version=1\n";
+/// Markers of earlier Hive versions, which hold no kernel lock: their owner may still run, so
+/// they are waited for and never assumed stale.
+const LEGACY: [&[u8]; 2] = [b"schema_version=1\n", b"update-index-rebuild\n"];
+/// An earlier version created its marker before writing it; an empty one older than this has
+/// no writer left.
+const EMPTY_MARKER_GRACE: Duration = Duration::from_secs(1);
 
 pub(super) struct CapabilityKnowledgeLock {
     parent: Dir,
@@ -39,17 +44,19 @@ impl CapabilityKnowledgeLock {
     fn acquire_at(root: &Dir, relative: &Path, timeout: Duration) -> Result<Self, WikiError> {
         let started = Instant::now();
         loop {
-            if let Some(lock) = Self::attempt(root, relative)? {
+            if let Some(lock) = Self::attempt(root, relative, started.elapsed())? {
                 return Ok(lock);
             }
             if started.elapsed() >= timeout {
-                return Err(WikiError::Conflict("timed out waiting for canonical knowledge integration lock; a legacy marker is never assumed stale".into()));
+                return Err(WikiError::Conflict(format!(
+                    "{LOCK_TIMEOUT_MESSAGE}; a legacy marker is never assumed stale"
+                )));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    fn attempt(root: &Dir, relative: &Path) -> Result<Option<Self>, WikiError> {
+    fn attempt(root: &Dir, relative: &Path, waited: Duration) -> Result<Option<Self>, WikiError> {
         let (parent, name) = capability_parent(root, relative, true)?
             .ok_or_else(|| WikiError::Io("knowledge lock parent disappeared".into()))?;
         let mut options = OpenOptions::new();
@@ -63,7 +70,7 @@ impl CapabilityKnowledgeLock {
             Err(error) => return Err(failure(&error)),
         };
         let metadata = opened.metadata().map_err(|error| failure(&error))?;
-        if !metadata.is_file() || metadata.len() > 64 {
+        if !metadata.is_file() {
             return Err(WikiError::Conflict(
                 "unrecognized knowledge lock object".into(),
             ));
@@ -74,15 +81,22 @@ impl CapabilityKnowledgeLock {
             Err(error) if busy(&error) => return Ok(None),
             Err(error) => return Err(failure(&error)),
         }
-        if bytes == LEGACY || bytes.is_empty() {
+        if LEGACY.contains(&bytes.as_slice()) || (bytes.is_empty() && waited < EMPTY_MARKER_GRACE) {
             return Ok(None);
         }
-        if bytes != MARKER {
-            return Err(WikiError::Conflict(
-                "unrecognized knowledge lock marker; preserved".into(),
-            ));
-        }
         let identity = (metadata.dev(), metadata.ino());
+        if bytes != MARKER {
+            // No Hive version writes these bytes (OV170-300). A live owner whose marker was
+            // overwritten still holds the kernel lock, so only a free file moves aside.
+            let mut lease = opened.into_std();
+            if try_lock(&lease)?
+                && current_identity(&parent, &name, identity)?
+                && marker_bytes(&mut lease)? == bytes
+            {
+                crate::store::index_repair::quarantine(root, relative)?;
+            }
+            return Ok(None);
+        }
         let mut lease = opened.into_std();
         if !try_lock(&lease)? {
             return Ok(None);
@@ -162,13 +176,18 @@ fn current_identity(parent: &Dir, name: &OsStr, identity: (u64, u64)) -> Result<
 }
 
 fn marker_matches(file: &mut File) -> Result<bool, WikiError> {
+    Ok(marker_bytes(file)? == MARKER)
+}
+
+/// The first 65 bytes, one more than any marker this or an earlier version writes.
+fn marker_bytes(file: &mut File) -> Result<Vec<u8>, WikiError> {
     file.seek(SeekFrom::Start(0))
         .map_err(|error| failure(&error))?;
     let mut bytes = Vec::new();
     file.take(65)
         .read_to_end(&mut bytes)
         .map_err(|error| failure(&error))?;
-    Ok(bytes == MARKER)
+    Ok(bytes)
 }
 
 fn try_lock(file: &File) -> Result<bool, WikiError> {
@@ -225,11 +244,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_or_unknown_markers_are_never_reclaimed_without_proof() {
+    fn markers_of_earlier_versions_are_never_reclaimed_without_proof() {
         let root = tempfile::tempdir().unwrap();
         let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
         std::fs::create_dir_all(root.path().join(".hive/index")).unwrap();
-        for bytes in [LEGACY, b"foreign lock data".as_slice()] {
+        for bytes in LEGACY {
             std::fs::write(root.path().join(LOCK_RELATIVE), bytes).unwrap();
             assert!(CapabilityKnowledgeLock::acquire_at(
                 &dir,
@@ -242,6 +261,46 @@ mod tests {
                 bytes
             );
         }
+    }
+
+    #[test]
+    fn a_marker_no_hive_wrote_moves_to_quarantine_and_never_stops_a_writer() {
+        for bytes in [b"{{{ damaged \x00\xff".as_slice(), b"", &[b'x'; 200]] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+            std::fs::create_dir_all(root.path().join(".hive/index")).unwrap();
+            std::fs::write(root.path().join(LOCK_RELATIVE), bytes).unwrap();
+            drop(CapabilityKnowledgeLock::acquire(&dir).unwrap());
+            let day = std::fs::read_dir(root.path().join(".hive/quarantine"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            let kept = std::fs::read_dir(day.path().join("index"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert_eq!(std::fs::read(kept.path()).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn a_damaged_marker_whose_owner_still_holds_the_kernel_lock_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+        std::fs::create_dir_all(root.path().join(".hive/index")).unwrap();
+        let path = root.path().join(LOCK_RELATIVE);
+        std::fs::write(&path, b"foreign lock data").unwrap();
+        let owner = File::options().read(true).write(true).open(&path).unwrap();
+        owner.lock().unwrap();
+        assert!(CapabilityKnowledgeLock::acquire_at(
+            &dir,
+            Path::new(LOCK_RELATIVE),
+            Duration::from_millis(50)
+        )
+        .is_err());
+        assert!(!root.path().join(".hive/quarantine").exists());
     }
 
     #[test]

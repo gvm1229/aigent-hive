@@ -1119,9 +1119,6 @@ DAMAGE_STILL_STOPS = {
     ".hive/install/codex.json": "ownership proof of the host files; without it Hive cannot tell its files from the user's",
     ".hive/install/claude.json": "ownership proof of the host files",
     ".hive/install/user-projection.json": "ownership proof of the user projection",
-    ".hive/index/rag-dirty.json": "its presence means an interrupted knowledge write; the index fails closed",
-    ".hive/index/rag-generation.json": "bound to the index trust record; the index fails closed",
-    ".hive/index/.knowledge.lock": "an unknown lock marker is never assumed stale",
     ".hive/marketplaces/": "a changed plugin copy counts as an edit of a managed file; that host is not updated",
 }
 DAMAGE_KINDS = {
@@ -1163,7 +1160,9 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
         root = self.installed_root("damaged-derived")
         targets = self.derived_targets(root)
         for required in (".hive/config/user-active-skills.yml", ".hive/config/user-setup-progress.yml",
-                         PROGRESS, ".hive/migrations/0.17.0.done", ".hive/install/host-packages.json"):
+                         PROGRESS, ".hive/migrations/0.17.0.done", ".hive/install/host-packages.json",
+                         ".hive/index/rag-dirty.json", ".hive/index/rag-generation.json",
+                         ".hive/index/.knowledge.lock"):
             self.assertIn(required, targets)
         self.assertGreaterEqual(len(targets), 40, targets)
         complete = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",
