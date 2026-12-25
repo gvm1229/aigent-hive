@@ -70,6 +70,23 @@ What you may fix yourself (a few lines in one file) stays as section 2 says.
   - Not readable: tell the user "unconfirmed" with the session's name and give it no new work.
 - Another provider needs a bridge the user declared and Hive checked.
 
+## Lost tickets
+
+A cut `claim` output or a retry ticket you never saw leaves a held slot; its ticket is stored only
+as a digest and is never shown again. As the current owner, first confirm in the host session list
+(for a cloud worker, its own page or list) that no worker of this task runs, or stop it. When you
+cannot confirm that, leave the slot held and ask the user. Then:
+`release --slot <n> --task <id> --outcome <o> --worker-ended`, with `--host`, `--session-id`,
+`--process-id`, `--generation`, and `--worker <id>` when `status` records one.
+
+- Nothing started: `never-started`, then `claim` the same task again.
+- It ran and failed: `failed`, then `claim --retry`. Finished: `done`.
+- `cancelled` only when the user drops the task; it never runs again.
+- A `done` release passes a merged local branch. Never edit the record files by hand.
+
+The same session's `takeover` keeps slots and overclock, and prints a new ticket for every held
+slot, so running workers need theirs again. Prefer the release above for one slot.
+
 ## Usage answers
 
 - `claim` answers a lighter `difficulty` (usage monitor): run `hive roster models` again with it and

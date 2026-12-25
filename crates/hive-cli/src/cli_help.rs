@@ -615,7 +615,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["--branch", "--difficulty", "--generation", "--hard", "--host", "--model", "--once",
           "--outcome", "--output", "--path", "--previous-owner-ended", "--process-id", "--pull-request",
           "--retry", "--session-id", "--size", "--slot", "--state", "--stdin-json", "--target", "--task",
-          "--ticket", "--user-root", "--worker", "--worktree"],
+          "--ticket", "--user-root", "--worker", "--worker-ended", "--worktree"],
         &["hive session recover --target .", "hive session slot status --target ."]),
     command("overclock", Group::Advanced, "작업자 수 제한을 잠시 풀기", "Lift the worker limit for a while",
         &["on", "off", "status", "renew"],

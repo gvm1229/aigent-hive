@@ -418,6 +418,24 @@ pub(super) fn evaluate(record: &Record<'_>, checks: &Checks<'_>) -> Result<Evalu
     })
 }
 
+/// OV170-317: the same orchestrator session took the next generation, so a switch of the
+/// generation before it moves with it. Another session's takeover still ends it.
+pub(super) fn carry_to_generation(
+    record: &Record<'_>,
+    from: u32,
+    to: u32,
+) -> Result<Option<String>, String> {
+    let Read::On(mut switch, _) = read_switch(record.root) else {
+        return Ok(None);
+    };
+    if switch.generation != from {
+        return Ok(None);
+    }
+    switch.generation = to;
+    replace_json(record.root, SWITCH_NAME, &*switch)?;
+    Ok(Some(switch_path(record)))
+}
+
 /// The `usage_monitor_state` while usage is not known.
 const USAGE_UNKNOWN: &str = "unknown";
 
