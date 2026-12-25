@@ -249,13 +249,22 @@ pub(crate) fn park(
     );
     if stale
         && host == SelectedHost::Antigravity
+        // An open transaction restores the files of that copy.
+        && !open_transaction(&root, host)
         && is_dir(&root, &source(host))
         && !is_dir(&root, &parked(host))
     {
         root.create_dir_all(PARKED)
             .map_err(|error| format!("cannot prepare {PARKED}: {error}"))?;
-        root.rename(source(host), &root, parked(host))
-            .map_err(|error| format!("cannot set aside the older Hive plugin copy: {error}"))?;
+        let moved = root
+            .rename(source(host), &root, parked(host))
+            .map_err(|error| format!("cannot set aside the older Hive plugin copy: {error}"));
+        // A copy another program holds open stays in place, and the marker says so.
+        if let Err(error) = moved {
+            if !held_by_app(user_root, host, &error) {
+                return Err(error);
+            }
+        }
     }
     // The folder decides: an earlier marker also says so after the copy was put back.
     let set_aside = is_dir(&root, &parked(host));
@@ -574,10 +583,61 @@ pub(crate) fn stage_locked(user_root: &Path, host: SelectedHost) -> bool {
     if !cfg!(windows) || host != SelectedHost::Antigravity {
         return false;
     }
-    held(&user_root.join(super::ANTIGRAVITY_STAGE_RELATIVE))
+    held(&user_root.join(super::ANTIGRAVITY_STAGE_RELATIVE), &|_| {
+        true
+    })
 }
 
-fn held(directory: &Path) -> bool {
+/// Whether another program has a file of Hive's Antigravity plugin folders open right now: a
+/// sharing or lock violation, not a missing permission.
+fn copy_in_use(user_root: &Path, host: SelectedHost) -> bool {
+    cfg!(windows)
+        && host == SelectedHost::Antigravity
+        && [
+            user_root.join(super::ANTIGRAVITY_STAGE_RELATIVE),
+            user_root.join(source(host)),
+        ]
+        .iter()
+        .any(|folder| {
+            held(folder, &|error| {
+                matches!(error.raw_os_error(), Some(32 | 33))
+            })
+        })
+}
+
+/// Whether `error` means that a running app holds a file of `host` open (OV170-340). Windows
+/// answers a folder move, and a write over an open file, with "Access is denied" (os error 5),
+/// the same as for a missing permission, and a host command may name its reason in another
+/// language. Those count only while a file really is open.
+pub(crate) fn held_by_app(user_root: &Path, host: SelectedHost, error: &str) -> bool {
+    crate::user_setup::host_folder_locked(error)
+        || ((error.contains("(os error 5)") || error.contains(" native plugin command "))
+            && copy_in_use(user_root, host))
+}
+
+/// Refuses to start a change of several files that the open app would stop half way.
+pub(super) fn refuse_while_in_use(
+    user_root: &Path,
+    host: SelectedHost,
+) -> Result<(), super::InstallError> {
+    if copy_in_use(user_root, host) {
+        return Err(super::InstallError::Conflict(format!(
+            "reason=host-folder-locked: the {} app holds Hive's plugin files open",
+            name(host)
+        )));
+    }
+    Ok(())
+}
+
+fn open_transaction(root: &Dir, host: SelectedHost) -> bool {
+    super::user_edits::HOSTS
+        .into_iter()
+        .filter(|known| known.as_str() == name(host))
+        .any(|known| super::has_open_transaction_at(root, known).unwrap_or(true))
+}
+
+/// Whether a file below `directory` refuses to be opened alone, with an error that `counts`.
+fn held(directory: &Path, counts: &dyn Fn(&std::io::Error) -> bool) -> bool {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return false;
     };
@@ -587,10 +647,10 @@ fn held(directory: &Path) -> bool {
             continue;
         };
         if kind.is_dir() {
-            if held(&path) {
+            if held(&path, counts) {
                 return true;
             }
-        } else if kind.is_file() && open_exclusively(&path).is_err() {
+        } else if kind.is_file() && open_exclusively(&path).is_err_and(|error| counts(&error)) {
             return true;
         }
     }
