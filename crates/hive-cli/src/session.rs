@@ -70,7 +70,7 @@ struct Evidence {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Liveness {
+pub(crate) enum Liveness {
     Live,
     Dead,
     #[cfg(not(target_os = "linux"))]
@@ -849,7 +849,7 @@ fn success(
     })
 }
 
-fn process_liveness(process_id: u32) -> Liveness {
+pub(crate) fn process_liveness(process_id: u32) -> Liveness {
     if process_id == std::process::id() {
         return Liveness::Live;
     }

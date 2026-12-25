@@ -16,10 +16,10 @@ use cap_std::fs::Dir;
 use serde_json::Value;
 
 use super::{
-    fits, hive_exclusive_entry, is_managed_ownership, load, lock_user_setup, manifest_relative,
-    pending_host, plan_digest, read_folder, read_installed_manifest, read_optional_regular,
-    record_recovery, sha256_digest, stage_path, Drift, Edit, InstallError, Ledger, UserHost,
-    UserOwnershipEntry, UserOwnershipManifest, MAX_USER_FILE_BYTES,
+    claim_recovery, fits, hive_exclusive_entry, is_managed_ownership, load, lock_user_setup,
+    manifest_relative, pending_host, plan_digest, read_folder, read_installed_manifest,
+    read_optional_regular, record_recovery, selected_host, sha256_digest, stage_path, Drift, Edit,
+    InstallError, Ledger, UserHost, UserOwnershipEntry, UserOwnershipManifest, MAX_USER_FILE_BYTES,
 };
 use crate::user_install::{has_open_transaction_at, open_user_root_for_setup};
 
@@ -159,16 +159,12 @@ fn loadable(root: &Dir, changes: &[SecondVersion]) -> bool {
     })
 }
 
-fn unsettled(
-    user_root: &Path,
-    root: &Dir,
-    host: UserHost,
-) -> Result<Option<Vec<SecondVersion>>, InstallError> {
+fn unsettled(root: &Dir, host: UserHost) -> Result<Option<Vec<SecondVersion>>, InstallError> {
     if cache_of(host).is_none()
         || has_open_transaction_at(root, host)?
-        || pending_host::pending(user_root)
-            .iter()
-            .any(|(name, _)| name.as_str() == host.as_str())
+        || pending_host::copy_is_away(root, selected_host(host))
+        // The next install or update ends a replacement that was cut off (OV170-328) first.
+        || claim_recovery::waiting(root, host)
     {
         return Ok(None);
     }
@@ -184,12 +180,8 @@ fn unsettled(
 
 /// Before Hive registers `host` again: settle a change that exists only in the host's cache. The
 /// caller holds the setup lock.
-pub(in crate::user_install) fn keep(
-    user_root: &Path,
-    root: &Dir,
-    host: UserHost,
-) -> Result<(), InstallError> {
-    if unsettled(user_root, root, host)?.is_some() {
+pub(in crate::user_install) fn keep(root: &Dir, host: UserHost) -> Result<(), InstallError> {
+    if unsettled(root, host)?.is_some() {
         super::settle_host(root, host, false)?;
     }
     Ok(())
@@ -203,7 +195,7 @@ pub(crate) fn keep_at_session_start(user_root: &Path) {
         return;
     };
     for host in super::HOSTS {
-        let Ok(Some(changes)) = unsettled(user_root, &root, host) else {
+        let Ok(Some(changes)) = unsettled(&root, host) else {
             continue;
         };
         if !loadable(&root, &changes) {
@@ -213,6 +205,6 @@ pub(crate) fn keep_at_session_start(user_root: &Path) {
         let Ok(_lease) = lock_user_setup(&root) else {
             return;
         };
-        let _ = keep(user_root, &root, host);
+        let _ = keep(&root, host);
     }
 }
