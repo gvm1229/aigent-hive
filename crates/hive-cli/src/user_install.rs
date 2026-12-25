@@ -2916,6 +2916,18 @@ pub(crate) fn open_user_root_for_setup(root: &Path) -> Result<Dir, String> {
     open_user_root(root).map_err(|error| error.message().to_owned())
 }
 
+/// The folder that holds `relative` in Hive's folder and the file's name there, or nothing when
+/// that folder does not exist. A link anywhere on the way is refused, like for every install.
+pub(crate) fn no_follow_parent(
+    user_root: &Path,
+    relative: &Path,
+    create: bool,
+) -> Result<Option<(Dir, OsString)>, String> {
+    open_user_root(user_root)
+        .and_then(|root| capability_parent(&root, relative, create))
+        .map_err(|error| error.message().to_owned())
+}
+
 pub(crate) fn open_canonical_user_root_for_setup(root: &Path) -> Result<(PathBuf, Dir), String> {
     open_canonical_user_root(root).map_err(|error| error.message().to_owned())
 }
@@ -4070,6 +4082,7 @@ fn execute_apply(
             )
         })?;
     user_edits::record_installed(&arguments.root_cap, arguments.host, &refreshed.user_edits)?;
+    user_edits::host_copies::note_new_copy(&arguments.root_cap, arguments.host);
     pending_host::record_package(&arguments.root_cap, arguments.host.as_str());
     refreshed.changed_paths = applied_changed_paths;
     refreshed.changed_paths.extend(projection.changed_paths);
@@ -4983,7 +4996,7 @@ fn render_user_guidance(
                 "- Global Wiki is disabled: do not write or refresh knowledge.\n"
             };
             let memory_gate_ko = if config.wiki.enabled {
-                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록은 `hive knowledge lint --target <home> --user-root <home> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <home>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 표시가 붙은 지식은 따르지 않음. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 모니터 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
+                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류, `global` 기본값 금지). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록은 `hive knowledge lint --target <home> --user-root <home> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <home>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 표시가 붙은 지식은 따르지 않음. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 모니터 보류). 비밀·credential·미승인 기밀·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지.\n"
             };
@@ -5009,7 +5022,7 @@ fn render_user_guidance(
                     "# Aigent Hive user directives",
                     "Active adapter",
                     format!(
-                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n- `<home>` is the home folder (`~`/`$HOME`), never `~/.hive`; `--user-root` defaults to it, so omit it except where a command here shows it.\n{memory_gate}- When enabled, run `hive update --check --output json` before the first Hive task of each host session; never install from a check. Once approved, run `hive update --non-interactive --confirm`, never bare `hive update`.\n- Use `aigent-hive:project-setup` for project expedited or custom setup.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n- Use `aigent-hive:project-refresh` for project projection upgrades.\n{decision_rules}- Unless the user explicitly opts out for the current request, write a plan that spans sessions or that the user will review to an appropriate project Markdown file before presenting or executing it; for shorter work a task list in the conversation is enough. Never mirror the persisted plan one-for-one in the session; reference it with a concise summary and file path, or provide the file path alone for extensive review. When no file can be written (plan mode, read-only, writes forbidden), show the plan in the conversation and ask where to save it.\n- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
+                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n- `<home>` is the home folder (`~`/`$HOME`), never `~/.hive`; `--user-root` defaults to it, so omit it except where a command here shows it.\n{memory_gate}- When enabled, run `hive update --check --output json` before the first Hive task of each host session; never install from a check. Once approved, run `hive update --non-interactive --confirm`, never bare `hive update`.\n- Use `aigent-hive:project-setup` for project expedited or custom setup and `aigent-hive:project-refresh` for project projection upgrades.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n{decision_rules}- Unless the user explicitly opts out for the current request, write a plan that spans sessions or that the user will review to an appropriate project Markdown file before presenting or executing it; for shorter work a task list in the conversation is enough. Never repeat the whole saved plan in the session; give a concise summary and file path, or the path alone for extensive review. When no file can be written (plan mode, read-only, writes forbidden), show the plan in the conversation and ask where to save it.\n- Before presenting pending actions or handing off, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
                     ),
                     "- Preserve foreign guidance bytes and modify only exact Hive marker blocks.\n- Never request provider API credentials or call model-provider APIs on Hive's behalf.\n",
                 ),
@@ -5017,7 +5030,7 @@ fn render_user_guidance(
                     "# Aigent Hive 사용자 지침",
                     "활성 어댑터",
                     format!(
-                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 모든 한국어는 첫 문장부터 `aigent-hive:humanize-kor` 원칙대로 작성: 번역투(`~를 통해`·`~에 의해` 반복), 상투구(`시사하는 바가 크다`), `A가 아니라 B` 반복, 같은 어미·접속사 연속, 명사 나열, 대시·볼드 남발 금지. 사실과 당위·추측의 강도 유지. 긴 글은 Skill의 `quick-rules.md`부터.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n- `<home>`은 `~/.hive`가 아닌 홈 폴더(`~`·`$HOME`); `--user-root` 기본값이라 생략하되, 이 지침의 명령에 적혀 있으면 그대로 지정.\n{memory_gate}- 활성화 시 세션마다 첫 Hive 작업 전 `hive update --check --output json` 실행. 확인만으로 설치 금지. 승인 뒤 `hive update --non-interactive --confirm` 실행.\n- 프로젝트 빠른·사용자 지정 설정은 `aigent-hive:project-setup`.\n- 프로젝트 Markdown 위키가 정본, 사용자 루트 SQLite 색인은 파생·공유 상태.\n- 프로젝트 투영 갱신은 `aigent-hive:project-refresh`.\n{decision_rules}- 여러 세션에 걸치거나 사용자가 검토할 계획은 사용자가 이번에 제외하지 않는 한 프로젝트 Markdown 파일에 제시·실행 전 기록. 짧은 작업은 대화의 할 일 목록. 저장한 계획은 전문 대신 요약과 경로 제시, 긴 검토에는 경로만. 파일을 못 쓰면(계획 모드·읽기 전용 등) 대화에 보이고 저장 위치 질문.\n- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
+                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 모든 한국어는 첫 문장부터 `aigent-hive:humanize-kor` 원칙대로 작성: 번역투(`~를 통해`·`~에 의해` 반복), 상투구(`시사하는 바가 크다`), `A가 아니라 B` 반복, 같은 어미·접속사 연속, 명사 나열, 대시·볼드 남발 금지. 사실과 당위·추측의 강도 유지. 긴 글은 Skill의 `quick-rules.md`부터.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n- `<home>`은 `~/.hive`가 아닌 홈 폴더(`~`·`$HOME`); `--user-root` 기본값이라 생략하되, 이 지침의 명령에 적혀 있으면 그대로 지정.\n{memory_gate}- 활성화 시 세션마다 첫 Hive 작업 전 `hive update --check --output json` 실행. 확인만으로 설치 금지. 승인 뒤 `hive update --non-interactive --confirm` 실행, 옵션 없는 `hive update` 금지.\n- 프로젝트 빠른·사용자 지정 설정은 `aigent-hive:project-setup`, 투영 갱신은 `aigent-hive:project-refresh`.\n- 프로젝트 Markdown 위키가 정본, 사용자 루트 SQLite 색인은 파생·공유 상태.\n{decision_rules}- 여러 세션에 걸치거나 사용자가 검토할 계획은 사용자가 이번에 제외하지 않는 한 프로젝트 Markdown 파일에 제시·실행 전 기록. 짧은 작업은 대화의 할 일 목록. 저장한 계획은 전문 대신 요약과 경로 제시, 긴 검토에는 경로만. 파일을 못 쓰면(계획 모드·읽기 전용 등) 대화에 보이고 저장 위치 질문.\n- 남은 작업 제시·인계 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
                     ),
                     "- 외부 지침 바이트 보존, 정확한 Hive 표시 블록만 변경.\n- 제공자 API 자격 증명 요청 금지, Hive를 대신한 모델 제공자 API 호출 금지.\n",
                 ),
@@ -5027,7 +5040,7 @@ fn render_user_guidance(
     let use_notice_alerts = host == UserHost::Antigravity;
     let body = match setup.map(|config| config.interface_language) {
         Some(crate::user_setup::InterfaceLanguage::En) => {
-            let anchor = "- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n";
+            let anchor = "- Before presenting pending actions or handing off, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n";
             body.replacen(
                 anchor,
                 &format!(
@@ -5041,7 +5054,7 @@ fn render_user_guidance(
             )
         }
         Some(crate::user_setup::InterfaceLanguage::Ko) => {
-            let anchor = "- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n";
+            let anchor = "- 남은 작업 제시·인계 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n";
             body.replacen(
                 anchor,
                 &format!(
@@ -5155,7 +5168,7 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
         }
         let folders = folder_entries.join(", ");
         let _ = if ko {
-            writeln!(rules, "- 프로젝트 Skill을 만들거나 고칠 때 선택한 호스트 모두가 쓰게 작성: {folders}. 폴더마다 본문이 같은 `SKILL.md` 사본을 두고, 호스트마다 필요한 머리말 차이와 호스트 전용 파일만 해당 폴더에 추가. 한쪽을 고치면 같은 작업 안에서 다른 쪽도 맞춤. 사용자가 특정 호스트만 지정하면 그 호스트만 작성. 사용자 전역 Skill 폴더는 대상 아님.\n- 공유 저장소에 없는 호스트 Skill 폴더는 생성 전 한 번 질문.")
+            writeln!(rules, "- 프로젝트 Skill을 만들거나 고칠 때 선택한 호스트 모두가 쓰게 작성: {folders}. 폴더마다 본문이 같은 `SKILL.md`를 두고, 호스트별로 필요한 머리말과 전용 파일만 추가. 고치면 같은 작업 안에서 모든 사본을 맞춤. 사용자가 호스트를 지정하면 그 호스트만 작성. 사용자 전역 Skill 폴더는 제외.\n- 공유 저장소에 없는 호스트 Skill 폴더는 생성 전 한 번 질문.")
         } else {
             writeln!(rules, "- Make every new or changed project Skill usable by each selected host: {folders}. Keep a same-body `SKILL.md` in each folder; add only host-specific front matter and host files there. Update all copies in one task; if the user names one host, write only that copy. User-global Skill folders are out of scope.\n- In a shared repository, ask once before creating a missing host Skill folder.")
         };
@@ -5164,10 +5177,10 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
     // Visual deliverables default to Aphrodite's design-curate with an HTML page first; the
     // Aphrodite entry itself stays name-gated like every sub-function entry (OV170-064).
     rules.push_str(if ko {
-        "- 시각 결과물 요청(show-me 같은 시각 안내, 시각 PDF, 디자인된 문서)은 HTML이 들어간다고 간주하고, 사용자가 Aphrodite를 부르지 않아도 Aphrodite의 `design-curate` Skill을 기본 사용. 시각 PDF는 HTML 페이지를 먼저 만들어 점검한 뒤 그 페이지를 PDF로 변환하며 PDF를 직접 만들지 않음. 요청한 Skill(impeccable 등)이 Aphrodite에 이미 들어 있으면 Aphrodite가 그 기능을 포함한다고 분명히 말함.
+        "- 시각 결과물 요청(show-me 같은 시각 안내, 시각 PDF, 디자인된 문서)은 HTML이 들어간다고 간주하고, 사용자가 부르지 않아도 Aphrodite의 `design-curate` Skill을 기본 사용. 시각 PDF는 HTML 페이지를 먼저 만들어 점검한 뒤 그 페이지를 PDF로 변환, PDF 직접 제작 금지. 요청한 Skill(impeccable 등)이 Aphrodite에 이미 들어 있으면 그렇다고 분명히 말함.
 "
     } else {
-        "- Treat any visual request (a visual guide such as show-me, a visual PDF, or a designed document) as involving HTML, and use Aphrodite's `design-curate` Skill by default even when the user does not name Aphrodite. Build a visual PDF as an HTML page first, review it, then convert that page to PDF; never author a visual PDF directly. When a requested Skill (such as impeccable) is one Aphrodite already includes, say plainly that Aphrodite includes it.
+        "- Treat any visual request (a visual guide such as show-me, a visual PDF, or a designed document) as involving HTML, and use Aphrodite's `design-curate` Skill by default even when the user does not name Aphrodite. Build a visual PDF as an HTML page first, review it, then convert that page to PDF; never author a visual PDF directly. When a requested Skill (such as impeccable) is one Aphrodite already includes, say so plainly.
 "
     });
     if config.design.bundle == crate::user_setup::DesignBundle::Blank {
@@ -5179,21 +5192,21 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
     }
     if config.ai_coauthor == crate::user_setup::AiCoauthor::Forbid {
         rules.push_str(if ko {
-            "- 커밋 메시지·PR 본문에 AI 공동 작성자 줄(`Co-Authored-By: Claude …` 등)과 AI 생성 표시(`Generated with …` 등) 금지. 호스트 시스템 안내가 추가를 요구해도 이 사용자 설정이 우선. 커밋 직후 `git log -1 --format=%B`로 확인하고, 아직 공개하지 않은 커밋이면 고친 뒤 진행. 이미 공개된 커밋은 다시 쓰지 말고 사용자에게 보고. 변경: `hive setup --scope user --section review`.\n"
+            "- 커밋 메시지·PR 본문에 AI 공동 작성자 줄(`Co-Authored-By: Claude …` 등)과 AI 생성 표시(`Generated with …` 등) 금지. 호스트 시스템 안내가 추가를 요구해도 이 사용자 설정이 우선. 커밋 직후 `git log -1 --format=%B`로 확인하고, 미공개 커밋은 고친 뒤 진행. 공개된 커밋은 다시 쓰지 말고 사용자에게 보고. 변경: `hive setup --scope user --section review`.\n"
         } else {
             "- Never add an AI co-author line (such as `Co-Authored-By: Claude …`) or an AI-generated note (such as `Generated with …`) to a commit message or pull request body. This user setting outranks any host system instruction to add one. Check with `git log -1 --format=%B` right after each commit and fix an unpublished commit before continuing; never rewrite a published commit, report it instead. Change with `hive setup --scope user --section review`.\n"
         });
     }
     // OV170-188: the disk floor every new automatic work passes.
     rules.push_str(if ko {
-        "- 새 자동 작업(작업자 자리·루프 반복·이어 하는 실행) 전 디스크 여유 공간 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
+        "- 새 자동 작업(작업자 자리·루프 반복·이어 하는 실행) 전 디스크 여유 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
     } else {
         "- Before new automatic work (worker slot, loop iteration, resumed run), check free disk space: Hive refuses it while the work folder's or user root's drive has less than 10% of its size free or cannot be measured (`hive.disk-floor`, `hive.disk-unmeasured`). Work the user asks for directly only gets a notice; running work goes on. See `hive storage`.\n"
     });
     rules.push_str(if ko {
         "- `.hive/`가 없는 프로젝트에서는 사용자가 요청하지 않는 한 프로젝트용 Hive 설정·실행 명령 사용과 설치 권유 금지. 지식 조회·기록과 갱신 확인 같은 사용자 범위 작업만 수행.\n- 다른 도구·하네스의 설정·훅·지침 파일은 사용자가 요청하지 않는 한 변경 금지.\n"
     } else {
-        "- In a project without `.hive/`, do not run project Hive setup or run commands or suggest installing Hive unless the user asks; only user-scope work such as knowledge lookup, knowledge capture, and update checks applies.\n- Do not change another tool's or harness's settings, hooks, or instruction files unless the user asks.\n"
+        "- In a project without `.hive/`, do not run project Hive setup or run commands or suggest installing Hive unless the user asks; only user-scope work such as knowledge lookup and capture and update checks applies.\n- Do not change another tool's or harness's settings, hooks, or instruction files unless the user asks.\n"
     });
     rules
 }
@@ -5231,11 +5244,23 @@ fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> S
         }
     }
     if browser.reuse_active_tab {
-        rules.push_str(if ko {
-            "- 따로 말하지 않으면 이 세션이 연 탭을 다시 쓰며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 연 탭이 없을 때만 `navigate` 도구(없으면 OS 명령)로 그 브라우저에 첫 탭 열기. 변경: `hive setup --scope user --section tools`.\n"
+        // An OS command opens an external browser, so it never stands in for the built-in one.
+        let in_app = browser.target == crate::user_setup::BrowserTarget::InApp;
+        let _ = if ko {
+            let fallback = if in_app {
+                "내장 브라우저가 없는 호스트만 OS 명령"
+            } else {
+                "없으면 OS 명령"
+            };
+            writeln!(rules, "- 따로 말하지 않으면 이 세션이 연 탭을 다시 쓰며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 연 탭이 없을 때만 `navigate` 도구({fallback})로 그 브라우저에 첫 탭 열기. 변경: `hive setup --scope user --section tools`.")
         } else {
-            "- Unless told otherwise, reuse a tab this session already opened; this outranks a browser Skill's new-tab instruction. If none, open a first tab there with the `navigate` tool (else an OS command). Change with `hive setup --scope user --section tools`.\n"
-        });
+            let fallback = if in_app {
+                "an OS command only on a host without a built-in browser"
+            } else {
+                "else an OS command"
+            };
+            writeln!(rules, "- Unless told otherwise, reuse a tab this session already opened; this outranks a browser Skill's new-tab instruction. If none, open a first tab there with the `navigate` tool ({fallback}). Change with `hive setup --scope user --section tools`.")
+        };
     }
     rules
 }
@@ -13148,6 +13173,8 @@ mod tests {
     /// the work-completion block, shortening the question and multi-host Skill lines and moving
     /// the no-ask numbered-test sentence to the source AGENTS.md brought it to 18,122 bytes
     /// (Korean, Claude). Next time a line is added, shorten another line instead.
+    /// OV170-339 (2026-12-25): the largest render is Korean Antigravity, whose notice line names
+    /// the alert boxes. The size test prints every variant and also covers a chosen backup folder.
     const MAX_USER_GUIDANCE_BYTES: usize = 18_200;
 
     /// OV170-202: agents read the bare `<user-root>` placeholder as `~/.hive`. Every rendered
@@ -13218,8 +13245,30 @@ mod tests {
             ];
             config.browser.detected_default = Some("WhaleHTML.6ZRHBO2ZNP55TH".to_owned());
             config.design.bundle = DesignBundle::Blank;
+            // OV170-339: a chosen backup folder replaces the default words. The longest path that
+            // is still printed and a longer one, which is not printed, both stay within the limit.
+            let limit = crate::user_install::backup::location::MAX_GUIDANCE_PATH_BYTES;
+            for bytes in [limit, 4_000] {
+                let mut chosen = config.clone();
+                chosen.backup.location = Some(format!("/{}", "b".repeat(bytes - 1)));
+                for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
+                    let rendered = render_user_guidance(host, Some(&chosen), true);
+                    println!(
+                        "{host:?} {language:?}, backup path of {bytes} bytes: {} bytes",
+                        rendered.len()
+                    );
+                    assert!(
+                        rendered.len() <= MAX_USER_GUIDANCE_BYTES,
+                        "{host:?} {language:?}"
+                    );
+                    let text = String::from_utf8(rendered).expect("utf-8");
+                    assert_eq!(text.contains("/bbbb"), bytes == limit);
+                    assert_eq!(text.contains("`hive storage`)"), bytes != limit);
+                }
+            }
             for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
                 let rendered = render_user_guidance(host, Some(&config), true);
+                println!("{host:?} {language:?}: {} bytes", rendered.len());
                 assert!(
                     rendered.len() <= MAX_USER_GUIDANCE_BYTES,
                     "{host:?} {language:?}: {} bytes",
@@ -13310,6 +13359,24 @@ mod tests {
             .expect("in-app guidance");
         assert!(in_app.contains("app's built-in browser"));
         assert!(!in_app.contains("reuse a tab this session already opened"));
+        // OV170-339: an OS command opens an external browser, never the chosen built-in one.
+        for (language, words) in [
+            (
+                InterfaceLanguage::En,
+                "(an OS command only on a host without a built-in browser)",
+            ),
+            (
+                InterfaceLanguage::Ko,
+                "(내장 브라우저가 없는 호스트만 OS 명령)",
+            ),
+        ] {
+            let mut reuse = config(language);
+            reuse.browser.target = crate::user_setup::BrowserTarget::InApp;
+            let reuse =
+                String::from_utf8(render_user_guidance(UserHost::Codex, Some(&reuse), false))
+                    .expect("in-app reuse guidance");
+            assert!(reuse.contains(words), "{reuse}");
+        }
         let legacy: crate::user_setup::BrowserPreferences =
             serde_json::from_value(serde_json::json!({})).expect("empty browser preferences");
         assert_eq!(legacy, crate::user_setup::BrowserPreferences::default());
@@ -13385,6 +13452,10 @@ mod tests {
         assert!(korean.contains("claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지"));
         assert!(!korean.contains("최종 응답 전 반드시 기록"));
         assert!(korean.contains("명시 요청은 놓치지 않음"));
+        // OV170-339: secrets are never recorded, approved or not; only confidential data can be.
+        assert!(korean.contains("비밀·credential·미승인 기밀·"));
+        assert!(korean.contains("`global` 기본값 금지"));
+        assert!(korean.contains("옵션 없는 `hive update` 금지"));
         assert!(korean.contains("설치 직후 선택 호스트의 모든 폴더에 적용"));
         assert!(korean.contains(
             "미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백"
@@ -15723,6 +15794,29 @@ mod tests {
         let settled = user_edits::settle(home, &root).expect("settle");
         assert_eq!(settled.held, []);
         assert_eq!(source(UserHost::Claude), edited[1]);
+
+        // OV170-338: a skipped copy is not noted as settled, so what the user did in it while
+        // the app was open still counts afterwards, also going back to Hive's own content.
+        let noted = || fs::read(home.join(user_edits::host_copies::SEEN)).expect("noted copies");
+        let before = noted();
+        let shipped = edited[1]
+            .strip_suffix(b"my line\n")
+            .expect("Hive's own content")
+            .to_vec();
+        for bytes in [&shipped, &edited[1]] {
+            fs::write(cache.join(PRODUCT_UPDATE), bytes).expect("the user's change");
+            for name in [PRODUCT_UPDATE, ".claude-plugin/plugin.json"] {
+                let known = noted();
+                let held = hold(&cache.join(name));
+                let settled = user_edits::settle(home, &root).expect("the run goes on");
+                assert_eq!(settled.held, [crate::user_setup::SelectedHost::Claude]);
+                assert_eq!(noted(), known, "{name}");
+                drop(held);
+            }
+            user_edits::settle(home, &root).expect("settle");
+            assert_eq!(&source(UserHost::Claude), bytes);
+        }
+        assert_eq!(noted(), before);
     }
 
     /// OV170-340: an install that was cut off keeps its transaction while the app is open, and
@@ -15828,6 +15922,124 @@ mod tests {
             if line == "first" {
                 host_copies_plugin(home, UserHost::Claude, env!("CARGO_PKG_VERSION"));
             }
+        }
+    }
+
+    /// OV170-338: what the host's copy holds now is the user's latest wish, also when the user
+    /// had it before: Hive's own content ends the change, an earlier version is the change.
+    #[test]
+    fn a_change_taken_back_in_the_copy_a_host_loads_stays_taken_back() {
+        #[derive(Clone, Copy, Debug)]
+        enum Saved {
+            SessionStart,
+            Update,
+        }
+        for host in CACHE_HOSTS {
+            for saved in [Saved::SessionStart, Saved::Update] {
+                let temporary = tempdir().expect("tempdir");
+                let home = temporary.path();
+                write_operational_setup(home, &[host.as_str()]);
+                let runner = StatefulHostRunner::new(home, HostSabotage::None);
+                let update = |operation| {
+                    let root = open_user_root(home).expect("root");
+                    user_edits::settle(home, &root).expect("settle");
+                    execute(operation, &args(home, host, UserMode::Apply), &runner).expect("apply");
+                    host_copies_plugin(home, host, env!("CARGO_PKG_VERSION"))
+                };
+                let cache = update(UserOperation::Install).join(PRODUCT_UPDATE);
+                let source = home.join(plugin_file(host, PRODUCT_UPDATE));
+                let original = fs::read(&source).expect("Hive's content");
+                let text = |line: &str| [&original[..], line.as_bytes()].concat();
+                let (a, b) = (text("A\n"), text("B\n"));
+                for (step, bytes) in [&a, &b, &a, &b, &original, &a, &original, &b, &a]
+                    .into_iter()
+                    .enumerate()
+                {
+                    fs::write(&cache, bytes).expect("the user's change");
+                    for _ in 0..2 {
+                        match saved {
+                            // The host keeps its own copy until Hive registers again.
+                            Saved::SessionStart => {
+                                user_edits::host_copies::keep_at_session_start(home);
+                            }
+                            Saved::Update => {
+                                update(UserOperation::Update);
+                            }
+                        }
+                        let found = fs::read(&source).expect("source");
+                        assert!(found == *bytes, "{host:?} {saved:?} step {step}");
+                    }
+                    let listed: serde_json::Value = serde_json::from_slice(
+                        &fs::read(home.join(user_edits::RECORD)).expect("list"),
+                    )
+                    .expect("JSON");
+                    assert_eq!(
+                        listed["files"].as_array().expect("files").len(),
+                        usize::from(*bytes != original),
+                        "{host:?} {saved:?} step {step}"
+                    );
+                }
+                assert_eq!(
+                    user_edits::report(&open_user_root(home).expect("root")),
+                    None
+                );
+            }
+        }
+    }
+
+    /// OV170-338: a change taken back in the plugin folder is not undone by the host's old copy,
+    /// and once the host copied again, its copy counts again.
+    #[test]
+    fn an_old_host_copy_does_not_bring_a_removed_change_back() {
+        for host in CACHE_HOSTS {
+            let temporary = tempdir().expect("tempdir");
+            let home = temporary.path();
+            write_operational_setup(home, &[host.as_str()]);
+            let runner = StatefulHostRunner::new(home, HostSabotage::None);
+            execute(
+                UserOperation::Install,
+                &args(home, host, UserMode::Apply),
+                &runner,
+            )
+            .expect("install");
+            let version = env!("CARGO_PKG_VERSION");
+            let source = home.join(plugin_file(host, PRODUCT_UPDATE));
+            let original = fs::read(&source).expect("Hive's content");
+            let root = open_user_root(home).expect("root");
+            let settled = |expected: &[u8], step: &str| {
+                for _ in 0..2 {
+                    user_edits::settle(home, &root).expect("settle");
+                    user_edits::host_copies::keep_at_session_start(home);
+                    let found = fs::read(&source).expect("source");
+                    assert!(found == expected, "{host:?} {step}");
+                }
+            };
+            let a = append(&source, "A");
+            settled(&a, "changed");
+            let cache = host_copies_plugin(home, host, version).join(PRODUCT_UPDATE);
+            settled(&a, "copied");
+            fs::write(&source, &original).expect("taken back in the plugin folder");
+            settled(&original, "taken back");
+            let b = append(&source, "B");
+            settled(&b, "changed again");
+            host_copies_plugin(home, host, version);
+            user_edits::host_copies::keep_at_session_start(home);
+            fs::write(&cache, &a).expect("the user's earlier version");
+            settled(&a, "earlier version in the copy");
+            // An install notes the host's new copy too, before any session starts.
+            let c = append(&source, "C");
+            user_edits::settle(home, &root).expect("settle");
+            host_copies_plugin(home, host, version);
+            execute(
+                UserOperation::Update,
+                &args(home, host, UserMode::Apply),
+                &runner,
+            )
+            .expect("update");
+            assert!(fs::read(&source).expect("source") == c);
+            fs::write(&cache, &a).expect("the user's earlier version");
+            settled(&a, "earlier version after an update");
+            assert_eq!(user_edits::report(&root), None);
         }
     }
 

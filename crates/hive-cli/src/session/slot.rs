@@ -15,8 +15,10 @@ use super::{
 };
 use crate::usage_control::{
     authorize_automatic_dispatch, automatic_bundle, refusal_parts, AutomaticKind, AutomaticRequest,
+    STRUCTURAL_EXCEPTION,
 };
-use crate::usage_monitor::session_choice::{self, ModelLimit};
+use crate::usage_monitor::session_choice::{self, ModelLimit, PacedLimit};
+use crate::usage_tools::reading::Limit;
 use cap_fs_ext::OpenOptionsFollowExt;
 use cap_primitives::fs::FollowSymlinks;
 use cap_std::ambient_authority;
@@ -1863,21 +1865,28 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         Some(report) => format!("{message}. {report}"),
         None => message,
     };
-    if let Some(limit_now) = limit_now.filter(|limit_now| occupied >= *limit_now) {
+    // OV170-334: the three pacing refusals below obey the user's go-ahead for this session.
+    let over_limit = limit_now.filter(|limit_now| occupied >= *limit_now);
+    let mut pacing = Pacing::new(&choice, bundle, over_limit.is_some());
+    // The structural exception is its own consent with its own number of slots.
+    let exception = permit.usage_code == STRUCTURAL_EXCEPTION;
+    if let Some(limit_now) = over_limit.filter(|_| exception || !pacing.may_go_on()) {
         let why = if switch.is_some() {
             "overclock is on, and the usage measurement is trusted for"
         } else {
             "the usage monitor allows"
         };
+        let message = format!(
+            "{why} {limit_now} slots now and {occupied} are held; running workers keep their slots"
+        );
+        let next = "start nothing; wait until a slot is released or usage allows more";
+        let code = "hive.slot-usage-limit";
         return Ok(with_end(
-            refused(
-                Action::Claim,
-                "hive.slot-usage-limit",
-                with_report(format!(
-                    "{why} {limit_now} slots now and {occupied} are held; running workers keep their slots"
-                )),
-                "start nothing; wait until a slot is released or usage allows more",
-            ),
+            if exception {
+                refused(Action::Claim, code, with_report(message), next)
+            } else {
+                pacing.refusal(code, &message, next, &with_report)
+            },
             ended.as_ref(),
         ));
     }
@@ -1891,28 +1900,33 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         )
     }) {
         None => (arguments.difficulty.clone(), false),
+        // What the user let go on runs as it was asked for, never a tier lower.
+        Some(_) if pacing.waived() => (arguments.difficulty.clone(), false),
         Some(AutoAdmission::Admit {
             difficulty,
             lowered,
         }) => (difficulty, lowered),
+        Some(AutoAdmission::TooLarge | AutoAdmission::Deferred) if pacing.may_go_on() => {
+            (arguments.difficulty.clone(), false)
+        }
         Some(AutoAdmission::TooLarge) => {
-            return Ok(with_end(refused(
-                Action::Claim,
+            return Ok(with_end(pacing.refusal(
                 "hive.slot-task-too-large",
-                with_report(format!(
+                &format!(
                     "the usage monitor allows small tasks only now and task {task_id} is not claimed with --size small"
-                )),
+                ),
                 "split it into small tasks that merge on their own and claim those with --size small, or defer it and report the reason",
+                &with_report,
             ), ended.as_ref()))
         }
         Some(AutoAdmission::Deferred) => {
-            return Ok(with_end(refused(
-                Action::Claim,
+            return Ok(with_end(pacing.refusal(
                 "hive.slot-task-deferred",
-                with_report(format!(
+                &format!(
                     "the usage monitor lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"
-                )),
+                ),
                 "defer it until usage allows the table's tier and report the reason",
+                &with_report,
             ), ended.as_ref()))
         }
     };
@@ -1995,6 +2009,8 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             "size": arguments.size.map(TaskSize::as_str),
             "difficulty": difficulty,
             "difficulty_lowered": lowered,
+            // The user's go-ahead let this claim past a pacing refusal (OV170-334).
+            "user_go_ahead": pacing.waived(),
             // Reported when `auto` reduced the slots or lowered the tier (design test 17).
             "report": report.filter(|_| lowered || allowed < hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
         }),
@@ -2025,6 +2041,134 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         answer.data.get_or_insert_with(|| json!({}))["unmeasured_notice"] = json!(line);
     }
     Ok(with_end(answer, ended.as_ref()))
+}
+
+/// The account limits behind the pacing refusals of one claim (`hive.slot-usage-limit`,
+/// `hive.slot-task-too-large`, `hive.slot-task-deferred`) and the user's word on them
+/// (OV170-334).
+struct Pacing<'a> {
+    choice: &'a ModelChoice<'a>,
+    held: Vec<PacedLimit>,
+    /// The same limits as the refusal shows them.
+    shown: Vec<Value>,
+    /// The user's answer, once a refusal needed it.
+    go_on: Option<bool>,
+}
+
+impl<'a> Pacing<'a> {
+    /// `over_limit`: the number of slots refuses too, which a limit of unknown length can lower.
+    fn new(choice: &'a ModelChoice<'a>, bundle: Option<&Value>, over_limit: bool) -> Self {
+        let mut pacing = Self {
+            choice,
+            held: Vec::new(),
+            shown: Vec::new(),
+            go_on: None,
+        };
+        let Some(bundle) = bundle else {
+            return pacing;
+        };
+        let large = bundle["effective"]["large_task_floor"]
+            .as_f64()
+            .unwrap_or(1.0);
+        for window in bundle["windows"].as_array().into_iter().flatten() {
+            let (Some(left), Some(resets_at)) = (
+                window["left"].as_f64(),
+                window["resets_at_unix_seconds"].as_u64(),
+            ) else {
+                continue;
+            };
+            // The same conditions as `evaluate_auto`: a long limit spent faster than time
+            // passes, a low 5-hour limit, or a limit whose length nobody knows.
+            let limit = match window["cadence"].as_str() {
+                Some("long") if window["pace"] == "tight" => Some(Limit::Weekly),
+                Some("short") if left < large => Some(Limit::FiveHour),
+                Some("unknown") if over_limit => None,
+                _ => continue,
+            };
+            let name = window["quota_pool"]
+                .as_str()
+                .or_else(|| window["name"].as_str())
+                .unwrap_or_default();
+            let used_up = left <= 0.0;
+            pacing.held.push(PacedLimit {
+                limit,
+                resets_at,
+                used_up,
+            });
+            pacing.shown.push(json!({
+                "limit": window["length"],
+                "name": name,
+                "remaining_percent": (left * 1_000.0).round() / 10.0,
+                "resets_at_unix_seconds": resets_at,
+                "used_up": used_up,
+            }));
+        }
+        pacing
+    }
+
+    /// Whether the user lets the claim go on although pacing refuses it.
+    fn may_go_on(&mut self) -> bool {
+        *self.go_on.get_or_insert_with(|| {
+            session_choice::paced_may_start(
+                self.choice.user_root,
+                self.choice.session_id,
+                self.choice.host,
+                &self.held,
+                self.choice.now,
+            )
+        })
+    }
+
+    fn waived(&self) -> bool {
+        self.go_on == Some(true)
+    }
+
+    /// The refusal: which limit held the claim back, what is left, its reset and the one question.
+    fn refusal(
+        &self,
+        code: &'static str,
+        message: &str,
+        otherwise: &str,
+        with_report: &dyn Fn(String) -> String,
+    ) -> SessionResult {
+        let limits = self
+            .shown
+            .iter()
+            .map(|limit| {
+                format!(
+                    "{} limit ({}): {}% left, resets at {}",
+                    limit["limit"].as_str().unwrap_or("unknown"),
+                    limit["name"].as_str().unwrap_or_default(),
+                    limit["remaining_percent"],
+                    limit["resets_at_unix_seconds"]
+                        .as_u64()
+                        .map_or_else(|| "unknown".to_owned(), crate::discord::utc_time)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let cause = if limits.is_empty() {
+            "no limit is low; this is the usage monitor's own maximum".to_owned()
+        } else {
+            format!("held back by the {limits}")
+        };
+        let used_up = self.held.iter().any(|limit| limit.used_up);
+        let (host, session) = (self.choice.host, self.choice.session_id);
+        let mut answer = refused(
+            self.choice.action,
+            code,
+            with_report(format!("{message}; {cause}")),
+            &format!(
+                "{otherwise}. {}",
+                session_choice::next_step(host, session, used_up, false)
+            ),
+        );
+        if let Some(data) = &mut answer.data {
+            data["held_by"] = json!(self.shown);
+            data["go_ahead_command"] = json!(session_choice::command(host, session, used_up));
+        }
+        answer
+    }
 }
 
 /// The one line `auto` adds when it holds work back (design test 17): its state, reason code and
