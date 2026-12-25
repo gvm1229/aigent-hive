@@ -262,4 +262,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from isolated_home import run_script
+
+    raise SystemExit(run_script(main))
