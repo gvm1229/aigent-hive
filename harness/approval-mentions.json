@@ -604,6 +604,10 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "your own title once. A short name for the work may follow, but keep that mark first. The app asks"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
       "text": "Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the"
     },
     {

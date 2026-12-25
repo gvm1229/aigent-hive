@@ -610,7 +610,7 @@ fn relay_bytes(
                 reading =
                     crate::usage_tools::with_omitted_crossings(&config, user_root, &reading, now);
             }
-            let _ = crate::usage_tools::reading::write(user_root, &reading);
+            let _ = crate::usage_tools::reading::write(user_root, &reading, now);
         }
     }
     let mut result = recorded_result(&record, &located.relative, changed, &desired);

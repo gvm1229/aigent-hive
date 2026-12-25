@@ -17,12 +17,15 @@ use hive_wiki::WikiError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const CONNECT: &str = "ConnectCloudKnowledge";
 const STATUS: &str = "ShowCloudKnowledge";
 const SYNC: &str = "SyncCloudKnowledge";
 const DISCONNECT: &str = "DisconnectCloudKnowledge";
 const COMPUTERS: &str = "ManageCloudComputers";
+/// How long a command waits for another one that is about to finish.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 /// What the arguments ask for. Joining reports as connecting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -251,7 +254,7 @@ fn locked<T>(
     job: &mut Job<'_>,
     work: impl FnOnce(&mut Job<'_>) -> Result<T, Stop>,
 ) -> Result<T, Stop> {
-    let Some(_lock) = job.records.lock()? else {
+    let Some(_lock) = job.records.lock_within(LOCK_WAIT)? else {
         return Err(Stop::Failed {
             code: "hive.cloud-busy",
             text: job

@@ -34,7 +34,12 @@ fn stored_reading(fixture: &Fixture, age: u64) {
         80.0,
         now() + 86_400,
     );
-    assert!(reading::write(fixture.user.path(), &stored).unwrap());
+    assert!(reading::write(
+        fixture.user.path(),
+        &stored,
+        stored.observed_at_unix_seconds
+    )
+    .unwrap());
 }
 
 /// A direct `hive usage check` from the shell of `caller`.
@@ -270,7 +275,12 @@ fn a_measured_value_past_the_line_still_refuses_in_a_terminal() {
         3.0,
         now() + 86_400,
     );
-    assert!(reading::write(elsewhere.user.path(), &stored).unwrap());
+    assert!(reading::write(
+        elsewhere.user.path(),
+        &stored,
+        stored.observed_at_unix_seconds
+    )
+    .unwrap());
     for fixture in [&measured, &elsewhere] {
         for kind in automatic::AutomaticKind::ALL {
             let refused = authorize_from(fixture, Some(terminal(SESSION)), kind.as_str());
@@ -355,7 +365,7 @@ fn ug_6_codex_and_antigravity_start_without_a_measurement() {
             let stored = ToolReading::new(host, "test", now() - age)
                 .with_limit(Limit::FiveHour, 80.0, now() + 3_600)
                 .with_limit(Limit::Weekly, 3.0, now() + 86_400);
-            assert!(reading::write(user, &stored).unwrap());
+            assert!(reading::write(user, &stored, stored.observed_at_unix_seconds).unwrap());
         };
         store(3_600);
         assert!(unmeasurable(&open(host, "no-measurement")), "{host}: old");
