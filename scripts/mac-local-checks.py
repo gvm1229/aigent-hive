@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Run every macOS check that GitHub CI no longer runs, on the maintainer's own Mac.
+"""Run the macOS checks, on the maintainer's own Mac or in the full run of GitHub CI.
 
-GitHub is short of Apple silicon runners, so `ci.yml` has no macOS job (maintainer, 2026-12-23).
+GitHub is short of Apple silicon runners (maintainer, 2026-12-23), so the job `macos` of `ci.yml`
+runs the steps `clippy`, `build-cli`, `contracts` and `unit-tests` on Intel runners (OV170-342).
+Only this Mac proves Apple silicon.
 A Claude session that the maintainer starts on the Mac runs this script once on the latest
 `develop`; one passing run covers every change merged up to that commit. With
 `--candidate-run <id>` it instead downloads the Apple silicon package of that `Release candidate`
@@ -42,13 +44,14 @@ def steps() -> list[tuple[str, list[str]]]:
     transfer = "scripts/qualify-knowledge-transfer.py"
     return [
         ("update-bridge", ["cargo", "test", "-p", "hive-cli", "update_bridge", "--locked"]),
-        ("clippy", ["cargo", "clippy", "-p", "hive-cli", "--all-targets", "--all-features",
+        ("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--all-features",
                     "--locked", "--", "-D", "warnings"]),
         ("workspace-folders", ["cargo", "test", *CRATES, "--locked", "workspace"]),
         ("build-cli", ["cargo", "build", "-p", "hive-cli", "--locked"]),
-        ("contracts", [PY, "-m", "unittest", "-v",
+        ("contracts", [PY, "scripts/test-lanes.py", "--jobs", "4", "--modules",
                        "tests.conformance.contracts.test_upgrade_contract",
-                       "tests.conformance.contracts.test_static_contracts"]),
+                       "tests.conformance.contracts.test_static_contracts",
+                       "tests.conformance.release.test_skill_delivery_acceptance"]),
         ("unit-tests", ["cargo", "test", *CRATES, "--locked"]),
         ("transfer-produce", [PY, transfer, "produce", "--multi", "--hive", HIVE,
                               "--work", "tests/work/transfer-producer"]),
