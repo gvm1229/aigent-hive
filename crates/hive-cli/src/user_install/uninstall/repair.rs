@@ -16,12 +16,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::{
-    archive_unrecoverable_journal, claim_name, claim_recovery, deactivation, find_all,
-    has_open_transaction, host_uninstall_root, owned_path_exists, pending_host,
-    read_installed_manifest, read_optional_regular, read_transaction_journal, record_recovery,
-    recover, selected_host, transaction_journal_relative, user_edits, InstallError, UserArguments,
-    UserHost, UserMode, UserUninstallArguments, ANTIGRAVITY_SOURCE_RELATIVE,
-    ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES, USER_MARKER_START,
+    claim_name, claim_recovery, deactivation, find_all, has_open_transaction, host_uninstall_root,
+    owned_path_exists, pending_host, read_installed_manifest, read_optional_regular,
+    record_recovery, recover, selected_host, transaction_journal_relative, user_edits,
+    InstallError, UserArguments, UserHost, UserMode, UserUninstallArguments,
+    ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
+    USER_MARKER_START,
 };
 use super::{entry, Entry};
 use crate::usage::CommandRunner;
@@ -90,6 +90,7 @@ impl Repair {
             );
         }
         paths.push(format!(".hive/install/{}.json", self.host.as_str()));
+        paths.push(super::portable(&transaction_journal_relative(self.host)));
         paths
     }
 
@@ -286,19 +287,13 @@ pub(super) fn apply(
     runner: &impl CommandRunner,
 ) -> Result<Vec<Repair>, InstallError> {
     let (user_root, root) = (&target.user_root, &target.root_cap);
-    claim_recovery::settle_shared(root)?;
+    // The list of the user's changes comes first: it says which bytes are not Hive's (OV170-337).
+    user_edits::list_repair::heal(user_root, root)?;
     let quarantine = claim_recovery::quarantine_folder("uninstall")?;
     let mut done = Vec::new();
     for Repair { host, reason, .. } in planned {
         let host = *host;
         let arguments = arguments(target, host)?;
-        let journal = transaction_journal_relative(host);
-        if let Err(InstallError::Verification(reason)) =
-            read_transaction_journal(&arguments, &journal)
-        {
-            // It names no backup, so nothing can follow it. The files are settled as they are.
-            archive_unrecoverable_journal(&arguments, &journal, &reason)?;
-        }
         if has_open_transaction(&arguments)? {
             if let Err(error) = recover(&arguments, runner) {
                 // Some transactions end with an error although they are settled and set aside.

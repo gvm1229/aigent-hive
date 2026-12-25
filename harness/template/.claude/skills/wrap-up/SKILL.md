@@ -8,9 +8,9 @@ description: "(wrap-up) Close this session safely: start nothing new, let work t
 End this session so that another AI session can continue without reviewing or redoing its work.
 Finish what is already running; never cut it off. Everything not yet started goes into the handoff.
 
-Calling this Skill grants no new authority: approval-required actions stay approval-required. 
-Observed quota exhaustion outranks it: make no tool call, not even to save a handoff; give a short
-notice only.
+Calling this Skill grants no new authority: approval-required actions stay approval-required.
+Observed quota exhaustion outranks it unless the user says to go on: make no tool call, not even to
+save a handoff; give a short notice only.
 
 ## 1. Stop starting new work
 
@@ -77,7 +77,7 @@ Save it in this order:
 
 - The full text goes into the handoff or state document the project already uses, updated in place.
   With no such document, put the full text in the prompt from section 8, once, and create no new file
-  unless the user asks for one.
+  unless the user asks for one. Inside that prompt the text follows the prompt's language (section 8).
 - An existing Hive run also gets its checkpoint through the `athena` Skill's checkpoint reference.
 - Last, after any commit, save the short pointer that a new session in the same folder receives
   automatically:
@@ -111,8 +111,8 @@ Give every wrap-up one copy-ready prompt in a fenced code block, which the user 
 message of a new session. Only the notice from section 9 follows it. Give it with either verdict;
 when it is not yet safe to close, say above it what to wait for before sending it.
 
-- Write the prompt in English unless the user asks for another language. The rest of the reply stays
-  in the user's language.
+- Write the prompt in English unless the user asks for another language, also when it carries the
+  full handoff. The rest of the reply stays in the user's language.
 - Make it work without this conversation: the project and its folder, the handoff document and its
   branch when that is not merged yet, the first next step, work still running and who owns it, and
   the limits and deadlines that still apply.

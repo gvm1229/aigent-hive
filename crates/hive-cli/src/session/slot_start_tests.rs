@@ -1,7 +1,7 @@
 //! OV170-247, ST-1 to ST-8 and ST-10; ST-9 is in `usage_tools/tests.rs`.
 
 use super::super::source_tests::source_repo;
-use super::super::tests::{repo, run_at, Repo, START};
+use super::super::tests::{repo, run_at, Repo, START, WORKER_MODEL};
 use super::*;
 use crate::usage_control::TEST_SESSION;
 use serde_json::json;
@@ -19,7 +19,7 @@ fn start(session: &str, cwd: &Path, brief: &str) -> Value {
         session,
         cwd,
         "mcp__ccd_session__start_session",
-        &json!({"initiation": "user_asked", "title": "Task", "prompt": brief}),
+        &json!({"initiation": "user_asked", "title": "Task", "prompt": brief, "model": WORKER_MODEL}),
     )
 }
 
@@ -65,14 +65,16 @@ fn st_1_and_2_the_orchestrator_needs_a_launching_ticket_in_the_brief() {
         for (tool, input) in [
             (
                 "mcp__ccd_session__start_session",
-                json!({"initiation": "user_asked", "prompt": brief}),
+                json!({"initiation": "user_asked", "prompt": brief, "model": WORKER_MODEL}),
             ),
             (
-                "mcp__ccd_session__hand_off_to_session",
-                json!({"title": "t", "remaining_plan": brief}),
+                "Agent",
+                json!({"isolation": "worktree", "prompt": brief, "model": WORKER_MODEL}),
             ),
-            ("Agent", json!({"isolation": "worktree", "prompt": brief})),
-            ("Task", json!({"isolation": "remote", "prompt": brief})),
+            (
+                "Task",
+                json!({"isolation": "remote", "prompt": brief, "model": WORKER_MODEL}),
+            ),
         ] {
             let input = call(TEST_SESSION, &repo.main, tool, &input);
             assert_eq!(judged(&repo, &input), StartGate::Pass, "{input}");
@@ -170,11 +172,11 @@ fn st_6_cloud_proposals_and_plain_helpers_are_no_worker_starts() {
         (session, json!({"target": "cloud", "prompt": "Write"})),
         (
             session,
-            json!({"initiation": "own_initiative", "prompt": "Write"}),
+            json!({"initiation": "own_initiative", "prompt": "Write", "model": WORKER_MODEL}),
         ),
         (session, json!({"initiation": "offer", "title": "Write"})),
-        ("Agent", json!({"prompt": "Look"})),
-        ("Task", json!({"prompt": "Look"})),
+        ("Agent", json!({"prompt": "Look", "model": WORKER_MODEL})),
+        ("Task", json!({"prompt": "Look", "model": WORKER_MODEL})),
         ("Workflow", json!({"script": "x"})),
         ("Bash", json!({"command": "ls"})),
     ] {
@@ -262,4 +264,149 @@ fn st_10_a_linked_worktree_of_the_source_repository_uses_the_main_record() {
     let with = start(TEST_SESSION, &source.worktree, ticket);
     assert_eq!(gate(&with), StartGate::Pass);
     source.assert_no_consumer_folder();
+}
+
+const SESSION: &str = "mcp__ccd_session__start_session";
+
+fn assert_code(gate: &StartGate, code: &str) {
+    let StartGate::Refuse(reason) = gate else {
+        panic!("not refused: {gate:?}");
+    };
+    assert!(reason.contains(code), "{code}: {reason}");
+}
+
+/// OV170-335: no agent of the orchestrator starts on a tier 1 model, whatever starts it. The
+/// names come from the model table source.
+#[test]
+fn the_orchestrator_starts_nothing_on_a_tier_1_model() {
+    let (repo, ticket) = commanded();
+    let read_only = "Look.\nhive-slot: read-only";
+    for (_, top) in crate::roster_models::built_in_names(1) {
+        for (tool, input) in [
+            (
+                SESSION,
+                json!({"initiation": "user_asked", "prompt": ticket, "model": top}),
+            ),
+            (
+                SESSION,
+                json!({"initiation": "user_asked", "prompt": read_only, "model": top}),
+            ),
+            (
+                SESSION,
+                json!({"initiation": "own_initiative", "prompt": "Write", "model": top}),
+            ),
+            (
+                SESSION,
+                json!({"target": "cloud", "prompt": "Write", "model": top}),
+            ),
+            ("Agent", json!({"prompt": "Look", "model": top})),
+            (
+                "Agent",
+                json!({"isolation": "worktree", "prompt": ticket, "model": top}),
+            ),
+            (
+                "Workflow",
+                json!({"script": format!("agent('x', {{model: '{top}'}})")}),
+            ),
+            (
+                SET_MODEL_TOOL,
+                json!({"session_id": "local_1", "model": top}),
+            ),
+        ] {
+            let input = call(TEST_SESSION, &repo.main, tool, &input);
+            assert_code(&judged(&repo, &input), "hive.slot-model-top-tier");
+            // A session that took no command is never refused.
+            let mut free = input.clone();
+            free["session_id"] = json!("free");
+            assert!(
+                !matches!(judged(&repo, &free), StartGate::Refuse(_)),
+                "{free}"
+            );
+        }
+        let own = json!({"session_id": "self", "model": top});
+        let own = call(TEST_SESSION, &repo.main, SET_MODEL_TOOL, &own);
+        assert_eq!(judged(&repo, &own), StartGate::Pass);
+    }
+}
+
+/// OV170-335: without a model the agent inherits the orchestrator's, so the start names one.
+#[test]
+fn a_start_that_would_inherit_the_orchestrators_model_is_refused() {
+    let (repo, ticket) = commanded();
+    let read_only = "Look.\nhive-slot: read-only";
+    for (tool, input) in [
+        (
+            SESSION,
+            json!({"initiation": "user_asked", "prompt": ticket}),
+        ),
+        (
+            SESSION,
+            json!({"initiation": "user_asked", "prompt": read_only}),
+        ),
+        (
+            SESSION,
+            json!({"initiation": "own_initiative", "prompt": "Write"}),
+        ),
+        // A fork ignores the model it is given.
+        (
+            SESSION,
+            json!({"initiation": "user_asked", "context": "fork", "prompt": ticket, "model": WORKER_MODEL}),
+        ),
+        ("Agent", json!({"prompt": "Look"})),
+        (
+            "Agent",
+            json!({"subagent_type": "fork", "prompt": "Look", "model": WORKER_MODEL}),
+        ),
+        ("Task", json!({"isolation": "worktree", "prompt": ticket})),
+        (
+            "mcp__ccd_session__hand_off_to_session",
+            json!({"title": "t", "remaining_plan": ticket}),
+        ),
+        ("Workflow", json!({"script": "await agent('Look')"})),
+    ] {
+        let input = call(TEST_SESSION, &repo.main, tool, &input);
+        let gate = judged(&repo, &input);
+        assert_code(&gate, "hive.slot-model-required");
+        assert_code(&gate, "hive roster models");
+    }
+    // The hook cannot see the model of these, and an unknown model holds nothing back.
+    for (tool, input) in [
+        (SESSION, json!({"target": "cloud", "prompt": "Write"})),
+        ("Workflow", json!({"name": "saved"})),
+        (
+            "Workflow",
+            json!({"script": "agent('Look', {model: chosen})"}),
+        ),
+    ] {
+        let input = call(TEST_SESSION, &repo.main, tool, &input);
+        assert_eq!(judged(&repo, &input), StartGate::Pass, "{input}");
+    }
+}
+
+/// OV170-335: a worker runs on the model its slot records, under any of that model's names.
+#[test]
+fn a_start_on_another_model_than_the_slots_is_refused() {
+    let (repo, ticket) = commanded();
+    let begin = |ticket: &str, model: &str| {
+        let input = json!({"initiation": "user_asked", "prompt": ticket, "model": model});
+        judged(&repo, &call(TEST_SESSION, &repo.main, SESSION, &input))
+    };
+    let gate = begin(&ticket, "another-model");
+    assert_code(&gate, "hive.slot-model-mismatch");
+    assert_code(&gate, WORKER_MODEL);
+    let second = crate::roster_models::built_in_names(2);
+    let (_, id) = second.iter().find(|(host, _)| host == "claude").unwrap();
+    let alias = hive_core::usage_policy::auto::model_family("claude", id).unwrap();
+    repo.with_ticket("update", &json!(ticket), &["--model", id]);
+    for name in [id.clone(), alias, format!("{id}[1m]")] {
+        assert_eq!(begin(&ticket, &name), StartGate::Pass, "{name}");
+    }
+    // A reservation of an older Hive has no model on record.
+    let path = repo.record().join("slots/slot-1/task.json");
+    let mut task: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    task.as_object_mut().unwrap().remove("model");
+    fs::write(&path, task.to_string()).unwrap();
+    let gate = begin(&ticket, WORKER_MODEL);
+    assert_code(&gate, "hive.slot-model-required");
+    assert_code(&gate, "update --ticket");
 }

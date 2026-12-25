@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1248,6 +1249,72 @@ class UninstallFinishesOverDamagedRecords(HistoricalHandoffRuns):
                         for path in (root / folder).rglob("*") if path.is_file()]
                 self.assertIn(edited, kept)
                 self.assertIn(b"my notes", kept)
+
+
+class UncheckedHostIsNoSuccess(HistoricalHandoffRuns):
+    """OV170-330: `install --validate` ends with 5 while a selected host was not checked. Only the
+    older updater that runs it after its own update still gets the success it needs (U7)."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+    VALIDATE = ["install", "--scope", "user", "--hosts", "codex,claude", "--validate", "--user-root",
+                "{user_root}", "--output", "json"]
+
+    def skip_claude(self, root: Path) -> None:
+        (root / ".hive/install/pending-host-refresh.json").write_text(json.dumps({
+            "schema_version": 1, "hosts": {"claude": {
+                "reason": "its read-only state check gave no readable answer in time", "next": "",
+                "attempted_at": 1, "set_aside": False}}}), encoding="utf-8")
+
+    def test_a_person_gets_the_reason_and_one_next_step(self) -> None:
+        root = self.installed_root("unchecked")
+        code, result = self.run_form(self.VALIDATE, root, terminal=False)
+        self.assertEqual((code, result["code"]), (0, "hive.user-install-multi-host-valid"), result)
+        self.assertEqual(result["data"]["host_states"], {"codex": "valid", "claude": "valid"})
+        self.skip_claude(root)
+        code, result = self.run_form(self.VALIDATE, root, terminal=False)
+        self.assertEqual((code, result["status"], result["code"]),
+                         (5, "verification-failed", "hive.user-install-multi-host-unverified"), result)
+        self.assertEqual(result["data"]["host_states"], {"codex": "valid", "claude": "unverified"})
+        self.assertEqual(result["data"]["unverified_causes"], {"claude": "host-not-answering"})
+        self.assertEqual(result["next_action"].count("`hive "), 1)
+        # Only the hosts the caller chose are part of the check.
+        only_codex = [*self.VALIDATE]
+        only_codex[only_codex.index("codex,claude")] = "codex"
+        self.assertEqual(self.run_form(only_codex, root, terminal=False)[0], 0)
+        plain = [argument.replace("{user_root}", str(root)) for argument in self.VALIDATE[:-2]]
+        shown = subprocess.run([str(self.hive_binary), *plain], check=False, text=True, encoding="utf-8",
+                               capture_output=True, stdin=subprocess.DEVNULL, env=self.environment(root))
+        self.assertEqual(shown.returncode, 5, shown.stdout)
+        self.assertIn("claude", shown.stdout + shown.stderr)
+        self.assertIn("hive update", shown.stdout + shown.stderr)
+
+    @unittest.skipIf(sys.platform == "darwin", "macOS ends a copied system shell, the stand-in updater")
+    def test_the_older_updater_keeps_its_success(self) -> None:
+        """The parent is a program named `hive` whose first argument is `update`."""
+        root = self.installed_root("older-updater")
+        self.skip_claude(root)
+        folder = self.work_root / "older-updater-program"
+        folder.mkdir()
+        environment = self.environment(root)
+        command = [str(self.hive_binary),
+                   *[argument.replace("{user_root}", str(root)) for argument in self.VALIDATE]]
+        if os.name == "nt":
+            base = Path(sys.base_prefix)
+            updater = folder / "hive.exe"
+            shutil.copyfile(sys._base_executable, updater)
+            environment.update({"PYTHONHOME": str(base), "PATH": f"{base}{os.pathsep}{environment['PATH']}"})
+            (folder / "update").write_text(
+                f"import subprocess, sys\nsys.exit(subprocess.run({command!r}).returncode)\n", encoding="utf-8")
+        else:
+            updater = folder / "hive"
+            shutil.copy(shutil.which("bash"), updater)
+            (folder / "update").write_text(shlex.join(command) + "\ncode=$?\nexit $code\n", encoding="utf-8")
+        process = subprocess.run([str(updater), "update"], check=False, text=True, encoding="utf-8",
+                                 capture_output=True, stdin=subprocess.DEVNULL, cwd=folder, env=environment)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        result = json.loads(process.stdout)
+        self.assertEqual((result["action"], result["status"]), ("ValidateHiveUser", "success"))
+        self.assertEqual(result["data"]["unverified_hosts"], ["claude"])
 
 
 class ScopedRememberAfterUpdate(Phase1CliTestCase):

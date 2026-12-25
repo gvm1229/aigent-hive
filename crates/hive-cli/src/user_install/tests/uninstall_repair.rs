@@ -294,6 +294,11 @@ fn uninstalls_after_a_killed_update(kind: usize, journal: &str) {
             }
             "damaged" if journal_file.exists() => {
                 fs::write(&journal_file, b"{ cut").expect("damaged journal");
+                // The record as well: the open journal must not hide that from the repair.
+                let record = record_path(root, UserHost::Antigravity);
+                if record.exists() {
+                    fs::write(&record, b"{ cut").expect("damaged record");
+                }
             }
             _ => {}
         }

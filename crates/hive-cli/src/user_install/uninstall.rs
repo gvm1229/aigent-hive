@@ -293,7 +293,8 @@ fn tree(
     {
         let child = child.map_err(|e| io_internal("read removal entry", path, e))?;
         let relative = path.join(child.file_name());
-        if skip.contains(&portable(&relative)) {
+        // Any Hive command may make this empty lock at any moment, removal itself included.
+        if skip.contains(&portable(&relative)) || relative == Path::new(crate::run::RUNTIME_LOCK) {
             continue;
         }
         // A running usage monitor may replace or remove its own runtime files

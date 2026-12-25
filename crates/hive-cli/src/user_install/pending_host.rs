@@ -47,17 +47,86 @@ fn open(user_root: &Path) -> Result<Dir, String> {
     super::open_canonical_user_root_for_setup(user_root).map(|(_, root)| root)
 }
 
-fn read_marker(root: &Dir) -> Result<(Option<Vec<u8>>, Value), String> {
-    let bytes = super::read_user_setup_file(root, Path::new(MARKER), LIMIT)?;
-    let value = match &bytes {
-        Some(bytes) => serde_json::from_slice(bytes)
-            .map_err(|_| "pending host refresh marker is not valid JSON".to_owned())?,
-        None => json!({"schema_version":1,"hosts":{}}),
-    };
-    Ok((bytes, value))
+/// What the marker file holds.
+enum Stored {
+    Absent,
+    Readable(Vec<u8>),
+    /// Not a marker any more: the value read with it was rebuilt (OV170-337). No bytes: a
+    /// folder, a link or an oversized file.
+    Damaged(Option<Vec<u8>>),
 }
 
-fn write_marker(root: &Dir, before: Option<&[u8]>, value: &Value) -> Result<(), String> {
+fn read_marker(root: &Dir) -> Result<(Stored, Value), String> {
+    let bytes = match super::read_optional_regular(root, Path::new(MARKER), LIMIT) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok((Stored::Absent, json!({"schema_version":1,"hosts":{}}))),
+        Err(super::InstallError::Conflict(_)) => return Ok((Stored::Damaged(None), rebuilt(root))),
+        Err(error) => return Err(error.message().to_owned()),
+    };
+    let value = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .filter(|value| {
+            value["schema_version"] == 1
+                && value["hosts"]
+                    .as_object()
+                    .is_some_and(|hosts| hosts.values().all(Value::is_object))
+        });
+    Ok(match value {
+        Some(value) => (Stored::Readable(bytes), value),
+        None => (Stored::Damaged(Some(bytes)), rebuilt(root)),
+    })
+}
+
+/// A damaged marker no longer says which host was skipped, so every host with Hive files counts
+/// as waiting. One refresh too many changes nothing; a lost one leaves old files for good.
+fn rebuilt(root: &Dir) -> Value {
+    let mut marker = json!({"schema_version":1,"hosts":{}});
+    for host in [
+        SelectedHost::Codex,
+        SelectedHost::Claude,
+        SelectedHost::Antigravity,
+    ] {
+        let set_aside = is_dir(root, &parked(host));
+        if !set_aside
+            && !is_dir(root, &source(host))
+            && !matches!(ownership_record(root, name(host)), Ok(Some(_)))
+        {
+            continue;
+        }
+        marker["hosts"][name(host)] = json!({
+            "reason": "the note about a skipped refresh was damaged, so the refresh is done again",
+            "next": "run hive update",
+            "installed_release": installed_release(root, host).ok().flatten(),
+            "installed_package": installed_package(root, host),
+            "attempted_at": null,
+            "stale_hive_copy": source(host),
+            "set_aside": set_aside,
+            "set_aside_at": set_aside.then(|| parked(host)),
+        });
+    }
+    marker
+}
+
+fn write_marker(root: &Dir, stored: &Stored, value: &Value) -> Result<(), String> {
+    let before = match stored {
+        Stored::Absent => None,
+        Stored::Readable(bytes) => Some(bytes.as_slice()),
+        // It is copied first and replaced in one step, so a killed command loses no host.
+        Stored::Damaged(Some(bytes)) => {
+            super::backup::keep_damaged_copy(
+                root,
+                Path::new(MARKER),
+                "document",
+                "the pending host refresh does not read",
+            )?;
+            Some(bytes.as_slice())
+        }
+        Stored::Damaged(None) => {
+            super::claim_recovery::set_aside(root, Path::new(MARKER))
+                .map_err(|error| error.message().to_owned())?;
+            None
+        }
+    };
     let empty = value["hosts"]
         .as_object()
         .is_none_or(serde_json::Map::is_empty);
@@ -201,7 +270,7 @@ pub(crate) fn park(
         "set_aside": set_aside,
         "set_aside_at": set_aside.then(|| parked(host)),
     });
-    write_marker(&root, before.as_deref(), &marker)?;
+    write_marker(&root, &before, &marker)?;
     Ok(set_aside)
 }
 
@@ -267,7 +336,7 @@ fn claim_daily_retry_at(user_root: &Path, host: SelectedHost, now: u64) -> bool 
         return false;
     }
     entry["attempted_at"] = json!(now);
-    write_marker(&root, before.as_deref(), &marker).is_ok()
+    write_marker(&root, &before, &marker).is_ok()
 }
 
 /// The skipped hosts for `hive update`, `hive doctor` and session start: reason, next step, the
@@ -467,8 +536,8 @@ pub(crate) fn clear(user_root: &Path, host: SelectedHost) -> Result<bool, String
         .as_object_mut()
         .and_then(|hosts| hosts.remove(name(host)))
         .is_some();
-    if had {
-        write_marker(&root, before.as_deref(), &marker)?;
+    if had || matches!(before, Stored::Damaged(_)) {
+        write_marker(&root, &before, &marker)?;
     }
     if is_dir(&root, Path::new(PARKED)) {
         let _ = root.remove_dir(PARKED);

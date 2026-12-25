@@ -1139,10 +1139,13 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "claude", "--target", str(self.consumer), "--session-id", "terminal-session",
             "--process-id", "77", "--user-root", str(user_root))
         shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "terminal-session"}
+        # OV170-329: the desktop app does not wait for a relay either.
         process, result = self.invoke(*arguments,
             extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
-        self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=3,
-            status="blocked", code="hive.usage-relay-required")
+        self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=0,
+            status="success", code="hive.usage-automatic-authorized")
+        self.assertEqual(result["data"]["report_label"], "usage unconfirmed")
+        self.assertNotIn("unmeasured_notice", result["data"])
         for index in range(2):
             process, result = self.invoke(*arguments,
                 extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "cli"})
@@ -1289,7 +1292,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 self.assertNotIn(RAW_ACCOUNT, process.stdout)
                 self.assertNotIn("{not-json", process.stdout)
                 self.assertNotIn("discord_notification", result["data"])
-                self.assertEqual(result["data"]["auto"]["allowed_slots"], 0)
+                # OV170-329: a damaged value is unknown usage and holds nothing back.
+                self.assertEqual(result["data"]["auto"]["allowed_slots"], 3)
+                self.assertEqual(result["data"]["auto"]["unmeasurable"], "no-host-value")
 
     def test_host_scope_changes_session_digest_and_wrong_fallback_provider_fails_closed(
         self,

@@ -710,6 +710,8 @@ fn remove_files(
             changed.push(name.clone());
         }
     }
+    // Not part of the approved inventory; it holds nothing. One in use stays with its folder.
+    let _ = target.root_cap.remove_file(crate::run::RUNTIME_LOCK);
     let mut directories = plan
         .entries
         .iter()
@@ -907,6 +909,9 @@ mod tests {
             b"older backup",
         )
         .unwrap();
+        // OV170-335: the lock of the runtime records may appear after the approval.
+        let lock = target.user_root.join(crate::run::RUNTIME_LOCK);
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
         let plan = preview(
             &target,
             &env::current_exe().unwrap(),
@@ -914,7 +919,9 @@ mod tests {
             &SystemCommandRunner,
         )
         .unwrap();
+        fs::write(&lock, b"").unwrap();
         let result = start(&target, plan, true, &SystemCommandRunner).unwrap();
+        assert!(!lock.exists());
         assert_eq!(
             result.exit_code,
             2,

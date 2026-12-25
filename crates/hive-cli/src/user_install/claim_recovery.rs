@@ -391,7 +391,7 @@ pub(super) fn quarantine_folder(kind: &str) -> Result<PathBuf, InstallError> {
 }
 
 /// Moves what nobody can name to the quarantine, unchanged.
-fn set_aside(root: &Dir, locator: &Path) -> Result<String, InstallError> {
+pub(super) fn set_aside(root: &Dir, locator: &Path) -> Result<String, InstallError> {
     let target =
         quarantine_folder("interrupted-install")?.join(locator.parent().unwrap_or(Path::new("")));
     // Without the leading dot, so a person who looks there sees it.
