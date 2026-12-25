@@ -2,7 +2,8 @@
 
 Read only when the user wants the same Hive knowledge on several computers, a copy in a cloud
 database, to see, sync or end such a connection, to add or block one of the computers, or to settle
-knowledge that changed differently on two computers. It is optional: without it nothing changes.
+knowledge that changed differently on two computers, or to use the Hive settings of one computer on
+another. It is optional: without it nothing changes.
 
 Services, in this order: `neon` (recommended), `mongodb` (MongoDB Atlas), `supabase`. Hive uses
 free plans only. When it reports a paid or unknown plan, show its text and stop; never look for a
@@ -75,6 +76,24 @@ Hive settles by itself whatever has one safe answer. The rest needs the user:
    run step 2 again.
 
 Never choose for the user, also in autonomous work: keep the question for the end of the stage.
+
+## Settings of another computer
+
+Settings that follow the user travel with the knowledge: language, profile, persona, Skills, usage
+thresholds, Discord channels and a few more. Selected apps, folders, worker limits, switches of
+background programs and every secret stay on each computer. Nothing is applied by itself.
+
+1. When a session-start line or `data.settings_waiting` names settings of another computer, finish
+   the user's request first, then run `hive knowledge cloud settings --output json`.
+2. Ask `message` as one choice question with the labels of `data.choices`, with every listed setting
+   in it, and run the `command` of the chosen answer. When the user leaves some out, replace
+   `<settings>` with their names in backticks, separated by commas.
+3. `hive.cloud-settings-changed`: the list changed since; run step 1 again. Pass on `data.notices`.
+4. On the user's wish: `--undo yes` takes the last change back, `--keep <names>` lets settings follow
+   only this computer, `--share <names>` shares them again. `all` stands for every setting.
+
+Never apply, keep or share for the user, also in autonomous work. A setting changed on two computers
+comes up in `hive knowledge cloud conflicts` like knowledge.
 
 ## Boundaries
 

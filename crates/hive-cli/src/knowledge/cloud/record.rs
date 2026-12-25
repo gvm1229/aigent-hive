@@ -3,10 +3,12 @@
 //! `connecting.json` holds the steps of a connection in progress, so `connect` goes on where it
 //! stopped. `connection.json` holds the finished one and `state.json` the last comparison.
 //! `computers.json` is the list of computers of the last sync and `setup.json` the answer to
-//! the first setup question about other computers (OV170-281).
+//! the first setup question about other computers (OV170-281). `settings.json` holds the shared
+//! settings as of the last sync (OV170-283).
 //! None of them holds a key, a password or the name of this computer.
 
 use super::cost::CloudProvider;
+use super::settings::SettingsState;
 use super::store::Computer;
 use crate::knowledge::optimize_apply::write_json;
 use crate::user_setup::CloudWikiPreferences;
@@ -28,6 +30,7 @@ const COMPUTERS: &str = "computers.json";
 const SETUP: &str = "setup.json";
 const LOCK: &str = "work.lock";
 const AUTO: &str = "auto.json";
+const SETTINGS: &str = "settings.json";
 /// Its presence turns the automatic sync off, so a damaged record never turns it on again.
 const AUTO_OFF: &str = "auto-off";
 const REQUEST: &str = "sync-requested";
@@ -226,6 +229,13 @@ struct SavedComputers {
 }
 
 #[derive(Deserialize, Serialize)]
+struct SavedSettings {
+    provider: CloudProvider,
+    target: String,
+    state: SettingsState,
+}
+
+#[derive(Deserialize, Serialize)]
 struct SavedSetup {
     schema_version: u32,
     other_computer: JoinAnswer,
@@ -244,6 +254,18 @@ pub(super) struct Auto {
     /// Claims from the cloud that share their key with a claim of this computer.
     #[serde(default)]
     pub(super) arrived: BTreeSet<String>,
+    /// Settings another computer changed, which wait for the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) settings: Option<SettingsNews>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SettingsNews {
+    /// Another list of differences has another one.
+    pub(super) id: String,
+    pub(super) count: usize,
+    pub(super) told_on: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -385,6 +407,26 @@ impl Records {
         write_json(&self.folder.join(STATE), &saved, "cloud state")
     }
 
+    /// The shared settings of the last sync. `None`: this computer never looked for them.
+    pub(super) fn settings(&self, saved: &CloudWikiPreferences) -> Option<SettingsState> {
+        self.read::<SavedSettings>(SETTINGS)
+            .filter(|known| known.provider == saved.provider && known.target == saved.target)
+            .map(|known| known.state)
+    }
+
+    pub(super) fn save_settings(
+        &self,
+        saved: &CloudWikiPreferences,
+        state: &SettingsState,
+    ) -> Result<(), WikiError> {
+        let saved = SavedSettings {
+            provider: saved.provider,
+            target: saved.target.clone(),
+            state: state.clone(),
+        };
+        write_json(&self.folder.join(SETTINGS), &saved, "shared settings")
+    }
+
     /// Whether a connection was ever finished here. Looks for one file.
     pub(super) fn connected(&self) -> bool {
         self.folder.join(CONNECTION).is_file()
@@ -460,7 +502,7 @@ impl Records {
     /// Forget everything about the connection on this computer. The answer of the first setup
     /// stays, so nobody is asked twice.
     pub(super) fn clear(&self) -> Result<(), WikiError> {
-        for name in [AUTO, AUTO_OFF, REQUEST] {
+        for name in [AUTO, AUTO_OFF, REQUEST, SETTINGS] {
             self.remove(name)?;
         }
         self.remove(STATE)?;

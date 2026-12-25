@@ -279,6 +279,10 @@ export, import, transfer, scan, graph, vector
         question about knowledge changed differently on two computers)
     hive knowledge cloud resolve --id <question> --answer
         this-computer|cloud|both [--user-root <dir>] [--output json]
+    hive knowledge cloud settings [--apply <id> [--except <setting,...>]|--keep
+        <setting,...|all>|--share <setting,...|all>|--undo yes] [--user-root
+        <dir>] [--output json] (settings of another computer; nothing changes
+        before you apply them)
     hive knowledge cloud disconnect [--user-root <dir>] [--output json] (removes
         the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
@@ -749,6 +753,10 @@ Full syntax
         question about knowledge changed differently on two computers)
     hive knowledge cloud resolve --id <question> --answer
         this-computer|cloud|both [--user-root <dir>] [--output json]
+    hive knowledge cloud settings [--apply <id> [--except <setting,...>]|--keep
+        <setting,...|all>|--share <setting,...|all>|--undo yes] [--user-root
+        <dir>] [--output json] (settings of another computer; nothing changes
+        before you apply them)
     hive knowledge cloud disconnect [--user-root <dir>] [--output json] (removes
         the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
