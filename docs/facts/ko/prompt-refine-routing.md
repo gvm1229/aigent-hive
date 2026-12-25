@@ -9,7 +9,7 @@ summary: "명시적 프롬프트 작성과 일반 작업의 조사·계속 진�
 tags: [prompt, routing, skill]
 aliases: ["Prompt approval gate"]
 sources:
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:ca34027891f2b3f096de7bda0cc3805a1053c4d96aba0fd1a4eaf6a3dd764cb9"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:de09f363a4c16c429ae7689f8e1a280045ddf3c30e8c1d2e10227be7c796581d"
   - "repo:crates/hive-projection/src/lib.rs#sha256:b507a71b1f600ff3caeedd641efd263101de3084c853724dd213a6a9a557147b"
   - "repo:harness/skills/prompt-refine/SKILL.md#sha256:afadf3bbd2f51b79e49ac028fc0d72c88ee9187df31c263ffec120bdc6f5d475"
 links: [orchestration-ownership, skill-routing]

@@ -1,11 +1,12 @@
 # Aigent Hive 활성 계획
 
-> Revision: 525
+> Revision: 526
 > 기준일: 2026-12-16
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
-> 공개 시험: `0.17.0-test.29`
+> 공개 시험: `0.17.0-test.30`(PC와 맥 미설치)
+> 다음 공개 시험: `0.17.0-test.31`
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정
@@ -40,7 +41,7 @@
 | [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087`, `OV170-091–102`, `OV170-195`, `OV170-303–304`, `OV170-306` | 정식판 전 수정 |
-| [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090`, `OV170-299–300`, `OV170-313–314`, `OV170-323–325`, `OV170-328`, `OV170-330`, `OV170-336` | 업그레이드 계약 닫기 |
+| [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090`, `OV170-299–300`, `OV170-313–314`, `OV170-323–325`, `OV170-328`, `OV170-330`, `OV170-336–338`, `OV170-340–341`, `OV170-344` | 업그레이드 계약 닫기 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241`, `OV170-305`, `OV170-307` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252,260` | 갱신 실패 안내·계획 밖 작업 등록 |
@@ -48,12 +49,12 @@
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197`, `OV170-244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
-| [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293`, `OV170-311`, `OV170-317`, `OV170-327`, `OV170-333`, `OV170-339` | orchestrator 규칙 보완 |
+| [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293`, `OV170-311`, `OV170-317`, `OV170-327`, `OV170-333`, `OV170-339`, `OV170-343` | orchestrator 규칙 보완 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 모니터 auto 방식 |
 | [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258`, `OV170-329`, `OV170-332`, `OV170-334`, `OV170-335` | 사용량 모니터 전환 |
 | [0.17.0-cloud-sync.md](../plans/active/0.17.0-cloud-sync.md) | `OV170-271–285` | 클라우드 지식 동기화 |
-| [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289`, `OV170-297`, `OV170-301`, `OV170-331` | CI 속도 |
+| [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289`, `OV170-297`, `OV170-301`, `OV170-331`, `OV170-342` | CI 속도 |
 
 ## 이전 근거
 
