@@ -13,7 +13,8 @@
     "hive.setup-needs-input": "settings-missing",
     "hive.setup-resume-required": "unfinished",
     "hive.user-setup-verification-failed": "verification",
-    "hive.update-failed": "check-version"
+    "hive.update-failed": "check-version",
+    "hive.update-user-edits-kept": "conflict"
   },
   "statuses": {
     "needs-input": "unfinished",
