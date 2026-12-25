@@ -15,6 +15,7 @@ pub mod decision;
 pub mod disk_floor;
 pub mod file_ops;
 pub mod flow;
+pub mod held_lock;
 pub mod hook_events;
 pub mod host_receipt;
 pub mod host_requirements;

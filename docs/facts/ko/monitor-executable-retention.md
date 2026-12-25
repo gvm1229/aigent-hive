@@ -10,7 +10,7 @@ tags: [monitor, safety, storage]
 aliases: [monitor-executable-retention]
 sources:
   - "repo:crates/hive-cli/src/run.rs#sha256:57bd8e3e296fdc030ae3697c1d565ab59857de8bd80f0538f13e608431e67167"
-  - "repo:crates/hive-cli/src/usage_monitor/upgrade.rs#sha256:27c803cb0f0594eccfb68d532754a7f58aed533b6682f78f2ac121d4d5642416"
+  - "repo:crates/hive-cli/src/usage_monitor/upgrade.rs#sha256:823bf3340a8649fd6ee42ccda79ec1e17af95a6b98c42e49188e1c887ba60c26"
   - "repo:docs/research/overhaul/OV142-003.md#sha256:cca4bacca35c316ade0533af924d4c581663be8b62dd20c52eed3198755fe09e"
   - "repo:docs/research/overhaul/OV142-008.md#sha256:3ecf719a27c420dc624a9195c8053b057de12c616a4f334ad7c45a65cd4d07f2"
 links: [developer-binary-lifecycle]

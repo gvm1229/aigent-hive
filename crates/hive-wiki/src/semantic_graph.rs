@@ -6,7 +6,8 @@ use crate::{
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
 use hive_core::{
-    ensure_consumer_target, ensure_no_symlink_ancestors, normalize_platform_root, sha256_digest,
+    ensure_consumer_target, ensure_no_symlink_ancestors, held_lock::HeldLock,
+    normalize_platform_root, sha256_digest,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -229,7 +230,7 @@ impl GraphStore {
         })
     }
 
-    fn writer(&self) -> Result<std::fs::File, WikiError> {
+    fn writer(&self) -> Result<HeldLock, WikiError> {
         let lock = self.relative.with_extension("lock");
         let (parent, name) = crate::capability_parent(&self.root.dir, &lock, true)?
             .ok_or_else(|| invalid("semantic writer directory is missing"))?;
@@ -250,9 +251,8 @@ impl GraphStore {
             return Err(invalid("semantic writer lock is not private"));
         }
         let file = file.into_std();
-        file.try_lock()
-            .map_err(|_| WikiError::Conflict("semantic writer is busy".to_owned()))?;
-        Ok(file)
+        HeldLock::try_exclusive(file)
+            .map_err(|_| WikiError::Conflict("semantic writer is busy".to_owned()))
     }
 }
 
@@ -746,6 +746,10 @@ mod tests {
         assert!(private.read().unwrap().0.is_none());
         let held = store.writer().unwrap();
         assert!(store.write(store.read().unwrap().1.as_deref(), &s).is_err());
+        // A program that another thread starts has a copy for a moment (OV170-348).
+        let copy = held.try_clone().unwrap();
         drop(held);
+        drop(store.writer().unwrap());
+        drop(copy);
     }
 }

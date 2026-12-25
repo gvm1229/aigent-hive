@@ -1071,7 +1071,7 @@ fn pause_previous(
     root: &PinnedTarget,
     previous: &Configuration,
     timeout: Duration,
-) -> Result<std::fs::File, AdapterError> {
+) -> Result<hive_core::held_lock::HeldLock, AdapterError> {
     let mut paused = previous.clone();
     paused.enabled = false;
     write(root, CONFIG, &paused)?;

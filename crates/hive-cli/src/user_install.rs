@@ -21,6 +21,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use claim_recovery::step;
 use hive_core::file_ops::publish_exclusive;
+use hive_core::held_lock::HeldLock;
 use hive_core::host_requirements::{ceiling, install_range, minimum, Host, HostFeature, Surface};
 use hive_core::sha256_digest;
 use hive_projection::{
@@ -2973,7 +2974,7 @@ pub(crate) fn inspect_setup_host(host: crate::user_setup::SelectedHost) -> (bool
     )
 }
 
-pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<std::fs::File, String> {
+pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<HeldLock, String> {
     if scope.len() != 64 || !scope.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("invalid setup state scope".into());
     }
@@ -2998,9 +2999,7 @@ pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<std::fs::File,
         return Err("setup state lock is not a regular file".into());
     }
     let file = file.into_std();
-    file.try_lock()
-        .map_err(|_| "another setup state write is running".to_owned())?;
-    Ok(file)
+    HeldLock::try_exclusive(file).map_err(|_| "another setup state write is running".to_owned())
 }
 
 /// Set aside an interrupted write's claim objects (OV170-088, upgrade contract U4).

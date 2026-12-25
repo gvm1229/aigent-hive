@@ -229,8 +229,8 @@ pub(super) fn verify_stopped(root: &PinnedTarget) -> Result<(), AdapterError> {
 
 pub(crate) struct StoppedReader {
     root_identity: String,
-    _control: std::fs::File,
-    _controller: std::fs::File,
+    _control: hive_core::held_lock::HeldLock,
+    _controller: hive_core::held_lock::HeldLock,
     result: Value,
 }
 
@@ -391,7 +391,10 @@ fn quiesce_inner(
     result
 }
 
-fn await_controller(root: &PinnedTarget, timeout: Duration) -> Result<std::fs::File, AdapterError> {
+fn await_controller(
+    root: &PinnedTarget,
+    timeout: Duration,
+) -> Result<hive_core::held_lock::HeldLock, AdapterError> {
     let began = Instant::now();
     loop {
         match lock(root, "controller.lock") {
