@@ -318,7 +318,11 @@ jobs:
           export AIGENT_HIVE_CLOUD_MONGODB_SHA256
           AIGENT_HIVE_PACKAGE_VERSION="$PACKAGE_VERSION" \
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
+            AIGENT_HIVE_PUBLISHED_BUILD=1 \
             cargo build --release --locked --target "$TARGET" --bin hive
+          # The file is read, not run: this runner cannot run every target. Without the mark an
+          # installed Hive refuses to change its user's folder (OV170-323).
+          grep -aq 'aigent-hive-build-mark:published' "target/$TARGET/release/hive"
       - name: Qualify exact and grounded source graph questions
         if: ${{ matrix.target != 'aarch64-apple-darwin' && (inputs.channel != 'stable' || inputs.promoted_test_version == '') }}
         run: |
@@ -516,7 +520,11 @@ jobs:
           export AIGENT_HIVE_CLOUD_MONGODB_SHA256
           AIGENT_HIVE_PACKAGE_VERSION="$PACKAGE_VERSION" \
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
+            AIGENT_HIVE_PUBLISHED_BUILD=1 \
             cargo build --release --locked --target "$TARGET" --bin hive
+          # The file is read, not run: this runner cannot run every target. Without the mark an
+          # installed Hive refuses to change its user's folder (OV170-323).
+          grep -aq 'aigent-hive-build-mark:published' "target/$TARGET/release/hive.exe"
       - name: Qualify exact and grounded source graph questions
         if: ${{ inputs.channel != 'stable' || inputs.promoted_test_version == '' }}
         shell: pwsh

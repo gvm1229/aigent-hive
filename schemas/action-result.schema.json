@@ -19,6 +19,7 @@
     "action": {
       "enum": [
         "UnknownAction",
+        "ProtectRealUserFolder",
         "EvaluatePolicy",
         "ConfigurePolicyHooks",
         "ReviewPolicyCandidate",

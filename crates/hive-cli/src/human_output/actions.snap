@@ -98,6 +98,10 @@ UnknownAction
 ko: 명령 처리.
 en: Success. Command processing.
 
+ProtectRealUserFolder
+ko: 실제 사용자 폴더 보호.
+en: Success. Real user folder protection.
+
 ValidateHiveUser
 ko: 사용자 설치 확인 완료.
 en: Success. User installation checked.

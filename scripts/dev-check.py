@@ -21,7 +21,7 @@ REQUIREMENTS = ROOT / "requirements-conformance.txt"
 TEST_LANES = ROOT / "scripts" / "test-lanes.py"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts import computed_state
+from scripts import computed_state, isolated_home
 from scripts.test_artifacts import ArtifactError, Run
 
 QUICK_BASE = "origin/develop"
@@ -87,7 +87,14 @@ def run(command: Sequence[str], *, environment: dict[str, str], keep_evidence: b
     )
     code = 1
     try:
-        code = record.execute(command, env=environment)
+        # Tests inherit no real user folder and must not change one (OV170-323).
+        with isolated_home.guarded() as home:
+            environment = dict(environment)
+            isolated_home.enter(home, variables=environment)
+            code = record.execute(command, env=environment)
+    except isolated_home.IsolationError as error:
+        code = code or 1
+        raise DevCheckError(str(error)) from error
     except (OSError, ArtifactError) as error:
         raise DevCheckError(f"cannot record verification result: {error}") from error
     finally:
