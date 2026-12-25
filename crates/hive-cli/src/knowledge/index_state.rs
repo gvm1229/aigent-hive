@@ -14,6 +14,10 @@ enum Notice {
     Rebuilt {
         set_aside: Vec<(String, String)>,
     },
+    /// Only a leftover lock file moved aside; the index itself was fine.
+    Unlocked {
+        set_aside: Vec<(String, String)>,
+    },
     /// The search could not run.
     Unavailable(String),
     /// The facts are in Markdown and the index follows later.
@@ -27,6 +31,29 @@ thread_local! {
 
 fn note(notice: Notice) {
     NOTICE.with(|slot| *slot.borrow_mut() = Some(notice));
+}
+
+/// The notice of this command, with the leftover lock files the store moved aside.
+fn take() -> Option<Notice> {
+    let mut locks = hive_wiki::take_set_aside_locks()
+        .into_iter()
+        .map(|file| (file.path, file.moved_to))
+        .collect::<Vec<_>>();
+    match NOTICE.with(RefCell::take) {
+        Some(Notice::Rebuilt { mut set_aside }) => {
+            set_aside.append(&mut locks);
+            Some(Notice::Rebuilt { set_aside })
+        }
+        None if !locks.is_empty() => Some(Notice::Unlocked { set_aside: locks }),
+        notice => notice,
+    }
+}
+
+fn set_aside_json(set_aside: &[(String, String)]) -> Value {
+    set_aside
+        .iter()
+        .map(|(path, moved_to)| json!({"path": path, "moved_to": moved_to}))
+        .collect()
 }
 
 /// Record whether the index still waits after new facts were saved. An index that was held
@@ -85,7 +112,10 @@ pub(super) fn search<T>(
 
 /// The line for automatic prompt context, or `None` when the index was fine.
 pub(super) fn take_context_line() -> Option<String> {
-    Some(match NOTICE.with(RefCell::take)? {
+    Some(match take()? {
+        Notice::Unlocked { .. } => {
+            "Hive moved aside a leftover knowledge lock file; no knowledge was lost.".to_owned()
+        }
         Notice::Rebuilt { .. } => {
             "Hive rebuilt its damaged knowledge index from Markdown; no knowledge was lost."
                 .to_owned()
@@ -103,6 +133,10 @@ pub(crate) fn human_line(data: &Value, korean: bool) -> Option<&'static str> {
             "지식 색인을 Markdown에서 다시 만들었습니다. 지식은 그대로입니다.",
             "The knowledge index was rebuilt from Markdown. No knowledge was lost.",
         ),
+        "unlocked" => (
+            "예전에 멈춘 Hive가 남긴 잠금 파일을 치웠습니다. 지식은 그대로입니다.",
+            "A leftover knowledge lock file was moved aside. No knowledge was lost.",
+        ),
         "unavailable" => (
             "지금은 지식 색인을 쓸 수 없습니다. Markdown에 있는 지식은 안전합니다.",
             "The knowledge index cannot be used right now. The Markdown knowledge is safe.",
@@ -118,15 +152,18 @@ pub(crate) fn human_line(data: &Value, korean: bool) -> Option<&'static str> {
 
 /// Add the notice to a finished result: one sentence, `data.index` and the next command.
 pub(super) fn annotate(result: &mut KnowledgeResult) {
-    let Some(notice) = NOTICE.with(RefCell::take) else {
+    let Some(notice) = take() else {
         return;
     };
     let (sentence, data, next) = match notice {
         Notice::Rebuilt { set_aside } => (
             "The knowledge index was rebuilt from Markdown.",
-            json!({"state": "rebuilt", "set_aside": set_aside.iter()
-                .map(|(path, moved_to)| json!({"path": path, "moved_to": moved_to}))
-                .collect::<Vec<_>>()}),
+            json!({"state": "rebuilt", "set_aside": set_aside_json(&set_aside)}),
+            None,
+        ),
+        Notice::Unlocked { set_aside } => (
+            "A leftover knowledge lock file was moved aside.",
+            json!({"state": "unlocked", "set_aside": set_aside_json(&set_aside)}),
             None,
         ),
         Notice::Unavailable(reason) => (

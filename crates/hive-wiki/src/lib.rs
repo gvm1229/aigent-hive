@@ -7,6 +7,7 @@ pub mod cloud_sync;
 pub mod collection;
 pub mod graph;
 mod knowledge_lock;
+pub use knowledge_lock::take_set_aside_locks;
 use knowledge_lock::CapabilityKnowledgeLock;
 pub mod graphify;
 pub mod notion;
