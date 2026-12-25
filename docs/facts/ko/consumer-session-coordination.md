@@ -10,12 +10,12 @@ tags: [consumer-harness, preservation, session, upgrade]
 aliases: ["CHS93"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:prepare_candidate#sha256:bab0775e235e4118352e846c1c6642a237b067fc23c40b1f5aef05dfea9e56dd"
-  - "repo:crates/hive-cli/src/session.rs#sha256:5d9984c97aa3acf7c8bcf4f7982e94fff1ea12cc25e18bb27c08d231b206f4d0"
+  - "repo:crates/hive-cli/src/session.rs#sha256:621de33a4292234edc713ce3d7cb7a7f24c1f51d8c136b747bae68804a37fcb5"
   - "repo:docs/archive/plans/release-0.10.0.md#sha256:2b8007e0cbf5a0f89ebb654ee7f6b44a1b203eee905205fe7ea90629941e4cad"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
   - "repo:harness/directives/03-session-coordination.md#sha256:bdef62f4f837e3c0c84a794a9f4c7bca1b8947a92b5b3ea66ff8314bb2c7dfec"
   - "repo:harness/skills/project-setup/SKILL.md#sha256:ad2307e6387895093ec35c534617e2b5569575892ac905cf2bf56b8dc64ad66c"
-  - "repo:tests/conformance/integration/test_project_lifecycle.py#sha256:5fbc7cc45a61e1f159f7f636b9b20c377510a13e5098bf7b279041dc423c65c6"
+  - "repo:tests/conformance/integration/test_project_lifecycle.py#sha256:dc2255169b386215d0b1132260e6646ebfd7054d074d5bbe5b09f5d4c1f8a59a"
 links: [knowledge-preservation, project-onboarding]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
