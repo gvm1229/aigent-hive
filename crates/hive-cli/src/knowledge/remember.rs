@@ -411,7 +411,8 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         request.subject.as_deref(),
         SUBJECT_SUGGESTION_LIMIT,
     );
-    let committed = store.apply_remember_plan(&plan)?;
+    let (committed, pending) = store.apply_remember_plans_or_defer(std::slice::from_ref(&plan))?;
+    super::index_state::note_recorded(pending);
     let graph_update = super::semantic_graph::after_capture(
         &user_root,
         false,
@@ -869,7 +870,8 @@ fn run_remember_batch(
             seen_claims.push(claim.clone());
         }
     }
-    let committed = store.apply_remember_plans(&plans)?;
+    let (committed, pending) = store.apply_remember_plans_or_defer(&plans)?;
+    super::index_state::note_recorded(pending);
     let changed = plans
         .iter()
         .any(|plan| plan.disposition != hive_wiki::rag::RememberDisposition::Noop);
