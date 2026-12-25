@@ -260,12 +260,18 @@ export, import, transfer, scan, graph, vector
     hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root
         <dir>] [--organization <id>] [--project <id>] [--region <region>]
         [--plan free|pro-spend-cap|team|unknown] [--address
-        always|this-place|seven-days] [--key-file yes] [--confirm <code>]
-        [--output json] (run it again after each step; the result names the next
-        one)
+        always|this-place|seven-days] [--key-file yes] [--merge
+        cloud|one-by-one] [--confirm <code>] [--output json] (run it again after
+        each step; the result names the next one)
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address
-        always|this-place|seven-days] [--allow-mass-delete yes] [--output json]
+        always|this-place|seven-days] [--allow-mass-delete yes] [--local-only
+        upload|keep|delete] [--output json]
+    hive knowledge cloud add-computer [--user-root <dir>] [--output json] (shows
+        what to do on the other computer; holds nothing secret)
+    hive knowledge cloud remove-computer [--user-root <dir>] [--computer <id>]
+        [--confirm <code>] [--key-replaced yes] [--output json] (ends the access
+        of one other computer)
     hive knowledge cloud auto on|off [--user-root <dir>] [--output json] (on
         after connecting; syncs in the background at a session start and after
         knowledge is recorded)
@@ -724,12 +730,18 @@ Full syntax
     hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root
         <dir>] [--organization <id>] [--project <id>] [--region <region>]
         [--plan free|pro-spend-cap|team|unknown] [--address
-        always|this-place|seven-days] [--key-file yes] [--confirm <code>]
-        [--output json] (run it again after each step; the result names the next
-        one)
+        always|this-place|seven-days] [--key-file yes] [--merge
+        cloud|one-by-one] [--confirm <code>] [--output json] (run it again after
+        each step; the result names the next one)
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address
-        always|this-place|seven-days] [--allow-mass-delete yes] [--output json]
+        always|this-place|seven-days] [--allow-mass-delete yes] [--local-only
+        upload|keep|delete] [--output json]
+    hive knowledge cloud add-computer [--user-root <dir>] [--output json] (shows
+        what to do on the other computer; holds nothing secret)
+    hive knowledge cloud remove-computer [--user-root <dir>] [--computer <id>]
+        [--confirm <code>] [--key-replaced yes] [--output json] (ends the access
+        of one other computer)
     hive knowledge cloud auto on|off [--user-root <dir>] [--output json] (on
         after connecting; syncs in the background at a session start and after
         knowledge is recorded)

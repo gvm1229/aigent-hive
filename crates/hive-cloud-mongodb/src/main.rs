@@ -43,6 +43,16 @@ enum Call {
     Pull {
         since: u64,
     },
+    /// Note the sync of one computer and answer with all of them.
+    Seen {
+        computer: String,
+        system: String,
+        day: String,
+    },
+    /// Take one computer off the list. Its database user is removed through the Atlas CLI.
+    Forget {
+        computer: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -108,6 +118,12 @@ async fn answer(database: &mut Database, call: Call) -> Result<Value, Problem> {
         Call::Probe => serde_json::to_value(database.probe().await?),
         Call::Push { items } => serde_json::to_value(database.push(&items).await?),
         Call::Pull { since } => serde_json::to_value(database.pull(since).await?),
+        Call::Seen {
+            computer,
+            system,
+            day,
+        } => serde_json::to_value(database.seen(&computer, &system, &day).await?),
+        Call::Forget { computer } => serde_json::to_value(database.forget(&computer).await?),
     };
     value.map_err(|_| Problem::InvalidResponse)
 }

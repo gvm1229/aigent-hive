@@ -32,6 +32,7 @@ fn sent(computer: &Computer) -> usize {
 fn second(first: &Computer) -> Computer {
     let mut second = Computer::new();
     second.world.databases.clone_from(&first.world.databases);
+    second.world.access = Rc::clone(&first.world.access);
     second.world.projects.clone_from(&first.world.projects);
     second.connect("neon");
     second

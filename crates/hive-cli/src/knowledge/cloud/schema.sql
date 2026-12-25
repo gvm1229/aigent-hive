@@ -33,6 +33,16 @@ create table if not exists public.hive_items (
 );
 create unique index if not exists hive_items_version on public.hive_items (version);
 
+-- The computers that use this copy. `os` and `number` make the name people see, such as
+-- "Windows computer 1"; the real name of a computer never comes here.
+alter table public.hive_state add column if not exists computers int not null default 0;
+create table if not exists public.hive_computers (
+  computer_id text primary key check (computer_id ~ '^[a-z0-9]{8,40}$'),
+  os text not null check (os in ('windows', 'macos', 'linux', 'other')),
+  number int not null,
+  last_sync_on text not null check (last_sync_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+);
+
 create or replace function public.hive_probe() returns jsonb
 language sql stable set search_path = pg_catalog, pg_temp as $$
   select jsonb_build_object(
@@ -96,6 +106,42 @@ language sql stable set search_path = pg_catalog, pg_temp as $$
   from sized where position = 1 or total <= 8388608
 $$;
 
-revoke all on public.hive_state, public.hive_items from public;
-revoke all on function public.hive_probe(), public.hive_push(jsonb), public.hive_pull(bigint)
+-- What a person needs to recognize this copy among several.
+create or replace function public.hive_survey() returns jsonb
+language sql stable set search_path = pg_catalog, pg_temp as $$
+  select jsonb_build_object(
+    'knowledge', (select count(*) from public.hive_items
+      where not deleted and (path like '%/Claims/%' or path like '%/Wiki/%')),
+    'last_sync_on', (select max(last_sync_on) from public.hive_computers))
+$$;
+
+-- Note the sync of one computer and answer with all of them. A new computer gets the next
+-- number, and a number is never used again.
+create or replace function public.hive_seen(computer text, system text, day text) returns jsonb
+language plpgsql set search_path = pg_catalog, pg_temp as $$
+declare
+  next_number int;
+begin
+  update public.hive_computers set os = system, last_sync_on = day where computer_id = computer;
+  if not found then
+    update public.hive_state set computers = computers + 1 where singleton = 1
+      returning computers into strict next_number;
+    insert into public.hive_computers (computer_id, os, number, last_sync_on)
+      values (computer, system, next_number, day);
+  end if;
+  return (select jsonb_agg(jsonb_build_object('computer_id', c.computer_id, 'os', c.os,
+    'number', c.number, 'last_sync_on', c.last_sync_on) order by c.number)
+    from public.hive_computers c);
+end $$;
+
+-- Take one computer off the list. Its access ends separately; see the provider files.
+create or replace function public.hive_forget(computer text) returns jsonb
+language sql set search_path = pg_catalog, pg_temp as $$
+  delete from public.hive_computers where computer_id = computer;
+  select 'true'::jsonb
+$$;
+
+revoke all on public.hive_state, public.hive_items, public.hive_computers from public;
+revoke all on function public.hive_probe(), public.hive_push(jsonb), public.hive_pull(bigint),
+  public.hive_survey(), public.hive_seen(text, text, text), public.hive_forget(text)
   from public;
