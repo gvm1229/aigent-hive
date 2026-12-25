@@ -10,7 +10,7 @@ tags: [project, routing, skill]
 aliases: ["project-refresh"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade/skill_merge.rs#sha256:49a554bb7bb525c8674870e92bb1fd922bc83a40ca545d36006ccd5d2d3d585f"
-  - "repo:harness/skills/project-refresh/SKILL.md#sha256:a9b7733f90a5cfc9fb8200969e903899231cee3da4e5b6fb9cd1886eadd2bd74"
+  - "repo:harness/skills/project-refresh/SKILL.md#sha256:1398e151925f7e129c1d782c438703cbf679f3d5d2a5f9693c502bd5ae4fd3e5"
   - "repo:harness/skills/project-refresh/agents/openai.yaml#sha256:b2563a605a8a14b629efb04dc36c7f4b4e4c556f91b5ea9c6cdb454bc92fccf8"
   - "repo:schemas/project-skill-merge.schema.json#sha256:d0e320be45bbc7873261a9b125359d87e883c54903b2a11ab13939c56404a599"
 links: [project-onboarding, skill-routing]
