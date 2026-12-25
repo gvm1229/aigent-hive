@@ -416,6 +416,10 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("setup") if arguments.iter().any(|argument| argument == "--scope") => {
             user_setup::run(&arguments[1..])
         }
+        // The line Hive gives for another computer names no scope (OV170-282).
+        Some("setup") if arguments.iter().any(|argument| argument == "--join") => {
+            user_setup::run(&arguments[1..])
+        }
         // A bare `hive setup` is a person's first step: start the global user setup.
         Some("setup") if matches!(&arguments[1..], [] | [_, _] if arguments[1..].iter().map(String::as_str).eq(["--output", "json"]) || arguments.len() == 1) =>
         {
