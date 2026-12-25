@@ -72,3 +72,21 @@
 
 - 네 경우 모두 통과. 같은 폴더의 두 번째 세션은 유지관리자가 일반 터미널에서 `hive workspace set`을 실행한 뒤 묻지 않고 생성
 - 에이전트의 답 저장 실패는 OV170-319로 분리
+
+## Mac OV170-240 첫 결과
+
+2026-12-25 12:26 KST, 터미널 Claude Code 2.1.355, `.hive/`가 비어 있는 연습용 폴더. Mac 세션의 보고이며 작업자의 직접 확인 없음
+
+| 확인 목록 | 판정 | 관찰 |
+| --- | --- | --- |
+| 1 준비 | 터미널 통과 | 시험판 29번. 데스크톱 앱의 판은 미확인 |
+| 2 터미널 자동 측정 | 통과 | 5시간 79%, 주간 19%, 두 초기화 시각, 나이 0초, 출처 `claude-statusline`. 에이전트의 숫자 전달 없음 |
+| 5 선을 넘은 값 | 판정 불가 | 이 Mac의 기준은 10%라 남은 19%는 기준 위 |
+| 3, 4, 6, 7 | 미실행 | - |
+
+- 5번의 장소는 계획상 Mac. Windows PC의 결과는 참고 증거로만 기록, Mac 확인의 대체는 불가
+- 직접 시킨 파일 생성은 계속 진행. 주간 19%에서 마무리 알림 도착(OV170-258의 Mac 관찰 1건)
+- 백그라운드 측정의 `monitoring_verified: false`와 `controller_alive: false`는 예상한 상태. Mac 지원은 30번부터
+- 결함 후보(OV170-318): `hive usage authorize --kind subagent`가 종료 3, `hive.usage-control-blocked`, "automatic dispatch requires a current usage check"로 거부. 방금 잰 값이 있어 문구와 실제 상황 불일치
+  - 코드 확인: `usage_control/automatic.rs`의 `usage_refusal`은 정한 다섯 code 외의 모든 결과에 같은 문구를 사용. 실제 code를 알리지 않아 원인 구분 불가
+  - 실제 원인은 미확정. 빈 `.hive/`에 따른 설정 없음으로 추정, Mac의 `hive usage check` 결과 필요
