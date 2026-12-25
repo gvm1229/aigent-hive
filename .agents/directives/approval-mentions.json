@@ -672,6 +672,10 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "your own title once. A short name for the work may follow, but keep that mark first. The app asks"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
       "text": "Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the"
     },
     {
@@ -688,7 +692,7 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "exactly-once claim. Approval-gated steps stay gated: a relayed approval only informs a worker, so do that"
+      "text": "Approval-gated steps stay gated and yours: a relayed approval only informs a worker. Before calling a source or"
     },
     {
       "path": ".agents/skills/update-summary/SKILL.md",

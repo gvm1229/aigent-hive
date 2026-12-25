@@ -416,8 +416,10 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "run `--once` each pass",
                 # OV170-263 (OT-6): the desktop app keeps its own title, so the session renames itself.
                 "If the app can rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "
-                '"self"`), put `[orchestrator] ` before your own title once; leave it if already there',
-                "Codex and Antigravity titles stay unchanged",
+                '"self"`), put `[orchestrator] ` before your own title once. A short name for the work may follow, '
+                "but keep that mark first",
+                # OV170-333: a name the user set changes only with the app's approval.
+                "The app asks the user before replacing a name they set; if refused, never retry. No rename tool: do nothing",
                 # OV170-247: the Claude hook refuses a worker start without a ticket; claim and retry.
                 "A worker's brief must carry its ticket; one that writes nothing, the line `hive-slot: read-only`",
                 "refuses a start with neither (`hive.slot-ticket-required`): claim, add the ticket, start again",
