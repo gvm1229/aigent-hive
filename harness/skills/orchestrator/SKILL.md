@@ -40,10 +40,10 @@ count above zero goes first, bold, with reasons. If nothing needs the user, send
   a session, write the guide to one file and give its path.
 ## 3. Models
 - Your model is the user's; if it differs from role `orchestrator` in the model table, say so once.
-- Only you may run on tier 1 (`tier` below). Every other session or helper (cloud, guide, read-only)
-  runs on tier 2 or lower. Use no start route that takes no model or may ignore it. Right after each
-  start [check the real model](references/worker-sessions.md#models). Tier 1: stop it at once, move
-  its task to tier 2 or lower. Unreadable: tell the user, give it no new work.
+- Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier 2 or
+  lower, except a pre-stable review. Use no route that takes no model or may ignore it. Right after
+  a start [check the model](references/worker-sessions.md#models). Tier 1: stop it at once, move its
+  task to tier 2 or lower. Unreadable: tell the user, give it no new work.
 - Per task pick role `worker` (or `advisor` for read-only review) and difficulty `standard`, `light`
   or `trivial`. Run `hive roster models --host <host> --role <role> --difficulty <level> --target
   <project> --user-root <home> --output json`; pass its model and effort at launch. Never name a

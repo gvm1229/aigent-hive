@@ -52,6 +52,8 @@ What you may fix yourself (a few lines in one file) stays as section 2 says.
   the commanding session only. Local workers, cloud workers, the guide session and read-only helpers
   run on what `hive roster models` answers, at tier 2 or lower. If it answers tier 1, start nothing
   for that role and tell the user.
+- The only exception: the one review round right before a stable release, when the project's own rules
+  ask for a tier 1 reviewer. Every other helper, worker and guide session stays at tier 2 or lower.
 - Reason: a start tool that ignored the model gave workers the commander's tier 1 model, and they
   used up much of the usage limit.
 - Start route: use only one that sets the model. Where it takes none and the new session inherits

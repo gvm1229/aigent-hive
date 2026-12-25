@@ -667,12 +667,15 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
             )
             for text, rule in (
-                (models, "Only you may run on tier 1 (`tier` below). Every other session or helper (cloud, guide, "
-                         "read-only) runs on tier 2 or lower."),
-                (models, "Use no start route that takes no model or may ignore it."),
-                (models, "Right after each start [check the real model](references/worker-sessions.md#models). Tier "
-                         "1: stop it at once, move its task to tier 2 or lower. Unreadable: tell the user, give it no "
-                         "new work."),
+                (models, "Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier "
+                         "2 or lower, except a pre-stable review."),
+                (details, "The only exception: the one review round right before a stable release, when the project's "
+                          "own rules ask for a tier 1 reviewer. Every other helper, worker and guide session stays at "
+                          "tier 2 or lower."),
+                (models, "Use no route that takes no model or may ignore it."),
+                (models, "Right after a start [check the model](references/worker-sessions.md#models). Tier 1: stop "
+                         "it at once, move its task to tier 2 or lower. Unreadable: tell the user, give it no new "
+                         "work."),
                 (models, "inherit the session model only if `--session-model` passes with tier 2 or lower"),
                 (details, "one retry a tier up with `--hard`, but never on tier 1. A task that already ran on tier 2 "
                           "gets that retry on tier 2."),
