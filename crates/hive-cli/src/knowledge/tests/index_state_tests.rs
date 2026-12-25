@@ -125,6 +125,26 @@ fn automatic_prompt_context_repairs_the_index_and_says_so_once() {
 }
 
 #[test]
+fn an_hour_old_lock_of_an_earlier_hive_is_moved_aside_and_reported() {
+    let user = user();
+    let lock = user.path().join(".hive/index/.knowledge.lock");
+    fs::write(&lock, b"schema_version=1\n").unwrap();
+    let written = std::time::SystemTime::now() - std::time::Duration::from_mins(61);
+    fs::File::options()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(written)
+        .unwrap();
+    let result = retrieve(user.path(), "filled buttons");
+    assert_eq!((result.exit_code, hits(&result)), (0, 1));
+    let index = &result.data.as_ref().unwrap()["index"];
+    assert_eq!(index["state"], "unlocked");
+    assert_eq!(index["set_aside"][0]["path"], ".hive/index/.knowledge.lock");
+    assert!(result.message.contains("leftover knowledge lock"));
+}
+
+#[test]
 fn a_wiki_query_repairs_the_index_first() {
     let user = user();
     fs::write(user.path().join(SHARED_INDEX_RELATIVE), DAMAGE).unwrap();
