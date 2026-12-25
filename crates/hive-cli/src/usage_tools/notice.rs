@@ -11,7 +11,7 @@
 //! The claim is written before the send, so two writers never both send. The record outlives the
 //! monitor, and fields of a later build are ignored instead of discarding the record.
 use super::reading::{
-    self, follows, same_period, Limit, LimitReading, ToolReading, NEW_PERIOD_SECONDS, REFILL_POINTS,
+    self, follows, refilled, same_period, Limit, LimitReading, ToolReading, NEW_PERIOD_SECONDS,
 };
 use super::{effective_limits, korean, load_config, Crossing, EffectiveLimits, TOOLS};
 use crate::discord::NotificationOutcome;
@@ -76,12 +76,6 @@ impl News {
     fn is_empty(&self) -> bool {
         self.low.is_empty() && self.reset.is_empty()
     }
-}
-
-/// Whether `left` after `before` in one period can only be a refill: it rose by more than rounding
-/// or two hosts' different views explain, and it ends above the floor.
-fn refilled(before: f64, left: f64, floor: Option<u8>) -> bool {
-    left - before >= REFILL_POINTS && floor.is_none_or(|floor| left > f64::from(floor))
 }
 
 /// The periods in `known` that still run at `now`.

@@ -2,8 +2,8 @@
 //!
 //! It decides only what automatic work may start. A request the user typed is never refused:
 //! it gets advice from [`super::recommend`] and continues (ADR-0032). Automatic work (loops,
-//! `hive run resume`, lanes) goes through [`automatic_refusal`], which refuses when no slot is
-//! allowed or when the measurement is missing (decision 32).
+//! `hive run resume`, lanes) goes through [`automatic_refusal`], which refuses when a measurement
+//! allows no slot. A missing measurement holds nothing back (OV170-329).
 
 use super::recommend::recommend;
 use super::{ActionResult, InstalledUsageConfig};
@@ -218,7 +218,6 @@ fn model_windows(
                 "scope": "all-models",
                 "pace": ModelPace::Unknown.as_str(),
                 "unreadable": MODEL_LIMITS_NOT_READABLE,
-                "slot_cap": view.settings.unknown_pace_slots,
             })],
             false,
         );
@@ -254,8 +253,21 @@ fn model_windows(
             if let Some(reason) = limit.unreadable {
                 entry["unreadable"] = json!(reason);
             }
-            if pace == ModelPace::Unknown {
-                entry["slot_cap"] = json!(view.settings.unknown_pace_slots);
+            if pace == ModelPace::Tight {
+                // The windows that hold this model back, until the last of them resets.
+                let tight = windows
+                    .iter()
+                    .filter(|window| {
+                        model_pace(std::slice::from_ref(window), now, &view.settings)
+                            == ModelPace::Tight
+                    })
+                    .collect::<Vec<_>>();
+                entry["tight_until_unix_seconds"] = json!(tight
+                    .iter()
+                    .map(|window| window.resets_at_unix_seconds)
+                    .max());
+                entry["used_up"] =
+                    json!(tight.iter().any(|window| window.remaining_percent <= 0.0));
             }
             entry
         })
@@ -434,6 +446,10 @@ pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
     let data = result.data.as_ref()?;
     // A session without its own measurement can still know a crossed line from another screen.
     let past_line = data["auto"]["block"].is_object();
+    // Unknown usage never holds work back (OV170-329).
+    if data["auto"]["unmeasurable"].is_string() {
+        return None;
+    }
     if result.code == "hive.usage-observation-warning" && !past_line {
         let missing = data["missing_windows"]
             .as_array()

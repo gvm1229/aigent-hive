@@ -11,9 +11,9 @@ Every form accepts --output json. --target defaults to the current folder.
 
 Overclock lifts only count limits: the worker_limit setting, the usage
 monitor's pacing slot count, relayed_max_slots, max_slots and the fixed 3.
-Each claim still needs a usage reading that is fresh. The usage monitor's limit,
-measurement-trust limits (unknown_pace_slots, the structural exception),
-the disk floor and model limits still apply. Start it only when the user
+The usage monitor's limit, measurement-trust limits (unknown_pace_slots,
+the structural exception), the disk floor and measured model limits still
+apply. Start it only when the user
 asks.
 --for takes <number>m or <number>h, from 10m to 24h (default 4h); other
 values are refused, never shortened. --task names a slot record task or
@@ -22,7 +22,7 @@ It ends at the first of: the task done (or, without --task, the
 orchestrator's generation ending), off, free disk space below 10% of the
 drive, the automatic work limit, the time limit, no lease renewal for 30
 minutes, or another orchestrator taking over. Usage that is not known
-never keeps it from starting and never ends it; it only refuses the claim.
+never keeps it from starting, never ends it and refuses no claim.
 Running workers are never stopped; new workers wait until fewer than the
 limit run.
 The switch is the main checkout's .hive/runtime/orchestrator/overclock.json

@@ -577,9 +577,9 @@ fn msg_flow_status_uses_recorded_profiles_and_refuses_gemini_reviewers() {
 }
 
 /// OV170-172, design row "`hive msg` 흐름의 다음 단계 대기열": in a Hive project with usage
-/// protection, creating a step is automatic work (kind `lane`). Without a host session, or
-/// with one that has no measurement, nothing is queued; a measured session queues the step and
-/// spends one permit.
+/// protection, creating a step is automatic work (kind `lane`). Without a host session, or with
+/// a value past the line, nothing is queued; a healthy session queues the step and spends one
+/// permit.
 #[test]
 fn msg_flow_steps_pass_the_automatic_usage_check() {
     let f = fixture();
@@ -601,11 +601,12 @@ fn msg_flow_steps_pass_the_automatic_usage_check() {
         "{unbound}"
     );
     assert_eq!(f.messages(), 0);
-    let unmeasured = f.start(&["--session-id", session, "--process-id", "1"]);
-    assert_eq!(
-        unmeasured["code"], "hive.usage-relay-required",
-        "{unmeasured}"
+    crate::usage_control::write_test_capture(
+        &f.target,
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 1.0, 120)],
     );
+    let held = f.start(&["--session-id", session, "--process-id", "1"]);
+    assert_eq!(held["code"], "hive.usage-auto-weekly-floor", "{held}");
     assert_eq!(f.messages(), 0);
     assert!(
         !f.target.join(".hive/mediation/flows").exists(),

@@ -16,9 +16,9 @@ const MAX_READING_BYTES: usize = 16 * 1024;
 /// Hosts round a reset time and can move it by seconds; a later period moves it much further.
 pub(super) const NEW_PERIOD_SECONDS: u64 = 120;
 /// A rise this large inside one period is a refill, not rounding (OV170-332).
-pub(super) const REFILL_POINTS: f64 = 10.0;
+pub(crate) const REFILL_POINTS: f64 = hive_core::usage_policy::relay::REFILL_PERCENT_POINTS;
 /// A stored time further ahead than this came from a wrong clock and holds back nothing.
-const CLOCK_SKEW_SECONDS: u64 = 5 * 60;
+const CLOCK_SKEW_SECONDS: u64 = hive_core::usage_policy::relay::MAX_FUTURE_SKEW_SECONDS;
 pub(crate) const SETUP_PATH: &str = ".hive/config/user-setup.yml";
 
 /// The two limits every tool's floors use.
@@ -68,6 +68,12 @@ pub(crate) struct LimitReading {
 /// Whether two reset times name one limit period. `0` (not said) fits every period.
 pub(super) const fn same_period(one: u64, other: u64) -> bool {
     one == 0 || other == 0 || one.abs_diff(other) <= NEW_PERIOD_SECONDS
+}
+
+/// Whether `left` after `before` in one period can only be a refill: it rose by more than rounding
+/// or two hosts' different views explain, and it ends above the floor.
+pub(super) fn refilled(before: f64, left: f64, floor: Option<u8>) -> bool {
+    left - before >= REFILL_POINTS && floor.is_none_or(|floor| left > f64::from(floor))
 }
 
 /// Whether `new` may replace `old`: it was measured later. Measured in the same second, only what
@@ -163,6 +169,28 @@ impl ToolReading {
         })
     }
 
+    /// The value of the limit window `name` (`session` or `weekly`) when this reading was measured
+    /// after `measured_at`: it then says more about now than a value measured at that time.
+    pub(crate) fn later_value(
+        &self,
+        name: &str,
+        measured_at: u64,
+        now: u64,
+    ) -> Option<&LimitReading> {
+        let limit = match name {
+            "session" => Limit::FiveHour,
+            "weekly" => Limit::Weekly,
+            _ => return None,
+        };
+        self.limit(limit)
+            .filter(|_| self.observed_at_unix_seconds > measured_at && !self.ahead(now))
+    }
+
+    /// Whether the measurement time came from a wrong clock.
+    pub(crate) fn ahead(&self, now: u64) -> bool {
+        self.observed_at_unix_seconds > now.saturating_add(CLOCK_SKEW_SECONDS)
+    }
+
     pub(crate) fn age(&self, now: u64) -> u64 {
         now.saturating_sub(self.observed_at_unix_seconds)
     }
@@ -217,6 +245,7 @@ pub(crate) fn write(
             if !reading.supersedes(&existing, now) {
                 return Ok(false);
             }
+            note_refills(user_root, &root, &existing, reading, now);
         }
         match root.publish_runtime(&path, &snapshot, &bytes) {
             Ok(changed) => return Ok(changed),
@@ -227,6 +256,94 @@ pub(crate) fn write(
     Err(AdapterError::Conflict(
         "tool usage reading changed concurrently".to_owned(),
     ))
+}
+
+/// How often each limit of one tool was refilled before its reset, keyed by [`Limit::as_str`].
+/// A go-ahead remembers these numbers and ends when its limit's number changes (OV170-329).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct Refills {
+    #[serde(default)]
+    limits: BTreeMap<String, u64>,
+}
+
+fn refills_path(tool: &str) -> PathBuf {
+    PathBuf::from(format!(
+        ".hive/runtime/usage-readings/tools/{tool}-refills.json"
+    ))
+}
+
+/// The refill numbers of `tool`; empty before the first refill.
+pub(crate) fn refills(user_root: &Path, tool: &str) -> BTreeMap<String, u64> {
+    open_root(user_root)
+        .and_then(|root| {
+            root.read_optional(&refills_path(tool), MAX_READING_BYTES)
+                .ok()?
+        })
+        .and_then(|bytes| serde_json::from_slice::<Refills>(&bytes).ok())
+        .unwrap_or_default()
+        .limits
+}
+
+/// Count every limit that `new` shows refilled after `old`. Every stored value passes here, so a
+/// refill counts whichever screen saw it. Best effort: the reading is stored either way.
+fn note_refills(
+    user_root: &Path,
+    root: &PinnedTarget,
+    old: &ToolReading,
+    new: &ToolReading,
+    now: u64,
+) {
+    let risen = Limit::ALL
+        .into_iter()
+        .filter_map(|limit| Some((limit, old.limit(limit)?, new.limit(limit)?)))
+        .filter(|(_, before, after)| {
+            let reset = before.resets_at_unix_seconds;
+            (reset == 0 || reset > now)
+                && same_period(reset, after.resets_at_unix_seconds)
+                && refilled(before.remaining_percent, after.remaining_percent, None)
+        })
+        .collect::<Vec<_>>();
+    if risen.is_empty() {
+        return;
+    }
+    let floors = super::load_config(user_root)
+        .zip(super::parse_tool(&new.tool))
+        .map(|(config, tool)| super::effective_limits(&config.usage_monitor, tool));
+    let done = risen
+        .into_iter()
+        .filter(|(limit, before, after)| {
+            let floor = floors.and_then(|floors| floors.floor(*limit));
+            refilled(before.remaining_percent, after.remaining_percent, floor)
+        })
+        .map(|(limit, ..)| limit.as_str().to_owned())
+        .collect::<Vec<_>>();
+    if done.is_empty() {
+        return;
+    }
+    let path = refills_path(&new.tool);
+    for _ in 0..3 {
+        let Ok(snapshot) = root.snapshot_bounded(&path, MAX_READING_BYTES) else {
+            return;
+        };
+        let mut state = snapshot
+            .bytes()
+            .and_then(|bytes| serde_json::from_slice::<Refills>(bytes).ok())
+            .unwrap_or_default();
+        for limit in &done {
+            let count = state.limits.entry(limit.clone()).or_default();
+            *count = count.wrapping_add(1);
+        }
+        let Ok(mut bytes) = serde_json::to_vec(&state) else {
+            return;
+        };
+        bytes.push(b'\n');
+        if !matches!(
+            root.publish_runtime(&path, &snapshot, &bytes),
+            Err(AdapterError::Conflict(_))
+        ) {
+            return;
+        }
+    }
 }
 
 /// A Codex reading from core snapshots (the monitor's app-server observations).
