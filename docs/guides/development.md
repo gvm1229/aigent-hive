@@ -127,7 +127,7 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - 클라우드 컨테이너에서는 systemd 사용자 세션 시작 불가(PID 1이 systemd가 아니고 cgroup v1만 있어 `systemd --user`가 바로 종료). macOS·Linux 사용량 모니터의 켜기·끄기는 `python tests/fixtures/interactive-cli/unix-monitor-ci.py stand-in`(대역 `systemctl`)으로 확인하고, 실제 서비스 관리자는 CI의 `real` 단계에 의존(2026-12-24, OV170-232)
 - Linux 디버그 빌드 `target/debug/hive`는 약 400 MB로 모니터 사본 한도 128 MiB 초과. 그대로 켜면 `hive usage monitor status`가 `artifact exceeds 134217728 bytes`로 모니터를 확인하지 못함. `strip -S`로 디버그 정보를 뺀 사본 사용(위 대본이 자동 처리)
 - `sysinfo`의 `ProcessesToUpdate::Some`에 같은 PID를 두 번 넣으면 그 프로세스가 결과에서 빠짐(0.39.6). 목록에서 중복 제거
-- macOS 실제 실행은 `ci.yml`이 아니라 `macos-hosted-checks.yml` 담당. `test/macos-hosted/<이름>` 브랜치를 올리면 시작(`ci.yml`의 macOS 작업은 `test_everyday_ci_never_waits_for_a_mac`이 금지)
+- macOS의 정적 분석, 계약 시험, 단위 시험은 전체 실행의 `macOS checks` 작업(인텔 맥) 담당. 설정 화면, 옛 판 갱신, 삭제는 `macos-hosted-checks.yml` 담당이며 `test/macos-hosted/<이름>` 브랜치를 올리면 시작. `ci.yml`의 애플 실리콘 작업은 `test_ci_pipeline.py`가 금지
 - 클라우드 세션의 개인정보 보호 장치가 브랜치 정책 스크립트의 직접 실행을 거부하는 경우(2026-12-24 확인): 커밋 훅 설치 불가, `dev-check.py quick`은 첫 단계에서 중단. 나머지 단계는 `CI=1 python scripts/dev-check.py quick`으로 실행하고, 작성자·커밋 메시지는 `git log`로 직접 확인. 커밋 검사는 PR의 CI 담당
 - `cargo build` 출력을 `tail`로 넘기면 종료 코드가 `tail`의 값. 빌드 성공 여부는 `cargo`의 종료 코드로 확인
 
