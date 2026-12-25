@@ -600,6 +600,8 @@ impl World for Fake {
 pub(super) struct Computer {
     pub(super) root: tempfile::TempDir,
     pub(super) world: Fake,
+    /// The language of its screens.
+    language: InterfaceLanguage,
 }
 
 impl Computer {
@@ -617,6 +619,7 @@ impl Computer {
         Self {
             root,
             world: Fake::new(),
+            language: InterfaceLanguage::En,
         }
     }
 
@@ -704,7 +707,7 @@ impl Computer {
             command,
             &arguments,
             self.root.path(),
-            InterfaceLanguage::En,
+            self.language,
             day.to_owned(),
             &mut self.world,
         );
@@ -1288,5 +1291,7 @@ fn setup_offers_the_services_without_connecting() {
 
 #[path = "computers_tests.rs"]
 mod computers_tests;
+#[path = "guide_tests.rs"]
+mod guide_tests;
 #[path = "upgrade_tests.rs"]
 mod upgrade_tests;

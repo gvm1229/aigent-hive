@@ -10,5 +10,5 @@
       "main": true
     }
   },
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ../docs/assets/branding/hive-logo-mark.png"
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ../docs/assets/branding/hive-logo-mark.png ../docs/guides/multiple-computers.md ../docs/guides/multiple-computers.en.md"
 }

@@ -57,10 +57,11 @@ pub(crate) fn ask_cloud_copy_after_update(arguments: &[String]) {
 #[cfg(test)]
 pub(crate) fn cloud_copy_in_a_terminal(
     root: &Path,
+    language: InterfaceLanguage,
     input: &str,
     start: &mut dyn FnMut(bool, &str) -> (bool, String),
 ) -> String {
-    setup_engine::cloud_question::in_a_terminal(root, input, start)
+    setup_engine::cloud_question::in_a_terminal(root, language, input, start)
 }
 
 /// OV170-284: what a new session says while the question about a cloud copy is open.
