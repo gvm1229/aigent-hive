@@ -8,7 +8,9 @@ use hive_projection::{
     Host as ProjectionHost,
 };
 use hive_render::GlobalProjectPreferences;
-use hive_update::{three_way_merge, three_way_merge_hive_directive, MergeDisposition};
+use hive_update::{
+    three_way_merge, three_way_merge_hive_directive, MergeDisposition, MergeOutcome,
+};
 use hive_wiki::collection::{CollectionState, CollectionVisibility, USER_ROOT_COLLECTION_ID};
 use hive_wiki::store::RagStore;
 use serde::{Deserialize, Serialize};
@@ -109,6 +111,9 @@ pub(crate) const USER_SETUP_VERSION: u32 =
 const USER_SETUP_RELATIVE: &str = ".hive/config/user-setup.yml";
 const USER_FEATURE_ANSWERS_RELATIVE: &str = ".hive/config/user-feature-answers.yml";
 const USER_PROJECTION_MANIFEST_RELATIVE: &str = ".hive/install/user-projection.json";
+const ACTIVE_SKILLS: &str = ".hive/config/user-active-skills.yml";
+/// Report reason for a derived file that was damaged and is written again.
+const DAMAGED_DERIVED: &str = "damaged-derived-state";
 const LEGACY_USER_SETUP_REVIEW_RELATIVE: &str = ".hive/config/user-setup-review.yml";
 const LEGACY_USER_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
 const USER_SETUP_SCHEMA: &str = include_str!("../../../schemas/user-setup.schema.json");
@@ -4031,13 +4036,30 @@ fn plan_user_projection(
                 path.display()
             )));
         }
-        let merged = if path.starts_with(".agents/directives/") {
+        // The active Skill list is derived state that only Hive writes (upgrade contract U4).
+        // Bytes that are neither the recorded original nor the new list are damage, never a
+        // user edit: plan the fresh list instead of merging or stopping. Applying keeps a copy
+        // of the damaged file first.
+        let damaged = path == Path::new(ACTIVE_SKILLS)
+            && incoming.is_some()
+            && before.is_some()
+            && before.as_ref() != base
+            && before.as_ref() != incoming;
+        let merged = if damaged {
+            MergeOutcome {
+                bytes: incoming.cloned(),
+                disposition: MergeDisposition::IncomingReplace,
+                omitted_incoming_hunks: 0,
+                local_priority: false,
+            }
+        } else if path.starts_with(".agents/directives/") {
             three_way_merge_hive_directive(
                 &path,
                 base.map(Vec::as_slice),
                 before.as_deref(),
                 incoming.map(Vec::as_slice),
             )
+            .map_err(|error| SetupError::Conflict(error.to_string()))?
         } else {
             three_way_merge(
                 &path,
@@ -4045,11 +4067,11 @@ fn plan_user_projection(
                 before.as_deref(),
                 incoming.map(Vec::as_slice),
             )
-        }
-        .map_err(|error| SetupError::Conflict(error.to_string()))?;
+            .map_err(|error| SetupError::Conflict(error.to_string()))?
+        };
         let after = merged.bytes;
         planned.reports.push(UserProjectionPathReport {
-            reason: None,
+            reason: damaged.then(|| DAMAGED_DERIVED.to_owned()),
             path: portable(&path),
             base_digest: base.map(|bytes| sha256_digest(bytes)),
             local_digest: before.as_deref().map(sha256_digest),
@@ -4399,6 +4421,24 @@ pub(crate) fn apply_planned_user_projection(
         reports,
     };
     for change in changes {
+        if let Some(report) = applied.reports.iter_mut().find(|report| {
+            report.reason.as_deref() == Some(DAMAGED_DERIVED)
+                && Path::new(&report.path) == change.path
+        }) {
+            let kept = super::user_install::backup::keep_damaged_copy(
+                root,
+                &change.path,
+                "document",
+                "the active Skill list could not be read",
+            )
+            .map_err(SetupError::Conflict)?;
+            if let Some(kept) = kept {
+                report.reason = Some(format!(
+                    "{DAMAGED_DERIVED}: backup {}, copy {}",
+                    kept.backup, kept.moved_to
+                ));
+            }
+        }
         if let Err(primary) = super::user_install::replace_user_setup_file(
             root,
             &change.path,
@@ -7394,6 +7434,45 @@ usage_monitor:
 
         assert_eq!(report.disposition, MergeDisposition::IncomingReplace);
         assert!(!report.local_priority);
+    }
+
+    /// Upgrade contract U4 (OV170-088): the active Skill list is derived state. Damage to it
+    /// is copied aside and the list is written again; it never stops a setup or an update.
+    #[test]
+    fn a_damaged_active_skill_list_is_kept_aside_and_written_again() {
+        let damages: [&[u8]; 3] = [b"{{{ damaged \x00\xff", b"not: [what, hive, wrote\n", b""];
+        for damage in damages {
+            let temporary = tempfile::tempdir().expect("temporary user root");
+            let config = valid_config();
+            let catalog = parse_and_validate_catalog().expect("catalog");
+            let skills = resolve_skills(&config, &catalog).expect("skill closure");
+            let answers = canonical_config(&config).expect("answers");
+            let root = super::super::user_install::open_user_root_for_setup(temporary.path())
+                .expect("root");
+            apply_user_projection(&root, &config, &skills, &answers).expect("first projection");
+            let list = temporary.path().join(ACTIVE_SKILLS);
+            let written = fs::read(&list).expect("active Skill list");
+            fs::write(&list, damage).expect("damage");
+
+            let applied = apply_user_projection(&root, &config, &skills, &answers)
+                .expect("damaged derived state must not stop the projection");
+
+            assert_eq!(fs::read(&list).expect("list written again"), written);
+            let reason = applied
+                .reports
+                .iter()
+                .find(|report| report.path == ACTIVE_SKILLS)
+                .and_then(|report| report.reason.clone())
+                .expect("the report names the damaged file");
+            let copy = reason.rsplit("copy ").next().expect("copy location");
+            assert!(reason.starts_with(DAMAGED_DERIVED), "{reason}");
+            assert_eq!(
+                fs::read(temporary.path().join(copy)).expect("kept copy"),
+                damage
+            );
+            let again = plan_user_projection(&root, &config, &skills, &answers).expect("again");
+            assert!(again.changes.is_empty(), "a second run changes nothing");
+        }
     }
 
     #[test]

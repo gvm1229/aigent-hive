@@ -1705,12 +1705,12 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         ));
     }
     // A refusal of the automatic check while overclock is on ends it (`disk-floor` or
-    // `usage-stop`) in the same lock.
+    // `usage-stop`) in the same lock, unless it says only that usage is unknown (OV170-311).
     let stop = |answer: SessionResult, code: &str, reason: &str| -> Result<SessionResult, String> {
         Ok(match &switch {
             Some((switch, _)) => {
                 let ended = super::overclock::end_for_refusal(record, switch, code, reason)?;
-                with_end(answer, Some(&ended))
+                with_end(answer, ended.as_ref())
             }
             None => with_end(answer, ended.as_ref()),
         })
