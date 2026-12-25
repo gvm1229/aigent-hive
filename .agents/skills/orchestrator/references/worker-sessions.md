@@ -94,7 +94,10 @@ slot, so running workers need theirs again. Prefer the release above for one slo
 - `hive.slot-usage-limit`: fewer slots now; running workers keep theirs.
 - `hive.slot-task-too-large`: split into small tasks that merge alone, else defer.
 - `hive.slot-task-deferred`: a hard task while tiers are lowered. Defer it, never run it lower.
-- `hive.slot-model-limit`: this model's own limit is measured tight. If the user says to go ahead,
-  run the command in `next_action` and claim again; else take another tier (never tier 1) or wait.
+- `hive.slot-model-limit`: this model's own limit is measured tight. Take another tier (never tier 1)
+  or wait.
+- These four obey the user. If the user asked for this start or says to go ahead, run the command in
+  `next_action` and claim again; the task keeps the difficulty you asked for. Otherwise say what is
+  left and when it resets (`message`), ask once, and never record a go-ahead yourself.
 - `report_label` "usage unconfirmed": the claim went on without a measurement. Repeat the label in
   reports. `measure_usage`, when present, is an optional way to give Hive a value.
