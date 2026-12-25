@@ -51,8 +51,7 @@
 | [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293`, `OV170-311`, `OV170-317`, `OV170-327`, `OV170-333`, `OV170-339` | orchestrator 규칙 보완 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 모니터 auto 방식 |
-| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258`, `OV170-329`, `OV170-332`, `OV170-335` | 사용량 모니터 전환 |
-| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258`, `OV170-329`, `OV170-332`, `OV170-334` | 사용량 모니터 전환 |
+| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258`, `OV170-329`, `OV170-332`, `OV170-334`, `OV170-335` | 사용량 모니터 전환 |
 | [0.17.0-cloud-sync.md](../plans/active/0.17.0-cloud-sync.md) | `OV170-271–285` | 클라우드 지식 동기화 |
 | [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289`, `OV170-297`, `OV170-301`, `OV170-331` | CI 속도 |
 
