@@ -12,9 +12,10 @@ use hive_core::model_table::store::{
     decide_refresh, table_use, Loaded, RefreshDecision, RefreshMode, RefreshResult, Store,
     TableUse, Transport, FETCH_TIMEOUT_SECONDS,
 };
-use hive_core::model_table::{ModelTable, TrustRoot};
+use hive_core::model_table::{HostTable, ModelTable, TrustRoot};
 use hive_core::roster::Roster;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -189,6 +190,16 @@ pub(crate) fn execute(
         }
     };
     let (table, table_info) = describe_table(loaded.as_ref());
+    let known = KnownModels::of(
+        table.cloned(),
+        loaded
+            .as_ref()
+            .and_then(|(loaded, _)| loaded.table.as_ref())
+            .map(|verified| verified.table.clone()),
+    );
+    let inherited_top_tier = session_model
+        .filter(|_| role != Some("orchestrator") && !pre_stable_review)
+        .and_then(|model| Some(top_tier_message(known.top_tier(host, model)?, model)));
 
     let requests: Vec<(&str, Option<&str>)> = match role {
         Some(role) => vec![(role, difficulty)],
@@ -213,7 +224,16 @@ pub(crate) fn execute(
             session_model,
             pre_stable_review,
         };
-        match select::select(table, &roster, request) {
+        let answer = select::select(table, &roster, request);
+        // The table in use may not know the model; an older one or the built-in names may.
+        let answer = match (answer, &inherited_top_tier) {
+            (Ok(_), Some(message)) => Err(select::Refusal {
+                code: TOP_TIER_CODE,
+                message: message.clone(),
+            }),
+            (answer, _) => answer,
+        };
+        match answer {
             Ok(answer) => answers.push(with_model_family(host, &answer)),
             Err(refusal) => refusals.push(json!({
                 "role": role,
@@ -304,19 +324,91 @@ fn refresh_and_load(
     Ok((loaded, usage, refresh))
 }
 
-/// The refusal when a worker would run on a tier 1 model, judged by the last verified table
-/// without fetching. No verified table, or a model it does not list, means no tier is known.
+const TOP_TIER_CODE: &str = "hive.model-inherit-top-tier";
+
+/// Every model name Hive knows a tier for (OV170-335). The verified table in use decides. For a
+/// model it does not list, or without one, the last verified table and the names built into this
+/// executable still tell a tier 1 model. A model none of them lists has no known tier.
+pub(crate) struct KnownModels {
+    live: Option<ModelTable>,
+    last: Option<ModelTable>,
+    built_in: BTreeMap<String, HostTable>,
+}
+
+impl KnownModels {
+    fn of(live: Option<ModelTable>, last: Option<ModelTable>) -> Self {
+        Self {
+            live,
+            last,
+            built_in: toml::from_str(include_str!(concat!(
+                env!("OUT_DIR"),
+                "/built_in_models.toml"
+            )))
+            .unwrap_or_default(),
+        }
+    }
+
+    /// What this computer has, without fetching. A cache that cannot be read counts as none.
+    pub(crate) fn read(user_root: Option<&Path>, now: i64) -> Self {
+        let (live, last) = user_root
+            .and_then(|root| cached_tables(root, now).ok())
+            .unwrap_or_default();
+        Self::of(live, last)
+    }
+
+    fn tables(&self) -> impl Iterator<Item = &BTreeMap<String, HostTable>> {
+        [&self.live, &self.last]
+            .into_iter()
+            .flatten()
+            .map(|table| &table.hosts)
+            .chain([&self.built_in])
+    }
+
+    /// The host whose tier 1 model `model` is; `host` is the one that would run it.
+    pub(crate) fn top_tier(&self, host: &str, model: &str) -> Option<&str> {
+        if let Some(live) = &self.live {
+            if let Some((found, entry)) = select::find_model(&live.hosts, host, model) {
+                return (entry.tier == select::TOP_TIER).then_some(found);
+            }
+        }
+        self.tables()
+            .find_map(|hosts| select::top_tier_host(hosts, host, model))
+    }
+
+    /// Two names of one model: equal, or an ID and an alias of one table entry.
+    pub(crate) fn same(&self, host: &str, left: &str, right: &str) -> bool {
+        let plain = |id: &str| {
+            let id = id.split('[').next().unwrap_or(id);
+            id.trim().to_ascii_lowercase()
+        };
+        plain(left) == plain(right)
+            || self.tables().any(|hosts| {
+                let entry = |id| {
+                    select::find_model(hosts, host, id).map(|(host, entry)| (host, &entry.model))
+                };
+                entry(left).is_some() && entry(left) == entry(right)
+            })
+    }
+}
+
+fn top_tier_message(host: &str, model: &str) -> String {
+    format!(
+        "the model {model} is tier 1 and only the commanding session runs on tier 1; use the model `hive roster models --host {host} --role worker` answers, on a start route that sets the model"
+    )
+}
+
+/// The refusal when a worker would run on a tier 1 model, judged without fetching by the table of
+/// the host the model belongs to. A model no table lists has no known tier and passes.
 pub(crate) fn top_tier_worker(
-    user_root: &Path,
+    user_root: Option<&Path>,
     target: &Path,
     host: &str,
     model: &str,
     difficulty: Option<&str>,
     now: i64,
-) -> Result<Option<String>, String> {
-    let Some(table) = cached_table(user_root, now)? else {
-        return Ok(None);
-    };
+) -> Option<String> {
+    let known = KnownModels::read(user_root, now);
+    let host = known.top_tier(host, model)?;
     let request = Request {
         host,
         role: "worker",
@@ -324,18 +416,22 @@ pub(crate) fn top_tier_worker(
         session_model: Some(model),
         pre_stable_review: false,
     };
-    Ok(
-        select::select(Some(&table), &Roster::load(user_root, target)?, request)
-            .err()
-            .filter(|refusal| refusal.code == "hive.model-inherit-top-tier")
-            .map(|refusal| refusal.message),
-    )
+    // The table's own words name the model to use instead.
+    let named = user_root
+        .and_then(|root| Roster::load(root, target).ok())
+        .and_then(|roster| select::select(known.live.as_ref(), &roster, request).err())
+        .filter(|refusal| refusal.code == TOP_TIER_CODE)
+        .map(|refusal| refusal.message);
+    Some(named.unwrap_or_else(|| top_tier_message(host, model)))
 }
 
+/// The table in use, and the last verified one whatever its age.
+type Tables = (Option<ModelTable>, Option<ModelTable>);
+
 #[cfg(not(test))]
-fn cached_table(user_root: &Path, now: i64) -> Result<Option<ModelTable>, String> {
+fn cached_tables(user_root: &Path, now: i64) -> Result<Tables, String> {
     let Some((recovery, trust, sig)) = MODEL_TABLE_TRUST_ROOT else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let root = TrustRoot::from_files(recovery, trust, sig).map_err(|error| error.0)?;
     let loaded = Store {
@@ -344,14 +440,26 @@ fn cached_table(user_root: &Path, now: i64) -> Result<Option<ModelTable>, String
     }
     .load()?;
     let usage = table_use(loaded.table.as_ref(), day(now));
-    Ok(describe_table(Some(&(loaded, usage))).0.cloned())
+    let last = loaded.table.as_ref().map(|verified| verified.table.clone());
+    Ok((describe_table(Some(&(loaded, usage))).0.cloned(), last))
 }
 
 /// Tests give the table directly: the built-in keys sign no test table.
 #[cfg(test)]
 #[allow(clippy::unnecessary_wraps)]
-fn cached_table(_user_root: &Path, _now: i64) -> Result<Option<ModelTable>, String> {
-    Ok(TEST_TABLE.with_borrow(Clone::clone))
+fn cached_tables(_user_root: &Path, _now: i64) -> Result<Tables, String> {
+    Ok((TEST_TABLE.with_borrow(Clone::clone), None))
+}
+
+/// The host and model ID of every built-in model of `tier`.
+#[cfg(test)]
+pub(crate) fn built_in_names(tier: u8) -> Vec<(String, String)> {
+    let known = KnownModels::of(None, None);
+    let names = known.built_in.iter().flat_map(|(host, table)| {
+        let models = table.models.iter().filter(|entry| entry.tier == tier);
+        models.map(|entry| (host.clone(), entry.model.clone()))
+    });
+    names.collect()
 }
 
 #[cfg(test)]

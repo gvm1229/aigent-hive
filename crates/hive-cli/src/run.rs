@@ -222,7 +222,7 @@ impl PinnedTarget {
         let Some((parent, file_name)) = self.parent_for(relative)? else {
             return Ok(None);
         };
-        match parent.symlink_metadata(&file_name) {
+        match while_replaced(|| parent.symlink_metadata(&file_name)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(AdapterError::Safety(format!(
                 "cannot inspect {}: {error}",
@@ -236,13 +236,15 @@ impl PinnedTarget {
                         relative.display()
                     )));
                 }
-                let bytes = read_parent_file(&parent, &file_name, max_bytes).map_err(|error| {
-                    AdapterError::Safety(format!(
+                match while_replaced(|| read_parent_file(&parent, &file_name, max_bytes)) {
+                    Ok(bytes) => Ok(Some(bytes)),
+                    // Removed since the look above.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                    Err(error) => Err(AdapterError::Safety(format!(
                         "cannot read no-follow artifact {}: {error}",
                         relative.display()
-                    ))
-                })?;
-                Ok(Some(bytes))
+                    ))),
+                }
             }
             Ok(_) => Err(AdapterError::Safety(format!(
                 "artifact is not a no-follow regular file: {}",
@@ -271,6 +273,16 @@ impl PinnedTarget {
         expected: &FileSnapshot,
         desired: &[u8],
     ) -> Result<bool, AdapterError> {
+        self.publish_with(relative, expected, desired, publish_parent_file)
+    }
+
+    fn publish_with(
+        &self,
+        relative: &Path,
+        expected: &FileSnapshot,
+        desired: &[u8],
+        write: impl FnOnce(&Dir, &OsStr, &FileSnapshot, &[u8]) -> io::Result<()>,
+    ) -> Result<bool, AdapterError> {
         self.verify_current()?;
         let current = self.snapshot(relative)?;
         if current.bytes() == Some(desired) {
@@ -288,7 +300,7 @@ impl PinnedTarget {
                 relative.display()
             ))
         })?;
-        publish_parent_file(&parent, &file_name, expected, desired).map_err(|error| {
+        write(&parent, &file_name, expected, desired).map_err(|error| {
             let message = format!("cannot publish {} atomically: {error}", relative.display());
             if matches!(
                 error.kind(),
@@ -404,12 +416,18 @@ impl PinnedTarget {
                     )));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    current.create_dir(name).map_err(|create_error| {
-                        AdapterError::Safety(format!(
-                            "cannot create Hive runtime directory {}: {create_error}",
-                            walked.display()
-                        ))
-                    })?;
+                    // Another Hive process may create it at the same moment.
+                    match current.create_dir(name) {
+                        Err(create_error)
+                            if create_error.kind() != io::ErrorKind::AlreadyExists =>
+                        {
+                            return Err(AdapterError::Safety(format!(
+                                "cannot create Hive runtime directory {}: {create_error}",
+                                walked.display()
+                            )));
+                        }
+                        _ => {}
+                    }
                 }
                 Err(error) => {
                     return Err(AdapterError::Safety(format!(
@@ -428,6 +446,9 @@ impl PinnedTarget {
         Ok(())
     }
 
+    /// Write one of Hive's own runtime records. Readers see the old or the new record and never
+    /// none, also when this process is killed halfway (OV170-335). Every Hive writer takes the
+    /// same lock, so a record changed since `expected` is a conflict.
     pub(crate) fn publish_runtime(
         &self,
         relative: &Path,
@@ -435,7 +456,43 @@ impl PinnedTarget {
         desired: &[u8],
     ) -> Result<bool, AdapterError> {
         self.ensure_runtime_parent(relative)?;
-        self.publish(relative, expected, desired)
+        let _lock = self.lock_runtime()?;
+        self.publish_with(relative, expected, desired, replace_parent_file)
+    }
+
+    /// Held for one publication or removal; the system frees it when the process ends.
+    fn lock_runtime(&self) -> Result<std::fs::File, AdapterError> {
+        let path = Path::new(RUNTIME_LOCK);
+        let (parent, name) = self.parent_for(path)?.ok_or_else(|| {
+            AdapterError::Conflict("the runtime folder disappeared before its lock".to_owned())
+        })?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true);
+        options.follow(FollowSymlinks::No);
+        let file = while_replaced(|| parent.open_with(&name, &options))
+            .map_err(|error| {
+                AdapterError::Safety(format!("cannot open {}: {error}", path.display()))
+            })?
+            .into_std();
+        for attempt in 0..RUNTIME_LOCK_ATTEMPTS {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if attempt + 1 < RUNTIME_LOCK_ATTEMPTS {
+                        std::thread::sleep(REPLACE_PAUSE);
+                    }
+                }
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(AdapterError::Safety(format!(
+                        "cannot lock {}: {error}",
+                        path.display()
+                    )))
+                }
+            }
+        }
+        Err(AdapterError::Conflict(
+            "another Hive process kept the runtime records locked; try again".to_owned(),
+        ))
     }
 
     pub(crate) fn remove_runtime(
@@ -457,7 +514,8 @@ impl PinnedTarget {
         let Some((parent, file_name)) = self.parent_for(relative)? else {
             return Ok(false);
         };
-        remove_parent_file(&parent, &file_name, expected_bytes).map_err(|error| {
+        let _lock = self.lock_runtime()?;
+        remove_unchanged(&parent, &file_name, expected_bytes).map_err(|error| {
             AdapterError::Conflict(format!(
                 "runtime artifact changed during exact removal at {}: {error}",
                 relative.display()
@@ -594,6 +652,83 @@ impl PinnedTarget {
         }
         Ok(())
     }
+}
+
+/// One lock for every record under `.hive/runtime`.
+const RUNTIME_LOCK: &str = ".hive/runtime/.publish.lock";
+const REPLACE_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+/// Three seconds: a hook ends after ten.
+const RUNTIME_LOCK_ATTEMPTS: u32 = 300;
+const REPLACE_ATTEMPTS: u32 = 20;
+
+/// Windows refuses to open or replace a file for the moment another process replaces or scans it.
+fn while_replaced<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut attempt = 1;
+    loop {
+        match action() {
+            Err(error) if cfg!(windows) && attempt < REPLACE_ATTEMPTS && is_busy(&error) => {
+                attempt += 1;
+                std::thread::sleep(REPLACE_PAUSE);
+            }
+            result => return result,
+        }
+    }
+}
+
+/// `ERROR_SHARING_VIOLATION` (32) and `ERROR_LOCK_VIOLATION` (33) have no stable kind.
+fn is_busy(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Replace a record with one rename. The caller holds the runtime lock.
+fn replace_parent_file(
+    parent: &Dir,
+    destination: &OsStr,
+    expected: &FileSnapshot,
+    desired: &[u8],
+) -> io::Result<()> {
+    replace_parent_file_with_hook(parent, destination, expected, desired, || Ok(()))
+}
+
+fn replace_parent_file_with_hook(
+    parent: &Dir,
+    destination: &OsStr,
+    expected: &FileSnapshot,
+    desired: &[u8],
+    before_rename: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let FileSnapshot::File(expected) = expected else {
+        return publish_parent_file(parent, destination, expected, desired);
+    };
+    let temporary = create_temporary(parent, ".aigent-hive-run", desired)?;
+    let replaced =
+        while_replaced(|| read_parent_file(parent, destination, MAX_EXPLICIT_FILE_BYTES))
+            .and_then(|live| {
+                if live == *expected {
+                    before_rename()
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "the record changed since it was read",
+                    ))
+                }
+            })
+            .and_then(|()| while_replaced(|| parent.rename(&temporary.name, parent, destination)));
+    if replaced.is_err() {
+        let _ = parent.remove_file(&temporary.name);
+    }
+    replaced
+}
+
+/// Remove a record that still holds `expected`. The caller holds the runtime lock.
+fn remove_unchanged(parent: &Dir, name: &OsStr, expected: &[u8]) -> io::Result<bool> {
+    match while_replaced(|| parent_file_matches(parent, name, expected)) {
+        Ok(true) => {}
+        Ok(false) => return Err(io::Error::other("the record changed since it was read")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    while_replaced(|| parent.remove_file(name)).map(|()| true)
 }
 
 pub(crate) fn read_parent_file(
@@ -3726,6 +3861,113 @@ mod tests {
         .expect_err("stale bytes");
         assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
         assert_eq!(fs::read(root.join("status")).expect("preserved"), b"two");
+    }
+
+    /// OV170-335: a reader during the replacement sees the old or the new record, never none.
+    #[test]
+    fn a_runtime_record_is_never_missing_while_it_is_replaced() {
+        let temp = TempDir::new().expect("temp");
+        let root = canonical(temp.path());
+        let relative = Path::new(".hive/runtime/usage-monitor/record.json");
+        let record = |value: u32| format!("{{\"value\":{value}}}").into_bytes();
+        let target = super::PinnedTarget::open_usage(&root).expect("root");
+        target
+            .publish_runtime(relative, &FileSnapshot::Missing, &record(0))
+            .expect("first record");
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..3)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let target = super::PinnedTarget::open_usage(&root).expect("root");
+                        let mut reads = 0_u32;
+                        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                            let bytes = target.read_optional(relative, 1024).expect("readable");
+                            assert!(bytes.is_some(), "missing after {reads} reads");
+                            reads += 1;
+                        }
+                        reads
+                    })
+                })
+                .collect();
+            let written = (1..200).try_for_each(|value| {
+                target
+                    .publish_runtime(
+                        relative,
+                        &FileSnapshot::File(record(value - 1)),
+                        &record(value),
+                    )
+                    .map(|_| ())
+            });
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            written.expect("every replacement");
+            for reader in readers {
+                assert!(reader.join().expect("no reader saw it missing") > 0);
+            }
+        });
+    }
+
+    /// OV170-335: a process killed at the last step before the replacement leaves the old record.
+    #[test]
+    fn a_kill_during_the_replacement_keeps_the_old_record() {
+        let temp = TempDir::new().expect("temp");
+        let root = canonical(temp.path());
+        fs::write(root.join("record"), b"old").expect("old");
+        let directory =
+            Dir::open_ambient_dir(&root, ambient_authority()).expect("capability directory");
+        let replace = |hook: &mut dyn FnMut() -> std::io::Result<()>| {
+            super::replace_parent_file_with_hook(
+                &directory,
+                OsStr::new("record"),
+                &FileSnapshot::File(b"old".to_vec()),
+                b"new",
+                hook,
+            )
+        };
+        // Unwinding out of the hook runs no cleanup, as a kill does.
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            replace(&mut || std::panic::resume_unwind(Box::new("killed")))
+        }));
+        assert!(killed.is_err());
+        assert_eq!(fs::read(root.join("record")).expect("old record"), b"old");
+        replace(&mut || Ok(())).expect("the next writer goes on");
+        assert_eq!(fs::read(root.join("record")).expect("new record"), b"new");
+    }
+
+    /// OV170-335: of writers that read the same record, exactly one replaces it.
+    #[test]
+    fn of_two_writers_of_one_runtime_record_one_wins() {
+        let temp = TempDir::new().expect("temp");
+        let root = canonical(temp.path());
+        let relative = Path::new(".hive/runtime/permit.json");
+        for round in 0..20 {
+            let target = super::PinnedTarget::open_usage(&root).expect("root");
+            let before = target.snapshot(relative).expect("before");
+            let barrier = std::sync::Barrier::new(4);
+            let won = std::thread::scope(|scope| {
+                let writers: Vec<_> = (0..4)
+                    .map(|writer| {
+                        let (before, barrier, root) = (&before, &barrier, &root);
+                        scope.spawn(move || {
+                            let target = super::PinnedTarget::open_usage(root).expect("root");
+                            let bytes = format!("{round}-{writer}");
+                            barrier.wait();
+                            match target.publish_runtime(relative, before, bytes.as_bytes()) {
+                                Ok(changed) => changed,
+                                Err(super::AdapterError::Conflict(_)) => false,
+                                Err(error) => panic!("{}", error.message()),
+                            }
+                        })
+                    })
+                    .collect();
+                writers
+                    .into_iter()
+                    .map(|writer| writer.join().expect("writer"))
+                    .filter(|won| *won)
+                    .count()
+            });
+            assert_eq!(won, 1, "round {round}");
+        }
     }
 
     #[test]

@@ -365,7 +365,9 @@ fn with_hook_limits(
 /// whatever the usage settings are, then the usage judgment.
 pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) -> Value {
     let config = load_config(user_root);
-    let gate = if event.starts_subagent(input) {
+    let sets_model = event == Event::ClaudePreToolUse
+        && input["tool_name"].as_str() == Some(crate::session::SET_MODEL_TOOL);
+    let gate = if sets_model || event.starts_subagent(input) {
         let korean = config.as_ref().is_some_and(korean);
         crate::session::judge_start(event.tool().as_str(), input, user_root, korean, now)
     } else {

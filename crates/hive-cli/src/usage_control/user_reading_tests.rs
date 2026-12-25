@@ -49,7 +49,7 @@ fn a_current_reading_of_each_tool_is_a_measurement() {
         let stored = ToolReading::new(host, "test-source", now() - age)
             .with_limit(Limit::FiveHour, five_hour.0, five_hour.1)
             .with_limit(Limit::Weekly, 70.0, now() + 86_400);
-        assert!(reading::write(fixture.user.path(), &stored).unwrap());
+        assert!(reading::write(fixture.user.path(), &stored, now()).unwrap());
     };
     let missing = SensorError::Unavailable;
     for host in ["codex", "claude", "antigravity"] {

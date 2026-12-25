@@ -85,6 +85,7 @@ fn main() {
     }
     println!("cargo:rustc-env=HIVE_NATIVE_POLICY_DIGEST={digest}");
     write_model_table_trust_root(&manifest_dir);
+    write_built_in_models(&manifest_dir);
 }
 
 /// `published` for a build that the release workflow makes for publication, `unpublished` for
@@ -149,6 +150,39 @@ fn write_model_table_trust_root(manifest_dir: &Path) {
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"))
         .join("model_table_trust_root.rs");
     fs::write(output, body).expect("write model table trust root");
+}
+
+/// The model names and tiers of `harness/roles/model-tiers.toml` (OV170-335), so a tier 1 model
+/// is known without a verified table. Only names and tiers: the table itself, with its roles and
+/// prices, still reaches an installed Hive through the signed package only.
+fn write_built_in_models(manifest_dir: &Path) {
+    let source = manifest_dir.join("../../harness/roles/model-tiers.toml");
+    println!("cargo:rerun-if-changed={}", source.to_string_lossy());
+    let table: toml::Value =
+        toml::from_str(&fs::read_to_string(source).expect("model table source is readable"))
+            .expect("model table source is TOML");
+    let mut hosts = table
+        .get("hosts")
+        .and_then(toml::Value::as_table)
+        .expect("the model table names hosts")
+        .clone();
+    for host in hosts.iter_mut().filter_map(|(_, host)| host.as_table_mut()) {
+        host.retain(|key, _| matches!(&key[..], "provider" | "id_template" | "models"));
+        let models = host.get_mut("models").and_then(toml::Value::as_array_mut);
+        for model in models
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_table_mut)
+        {
+            model.retain(|key, _| {
+                matches!(&key[..], "tier" | "name" | "model" | "alias" | "efforts")
+            });
+        }
+    }
+    let text = toml::to_string(&hosts).expect("model names render");
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"))
+        .join("built_in_models.toml");
+    fs::write(output, text).expect("write built-in model names");
 }
 
 fn write_historical_user_plugin_tables(manifest_dir: &Path) {

@@ -5,6 +5,10 @@
 //! reservation that is still `launching`, or with the read-only line in the brief. Any other
 //! session is never refused; from its fourth start on it gets a one-line notice.
 //!
+//! No agent of the orchestrator runs on tier 1 (OV170-335), with or without a slot: a start that
+//! names a tier 1 model, names none (the agent would inherit the orchestrator's) or names another
+//! model than its slot records is refused.
+//!
 //! A record that cannot be read or written never holds a start back: it passes with a notice.
 //! Codex and Antigravity are not judged. Codex runs `PreToolUse` for `spawn_agent`, but its
 //! `message` is encrypted there, so neither a ticket nor the read-only line can be read;
@@ -14,6 +18,7 @@ use super::{
     acquire_named_lock, check_ticket, done_file_name, folder_age, names, open_or_create_directory,
     open_record, read_json, replace_json, resolve_checkout, Action, Checkout, Record, LOCK_PAUSE,
 };
+use crate::roster_models::KnownModels;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use hive_core::slot_ledger::{OwnerRecord, SlotState};
@@ -32,6 +37,8 @@ const NOTICE_FROM: u32 = 4;
 const READ_ONLY_LINE: &str = "hive-slot: read-only";
 const TICKET_START: &str = "hive-slot.v1.";
 const READ_ATTEMPTS: u32 = 4;
+/// Changes the model another session uses from its next turn on.
+pub(crate) const SET_MODEL_TOOL: &str = "mcp__ccd_session_mgmt__set_session_model";
 
 /// What the hook does with one tool call.
 #[derive(Debug, Eq, PartialEq)]
@@ -44,13 +51,32 @@ pub(crate) enum StartGate {
     Refuse(String),
 }
 
-/// A tool call that starts a worker session.
+/// A tool call that starts an agent or changes the model of one.
 #[derive(Debug, Eq, PartialEq)]
-enum Start<'a> {
-    /// The call carries the brief (empty when it has none).
-    Brief(&'a str),
+struct Start<'a> {
+    kind: Kind<'a>,
+    model: Named<'a>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kind<'a> {
+    /// A worker session; the call carries the brief (empty when it has none).
+    Worker(&'a str),
     /// The user picks an earlier proposal by its ID, so the brief is not in the call.
     Proposal,
+    /// Needs no slot: a read-only helper, a cloud session, a proposal the user has not accepted,
+    /// or a model change. Only its model is judged.
+    Helper,
+}
+
+/// What the call says about the model the agent runs on (OV170-335).
+#[derive(Debug, Eq, PartialEq)]
+enum Named<'a> {
+    Models(Vec<&'a str>),
+    /// None, or one the host ignores: the agent gets the orchestrator's own model.
+    Inherited,
+    /// The call cannot say, such as for a cloud session or a saved workflow.
+    Unseen,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -69,33 +95,88 @@ fn text<'a>(input: &'a Value, name: &str) -> Option<&'a str> {
         .filter(|value| !value.trim().is_empty())
 }
 
-/// Read-only helpers (`Agent` without its own checkout, `Workflow`), cloud sessions and
-/// proposals the user has not accepted are no worker starts.
+fn named(model: Option<&str>) -> Named<'_> {
+    model.map_or(Named::Inherited, |model| Named::Models(vec![model]))
+}
+
+/// The models a workflow script names for its agents. A script that starts agents and names none
+/// runs them on the session's model.
+fn script_models(script: &str) -> Named<'_> {
+    let quotes = ['"', '\'', '`'];
+    let mut mentioned = false;
+    let mut models = Vec::new();
+    for (at, word) in script.match_indices("model") {
+        let rest = script[at + word.len()..]
+            .trim_start_matches(quotes)
+            .trim_start();
+        let Some(value) = rest.strip_prefix(':') else {
+            continue;
+        };
+        mentioned = true;
+        let value = value.trim_start();
+        if let Some(quoted) = value.strip_prefix(quotes) {
+            models.extend(quoted.split(quotes).next().filter(|name| !name.is_empty()));
+        }
+    }
+    if mentioned || !script.contains("agent(") {
+        Named::Models(models)
+    } else {
+        Named::Inherited
+    }
+}
+
 fn classify(input: &Value) -> Option<Start<'_>> {
     let call = &input["tool_input"];
-    match input["tool_name"].as_str()? {
+    let (kind, model) = match input["tool_name"].as_str()? {
         "mcp__ccd_session__start_session" => {
             let prompt = text(call, "prompt");
+            let model = text(call, "model");
             if call["target"] == "cloud" {
-                return None;
+                // The host picks a cloud session's model, so a missing one is not inherited.
+                let model = model.map_or(Named::Unseen, |model| Named::Models(vec![model]));
+                return Some(Start {
+                    kind: Kind::Helper,
+                    model,
+                });
             }
             if prompt.is_none() && text(call, "proposal_id").is_some() {
-                return Some(Start::Proposal);
+                return Some(Start {
+                    kind: Kind::Proposal,
+                    model: Named::Unseen,
+                });
             }
+            // A fork keeps this session's model whatever the call names.
+            let model = named(model.filter(|_| call["context"] != "fork"));
             match call["initiation"].as_str() {
-                Some("own_initiative") => None,
-                Some("offer") if prompt.is_none() => None,
-                _ => Some(Start::Brief(prompt.unwrap_or_default())),
+                // Its model is fixed now: the user later starts it exactly as proposed.
+                Some("own_initiative") => (Kind::Helper, model),
+                Some("offer") if prompt.is_none() => return None,
+                _ => (Kind::Worker(prompt.unwrap_or_default()), model),
             }
         }
-        "mcp__ccd_session__hand_off_to_session" => Some(Start::Brief(
-            text(call, "remaining_plan").unwrap_or_default(),
-        )),
-        "Agent" | "Task" if matches!(call["isolation"].as_str(), Some("worktree" | "remote")) => {
-            Some(Start::Brief(text(call, "prompt").unwrap_or_default()))
+        "mcp__ccd_session__hand_off_to_session" => (
+            Kind::Worker(text(call, "remaining_plan").unwrap_or_default()),
+            Named::Inherited,
+        ),
+        "Agent" | "Task" => {
+            let kind = if matches!(call["isolation"].as_str(), Some("worktree" | "remote")) {
+                Kind::Worker(text(call, "prompt").unwrap_or_default())
+            } else {
+                Kind::Helper
+            };
+            let model = text(call, "model").filter(|_| call["subagent_type"] != "fork");
+            (kind, named(model))
         }
-        _ => None,
-    }
+        "Workflow" => (
+            Kind::Helper,
+            text(call, "script").map_or(Named::Unseen, script_models),
+        ),
+        SET_MODEL_TOOL if call["session_id"] != "self" => {
+            (Kind::Helper, named(Some(text(call, "model")?)))
+        }
+        _ => return None,
+    };
+    Some(Start { kind, model })
 }
 
 /// Every ticket-shaped word in the brief. Text that touches the ticket, such as a full stop,
@@ -186,6 +267,49 @@ enum Judged {
     Allowed,
     Unseen,
     Missing(Missing, u32),
+    Model(ModelProblem),
+}
+
+/// Why an agent of the orchestrator may not start on the model of its call (OV170-335).
+#[derive(Debug, Eq, PartialEq)]
+enum ModelProblem {
+    TopTier(String),
+    Inherited,
+    /// The slot was claimed without a model, by an older Hive.
+    NoRecord,
+    /// The slot's model and the call's.
+    Differs(String, String),
+}
+
+/// Judge the model of a start. `slot` is the model its reservation records, for a worker.
+fn model_problem(
+    known: &KnownModels,
+    host: &str,
+    model: &Named<'_>,
+    slot: Option<Option<&str>>,
+) -> Option<ModelProblem> {
+    let models = match model {
+        Named::Models(models) => models.as_slice(),
+        Named::Inherited => return Some(ModelProblem::Inherited),
+        Named::Unseen => &[],
+    };
+    let slot_model = slot.flatten();
+    if let Some(top) = models
+        .iter()
+        .copied()
+        .chain(slot_model)
+        .find(|model| known.top_tier(host, model).is_some())
+    {
+        return Some(ModelProblem::TopTier(top.to_owned()));
+    }
+    if slot.is_some() && slot_model.is_none() {
+        return Some(ModelProblem::NoRecord);
+    }
+    let recorded = slot_model?;
+    models
+        .iter()
+        .find(|model| !known.same(host, recorded, model))
+        .map(|model| ModelProblem::Differs(recorded.to_owned(), (*model).to_owned()))
 }
 
 fn judge(
@@ -193,6 +317,7 @@ fn judge(
     host: &str,
     session: &str,
     start: &Start<'_>,
+    user_root: &Path,
     now: u64,
 ) -> Result<Judged, String> {
     let Some(root) = existing_record(checkout)? else {
@@ -214,17 +339,25 @@ fn judge(
     else {
         return Ok(Judged::Unregistered);
     };
-    let Start::Brief(brief) = start else {
-        return Ok(Judged::Unseen);
+    let by_model = |slot| {
+        let known = KnownModels::read(Some(user_root), i64::try_from(now).unwrap_or(i64::MAX));
+        model_problem(&known, host, &start.model, slot).map_or(Judged::Allowed, Judged::Model)
     };
-    if brief.lines().any(|line| line.trim() == READ_ONLY_LINE) {
-        return Ok(Judged::Allowed);
+    let brief = match start.kind {
+        Kind::Worker(brief) => brief,
+        Kind::Proposal => return Ok(Judged::Unseen),
+        Kind::Helper => return Ok(by_model(None)),
+    };
+    if read_only(brief) {
+        return Ok(by_model(None));
     }
     let mut missing = Missing::NoTicket;
     let mut damaged = None;
     for ticket in tickets(brief) {
         match check_ticket(&record, Action::Verify, &ticket) {
-            Ok(Ok((_, task))) if task.state == SlotState::Launching => return Ok(Judged::Allowed),
+            Ok(Ok((_, task))) if task.state == SlotState::Launching => {
+                return Ok(by_model(Some(task.model.as_deref())))
+            }
             Ok(Ok(_)) => missing = Missing::Used,
             Ok(Err(_)) if missing == Missing::NoTicket => missing = Missing::Stale,
             Ok(Err(_)) => {}
@@ -232,6 +365,10 @@ fn judge(
         }
     }
     damaged.map_or(Ok(Judged::Missing(missing, generation)), Err)
+}
+
+fn read_only(brief: &str) -> bool {
+    brief.lines().any(|line| line.trim() == READ_ONLY_LINE)
 }
 
 /// Add one start to the session's count and answer the new count. Files nobody wrote for seven
@@ -312,17 +449,19 @@ pub(crate) fn judge_start(
     let checkout = match project(Path::new(cwd), user_root) {
         Ok(Some(checkout)) => checkout,
         Ok(None) => return StartGate::Pass,
+        Err(_) if start.kind == Kind::Helper => return StartGate::Pass,
         Err(_) => return StartGate::Notice(unreadable(korean)),
     };
     // Another command may be replacing a record file at this moment, so look again first.
     let mut attempt = 0;
     let judged = loop {
-        match judge(&checkout, host, session, &start, now) {
+        match judge(&checkout, host, session, &start, user_root, now) {
             Ok(judged) => break judged,
             Err(_) if attempt + 1 < READ_ATTEMPTS => {
                 attempt += 1;
                 std::thread::sleep(LOCK_PAUSE);
             }
+            Err(_) if start.kind == Kind::Helper => return StartGate::Pass,
             Err(_) => return StartGate::Notice(unreadable(korean)),
         }
     };
@@ -331,15 +470,13 @@ pub(crate) fn judge_start(
         Judged::Missing(missing, generation) => {
             return StartGate::Refuse(refusal(missing, generation, host, session, korean))
         }
+        Judged::Model(problem) => return StartGate::Refuse(model_refusal(&problem, host, korean)),
         Judged::Unseen => true,
-        Judged::Unregistered => {
-            if matches!(start, Start::Brief(brief)
-                if brief.lines().any(|line| line.trim() == READ_ONLY_LINE))
-            {
-                return StartGate::Pass;
-            }
-            false
-        }
+        Judged::Unregistered => match start.kind {
+            Kind::Helper => return StartGate::Pass,
+            Kind::Worker(brief) if read_only(brief) => return StartGate::Pass,
+            Kind::Worker(_) | Kind::Proposal => false,
+        },
     };
     match count(&checkout, host, session, registered, now) {
         Ok(total) if registered => StartGate::Notice(unseen(total, korean)),
@@ -351,7 +488,7 @@ pub(crate) fn judge_start(
 
 fn refusal(missing: Missing, generation: u32, host: &str, session: &str, korean: bool) -> String {
     let claim = format!(
-        "hive session slot claim --target <project> --host {host} --session-id {session} --process-id <pid> --generation {generation} --task <id>"
+        "hive session slot claim --target <project> --host {host} --session-id {session} --process-id <pid> --generation {generation} --task <id> --model <model>"
     );
     if korean {
         let why = match missing {
@@ -359,14 +496,59 @@ fn refusal(missing: Missing, generation: u32, host: &str, session: &str, korean:
             Missing::Stale => "번호표가 지난 세대의 것이거나 반환된 자리의 것임",
             Missing::Used => "이미 작업자가 시작한 자리의 번호표임",
         };
-        format!("지휘 세션의 작업자 시작을 이번 한 번 거부함(hive.slot-ticket-required): {why}. 턴은 계속됨. 먼저 `{claim}`로 자리를 예약하고, 받은 번호표(hive-slot.v1...)를 작업 안내(prompt, 인계는 remaining_plan)에 넣어 다시 시작할 것. 예약이 거부되면 시작하지 말 것. 파일을 쓰지 않는 세션이면 작업 안내에 `{READ_ONLY_LINE}` 한 줄만 넣을 것")
+        format!("지휘 세션의 작업자 시작을 이번 한 번 거부함(hive.slot-ticket-required): {why}. 턴은 계속됨. 먼저 `{claim}`로 자리를 예약하고, 받은 번호표(hive-slot.v1...)를 작업 안내(prompt)에 넣고 예약한 모델을 model에 지정해 다시 시작할 것. 예약이 거부되면 시작하지 말 것. 파일을 쓰지 않는 세션이면 작업 안내에 `{READ_ONLY_LINE}` 한 줄만 넣을 것")
     } else {
         let why = match missing {
             Missing::NoTicket => "the brief has no slot ticket",
             Missing::Stale => "the ticket is from an older generation or a released slot",
             Missing::Used => "the ticket's slot already has its worker",
         };
-        format!("This worker start of the orchestrator is refused once (hive.slot-ticket-required): {why}. The turn goes on. First reserve a slot with `{claim}`, put the ticket it returns (hive-slot.v1...) in the brief (prompt, or remaining_plan for a handoff) and start again. If claim refuses, start nothing. For a session that writes no files, put the line `{READ_ONLY_LINE}` in the brief instead")
+        format!("This worker start of the orchestrator is refused once (hive.slot-ticket-required): {why}. The turn goes on. First reserve a slot with `{claim}`, put the ticket it returns (hive-slot.v1...) in the brief (prompt), name the claimed model as `model` and start again. If claim refuses, start nothing. For a session that writes no files, put the line `{READ_ONLY_LINE}` in the brief instead")
+    }
+}
+
+fn model_refusal(problem: &ModelProblem, host: &str, korean: bool) -> String {
+    let roster = format!(
+        "hive roster models --target <project> --user-root <home> --host {host} --role worker"
+    );
+    let (code, why) = match (problem, korean) {
+        (ModelProblem::TopTier(model), true) => (
+            "hive.slot-model-top-tier",
+            format!("{model}은(는) 1등급 모델이고, 1등급은 지휘 세션만 사용함"),
+        ),
+        (ModelProblem::TopTier(model), false) => (
+            "hive.slot-model-top-tier",
+            format!("{model} is a tier 1 model, and only the commanding session runs on tier 1"),
+        ),
+        (ModelProblem::Inherited, true) => (
+            "hive.slot-model-required",
+            "모델이 지정되지 않아 지휘 세션의 모델을 그대로 물려받음. 이어받은 대화(fork)와 인계 도구는 모델을 지정할 수 없으므로 새 세션(context: fresh)으로 시작할 것".to_owned(),
+        ),
+        (ModelProblem::Inherited, false) => (
+            "hive.slot-model-required",
+            "it names no model, so it would inherit the commanding session's. A fork and the handoff tool cannot set a model: start a new session (context: fresh) instead".to_owned(),
+        ),
+        (ModelProblem::NoRecord, true) => (
+            "hive.slot-model-required",
+            "예약한 자리에 모델 기록이 없음. `hive session slot update --ticket <번호표> --model <모델>`로 먼저 기록할 것".to_owned(),
+        ),
+        (ModelProblem::NoRecord, false) => (
+            "hive.slot-model-required",
+            "the claimed slot records no model. Record it first with `hive session slot update --ticket <ticket> --model <model>`".to_owned(),
+        ),
+        (ModelProblem::Differs(slot, call), true) => (
+            "hive.slot-model-mismatch",
+            format!("자리에 기록된 모델은 {slot}, 시작하려는 모델은 {call}. 자리의 모델로 시작하거나 `hive session slot update --ticket <번호표> --model <모델>`로 기록을 바꿀 것"),
+        ),
+        (ModelProblem::Differs(slot, call), false) => (
+            "hive.slot-model-mismatch",
+            format!("the slot records the model {slot} and this start names {call}. Start on the slot's model, or change the record with `hive session slot update --ticket <ticket> --model <model>`"),
+        ),
+    };
+    if korean {
+        format!("지휘 세션의 시작을 이번 한 번 거부함({code}): {why}. 턴은 계속됨. `{roster}`가 답하는 2등급 이하 모델을 시작 도구의 model에 지정해 다시 시작할 것")
+    } else {
+        format!("This start of the orchestrator is refused once ({code}): {why}. The turn goes on. Name a model of tier 2 or lower, as `{roster}` answers, in the start tool's `model` and start again")
     }
 }
 
