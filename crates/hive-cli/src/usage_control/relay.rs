@@ -31,7 +31,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const SCHEMA_UNKNOWN: &str = "hive.usage-relay-schema-unknown";
 /// The session's only measurement is relayed and no relay arrived in the last 120 seconds.
 pub(crate) const RELAY_REQUIRED: &str = "hive.usage-relay-required";
-pub(super) const SESSION_MISMATCH: &str = "hive.usage-relay-session-mismatch";
+pub(crate) const SESSION_MISMATCH: &str = "hive.usage-relay-session-mismatch";
 const REGRESSION: &str = "hive.usage-relay-regression";
 const RECORDED: &str = "hive.usage-relay-recorded";
 const CURRENT: &str = "hive.usage-relay-current";
