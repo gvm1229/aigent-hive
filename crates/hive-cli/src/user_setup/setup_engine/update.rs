@@ -448,6 +448,7 @@ fn settle_user_edits(
 /// OV170-309: every result names the changed files that still wait to be merged, and links the
 /// help section about them.
 fn with_user_edits(root: &Path, language: InterfaceLanguage, result: &mut ActionResult) {
+    use crate::user_install::user_edits::repair;
     let Some(edits) = crate::user_install::open_user_root_for_setup(root)
         .ok()
         .and_then(|cap| crate::user_install::user_edits::report(&cap))
@@ -474,6 +475,20 @@ fn with_user_edits(root: &Path, language: InterfaceLanguage, result: &mut Action
             crate::user_install::user_edits::HELP_CODE,
             result.status,
         ));
+    }
+    // The program that shows this result may face a person or an agent, so it names both. A
+    // failed update is finished first.
+    if result.exit_code == 0 {
+        let korean = language == InterfaceLanguage::Ko;
+        let line = format!(
+            "{}. {}",
+            repair::person_line(korean),
+            repair::agent_line(root, korean)
+        );
+        result.next_action = Some(match result.next_action.take() {
+            Some(next) => format!("{next}; {line}"),
+            None => line,
+        });
     }
 }
 
@@ -1591,6 +1606,8 @@ mod tests {
                         .is_some_and(|url| url.ends_with("#conflict")),
                     exit_code == 0
                 );
+                let next = result.next_action.unwrap_or_default();
+                assert_eq!(next.contains("hive update repair"), exit_code == 0);
             }
         }
         let empty = tempfile::tempdir().unwrap();
