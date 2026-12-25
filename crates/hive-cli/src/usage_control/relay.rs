@@ -14,6 +14,7 @@ use super::{
 };
 use crate::run::{portable_relative_path, AdapterError, PinnedTarget};
 use crate::usage;
+use crate::usage_tools::reading::REFILL_POINTS;
 use crate::{ActionResult, Evidence};
 use hive_core::session_context::{desktop_reading, ContextReading, ContextSource};
 use hive_core::sha256_digest;
@@ -872,11 +873,17 @@ pub(super) fn combine(
             // The status line has no per-model limits; the relay's stand (OV170-168).
             local.model_windows = relayed.model_windows;
             local.model_windows_read = relayed.model_windows_read;
+            let earlier = relayed.measured_at < local.measured_at;
             for window in &mut local.windows {
                 if let Some(other) = relayed
                     .windows
                     .iter()
                     .find(|other| other.name == window.name)
+                    // A relay from before a refill says nothing about now (OV170-329).
+                    .filter(|other| {
+                        !earlier
+                            || window.remaining_percent - other.remaining_percent < REFILL_POINTS
+                    })
                 {
                     let combined = hive_core::usage_policy::relay::combine_remaining(
                         Some(window.remaining_percent),
@@ -1004,14 +1011,14 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
 // ---- Results ----
 
 /// How an agent relays a measurement, as a command that works from any folder (OV170-318). Only
-/// a refused slot reservation (`hive session slot claim`) tells an agent to do this (OV170-240);
-/// every other result just reports.
+/// a slot reservation (`hive session slot claim`) made without a usable measurement suggests this,
+/// and only in the desktop app, which has the tool (OV170-240, OV170-329). Nothing waits for it.
 pub(crate) fn relay_steps(session_id: &str, process_id: u32, user_root: Option<&Path>) -> String {
     let user_root = user_root.map_or_else(String::new, |root| {
         format!(" --user-root \"{}\"", root.display())
     });
     format!(
-        "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id {session_id} --process-id {process_id} --stdin-json{user_root}`, then retry"
+        "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id {session_id} --process-id {process_id} --stdin-json{user_root}`"
     )
 }
 
@@ -1095,12 +1102,13 @@ fn relay_required(binding: &SessionBinding) -> ActionResult {
         status: "blocked",
         exit_code: 3,
         code: RELAY_REQUIRED,
-        message: "this session has no local usage measurement and no relay from the last 120 seconds; automatic work cannot reserve a slot".to_owned(),
+        message:
+            "this session has no local usage measurement and no relay from the last 120 seconds"
+                .to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "nothing to do now; a slot reservation that needs a measurement says how to get one"
-                .to_owned(),
+            "nothing to do now; automatic work goes on without a measurement".to_owned(),
         ),
         data: Some(json!({
             "session_id_digest": binding.session_digest,
@@ -1136,6 +1144,26 @@ pub(crate) fn relay_answer_for_test(
     used: (u8, u8),
     now: u64,
 ) -> ActionResult {
+    relay_answer_until_for_test(
+        target,
+        user_root,
+        session,
+        process_id,
+        used,
+        (now, now + 3_600),
+    )
+}
+
+/// [`relay_answer_for_test`] with the time and the reset of both limits.
+#[cfg(test)]
+pub(crate) fn relay_answer_until_for_test(
+    target: &Path,
+    user_root: &Path,
+    session: &str,
+    process_id: u32,
+    used: (u8, u8),
+    (now, reset): (u64, u64),
+) -> ActionResult {
     let arguments = RelayArguments {
         target: target.to_path_buf(),
         binding: ParsedBinding {
@@ -1146,7 +1174,7 @@ pub(crate) fn relay_answer_for_test(
     };
     relay_bytes(
         &arguments,
-        &tests::answer(used.0, used.1, now + 3_600),
+        &tests::answer(used.0, used.1, reset),
         now,
         u128::from(now) * 1000,
     )

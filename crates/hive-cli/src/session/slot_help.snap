@@ -17,7 +17,7 @@ USAGE:
     hive session slot update --target <dir> --ticket <ticket>
         [--state running|pr-open|merging|cleanup|uncertain]
         [--worker <id>] [--branch <name>] [--worktree <path>]
-        [--model <id>] [--pull-request <ref>]
+        [--model <id>] [--pull-request <ref>] [--user-root <home>]
     hive session slot release --target <dir> --ticket <ticket>
         --outcome done|never-started|failed|cancelled [--pull-request <ref>]
     hive session slot release --target <dir> --host <host>
@@ -29,7 +29,8 @@ USAGE:
     hive session slot watch --target <dir> --host <host>
         --session-id <id> --generation <n> [--once] [--user-root <home>]
 
-Every release form also accepts --user-root <home>.
+Every release form also accepts --user-root <home>. Without it every
+form uses the signed-in user's home folder.
 Every form accepts --output json. <host> is codex, claude or antigravity.
 
 The record lives in the main checkout's .hive/runtime/orchestrator/ (in
@@ -41,8 +42,11 @@ also stops at the slots the usage monitor allows now: the auto number, or
 3 otherwise, so "unlimited" reaches exactly that. Under auto it also
 refuses a task without --size small while only small tasks may start,
 defers a --hard task while tiers are lowered (an easy one gets the next
-lighter --difficulty), and gives a Claude model whose own limit is unknown
-at most 2 slots. The largest generation owns the record.
+lighter --difficulty), and refuses a model whose own limit is measured
+tight until the user says to go ahead or it resets. Usage that is not known
+refuses nothing: the claim carries the label "usage unconfirmed". update
+refuses a new --model that claim would refuse. The largest generation
+owns the record.
 takeover makes the next generation (--generation 0 when there is none);
 of two at the same time only one succeeds. The same session's takeover keeps
 overclock on; another session's ends it. Another live owner refuses it

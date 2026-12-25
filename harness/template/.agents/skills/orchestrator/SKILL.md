@@ -88,9 +88,9 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   live session keeps its files; a measured disk or usage limit or spent run budget; the host cannot
   start a session in this turn. "Files might conflict" is no reason: settle at merge or stack PRs.
 - Measure, never estimate: keep at least 10% of the drive free by the real size of a built worker
-  folder. If unmeasurable, say so and add workers one by one. Free space or usage unmeasured: start
-  nothing, say why (`hive.disk-floor`, `hive.disk-unmeasured`). The Claude plugin measures usage:
-  just `claim`. On `hive.usage-relay-required`, do its `next_action`, reclaim in 120s.
+  folder. If unmeasurable, say so and add workers one by one. Free space unmeasured: start nothing,
+  say why (`hive.disk-floor`, `hive.disk-unmeasured`). Usage unmeasured never blocks: just `claim`.
+  When a limit refuses it, do its `next_action`.
 - Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a ticket;
   size is the brief's scope, `--hard` a hard or tier-raised task. A worker's brief must carry its
   ticket; one that writes nothing, the line `hive-slot: read-only`. The Claude hook refuses a start

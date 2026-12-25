@@ -391,13 +391,13 @@ fn sixty_nine_a_drop_before_reset_is_rejected_and_exhaustion_applies_at_once() {
     );
     let path = record_path(&workspace, &arguments);
     let before = fs::read(&path).unwrap();
-    let dropped = relay_at(&arguments, &answer(30, 50, reset), now + 1);
+    let dropped = relay_at(&arguments, &answer(31, 50, reset), now + 1);
     assert_eq!(dropped.code, REGRESSION, "{}", dropped.message);
     assert_eq!(dropped.exit_code, 3);
     let data = dropped.data.as_ref().unwrap();
     assert_eq!(data["window"], "session");
     assert_eq!(data["previous_used_percent"], 40.0);
-    assert_eq!(data["relayed_used_percent"], 30.0);
+    assert_eq!(data["relayed_used_percent"], 31.0);
     assert_eq!(
         fs::read(&path).unwrap(),
         before,
@@ -581,6 +581,11 @@ fn check_reads_a_fresh_relay_and_names_an_old_one() {
 
     let old = arguments(&workspace, "desktop-old", 41);
     relay_at(&old, &answer(30, 37, now + 3_600), now - 200);
+    // The user's newest reading answers for it (OV170-329); without one, the cause is named.
+    let shared = check(&check_arguments("desktop-old")).unwrap();
+    assert_eq!(shared.code, "hive.usage-allowed", "{}", shared.message);
+    let stored = ".hive/runtime/usage-readings/tools/claude.json";
+    fs::remove_file(workspace.user.path().join(stored)).unwrap();
     let warned = check(&check_arguments("desktop-old")).unwrap();
     assert_eq!(
         warned.code, "hive.usage-observation-warning",

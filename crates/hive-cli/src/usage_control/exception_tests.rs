@@ -374,9 +374,10 @@ fn fifty_six_temporary_failure_is_not_eligible() {
     assert_eq!(refused.code, NOT_ELIGIBLE, "{}", refused.message);
     assert_eq!(refused.exit_code, 3);
     assert!(refused.message.contains("temporary-failure"));
-    assert_ne!(
-        refusal_code(authorize(&fixture, AutomaticKind::Slot, "slot-a")),
-        STRUCTURALLY_UNAVAILABLE
+    let unknown = authorize(&fixture, AutomaticKind::Slot, "slot-a").unwrap();
+    assert_eq!(
+        unknown.permit.unwrap().usage_code,
+        "hive.usage-observation-warning"
     );
     // An old status-line reading is a temporary failure too.
     let stale = setup(None);
@@ -406,9 +407,10 @@ fn fifty_seven_other_sessions_and_damaged_records_are_refused() {
         )),
         STRUCTURALLY_UNAVAILABLE
     );
-    // The same session from another process (a subagent) is refused too.
-    let foreign = refusal_code(authorize_as(&fixture, SESSION, 9, AutomaticKind::Slot, "x"));
-    assert_ne!(foreign, STRUCTURAL_EXCEPTION);
+    // The same session from another process (a subagent) never uses the record; Hive only knows
+    // that its usage is unknown (OV170-329).
+    let foreign = authorize_as(&fixture, SESSION, 9, AutomaticKind::Slot, "x").unwrap();
+    assert_ne!(foreign.permit.unwrap().usage_code, STRUCTURAL_EXCEPTION);
     // A record written for another process of this session does not cover this one.
     let mut moved = record(&fixture, SESSION);
     moved.process_id = 9;
