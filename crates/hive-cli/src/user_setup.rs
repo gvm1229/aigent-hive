@@ -30,6 +30,7 @@ pub(crate) mod browser_report;
 pub(crate) mod claude_browser_deny;
 pub(crate) mod claude_memory;
 pub(crate) mod claude_statusline;
+mod cloud_join;
 pub(crate) mod host_settings_ledger;
 mod migration;
 mod progress_store;
@@ -151,6 +152,7 @@ USAGE:
     hive setup --progress save|status|clear --scope project --target <dir> [--step <step> --answers <yml>] [--user-root <dir>] [--output json]
     hive setup --scope user --backup-dir <absolute-folder>|default [--user-root <dir>] [--output json]
     hive setup --scope user --host-update-ask <codex|claude|antigravity|all> [--user-root <dir>] [--output json]
+    hive setup --join [neon|mongodb|supabase|unsure|separate|first] [--user-root <dir>] [--project <id>] [--plan free|pro-spend-cap|team|unknown] [--address always|this-place|seven-days] [--key-file yes] [--merge cloud|one-by-one] [--confirm <code>] [--output json]   (uses the cloud knowledge of another computer here; run it again after each step)
 
 MODES:
     --summary    Bound JSON status/completion output; not an approval preview
@@ -966,6 +968,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     if arguments.first().map(String::as_str) == Some("feature") {
         return run_feature(&arguments[1..]);
+    }
+    if cloud_join::handles(arguments) {
+        return cloud_join::run(arguments);
     }
     if backup_dir::handles(arguments) {
         return backup_dir::run(arguments);
@@ -5706,6 +5711,14 @@ pub(crate) fn operational_wiki_preferences(user_root: &Path) -> Result<WikiPrefe
         .ok_or_else(|| "global Hive setup is required for shared knowledge operations".to_owned())
 }
 
+/// Whether the first global setup of this computer is finished.
+pub(crate) fn is_set_up(user_root: &Path) -> Result<bool, String> {
+    let root = super::user_install::open_user_root_for_setup(user_root)?;
+    load_operational_config(&root)
+        .map(|config| config.is_some())
+        .map_err(|error| error.message().to_owned())
+}
+
 pub(crate) fn project_preferences(user_root: &Path) -> Result<GlobalProjectPreferences, String> {
     let root = super::user_install::open_user_root_for_setup(user_root)?;
     let (config, _) = resolved_operational_skills(&root)
@@ -6762,7 +6775,15 @@ usage_monitor:
             .filter_map(serde_json::Value::as_str)
             .collect::<Vec<_>>();
 
-        assert_eq!(&question_order[..2], &["user-language", "user-mode"]);
+        assert_eq!(
+            &question_order[..4],
+            &[
+                "user-language",
+                "user-other-computer",
+                "user-cloud-service",
+                "user-mode"
+            ]
+        );
         assert!(
             question_order.iter().position(|id| *id == "user-judge")
                 < question_order.iter().position(|id| *id == "user-skills")

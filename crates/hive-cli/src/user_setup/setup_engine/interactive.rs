@@ -216,7 +216,21 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
     } else {
         result
     };
-    crate::emit_action_result(&result)
+    let code = crate::emit_action_result(&result);
+    // OV170-281: the user asked in setup for the knowledge of another computer.
+    let applied = result.exit_code == 0 && result.code == "hive.user-setup-complete";
+    let root = parse(arguments).ok().filter(|options| {
+        options.section.is_none() && !options.show && !options.dry_run && !json_output
+    });
+    match root {
+        Some(options) if applied && io::stdin().is_terminal() && io::stderr().is_terminal() => {
+            drop(terminal.reader);
+            drop(terminal.writer);
+            crate::user_setup::cloud_join::after_setup(&options.root, terminal.language)
+                .unwrap_or(code)
+        }
+        _ => code,
+    }
 }
 
 pub(super) fn execute_update<R: BufRead, W: Write>(
@@ -838,6 +852,10 @@ fn collect<R: BufRead, W: Write>(
         store,
         questions,
         options,
+        asks_other_computer: progress.fresh
+            && progress.setup_mode.is_none()
+            && progress.selected_section.is_none()
+            && crate::knowledge::join_answer(&options.root).is_none(),
         asks_mode: progress.setup_mode.is_none() && progress.selected_section.is_none(),
         history: Vec::new(),
         revisit: BTreeSet::new(),
@@ -849,11 +867,18 @@ fn collect<R: BufRead, W: Write>(
         Some(Visit::Language)
     } else {
         after_language(progress, questions, terminal)?;
-        Some(Visit::Mode)
+        Some(Visit::OtherComputer)
     };
     loop {
         let flow = match at.take() {
             Some(Visit::Language) => walk.language(progress, terminal)?,
+            Some(Visit::OtherComputer) => {
+                let Some(flow) = walk.other_computer(progress, terminal)? else {
+                    at = Some(Visit::Mode);
+                    continue;
+                };
+                flow
+            }
             Some(Visit::Mode) => match walk.mode(progress, terminal)? {
                 Some(flow) => flow,
                 None => continue,
@@ -876,10 +901,13 @@ fn collect<R: BufRead, W: Write>(
             Flow::Stop => return Ok(false),
             // Only screens after the first offer `<`, so there is always one to return to.
             Flow::Back => at = walk.history.pop().map(|(visit, _)| visit),
-            Flow::Next if walk.history.last().map(|(visit, _)| visit) == Some(&Visit::Language) => {
-                at = Some(Visit::Mode);
+            Flow::Next => {
+                at = match walk.history.last() {
+                    Some((Visit::Language, _)) => Some(Visit::OtherComputer),
+                    Some((Visit::OtherComputer, _)) => Some(Visit::Mode),
+                    _ => None,
+                };
             }
-            Flow::Next => {}
         }
     }
 }
@@ -896,6 +924,8 @@ fn selected<'a>(questions: &'a [Question], id: &str) -> Result<&'a Question, Set
 #[derive(Clone, Debug, PartialEq)]
 enum Visit {
     Language,
+    /// Whether another computer has Hive already, and which service keeps its knowledge.
+    OtherComputer,
     Mode,
     /// A catalog question by id, found again in the expanded list because host questions move.
     Question(String),
@@ -942,6 +972,8 @@ struct Walk<'a> {
     store: &'a ProgressStore,
     questions: &'a [Question],
     options: &'a Options,
+    /// Whether this run asks about other computers: only in a first setup, and only once.
+    asks_other_computer: bool,
     /// Whether this run asks how much to set up.
     asks_mode: bool,
     /// Screens answered in this run, newest last, with how many step numbers each used.
@@ -996,8 +1028,10 @@ impl Walk<'_> {
     ) -> Result<Flow, SetupError> {
         let quick = progress.setup_mode.as_deref() != Some("custom");
         let asked = self.asked();
-        let total =
-            1 + usize::from(progress.setup_mode.is_none()) + self.planned(progress, quick, 0);
+        let total = 1
+            + usize::from(self.asks_other_computer)
+            + usize::from(progress.setup_mode.is_none())
+            + self.planned(progress, quick, 0);
         let step = self.steps.step(terminal, asked + 1, total)?;
         let question = selected(self.questions, "user-language")?;
         let back = !self.history.is_empty();
@@ -1007,6 +1041,55 @@ impl Walk<'_> {
             after_language(progress, self.questions, terminal)?;
         }
         Ok(flow)
+    }
+
+    /// Ask the first setup question about other computers and, after a yes, for the service;
+    /// `None` when this run does not ask. The answer is saved at once and nothing connects
+    /// here: `hive setup --join` does that once setup is applied.
+    fn other_computer<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Option<Flow>, SetupError> {
+        if !self.asks_other_computer {
+            return Ok(None);
+        }
+        let first = selected(self.questions, "user-other-computer")?;
+        let service = selected(self.questions, "user-cloud-service")?;
+        let asked = self.asked();
+        let after = usize::from(self.asks_mode) + self.planned(progress, true, 0);
+        let back = !self.history.is_empty();
+        let (value, count) = loop {
+            progress.step.clone_from(&first.id);
+            persist(self.store, progress)?;
+            let step = self.steps.step(terminal, asked + 1, asked + 1 + after)?;
+            let value = match terminal.ask_reply(first, None, step, back)? {
+                Reply::Answer { value, .. } => value,
+                Reply::Back => return Ok(Some(Flow::Back)),
+                Reply::Stop => return Ok(Some(Flow::Stop)),
+            };
+            if value != "join" {
+                break (value, 1);
+            }
+            progress.step.clone_from(&service.id);
+            persist(self.store, progress)?;
+            let step = self.steps.step(terminal, asked + 2, asked + 2 + after)?;
+            match terminal.ask_reply(service, None, step, true)? {
+                Reply::Answer { value, .. } => break (value, 2),
+                Reply::Back => {}
+                Reply::Stop => return Ok(Some(Flow::Stop)),
+            }
+        };
+        let answer = value
+            .as_str()
+            .and_then(crate::knowledge::JoinAnswer::parse)
+            .ok_or_else(|| SetupError::Internal("unknown answer about computers".to_owned()))?;
+        if !self.options.dry_run {
+            crate::knowledge::save_join_answer(&self.options.root, answer)
+                .map_err(SetupError::Conflict)?;
+        }
+        self.history.push((Visit::OtherComputer, count));
+        Ok(Some(Flow::Next))
     }
 
     /// Ask how much to set up; `None` when this run does not ask it.
@@ -1215,6 +1298,8 @@ fn will_ask_user(
         && !matches!(
             question.id.as_str(),
             "user-language"
+                | "user-other-computer"
+                | "user-cloud-service"
                 | "user-mode"
                 | "user-section"
                 | "user-index-rebuild"
@@ -2945,10 +3030,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
-        // English, quick setup, then `<` twice from the backup folder question back to the
-        // language, Korean, quick setup, the default backup folder, a background and two apps.
+        // English, no other computer, quick setup, then `<` three times from the backup folder
+        // question back to the language, Korean, no other computer, quick setup, the default
+        // backup folder, a background and two apps.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n<\n<\n1\n\n1\n1\n1 2\n\n".to_vec()),
+            reader: Cursor::new(b"2\n\n\n<\n<\n<\n1\n\n\n1\n1\n1 2\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3334,7 +3420,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("2\n\n1\n1\n1\n\n".as_bytes()),
+            reader: Cursor::new("2\n\n\n1\n1\n1\n\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3364,6 +3450,80 @@ mod tests {
         assert!(!root.path().join(".hive/install").exists());
     }
 
+    /// SB-34: the first setup asks once, right after the language, and only a yes leads to the
+    /// service question.
+    #[test]
+    fn the_first_setup_asks_once_about_another_computer() {
+        use crate::knowledge::{join_answer, JoinAnswer};
+        let run = |root: &Path, input: &str| {
+            let store = ProgressStore::open(root, None).unwrap();
+            let mut progress = conversation(&store);
+            let mut terminal = Terminal {
+                reader: Cursor::new(input.as_bytes().to_vec()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            let questions = catalog().unwrap().questions;
+            collect(
+                &store,
+                &mut progress,
+                &questions,
+                &options(root),
+                &mut terminal,
+            )
+            .unwrap();
+            // The answer is no setting: the file it leads to stays valid.
+            assert!(progress.answers.get("operation").is_none());
+            String::from_utf8(terminal.writer).unwrap()
+        };
+        let asked = "Do you use Hive on another computer?";
+        for (input, answer) in [
+            ("2\n\n", JoinAnswer::First),
+            ("2\n3\n", JoinAnswer::Separate),
+            ("2\n2\n1\n", JoinAnswer::Neon),
+            ("2\n2\n4\n", JoinAnswer::Unsure),
+            // Back from the service question to a different first answer.
+            ("2\n2\n<\n3\n", JoinAnswer::Separate),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let screen = run(root.path(), input);
+            assert_eq!(join_answer(root.path()), Some(answer), "{screen}");
+            assert_eq!(
+                screen.contains("Which service keeps that knowledge?"),
+                input.contains("2\n2\n"),
+                "{screen}"
+            );
+            let (before, after) = screen.split_once(asked).unwrap();
+            assert!(before.contains("Choose a language.") && after.contains("Setup mode"));
+            assert!(before.contains("[2/"), "{screen}");
+            let again = run(root.path(), "2\n");
+            assert!(!again.contains(asked), "{again}");
+        }
+    }
+
+    #[test]
+    fn a_computer_that_is_set_up_is_not_asked_about_others() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store);
+        progress.fresh = false;
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"1\n2\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal,
+        )
+        .unwrap();
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert!(!screen.contains("another computer"), "{screen}");
+    }
+
     #[test]
     fn one_interactive_setup_selects_several_apps() {
         for hosts in ["1,2", "1 2"] {
@@ -3371,7 +3531,7 @@ mod tests {
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = conversation(&store);
             let mut terminal = Terminal {
-                reader: Cursor::new(format!("2\n\n1\n1\n{hosts}\n\n").into_bytes()),
+                reader: Cursor::new(format!("2\n\n\n1\n1\n{hosts}\n\n").into_bytes()),
                 writer: Vec::new(),
                 language: InterfaceLanguage::En,
             };
@@ -3409,7 +3569,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("1\n\n1\n1\n".as_bytes()),
+            reader: Cursor::new("1\n\n\n1\n1\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3443,10 +3603,11 @@ mod tests {
         assert!(!shown.contains("배경이나 관심사"));
     }
 
-    /// Start a fresh setup in English and stop at the setup-mode question.
+    /// Start a fresh setup in English, say that there is no other computer and stop at the
+    /// setup-mode question.
     fn leave_setup_unfinished(root: &Path) -> String {
         let mut first = Terminal {
-            reader: Cursor::new(b"2\n".to_vec()),
+            reader: Cursor::new(b"2\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };

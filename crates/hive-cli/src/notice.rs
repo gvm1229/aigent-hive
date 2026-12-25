@@ -177,9 +177,10 @@ fn words(action: &str) -> Option<&'static Words> {
         "RegisterDiscordUser" => &SETTING,
         "ConnectCloudKnowledge"
         | "SyncCloudKnowledge"
+        | "DisconnectCloudKnowledge"
+        | "ManageCloudComputers"
         | "ResolveCloudConflict"
-        | "SetCloudAutoSync"
-        | "DisconnectCloudKnowledge" => &CLOUD,
+        | "SetCloudAutoSync" => &CLOUD,
         "PruneStorage" => &PRUNE,
         "SyncProjectHarness" => &SYNC,
         "RegisterProject" => &CATALOG,

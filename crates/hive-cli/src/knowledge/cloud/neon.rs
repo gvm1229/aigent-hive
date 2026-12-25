@@ -1,11 +1,13 @@
-//! Neon over the Postgres protocol: three database functions and nothing else.
+//! Neon over the Postgres protocol: its own database functions and nothing else.
 //!
 //! Every connection is encrypted and checks the server's certificate and name before the
 //! password is used. The only addresses are `ep-….neon.tech`, and no error carries the
 //! password, the address or the server's own text.
 
 use super::credential::{new_password, role_name, Secret, ROLE_PREFIX};
-use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome};
+use super::store::{
+    CloudContents, CloudError, CloudProbe, CloudStore, Computer, PushOutcome, CLOUD_SCHEMA_VERSION,
+};
 use super::wire;
 use hive_wiki::bundle_store::cloud_apply::CloudUpload;
 use hive_wiki::cloud_sync::CloudItem;
@@ -89,6 +91,36 @@ impl CloudStore for Neon {
             .ok_or(CloudError::InvalidResponse)?;
         wire::page(rows)
     }
+
+    fn seen(&mut self, os: &str, day: &str) -> Result<Vec<Computer>, CloudError> {
+        let sent = serde_json::json!([self.computer_id, os, day]).to_string();
+        self.call(
+            "select public.hive_seen(a->>0, a->>1, a->>2)::text from (select $1::jsonb) as t(a)",
+            Some(&sent),
+        )?
+        .ok_or(CloudError::InvalidResponse)
+    }
+
+    /// Only the owner may do this: see [`NeonOwner::remove_computer`].
+    fn forget(&mut self, _computer_id: &str) -> Result<(), CloudError> {
+        Err(CloudError::Unauthorized)
+    }
+}
+
+/// What the owner sees in one database.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct NeonSurvey {
+    pub(crate) probe: CloudProbe,
+    /// `None` when the tables come from a Hive that kept no list of computers.
+    pub(crate) contents: Option<CloudContents>,
+}
+
+impl NeonSurvey {
+    /// Whether this Hive should bring the tables and functions up to its own version. Those of
+    /// a newer Hive stay as they are.
+    pub(crate) const fn outdated(&self) -> bool {
+        self.contents.is_none() && self.probe.schema_version <= CLOUD_SCHEMA_VERSION
+    }
 }
 
 /// The project owner's connection, used only while connecting or removing a computer.
@@ -109,8 +141,32 @@ impl NeonOwner {
         Ok(Self { session })
     }
 
+    /// Look at the database without changing it. `None`: it holds no Hive tables.
+    pub(crate) fn survey(&mut self) -> Result<Option<NeonSurvey>, CloudError> {
+        if !self.installed()? {
+            return Ok(None);
+        }
+        let probe = self.answer("select public.hive_probe()::text")?;
+        let contents = match self.answer("select public.hive_survey()::text") {
+            Ok(contents) => contents,
+            Err(CloudError::NotInstalled) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Some(NeonSurvey {
+            probe: wire::probe(probe)?,
+            contents,
+        }))
+    }
+
+    fn answer<T: DeserializeOwned>(&mut self, sql: &str) -> Result<Option<T>, CloudError> {
+        self.session
+            .text(sql, None)?
+            .map(|text| serde_json::from_str(&text).map_err(|_| CloudError::InvalidResponse))
+            .transpose()
+    }
+
     /// Whether this database already holds Hive tables.
-    pub(crate) fn installed(&mut self) -> Result<bool, CloudError> {
+    fn installed(&mut self) -> Result<bool, CloudError> {
         let found = self.session.text(
             "select (to_regclass('public.hive_state') is not null)::text",
             None,
@@ -146,11 +202,18 @@ impl NeonOwner {
         )))
     }
 
-    /// Take the access of one computer away. Removing an unknown computer succeeds.
-    #[cfg_attr(not(test), allow(dead_code))] // OV170-281 calls it.
+    /// Take the access of one computer away and check that it is gone. A connection that is
+    /// still open loses its rights too, because they came from the dropped role. Removing an
+    /// unknown computer succeeds.
     pub(crate) fn remove_computer(&mut self, computer_id: &str) -> Result<(), CloudError> {
         let role = role_name(computer_id)?;
-        self.session.batch(&format!("drop role if exists {role}"))
+        self.session.batch(&format!(
+            "drop role if exists {role}; select public.hive_forget('{computer_id}')"
+        ))?;
+        if self.has_role(&role)? {
+            return Err(CloudError::Database);
+        }
+        Ok(())
     }
 
     fn has_role(&mut self, role: &str) -> Result<bool, CloudError> {
@@ -456,6 +519,8 @@ fn database_problem(code: &str, message: &str) -> CloudError {
         "53300" => CloudError::RateLimited(None),
         "57014" => CloudError::TimedOut,
         "57P01" | "57P02" | "57P03" => CloudError::Offline,
+        // Raised by schema.sql.
+        _ if message.contains("needs a newer Hive") => CloudError::UpdateRequired,
         // Neon documents this text for full storage without naming its code.
         _ if message.contains("size limit") && message.contains("exceeded") => {
             CloudError::Restricted

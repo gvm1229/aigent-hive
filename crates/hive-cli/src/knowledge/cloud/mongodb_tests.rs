@@ -146,6 +146,14 @@ fn every_shared_case_is_sent_and_read_as_written() {
                 })
                 .collect();
             assert_eq!(shown, expected);
+        } else if let Some(words) = step.get("seen") {
+            // The list keeps every computer; this store always speaks for its own.
+            let list = fake
+                .store
+                .seen(words[1].as_str().unwrap(), words[2].as_str().unwrap());
+            assert_eq!(serde_json::to_value(list.unwrap()).unwrap(), step["answer"]);
+        } else if let Some(computer) = step.get("forget") {
+            fake.store.forget(computer.as_str().unwrap()).unwrap();
         } else {
             let probe = fake.store.probe().unwrap().ensure_supported().unwrap();
             assert_eq!((probe.last_version, probe.database_bytes), (6, 2048));
@@ -174,6 +182,13 @@ fn every_shared_case_is_sent_and_read_as_written() {
             assert_eq!(line, json!({ "call": "push", "items": items }));
         } else if let Some(since) = step.get("pull") {
             assert_eq!(line, json!({ "call": "pull", "since": since }));
+        } else if let Some(words) = step.get("seen") {
+            assert_eq!(
+                line,
+                json!({ "call": "seen", "computer": "computer-1", "system": words[1], "day": words[2] })
+            );
+        } else if let Some(computer) = step.get("forget") {
+            assert_eq!(line, json!({ "call": "forget", "computer": computer }));
         } else {
             assert_eq!(line, json!({ "call": "probe" }));
         }

@@ -71,6 +71,19 @@ const READ_COMMANDS: &[(CloudProvider, &[&str])] = &[
         &["accessLists", "list", "--projectId", ID, "--output", "json"],
     ),
     (
+        CloudProvider::Mongodb,
+        &[
+            "dbusers",
+            "list",
+            "--projectId",
+            ID,
+            "--limit",
+            "500",
+            "--output",
+            "json",
+        ],
+    ),
+    (
         CloudProvider::Supabase,
         &["orgs", "list", "--output-format", "json"],
     ),
@@ -624,6 +637,31 @@ pub(crate) fn atlas_user_command(
     Ok(CloudCommand {
         program: CloudProvider::Mongodb.program(),
         arguments: arguments.into_iter().map(str::to_owned).collect(),
+    })
+}
+
+/// Build the command that ends the access of one computer to the Atlas project. It costs
+/// nothing. The CLI wants `--force` instead of its own question, which stands for the
+/// confirmation the user gave to Hive.
+pub(crate) fn atlas_user_removal_command(
+    project_id: &str,
+    username: &str,
+    user_confirmed: bool,
+) -> Result<CloudCommand, CommandRefusal> {
+    if !user_confirmed {
+        return Err(CommandRefusal::NotConfirmed);
+    }
+    if !plain_value(project_id) || !plain_value(username) {
+        return Err(CommandRefusal::InvalidValue);
+    }
+    let arguments = ["dbusers", "delete", username, "--projectId", project_id];
+    Ok(CloudCommand {
+        program: CloudProvider::Mongodb.program(),
+        arguments: arguments
+            .into_iter()
+            .chain(["--force"])
+            .map(str::to_owned)
+            .collect(),
     })
 }
 

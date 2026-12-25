@@ -1,12 +1,15 @@
-//! Tests SB-11 to SB-14 and SB-21 of OV170-274: the commands with a made-up outside world. No
+//! Tests SB-11 to SB-14 and SB-21 of OV170-274, and SB-29 to SB-34 of OV170-281: the commands with a made-up outside world. No
 //! account, network or credential store is used.
 
-use super::command::{human, run_in};
+use super::command::{human, run_in, split_join, Command};
 use super::cost::{CloudCommand, CloudProvider};
 use super::credential::{CredentialError, CredentialName, CredentialStore, Secret};
+use super::neon::NeonSurvey;
 use super::official_cli::{listed, region, CliFailure, CliSource};
-use super::record::Records;
-use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome};
+use super::record::{JoinAnswer, Records};
+use super::store::{
+    CloudContents, CloudError, CloudProbe, CloudStore, Computer as Listing, PushOutcome,
+};
 use super::world::World;
 use crate::knowledge::KnowledgeResult;
 use crate::user_setup::{operational_wiki_preferences, CloudWikiPreferences, InterfaceLanguage};
@@ -27,37 +30,103 @@ const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled
 const SECRETS: [&str; 4] = ["owner-secret", "sb_secret_", "Hv7-", "computer-secret"];
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // Each one is a separate state of the database.
 pub(super) struct Database {
     pub(super) installed: bool,
     pub(super) items: BTreeMap<String, CloudItem>,
     pub(super) version: u64,
     pub(super) bytes: u64,
+    computers: Vec<Listing>,
+    joined: u32,
+    /// The tables come from a Hive that kept no list of computers.
+    old: bool,
+    /// A newer Hive changed the structure so that this one may not read it.
+    newer: bool,
+    /// The internet ends right after signing in.
+    cut_off: bool,
+}
+
+impl Database {
+    fn contents(&self) -> CloudContents {
+        let count = self.items.values().filter(|item| {
+            !item.deleted && (item.path.contains("/Claims/") || item.path.contains("/Wiki/"))
+        });
+        CloudContents {
+            knowledge: count.count() as u64,
+            last_sync_on: self
+                .computers
+                .iter()
+                .map(|computer| computer.last_sync_on.clone())
+                .max(),
+        }
+    }
+
+    fn probe(&self) -> CloudProbe {
+        CloudProbe {
+            schema_version: if self.newer { 2 } else { 1 },
+            min_client_schema: if self.newer { 2 } else { 1 },
+            last_version: self.version,
+            database_bytes: self.bytes,
+        }
+    }
+}
+
+/// What each service accepts at this moment, shared by every computer of one account.
+pub(super) struct Access {
+    /// Key by computer identifier.
+    neon: BTreeMap<String, String>,
+    /// Password by database user.
+    mongodb: BTreeMap<String, String>,
+    supabase: Vec<String>,
+    given: usize,
+}
+
+impl Access {
+    fn allows(&self, provider: CloudProvider, key: &str) -> bool {
+        match provider {
+            CloudProvider::Neon => self.neon.values().any(|known| known == key),
+            CloudProvider::Mongodb => self
+                .mongodb
+                .iter()
+                .any(|(user, password)| key.contains(&format!("//{user}:{password}@"))),
+            CloudProvider::Supabase => self.supabase.iter().any(|known| known == key),
+        }
+    }
 }
 
 #[derive(Clone)]
 struct Link {
     database: Rc<RefCell<Database>>,
     refuse: Option<CloudError>,
+    provider: CloudProvider,
+    access: Rc<RefCell<Access>>,
+    key: String,
+    computer_id: String,
+}
+
+impl Link {
+    /// Every call signs in with the key, as a new connection does.
+    fn allowed(&self) -> Result<(), CloudError> {
+        match self.refuse {
+            Some(error) => Err(error),
+            None if self.access.borrow().allows(self.provider, &self.key) => Ok(()),
+            None => Err(CloudError::Unauthorized),
+        }
+    }
 }
 
 impl CloudStore for Link {
     fn probe(&mut self) -> Result<CloudProbe, CloudError> {
-        if let Some(error) = self.refuse {
-            return Err(error);
-        }
+        self.allowed()?;
         let database = self.database.borrow();
         if !database.installed {
             return Err(CloudError::NotInstalled);
         }
-        Ok(CloudProbe {
-            schema_version: 1,
-            min_client_schema: 1,
-            last_version: database.version,
-            database_bytes: database.bytes,
-        })
+        Ok(database.probe())
     }
 
     fn push(&mut self, items: &[CloudUpload]) -> Result<Vec<PushOutcome>, CloudError> {
+        self.allowed()?;
         let mut database = self.database.borrow_mut();
         Ok(items
             .iter()
@@ -88,7 +157,11 @@ impl CloudStore for Link {
     }
 
     fn pull(&mut self, since: u64) -> Result<Vec<CloudItem>, CloudError> {
+        self.allowed()?;
         let database = self.database.borrow();
+        if database.cut_off {
+            return Err(CloudError::Offline);
+        }
         let mut items: Vec<_> = database
             .items
             .values()
@@ -97,6 +170,50 @@ impl CloudStore for Link {
             .collect();
         items.sort_by_key(|item| item.version);
         Ok(items)
+    }
+
+    fn seen(&mut self, os: &str, day: &str) -> Result<Vec<Listing>, CloudError> {
+        self.allowed()?;
+        let mut database = self.database.borrow_mut();
+        if database.old {
+            return Err(CloudError::NotInstalled);
+        }
+        let known = database
+            .computers
+            .iter()
+            .position(|one| one.computer_id == self.computer_id);
+        if let Some(at) = known {
+            database.computers[at].last_sync_on = day.to_owned();
+        } else {
+            database.joined += 1;
+            let entry = Listing {
+                computer_id: self.computer_id.clone(),
+                os: os.to_owned(),
+                number: database.joined,
+                last_sync_on: day.to_owned(),
+            };
+            database.computers.push(entry);
+        }
+        Ok(database.computers.clone())
+    }
+
+    fn forget(&mut self, computer_id: &str) -> Result<(), CloudError> {
+        self.allowed()?;
+        assert_ne!(self.provider, CloudProvider::Neon, "only the owner may");
+        let mut database = self.database.borrow_mut();
+        database
+            .computers
+            .retain(|one| one.computer_id != computer_id);
+        Ok(())
+    }
+
+    fn contents(&mut self) -> Result<CloudContents, CloudError> {
+        self.allowed()?;
+        let database = self.database.borrow();
+        if database.old || self.provider != CloudProvider::Supabase {
+            return Err(CloudError::NotInstalled);
+        }
+        Ok(database.contents())
     }
 }
 
@@ -141,6 +258,11 @@ pub(super) struct Fake {
     pub(super) projects: Vec<(CloudProvider, String, String, &'static str)>,
     cluster: Option<&'static str>,
     pub(super) databases: BTreeMap<&'static str, Rc<RefCell<Database>>>,
+    /// Databases of further projects, by project.
+    more: BTreeMap<String, Rc<RefCell<Database>>>,
+    pub(super) access: Rc<RefCell<Access>>,
+    /// Atlas says yes to a removal and keeps the user.
+    keep_users: bool,
     /// Creating works, but its answer gets lost.
     lose_answer: bool,
     refuse_creation: bool,
@@ -169,6 +291,14 @@ impl Fake {
                 .iter()
                 .map(|provider| (provider.as_str(), Rc::default()))
                 .collect(),
+            more: BTreeMap::new(),
+            access: Rc::new(RefCell::new(Access {
+                neon: BTreeMap::new(),
+                mongodb: BTreeMap::new(),
+                supabase: vec!["sb_secret_hidden".into()],
+                given: 0,
+            })),
+            keep_users: false,
             lose_answer: false,
             refuse_creation: false,
             refuse_link: Rc::default(),
@@ -187,6 +317,20 @@ impl Fake {
         Rc::clone(&self.databases[provider.as_str()])
     }
 
+    fn of_project(&self, provider: CloudProvider, project: &str) -> Rc<RefCell<Database>> {
+        self.more
+            .get(project)
+            .map_or_else(|| self.database(provider), Rc::clone)
+    }
+
+    /// The Neon project an owner's connection string belongs to.
+    fn owned(&self, owner: &Secret) -> Rc<RefCell<Database>> {
+        assert!(owner.expose().starts_with("postgresql://neondb_owner:"));
+        let (_, host) = owner.expose().split_once("@ep-").unwrap();
+        let project = host.split('.').next().unwrap();
+        self.of_project(CloudProvider::Neon, project)
+    }
+
     /// Commands that create or change something in the cloud.
     fn changes(&self) -> Vec<&String> {
         self.ran
@@ -199,6 +343,8 @@ impl Fake {
                     "updateDatabaseUser",
                     "neon-install",
                     "neon-add",
+                    "neon-remove",
+                    "dbusers delete",
                 ]
                 .iter()
                 .any(|word| line.contains(word))
@@ -226,6 +372,7 @@ impl World for Fake {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // One arm per command of the three services.
     fn run(
         &mut self,
         provider: CloudProvider,
@@ -277,15 +424,21 @@ impl World for Fake {
                 json!({ "connection_uris": "postgresql://owner:owner-secret@x" })
             }
             ("projects", "api-keys") => {
-                json!([{ "api_key": "sb_publishable_x" }, { "api_key": "sb_secret_hidden" }])
+                let access = self.access.borrow();
+                let mut keys = vec![json!({ "api_key": "sb_publishable_x" })];
+                keys.extend(access.supabase.iter().map(|key| json!({ "api_key": key })));
+                Value::Array(keys)
             }
             ("connection-string", _) => {
-                return Ok(Secret::new(
-                    "postgresql://neondb_owner:owner-secret@ep-x.neon.tech/neondb\n".into(),
-                ))
+                let project = words.next().unwrap();
+                return Ok(Secret::new(format!(
+                    "postgresql://neondb_owner:owner-secret@ep-{project}.neon.tech/neondb\n"
+                )));
             }
             ("db", "query") => {
-                self.database(provider).borrow_mut().installed = true;
+                let database = self.database(provider);
+                database.borrow_mut().installed = true;
+                database.borrow_mut().old = false;
                 json!({})
             }
             ("clusters", "list") => match self.cluster {
@@ -306,7 +459,31 @@ impl World for Fake {
                 self.refuse_link.set(None);
                 json!({})
             }
-            ("api", "databaseUsers") => json!({}),
+            ("api", "databaseUsers") => {
+                let request: Value = serde_json::from_str(input.unwrap().expose()).unwrap();
+                let user = request["username"].as_str().unwrap().to_owned();
+                let password = request["password"].as_str().unwrap().to_owned();
+                let mut access = self.access.borrow_mut();
+                let creating = words.next() == Some("createDatabaseUser");
+                if creating == access.mongodb.contains_key(&user) {
+                    return Err(CliFailure);
+                }
+                access.mongodb.insert(user, password);
+                json!({})
+            }
+            ("dbusers", "list") => {
+                let access = self.access.borrow();
+                let users = access.mongodb.keys();
+                let users: Vec<_> = users.map(|user| json!({ "username": user })).collect();
+                json!({ "totalCount": users.len(), "results": users })
+            }
+            ("dbusers", "delete") => {
+                if !self.keep_users {
+                    let user = words.next().unwrap();
+                    self.access.borrow_mut().mongodb.remove(user);
+                }
+                json!({})
+            }
             other => panic!("unexpected command {other:?}"),
         };
         Ok(Secret::new(answer.to_string()))
@@ -326,7 +503,7 @@ impl World for Fake {
     fn open(
         &mut self,
         provider: CloudProvider,
-        _target: &str,
+        target: &str,
         key: Secret,
         computer_id: &str,
     ) -> Result<Box<dyn CloudStore>, CloudError> {
@@ -337,25 +514,48 @@ impl World for Fake {
             work();
         }
         Ok(Box::new(Link {
-            database: self.database(provider),
+            database: self.of_project(provider, target),
             refuse: self.refuse_link.get(),
+            provider,
+            access: Rc::clone(&self.access),
+            key: key.expose().to_owned(),
+            computer_id: computer_id.to_owned(),
         }))
     }
 
-    fn neon_installed(&mut self, owner: &Secret) -> Result<bool, CloudError> {
-        assert!(owner.expose().starts_with("postgresql://neondb_owner:"));
-        Ok(self.database(CloudProvider::Neon).borrow().installed)
+    fn neon_survey(&mut self, owner: &Secret) -> Result<Option<NeonSurvey>, CloudError> {
+        let database = self.owned(owner);
+        let database = database.borrow();
+        Ok(database.installed.then(|| NeonSurvey {
+            probe: database.probe(),
+            contents: (!database.old).then(|| database.contents()),
+        }))
     }
 
-    fn neon_install(&mut self, _owner: &Secret) -> Result<(), CloudError> {
+    fn neon_install(&mut self, owner: &Secret) -> Result<(), CloudError> {
         self.ran.push("neon-install".into());
-        self.database(CloudProvider::Neon).borrow_mut().installed = true;
+        let database = self.owned(owner);
+        database.borrow_mut().installed = true;
+        database.borrow_mut().old = false;
         Ok(())
     }
 
-    fn neon_add(&mut self, _owner: &Secret, _computer: &str) -> Result<Secret, CloudError> {
+    fn neon_add(&mut self, _owner: &Secret, computer: &str) -> Result<Secret, CloudError> {
         self.ran.push("neon-add".into());
-        Ok(Secret::new("computer-secret".into()))
+        let mut access = self.access.borrow_mut();
+        access.given += 1;
+        let key = format!("computer-secret-{}", access.given);
+        access.neon.insert(computer.to_owned(), key.clone());
+        Ok(Secret::new(key))
+    }
+
+    fn neon_remove(&mut self, owner: &Secret, computer: &str) -> Result<(), CloudError> {
+        self.ran.push("neon-remove".into());
+        self.access.borrow_mut().neon.remove(computer);
+        let database = self.owned(owner);
+        let mut database = database.borrow_mut();
+        database.computers.retain(|one| one.computer_id != computer);
+        Ok(())
     }
 
     fn mongodb_install(&mut self, _key: &Secret, _computer: &str) -> Result<(), CloudError> {
@@ -387,15 +587,47 @@ pub(super) struct Computer {
 
 impl Computer {
     pub(super) fn new() -> Self {
+        let computer = Self::empty();
+        computer.remember("editor", "The user prefers a dark editor");
+        computer
+    }
+
+    /// A computer with a finished first setup and no knowledge.
+    fn empty() -> Self {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join(".hive/config")).unwrap();
         fs::write(root.path().join(".hive/config/user-setup.yml"), SETUP).unwrap();
-        let computer = Self {
+        Self {
             root,
             world: Fake::new(),
-        };
-        computer.remember("editor", "The user prefers a dark editor");
-        computer
+        }
+    }
+
+    /// Sign this computer in to the account of `other`. Nothing else is shared.
+    fn sign_in_like(mut self, other: &Self) -> Self {
+        self.world.databases.clone_from(&other.world.databases);
+        self.world.more.clone_from(&other.world.more);
+        self.world.access = Rc::clone(&other.world.access);
+        self.world.projects.clone_from(&other.world.projects);
+        self.world.cluster = other.world.cluster;
+        self
+    }
+
+    fn records(&self) -> Records {
+        Records::new(self.root.path())
+    }
+
+    fn id(&self) -> String {
+        self.records().connection().unwrap().computer_id
+    }
+
+    /// Follow every question with its first choice until the connection stands.
+    fn join(&mut self, provider: &str) -> KnowledgeResult {
+        let mut result = self.run(&format!("join {provider}"));
+        while result.code == "hive.cloud-confirmation-needed" {
+            result = self.choose(&result, 0);
+        }
+        result
     }
 
     pub(super) fn remember(&self, key: &str, fact: &str) {
@@ -439,19 +671,20 @@ impl Computer {
 
     pub(super) fn on(&mut self, day: &str, line: &str) -> KnowledgeResult {
         let mut words = line.split(' ');
-        let action = match words.next().unwrap() {
-            "connect" => "ConnectCloudKnowledge",
-            "sync" => "SyncCloudKnowledge",
-            "disconnect" => "DisconnectCloudKnowledge",
-            "conflicts" => "ShowCloudConflicts",
-            "resolve" => "ResolveCloudConflict",
-            "auto" => "SetCloudAutoSync",
-            "background" => super::auto::WORKER,
-            _ => "ShowCloudKnowledge",
+        let first = words.next().unwrap();
+        let mut arguments: Vec<_> = words.map(str::to_owned).collect();
+        let command = if first == "join" {
+            arguments.insert(0, "--join".to_owned());
+            let (answer, rest) = split_join(&arguments).unwrap();
+            arguments = rest;
+            Command::Join(answer)
+        } else if first == "background" {
+            Command::Worker
+        } else {
+            Command::parse(first).unwrap()
         };
-        let arguments: Vec<_> = words.map(str::to_owned).collect();
         let result = run_in(
-            action,
+            command,
             &arguments,
             self.root.path(),
             InterfaceLanguage::En,
@@ -471,7 +704,10 @@ impl Computer {
         let command = choices(result)[index]
             .clone()
             .expect("a choice with a command");
-        let line = command.strip_prefix("hive knowledge cloud ").unwrap();
+        let line = command
+            .strip_prefix("hive knowledge cloud ")
+            .or_else(|| command.strip_prefix("hive setup --"))
+            .unwrap();
         self.run(line)
     }
 
@@ -1017,3 +1253,6 @@ fn setup_offers_the_services_without_connecting() {
     assert_eq!(ids, ["off", "neon", "mongodb", "supabase"]);
     assert!(!Path::new(&computer.root.path().join(".hive/runtime/cloud")).exists());
 }
+
+#[path = "computers_tests.rs"]
+mod computers_tests;
