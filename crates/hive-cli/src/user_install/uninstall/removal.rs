@@ -6,13 +6,14 @@ use super::super::{
     remove_regular_if_exists, replace_user_setup_file, valid_sha256, validate_relative,
     write_atomic, InstallError, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
-use super::{digest, tree, verify, Preview, MONITOR_VOLATILE};
-use crate::{usage::SystemCommandRunner, ActionResult};
+use super::{digest, preview, repair, tree, verify, Preview, MONITOR_VOLATILE};
+use crate::usage::{CommandRunner, SystemCommandRunner};
+use crate::ActionResult;
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -180,15 +181,26 @@ fn read(target: &UserUninstallArguments, id: &str) -> Result<Receipt, InstallErr
 
 pub(super) fn start(
     target: &UserUninstallArguments,
-    plan: Preview,
+    mut plan: Preview,
     ko: bool,
+    runner: &impl CommandRunner,
 ) -> Result<ActionResult, InstallError> {
     let _lease = lock_user_setup(&target.root_cap).map_err(InstallError::Conflict)?;
-    verify(
-        target,
-        &env::current_exe().map_err(|e| InstallError::Internal(e.to_string()))?,
-        &plan,
-    )?;
+    let executable = env::current_exe().map_err(|e| InstallError::Internal(e.to_string()))?;
+    verify(target, &executable, &plan, runner)?;
+    if !plan.repairs.is_empty() {
+        // The approved list named these repairs. A run that stops here removed nothing, and the
+        // next one starts from the repaired files.
+        let done = repair::apply(target, &plan.repairs, runner)?;
+        let hosts = done.iter().map(|repair| repair.host).collect::<Vec<_>>();
+        plan = preview(target, &executable, &hosts, runner)?;
+        if !plan.repairs.is_empty() {
+            return Err(InstallError::Conflict(
+                "a damaged install record could not be repaired; nothing was removed".into(),
+            ));
+        }
+        plan.repairs = done;
+    }
     let mut random = [0; 32];
     getrandom::fill(&mut random)
         .map_err(|_| InstallError::Internal("cannot identify removal".into()))?;
@@ -221,23 +233,25 @@ pub(super) fn start(
     }
     save(target, &receipt)?;
     interrupt("approved");
-    finish(target, &mut receipt)
+    finish(target, &mut receipt, runner)
 }
 
 pub(super) fn resume(
     target: &UserUninstallArguments,
     id: &str,
+    runner: &impl CommandRunner,
 ) -> Result<ActionResult, InstallError> {
     let _lease = lock_user_setup(&target.root_cap).map_err(InstallError::Conflict)?;
     let mut receipt = read(target, id)?;
-    finish(target, &mut receipt)
+    finish(target, &mut receipt, runner)
 }
 
 fn finish(
     target: &UserUninstallArguments,
     receipt: &mut Receipt,
+    runner: &impl CommandRunner,
 ) -> Result<ActionResult, InstallError> {
-    let mut result = apply(target, receipt);
+    let mut result = apply(target, receipt, runner);
     receipt.last_error = result.as_ref().err().map(|e| e.message().to_owned());
     save(target, receipt)?;
     if result.is_ok()
@@ -330,6 +344,7 @@ fn finish(
         "host_settings":receipt.host_settings,
         "diagnostic":receipt.last_error}),
     );
+    repair::attach(&receipt.plan.repairs, ko, &mut output);
     Ok(output)
 }
 
@@ -345,7 +360,11 @@ fn quote(path: &Path) -> String {
     )
 }
 
-fn apply(target: &UserUninstallArguments, receipt: &mut Receipt) -> Result<(), InstallError> {
+fn apply(
+    target: &UserUninstallArguments,
+    receipt: &mut Receipt,
+    runner: &impl CommandRunner,
+) -> Result<(), InstallError> {
     if receipt.phase == Phase::Complete {
         return Ok(());
     }
@@ -398,7 +417,7 @@ fn apply(target: &UserUninstallArguments, receipt: &mut Receipt) -> Result<(), I
         receipt.changed_paths.extend(deactivation::apply_using(
             &target.user_root,
             &receipt.plan.native,
-            &SystemCommandRunner,
+            runner,
         )?);
         receipt.phase = Phase::HostsRemoved;
         save(target, receipt)?;
@@ -428,7 +447,7 @@ fn apply(target: &UserUninstallArguments, receipt: &mut Receipt) -> Result<(), I
     stopped
         .verify_root(&target.user_root)
         .map_err(|e| InstallError::Conflict(e.message().into()))?;
-    deactivation::verify_removed(&receipt.plan.native, &SystemCommandRunner)?;
+    deactivation::verify_removed(&receipt.plan.native, runner)?;
     // Program removal follows only verified monitor shutdown and host deactivation.
     let removed = crate::update_activation::remove_owned_core(&receipt.plan.core)
         .map_err(InstallError::Verification)?;
@@ -633,7 +652,7 @@ pub(in crate::user_install) fn complete_helper(arguments: &[String]) -> ExitCode
                 return Err(InstallError::Verification(message));
             }
         }
-        resume(&target, &receipt.operation_id)
+        resume(&target, &receipt.operation_id, &SystemCommandRunner)
     })()
     .unwrap_or_else(|error| failure("UninstallHiveUser", &error));
     emit_action_result(&result)
@@ -646,7 +665,12 @@ fn remove_files(
 ) -> Result<(), InstallError> {
     let mut current = BTreeMap::new();
     for base in UNINSTALL_TREES {
-        tree(&target.root_cap, Path::new(base), &mut current)?;
+        tree(
+            &target.root_cap,
+            Path::new(base),
+            &mut current,
+            &BTreeSet::new(),
+        )?;
     }
     for name in current.keys() {
         if !plan.entries.contains_key(name)
@@ -714,7 +738,7 @@ fn remove_files(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{preview, Entry};
+    use super::super::Entry;
     use super::*;
     use crate::user_install::open_user_root;
     use std::fs;
@@ -730,7 +754,13 @@ mod tests {
         let cap = open_user_root(&user_root).unwrap();
         let inventory = || {
             let mut entries = BTreeMap::new();
-            tree(&cap, Path::new(".hive/runtime"), &mut entries).unwrap();
+            tree(
+                &cap,
+                Path::new(".hive/runtime"),
+                &mut entries,
+                &BTreeSet::new(),
+            )
+            .unwrap();
             serde_json::to_string(&entries).unwrap()
         };
         let before = inventory();
@@ -769,7 +799,13 @@ mod tests {
             root_cap: open_user_root(&user_root).unwrap(),
             user_root,
         };
-        let plan = preview(&target, &target.user_root.join("no-program")).unwrap();
+        let plan = preview(
+            &target,
+            &target.user_root.join("no-program"),
+            &[],
+            &SystemCommandRunner,
+        )
+        .unwrap();
         let mut changed = Vec::new();
         remove_monitor_payload(&target, &plan, &mut changed).unwrap();
         assert!(!monitor.join("program.bin").exists());
@@ -816,7 +852,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let plan = preview(&target, &executable).unwrap();
+        let plan = preview(&target, &executable, &[], &SystemCommandRunner).unwrap();
         assert_eq!(plan.core["owner"], "direct");
         let mut receipt = Receipt {
             schema_version: 1,
@@ -831,7 +867,7 @@ mod tests {
             host_settings: None,
         };
         fs::write(executable, b"new program after approval").unwrap();
-        assert!(apply(&target, &mut receipt).is_err());
+        assert!(apply(&target, &mut receipt, &SystemCommandRunner).is_err());
         assert_eq!(
             fs::read(derived).unwrap(),
             b"keep until approval is current"
@@ -839,7 +875,7 @@ mod tests {
         assert!(!target.user_root.join(".hive/runtime").exists());
         receipt.plan.core["executable"] = json!("relative-program.exe");
         receipt.preview_digest = digest(&receipt.plan).unwrap();
-        assert!(apply(&target, &mut receipt).is_err());
+        assert!(apply(&target, &mut receipt, &SystemCommandRunner).is_err());
         assert!(!target.user_root.join(".hive/runtime").exists());
     }
 
@@ -871,8 +907,14 @@ mod tests {
             b"older backup",
         )
         .unwrap();
-        let plan = preview(&target, &env::current_exe().unwrap()).unwrap();
-        let result = start(&target, plan, true).unwrap();
+        let plan = preview(
+            &target,
+            &env::current_exe().unwrap(),
+            &[],
+            &SystemCommandRunner,
+        )
+        .unwrap();
+        let result = start(&target, plan, true, &SystemCommandRunner).unwrap();
         assert_eq!(
             result.exit_code,
             2,
@@ -907,7 +949,7 @@ mod tests {
         assert_eq!(data["steps"]["core"], "unverified");
         assert_eq!(data["completion_verified"], false);
         let id = data["operation_id"].as_str().unwrap();
-        let resumed = resume(&target, id).unwrap();
+        let resumed = resume(&target, id, &SystemCommandRunner).unwrap();
         assert_eq!(resumed.exit_code, 2);
         assert_eq!(resumed.data.unwrap()["operation_id"], id);
         let mut receipt = read(&target, id).unwrap();
