@@ -37,7 +37,6 @@ use super::capability_parent;
 use crate::session::{process_liveness, Liveness};
 use crate::user_setup::InterfaceLanguage;
 
-const FOLDER: &str = ".hive/config";
 const LOCK: &str = ".hive/config/setup-apply.lock";
 const WORKER: &str = ".hive/config/setup-apply-worker.lock";
 const HOLDER: &str = ".hive/config/setup-apply-holder.lock";
@@ -308,7 +307,8 @@ impl Drop for Owned {
     fn drop(&mut self) {
         // The lock is still held here, so the holder file is this command's.
         let _ = self.root.remove_file(HOLDER);
-        let only = |folder: &str, name: &str| {
+        let folder = Path::new(LOCK).parent().unwrap_or(Path::new(""));
+        let only = |folder: &Path, name: &str| {
             self.root.read_dir(folder).is_ok_and(|entries| {
                 entries
                     .map(|entry| entry.map(|entry| entry.file_name()))
@@ -317,9 +317,9 @@ impl Drop for Owned {
             })
         };
         // A first install that wrote nothing leaves nothing behind.
-        if only(".hive", "config") && only(FOLDER, "setup-apply.lock") {
+        if only(Path::new(".hive"), "config") && only(folder, "setup-apply.lock") {
             let _ = self.root.remove_file(LOCK);
-            let _ = self.root.remove_dir(FOLDER);
+            let _ = self.root.remove_dir(folder);
             let _ = self.root.remove_dir(".hive");
         }
     }
