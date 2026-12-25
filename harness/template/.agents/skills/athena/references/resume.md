@@ -53,8 +53,8 @@ Preserve existing owner pins, including legacy 0.8.x external owners, without mi
    - Treat `outcome=already_issued` as a replay/retry refusal with zero briefs. Do not dispatch
      from it or from a previously captured result.
    - When the selected policy requires a valid observation, absent account identity or fresh
-     evidence prevents dispatch. Any `hive.usage-unknown`, `hive.usage-limited`,
-     `hive.usage-unknown-automatic` or `hive.usage-auto-*` refusal returns zero briefs. Disabled
+     evidence prevents dispatch. Any `hive.usage-unknown`, `hive.usage-limited` or
+     `hive.usage-auto-*` refusal returns zero briefs. Disabled
      checks and the explicit v2 warning policy do not claim sensor evidence.
    - For `unsupported` or `unverified`, stop on exit code `4`; no dispatch brief is authorized.
    - For `blocked` or `usage-limited`, return recovery data and the resume condition without dispatch.

@@ -14,8 +14,9 @@ use super::{
     process_liveness, Evidence, Liveness, Lock, SessionResult,
 };
 use crate::usage_control::{
-    authorize_automatic_dispatch, refusal_parts, AutomaticKind, AutomaticRequest,
+    authorize_automatic_dispatch, automatic_bundle, refusal_parts, AutomaticKind, AutomaticRequest,
 };
+use crate::usage_monitor::session_choice::{self, ModelLimit};
 use cap_fs_ext::OpenOptionsFollowExt;
 use cap_primitives::fs::FollowSymlinks;
 use cap_std::ambient_authority;
@@ -223,6 +224,7 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--worktree",
             "--model",
             "--pull-request",
+            "--user-root",
             "--output",
         ],
         Action::Release => &[
@@ -384,6 +386,8 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
     }
     parsed.target = target.ok_or_else(|| "missing required option --target".to_owned())?;
     require(action, &parsed)?;
+    parsed.user_root =
+        crate::usage_control::folder_user_root(&parsed.target, parsed.user_root.take());
     Ok(parsed)
 }
 
@@ -1658,28 +1662,19 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         Err(refusal) => return Ok(refusal),
     };
     let task_id = arguments.task.as_deref().unwrap_or_default();
-    // OV170-312: a slot is a worker's, and no worker runs on tier 1. Checked before anything
-    // is reserved or spent.
-    if let (Some(model), Some(host), Some(user_root)) = (
-        arguments.model.as_deref(),
-        arguments.host.as_deref(),
-        arguments.user_root.as_deref(),
-    ) {
-        if let Some(message) = crate::roster_models::top_tier_worker(
-            user_root,
-            &arguments.target,
-            host,
-            model,
-            arguments.difficulty.as_deref(),
-            i64::try_from(record.now).unwrap_or(i64::MAX),
-        )? {
-            return Ok(refused(
-                Action::Claim,
-                "hive.slot-model-top-tier",
-                message,
-                "claim the task with a model below tier 1 and start the worker on it",
-            ));
-        }
+    let choice = ModelChoice {
+        action: Action::Claim,
+        target: &arguments.target,
+        user_root: arguments.user_root.as_deref(),
+        host: arguments.host.as_deref().unwrap_or_default(),
+        session_id: arguments.session_id.as_deref().unwrap_or_default(),
+        model: arguments.model.as_deref().unwrap_or_default(),
+        difficulty: arguments.difficulty.as_deref(),
+        now: record.now,
+    };
+    // Checked before anything is reserved or spent.
+    if let Some(refusal) = choice.top_tier()? {
+        return Ok(refusal);
     }
     let attempt = match record.find_task(task_id)? {
         TaskRecord::Reserved(_) => {
@@ -1804,18 +1799,13 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             record
                 .auto
                 .replace(Some(dashboard::auto_snapshot(None, code)));
-            // The one place that asks an agent to relay usage (OV170-240).
-            let next = if code == crate::usage_control::RELAY_REQUIRED {
-                crate::usage_control::relay_steps(
-                    session_id,
-                    process_id,
-                    arguments.user_root.as_deref(),
-                )
-            } else {
-                "start nothing automatically; report the reason".to_owned()
-            };
             return stop(
-                refused(Action::Claim, code, reason.clone(), &next),
+                refused(
+                    Action::Claim,
+                    code,
+                    reason.clone(),
+                    "start nothing automatically; report the reason",
+                ),
                 code,
                 &reason,
             );
@@ -1922,7 +1912,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             ), ended.as_ref()))
         }
     };
-    if let Some(refusal) = model_limit(arguments, bundle, &entries, &with_report) {
+    if let Some(refusal) = choice.own_limit(bundle, &with_report) {
         return Ok(with_end(refusal, ended.as_ref()));
     }
     let spent = authorization
@@ -2010,6 +2000,22 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         locator: path,
         digest: sha256_digest(&render(&task)?),
     });
+    if let Some(label) = &spent.report_label {
+        answer.message = format!(
+            "{label}: {}; every report of this work shows \"{label}\"",
+            answer.message
+        );
+        let data = answer.data.get_or_insert_with(|| json!({}));
+        data["report_label"] = json!(label);
+        // The one place that suggests a relay (OV170-240), and only where the tool exists.
+        if host == "claude" && crate::usage_control::can_relay() {
+            data["measure_usage"] = json!(crate::usage_control::relay_steps(
+                session_id,
+                process_id,
+                arguments.user_root.as_deref(),
+            ));
+        }
+    }
     if let Some(line) = authorization.unmeasured_notice() {
         answer.message = format!("{}\n{line}", answer.message);
         answer.data.get_or_insert_with(|| json!({}))["unmeasured_notice"] = json!(line);
@@ -2035,75 +2041,133 @@ fn auto_report(bundle: &Value) -> String {
     )
 }
 
-/// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
-/// slot's model is linked to its own limit by model family, the same family `hive roster
-/// models` reports. A tight limit starts nothing for that model; an unknown one (unreadable, or
-/// a Claude session that cannot read per-model limits at all) holds at most
-/// `unknown_pace_slots` slots; spare or on-pace, or a model without a limit of its own where
-/// the limits were read, adds no cap. Hosts without per-model limits are never capped here.
-fn model_limit(
-    arguments: &Arguments,
-    bundle: Option<&Value>,
-    entries: &[SlotEntry],
-    with_report: &dyn Fn(String) -> String,
-) -> Option<SessionResult> {
-    let bundle = bundle?;
-    let model = arguments.model.as_deref()?;
-    let host = arguments.host.as_deref()?;
-    if !matches!(host, "claude" | "codex") {
-        return None;
+/// A worker's model as `claim` and `update --model` judge it: both use the same two rules
+/// (OV170-329). An empty model is no choice and passes.
+struct ModelChoice<'a> {
+    action: Action,
+    target: &'a Path,
+    user_root: Option<&'a Path>,
+    /// The host and session of the orchestrator that owns the generation.
+    host: &'a str,
+    session_id: &'a str,
+    model: &'a str,
+    difficulty: Option<&'a str>,
+    now: u64,
+}
+
+impl ModelChoice<'_> {
+    /// OV170-312: a slot is a worker's, and no worker runs on tier 1.
+    fn top_tier(&self) -> Result<Option<SessionResult>, String> {
+        let Some(user_root) = self.user_root.filter(|_| !self.model.is_empty()) else {
+            return Ok(None);
+        };
+        Ok(crate::roster_models::top_tier_worker(
+            user_root,
+            self.target,
+            self.host,
+            self.model,
+            self.difficulty,
+            i64::try_from(self.now).unwrap_or(i64::MAX),
+        )?
+        .map(|message| {
+            refused(
+                self.action,
+                "hive.slot-model-top-tier",
+                message,
+                "claim the task with a model below tier 1 and start the worker on it",
+            )
+        }))
     }
-    let family = hive_core::usage_policy::auto::model_family(host, model);
-    let windows = bundle["model_windows"].as_array();
-    let own = windows.and_then(|windows| {
-        windows
-            .iter()
-            .find(|window| family.is_some() && window["family"].as_str() == family.as_deref())
-    });
-    let readable = bundle["model_windows_readable"].as_bool().unwrap_or(false);
-    let pace = match own {
-        Some(window) => window["pace"].as_str(),
-        // Codex readings that carry no per-model map leave the account limit to answer.
-        None if readable || host != "claude" => Some("none"),
-        None => None,
-    };
-    match pace {
-        Some("spare" | "on-pace" | "none") => None,
-        Some("tight") => Some(refused(
-            Action::Claim,
-            "hive.slot-model-limit",
-            with_report(format!("the own limit of model {model} is tight now")),
-            "defer the task or claim it for the next allowed tier's model",
-        )),
-        _ => {
-            let cap = bundle["effective"]["unknown_pace_slots"]
-                .as_u64()
-                .and_then(|cap| usize::try_from(cap).ok())
-                .unwrap_or(usize::from(
-                    hive_core::usage_policy::auto::DEFAULT_AUTO_SETTINGS.unknown_pace_slots,
-                ));
-            let held = entries
-                .iter()
-                .filter(|entry| {
-                    matches!(&entry.task, Ok(Some(task)) if task.model.as_deref().is_some_and(|held| {
-                        held == model
-                            || (family.is_some()
-                                && hive_core::usage_policy::auto::model_family(host, held) == family)
-                    }))
-                })
-                .count();
-            (held >= cap).then(|| {
-                refused(
-                    Action::Claim,
-                    "hive.slot-model-limit",
-                    with_report(format!(
-                        "the own limit of model {model} is unknown here (not measured), so it holds at most {cap} slots and {held} are held"
-                    )),
-                    "claim the task for another tier's model, or wait until a slot of this model is released",
-                )
-            })
+
+    /// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
+    /// slot's model is linked to its own limit by model family, the same family `hive roster
+    /// models` reports. Only a measured tight limit refuses, until the user says to go ahead or
+    /// the limit resets; an unknown one never holds work back (OV170-329).
+    fn own_limit(
+        &self,
+        bundle: Option<&Value>,
+        with_report: &dyn Fn(String) -> String,
+    ) -> Option<SessionResult> {
+        let family = hive_core::usage_policy::auto::model_family(self.host, self.model)?;
+        let tight = bundle?["model_windows"].as_array()?.iter().find(|window| {
+            window["family"].as_str() == Some(family.as_str()) && window["pace"] == "tight"
+        })?;
+        let limit = ModelLimit {
+            key: format!("{}:{family}", self.host),
+            resets_at: tight["tight_until_unix_seconds"].as_u64()?,
+            used_up: tight["used_up"] == true,
+        };
+        if session_choice::model_may_start(self.user_root, self.session_id, &limit, self.now) {
+            return None;
         }
+        let state = if limit.used_up {
+            "used up"
+        } else {
+            "tight now"
+        };
+        Some(refused(
+            self.action,
+            "hive.slot-model-limit",
+            with_report(format!(
+                "the own limit of model {} is {state} and resets at {}",
+                self.model,
+                crate::discord::utc_time(limit.resets_at)
+            )),
+            &format!(
+                "defer the task or claim it for the next allowed tier's model. {}",
+                session_choice::next_step(self.host, self.session_id, limit.used_up, false)
+            ),
+        ))
     }
+}
+
+/// The refusal when `update --model` names another model that `claim` would refuse now, judged for
+/// the orchestrator that owns the generation.
+fn changed_model_refusal(
+    record: &Record<'_>,
+    arguments: &Arguments,
+    task: &SlotTask,
+) -> Result<Option<SessionResult>, String> {
+    let Some(model) = arguments
+        .model
+        .as_deref()
+        .filter(|model| task.model.as_deref() != Some(*model))
+    else {
+        return Ok(None);
+    };
+    let Some(owner) = record.current()?.and_then(|current| current.owner) else {
+        return Ok(None);
+    };
+    let user_root = arguments.user_root.as_deref();
+    let choice = ModelChoice {
+        action: Action::Update,
+        target: &arguments.target,
+        user_root,
+        host: &owner.host,
+        session_id: &owner.session_id,
+        model,
+        difficulty: task.difficulty.as_deref(),
+        now: record.now,
+    };
+    if let Some(refusal) = choice.top_tier()? {
+        return Ok(Some(refusal));
+    }
+    let bundle = automatic_bundle(&AutomaticRequest {
+        target: &arguments.target,
+        host: &owner.host,
+        session_id: &owner.session_id,
+        process_id: owner.process_id,
+        user_root,
+        kind: AutomaticKind::Slot,
+        task_id: &task.task_id,
+        run_id: None,
+        account: None,
+    });
+    let report = bundle.as_ref().map(auto_report);
+    Ok(choice.own_limit(bundle.as_ref(), &|message| match &report {
+        Some(report) => format!("{message}. {report}"),
+        None => message,
+    }))
 }
 
 /// Check a ticket against the current generation and its reservation; `Err` is the refusal.
@@ -2232,6 +2296,9 @@ fn with_ticket(
             ))
         }
         Action::Update => {
+            if let Some(refusal) = changed_model_refusal(record, arguments, &task)? {
+                return Ok(refusal);
+            }
             if let Some(state) = arguments.state {
                 if state != task.state && !task.state.may_update_to(state) {
                     return Ok(refused(

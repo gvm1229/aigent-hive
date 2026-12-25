@@ -258,25 +258,19 @@ fn low_short_limit_near_reset_waits_for_the_reset() {
     );
 }
 
-/// Plan tests 46 and 48: a missing measurement warns a typed request
-/// and stops automatic work, naming the missing windows.
+/// Plan tests 46 and 48, changed by OV170-329: a missing measurement warns and stops nothing.
 #[test]
-fn a_missing_measurement_stops_only_automatic_work() {
+fn a_missing_measurement_stops_no_work() {
     let fixture = fixture(None);
     let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-observation-warning");
     assert_eq!(result.exit_code, 0);
-    // OV170-172: a Claude session without a local measurement needs a fresh relay.
-    let refusal = automatic(&fixture).unwrap_err();
-    assert!(
-        refusal.starts_with("hive.usage-relay-required"),
-        "{refusal}"
-    );
+    assert!(automatic(&fixture).is_ok());
 }
 
 /// Plan test 10: an expired measurement counts as missing.
 #[test]
-fn a_stale_measurement_stops_only_automatic_work() {
+fn a_stale_measurement_stops_no_work() {
     let fixture = fixture(None);
     capture_aged(
         fixture.project.path(),
@@ -286,12 +280,7 @@ fn a_stale_measurement_stops_only_automatic_work() {
     let result = check(&arguments(&fixture)).unwrap();
     assert_eq!(result.code, "hive.usage-observation-warning");
     assert_eq!(result.exit_code, 0);
-    // OV170-172: a Claude session without a local measurement needs a fresh relay.
-    let refusal = automatic(&fixture).unwrap_err();
-    assert!(
-        refusal.starts_with("hive.usage-relay-required"),
-        "{refusal}"
-    );
+    assert!(automatic(&fixture).is_ok());
 }
 
 /// Plan test 37: in `auto` a used-up limit stops automatic work, while a typed request gets the
@@ -485,24 +474,27 @@ fn a_gateway_spend_limit_alone_is_judged_as_its_own_pool_in_auto() {
 }
 
 /// A capture read at its expiry second: the sensor's `>` lets it through, the policy's `<=`
-/// rejects it, and `auto` follows the policy in `check` and in `status` alike.
+/// rejects it, and `auto` calls it unknown in `check` and in `status` alike.
 #[test]
-fn a_capture_at_its_expiry_second_never_opens_automatic_slots() {
+fn a_capture_at_its_expiry_second_counts_as_unknown() {
     let fixture = fixture(None);
     let windows = [("session", 300, 80.0, 600), ("weekly", 10_080, 80.0, 6_000)];
     capture_aged(fixture.project.path(), &windows, 120);
     let result = check(&arguments(&fixture)).unwrap();
     assert_ne!(result.code, "hive.usage-allowed");
     let data = result.data.unwrap();
-    assert_eq!(data["auto"]["allowed_slots"], 0, "{data}");
-    assert_eq!(data["auto"]["reason_code"], "hive.usage-unknown-automatic");
-    assert!(automatic(&fixture).is_err());
+    assert!(data["auto"]["state"].is_null(), "{data}");
+    assert_eq!(
+        data["auto"]["reason_code"],
+        "hive.usage-observation-warning"
+    );
+    assert!(automatic(&fixture).is_ok());
     capture_aged(fixture.project.path(), &windows, 120);
     let status = status_data(&fixture);
-    assert_eq!(status["auto"]["allowed_slots"], 0, "{status}");
+    assert!(status["auto"]["state"].is_null(), "{status}");
     assert_eq!(
         status["auto"]["reason_code"],
-        "hive.usage-unknown-automatic"
+        "hive.usage-observation-warning"
     );
 }
 
@@ -529,7 +521,7 @@ fn status_reports_the_auto_answer_and_the_measurement_basis() {
     assert!(missing["basis"].as_str().unwrap().starts_with("claude"));
     assert_eq!(
         missing["auto"]["reason_code"],
-        "hive.usage-unknown-automatic"
+        "hive.usage-observation-warning"
     );
 
     capture(
@@ -542,8 +534,7 @@ fn status_reports_the_auto_answer_and_the_measurement_basis() {
 }
 
 /// Design test 24: the terminal status line cannot read per-model limits, so `auto` shows one
-/// `unknown` entry with the `unknown_pace_slots` cap for every Claude model and never calls
-/// that limit plentiful.
+/// `unknown` entry for every Claude model and never calls that limit plentiful.
 #[test]
 fn twenty_four_terminal_claude_shows_per_model_limits_as_unknown() {
     let fixture = fixture(None);
@@ -561,7 +552,6 @@ fn twenty_four_terminal_claude_shows_per_model_limits_as_unknown() {
     assert_eq!(models[0]["pace"], "unknown");
     assert_eq!(models[0]["scope"], "all-models");
     assert_eq!(models[0]["unreadable"], "not-readable-here");
-    assert_eq!(models[0]["slot_cap"], 2);
     let shown = format!(
         "{} {}",
         result.message,
@@ -580,7 +570,7 @@ fn twenty_four_terminal_claude_shows_per_model_limits_as_unknown() {
 }
 
 /// Design test 24a for Codex: each per-limit bucket gets its model family and pace; a bucket
-/// Hive cannot read is unknown with the slot cap, never plenty.
+/// Hive cannot read is unknown, never plenty.
 #[test]
 fn twenty_four_a_codex_buckets_are_judged_per_model() {
     use crate::usage::{ModelWindow, NormalizedSnapshot, NormalizedWindow};
@@ -629,7 +619,8 @@ fn twenty_four_a_codex_buckets_are_judged_per_model() {
     assert_eq!(pace(0), "tight");
     assert_eq!(pace(1), "spare");
     assert_eq!(pace(2), "unknown");
-    assert_eq!(models[2]["slot_cap"], 2);
+    assert_eq!(models[0]["tight_until_unix_seconds"], now + 6 * 86_400);
+    assert_eq!(models[0]["used_up"], false);
     assert_eq!(models[2]["unreadable"], "malformed");
     // A host without per-model limits reports none and caps nothing.
     let (none, readable) = super::model_windows(&view, "antigravity", Some(&snapshot), now);
