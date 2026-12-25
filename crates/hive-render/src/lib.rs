@@ -9405,6 +9405,7 @@ mod tests {
             "knowledge-recall/references/confidential.md",
             "knowledge-capture/references/ingest.md",
             "knowledge-capture/references/scan.md",
+            "knowledge-manage/references/cloud.md",
             "knowledge-manage/references/maintenance.md",
             "knowledge-manage/references/promote.md",
             "knowledge-manage/references/transfer.md",
@@ -11556,8 +11557,9 @@ mod tests {
         // orchestrator (OV170-158), overclock (OV170-197), orchestrator-cloud (OV170-236) and
         // wrap-up (OV170-253) Skills, without the three Skills OV170-238 retired, and since
         // OV170-259 project-setup, project-transition and custom-subagent-create.
+        // OV170-274 added knowledge-manage's cloud.md reference.
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
-        assert_eq!(deletions.len(), 58 + upstream);
+        assert_eq!(deletions.len(), 59 + upstream);
         assert!(deletions
             .iter()
             .all(|path| path.starts_with(".claude/skills")));

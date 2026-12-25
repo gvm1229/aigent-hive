@@ -380,6 +380,25 @@ const ROOT_SUPPRESSION: &[u8] =
     include_bytes!("../../../harness/template/.hive/knowledge/suppression.yml");
 const ROOT_DISCORD_USAGE_GUIDE: &[u8] =
     include_bytes!("../../../harness/template/.hive/guides/discord-usage-notifications.html");
+/// Digests of every published edition of the Discord guide, oldest first; the last one is the
+/// current page (OV170-308). An update replaces a guide only when its bytes are one of these, so
+/// a guide the user edited stays. Append the new digest when the page changes; never remove one.
+const PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS: &[&str] = &[
+    // 0.9.0-test.7 to 0.17.0-test.4, 0.16.1 included.
+    "sha256:31084e4708f5e6fd47f9148ce0333fd137b1b66a37bfaa665996b4a8f84b51e5",
+    // 0.17.0-test.5
+    "sha256:8c84a130e3d1e480ba2e0b151439cf3795f08580b9d4880a0bc836fcddc543c0",
+    // 0.17.0-test.10
+    "sha256:bb1b1b3e1f56b41ab95ec72b845b19207c789cd148dd5c7f75a681bf23e8b0b3",
+    // 0.17.0-test.11
+    "sha256:b7fc4cc7198720dafa4ff66a1a66301d76bc891b24e20cc72c3350eae97496ce",
+    // 0.17.0-test.19
+    "sha256:17ccb1f2f09d0e622102ff63d976058488788d5c337f8356848ba4698222c30a",
+    // 0.17.0-test.21
+    "sha256:2638edc790fbe53f39e8a68779599e1ee021d9664153539aba2691a8c346f25c",
+    // 0.17.0-test.29
+    "sha256:3c896ba5e4b273ac4bc924dd6bb93bcf081f302149c298cf39147536bb8cbdf0",
+];
 const USER_070_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -4956,19 +4975,23 @@ fn seed_root_knowledge(
     root: &Dir,
     files: &mut BTreeMap<PathBuf, PlannedFile>,
 ) -> Result<(), InstallError> {
-    for (relative, seed) in [
-        (".hive/knowledge/Raw/README.md", ROOT_RAW_README),
-        (".hive/knowledge/Schema/schema.md", ROOT_SCHEMA),
-        (".hive/knowledge/Wiki/index.md", ROOT_WIKI_INDEX),
-        (".hive/knowledge/Wiki/log.md", ROOT_WIKI_LOG),
-        (".hive/knowledge/suppression.yml", ROOT_SUPPRESSION),
+    // The knowledge files are the user's once written. The guide is Hive's page: its published
+    // editions are replaced, and only an edited copy is the user's.
+    for (relative, seed, replaceable) in [
+        (".hive/knowledge/Raw/README.md", ROOT_RAW_README, &[][..]),
+        (".hive/knowledge/Schema/schema.md", ROOT_SCHEMA, &[]),
+        (".hive/knowledge/Wiki/index.md", ROOT_WIKI_INDEX, &[]),
+        (".hive/knowledge/Wiki/log.md", ROOT_WIKI_LOG, &[]),
+        (".hive/knowledge/suppression.yml", ROOT_SUPPRESSION, &[]),
         (
             ".hive/guides/discord-usage-notifications.html",
             ROOT_DISCORD_USAGE_GUIDE,
+            PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS,
         ),
     ] {
         let relative = PathBuf::from(relative);
         let bytes = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?
+            .filter(|bytes| !replaceable.contains(&sha256_digest(bytes).as_str()))
             .unwrap_or_else(|| seed.to_vec());
         files.insert(
             relative,
@@ -12377,6 +12400,7 @@ mod tests {
                 language: WikiLanguage::Both,
                 backend: WikiBackend::Markdown,
                 notion: None,
+                cloud: None,
             },
             profile: UserProfile {
                 contexts: vec!["web-developer".to_owned()],
@@ -13942,27 +13966,96 @@ mod tests {
 
     #[test]
     fn prior_0_15_3_user_install_updates_without_reinstall() {
-        prior_published_user_install_updates_without_reinstall("0.15.3");
+        prior_published_user_install_updates_without_reinstall("0.15.3", |_| {});
     }
 
     #[test]
     fn prior_0_16_0_user_install_updates_without_reinstall() {
         // Every published stable needs its frozen Claude marketplace digest, or updating a real
         // installation of it fails authentication (found on the maintainer PC with 0.16.1-test.1).
-        prior_published_user_install_updates_without_reinstall("0.16.0");
+        prior_published_user_install_updates_without_reinstall("0.16.0", |_| {});
     }
 
     #[test]
     fn prior_0_16_1_user_install_updates_without_reinstall() {
-        prior_published_user_install_updates_without_reinstall("0.16.1");
+        prior_published_user_install_updates_without_reinstall("0.16.1", |_| {});
     }
 
-    fn prior_published_user_install_updates_without_reinstall(version: &str) {
+    const DISCORD_GUIDE: &str = ".hive/guides/discord-usage-notifications.html";
+    const DISCORD_GUIDE_0_16_1: &[u8] = include_bytes!(
+        "../../../tests/fixtures/user-predecessors/0.16.1/discord-usage-notifications.html"
+    );
+
+    fn guide_after_update_from_0_16_1(guide: &[u8]) -> (tempfile::TempDir, Vec<u8>) {
+        let root = prior_published_user_install_updates_without_reinstall("0.16.1", |root| {
+            let path = root.join(DISCORD_GUIDE);
+            fs::create_dir_all(path.parent().expect("guides folder")).expect("guides folder");
+            fs::write(path, guide).expect("installed guide");
+        });
+        let updated = fs::read(root.path().join(DISCORD_GUIDE)).expect("updated guide");
+        (root, updated)
+    }
+
+    #[test]
+    fn an_update_replaces_the_published_discord_guide_and_backs_it_up() {
+        // OV170-308: the guide 0.16.1 shipped stayed after the update to 0.17.0-test.29.
+        assert_eq!(
+            sha256_digest(DISCORD_GUIDE_0_16_1),
+            PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS[0]
+        );
+        let (root, updated) = guide_after_update_from_0_16_1(DISCORD_GUIDE_0_16_1);
+        assert_eq!(updated, ROOT_DISCORD_USAGE_GUIDE);
+        let backups = backup::tree_files(
+            &open_user_root(&root.path().canonicalize().expect("user root")).expect("user root"),
+            Path::new(".hive/backups"),
+        )
+        .expect("backups");
+        assert!(backups.iter().any(|path| {
+            path.ends_with(DISCORD_GUIDE)
+                && fs::read(root.path().join(path)).expect("backup") == DISCORD_GUIDE_0_16_1
+        }));
+    }
+
+    #[test]
+    fn an_update_keeps_a_discord_guide_the_user_edited() {
+        let mut edited = DISCORD_GUIDE_0_16_1.to_vec();
+        edited.extend_from_slice(b"<!-- my channel: #alerts -->\n");
+        assert_eq!(guide_after_update_from_0_16_1(&edited).1, edited);
+    }
+
+    #[test]
+    fn a_changed_seed_file_names_its_published_editions() {
+        // Changing the guide without appending its digest would freeze it on updated installs.
+        assert_eq!(
+            PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS.last().copied(),
+            Some(sha256_digest(ROOT_DISCORD_USAGE_GUIDE).as_str())
+        );
+        // An update never replaces these, and every release since 0.7.0 wrote the same bytes.
+        // Before changing one, decide how existing installs receive the change.
+        for (seed, digest) in [
+            (ROOT_RAW_README, USER_070_CODEX_ONBOARDING_RAW_README_DIGEST),
+            (ROOT_SCHEMA, USER_070_CODEX_ONBOARDING_SCHEMA_DIGEST),
+            (ROOT_WIKI_INDEX, USER_070_CODEX_ONBOARDING_WIKI_INDEX_DIGEST),
+            (ROOT_WIKI_LOG, USER_070_CODEX_ONBOARDING_WIKI_LOG_DIGEST),
+            (
+                ROOT_SUPPRESSION,
+                USER_070_CODEX_ONBOARDING_SUPPRESSION_DIGEST,
+            ),
+        ] {
+            assert_eq!(sha256_digest(seed), digest);
+        }
+    }
+
+    fn prior_published_user_install_updates_without_reinstall(
+        version: &str,
+        prepare: impl Fn(&Path),
+    ) -> tempfile::TempDir {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex", "claude", "antigravity"]);
         for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
             seed_historical_09x_user_install(temporary.path(), version, host);
         }
+        prepare(temporary.path());
 
         let manifest_path = temporary.path().join(".hive/install/claude.json");
         let mut manifest: UserOwnershipManifest =
@@ -14029,6 +14122,7 @@ mod tests {
             &AntigravityRunner::new(temporary.path()),
         )
         .expect("prior Antigravity projection updates without reinstall");
+        temporary
     }
 
     fn plugin_file(host: UserHost, relative: &str) -> String {

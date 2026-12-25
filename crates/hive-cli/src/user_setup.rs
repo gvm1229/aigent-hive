@@ -8,7 +8,9 @@ use hive_projection::{
     Host as ProjectionHost,
 };
 use hive_render::GlobalProjectPreferences;
-use hive_update::{three_way_merge, three_way_merge_hive_directive, MergeDisposition};
+use hive_update::{
+    three_way_merge, three_way_merge_hive_directive, MergeDisposition, MergeOutcome,
+};
 use hive_wiki::collection::{CollectionState, CollectionVisibility, USER_ROOT_COLLECTION_ID};
 use hive_wiki::store::RagStore;
 use serde::{Deserialize, Serialize};
@@ -109,6 +111,9 @@ pub(crate) const USER_SETUP_VERSION: u32 =
 const USER_SETUP_RELATIVE: &str = ".hive/config/user-setup.yml";
 const USER_FEATURE_ANSWERS_RELATIVE: &str = ".hive/config/user-feature-answers.yml";
 const USER_PROJECTION_MANIFEST_RELATIVE: &str = ".hive/install/user-projection.json";
+const ACTIVE_SKILLS: &str = ".hive/config/user-active-skills.yml";
+/// Report reason for a derived file that was damaged and is written again.
+const DAMAGED_DERIVED: &str = "damaged-derived-state";
 const LEGACY_USER_SETUP_REVIEW_RELATIVE: &str = ".hive/config/user-setup-review.yml";
 const LEGACY_USER_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
 const USER_SETUP_SCHEMA: &str = include_str!("../../../schemas/user-setup.schema.json");
@@ -262,6 +267,18 @@ pub(crate) struct WikiPreferences {
     pub(crate) backend: WikiBackend,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) notion: Option<NotionWikiPreferences>,
+    /// The cloud copy this computer uses (OV170-274). Only `hive knowledge cloud` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cloud: Option<CloudWikiPreferences>,
+}
+
+/// One connected cloud database. `target` names its project and is no secret; the key stays in
+/// the credential store of the operating system.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloudWikiPreferences {
+    pub(crate) provider: crate::knowledge::CloudProvider,
+    pub(crate) target: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1893,6 +1910,15 @@ enum SetupBase<'a> {
     },
 }
 
+/// Answers written before a cloud connection, or on another computer, neither end nor invent
+/// it: only `hive knowledge cloud` holds the key that belongs to it.
+fn keep_cloud_connection(existing: Option<&[u8]>, config: &mut UserSetupConfig) {
+    config.wiki.cloud = existing
+        .and_then(|bytes| parse_and_validate_installed_config(bytes).ok())
+        .and_then(|installed| installed.wiki.cloud)
+        .filter(|_| config.wiki.backend == WikiBackend::Markdown);
+}
+
 #[allow(clippy::too_many_lines)]
 fn execute_answers(
     arguments: &Arguments,
@@ -1919,11 +1945,12 @@ fn execute_answers(
     // installed setup is, so an older valid setup (for example 0.8.0 `skills.mode: all` without
     // `usage_monitor.threshold_remaining_percent`) is never refused for its own bytes (#407 defect 12).
     let installed_answers = existing.as_deref() == Some(answer_bytes);
-    let config = if installed_answers {
+    let mut config = if installed_answers {
         parse_and_validate_installed_config(answer_bytes)?
     } else {
         parse_and_validate_config(answer_bytes)?
     };
+    keep_cloud_connection(existing.as_deref(), &mut config);
     validate_registered_project_overrides(&config, &arguments.user_root)?;
     validate_backup_folder(
         &config,
@@ -3341,6 +3368,22 @@ fn validate_host_limits(config: &UserSetupConfig) -> Result<(), SetupError> {
     Ok(())
 }
 
+fn validate_cloud_wiki(wiki: &WikiPreferences) -> Result<(), SetupError> {
+    if let Some(cloud) = &wiki.cloud {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        if wiki.backend != WikiBackend::Markdown
+            || !(1..=64).contains(&cloud.target.len())
+            || !cloud.target.bytes().all(plain)
+        {
+            return Err(SetupError::Input(
+                "wiki.cloud needs the markdown backend and a plain project identifier; connect with hive knowledge cloud connect"
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
     validate_optional_groups(config)?;
     if !matches!(config.schema_version, 1 | USER_SETUP_VERSION) {
@@ -3385,6 +3428,7 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
+    validate_cloud_wiki(&config.wiki)?;
     if !(0..=99).contains(&config.usage_monitor.threshold_remaining_percent) {
         return Err(SetupError::Input(
             "usage monitor threshold_remaining_percent must be between 0 and 99".to_owned(),
@@ -3992,13 +4036,30 @@ fn plan_user_projection(
                 path.display()
             )));
         }
-        let merged = if path.starts_with(".agents/directives/") {
+        // The active Skill list is derived state that only Hive writes (upgrade contract U4).
+        // Bytes that are neither the recorded original nor the new list are damage, never a
+        // user edit: plan the fresh list instead of merging or stopping. Applying keeps a copy
+        // of the damaged file first.
+        let damaged = path == Path::new(ACTIVE_SKILLS)
+            && incoming.is_some()
+            && before.is_some()
+            && before.as_ref() != base
+            && before.as_ref() != incoming;
+        let merged = if damaged {
+            MergeOutcome {
+                bytes: incoming.cloned(),
+                disposition: MergeDisposition::IncomingReplace,
+                omitted_incoming_hunks: 0,
+                local_priority: false,
+            }
+        } else if path.starts_with(".agents/directives/") {
             three_way_merge_hive_directive(
                 &path,
                 base.map(Vec::as_slice),
                 before.as_deref(),
                 incoming.map(Vec::as_slice),
             )
+            .map_err(|error| SetupError::Conflict(error.to_string()))?
         } else {
             three_way_merge(
                 &path,
@@ -4006,11 +4067,11 @@ fn plan_user_projection(
                 before.as_deref(),
                 incoming.map(Vec::as_slice),
             )
-        }
-        .map_err(|error| SetupError::Conflict(error.to_string()))?;
+            .map_err(|error| SetupError::Conflict(error.to_string()))?
+        };
         let after = merged.bytes;
         planned.reports.push(UserProjectionPathReport {
-            reason: None,
+            reason: damaged.then(|| DAMAGED_DERIVED.to_owned()),
             path: portable(&path),
             base_digest: base.map(|bytes| sha256_digest(bytes)),
             local_digest: before.as_deref().map(sha256_digest),
@@ -4360,6 +4421,24 @@ pub(crate) fn apply_planned_user_projection(
         reports,
     };
     for change in changes {
+        if let Some(report) = applied.reports.iter_mut().find(|report| {
+            report.reason.as_deref() == Some(DAMAGED_DERIVED)
+                && Path::new(&report.path) == change.path
+        }) {
+            let kept = super::user_install::backup::keep_damaged_copy(
+                root,
+                &change.path,
+                "document",
+                "the active Skill list could not be read",
+            )
+            .map_err(SetupError::Conflict)?;
+            if let Some(kept) = kept {
+                report.reason = Some(format!(
+                    "{DAMAGED_DERIVED}: backup {}, copy {}",
+                    kept.backup, kept.moved_to
+                ));
+            }
+        }
         if let Err(primary) = super::user_install::replace_user_setup_file(
             root,
             &change.path,
@@ -5095,6 +5174,28 @@ pub(crate) fn set_host_update_question(
     }
     config.host_updates.never_ask = never;
     publish_changed_user_config(user_root, &root, &prior_bytes, config, "host update answer")
+}
+
+/// Save which cloud database this computer uses, or none (OV170-274). Returns the changed paths.
+pub(crate) fn set_cloud_wiki(
+    user_root: &Path,
+    cloud: Option<CloudWikiPreferences>,
+) -> Result<Vec<String>, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| "global Hive setup is required first; run hive setup --scope user".to_owned())?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if config.wiki.cloud == cloud {
+        return Ok(Vec::new());
+    }
+    config.wiki.cloud = cloud;
+    publish_changed_user_config(user_root, &root, &prior_bytes, config, "cloud knowledge")
 }
 
 /// Result of one `hive usage monitor set` change (OV170-053 fix 3).
@@ -6358,6 +6459,33 @@ usage_monitor:
         );
     }
 
+    /// SB-13 (OV170-274): applying other setup answers neither ends nor invents a connection.
+    #[test]
+    fn setup_answers_keep_the_cloud_connection_of_this_computer() {
+        let plain = valid_config();
+        let mut connected = plain.clone();
+        connected.wiki.cloud = Some(CloudWikiPreferences {
+            provider: crate::knowledge::CloudProvider::Neon,
+            target: "project-1".to_owned(),
+        });
+        let stored = canonical_config(&connected).unwrap();
+        let mut answers = plain.clone();
+        keep_cloud_connection(Some(&stored), &mut answers);
+        assert_eq!(answers, connected);
+        let reread = canonical_config(&answers).unwrap();
+        assert_eq!(
+            parse_and_validate_installed_config(&reread).unwrap(),
+            connected
+        );
+        keep_cloud_connection(Some(&canonical_config(&plain).unwrap()), &mut answers);
+        assert_eq!(answers, plain);
+        let mut first = connected.clone();
+        keep_cloud_connection(None, &mut first);
+        assert_eq!(first, plain);
+        connected.wiki.cloud.as_mut().unwrap().target = "../elsewhere".to_owned();
+        assert!(validate_config_semantics(&connected).is_err());
+    }
+
     #[test]
     fn setup_preview_snapshot_rejects_changed_config_before_any_host_mutation() {
         let root = crate::test_tempdir();
@@ -7306,6 +7434,45 @@ usage_monitor:
 
         assert_eq!(report.disposition, MergeDisposition::IncomingReplace);
         assert!(!report.local_priority);
+    }
+
+    /// Upgrade contract U4 (OV170-088): the active Skill list is derived state. Damage to it
+    /// is copied aside and the list is written again; it never stops a setup or an update.
+    #[test]
+    fn a_damaged_active_skill_list_is_kept_aside_and_written_again() {
+        let damages: [&[u8]; 3] = [b"{{{ damaged \x00\xff", b"not: [what, hive, wrote\n", b""];
+        for damage in damages {
+            let temporary = tempfile::tempdir().expect("temporary user root");
+            let config = valid_config();
+            let catalog = parse_and_validate_catalog().expect("catalog");
+            let skills = resolve_skills(&config, &catalog).expect("skill closure");
+            let answers = canonical_config(&config).expect("answers");
+            let root = super::super::user_install::open_user_root_for_setup(temporary.path())
+                .expect("root");
+            apply_user_projection(&root, &config, &skills, &answers).expect("first projection");
+            let list = temporary.path().join(ACTIVE_SKILLS);
+            let written = fs::read(&list).expect("active Skill list");
+            fs::write(&list, damage).expect("damage");
+
+            let applied = apply_user_projection(&root, &config, &skills, &answers)
+                .expect("damaged derived state must not stop the projection");
+
+            assert_eq!(fs::read(&list).expect("list written again"), written);
+            let reason = applied
+                .reports
+                .iter()
+                .find(|report| report.path == ACTIVE_SKILLS)
+                .and_then(|report| report.reason.clone())
+                .expect("the report names the damaged file");
+            let copy = reason.rsplit("copy ").next().expect("copy location");
+            assert!(reason.starts_with(DAMAGED_DERIVED), "{reason}");
+            assert_eq!(
+                fs::read(temporary.path().join(copy)).expect("kept copy"),
+                damage
+            );
+            let again = plan_user_projection(&root, &config, &skills, &answers).expect("again");
+            assert!(again.changes.is_empty(), "a second run changes nothing");
+        }
     }
 
     #[test]

@@ -415,7 +415,9 @@ fn computers_connect_share_and_lose_access_on_a_real_server() {
     let mut owner = NeonOwner {
         session: server.owner("neondb_owner", "knowledge"),
     };
+    assert!(!owner.installed().unwrap());
     owner.install().unwrap();
+    assert!(owner.installed().unwrap());
     let first = owner.add_computer("firstcomputer").unwrap();
     let second = owner.add_computer("secondcomputer").unwrap();
     let mut one = server.computer(&first, "firstcomputer");

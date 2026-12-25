@@ -996,6 +996,10 @@
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
+      "text": "8. When a wiki-section result has `data.cloud_sync.question_pending: true`, ask once where to keep"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
       "text": "Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a"
     },
     {
