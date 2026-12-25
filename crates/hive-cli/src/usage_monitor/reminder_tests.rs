@@ -38,7 +38,7 @@ fn store(home: &Path, tool: &str, at: u64, five_hour: f64, weekly: f64) {
     let reading = ToolReading::new(tool, "test", at)
         .with_limit(Limit::FiveHour, five_hour, FIVE_HOUR_RESET)
         .with_limit(Limit::Weekly, weekly, WEEKLY_RESET);
-    assert!(reading::write(home, &reading).unwrap());
+    assert!(reading::write(home, &reading, reading.observed_at_unix_seconds).unwrap());
 }
 
 fn input(session: &str, agent: Option<&str>) -> HookInput {
@@ -208,7 +208,7 @@ fn ui_2_no_value_or_an_old_value_gives_no_reminder() {
     assert_eq!(say_to(home, "late", None, FIVE_HOUR_RESET), None);
     // An old used-up value without a reset time counts for nothing.
     let unknown = ToolReading::new("claude", "test", NOW + 2000).with_limit(Limit::Weekly, 0.0, 0);
-    assert!(reading::write(home, &unknown).unwrap());
+    assert!(reading::write(home, &unknown, unknown.observed_at_unix_seconds).unwrap());
     assert_eq!(say_to(home, "unknown", None, NOW + 2000 + 901), None);
     assert!(say_to(home, "unknown", None, NOW + 2000).is_some());
 }
@@ -257,7 +257,7 @@ fn ui_3_continue_silences_the_session_until_its_reset() {
         18.0,
         FIVE_HOUR_RESET + 5 * 3600,
     );
-    assert!(reading::write(home, &next).unwrap());
+    assert!(reading::write(home, &next, next.observed_at_unix_seconds).unwrap());
     assert!(say(home, FIVE_HOUR_RESET + 60)
         .unwrap()
         .contains("18% left"));
@@ -289,7 +289,7 @@ fn ui_3_continue_before_any_reminder_lasts_until_the_first_reset() {
         18.0,
         FIVE_HOUR_RESET + 5 * 3600,
     );
-    assert!(reading::write(home, &next).unwrap());
+    assert!(reading::write(home, &next, next.observed_at_unix_seconds).unwrap());
     assert!(say(home, FIVE_HOUR_RESET + 60).is_some());
     // Without a global setup nothing is written.
     let empty = tempfile::tempdir().unwrap();
