@@ -9,6 +9,7 @@ pub(crate) mod pending_host;
 pub(crate) mod record_recovery;
 mod uninstall;
 pub(crate) mod user_edits;
+pub(crate) mod verdict;
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::usage::{CommandOutput, CommandRunner, QualifiedExecutable, SystemCommandRunner};
 use cap_fs_ext::{DirExt, OpenOptionsFollowExt};
@@ -1762,9 +1763,13 @@ fn execute_command(
         return result;
     }
     if command.mode == UserMode::Validate {
-        if let Some(result) = validate_around_pending_hosts(operation, command, runner) {
-            return result;
+        let result = verdict::validate_hosts(operation, command, runner);
+        // An older updater accepts the update only when this check succeeds, so a host its own
+        // update left pending keeps the result every earlier release gave it (contract U7).
+        if verdict::is_unverified(&result) && crate::update_bridge::called_by_updater() {
+            return validate_for_older_updater(operation, command, runner);
         }
+        return result;
     }
     let _lease = if command.mode == UserMode::Recover {
         match lock_direct_install(&command.user_root, false, SETUP_LOCK_WAIT) {
@@ -1821,14 +1826,14 @@ fn finish_settled(
 
 /// OV170-117: a host an update skipped (its program missing, or it held its own files open) has
 /// its refresh pending, and for Antigravity its older Hive copy is set aside until the host is
-/// usable again. Checking that host would name the set-aside files as missing. Like
-/// `hive setup --validate`, report it pending and unverified and check the other hosts: an older
-/// updater accepts the update only when this check succeeds.
-fn validate_around_pending_hosts(
+/// usable again. Checking that host would name the set-aside files as missing. The older updater
+/// that runs `--validate` right after its update gets `success` with that host unverified; every
+/// other caller gets [`verdict::validate_hosts`], which is not a success (OV170-330).
+fn validate_for_older_updater(
     operation: UserOperation,
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
-) -> Option<ActionResult> {
+) -> ActionResult {
     let skipped = pending_host::pending(&command.user_root)
         .into_iter()
         .filter(|(pending, _)| {
@@ -1839,7 +1844,7 @@ fn validate_around_pending_hosts(
         })
         .collect::<Vec<_>>();
     if skipped.is_empty() {
-        return None;
+        return finish_command(operation, command, runner, &[]);
     }
     let rest = command
         .hosts
@@ -1890,7 +1895,7 @@ fn validate_around_pending_hosts(
                 .collect::<Vec<_>>());
         }
     }
-    Some(result)
+    result
 }
 
 /// OV170-103: an older Hive updater (a proven or an unproved Hive parent) shows little or none
@@ -2190,30 +2195,69 @@ fn execute_hosts(
         }
     }
 
-    let mut completed_hosts = Vec::new();
-    let mut changed_paths = Vec::new();
-    let mut evidence = Vec::new();
-    let mut host_results = Vec::new();
+    let mut completed = Vec::new();
     for host in &command.hosts {
         let result = host_arguments(command, *host, command.mode)
             .and_then(|arguments| execute(operation, &arguments, runner));
         let result = match result {
             Ok(result) => result,
             Err(error) => {
-                return multi_host_failure(
+                return stopped_at_host(
                     operation,
                     command.mode,
                     &error,
                     &requested_hosts,
-                    &completed_hosts,
+                    completed,
                     *host,
-                    false,
-                    changed_paths,
-                    evidence,
                 );
             }
         };
+        completed.push((*host, result));
+    }
+    aggregate_hosts(operation, command.mode, &requested_hosts, completed)
+}
+
+/// The failure of one host after the `completed` ones.
+fn stopped_at_host(
+    operation: UserOperation,
+    mode: UserMode,
+    error: &InstallError,
+    requested_hosts: &[&str],
+    completed: Vec<(UserHost, ActionResult)>,
+    failed_host: UserHost,
+) -> ActionResult {
+    let mut completed_hosts = Vec::new();
+    let mut changed_paths = Vec::new();
+    let mut evidence = Vec::new();
+    for (host, result) in completed {
         completed_hosts.push(host.as_str());
+        changed_paths.extend(result.changed_paths);
+        evidence.extend(result.evidence);
+    }
+    multi_host_failure(
+        operation,
+        mode,
+        error,
+        requested_hosts,
+        &completed_hosts,
+        failed_host,
+        false,
+        changed_paths,
+        evidence,
+    )
+}
+
+/// One success result for several hosts.
+fn aggregate_hosts(
+    operation: UserOperation,
+    mode: UserMode,
+    requested_hosts: &[&str],
+    completed: Vec<(UserHost, ActionResult)>,
+) -> ActionResult {
+    let mut changed_paths = Vec::new();
+    let mut evidence = Vec::new();
+    let mut host_results = Vec::new();
+    for (host, result) in completed {
         changed_paths.extend(result.changed_paths);
         evidence.extend(result.evidence);
         host_results.push(json!({
@@ -2230,14 +2274,14 @@ fn execute_hosts(
         .find_map(|result| result["data"].get("migration_guide").cloned());
     let mut result = ActionResult {
         schema_version: 1,
-        action: action_name(operation, command.mode),
+        action: action_name(operation, mode),
         status: "success",
         exit_code: 0,
-        code: multi_host_success_code(operation, command.mode),
-        message: multi_host_success_message(operation, command.mode).to_owned(),
+        code: multi_host_success_code(operation, mode),
+        message: multi_host_success_message(operation, mode).to_owned(),
         changed_paths,
         evidence,
-        next_action: (command.mode == UserMode::DryRun).then(|| {
+        next_action: (mode == UserMode::DryRun).then(|| {
             format!(
                 "run with --hosts {} --apply to activate these exact user installation plans",
                 requested_hosts.join(",")
@@ -2247,11 +2291,11 @@ fn execute_hosts(
             "hosts": requested_hosts,
             "scope": "user",
             "results": host_results,
-            "preflight_completed": command.mode == UserMode::Apply
+            "preflight_completed": mode == UserMode::Apply
         })),
     };
     if let Some(pointer) = migration_guide {
-        if command.mode == UserMode::Apply {
+        if mode == UserMode::Apply {
             result.next_action = Some(crate::migration::pointer_sentence(&pointer));
         }
         if let Some(data) = result.data.as_mut() {
@@ -11429,7 +11473,7 @@ mod tests {
     }
 
     #[test]
-    fn validation_reports_a_host_with_a_pending_refresh_unverified_not_failed() {
+    fn only_an_older_updater_gets_success_while_a_host_refresh_is_pending() {
         // OV170-117: an older updater runs `--validate` after the update skipped a host whose
         // program was gone; Hive set its older plugin copy aside, so a check would fail.
         let temporary = tempdir().expect("tempdir");
@@ -11464,7 +11508,19 @@ mod tests {
                 mode: UserMode::Validate,
                 user_root: user_root.clone(),
             };
-            let result = execute_command(UserOperation::Update, &validate, &runner);
+            let shown = execute_command(UserOperation::Install, &validate, &runner);
+            assert_eq!(shown.action, "ValidateHiveUser");
+            assert_eq!(
+                (shown.status, shown.exit_code),
+                ("verification-failed", 5),
+                "OV170-330: a host that was not checked is no success"
+            );
+            assert!(verdict::is_unverified(&shown), "{}", shown.code);
+            let data = shown.data.expect("data");
+            assert_eq!(data["host_states"]["claude"], "unverified");
+            assert_eq!(data["unverified_hosts"], json!(["claude"]));
+
+            let result = validate_for_older_updater(UserOperation::Update, &validate, &runner);
             assert_eq!(result.action, "ValidateHiveUser");
             assert_eq!(result.status, "success", "{}", result.message);
             let data = result.data.expect("data");
@@ -11481,10 +11537,17 @@ mod tests {
             mode: UserMode::Validate,
             user_root,
         };
-        assert_ne!(
-            execute_command(UserOperation::Update, &both, &runner).status,
-            "success",
+        let checked = execute_command(UserOperation::Update, &both, &runner);
+        assert!(!verdict::is_unverified(&checked), "{}", checked.code);
+        let states = &checked.data.expect("data")["host_states"];
+        assert_eq!(
+            states,
+            &json!({"codex": "invalid", "claude": "unverified"}),
             "the other hosts are still checked"
+        );
+        assert_ne!(
+            validate_for_older_updater(UserOperation::Update, &both, &runner).status,
+            "success"
         );
     }
 
@@ -11593,9 +11656,15 @@ mod tests {
                 mode: UserMode::Validate,
                 user_root: user_root.clone(),
             };
-            let checked = execute_command(operation, &validate, &gone);
+            let checked = validate_for_older_updater(operation, &validate, &gone);
             assert_eq!(checked.action, "ValidateHiveUser");
             assert_eq!(checked.status, "success", "{}", checked.message);
+            let checked = execute_command(operation, &validate, &gone);
+            assert_eq!(checked.exit_code, 5);
+            assert_eq!(
+                checked.data.expect("data")["unverified_causes"],
+                json!({"claude": "host-program-missing"})
+            );
         }
     }
 
@@ -20856,6 +20925,45 @@ mod tests {
             )
             .unwrap_or_else(|error| panic!("{way}: {}", error.message()));
         }
+    }
+
+    /// OV170-330: the check of that state is no success and names the command that ends it.
+    #[test]
+    fn a_check_of_an_interrupted_install_points_to_the_update_that_finishes_it() {
+        let (temporary, _) = interrupted_like_the_real_case(b"any");
+        let root = temporary.path();
+        let runner = AntigravityRunner::new(root);
+        let command = UserCommandArguments {
+            hosts: vec![UserHost::Antigravity],
+            mode: UserMode::Validate,
+            user_root: root.canonicalize().expect("root"),
+        };
+        let before = host_files(root);
+        for marker in [true, false] {
+            if !marker {
+                fs::remove_file(root.join(pending_host::MARKER)).expect("no marker");
+            }
+            let result = execute_command(UserOperation::Install, &command, &runner);
+            assert_eq!(result.exit_code, 5, "{}", result.message);
+            assert_eq!(result.code, "hive.user-install-unverified");
+            assert_eq!(
+                result.data.expect("data")["unverified_causes"],
+                json!({"antigravity": "interrupted-install"}),
+                "marker: {marker}"
+            );
+            assert!(result
+                .next_action
+                .is_some_and(|next| next.starts_with("run `hive update`; it finishes")));
+        }
+        let mut after = before;
+        after.remove(pending_host::MARKER);
+        assert!(host_files(root) == after, "a check changes nothing");
+        update_antigravity(root, &runner).expect("the named command");
+        let result = execute_command(UserOperation::Install, &command, &runner);
+        assert_eq!(
+            (result.exit_code, result.code),
+            (0, "hive.user-install-valid")
+        );
     }
 
     #[test]

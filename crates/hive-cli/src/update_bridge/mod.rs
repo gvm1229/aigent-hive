@@ -220,6 +220,64 @@ pub(crate) fn maybe_setup(_user_root: &std::path::Path, _hosts: &[String]) -> Br
     Bridge::none()
 }
 
+/// Whether a `hive update` process started this command, directly or through its launcher. Older
+/// updaters run `install`/`update --scope user --validate` after their update and accept only a
+/// success. This names the caller and grants nothing, so no image proof is needed; a process
+/// that cannot be read is not an updater.
+pub(crate) fn called_by_updater() -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut system = System::new();
+    let mut child = Pid::from_u32(std::process::id());
+    let mut child_started = u64::MAX;
+    for depth in 0..=UPDATER_DEPTH {
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[child]),
+            true,
+            ProcessRefreshKind::nothing()
+                .without_tasks()
+                .with_cmd(UpdateKind::Always)
+                .with_exe(UpdateKind::Always),
+        );
+        let Some(process) = system.process(child) else {
+            return false;
+        };
+        // A reused process number belongs to a younger process, never to the parent.
+        if process.start_time() > child_started {
+            return false;
+        }
+        if depth > 0
+            && (is_updater(process.exe(), process.cmd())
+                || is_updater(Some(std::path::Path::new(process.name())), process.cmd()))
+        {
+            return true;
+        }
+        child_started = process.start_time();
+        let Some(parent) = process.parent() else {
+            return false;
+        };
+        child = parent;
+    }
+    false
+}
+
+/// The updater itself, or one launcher between it and this program.
+const UPDATER_DEPTH: usize = 2;
+
+fn is_updater(image: Option<&std::path::Path>, arguments: &[std::ffi::OsString]) -> bool {
+    let Some(name) = image.and_then(|image| image.file_name()?.to_str()) else {
+        return false;
+    };
+    // Linux names a replaced program `hive (deleted)`.
+    let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.strip_suffix(".exe").unwrap_or(&name),
+        "hive" | "hive-direct-update-helper"
+    ) && arguments
+        .get(1)
+        .is_some_and(|argument| argument == "update")
+}
+
 pub(crate) fn resume_command(root: &std::path::Path) -> String {
     // A Windows `\\?\C:\...` root is shown as the plain path a person would type.
     let root = crate::disk_space::strip_verbatim(root);
@@ -312,6 +370,31 @@ mod tests {
             assert_eq!(bridge.parent_check, Some(label));
         }
         assert_eq!(Unproved::HiveParent.label(), "hive-parent-unproved");
+    }
+
+    #[test]
+    fn only_a_hive_update_process_is_an_updater() {
+        let arguments = |second: &str| ["hive", second].map(std::ffi::OsString::from);
+        let updater = |image: &str, second: &str| {
+            is_updater(Some(std::path::Path::new(image)), &arguments(second))
+        };
+        for image in [
+            "hive",
+            "bin/hive",
+            "bin/hive (deleted)",
+            "hive.exe",
+            "Hive.EXE",
+            "hive-direct-update-helper.exe",
+        ] {
+            assert!(updater(image, "update"), "{image}");
+            assert!(!updater(image, "install"), "{image}");
+        }
+        for image in ["bash", "node.exe", "hive-dev", "hive.cmd"] {
+            assert!(!updater(image, "update"), "{image}");
+        }
+        assert!(!is_updater(None, &arguments("update")));
+        assert!(!is_updater(Some(std::path::Path::new("hive")), &[]));
+        assert!(!called_by_updater(), "a test runner is not an updater");
     }
 
     /// OV170-113: the closed Windows helper session must not turn an unproved Hive parent's
