@@ -3,9 +3,11 @@ use super::{
     capability_parent, capability_temp_name, WikiError, LOCK_RELATIVE, LOCK_TIMEOUT,
     LOCK_TIMEOUT_MESSAGE, SHARED_OPERATION_LOCK_RELATIVE,
 };
+use crate::store::SetAsideIndexFile;
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use std::{
+    cell::RefCell,
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
@@ -14,12 +16,26 @@ use std::{
 };
 
 const MARKER: &[u8] = b"schema_version=2\n";
-/// Markers of earlier Hive versions, which hold no kernel lock: their owner may still run, so
-/// they are waited for and never assumed stale.
+/// Markers whose owner holds no kernel lock and names no process: earlier Hive versions, and the
+/// project index rebuild of an update. The owner may still run, so only age tells a leftover.
 const LEGACY: [&[u8]; 2] = [b"schema_version=1\n", b"update-index-rebuild\n"];
+/// Such an owner works for seconds, so a marker this old was left by one that died. Without this
+/// limit the user could never leave the stopped state (OV170-300).
+const LEGACY_MARKER_LIFETIME: Duration = Duration::from_hours(1);
 /// An earlier version created its marker before writing it; an empty one older than this has
 /// no writer left.
 const EMPTY_MARKER_GRACE: Duration = Duration::from_secs(1);
+
+thread_local! {
+    /// Taken by the command that reports it; one command runs on one thread.
+    static SET_ASIDE: RefCell<Vec<SetAsideIndexFile>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Leftover lock files this thread moved aside since the last call.
+#[must_use]
+pub fn take_set_aside_locks() -> Vec<SetAsideIndexFile> {
+    SET_ASIDE.with(RefCell::take)
+}
 
 pub(super) struct CapabilityKnowledgeLock {
     parent: Dir,
@@ -49,7 +65,7 @@ impl CapabilityKnowledgeLock {
             }
             if started.elapsed() >= timeout {
                 return Err(WikiError::Conflict(format!(
-                    "{LOCK_TIMEOUT_MESSAGE}; a legacy marker is never assumed stale"
+                    "{LOCK_TIMEOUT_MESSAGE}; another Hive command still holds it, or an earlier Hive left it less than an hour ago"
                 )));
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -81,19 +97,28 @@ impl CapabilityKnowledgeLock {
             Err(error) if busy(&error) => return Ok(None),
             Err(error) => return Err(failure(&error)),
         }
-        if LEGACY.contains(&bytes.as_slice()) || (bytes.is_empty() && waited < EMPTY_MARKER_GRACE) {
+        let expired = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.into_std().elapsed().ok())
+            .is_some_and(|age| age >= LEGACY_MARKER_LIFETIME);
+        if (LEGACY.contains(&bytes.as_slice()) && !expired)
+            || (bytes.is_empty() && waited < EMPTY_MARKER_GRACE)
+        {
             return Ok(None);
         }
         let identity = (metadata.dev(), metadata.ino());
         if bytes != MARKER {
-            // No Hive version writes these bytes (OV170-300). A live owner whose marker was
-            // overwritten still holds the kernel lock, so only a free file moves aside.
+            // An expired marker, or bytes no Hive version writes (OV170-300). A process that
+            // holds the kernel lock is alive, so only a free file moves aside.
             let mut lease = opened.into_std();
             if try_lock(&lease)?
                 && current_identity(&parent, &name, identity)?
                 && marker_bytes(&mut lease)? == bytes
             {
-                crate::store::index_repair::quarantine(root, relative)?;
+                if let Some(moved) = crate::store::index_repair::quarantine(root, relative)? {
+                    SET_ASIDE.with(|slot| slot.borrow_mut().push(moved));
+                }
             }
             return Ok(None);
         }
@@ -244,12 +269,12 @@ mod tests {
     }
 
     #[test]
-    fn markers_of_earlier_versions_are_never_reclaimed_without_proof() {
+    fn a_young_marker_of_an_earlier_version_stays() {
         let root = tempfile::tempdir().unwrap();
         let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
         std::fs::create_dir_all(root.path().join(".hive/index")).unwrap();
         for bytes in LEGACY {
-            std::fs::write(root.path().join(LOCK_RELATIVE), bytes).unwrap();
+            leave_marker(root.path(), bytes, Duration::from_mins(59));
             assert!(CapabilityKnowledgeLock::acquire_at(
                 &dir,
                 Path::new(LOCK_RELATIVE),
@@ -261,6 +286,57 @@ mod tests {
                 bytes
             );
         }
+    }
+
+    /// A marker last written `age` ago.
+    fn leave_marker(root: &Path, bytes: &[u8], age: Duration) {
+        let path = root.join(LOCK_RELATIVE);
+        std::fs::write(&path, bytes).unwrap();
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+    }
+
+    #[test]
+    fn an_hour_old_marker_of_an_earlier_version_moves_aside_and_is_reported() {
+        for bytes in LEGACY {
+            let root = tempfile::tempdir().unwrap();
+            let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+            std::fs::create_dir_all(root.path().join(".hive/index")).unwrap();
+            leave_marker(root.path(), bytes, Duration::from_mins(61));
+            drop(CapabilityKnowledgeLock::acquire(&dir).unwrap());
+            let moved = take_set_aside_locks();
+            assert_eq!(moved.len(), 1);
+            assert_eq!(moved[0].path, LOCK_RELATIVE);
+            assert_eq!(
+                std::fs::read(root.path().join(&moved[0].moved_to)).unwrap(),
+                bytes
+            );
+            assert_eq!(take_set_aside_locks(), []);
+        }
+    }
+
+    #[test]
+    fn an_old_marker_stays_while_a_live_process_holds_its_kernel_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+        std::fs::create_dir_all(root.path().join(".hive/index")).unwrap();
+        leave_marker(root.path(), LEGACY[0], Duration::from_hours(5));
+        let owner = File::options()
+            .read(true)
+            .write(true)
+            .open(root.path().join(LOCK_RELATIVE))
+            .unwrap();
+        owner.lock().unwrap();
+        let Err(error) = CapabilityKnowledgeLock::acquire_at(
+            &dir,
+            Path::new(LOCK_RELATIVE),
+            Duration::from_millis(50),
+        ) else {
+            panic!("a live owner lost its lock");
+        };
+        assert!(error.is_lock_timeout() && error.to_string().contains("still holds it"));
+        assert!(!root.path().join(".hive/quarantine").exists());
     }
 
     #[test]
