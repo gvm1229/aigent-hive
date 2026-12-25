@@ -12,6 +12,7 @@ use super::store::{
 };
 use super::world::World;
 use crate::knowledge::KnowledgeResult;
+use crate::user_setup::shared_settings::{self, AppliedSettings};
 use crate::user_setup::{operational_wiki_preferences, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::CloudUpload;
 use hive_wiki::cloud_sync::CloudItem;
@@ -277,6 +278,7 @@ pub(super) struct Fake {
     /// Something another session does while the database is open.
     pub(super) meanwhile: Option<Box<dyn FnMut()>>,
     inputs: Vec<String>,
+    pub(super) has_bot_token: bool,
 }
 
 impl Fake {
@@ -310,6 +312,7 @@ impl Fake {
             opened: 0,
             meanwhile: None,
             inputs: Vec::new(),
+            has_bot_token: false,
         }
     }
 
@@ -577,6 +580,20 @@ impl World for Fake {
         Ok(Ipv4Addr::new(8, 8, 4, 4))
     }
 
+    /// The settings really change; the programs of the apps are left out.
+    fn apply_settings(
+        &mut self,
+        user_root: &Path,
+        before: &Value,
+        after: &Value,
+    ) -> Result<AppliedSettings, String> {
+        shared_settings::apply_settings_without_apps(user_root, before, after)
+    }
+
+    fn has_variable(&self, _name: &str) -> bool {
+        self.has_bot_token
+    }
+
     fn wait(&mut self, _time: Duration) {}
 }
 
@@ -774,7 +791,15 @@ fn sb14_nothing_is_created_or_sent_before_the_confirmation() {
         assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
         assert_ne!(computer.world.changes(), Vec::<&String>::new());
         assert_eq!(computer.cloud().unwrap().provider, provider);
-        assert_eq!(computer.world.database(provider).borrow().items.len(), 1);
+        assert_eq!(
+            computer
+                .world
+                .database(provider)
+                .borrow()
+                .contents()
+                .knowledge,
+            1
+        );
     }
 }
 
@@ -982,7 +1007,14 @@ fn sb21_another_service_keeps_the_knowledge_and_starts_a_new_first_sync() {
     assert_eq!(done.data.as_ref().unwrap()["sent"], 1);
     assert_eq!(computer.claims(), claims);
     assert_eq!(computer.cloud().unwrap().provider, CloudProvider::Neon);
-    let database = |provider| computer.world.database(provider).borrow().items.len();
+    let database = |provider| {
+        computer
+            .world
+            .database(provider)
+            .borrow()
+            .contents()
+            .knowledge
+    };
     assert_eq!(database(CloudProvider::Neon), 1);
     assert_eq!(database(CloudProvider::Mongodb), 1, "the old copy stays");
     assert_eq!(computer.world.keys.0.borrow().len(), 1);
@@ -1006,7 +1038,7 @@ fn disconnecting_removes_only_what_this_computer_keeps_about_the_cloud() {
     assert!(records.connection().is_none());
     assert_eq!(computer.claims(), claims);
     let items = computer.world.database(CloudProvider::Mongodb);
-    assert_eq!(items.borrow().items.len(), 1);
+    assert_eq!(items.borrow().contents().knowledge, 1);
     assert_eq!(computer.world.projects.len(), 1);
 }
 

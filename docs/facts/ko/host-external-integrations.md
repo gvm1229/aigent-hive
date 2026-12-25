@@ -20,7 +20,7 @@ sources:
   - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:0ec4da03c54f86b6dc4c92ecc66e18d08bc4b34202235a89d4a13bd2c41ea50e"
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:6603786fd896bbcf38f0310f2ee655ffb19d20b8fbe637b6cd9f6db3f86c273d"
   - "repo:docs/research/discord-notion-host-integrations.md#sha256:7594a5942151639c937e3f311b39f67f7b73737df80aa9a5badc581a3662f85a"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:0e4991744d3706f26f4ba05b0c77bece28409f1dbbbb0488f44806ba91bc9ee8"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:576e724a224f998ca7017df61369b763c07c2281a27768d2a97ff796487ec3ad"
   - "repo:schemas/user-setup.schema.json#sha256:ad11ec9576093655cdcb6b33cbbbaac7ff6cf6b8d030fc4a7ed247ee74364fff"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"

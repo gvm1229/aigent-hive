@@ -9,6 +9,8 @@ use super::neon::{Neon, NeonOwner, NeonSurvey};
 use super::official_cli::{self, CliFailure, CliSource};
 use super::store::{CloudError, CloudStore};
 use super::supabase::Supabase;
+use crate::user_setup::shared_settings::{self, AppliedSettings};
+use serde_json::Value;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -45,6 +47,15 @@ pub(super) trait World {
     fn mongodb_program(&mut self) -> Result<(), CloudError>;
     fn remove_mongodb_program(&mut self) -> Result<(), CloudError>;
     fn public_address(&mut self) -> Result<Ipv4Addr, CloudError>;
+    /// Replace the user settings, which also updates the apps the user selected.
+    fn apply_settings(
+        &mut self,
+        user_root: &Path,
+        before: &Value,
+        after: &Value,
+    ) -> Result<AppliedSettings, String>;
+    /// Whether an environment variable holds something. Its value is never passed on.
+    fn has_variable(&self, name: &str) -> bool;
     fn wait(&mut self, time: Duration);
 }
 
@@ -127,6 +138,19 @@ impl World for RealWorld {
 
     fn public_address(&mut self) -> Result<Ipv4Addr, CloudError> {
         super::mongodb_access::public_address(download)
+    }
+
+    fn apply_settings(
+        &mut self,
+        user_root: &Path,
+        before: &Value,
+        after: &Value,
+    ) -> Result<AppliedSettings, String> {
+        shared_settings::apply_settings(user_root, before, after)
+    }
+
+    fn has_variable(&self, name: &str) -> bool {
+        std::env::var_os(name).is_some_and(|value| !value.is_empty())
     }
 
     fn wait(&mut self, time: Duration) {

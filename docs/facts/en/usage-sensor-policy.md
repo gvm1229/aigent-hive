@@ -25,7 +25,7 @@ sources:
   - "repo:crates/hive-core/src/preferences.rs#sha256:2d1fea50fb62354572463b22618bbb6b568fe94b0eadb5d5e8d411b68a7d3894"
   - "repo:docs/decisions/ADR-0010-native-first-usage-sensors.md#sha256:4e753ff25c9c2c604b59b60d27cace205a8e5f7cf377538db6dd6156835f0408"
   - "repo:docs/decisions/ADR-0032-usage-monitor-only.md#sha256:22c6c2e8c26b6bc0def2d0ecb8d0920e9846aa0cdcc00d6224fc84df7652f215"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:0e4991744d3706f26f4ba05b0c77bece28409f1dbbbb0488f44806ba91bc9ee8"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:576e724a224f998ca7017df61369b763c07c2281a27768d2a97ff796487ec3ad"
   - "repo:tests/results/usage-current-app-0.13.1.json#sha256:107a03e8a27f3c3a64de9c34a9b74de7d83f8ced835b318a547d04914c9476c9"
   - "repo:tests/results/usage-sensor-soak-0.13.1.json#sha256:0765e3e50a78ec7b1d58be1fc030a0641ea82413ec1c43b46ddb335fe7079df7"
 links: [automatic-dispatch-guard, supported-hosts]

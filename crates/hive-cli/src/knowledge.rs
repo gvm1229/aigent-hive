@@ -117,6 +117,7 @@ USAGE:
     hive knowledge cloud auto on|off [--user-root <dir>] [--output json]   (on after connecting; syncs in the background at a session start and after knowledge is recorded)
     hive knowledge cloud conflicts [--user-root <dir>] [--output json]   (the next question about knowledge changed differently on two computers)
     hive knowledge cloud resolve --id <question> --answer this-computer|cloud|both [--user-root <dir>] [--output json]
+    hive knowledge cloud settings [--apply <id> [--except <setting,...>]|--keep <setting,...|all>|--share <setting,...|all>|--undo yes] [--user-root <dir>] [--output json]   (settings of another computer; nothing changes before you apply them)
     hive knowledge cloud disconnect [--user-root <dir>] [--output json]   (removes the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]

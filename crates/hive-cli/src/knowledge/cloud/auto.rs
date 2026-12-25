@@ -8,7 +8,8 @@
 //! A change that could not be sent needs no list: the next comparison finds it again.
 
 use super::job::{Job, Stop};
-use super::record::{Auto, Connection, Problem, Records};
+use super::record::{Auto, Connection, Problem, Records, SettingsNews};
+use super::settings;
 use super::sync_run::{sync, unsent, SyncOptions, SyncReport};
 use crate::knowledge::lifetime::{days_from_civil, today};
 use crate::upgrade::first_run::unfinished;
@@ -28,7 +29,9 @@ const REPEAT_DAYS: i64 = 7;
 /// Without a connection this looks for one file and does nothing else.
 pub(crate) fn session_start(user_root: &Path) -> Option<String> {
     let records = Records::new(user_root);
-    if !records.connected() {
+    // While an upgrade still converts something the news waits too: its questions lead to
+    // commands that would change what is being converted (OV170-284).
+    if !records.connected() || unfinished(user_root) {
         return None;
     }
     let words = announce(&records, crate::human_output::language(), &today());
@@ -158,6 +161,7 @@ pub(super) fn remember(
                 report.notices.push(error.to_string());
             }
             report.questions = auto.questions.len();
+            report.settings_waiting = auto.settings.as_ref().map_or(0, |news| news.count);
             report.problems.clone()
         }
         Err(stop) => {
@@ -206,13 +210,21 @@ pub(super) fn note_questions(
             .filter(|path| path.contains("/Claims/"))
             .cloned(),
     );
-    if state.conflicts.is_empty() && auto.arrived.is_empty() {
-        auto.questions.clear();
-        return Ok(());
+    let (offer, mut open) = settings::waiting(job, cloud);
+    let known = auto.settings.take();
+    auto.settings = offer.map(|offer| SettingsNews {
+        told_on: known
+            .filter(|known| known.id == offer.id)
+            .and_then(|known| known.told_on),
+        id: offer.id,
+        count: offer.count,
+    });
+    if !state.conflicts.is_empty() || !auto.arrived.is_empty() {
+        auto.arrived = cloud_shared_keys(job.user_root, &auto.arrived)?;
+        open.extend(cloud_questions(job.user_root, &state, &auto.arrived)?);
     }
-    auto.arrived = cloud_shared_keys(job.user_root, &auto.arrived)?;
     let known = std::mem::take(&mut auto.questions);
-    auto.questions = cloud_questions(job.user_root, &state, &auto.arrived)?
+    auto.questions = open
         .into_iter()
         .map(|question| {
             let told = known.get(&question.id).cloned().flatten();
@@ -256,7 +268,11 @@ pub(super) fn announce(
         })
     };
     let news = auto.problems.values().any(Problem::is_new)
-        || auto.questions.values().any(|told| due(told.as_ref()));
+        || auto.questions.values().any(|told| due(told.as_ref()))
+        || auto
+            .settings
+            .as_ref()
+            .is_some_and(|news| due(news.told_on.as_ref()));
     if !news {
         return None;
     }
@@ -284,13 +300,26 @@ pub(super) fn announce(
     if auto.questions.values().any(|told| due(told.as_ref())) {
         let count = auto.questions.len();
         lines.push(if ko {
-            format!("두 컴퓨터에서 서로 다르게 바뀐 Hive 지식이 {count}개 있어 사용자의 선택이 필요합니다. 지금은 두 내용 모두 안전하게 남아 있습니다. (에이전트: 사용자의 요청을 먼저 처리하고, 그 턴 끝에 `hive knowledge cloud conflicts --output json`을 실행해 나온 질문을 선택형으로 한 번 묻고 고른 답의 명령을 실행. 사용자 답 없이 고르기 금지)")
+            format!("두 컴퓨터에서 서로 다르게 바뀐 Hive 지식이나 설정이 {count}개 있어 사용자의 선택이 필요합니다. 지금은 두 내용 모두 안전하게 남아 있습니다. (에이전트: 사용자의 요청을 먼저 처리하고, 그 턴 끝에 `hive knowledge cloud conflicts --output json`을 실행해 나온 질문을 선택형으로 한 번 묻고 고른 답의 명령을 실행. 사용자 답 없이 고르기 금지)")
         } else {
-            format!("{count} pieces of Hive knowledge were changed differently on two computers and need the user's choice. Both versions are safe for now. (Agent: finish the user's request first; at the end of that turn run `hive knowledge cloud conflicts --output json`, ask its question once as a choice question, then run the command of the chosen answer. Never choose without the user.)")
+            format!("{count} pieces of Hive knowledge or settings were changed differently on two computers and need the user's choice. Both versions are safe for now. (Agent: finish the user's request first; at the end of that turn run `hive knowledge cloud conflicts --output json`, ask its question once as a choice question, then run the command of the chosen answer. Never choose without the user.)")
         });
         for told in auto.questions.values_mut() {
             *told = Some(today.to_owned());
         }
+    }
+    if let Some(news) = auto
+        .settings
+        .as_mut()
+        .filter(|news| due(news.told_on.as_ref()))
+    {
+        let count = news.count;
+        lines.push(if ko {
+            format!("다른 컴퓨터의 Hive 설정 {count}개를 이 컴퓨터에도 적용할 수 있습니다. 아직 바뀐 것은 없습니다. (에이전트: 사용자의 요청을 먼저 처리하고, 그 턴 끝에 `hive knowledge cloud settings --output json`을 실행해 나온 질문을 선택형으로 한 번 묻고 고른 답의 명령을 실행. 사용자 답 없이 적용 금지)")
+        } else {
+            format!("{count} Hive settings of another computer can be used here too. Nothing changed yet. (Agent: finish the user's request first; at the end of that turn run `hive knowledge cloud settings --output json`, ask its question once as a choice question, then run the command of the chosen answer. Never apply without the user.)")
+        });
+        news.told_on = Some(today.to_owned());
     }
     records.save_auto(&auto).ok()?;
     (!lines.is_empty()).then(|| {
@@ -308,6 +337,9 @@ pub(super) fn told(job: &Job<'_>) {
     let mut auto = job.records.auto();
     for problem in auto.problems.values_mut().filter(|problem| !problem.over) {
         problem.told_on = Some(job.today.clone());
+    }
+    if let Some(news) = &mut auto.settings {
+        news.told_on = Some(job.today.clone());
     }
     let _ = job.records.save_auto(&auto);
 }

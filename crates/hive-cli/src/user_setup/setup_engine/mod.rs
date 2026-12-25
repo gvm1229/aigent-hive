@@ -37,6 +37,7 @@ mod layout;
 mod legacy;
 pub(in crate::user_setup) mod messages;
 mod recovery;
+pub(crate) mod shared_settings;
 mod terminal;
 mod update;
 mod update_summary;

@@ -76,7 +76,10 @@ fn sb43_a_single_computer_gets_a_new_copy() {
         let done = computer.choose(&results[0], 0);
         assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
         let database = computer.world.database(provider);
-        assert!(database.borrow().items.len() == 1, "its one fact went up");
+        assert!(
+            database.borrow().contents().knowledge == 1,
+            "its one fact went up"
+        );
         assert!(!copy_possible(computer.root.path()));
     }
 }
@@ -132,12 +135,12 @@ fn sb44_nothing_is_sent_while_a_conversion_waits() {
         (opened, ran)
     );
     let database = computer.world.database(CloudProvider::Neon);
-    assert_eq!(database.borrow().items.len(), 1);
+    assert_eq!(database.borrow().contents().knowledge, 1);
     // The user hears about it from the command only, not as news of every session.
     assert_eq!(computer.records().auto().problems.len(), 0);
     fs::remove_file(&marker).unwrap();
     assert_eq!(computer.run("background").exit_code, 0);
-    assert_eq!(database.borrow().items.len(), 2);
+    assert_eq!(database.borrow().contents().knowledge, 2);
 }
 
 /// SB-45: whatever stops the connection, the question ends well, the knowledge stays and the
@@ -200,6 +203,40 @@ fn sb46_a_connected_computer_is_neither_asked_nor_signed_out() {
     started.run("connect --provider neon");
     assert!(started.records().connecting().is_some());
     assert_eq!(cloud_copy_line(started.root.path()), None);
+}
+
+/// Settings of another computer that wait (OV170-283) and the question about a cloud copy never
+/// meet in one session, and neither is said while a conversion waits.
+#[test]
+fn a_session_start_brings_the_settings_news_or_the_question_never_both() {
+    use super::super::auto::session_start;
+    let mut one = Computer::new();
+    one.connect("neon");
+    let mut two = Computer::empty().sign_in_like(&one);
+    let root = two.root.path().to_owned();
+    // Not connected: the question, and no news.
+    assert!(session_start(&root).is_none() && cloud_copy_line(&root).is_some());
+    two.join("neon");
+    let setup = one.root.path().join(".hive/config/user-setup.yml");
+    let text = fs::read_to_string(&setup).unwrap();
+    assert!(text.contains("id: balanced"));
+    fs::write(&setup, text.replace("id: balanced", "id: strict")).unwrap();
+    one.run("sync");
+    two.run("background");
+    assert!(two.records().auto().settings.is_some(), "settings wait");
+    // The news alone, without starting this test program as a sync.
+    two.run("auto off");
+    let marker = pending(&two);
+    assert_eq!(session_start(&root), None);
+    assert_eq!(cloud_copy_line(&root), None);
+    for line in ["settings", "resolve --id x --answer cloud"] {
+        assert_eq!(two.run(line).code, "hive.cloud-update-unfinished", "{line}");
+    }
+    fs::remove_file(marker).unwrap();
+    let news = session_start(&root).expect("the news waited and was not lost");
+    assert!(news.contains("settings of another computer"), "{news}");
+    assert_eq!(cloud_copy_line(&root), None);
+    assert_eq!(session_start(&root), None, "said once");
 }
 
 /// SB-48: a newer Hive changed the database. The older one stops, says so, keeps working here

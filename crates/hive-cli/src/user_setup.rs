@@ -1084,6 +1084,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 }
 
 pub(crate) use claude_statusline::measurement_settings as claude_measurement_settings;
+pub(crate) use setup_engine::shared_settings;
 pub(crate) use setup_engine::{
     compact_result as setup_summary, summary_arguments as setup_output_arguments,
 };

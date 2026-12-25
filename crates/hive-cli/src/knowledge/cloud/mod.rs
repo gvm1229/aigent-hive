@@ -18,6 +18,7 @@
 //!
 //! `join` finds the copy of another computer, `computers` shows, adds and removes the computers
 //! that share it, and `local_only` asks about knowledge the others do not have (OV170-281).
+//! `settings` shares the settings that follow the user, after the user agreed (OV170-283).
 
 mod auto;
 mod command;
@@ -35,6 +36,7 @@ mod neon;
 mod official_cli;
 mod questions;
 mod record;
+mod settings;
 mod store;
 mod supabase;
 mod sync_run;

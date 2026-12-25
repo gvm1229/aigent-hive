@@ -978,6 +978,20 @@ pub(crate) fn before_usage_names(user_root: &Path) -> Result<Option<PathBuf>, St
         .map_err(|error| error.message().to_owned())
 }
 
+/// A verified copy of the user settings taken before settings of another computer replace some of
+/// them (OV170-283).
+pub(crate) fn before_shared_settings(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "shared-settings",
+                vec![PathBuf::from(".hive/config/user-setup.yml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
 /// A verified copy taken before Hive edits one host settings file after the user's approval.
 pub(crate) fn before_host_settings_change(
     user_root: &Path,
