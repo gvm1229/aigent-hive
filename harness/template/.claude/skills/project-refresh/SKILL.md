@@ -70,6 +70,9 @@ command backs the project up first and either finishes or puts every byte back.
 
 1. Run `hive project repair --target <project-root> --user-root <home> --output json`. It changes
    no project file. `hive.project-repair-none` means nothing is left to do.
+   `hive.project-repair-waits` means the user has uncommitted changes in the Hive files of
+   `data.files`: say once that the repair continues after they are committed. Never commit, stash
+   or undo them yourself, and go on with the user's work.
 2. For each entry of `data.files`, read the files named by `before` (before the upgrade),
    `incoming` (as this Hive writes it) and `current` (now). Never read or change files outside
    that list for this repair.

@@ -574,6 +574,9 @@ fn prepare_candidate(
     // Like a project with no base, only files whose bytes still equal that base take the new
     // bytes; every other file is the user's and keeps its bytes.
     let untrusted_base = base.as_ref().is_some_and(is_development_base);
+    // OV170-346: the base of an earlier test package is no merge base either. The same rule keeps
+    // a recorded or new local edit and still updates every file nobody changed.
+    let local_bytes_win = untrusted_base || base.as_ref().is_some_and(is_prior_package);
     if let Some(ledger) = base
         .as_ref()
         .filter(|ledger| ledger.product_version == env!("CARGO_PKG_VERSION"))
@@ -581,20 +584,11 @@ fn prepare_candidate(
     {
         ensure_not_newer_package(ledger)?;
         if is_prior_package(ledger) {
-            ensure_prior_package_unedited(target, ledger)?;
+            ensure_not_partly_written(target, ledger, &candidate.files)?;
         } else {
             authenticate_current_base(ledger, &candidate.files)?;
         }
     }
-    let candidate = match incoming {
-        Some(candidate) => candidate,
-        None => hive_render::project_upgrade_candidate_with_plugin_in(target, plugin)
-            .map_err(render_error)?,
-    };
-    let reviewed_files = review
-        .map(|request| request.validate(target, base.as_ref(), &candidate.files))
-        .transpose()?
-        .unwrap_or_default();
     // An untrusted development base names this product, while the harness record may still
     // name the release that wrote the project: the harness record is the source then.
     let source_version = match base.as_ref() {
@@ -622,9 +616,9 @@ fn prepare_candidate(
         .map(|(path, bytes)| (PathBuf::from(path), bytes.clone()))
         .collect();
     let previous_plugin_skills = match base.as_ref() {
-        // OV170-100: a development build wrote its provider record for this product with no
-        // package binding; like its base, it proves nothing: no Skill counts as plugin-covered.
-        Some(ledger) if untrusted_base => hive_render::skill_delivery::covered(
+        // OV170-100: a provider record of a development build, or of an earlier test package,
+        // that does not match its base proves nothing: no Skill counts as plugin-covered.
+        Some(ledger) if local_bytes_win => hive_render::skill_delivery::covered(
             provider_bytes.as_deref(),
             &provider_base,
             &ledger.product_version,
@@ -637,6 +631,27 @@ fn prepare_candidate(
         )
         .map_err(render_error)?,
     };
+    let recorded_plugin;
+    let plugin = if plugin.is_empty() && !previous_plugin_skills.is_empty() {
+        recorded_plugin = recorded_plugin_delivery(
+            target,
+            provider_bytes.as_deref(),
+            &previous_plugin_skills,
+            &candidate.files,
+        )?;
+        &recorded_plugin
+    } else {
+        plugin
+    };
+    let candidate = match incoming {
+        Some(candidate) => candidate,
+        None => hive_render::project_upgrade_candidate_with_plugin_in(target, plugin)
+            .map_err(render_error)?,
+    };
+    let reviewed_files = review
+        .map(|request| request.validate(target, base.as_ref(), &candidate.files))
+        .transpose()?
+        .unwrap_or_default();
     let mut paths = base_files.keys().cloned().collect::<BTreeSet<_>>();
     paths.extend(candidate.files.keys().cloned());
     let mut reports = Vec::new();
@@ -657,8 +672,15 @@ fn prepare_candidate(
                 "modified legacy projection cannot be upgraded without an authenticated base: {path}"
             )));
         }
+        // The host plugin provided this file, so its absence is no local deletion: it is merged
+        // as the unchanged base and takes the incoming bytes.
+        let restore_plugin_file = local.is_none()
+            && incoming.is_some()
+            && is_hive_skill_projection_path(Path::new(&path))
+            && skill_of(&path).is_some_and(|name| previous_plugin_skills.contains(name));
         let effective_base = if base.is_none()
-            || (untrusted_base
+            || (local_bytes_win
+                && !restore_plugin_file
                 && (local.is_some() || base_bytes.is_some())
                 && local.as_deref() != base_bytes)
         {
@@ -667,12 +689,6 @@ fn prepare_candidate(
         } else {
             base_bytes
         };
-        let restore_plugin_file = local.is_none()
-            && incoming.is_some()
-            && is_hive_skill_projection_path(Path::new(&path))
-            && Path::new(&path).components().nth(2).is_some_and(|name| {
-                previous_plugin_skills.contains(&name.as_os_str().to_string_lossy().into_owned())
-            });
         let merge_local = if restore_plugin_file {
             base_bytes
         } else {
@@ -831,6 +847,49 @@ fn prepare_candidate(
         changed_paths,
         plan_digest: sha256_digest(&canonical),
     })
+}
+
+/// OV170-346: a compact project left its Skills to the host plugin when it was set up, and a
+/// machine that cannot see the plugin must not change that shared choice by writing every Skill
+/// into the project. Its record stands in for the plugin: the Skills it names, or every Skill when
+/// it left none in the project, stay with the plugin. A full-layout project gets nothing here.
+fn recorded_plugin_delivery(
+    target: &Dir,
+    record: Option<&[u8]>,
+    provided: &BTreeSet<String>,
+    incoming: &BTreeMap<String, Vec<u8>>,
+) -> Result<hive_render::skill_delivery::VerifiedPlugins, UpdateError> {
+    let compact = read_full_optional(target, Path::new(hive_core::project_store::ANSWERS_PATH))?
+        .and_then(|bytes| serde_yaml::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|answers| answers["compact_layout"] == true);
+    let record = record
+        .and_then(|bytes| {
+            serde_json::from_slice::<hive_render::skill_delivery::SkillProviders>(bytes).ok()
+        })
+        .filter(|_| compact);
+    let Some((record, host)) = record.as_ref().and_then(|record| {
+        let host = record.provider.strip_prefix("aigent-hive:")?;
+        Some((record, host))
+    }) else {
+        return Ok(hive_render::skill_delivery::VerifiedPlugins::default());
+    };
+    let files = incoming
+        .iter()
+        .filter(|(path, _)| is_hive_skill_projection_path(Path::new(path)))
+        .filter(|(path, _)| {
+            record.local_skills.is_empty()
+                || skill_of(path).is_some_and(|name| provided.contains(name))
+        })
+        .map(|(path, bytes)| (path.clone(), bytes.clone()))
+        .collect();
+    Ok(hive_render::skill_delivery::VerifiedPlugins::for_host(
+        host, files,
+    ))
+}
+
+/// The Skill a `<host folder>/skills/<name>/...` path belongs to.
+fn skill_of(path: &str) -> Option<&str> {
+    path.split('/').nth(2)
 }
 
 /// One reported reason per changed path, in path order. A changed path without a reason is
@@ -1180,20 +1239,56 @@ fn ensure_not_newer_package(ledger: &BaseLedger) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// A prior-package base cannot be authenticated against frozen bytes, so it is used only when
-/// every Hive-managed file still equals it: the update then replaces unedited files and no
-/// local edit can be lost.
-fn ensure_prior_package_unedited(target: &Dir, ledger: &BaseLedger) -> Result<(), UpdateError> {
-    for entry in &ledger.files {
-        if read_mergeable(target, &entry.path)?.as_deref() != Some(entry.content.as_bytes()) {
-            return Err(UpdateError::Unsupported(format!(
-                "project Hive files were set up by {} and {} was edited locally; an earlier test package is not a merge base. Undo the local edit or set the project up again with this Hive",
-                ledger_package(ledger),
-                entry.path
-            )));
+/// OV170-346: the files that prove an upgrade wrote only part of the project and lost its record:
+/// they already hold the text this Hive writes while the installed record still names an earlier
+/// package's text. Any other difference is legitimate: an edit Hive recorded as a local override,
+/// an edit nobody recorded yet, or a file that is absent because a host plugin provides it or the
+/// user deleted it.
+fn partly_written(
+    target: &Dir,
+    ledger: &BaseLedger,
+    incoming: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<String>, UpdateError> {
+    let mut written = Vec::new();
+    for (path, state) in sync::file_states(target, ledger)? {
+        if state == sync::FileState::UnrecordedChange
+            && read_mergeable(target, &path)?.as_ref() == incoming.get(&path)
+        {
+            written.push(path);
         }
     }
-    Ok(())
+    Ok(written)
+}
+
+/// [`partly_written`] for a project nobody rendered yet. The render runs only when a file differs
+/// from the record without an explanation.
+fn partly_written_files(target: &Dir, ledger: &BaseLedger) -> Result<Vec<String>, UpdateError> {
+    if !sync::file_states(target, ledger)?
+        .iter()
+        .any(|(_, state)| *state == sync::FileState::UnrecordedChange)
+    {
+        return Ok(Vec::new());
+    }
+    let candidate = project_upgrade_candidate_in(target).map_err(render_error)?;
+    partly_written(target, ledger, &candidate.files)
+}
+
+/// An upgrade that stopped part-way and lost its record goes to `hive project repair`, which asks
+/// about the user's edits; every other project of an earlier package moves forward by itself.
+fn ensure_not_partly_written(
+    target: &Dir,
+    ledger: &BaseLedger,
+    incoming: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), UpdateError> {
+    let written = partly_written(target, ledger, incoming)?;
+    if written.is_empty() {
+        return Ok(());
+    }
+    Err(UpdateError::Unsupported(format!(
+        "an upgrade from {} stopped part-way: {} already hold(s) this Hive's text while the installed record does not; run hive project repair",
+        ledger_package(ledger),
+        written.join(", ")
+    )))
 }
 
 fn authenticate_current_base(
@@ -3640,6 +3735,7 @@ fn io_error(error: impl std::fmt::Display) -> UpdateError {
 
 #[cfg(test)]
 mod tests {
+    mod stall_tests;
     use super::*;
     use tempfile::tempdir;
 
@@ -4680,7 +4776,8 @@ mod tests {
             "no installed record names a file"
         );
 
-        // A record of an earlier test package that some files no longer match.
+        // OV170-346: a record of an earlier test package that a file no longer matches is a
+        // local edit, not a stopped upgrade.
         let entry = |path: &str| BaseFile {
             path: path.to_owned(),
             kind: "directive".to_owned(),
@@ -4689,11 +4786,6 @@ mod tests {
         };
         write_test_package_ledger(root, vec![entry(first), entry(second)]);
         fs::write(root.join(second), b"recorded\n").unwrap();
-        assert_eq!(
-            project_stall(root),
-            stall(StallReason::HalfApplied, &[first])
-        );
-        fs::write(root.join(first), b"recorded\n").unwrap();
         assert_eq!(project_stall(root), None);
     }
 
@@ -5904,10 +5996,10 @@ mod tests {
         }
         let input = tempfile::NamedTempFile::new().unwrap();
         fs::write(input.path(), serde_json::to_vec(&answers).unwrap()).unwrap();
-        let capabilities = fixture.join(if host == "codex" {
-            "capabilities-codex-omx.json"
-        } else {
-            "capabilities-claude-host-native.json"
+        let capabilities = fixture.join(match host {
+            "codex" => "capabilities-codex-omx.json",
+            "antigravity" => "capabilities-antigravity-absent.json",
+            _ => "capabilities-claude-host-native.json",
         });
         hive_render::execute_setup(&hive_render::SetupRequest {
             target: path,
@@ -6637,7 +6729,8 @@ mod tests {
         assert_eq!(sync::sync(&root).unwrap().code, "hive.project-sync-current");
         assert!(sync::check(&root).is_ok());
 
-        // A local edit cannot be merged against an unauthenticated test-package base.
+        // OV170-346: a local edit is no merge input against an unauthenticated test-package
+        // base, so its bytes stay whole and are recorded.
         mark_base_from_package(&root, &format!("{}-test.1", env!("CARGO_PKG_VERSION")));
         let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
         let skill = root.join(
@@ -6650,11 +6743,10 @@ mod tests {
         );
         let mut text = fs::read(&skill).unwrap();
         text.extend_from_slice(b"\nlocal team rule\n");
-        fs::write(&skill, text).unwrap();
+        fs::write(&skill, &text).unwrap();
         commit_all(&root);
-        let before = snapshot(&root);
-        assert!(sync::sync(&root).is_err());
-        assert_eq!(snapshot(&root), before);
+        sync::sync(&root).unwrap();
+        assert_eq!(fs::read(&skill).unwrap(), text);
     }
 
     /// OV170-238: numbered tests share the product version, so a project made by an earlier
