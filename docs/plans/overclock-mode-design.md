@@ -55,8 +55,8 @@ overclock은 "잠깐 동안 작업자 수 제한을 푸는 스위치". 평소 �
 | 항 | 종류 | overclock 켜진 상태 |
 | --- | --- | --- |
 | 상태의 허용 자리가 0(`wait-reset`, 소진, 주간 하한, 사용자 기준) | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
-| 사용량을 모름 | 측정 없음 | 예약 성공과 "사용량 미확인 상태" 표시, overclock은 계속(OV170-329, 2026-12-25 변경) |
-| 측정할 한도가 없는 계정(`hive.usage-structurally-unavailable`) 또는 다시 확인 필요(`hive.usage-policy-changed`) | 측정 없음 | 그대로 거부, overclock은 계속(OV170-311) |
+| 사용량 미확인 | 측정 없음 | 예약 성공과 "사용량 미확인 상태" 표시, overclock 유지(OV170-329, 2026-12-25 변경) |
+| 측정할 한도가 없는 계정(`hive.usage-structurally-unavailable`) 또는 다시 확인 필요(`hive.usage-policy-changed`) | 측정 없음 | 그대로 거부, overclock 유지(OV170-311) |
 | 자동 실행 허가 검사의 나머지 거부 코드 | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
 | 상태의 허용 자리가 1 이상(`small-only`·`defer-large`·`normal` 등의 숫자) | 속도 조절 숫자 상한 | 해제 |
 | 상수 3, 사용자 `max_slots`, OV170-187 설정 상한 | 숫자 상한 | 해제 |

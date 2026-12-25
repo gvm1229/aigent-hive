@@ -157,7 +157,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 | --- | --- | --- |
 | `spare`·`on-pace` | 여유·적정 | 모델별 상한 없음 |
 | `tight` | 이 속도면 초기화 전에 바닥(남은 0% 포함) | 그 모델의 새 예약 거부(`hive.slot-model-limit`). 사용자가 진행하라고 하면 `hive usage monitor continue --session <id>` 실행 뒤 그 한도의 초기화까지 허용(다 쓴 한도는 `--paid-ok` 필요). 아니면 미루거나 허용된 다음 단계의 모델로 예약 |
-| `unknown` | 읽지 못함(터미널 Claude, 읽지 못한 묶음, 길이 미상, 지난 초기화 시각) | 제한 없음(OV170-329). 모른다는 이유로 막지 않음 |
+| `unknown` | 읽지 못함(터미널 Claude, 읽지 못한 묶음, 길이 미상, 지난 초기화 시각) | 제한 없음(OV170-329) |
 
 - 터미널 Claude: `model_windows`에 모든 모델을 덮는 `unknown` 항목 하나(`scope: all-models`, `unreadable: not-readable-here`). "넉넉"으로 보는 경로 없음
 - 읽을 수 있는 환경에서 자기 한도가 없는 모델: 모델별 상한 없음(계정 한도의 판정만 적용). Codex 답에 한도별 묶음이 없을 때도 동일

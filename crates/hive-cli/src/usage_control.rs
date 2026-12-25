@@ -2202,24 +2202,9 @@ fn observe_usage(
         .ok()
         .and_then(|duration| i64::try_from(duration.as_secs()).ok());
     let snapshot = read_usage_snapshot(target, config, binding, account_digest, sampled_at);
-    // A measured value past the user's line stays valid until its reset (OV170-240). The user's
-    // newest reading from any screen answers for a session without its own (OV170-329).
     let (snapshot, held) = match snapshot {
         Ok(snapshot) => (Ok(snapshot), false),
-        Err(error) => {
-            let shared = user_reading::current(config, binding, &error, sampled_at);
-            match (
-                shared,
-                held::crossing(target, config, binding, &error, sampled_at),
-            ) {
-                (Some(shared), Some(kept)) if kept.measured_at > shared.measured_at => {
-                    (Ok(kept), true)
-                }
-                (Some(shared), _) => (Ok(shared), false),
-                (None, Some(kept)) => (Ok(kept), true),
-                (None, None) => (Err(error), false),
-            }
-        }
+        Err(error) => stand_in(target, config, binding, error, sampled_at),
     };
     let Ok(snapshot) = snapshot else {
         let error = snapshot.expect_err("the failed sensor result was matched");
@@ -2305,6 +2290,26 @@ fn observe_usage(
             core_snapshots
         },
         normalized: Some(snapshot),
+    }
+}
+
+/// What answers for a session without a current value of its own: the user's newest reading from
+/// any screen (OV170-329), or a value of this session past the user's line, which stays valid
+/// until its reset (OV170-240) and is marked `true`. The newer one wins.
+fn stand_in(
+    target: &PinnedTarget,
+    config: &InstalledUsageConfig,
+    binding: &SessionBinding,
+    error: usage::SensorError,
+    sampled_at: SystemTime,
+) -> (Result<usage::NormalizedSnapshot, usage::SensorError>, bool) {
+    let shared = user_reading::current(config, binding, &error, sampled_at);
+    let kept = held::crossing(target, config, binding, &error, sampled_at);
+    match (shared, kept) {
+        (Some(shared), Some(kept)) if kept.measured_at > shared.measured_at => (Ok(kept), true),
+        (Some(shared), _) => (Ok(shared), false),
+        (None, Some(kept)) => (Ok(kept), true),
+        (None, None) => (Err(error), false),
     }
 }
 
