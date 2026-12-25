@@ -57,6 +57,8 @@ pub(crate) const CONSUMED: &str = "hive.usage-permit-consumed";
 pub(crate) const UNKNOWN_AUTOMATIC: &str = "hive.usage-unknown-automatic";
 /// The user told this session to go ahead, or switched the automatic limit off (OV170-298).
 pub(crate) const USER_GO_AHEAD: &str = "hive.usage-user-go-ahead";
+/// The check ran but its answer cannot start automatic work; the reason names that answer.
+pub(crate) const CHECK_NOT_USABLE: &str = "hive.usage-check-not-usable";
 pub(crate) const PERMIT_UNKNOWN: &str = "hive.usage-permit-unknown";
 pub(crate) const PERMIT_USED: &str = "hive.usage-permit-used";
 pub(crate) const PERMIT_EXPIRED: &str = "hive.usage-permit-expired";
@@ -299,7 +301,7 @@ fn relay_refusal(
             bind_session(&parsed, "claude"),
         )
     };
-    let relayed = relay::read_snapshot(&target, &binding, SystemTime::now());
+    let relayed = super::session_relay(&target, request.user_root, &binding, SystemTime::now());
     match relay::slot_admission(false, &relayed, u8::MAX) {
         Ok(_) => Ok(()),
         Err(relay::SlotRefusal::SessionMismatch) => Err(refusal(
@@ -308,9 +310,25 @@ fn relay_refusal(
         )),
         Err(relay::SlotRefusal::RelayRequired) => Err(refusal(
             relay::RELAY_REQUIRED,
-            "this session has no usage measurement of its own yet, so automatic work starts nothing. The Hive plugin records one after a Claude response",
+            "this session has no current usage measurement, so automatic work starts nothing. The Hive plugin records one after a Claude response",
         )),
     }
+}
+
+/// A check that passed but cannot start automatic work, with its own words (OV170-318).
+fn unusable_refusal(result: &ActionResult) -> AdapterError {
+    refusal(
+        CHECK_NOT_USABLE,
+        format!(
+            "the usage check answered `{}` ({}), so automatic work starts nothing. Next: {}",
+            result.code,
+            result.message,
+            result
+                .next_action
+                .as_deref()
+                .unwrap_or("run `hive setup --scope user --section usage`, then check again"),
+        ),
+    )
 }
 
 fn unknown_refusal(result: &ActionResult) -> AdapterError {
@@ -564,10 +582,7 @@ fn usage_refusal(
             | "hive.usage-preflight-disabled"
             | "hive.usage-observation-warning"
     ) {
-        return Err(AdapterError::Safety(
-            "automatic dispatch requires a current usage check".to_owned(),
-        )
-        .into());
+        return Err(unusable_refusal(result).into());
     }
     if unmeasured && !goes_on && !unmeasurable {
         return Err(unknown_refusal(result).into());
@@ -712,18 +727,23 @@ fn disk_floor(request: &AutomaticRequest<'_>) -> Result<(), AdapterError> {
 static PERMIT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// The folder whose `.hive/runtime/` keeps the permits of automatic work started for `target`:
-/// the project itself, or the user root for the Hive source repository (`hive-source.json`),
-/// which never gets a `.hive` folder (OV170-235). The owner check names the target, so permits
+/// the project itself, or the user root for the Hive source repository (`hive-source.json`,
+/// OV170-235) and for a folder that is not a Hive project (OV170-318). Neither of those gets a
+/// `.hive` folder. The owner check names the target, so permits
 /// of several targets in one user root never mix.
 pub(super) fn permit_runtime(
     target: &Path,
     user_root: Option<&Path>,
 ) -> Result<PinnedTarget, AdapterError> {
     let inspected = PinnedTarget::open_usage(target)?;
-    if inspected
+    let source = inspected
         .read_optional(Path::new("hive-source.json"), 4096)?
-        .is_none()
-    {
+        .is_some();
+    let project = inspected
+        .read_optional(Path::new(super::CONFIG_PATH), super::MAX_CONFIG_BYTES)?
+        .is_some();
+    let set_up = user_root.is_some_and(|root| crate::usage_tools::load_config(root).is_some());
+    if !source && (project || !set_up) {
         return PinnedTarget::open(target);
     }
     let user_root = match user_root {
@@ -943,21 +963,22 @@ pub(crate) fn spend_hook_permit(
     session_id: &str,
     now: u64,
 ) -> bool {
-    let Some(project) = cwd
+    let project = cwd
         .ancestors()
         .take(64)
-        .find(|path| path.join(super::CONFIG_PATH).is_file())
-    else {
+        .find(|path| path.join(super::CONFIG_PATH).is_file());
+    let Ok(target) = PinnedTarget::open(project.unwrap_or(user_root)) else {
         return false;
     };
-    let Ok(target) = PinnedTarget::open(project) else {
+    // A folder that is not a Hive project keeps its permits and policy with the user (OV170-318).
+    let Ok(policy_folder) = PinnedTarget::open_usage(project.unwrap_or(cwd)) else {
         return false;
     };
-    let Ok(entries) = project.join(PERMITS).read_dir() else {
+    let Ok(entries) = project.unwrap_or(user_root).join(PERMITS).read_dir() else {
         return false;
     };
     let session = session_digest(host, session_id, 0);
-    let Some(policy) = read_effective_config(&target, Some(user_root), Some(host))
+    let Some(policy) = read_effective_config(&policy_folder, Some(user_root), Some(host))
         .ok()
         .and_then(|config| effective_policy_digest(&config).ok())
     else {
@@ -1036,7 +1057,13 @@ fn parse(arguments: &[String], consume: bool) -> Result<AuthorizeArguments, Adap
         host
     } else {
         let pinned = PinnedTarget::open_usage(&target)?;
-        read_effective_config(&pinned, user_root.as_deref(), None)?.primary_host
+        let host = read_effective_config(&pinned, user_root.as_deref(), None)?.primary_host;
+        if host == "unconfigured" {
+            return Err(AdapterError::Input(
+                "name the AI tool with --host outside a Hive project".to_owned(),
+            ));
+        }
+        host
     };
     Ok(AuthorizeArguments {
         target,
@@ -1088,6 +1115,7 @@ pub(crate) fn refusal_parts(error: &AdapterError) -> Option<(&'static str, Strin
 fn known_code(code: &str) -> Option<&'static str> {
     [
         UNKNOWN_AUTOMATIC,
+        CHECK_NOT_USABLE,
         exception::STRUCTURALLY_UNAVAILABLE,
         exception::STRUCTURAL_EXCEPTION,
         relay::RELAY_REQUIRED,
@@ -1108,6 +1136,24 @@ fn known_code(code: &str) -> Option<&'static str> {
     .find(|known| *known == code)
 }
 
+/// What to do after each refusal.
+fn next_step_for(code: &str) -> &'static str {
+    match code {
+        exception::STRUCTURALLY_UNAVAILABLE => exception::GRANT_STEPS,
+        relay::RELAY_REQUIRED => "check again with `hive usage authorize` after the next response; if the user says to go ahead, run the command in the message first",
+        relay::SESSION_MISMATCH => "check again with the session and process that relayed the value",
+        "hive.usage-auto-wait-reset"
+        | "hive.usage-auto-weekly-floor"
+        | "hive.usage-auto-threshold"
+        | EXHAUSTED
+        | UNKNOWN_AUTOMATIC => "tell the user the reason and ask once; after their go-ahead run the command in the message, then check again",
+        hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
+            "free disk space or find why it cannot be measured (`hive storage`), then check again"
+        }
+        _ => "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes",
+    }
+}
+
 fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
     let (code, reason) = refusal_parts(error)?;
 
@@ -1120,14 +1166,7 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
         message: reason,
         changed_paths: Vec::new(),
         evidence: Vec::new(),
-        next_action: Some(
-            if code == exception::STRUCTURALLY_UNAVAILABLE {
-                exception::GRANT_STEPS
-            } else {
-                "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes"
-            }
-            .to_owned(),
-        ),
+        next_action: Some(next_step_for(code).to_owned()),
         data: Some(json!({"started": false})),
     })
 }

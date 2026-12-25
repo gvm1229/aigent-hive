@@ -11,8 +11,10 @@ operation, read *Global policy and legacy compatibility* through *Intent rules*.
 Except for the Windows midway monitor, classify the target before any control. A valid installed project harness uses the global policy
 plus its registered project override. A Hive source workspace uses the installed global policy
 with an explicit `--host` and stores runtime state only under the user root. Every other folder,
-including one with only its own `AGENTS.md` or no files, is non-Hive: do not invoke threshold,
-session, status, or check, and create no runtime state. The global enabled state applies to every project.
+including one with only its own `AGENTS.md` or no files, is non-Hive: the global policy judges it
+(name `--host`), `check`, `status`, `session`, `authorize` and the user's go-ahead work there, and
+runtime state stays under the user root, never in the folder. Do not set a project threshold
+there. Without a global setup it is inactive. The global enabled state applies to every project.
 Project overrides may only raise the threshold: the active value is the maximum of
 global, registered-project, and installed-project compatibility thresholds. The global
 v2 `monitor_enabled=false` turns off every check and the background
