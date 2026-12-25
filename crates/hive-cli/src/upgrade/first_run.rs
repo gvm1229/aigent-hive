@@ -9,7 +9,9 @@
 //! is written only after everything succeeded; until then the `pending` marker makes the next
 //! command resume. Output is one short line on stderr, so JSON on stdout stays unchanged.
 use crate::project_upgrade::repair::{project_stall, report_line};
-use crate::project_upgrade::{first_run_project, needs_first_run, FirstRunProject};
+use crate::project_upgrade::{
+    first_run_project, mediation_tracked, needs_first_run, FirstRunProject,
+};
 use crate::user_install::pending_host::{self, Behind};
 use crate::user_setup::InterfaceLanguage;
 use serde_json::json;
@@ -931,6 +933,24 @@ fn skill_changes(project: &Path) -> Vec<String> {
         .collect()
 }
 
+/// OV170-313: converted projects whose mediation records Git already tracks.
+fn tracked_mediation_part(projects: &[PathBuf], ko: bool) -> Option<String> {
+    let names = projects
+        .iter()
+        .filter(|project| mediation_tracked(project))
+        .map(|project| project.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.is_empty() {
+        return None;
+    }
+    Some(if ko {
+        format!("{names}의 .hive/mediation/ 파일이 이미 Git에 추적 중이라 .gitignore로 숨겨지지 않음: 추적 해제 여부를 사용자에게 질문(Hive는 Git을 바꾸지 않음)")
+    } else {
+        format!("Git already tracks files under .hive/mediation/ in {names}, which .gitignore cannot hide: ask the user whether to untrack them (Hive changed nothing in Git)")
+    })
+}
+
 /// One part per converted project whose chosen Skills the rename table moved or dropped.
 fn skill_change_parts(outcome: &Outcome, ko: bool) -> Vec<String> {
     let mut parts = Vec::new();
@@ -1051,6 +1071,7 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
         });
     }
     parts.extend(skill_change_parts(outcome, ko));
+    parts.extend(tracked_mediation_part(&outcome.migrated, ko));
     if let Some(project) = outcome.remaining.first() {
         parts.push(if ko {
             format!(

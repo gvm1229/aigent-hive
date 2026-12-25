@@ -880,3 +880,121 @@ fn compiled_cli_retires_team_execution_multi_goal_and_run_when_a_016_project_upg
         );
     }
 }
+
+fn git(target: &Path, arguments: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(target)
+        .args(arguments)
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {arguments:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn predecessor_page(name: &str) -> Vec<u8> {
+    let path = root()
+        .join("tests/fixtures/project-predecessors/0.15.3/pages")
+        .join(name);
+    let text = String::from_utf8(fs::read(path).expect("predecessor page")).expect("UTF-8");
+    text.replace("\r\n", "\n").into_bytes()
+}
+
+const PAGES: [(&str, &str); 3] = [
+    (".hive/.gitignore", "gitignore"),
+    (".hive/README.md", "README.md"),
+    (".hive/team/roles/README.md", "team/roles/README.md"),
+];
+
+/// A 0.15.3 project in Git with the pages that release wrote.
+fn seed_0_15_3_repository(target: &Path) {
+    fs::create_dir_all(target).expect("consumer directory");
+    seed_historical_project(target, "0.15.3");
+    for (path, fixture) in PAGES {
+        fs::write(target.join(path), predecessor_page(fixture)).expect("old page");
+    }
+    git(target, &["init", "--quiet"]);
+    git(target, &["config", "user.name", "Hive test"]);
+    git(target, &["config", "user.email", "test@example.invalid"]);
+    git(target, &["config", "core.autocrlf", "false"]);
+}
+
+fn upgrade(target: &Path) -> Value {
+    let output = run_hive(&[
+        "project",
+        "upgrade",
+        "--target",
+        target.to_str().expect("target UTF-8"),
+        "--apply",
+        "--output",
+        "json",
+    ]);
+    require_success(&output, "upgrade");
+    serde_json::from_slice(&output.stdout).expect("upgrade result")
+}
+
+fn write_mediation_record(target: &Path) {
+    let record = target.join(".hive/mediation/inbox/worker/m-1.json");
+    fs::create_dir_all(record.parent().expect("inbox")).expect("inbox");
+    fs::write(record, "{}\n").expect("record");
+}
+
+#[test]
+fn upgrade_gives_a_0_15_3_project_the_current_pages_and_hides_mediation_records() {
+    let temporary = secure_tempdir();
+    let target = temporary.path().join("consumer");
+    seed_0_15_3_repository(&target);
+    write_mediation_record(&target);
+
+    let result = upgrade(&target);
+
+    let status = git(&target, &["status", "--porcelain", "--untracked-files=all"]);
+    assert!(!status.contains(".hive/mediation"), "{status}");
+    for (path, fixture) in PAGES {
+        let current = fs::read(root().join("harness/template").join(path)).expect("current page");
+        let written = fs::read(target.join(path)).expect("upgraded page");
+        assert_eq!(
+            String::from_utf8_lossy(&written),
+            String::from_utf8_lossy(&current).replace("\r\n", "\n"),
+            "{path} from {fixture}"
+        );
+    }
+    assert!(!result["message"]
+        .as_str()
+        .unwrap()
+        .contains("Git already tracks"));
+}
+
+#[test]
+fn upgrade_keeps_edited_pages_and_reports_tracked_mediation_records() {
+    let temporary = secure_tempdir();
+    let target = temporary.path().join("consumer");
+    seed_0_15_3_repository(&target);
+    let ignore = b"# mine\r\n/secret/\r\n/backups/\r\n";
+    fs::write(target.join(".hive/.gitignore"), ignore).expect("edited ignore");
+    let edited = b"# my own notes\n";
+    fs::write(target.join(".hive/README.md"), edited).expect("edited readme");
+    fs::write(target.join(".hive/team/roles/README.md"), edited).expect("edited roles");
+    write_mediation_record(&target);
+    git(&target, &["add", "--force", ".hive/mediation"]);
+    let index = git(&target, &["ls-files", "--stage"]);
+
+    let result = upgrade(&target);
+
+    let written = fs::read(target.join(".hive/.gitignore")).expect("ignore");
+    assert!(written.starts_with(ignore), "user lines stay first");
+    let written = String::from_utf8(written).expect("UTF-8");
+    assert!(written.contains("\r\n/mediation/\r\n"), "{written}");
+    assert_eq!(written.matches("/backups/").count(), 1);
+    assert_eq!(fs::read(target.join(".hive/README.md")).unwrap(), edited);
+    assert_eq!(
+        fs::read(target.join(".hive/team/roles/README.md")).unwrap(),
+        edited
+    );
+    assert_eq!(git(&target, &["ls-files", "--stage"]), index);
+    assert!(target
+        .join(".hive/mediation/inbox/worker/m-1.json")
+        .is_file());
+    let message = result["message"].as_str().expect("message");
+    assert!(message.contains("Git already tracks"), "{message}");
+}
