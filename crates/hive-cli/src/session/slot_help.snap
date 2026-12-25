@@ -22,9 +22,14 @@ USAGE:
         --outcome done|never-started|failed|cancelled [--pull-request <ref>]
     hive session slot release --target <dir> --host <host>
         --session-id <id> --generation <n> --slot <n>
+    hive session slot release --target <dir> --host <host>
+        --session-id <id> --process-id <pid> --generation <n> --slot <n>
+        --task <id> --outcome done|never-started|failed|cancelled
+        --worker-ended [--worker <id>] [--pull-request <ref>]
     hive session slot watch --target <dir> --host <host>
         --session-id <id> --generation <n> [--once] [--user-root <home>]
 
+Every release form also accepts --user-root <home>.
 Every form accepts --output json. <host> is codex, claude or antigravity.
 
 The record lives in the main checkout's .hive/runtime/orchestrator/ (in
@@ -39,7 +44,8 @@ defers a --hard task while tiers are lowered (an easy one gets the next
 lighter --difficulty), and gives a Claude model whose own limit is unknown
 at most 2 slots. The largest generation owns the record.
 takeover makes the next generation (--generation 0 when there is none);
-of two at the same time only one succeeds. Another live owner refuses it
+of two at the same time only one succeeds. The same session's takeover keeps
+overclock on; another session's ends it. Another live owner refuses it
 until --previous-owner-ended says the host session list shows it ended, or
 that the user moved command and the owner confirmed it stopped commanding.
 claim refuses a --model the last verified model table puts on tier 1:
@@ -49,7 +55,15 @@ returns a ticket once. confirm-launch, update and release need the ticket,
 and a ticket from an older generation changes nothing. A worker runs
 verify before its first edit and before opening its pull request, and
 stops without edits when it fails. release keeps the slot while the
-recorded worktree or branch remains. Finished tasks stay recorded without
+recorded worktree or branch remains. A done release with a pull request passes
+a kept local branch when, as of the last fetch, origin/develop or
+origin/main holds all its commits and origin has no branch of its name.
+A lost ticket: the owner releases that reservation by --slot and --task,
+of this or an older generation, then claims again. The record cannot see
+workers, so --worker-ended states that the host session list shows none
+running for it, and --worker names the recorded worker when there is one.
+never-started keeps its rules (no worker, worktree or branch).
+Finished tasks stay recorded without
 a time limit, so a late notice for one is ignored and the task never
 runs again; --retry starts a failed task once more, up to 3 runs. A task
 released as never-started ran nothing, so claim takes it again as it is.

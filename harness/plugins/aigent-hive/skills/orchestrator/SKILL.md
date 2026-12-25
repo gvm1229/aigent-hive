@@ -98,13 +98,13 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   run `verify` before their first edit and before the PR; on failure they stop without edits.
 - `claim` applies usage `auto`; for a refusal or lighter `difficulty` see
   [answers](references/worker-sessions.md#usage-answers). Report each, and the next reset.
-- Free a slot (`release`) only after merge or checked result, archived session, removed worktree and
-  branch. First read its report and `hive run auto-handoff show --target <checkout> --all`; pass on
-  what matters: a failed, skipped or unverified item keeps it unarchived until it passes or an open
-  issue or PR tracks it. Never relaunch a finished task; late notices get no tool calls. After a
-  merge the documentation worker goes first. In the Claude desktop app a turn started by an
-  automated event (worker notice) cannot start a session, and Remote Control hides the fallback
-  card. So in user-started turns start every ready task up to the cap; leave no slot for later.
+- Free a slot (`release`) only after merge or checked result, archived session, removed worktree and branch.
+  Lost ticket: [release](references/worker-sessions.md#lost-tickets). First read its report and `hive run
+  auto-handoff show --target <checkout> --all`; pass on what matters: a failed, skipped or unverified item
+  keeps it unarchived until it passes or an open issue or PR tracks it. Never relaunch a finished task; late
+  notices get no tool calls. After a merge the documentation worker goes first. In the Claude desktop app a
+  turn started by an automated event (worker notice) cannot start a session, and Remote Control hides the
+  fallback card. So in user-started turns start every ready task up to the cap; leave no slot for later.
 ## 6. Retries and documents
 One worker session does one task. Another task always starts in a new session, never a finished or
 idle one: a mix breaks context, branch and slot record. Revive a session only for its same task
