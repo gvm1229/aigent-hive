@@ -40,6 +40,7 @@ const LEGACY_DERIVED_INDEX_PATHS: [&str; 4] = [
     ".hive/index/.stale",
 ];
 const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
+mod pages;
 mod protection;
 mod reconfiguration;
 mod registry;
@@ -48,6 +49,7 @@ pub(crate) mod repair_notice;
 mod skill_merge;
 mod store;
 mod sync;
+pub(crate) use pages::mediation_tracked;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
 pub(crate) use registry::registration as project_registration;
 pub(crate) use sync::{
@@ -334,6 +336,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     });
     let mut result = result.unwrap_or_else(|error| failure(&error));
     if let Some([_, target]) = arguments.windows(2).find(|pair| pair[0] == "--target") {
+        if result.status == "success" && pages::mediation_tracked(Path::new(target)) {
+            result.message.push_str(pages::TRACKED_NOTICE);
+        }
         repair::point_to_repair(Path::new(target), &mut result);
     }
     emit(&result);
@@ -767,6 +772,12 @@ fn prepare_candidate(
             override_bytes,
         )? {
             change_reasons.insert(OVERRIDES_PATH.to_owned(), "project-override-ledger");
+        }
+    }
+    // OV170-313: Hive pages outside the merge base (`.hive/.gitignore` and two READMEs).
+    for (path, bytes) in pages::pending(target)? {
+        if insert_exact_if_changed(target, &mut final_files, path.to_owned(), bytes)? {
+            change_reasons.insert(path.to_owned(), "hive-page");
         }
     }
     let before_cleanup = final_files.keys().cloned().collect::<BTreeSet<_>>();
@@ -7492,6 +7503,32 @@ mod tests {
                 json!({"path":"b","reason":"project-base-ledger"})
             ]
         );
+    }
+
+    /// OV170-313: a rebuild (no base ledger) keeps existing files, so the Hive pages need
+    /// their own step or an old project stays without the `/mediation/` rule.
+    #[test]
+    fn a_rebuilt_project_gains_the_mediation_ignore_rule() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("old-without-base");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let cap = target_dir(&project);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        fs::write(project.join(".hive/.gitignore"), "/mine/\n").unwrap();
+        fs::remove_file(project.join(BASE_PATH)).unwrap();
+        commit_all(&project);
+        assert!(needs_first_run(&project));
+        let home = root.join("home");
+
+        let outcome = first_run_project(&project, &home, &home.join("hive-backups"));
+
+        assert!(matches!(outcome, FirstRunProject::Rebuilt), "{outcome:?}");
+        let ignore = fs::read_to_string(project.join(".hive/.gitignore")).unwrap();
+        assert!(ignore.starts_with("/mine/\n"), "{ignore}");
+        assert!(ignore.contains("\n/mediation/\n"), "{ignore}");
     }
 
     // #407 결함 8 재현 (시작)

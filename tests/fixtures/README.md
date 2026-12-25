@@ -13,3 +13,4 @@ Live setup/render test는 `tests/work/`의 disposable directory에서 실행.
 - `release/`: migration·platform signer·versioned release fixture
 - `native-orchestration/`: host capability fixture
 - `managed-blocks/`: 공개 실행 파일이 쓴 Hive 사용자 지침 블록과 앞뒤 사용자 글
+- `project-predecessors/0.15.3/pages/`: 태그 `v0.15.3`의 `.hive/.gitignore`·`README.md`·`team/roles/README.md` 바이트(OV170-313)
