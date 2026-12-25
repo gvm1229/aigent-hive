@@ -589,7 +589,9 @@ mkdir after"
         ] {
             assert_eq!(paths(command), none, "{command}");
         }
-        // Absolute paths after an unknown `cd` are still checked.
+        // Absolute paths after an unknown `cd` are still checked. `/home/u/x` is absolute only on
+        // Unix; on Windows it has no drive, so it stays relative to the unknown folder.
+        #[cfg(not(windows))]
         assert_eq!(
             paths("cd $TMPDIR && touch /home/u/x"),
             vec![PathBuf::from("/home/u/x")]
