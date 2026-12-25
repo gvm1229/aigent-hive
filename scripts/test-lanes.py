@@ -12,6 +12,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -35,6 +36,7 @@ CLASSIFIER = ROOT / "scripts" / "ci" / "classify-changes.py"
 RELATED_JOBS = 4
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from scripts import isolated_home
 from scripts.test_artifacts import ArtifactError, Run
 
 
@@ -411,6 +413,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     exit_code = 2
     related: dict[str, Any] | None = None
     failures: list[str] = []
+    watch: isolated_home.Watch | None = None
+    disposable: tempfile.TemporaryDirectory[str] | None = None
+    original = dict(os.environ)
     try:
         validate_manifest(lanes)
         if parsed.list:
@@ -425,6 +430,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
             return 0
         if parsed.jobs is not None and parsed.jobs < 0:
             raise LaneError("--jobs needs a positive number")
+        # No test inherits the real user folder, and a change there fails the run (OV170-323).
+        watch = isolated_home.Watch()
+        disposable = tempfile.TemporaryDirectory(prefix="hive-test-home-", ignore_cleanup_errors=True)
+        isolated_home.enter(Path(disposable.name))
         if parsed.related:
             if parsed.shard:
                 raise LaneError("--related runs all related tests; drop --shard")
@@ -482,12 +491,23 @@ def main(arguments: Sequence[str] | None = None) -> int:
             else:
                 report_run.data["timing_record_limit"] = "external timing file remains outside source evidence"
         exit_code = 2 if failures else 0
-    except (ArtifactError, LaneError) as error:
+    except (ArtifactError, LaneError, isolated_home.IsolationError) as error:
         failures.append(str(error))
         print(f"test-lanes: {error}", file=sys.stderr)
     except KeyboardInterrupt:
         exit_code = 130
     finally:
+        os.environ.clear()
+        os.environ.update(original)
+        if disposable is not None:
+            disposable.cleanup()
+        try:
+            if watch is not None:
+                watch.verify()
+        except isolated_home.IsolationError as error:
+            failures.append(str(error))
+            exit_code = exit_code or 2
+            print(f"test-lanes: {error}", file=sys.stderr)
         if report_run is not None:
             report_run.data["lanes"] = reports
             report_run.finish(

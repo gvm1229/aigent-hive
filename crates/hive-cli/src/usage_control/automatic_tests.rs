@@ -511,3 +511,73 @@ fn ug_5_every_kind_passes_on_the_users_word() {
     crate::user_setup::set_usage_switches(fixture.user.path(), None, Some(false)).unwrap();
     assert!(authorize(&fixture, AutomaticKind::Slot, "work-1").is_ok());
 }
+
+/// OV170-318: a folder that is not a Hive project is judged by the user-wide threshold, the
+/// user's word lets work start there, and nothing is written into the folder.
+#[test]
+fn a_folder_that_is_not_a_project_follows_the_user_setup() {
+    let fixture = fixture(None);
+    let folder = tempfile::tempdir().unwrap();
+    let user = fixture.user.path().to_path_buf();
+    let mut asked = request(&fixture, &user, AutomaticKind::Subagent, "work-1", 1);
+    asked.target = folder.path();
+    let relayed = |used| {
+        let answer = super::super::relay_answer_for_test(
+            folder.path(),
+            &user,
+            SESSION,
+            1,
+            (used, 10),
+            now(),
+        );
+        assert_eq!(
+            answer.code, "hive.usage-relay-recorded",
+            "{}",
+            answer.message
+        );
+    };
+    relayed(90);
+    assert_eq!(
+        refusal_code(authorize_automatic_dispatch(&asked, |_| Ok(()))),
+        "hive.usage-auto-threshold"
+    );
+    crate::usage_monitor::reminder::continue_for_test(&user, SESSION, false, now());
+    let passed = authorize_automatic_dispatch(&asked, |_| Ok(())).unwrap();
+    assert_eq!(passed.spend().unwrap().usage_code, USER_GO_AHEAD);
+    assert!(!folder.path().join(".hive").exists());
+}
+
+/// OV170-318: a value the session sent from another folder counts for the folder the work is
+/// for.
+#[test]
+fn a_session_value_from_another_folder_counts() {
+    let fixture = fixture(None);
+    let elsewhere = tempfile::tempdir().unwrap();
+    assert_eq!(
+        refusal_code(authorize(&fixture, AutomaticKind::Slot, "work-1")),
+        relay::RELAY_REQUIRED
+    );
+    super::super::relay_answer_for_test(
+        elsewhere.path(),
+        fixture.user.path(),
+        SESSION,
+        1,
+        (10, 10),
+        now(),
+    );
+    assert!(authorize(&fixture, AutomaticKind::Slot, "work-1")
+        .unwrap()
+        .permit
+        .is_some());
+}
+
+/// OV170-318: a check that cannot start automatic work says which answer it got and what next.
+#[test]
+fn an_unusable_check_names_its_reason_and_next_step() {
+    let refused = unusable_refusal(&super::super::inactive_target_result("CheckUsage"));
+    let (code, reason) = refusal_parts(&refused).unwrap();
+    assert_eq!(code, CHECK_NOT_USABLE);
+    assert!(reason.contains("hive.usage-not-configured"), "{reason}");
+    assert!(reason.contains("not a Hive project"), "{reason}");
+    assert!(reason.contains("Next: "), "{reason}");
+}

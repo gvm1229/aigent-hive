@@ -115,6 +115,8 @@ jobs:
             "aigent-hive@$PACKAGE_VERSION"
           binary="$install_root/node_modules/@aigent-hive/$PLATFORM_PACKAGE/bin/$EXECUTABLE"
           test -f "$binary"
+          # Isolated checks also pass with an unpublished build, so ask the file (OV170-323).
+          grep -aq 'aigent-hive-build-mark:published' "$binary"
           printf 'HIVE_BIN=%s\n' "$binary" >>"$GITHUB_ENV"
       - name: Qualify interactive setup using the exact public binary
         # version-pin-allowed: terminal scenarios target the 0.14 setup protocol.

@@ -25,6 +25,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("RefinePrompt", "요청 다듬기 처리 완료", "Request refinement processed"),
     ("ResumeWork", "저장된 작업 재개 처리 완료", "Saved work resume processed"),
     ("UnknownAction", "명령 처리", "Command processing"),
+    ("ProtectRealUserFolder", "실제 사용자 폴더 보호", "Real user folder protection"),
     ("ValidateHiveUser", "사용자 설치 확인 완료", "User installation checked"),
 
     ("InspectInstallation", "Hive 설치 상태 확인 완료", "Hive installation inspected"),

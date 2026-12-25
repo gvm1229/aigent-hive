@@ -45,6 +45,7 @@ mod orchestration;
 mod policy;
 mod project_catalog;
 mod project_upgrade;
+mod real_home_guard;
 mod report;
 mod role;
 mod roster;
@@ -305,6 +306,12 @@ fn main() -> ExitCode {
     match user_root {
         Ok(corrected) => user_root_argument::emit_notices(&corrected),
         Err(message) => return human_output::error(&message),
+    }
+    // OV170-323: a build that was not published never changes the real user folder.
+    match real_home_guard::check(&arguments) {
+        real_home_guard::Access::Open => {}
+        real_home_guard::Access::ReadOnly => return dispatch(arguments),
+        real_home_guard::Access::Refused(refusal) => return real_home_guard::refuse(&refusal),
     }
     if arguments == ["__setup-apply-worker"] {
         return user_setup::run_apply_worker();
@@ -2540,6 +2547,9 @@ fn doctor() -> Result<(), String> {
     // Release and install checks match this exact identity line; JSON stays one document.
     if !human_output::machine() {
         println!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
+        if !real_home_guard::PUBLISHED {
+            println!("{}", real_home_guard::unpublished_line());
+        }
     }
     // Read-only: the installed usage monitor copy and whether it matches this program.
     let monitor = user_install::resolve_user_root_path().map_or_else(
@@ -2612,6 +2622,7 @@ fn doctor() -> Result<(), String> {
         data: Some(
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
             "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
+            "published_build":real_home_guard::PUBLISHED,"build_kind":real_home_guard::build_kind(),
             "usage_monitor":monitor,"usage_tools":tools,"pending_host_refresh":skipped,
             "unfinished_update":behind.iter().map(|entry| serde_json::json!({
                 "host":entry.host.as_str(),"installed_version":entry.installed,

@@ -300,6 +300,15 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "every choice about money, security, an irreversible step or an approval-required action",
             "Take a safe provisional path if one exists, and keep doing everything that does not depend on the answer",
             "**A serious blocker: ask now.** Only a blocker that stops all later work counts.",
+            # OV170-327: self-check before a question, and one approval covers its repeats.
+            "**Check yourself right before every question.**",
+            "The question tool halts the whole session until the user answers, so mid-stage call it for nothing else.",
+            "it is a decision, not a question: decide and log it",
+            "never makes money, security, irreversible steps or product direction yours to decide",
+            "**An approval covers its repeats:**",
+            "for the same purpose, on the same target, at equal or lower risk",
+            "Ask again when the action, target or risk changes.",
+            "approve per version, such as a stable release, is never a repeat",
             # Four-part decision log that survives compaction, with a place on every host.
             "four things: the question, the options, the option chosen and why",
             "the scratchpad folder Claude Code names, the conversation's artifact folder in Antigravity, or, in "
@@ -755,12 +764,17 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             '"not yet" wins over "check first", and either one wins over yes',
             "Red means yes and nothing else",
             "Never answer yes from memory or a guess",
-            "# 🔴 Yes, you can turn off the PC now 🔴",
-            "# 🟡 Do not turn off the PC yet 🟡",
-            "# 🟡 Check this before you turn off the PC 🟡",
+            "# 🔴 <yes: the PC can be turned off now> 🔴",
+            "# 🟡 <not yet: keep the PC on> 🟡",
+            "# 🟡 <check first, then turn off the PC> 🟡",
+            # OV170-322: the handoff and the notice use the user's language; no English banner to copy.
+            "Write the handoff text and the pointer's `--summary` and `--next` in the user's language",
+            "Write this whole notice, banner included, in the user's language",
+            "replace it with one short sentence in the user's language and never print it as it stands",
         ):
             self.assertIn(rule, flat)
         self.assertNotIn("It is the last item of the reply", flat)
+        self.assertNotRegex(flat, r"# [🔴🟡] [^<]")
         text = body.decode("utf-8")
         headings = [line for line in text.splitlines() if line.startswith("## ")]
         self.assertTrue(headings[-2].startswith("## 8."))

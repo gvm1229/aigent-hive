@@ -9,6 +9,7 @@ use crate::usage_tools::reading::{Limit, ToolReading};
 use crate::user_setup::{SelectedHost, UsageMonitorPreferences};
 use hive_core::usage_policy::auto::{
     AutoBlock, AutoDecision, AutoState, AutoWindow, Cadence, Pace, WindowEvaluation,
+    DEFAULT_AUTO_SETTINGS,
 };
 use hive_core::usage_policy::UNKNOWN_RESET_UNIX_SECONDS;
 
@@ -71,6 +72,7 @@ fn deciding(decision: &AutoDecision) -> Option<(AutoState, &WindowEvaluation)> {
             .min_by(|one, other| one.left.total_cmp(&other.left))
     };
     let named = |name: &str| lowest(&|window| window.name == name);
+    let large = f64::from(DEFAULT_AUTO_SETTINGS.large_task_floor.get()) / 100.0;
     let state = match &decision.block {
         Some(AutoBlock::Exhausted { window, .. }) => {
             return Some((AutoState::WaitReset, named(window)?))
@@ -82,6 +84,14 @@ fn deciding(decision: &AutoDecision) -> Option<(AutoState, &WindowEvaluation)> {
             if matches!(decision.state, AutoState::LargeNow | AutoState::Normal) =>
         {
             return Some((AutoState::SmallOnly, named(window)?))
+        }
+        // "Large work now" rests on the short limit, so a longer one with too little left for
+        // large work takes it back (OV170-318).
+        _ if decision.state == AutoState::LargeNow
+            && lowest(&|window| window.cadence != Cadence::Short)
+                .is_some_and(|window| window.left < large) =>
+        {
+            AutoState::Normal
         }
         _ => decision.state,
     };
@@ -95,10 +105,9 @@ fn deciding(decision: &AutoDecision) -> Option<(AutoState, &WindowEvaluation)> {
                     && window.resets_at_unix_seconds == wait.until_unix_seconds
             })
         }),
-        AutoState::LargeNow | AutoState::SmallOnly => {
-            lowest(&|window| window.cadence == Cadence::Short)
-        }
-        AutoState::Normal => lowest(&|window| window.cadence != Cadence::Short),
+        // The tighter limit speaks, short or long.
+        AutoState::LargeNow | AutoState::Normal => lowest(&|_| true),
+        AutoState::SmallOnly => lowest(&|window| window.cadence == Cadence::Short),
     }?;
     Some((state, window))
 }
