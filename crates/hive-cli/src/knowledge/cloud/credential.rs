@@ -57,7 +57,9 @@ pub(super) fn new_password() -> Result<String, CloudError> {
 /// Why the store could not answer. It never carries the key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CredentialError {
-    /// This computer has no usable credential store.
+    /// This computer has no usable credential store. macOS always has a keychain, so only the
+    /// Windows and Linux stores build this; without the attribute the macOS lint run fails.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Unavailable,
     /// The store refused, or stayed locked.
     Refused,

@@ -132,6 +132,9 @@ pub enum CloudDecision {
     KeepLocal,
     /// The cloud side wins; a path the cloud does not have is removed here.
     UseCloud,
+    /// Keep the text of both sides in one page. Only pages changed on both sides can do this;
+    /// for anything else the conflict stays open.
+    KeepBoth,
 }
 
 /// Choices that apply to a whole run.
@@ -244,7 +247,11 @@ pub fn plan_cloud(input: &CloudPlanInput<'_>) -> CloudPlan {
                     cloud: cloud.get(&path),
                 };
                 let hold = input.policy.hold_local_only || input.state.held.contains(&path);
-                sides.answered(sides.decide(hold), input.decisions.get(&path).copied())
+                sides.answered(
+                    sides.decide(hold),
+                    input.state.conflicts.contains_key(&path),
+                    input.decisions.get(&path).copied(),
+                )
             };
             (path, step)
         })
@@ -309,17 +316,19 @@ impl Sides<'_> {
         }
     }
 
-    /// Apply an answer, but only where the comparison really needs one.
-    fn answered(&self, step: CloudStep, decision: Option<CloudDecision>) -> CloudStep {
-        if !matches!(
+    /// Apply an answer, but only where the comparison really needs one. `asked` marks a saved
+    /// conflict: some of them look like a plain download and only fail when it is applied.
+    fn answered(&self, step: CloudStep, asked: bool, decision: Option<CloudDecision>) -> CloudStep {
+        let open = matches!(
             step,
             CloudStep::Merge { .. } | CloudStep::Conflict(_) | CloudStep::Hold
-        ) {
+        ) || (asked && step == CloudStep::Download);
+        if !open {
             return step;
         }
         let base_version = self.cloud_version();
         match decision {
-            None => step,
+            None | Some(CloudDecision::KeepBoth) => step,
             Some(CloudDecision::KeepLocal) if self.local.is_some() => {
                 CloudStep::Upload { base_version }
             }

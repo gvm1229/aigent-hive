@@ -2184,6 +2184,12 @@ fn usage_advice_line(hook: Hook, session: Option<&str>) -> Option<String> {
     crate::usage_tools::session_start_line(&user_root, host, session, crate::usage_tools::now())
 }
 
+/// News of the optional cloud copy. Also starts its sync in the background (OV170-275); without
+/// a connection this only looks for one file.
+fn cloud_line() -> Option<String> {
+    crate::knowledge::cloud_session_start(&crate::user_install::resolve_user_root_path().ok()?)
+}
+
 fn hook_line(
     target: &Path,
     result: &ProjectResult,
@@ -2198,6 +2204,7 @@ fn hook_line(
         usage_advice_line(hook, session),
         skipped_host_line(),
         host_version_line(),
+        cloud_line(),
     ]
     .into_iter()
     .flatten()
@@ -2239,16 +2246,23 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 Vec::new(),
                 json!({}),
             )),
-            Hook::Antigravity => println!("{{}}"),
+            Hook::Antigravity => match cloud_line() {
+                Some(line) => println!("{}", antigravity_session_start_output(&line)),
+                None => println!("{{}}"),
+            },
             // Codex has no workspace hook, so only this one can name a skipped or old host here.
             Hook::Codex => {
-                let lines = [skipped_host_line(), host_version_line()];
+                let lines = [skipped_host_line(), host_version_line(), cloud_line()];
                 let lines = lines.into_iter().flatten().collect::<Vec<_>>();
                 if !lines.is_empty() {
                     println!("{}", session_start_output(&lines.join("\n")));
                 }
             }
-            Hook::Claude => {}
+            Hook::Claude => {
+                if let Some(line) = cloud_line() {
+                    println!("{}", session_start_output(&line));
+                }
+            }
         }
         return ExitCode::SUCCESS;
     }

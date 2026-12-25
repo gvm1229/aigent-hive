@@ -1615,29 +1615,19 @@ fn configured_host(
         ));
         return Ok(result);
     }
-    if mode == UserMode::Apply
-        && has_open_transaction(&arguments).map_err(|error| error.message().to_owned())?
-    {
-        let (recovery_root, recovery_cap) = open_canonical_user_root(&arguments.user_root)
-            .map_err(|error| error.message().to_owned())?;
-        let recovery = UserArguments {
-            host: arguments.host,
-            mode: UserMode::Recover,
-            user_root: recovery_root,
-            root_cap: recovery_cap,
-            setup_override: None,
-        };
-        execute(UserOperation::Install, &recovery, &SystemCommandRunner)
-            .map_err(|error| error.message().to_owned())?;
-    }
+    // An apply ends an open transaction itself and then goes on (OV170-337).
     let result = execute(UserOperation::Install, &arguments, &SystemCommandRunner)
         .map_err(|error| error.message().to_owned())?;
-    // The setup result keeps only the changed paths of a host, so the rebuild is told here.
-    if result
-        .data
-        .as_ref()
-        .is_some_and(|data| data.get("record_recovery").is_some())
-    {
+    // The setup result keeps only the changed paths of a host, so a repair is told here.
+    if result.data.as_ref().is_some_and(|data| {
+        [
+            "record_recovery",
+            "user_edit_list_recovery",
+            INTERRUPTED_TRANSACTION,
+        ]
+        .iter()
+        .any(|field| data.get(field).is_some())
+    }) {
         eprintln!("{}", result.message);
     }
     Ok(result)
@@ -3394,25 +3384,36 @@ fn execute(
     arguments: &UserArguments,
     runner: &impl CommandRunner,
 ) -> Result<ActionResult, InstallError> {
+    let mut recovered = Vec::new();
+    // OV170-337: a damaged list of the user's changes is rebuilt before anything trusts it.
+    if matches!(arguments.mode, UserMode::Apply | UserMode::Recover) {
+        recovered.extend(
+            user_edits::list_repair::heal(&arguments.user_root, &arguments.root_cap)?
+                .map(record_recovery::Recovered::EditList),
+        );
+    }
     if arguments.mode == UserMode::Recover {
-        return recover(arguments, runner);
+        let mut result = recover(arguments, runner)?;
+        record_recovery::attach(&recovered, crate::human_output::language(), &mut result);
+        return Ok(result);
     }
     if arguments.mode == UserMode::Validate && has_open_transaction(arguments)? {
         return Err(InstallError::Conflict(
             "user installation has an unfinished transaction; recover it before validation".into(),
         ));
     }
-    let mut recovered = None;
+    let mut archived = None;
     // OV170-328: an apply first ends whatever an earlier run left half done.
     if arguments.mode == UserMode::Apply {
         if has_open_transaction(arguments)? {
-            recover(arguments, runner)?;
+            let ended = recover(arguments, runner)?;
+            archived = (ended.code == TRANSACTION_ARCHIVED).then_some(ended.message);
         }
-        recovered = end_interrupted_replacement(arguments)?.1;
+        recovered.extend(end_interrupted_replacement(arguments)?.1);
     }
     if arguments.mode == UserMode::DryRun
-        && !has_open_transaction(arguments)?
-        && claim_recovery::waiting(&arguments.root_cap, arguments.host)
+        && (has_open_transaction(arguments)?
+            || claim_recovery::waiting(&arguments.root_cap, arguments.host))
     {
         return recovery_dry_run(operation, arguments, runner, &INTERRUPTED_INSTALL);
     }
@@ -3425,7 +3426,7 @@ fn execute(
                 // An older copy set aside for a skipped host belongs to the rebuilt record too.
                 pending_host::restore(&arguments.user_root, selected_host(arguments.host))
                     .map_err(InstallError::Conflict)?;
-                recovered = record_recovery::heal(&arguments.user_root, arguments.host)?;
+                recovered.extend(record_recovery::heal(&arguments.user_root, arguments.host)?);
             }
             UserMode::Validate | UserMode::Recover => {}
         }
@@ -3469,9 +3470,18 @@ fn execute(
         None => result,
     };
     let language = crate::human_output::language();
-    record_recovery::attach(recovered.as_slice(), language, &mut result);
+    record_recovery::attach(&recovered, language, &mut result);
+    if let Some(message) = archived {
+        result.message = format!("{}. {message}", result.message.trim_end_matches('.'));
+        result.data.get_or_insert_with(|| json!({}))[INTERRUPTED_TRANSACTION] = json!(message);
+    }
     Ok(result)
 }
+
+/// The code of a recovery that set a transaction aside instead of undoing it.
+const TRANSACTION_ARCHIVED: &str = "hive.user-install-transaction-archived";
+/// The result field that says so after the install went on (OV170-337).
+const INTERRUPTED_TRANSACTION: &str = "interrupted_transaction";
 
 /// A repair that an apply makes before it plans the install.
 struct PlannedRecovery {
@@ -7095,8 +7105,14 @@ fn has_open_transaction(arguments: &UserArguments) -> Result<bool, InstallError>
 
 fn has_open_transaction_at(root: &Dir, host: UserHost) -> Result<bool, InstallError> {
     let journal = transaction_journal_relative(host);
-    settle_transaction_record_claim(root, &journal, TransactionRecord::Journal)?;
-    read_optional_regular(root, &journal, MAX_USER_FILE_BYTES).map(|journal| journal.is_some())
+    let read = settle_transaction_record_claim(root, &journal, TransactionRecord::Journal)
+        .and_then(|()| read_optional_regular(root, &journal, MAX_USER_FILE_BYTES));
+    match read {
+        Ok(journal) => Ok(journal.is_some()),
+        // Something that is no journal lies in its place: recovery sets it aside (OV170-337).
+        Err(InstallError::Conflict(_) | InstallError::Verification(_)) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 fn has_recoverable_dangling_codex_marketplace(
@@ -7106,7 +7122,8 @@ fn has_recoverable_dangling_codex_marketplace(
         return Ok(false);
     }
     let journal_relative = transaction_journal_relative(arguments.host);
-    let Some(journal) = read_transaction_journal(arguments, &journal_relative)? else {
+    // A damaged journal names no backup; the apply sets it aside.
+    let Ok(Some(journal)) = read_transaction_journal(arguments, &journal_relative) else {
         return Ok(false);
     };
     let backup_relative = PathBuf::from(journal.backup);
@@ -7185,7 +7202,16 @@ fn recover(
     let manifest_relative =
         PathBuf::from(format!(".hive/install/{}.json", arguments.host.as_str()));
     let journal_relative = transaction_journal_relative(arguments.host);
-    let journal = read_transaction_journal(arguments, &journal_relative)?;
+    let journal = match read_transaction_journal(arguments, &journal_relative) {
+        Ok(journal) => journal,
+        Err(InstallError::Internal(error)) => return Err(InstallError::Internal(error)),
+        // OV170-337: a journal that does not read names no backup, so nothing can be undone.
+        // What is on disk is settled as it is and the install goes on from there.
+        Err(error) => {
+            settle_interrupted_files(arguments)?;
+            return archive_unrecoverable_journal(arguments, &journal_relative, error.message());
+        }
+    };
     let backup_relative = if let Some(journal) = journal.as_ref() {
         PathBuf::from(&journal.backup)
     } else {
@@ -7206,19 +7232,26 @@ fn recover(
             .map(PathBuf::from)?
     };
     validate_relative(&backup_relative)?;
-    settle_transaction_record_claim(
+    let read = settle_transaction_record_claim(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
         TransactionRecord::BackupManifest,
-    )?;
-    let mut backup = match read_recovery_backup(arguments, &backup_relative, journal.as_ref()) {
+    )
+    .and_then(|()| read_recovery_backup(arguments, &backup_relative, journal.as_ref()))
+    .and_then(|backup| {
+        validate_host_recovery_preconditions(arguments, &backup)?;
+        Ok(backup)
+    });
+    let mut backup = match read {
         Ok(backup) => backup,
         // U6 (#407 defect 5): a journal whose backup record is missing or unusable can never be
         // compensated, so keeping it would stop every later update of this host at the same
         // place. It is set aside instead and the following update reconciles the host. While
         // the host program is unavailable its state cannot even be inspected, so the
         // transaction stays open with its host until then (OV170-085 B5).
-        Err(InstallError::Verification(reason)) if journal.is_some() => {
+        Err(InstallError::Verification(reason) | InstallError::Conflict(reason))
+            if journal.is_some() =>
+        {
             if runner.qualify(host_program(arguments.host)).is_err() {
                 return Err(InstallError::Verification(reason));
             }
@@ -7227,7 +7260,6 @@ fn recover(
         }
         Err(error) => return Err(error),
     };
-    validate_host_recovery_preconditions(arguments, &backup)?;
     let qualified = qualify_recovery_host(arguments, &backup, runner);
     if journal.is_none()
         && (!backup.host_mutations.is_empty() || backup.pending_host_transition.is_some())
@@ -7287,6 +7319,20 @@ fn recover(
         Ok(()) => {}
         // U6 (#407 defect 5, ADR-0031): the host changed after this transaction, so the strict
         // compensation cannot run and keeping the record would stop every later update here.
+        // An apply goes on from the files as they are (OV170-337); only an explicit recovery
+        // reports that it could not undo the transaction.
+        Err(InstallError::Conflict(reason))
+            if journal.is_some() && arguments.mode == UserMode::Apply =>
+        {
+            settle_interrupted_files(arguments)?;
+            return archive_unrestorable_transaction(
+                arguments,
+                &journal_relative,
+                &backup_relative,
+                &backup,
+                &reason,
+            );
+        }
         Err(InstallError::Conflict(reason)) => {
             return Err(archive_conflicted_transaction(
                 arguments,
@@ -7421,6 +7467,9 @@ fn end_interrupted_replacement(
 /// release may lie side by side even where no replacement was cut off.
 fn settle_interrupted_files(arguments: &UserArguments) -> Result<(), InstallError> {
     let (user_root, root) = (&arguments.user_root, &arguments.root_cap);
+    // A copy set aside for a skipped host would look like files the user deleted.
+    pending_host::restore(user_root, selected_host(arguments.host))
+        .map_err(InstallError::Conflict)?;
     claim_recovery::settle(user_root, root, arguments.host)?;
     record_recovery::heal_interrupted(user_root, arguments.host)?;
     user_edits::settle_host(root, arguments.host, true)
@@ -7460,7 +7509,7 @@ fn archive_unrestorable_transaction(
         reason,
     )?;
     Ok(ActionResult {
-        code: "hive.user-install-transaction-archived",
+        code: TRANSACTION_ARCHIVED,
         message,
         ..interrupted_install_settled(arguments)
     })
@@ -7473,30 +7522,72 @@ fn archive_unrecoverable_journal(
     journal_relative: &Path,
     reason: &str,
 ) -> Result<ActionResult, InstallError> {
-    let moved = backup::quarantine(&arguments.root_cap, journal_relative, "backup", reason)
-        .map_err(InstallError::Conflict)?
-        .ok_or_else(|| {
-            InstallError::Conflict("user transaction journal disappeared during recovery".into())
-        })?;
-    remove_owned_empty_dir(&arguments.root_cap, Path::new(".hive/install-transactions"))?;
+    let (moved, paths) = set_journal_aside(&arguments.root_cap, journal_relative, reason)?;
     let host = arguments.host.as_str();
     Ok(ActionResult {
         schema_version: 1,
         action: "RecoverHiveUser",
         status: "success",
         exit_code: 0,
-        code: "hive.user-install-transaction-archived",
+        code: TRANSACTION_ARCHIVED,
         message: format!(
             "the open {host} transaction could not be recovered ({reason}); its record was set \
              aside and the next update reconciles {host}"
         ),
-        changed_paths: vec![moved.path.clone(), moved.moved_to.clone()],
+        changed_paths: paths,
         evidence: Vec::new(),
         next_action: Some(format!(
             "run hive install --scope user --host {host} --validate --output json"
         )),
         data: Some(json!({"host": host, "set_aside": moved})),
     })
+}
+
+/// Moves whatever is in the journal's place to the quarantine: a file with a backup of its own,
+/// a folder, a link or a foreign claim folder as it is (OV170-337).
+fn set_journal_aside(
+    root: &Dir,
+    journal_relative: &Path,
+    reason: &str,
+) -> Result<(serde_json::Value, Vec<String>), InstallError> {
+    let folder = Path::new(".hive/install-transactions");
+    let claim = journal_relative.with_file_name(claim_name(journal_relative));
+    let other = |path: &Path| {
+        root.symlink_metadata(path)
+            .is_ok_and(|kind| path == claim || kind.file_type().is_symlink() || !kind.is_file())
+    };
+    if root
+        .symlink_metadata(folder)
+        .is_ok_and(|kind| kind.file_type().is_symlink() || !kind.is_dir())
+    {
+        let moved = claim_recovery::set_aside(root, folder)?;
+        return Ok((
+            json!({"path": portable(folder), "moved_to": moved.clone(), "reason": reason}),
+            vec![portable(folder), moved],
+        ));
+    }
+    let mut result = serde_json::Value::Null;
+    let mut paths = Vec::new();
+    for path in [journal_relative, claim.as_path()] {
+        if other(path) {
+            let moved = claim_recovery::set_aside(root, path)?;
+            result = json!({"path": portable(path), "moved_to": moved.clone(), "reason": reason});
+            paths.extend([portable(path), moved]);
+        }
+    }
+    if let Some(moved) = backup::quarantine(root, journal_relative, "backup", reason)
+        .map_err(InstallError::Conflict)?
+    {
+        paths.extend([moved.path.clone(), moved.moved_to.clone()]);
+        result = json!(moved);
+    }
+    if paths.is_empty() {
+        return Err(InstallError::Conflict(
+            "user transaction journal disappeared during recovery".into(),
+        ));
+    }
+    remove_owned_empty_dir(root, folder)?;
+    Ok((result, paths))
 }
 
 /// The file next to an archived transaction backup that holds the AI agent prompt.
@@ -18777,7 +18868,7 @@ mod tests {
                 .join(format!(".hive/install-transactions/{}.json", host.as_str()));
             assert!(journal.is_file());
             let before_recovery = runner.calls.lock().expect("calls").len();
-            let recovery_error = recover(&arguments, &runner)
+            let recovery_error = recover(&args(temporary.path(), host, UserMode::Recover), &runner)
                 .err()
                 .expect("recovery must preserve drift");
             assert!(matches!(recovery_error, InstallError::Conflict(_)));
@@ -19085,7 +19176,7 @@ mod tests {
             runner.seed_marketplace_only();
             let (archived, _) = archived_transaction(temporary.path(), host);
             let before_recovery = runner.calls.lock().expect("calls").len();
-            let recovery = recover(&arguments, &runner)
+            let recovery = recover(&args(temporary.path(), host, UserMode::Recover), &runner)
                 .err()
                 .expect("pending transition cannot be inferred");
             assert!(matches!(recovery, InstallError::Conflict(_)));
@@ -19112,14 +19203,14 @@ mod tests {
             );
             let arguments = args(temporary.path(), host, UserMode::Apply);
             execute(UserOperation::Install, &arguments, &runner).expect("install");
-            let error = recover(&arguments, &runner)
+            let error = recover(&args(temporary.path(), host, UserMode::Recover), &runner)
                 .err()
                 .expect("ambiguous inverse");
             assert!(matches!(error, InstallError::Internal(_)));
             assert_eq!(runner.external_state(), (true, false));
             let (archived, _) = archived_transaction(temporary.path(), host);
             let before_retry = runner.calls.lock().expect("calls").len();
-            let retry = recover(&arguments, &runner)
+            let retry = recover(&args(temporary.path(), host, UserMode::Recover), &runner)
                 .err()
                 .expect("pending inverse remains manual");
             assert!(matches!(retry, InstallError::Conflict(_)));
@@ -19494,9 +19585,12 @@ mod tests {
             .path()
             .join(".hive/install-transactions/codex.json")
             .is_file());
-        let retry = recover(&arguments, &runner)
-            .err()
-            .expect("pending inverse remains unresolved");
+        let retry = recover(
+            &args(temporary.path(), UserHost::Codex, UserMode::Recover),
+            &runner,
+        )
+        .err()
+        .expect("pending inverse remains unresolved");
         assert!(matches!(retry, InstallError::Conflict(_)));
     }
 
@@ -20612,6 +20706,410 @@ mod tests {
         assert_eq!(fs::read(root.join(marker)).unwrap(), note);
         assert_eq!(pending_host::pending(root).len(), 1);
         assert!(!claim.exists());
+    }
+
+    /// The ways a state file breaks (OV170-337): cut off, empty, not JSON, JSON of another
+    /// shape, gone, a folder in its place.
+    const STATE_DAMAGES: [&str; 8] = [
+        "cut", "empty", "not-json", "array", "schema", "fields", "missing", "folder",
+    ];
+
+    fn break_state(path: &Path, damage: &str) {
+        let bytes = fs::read(path).expect("state file");
+        let broken = match damage {
+            "cut" => bytes[..bytes.len() / 2].to_vec(),
+            "empty" => Vec::new(),
+            "not-json" => b"{{{ damaged \x00\xff".to_vec(),
+            "array" => b"[]".to_vec(),
+            "schema" => {
+                let mut value: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+                value["schema_version"] = json!(99);
+                serde_json::to_vec(&value).expect("JSON")
+            }
+            "fields" => {
+                br#"{"schema_version":1,"files":"x","hosts":7,"host":[],"backup":3}"#.to_vec()
+            }
+            _ => {
+                fs::remove_file(path).expect("state file is gone");
+                if damage == "folder" {
+                    fs::create_dir(path).expect("folder");
+                    fs::write(path.join("note.txt"), b"foreign").expect("foreign file");
+                }
+                return;
+            }
+        };
+        fs::write(path, broken).expect("break state");
+    }
+
+    fn settle_and_update(home: &Path, runner: &EveryHostRunner) -> ActionResult {
+        let result = apply_to(home, UserOperation::Update, &EVERY_HOST, runner);
+        assert_eq!(result.exit_code, 0, "{}", result.message);
+        result
+    }
+
+    /// Everything Hive's update compares: the installed files and the store of changes.
+    fn installed_and_kept(home: &Path) -> BTreeMap<String, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        for folder in [".hive/marketplaces", ".gemini", user_edits::FOLDER] {
+            files_below(home, &home.join(folder), &mut files);
+        }
+        files
+    }
+
+    /// A change of the user that was listed, a damaged list, then a release with new content
+    /// for that file: the change stays byte for byte and waits to be merged. `copies` false:
+    /// the saved copies are gone too, so only the installed files are left as evidence.
+    fn a_damaged_edit_list_loses_nothing(damage: &str, copies: bool) {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let runner = EveryHostRunner::new(home);
+        let skill = |host| home.join(plugin_file(host, PRODUCT_UPDATE));
+        let edited = EVERY_HOST.map(|host| append(&skill(host), &format!("mine {host:?}")));
+        let manifest = plugin_file(UserHost::Claude, ".claude-plugin/plugin.json");
+        let own_manifest = append(&home.join(&manifest), " ");
+        fs::write(home.join("my-file.txt"), b"not Hive's").expect("outside file");
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("list the changes");
+        let list = home.join(user_edits::RECORD);
+        // Before the release with new content, and again after it.
+        for round in 0..if damage == "empty" { 2 } else { 1 } {
+            break_state(&list, damage);
+            if !copies {
+                for entry in fs::read_dir(list.parent().unwrap()).unwrap().flatten() {
+                    if entry.path() != list {
+                        fs::remove_file(entry.path()).expect("copy is gone");
+                    }
+                }
+            }
+            let name = format!("{damage}, copies {copies}, round {round}");
+            let result = settle_and_update(home, &runner);
+            let data = result.data.expect("data");
+            let report = &data["user_edit_list_recovery"];
+            assert_eq!(
+                report["backup"].is_null(),
+                damage == "missing",
+                "{name}: {report}"
+            );
+            if let Some(backup) = report["backup"].as_str() {
+                assert!(home.join(backup).exists(), "{name}: {backup}");
+            }
+            let listed = user_edits::report(&root).expect("waiting changes");
+            let has = |host: UserHost, path: &str| {
+                let files = listed["files"].as_array().expect("files");
+                files
+                    .iter()
+                    .any(|file| file["host"] == host.as_str() && file["path"] == path)
+            };
+            for (host, bytes) in EVERY_HOST.iter().zip(&edited) {
+                assert_eq!(&fs::read(skill(*host)).expect("Skill"), bytes, "{name}");
+                assert!(
+                    has(*host, &plugin_file(*host, PRODUCT_UPDATE)),
+                    "{name}: {listed}"
+                );
+            }
+            if copies {
+                assert!(has(UserHost::Claude, &manifest), "{name}: {listed}");
+                assert_eq!(listed["count"], 4, "{name}: {listed}");
+                let digest = sha256_digest(&own_manifest);
+                let copy = format!("{}-plugin.json", &digest["sha256:".len()..][..16]);
+                let kept = fs::read(home.join(user_edits::FOLDER).join(copy)).expect("copy");
+                assert_eq!(kept, own_manifest, "{name}");
+            }
+            assert_eq!(fs::read(home.join("my-file.txt")).unwrap(), b"not Hive's");
+            let before = installed_and_kept(home);
+            let again = settle_and_update(home, &runner);
+            assert!(
+                again.data.expect("data")["user_edit_list_recovery"].is_null(),
+                "{name}"
+            );
+            assert!(
+                installed_and_kept(home) == before,
+                "{name}: a second run changes nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn a_damaged_edit_list_is_rebuilt_from_copies_and_files() {
+        for damage in STATE_DAMAGES {
+            a_damaged_edit_list_loses_nothing(damage, true);
+        }
+    }
+
+    #[test]
+    fn a_damaged_edit_list_without_copies_is_rebuilt_from_the_installed_files() {
+        for damage in ["cut", "empty", "folder"] {
+            a_damaged_edit_list_loses_nothing(damage, false);
+        }
+    }
+
+    /// The commands that only read see the change too, and write nothing.
+    #[test]
+    fn reading_over_a_damaged_edit_list_changes_nothing_and_never_plans_a_replacement() {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let runner = EveryHostRunner::new(home);
+        let path = plugin_file(UserHost::Claude, PRODUCT_UPDATE);
+        append(&home.join(&path), "mine");
+        settle_and_update(home, &runner);
+        fs::write(home.join(user_edits::RECORD), b"{").expect("damage");
+        let mut before = BTreeMap::new();
+        files_below(home, home, &mut before);
+        for mode in [UserMode::DryRun, UserMode::Validate] {
+            let result = execute(
+                UserOperation::Update,
+                &args(home, UserHost::Claude, mode),
+                &runner,
+            )
+            .unwrap_or_else(|error| panic!("{}", error.message()));
+            assert!(
+                !result.changed_paths.contains(&path),
+                "{:?}",
+                result.changed_paths
+            );
+        }
+        user_edits::host_copies::keep_at_session_start(home);
+        let notice = pending_host::notice(home, true).expect("notice");
+        assert!(notice.contains("hive update repair"), "{notice}");
+        let mut after = BTreeMap::new();
+        files_below(home, home, &mut after);
+        assert!(before == after, "a reading command wrote something");
+        // The command the notice names rebuilds the list and hands the file over.
+        let inspection = user_edits::repair::inspect(home).expect("repair");
+        let needed = user_edits::repair::materials(&inspection).expect("materials");
+        assert_eq!(needed.data.expect("data")["files"][0]["path"], path);
+    }
+
+    /// The list and the install record are damaged together.
+    #[test]
+    fn a_damaged_edit_list_beside_a_damaged_record_keeps_the_change() {
+        for (record, copies) in [("cut", true), ("missing", true), ("cut", false)] {
+            let temporary = installed_0_16_1_everywhere();
+            let home = temporary.path();
+            let runner = EveryHostRunner::new(home);
+            let path = plugin_file(UserHost::Codex, PRODUCT_UPDATE);
+            let bytes = append(&home.join(&path), "mine");
+            settle_and_update(home, &runner);
+            break_record(home, UserHost::Codex, record);
+            if copies {
+                fs::write(home.join(user_edits::RECORD), b"").expect("damage");
+            } else {
+                fs::remove_dir_all(home.join(user_edits::FOLDER)).expect("copies are gone");
+                fs::create_dir(home.join(user_edits::FOLDER)).expect("folder");
+                fs::write(home.join(user_edits::RECORD), b"").expect("damage");
+            }
+            settle_and_update(home, &runner);
+            assert_eq!(fs::read(home.join(&path)).expect("Skill"), bytes);
+            let root = open_user_root(home).expect("root");
+            let listed = user_edits::report(&root).expect("waiting");
+            assert_eq!(listed["count"], 1, "{record} {copies}: {listed}");
+            assert_eq!(listed["files"][0]["path"], path);
+        }
+    }
+
+    /// A journal nobody can read, with files of two releases and leftover claim folders.
+    #[test]
+    fn a_damaged_journal_is_set_aside_and_the_next_update_finishes() {
+        let clean = cleanly_updated();
+        let expected = host_files(clean.path());
+        for (index, path) in swapped_paths(clean.path()).iter().enumerate() {
+            // Every damage beside a replaced file, one beside the other kinds.
+            for damage in STATE_DAMAGES
+                .iter()
+                .filter(|damage| **damage != "missing" && (index == 0 || **damage == "cut"))
+            {
+                let temporary = installed_0_16_1_antigravity();
+                let root = temporary.path();
+                let runner = AntigravityRunner::new(root);
+                assert!(killed_update(root, &runner, path, 2));
+                let journal = root.join(transaction_journal_relative(UserHost::Antigravity));
+                break_state(&journal, damage);
+                for round in 0..2 {
+                    update_antigravity(root, &AntigravityRunner::new(root))
+                        .unwrap_or_else(|error| panic!("{path} {damage} {round}: {error}"));
+                    assert!(host_files(root) == expected, "{path} {damage} {round}");
+                }
+                assert!(!root.join(".hive/install-transactions").exists());
+                let mut kept = BTreeMap::new();
+                files_below(root, &root.join(".hive/quarantine"), &mut kept);
+                assert!(!kept.is_empty(), "{path} {damage}: the journal is kept");
+                let cap = open_user_root(root).expect("root");
+                assert_eq!(user_edits::report(&cap), None, "{path} {damage}");
+            }
+        }
+    }
+
+    /// The same through `hive install` for every host, with a change of the user, a damaged
+    /// record, and the explicit recovery.
+    #[test]
+    fn a_damaged_journal_never_blocks_an_install_or_a_recovery() {
+        for (record, recover_first) in [(None, false), (None, true), (Some("cut"), false)] {
+            let temporary = installed_0_16_1_everywhere();
+            let home = temporary.path();
+            let runner = EveryHostRunner::new(home);
+            let folder = home.join(".hive/install-transactions");
+            let mut edits = Vec::new();
+            for (host, damage) in EVERY_HOST.iter().zip(["cut", "empty", "folder"]) {
+                let journal = home.join(transaction_journal_relative(*host));
+                // A recovery removes the folder with its last journal.
+                fs::create_dir_all(&folder).expect("transactions");
+                fs::write(&journal, b"{\"schema_version\":1,\"host\":\"x\"}").expect("journal");
+                break_state(&journal, damage);
+                let path = home.join(plugin_file(*host, PRODUCT_UPDATE));
+                edits.push((path.clone(), append(&path, "mine")));
+                if let Some(record) = record {
+                    break_record(home, *host, record);
+                }
+                if recover_first {
+                    execute(
+                        UserOperation::Install,
+                        &args(home, *host, UserMode::Recover),
+                        &runner,
+                    )
+                    .unwrap_or_else(|error| panic!("{host:?}: {}", error.message()));
+                }
+            }
+            let result = apply_to(home, UserOperation::Install, &EVERY_HOST, &runner);
+            assert_eq!(result.exit_code, 0, "{}", result.message);
+            for (path, bytes) in &edits {
+                assert_eq!(&fs::read(path).expect("Skill"), bytes);
+            }
+            let root = open_user_root(home).expect("root");
+            assert_eq!(user_edits::report(&root).expect("waiting")["count"], 3);
+            assert!(!folder.exists());
+        }
+    }
+
+    /// The transactions folder itself is something else.
+    #[test]
+    fn a_file_in_place_of_the_transactions_folder_does_not_stop_an_install() {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        fs::write(home.join(".hive/install-transactions"), b"foreign").expect("file");
+        settle_and_update(home, &EveryHostRunner::new(home));
+        let mut kept = BTreeMap::new();
+        files_below(home, &home.join(".hive/quarantine"), &mut kept);
+        assert!(kept.values().any(|bytes| bytes == b"foreign"));
+    }
+
+    /// A damaged copy of the backup's own record is no dead end either.
+    #[test]
+    fn a_damaged_transaction_backup_is_no_dead_end() {
+        let clean = cleanly_updated();
+        let expected = host_files(clean.path());
+        let path = &swapped_paths(clean.path())[0];
+        for damage in STATE_DAMAGES {
+            let temporary = installed_0_16_1_antigravity();
+            let root = temporary.path();
+            assert!(killed_update(root, &AntigravityRunner::new(root), path, 2));
+            let journal: UserTransactionJournal = serde_json::from_slice(
+                &fs::read(root.join(transaction_journal_relative(UserHost::Antigravity))).unwrap(),
+            )
+            .unwrap();
+            break_state(&root.join(&journal.backup).join("manifest.json"), damage);
+            update_antigravity(root, &AntigravityRunner::new(root))
+                .unwrap_or_else(|error| panic!("{damage}: {error}"));
+            assert!(host_files(root) == expected, "{damage}");
+        }
+    }
+
+    /// The refresh of a skipped host still happens when the note about it is damaged.
+    #[test]
+    fn a_damaged_pending_refresh_is_done_again() {
+        use crate::user_setup::SelectedHost;
+        for damage in STATE_DAMAGES.iter().filter(|damage| **damage != "missing") {
+            let temporary = installed_0_16_1_everywhere();
+            let home = temporary.path();
+            let runner = EveryHostRunner::new(home);
+            let path = plugin_file(UserHost::Antigravity, PRODUCT_UPDATE);
+            let bytes = append(&home.join(&path), "mine");
+            assert!(pending_host::park(home, SelectedHost::Antigravity, "silent", "").unwrap());
+            pending_host::park(home, SelectedHost::Codex, "silent", "").unwrap();
+            let marker = home.join(pending_host::MARKER);
+            break_state(&marker, damage);
+            let hosts = |home: &Path| {
+                pending_host::pending(home)
+                    .into_iter()
+                    .map(|(host, _)| host.as_str())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(hosts(home), ["codex", "claude", "antigravity"], "{damage}");
+            // A refresh of one host keeps the others waiting, in a file that reads again.
+            let result = apply_to(home, UserOperation::Update, &[UserHost::Claude], &runner);
+            assert_eq!(result.exit_code, 0, "{damage}: {}", result.message);
+            assert_eq!(hosts(home), ["codex", "antigravity"], "{damage}");
+            serde_json::from_slice::<serde_json::Value>(&fs::read(&marker).unwrap()).unwrap();
+            let mut kept = BTreeMap::new();
+            files_below(home, &home.join(".hive/quarantine"), &mut kept);
+            assert_eq!(kept.len(), 1, "{damage}: {:?}", kept.keys());
+
+            pending_host::restore(home, SelectedHost::Antigravity).expect("restore");
+            settle_and_update(home, &runner);
+            assert!(!marker.exists(), "{damage}");
+            assert_eq!(
+                fs::read(home.join(&path)).expect("Skill"),
+                bytes,
+                "{damage}"
+            );
+            assert_record_owns(
+                home,
+                UserHost::Codex,
+                &plugin_file(UserHost::Codex, PRODUCT_UPDATE),
+                true,
+            );
+        }
+    }
+
+    /// Files that only describe the installation never stop it.
+    #[test]
+    fn other_damaged_state_never_stops_an_update() {
+        let version = env!("CARGO_PKG_VERSION");
+        let names = [
+            pending_host::PACKAGES.to_owned(),
+            crate::update_help::MARKER.to_owned(),
+            format!(".hive/migrations/{version}.done"),
+            format!(".hive/migrations/{version}.pending"),
+            format!(".hive/migrations/{version}.lock"),
+        ];
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let runner = EveryHostRunner::new(home);
+        settle_and_update(home, &runner);
+        for damage in STATE_DAMAGES {
+            for name in &names {
+                let path = home.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, br#"{"schema_version":1,"hosts":{}}"#).unwrap();
+                break_state(&path, damage);
+            }
+            settle_and_update(home, &runner);
+        }
+    }
+
+    /// OV170-337: the host's own state changed after an interrupted install. The first apply
+    /// sets that transaction aside, finishes and says where the kept backup is.
+    #[test]
+    fn the_first_apply_finishes_when_the_host_changed_after_an_interruption() {
+        for sabotage in [
+            HostSabotage::DriftBeforeSecondMutation,
+            HostSabotage::ForeignAfterFailedForward,
+        ] {
+            for host in [UserHost::Codex, UserHost::Claude] {
+                let temporary = tempdir().expect("tempdir");
+                let home = temporary.path();
+                let runner = StatefulHostRunner::new(home, sabotage);
+                let arguments = args(home, host, UserMode::Apply);
+                assert!(execute(UserOperation::Install, &arguments, &runner).is_err());
+                let (archived, _) = archived_transaction(home, host);
+                let result = execute(UserOperation::Install, &arguments, &runner)
+                    .unwrap_or_else(|error| panic!("{host:?}: {}", error.message()));
+                let data = result.data.expect("data");
+                let message = data["interrupted_transaction"].as_str().expect("message");
+                assert_archived_with_prompt(home, host, &archived, message);
+                let again = execute(UserOperation::Update, &arguments, &runner).expect("again");
+                assert!(again.data.expect("data")["interrupted_transaction"].is_null());
+            }
+        }
     }
 
     #[test]
