@@ -12,6 +12,7 @@
 //! asked for (ADR-0032).
 mod codex;
 mod hook;
+pub(crate) mod measured;
 mod notice;
 pub(crate) mod reading;
 mod session_start;
