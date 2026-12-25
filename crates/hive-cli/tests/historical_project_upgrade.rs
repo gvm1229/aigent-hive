@@ -1,3 +1,5 @@
+mod support;
+
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
@@ -22,14 +24,14 @@ fn secure_tempdir() -> TempDir {
 }
 
 fn run_hive(arguments: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(arguments)
         .output()
         .expect("run Hive binary")
 }
 
 fn run_hive_with_environment(arguments: &[&str], key: &str, value: &str) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(arguments)
         .env(key, value)
         .output()

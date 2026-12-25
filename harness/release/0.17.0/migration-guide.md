@@ -133,8 +133,9 @@ check in order.
     directly under the home folder.
   - Rule 2: in any other folder, ask the user once whether to use `<folder>/hive-workspace/` or
     to work directly. A folder with `.hive/` in it or above it is a project and is never asked.
-- Answers are saved in `~/.hive/config/folder-workspaces.toml` by
-  `hive workspace set --target <folder> workspace|direct|project`. Check one folder with
+- Answers are saved in `~/.hive/config/folder-workspaces.toml`. In Claude Code a Hive hook saves
+  the option the user picks in Hive's question, also when the shell is sandboxed; elsewhere
+  `hive workspace set --target <folder> workspace|direct|project` does. Check one folder with
   `hive workspace show --target <folder>`. Save an answer only after the user gave it.
 - Tidy the home folder only on request: `hive storage home` previews candidates and changes
   nothing. Moving needs the user's chosen names:

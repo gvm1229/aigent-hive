@@ -5066,9 +5066,9 @@ fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> S
                 .or_else(crate::browser::detect_default);
             let browser_name = crate::browser::preview_browser(detected.as_deref()).name;
             let _ = if ko {
-                writeln!(rules, "- 웹·localhost 미리 보기는 항상 {browser_name}에서 열기(기본 브라우저가 Chromium 계열이 아니거나 확인되지 않으면 Chrome). 호스트 앱의 내장 브라우저 기본값보다 우선.")
+                writeln!(rules, "- 웹·localhost 미리 보기는 항상 {browser_name}에서 열기(기본 브라우저가 비Chromium·미확인이면 Chrome). 앱 내장 브라우저 기본값보다 우선.")
             } else {
-                writeln!(rules, "- Always open web and localhost previews in {browser_name} (Chrome when the default browser is not Chromium based or unknown); this outranks the host app's built-in browser default.")
+                writeln!(rules, "- Always open web and localhost previews in {browser_name} (Chrome if the default is non-Chromium or unknown); this outranks the app's built-in browser default.")
             };
             if browser_name == "Whale" {
                 rules.push_str(if ko {
@@ -5081,9 +5081,9 @@ fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> S
     }
     if browser.reuse_active_tab {
         rules.push_str(if ko {
-            "- 사용자가 따로 말하지 않으면 이 세션이 이미 연 탭을 다시 쓰며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 세션이 연 탭이 없을 때만 새 탭. 변경: `hive setup --scope user --section tools`.\n"
+            "- 따로 말하지 않으면 이 세션이 연 탭을 다시 쓰며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 연 탭이 없을 때만 `navigate` 도구(없으면 OS 명령)로 그 브라우저에 첫 탭 열기. 변경: `hive setup --scope user --section tools`.\n"
         } else {
-            "- Unless the user says otherwise, reuse a tab this session already opened; this outranks a host browser Skill's new-tab instruction. Open a new tab only when the session has none. Change with `hive setup --scope user --section tools`.\n"
+            "- Unless told otherwise, reuse a tab this session already opened; this outranks a browser Skill's new-tab instruction. If none, open a first tab there with the `navigate` tool (else an OS command). Change with `hive setup --scope user --section tools`.\n"
         });
     }
     rules
@@ -13018,7 +13018,9 @@ mod tests {
         // Preview browser: default Chromium browser (Chrome fallback) and the session's own tab.
         assert!(english.contains("Always open web and localhost previews in Chrome"));
         assert!(english.contains("reuse a tab this session already opened"));
-        assert!(english.contains("Open a new tab only when the session has none"));
+        assert!(english.contains(
+            "If none, open a first tab there with the `navigate` tool (else an OS command)"
+        ));
         assert!(!english.contains("tab the user is viewing"));
         assert!(!english.contains("design bundle is off"));
         // Visual requests default to Aphrodite's design-curate with the HTML page first.
@@ -13032,8 +13034,10 @@ mod tests {
             .expect("whale guidance");
         assert!(whale.contains("미리 보기는 항상 Whale에서 열기"));
         assert!(whale.contains("Whale에서 Claude in Chrome이 연결되지 않으면 Chrome으로 안내"));
-        assert!(whale.contains("이 세션이 이미 연 탭을 다시 쓰며"));
-        assert!(whale.contains("세션이 연 탭이 없을 때만 새 탭"));
+        assert!(whale.contains("이 세션이 연 탭을 다시 쓰며"));
+        assert!(whale.contains(
+            "연 탭이 없을 때만 `navigate` 도구(없으면 OS 명령)로 그 브라우저에 첫 탭 열기"
+        ));
         assert!(!whale.contains("보고 있는 탭"));
         assert!(!whale.contains("지원 미검증"));
         assert!(whale.contains("`design.bundle: blank`"));

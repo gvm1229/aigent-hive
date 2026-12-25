@@ -12,7 +12,7 @@
     {
       "name": "wrap-up",
       "source_type": "built-in",
-      "content_digest": "sha256:f9b554d1c68e9d4aad4a04b6590be36f0958788b576a339d9bcbb9c077969420",
+      "content_digest": "sha256:1033a644e7ceceadc6cd8444048c4bf7d61389baa3ff1b1aab48a36dd56eaf17",
       "side_effect_class": "project-write",
       "capabilities": ["filesystem-read", "filesystem-write", "run-state", "shell"],
       "consent_digest": null,

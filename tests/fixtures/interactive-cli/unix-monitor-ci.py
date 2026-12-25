@@ -25,6 +25,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
+from scripts import isolated_home
 from scripts.test_artifacts import Run
 
 assert sys.argv[1:] in (["real"], ["stand-in"]), "usage: unix-monitor-ci.py real|stand-in"
@@ -32,7 +33,8 @@ real = sys.argv[1] == "real"
 mac = sys.platform == "darwin"
 assert sys.platform in ("linux", "darwin"), "macOS and Linux only"
 if real and not (os.environ.get("GITHUB_ACTIONS") == "true"
-                 and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"):
+                 and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                 and isolated_home.disposable_runner()):
     raise SystemExit("requires an isolated GitHub-hosted runner; personal installations excluded")
 if not real and mac:
     raise SystemExit("the stand-in service manager exists for Linux only (launchctl has a fixed path)")

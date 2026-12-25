@@ -677,7 +677,7 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         self.assertEqual(
             list(json.loads(manifest.read_text(encoding="utf-8"))["hooks"]),
-            ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolBatch", "Stop", "SessionEnd"],
+            ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolBatch", "Stop", "SessionEnd"],
         )
 
     def test_usage_monitor_hooks_stop_only_from_a_fresh_reading_and_can_be_turned_off(self) -> None:
@@ -808,6 +808,24 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         )
         self.assertEqual(hooks["PreToolUse"][1]["matcher"], "AskUserQuestion")
         self.assertEqual(hooks["PreToolUse"][2]["matcher"], "*")
+        # Documented exception (OV170-319): the answer to Hive's own rule 2 question.
+        self.assertEqual(
+            hooks["PostToolUse"],
+            [{"matcher": "AskUserQuestion", "hooks": [{
+                "type": "command",
+                "command": "hive workspace hook answer --stdin-json 2>/dev/null || true",
+                "timeout": 10,
+            }]}],
+        )
+        answer = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/answer.rs").read_text(encoding="utf-8")
+        # The agent writes the tool input, so an answer there never counts as the user's.
+        self.assertIn('input["tool_response"]["answers"]', answer)
+        for forbidden in (
+            '["tool_input"]["answers"]', "transcript_path", "permissionDecision", '"decision"',
+            "updatedToolOutput", "Command::new(", "std::fs",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, answer)
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
         self.assertIn("HIVE_WORKSPACE_GUARD", text)
         self.assertIn('"stop_hook_active"', text)

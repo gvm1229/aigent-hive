@@ -1769,12 +1769,16 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 .replace(Some(dashboard::auto_snapshot(None, code)));
             // The one place that asks an agent to relay usage (OV170-240).
             let next = if code == crate::usage_control::RELAY_REQUIRED {
-                crate::usage_control::RELAY_STEPS
+                crate::usage_control::relay_steps(
+                    session_id,
+                    process_id,
+                    arguments.user_root.as_deref(),
+                )
             } else {
-                "start nothing automatically; report the reason"
+                "start nothing automatically; report the reason".to_owned()
             };
             return stop(
-                refused(Action::Claim, code, reason.clone(), next),
+                refused(Action::Claim, code, reason.clone(), &next),
                 code,
                 &reason,
             );
