@@ -12,7 +12,7 @@ use super::{
 };
 use crate::user_install::{
     build_desired_user_files, lock_user_setup, open_canonical_user_root, pending_host,
-    resolve_user_root, InstallError, UserArguments, UserMode,
+    record_recovery, resolve_user_root, InstallError, UserArguments, UserMode,
 };
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use crate::{emit_action_result, ActionResult};
@@ -272,7 +272,14 @@ pub(in crate::user_install) fn inspect(user_root: &Path) -> Result<Inspection, I
         .map_err(|error| InstallError::Conflict(error.message().to_owned()))?
         .ok_or_else(|| InstallError::Conflict("Hive is not set up for this user yet".to_owned()))?;
     // A change made after the last update is listed before anything is compared.
-    settle(&user_root, &root).map_err(InstallError::Conflict)?;
+    let settled = settle(&user_root, &root).map_err(InstallError::Conflict)?;
+    if !settled.recovered.is_empty() {
+        let korean = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+        eprintln!(
+            "Aigent Hive: {}",
+            record_recovery::sentence(&settled.recovered, korean)
+        );
+    }
     let mut unfinished = pending_host::behind(&user_root)
         .into_iter()
         .map(|entry| entry.host.as_str().to_owned())
@@ -281,6 +288,8 @@ pub(in crate::user_install) fn inspect(user_root: &Path) -> Result<Inspection, I
                 .into_iter()
                 .map(|(host, _)| host.as_str().to_owned()),
         )
+        // Changes in the files an open app holds may not be listed yet (OV170-340).
+        .chain(settled.held.iter().map(|host| host.as_str().to_owned()))
         .collect::<BTreeSet<_>>();
     let mut incoming = BTreeMap::new();
     for host in super::HOSTS {
@@ -624,7 +633,7 @@ fn finish_host(
     installed.map_err(|error| {
         let mut before = before;
         match store(root, &mut before) {
-            Ok(()) => error,
+            Ok(_) => error,
             Err(second) => format!(
                 "{error}; the list of changed files was not restored: {}",
                 second.message()

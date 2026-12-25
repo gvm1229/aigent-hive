@@ -291,3 +291,83 @@ fn answers_name_the_model_family_of_their_per_model_limit() {
         assert!(answer["model_family"].is_string(), "{answer}");
     }
 }
+
+/// The built-in names as a verified table, with every `from` tier turned into `to`.
+fn table_with(from: u8, to: u8) -> ModelTable {
+    let mut table = ModelTable::parse(&fixture("table.toml")).unwrap();
+    table.hosts = KnownModels::of(None, None).built_in;
+    for model in table.hosts.values_mut().flat_map(|host| &mut host.models) {
+        if model.tier == from {
+            model.tier = to;
+        }
+    }
+    table
+}
+
+/// OV170-335: a tier 1 model is known without a table, from a table long past its expiry and for
+/// another host's model; a table in use decides over the built-in names.
+#[test]
+fn a_tier_1_model_is_known_whatever_the_state_of_the_table() {
+    let none = KnownModels::of(None, None);
+    let top = built_in_names(1);
+    let second = built_in_names(2);
+    assert_eq!(top.len(), 3, "one per host: {top:?}");
+    for (host, model) in &top {
+        for own in ["claude", "codex", "antigravity"] {
+            assert_eq!(none.top_tier(own, model), Some(host.as_str()), "{model}");
+        }
+    }
+    for (host, model) in &second {
+        assert_eq!(none.top_tier(host, model), None, "{model}");
+    }
+    assert_eq!(none.top_tier("claude", "a-model-nobody-lists"), None);
+    // The table in use moved the models to tier 2: the built-in names no longer count.
+    let moved = KnownModels::of(Some(table_with(1, 2)), None);
+    assert!(top
+        .iter()
+        .all(|(host, model)| moved.top_tier(host, model).is_none()));
+    // An expired table alone lifts nothing, and what it calls tier 1 stays known.
+    let expired = KnownModels::of(None, Some(table_with(1, 2)));
+    assert!(top
+        .iter()
+        .all(|(host, model)| expired.top_tier(host, model).is_some()));
+    let expired = KnownModels::of(None, Some(table_with(2, 1)));
+    assert!(second
+        .iter()
+        .all(|(host, model)| expired.top_tier(host, model).is_some()));
+}
+
+/// A Claude version newer or older than the table belongs to its family's tier.
+#[test]
+fn an_unlisted_version_of_a_tier_1_claude_family_is_tier_1() {
+    let known = KnownModels::of(None, None);
+    let family = |tier| {
+        let names = built_in_names(tier);
+        let (_, model) = names.iter().find(|(host, _)| host == "claude").unwrap();
+        hive_core::usage_policy::auto::model_family("claude", model).unwrap()
+    };
+    let version = |tier| format!("claude-{}-99-1", family(tier));
+    assert_eq!(known.top_tier("claude", &version(1)), Some("claude"));
+    assert_eq!(known.top_tier("claude", &version(2)), None);
+    assert!(known.same("claude", &family(2), &built_in_names(2)[1].1));
+    assert!(!known.same("claude", &family(2), &family(3)));
+}
+
+/// Without a table `--session-model` used to let a tier 1 model through.
+#[test]
+fn inheriting_a_tier_1_model_is_refused_without_a_table() {
+    let (_home, args) = dirs("");
+    let run = |more: &[&str]| {
+        let mut args = args.clone();
+        args.extend(more.iter().map(|word| (*word).to_owned()));
+        execute(&args, None, &Fake::default(), NOW).unwrap().0
+    };
+    for (_, model) in built_in_names(1) {
+        for role in ["worker", "advisor"] {
+            let value = run(&["--role", role, "--session-model", &model]);
+            assert_eq!(value["refusals"][0]["code"], TOP_TIER_CODE, "{value}");
+        }
+        let commander = run(&["--role", "orchestrator", "--session-model", &model]);
+        assert_eq!(commander["status"], "ok", "{commander}");
+    }
+}

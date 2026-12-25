@@ -428,6 +428,22 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
                 self.assert_edits_kept(edits)
 
     @windows_locks
+    def test_a_locked_host_is_recorded_although_the_state_files_were_damaged(self):
+        self.prepare()
+        edits = self.edit_two_skills()
+        listed = self.complete_update(self.with_host)
+        self.assertEqual(listed.returncode, 0, (listed.stdout, listed.stderr))
+        record = self.setup_user_root / ".hive/backups/user-edits/record.json"
+        self.assertTrue(record.is_file())
+        # OV170-337 rebuilds both files; the open app must still be named as the reason.
+        record.write_bytes(b"{ cut off")
+        self.marker.write_bytes(b"{ cut off")
+        with held_open(self.stage / self.SKILL):
+            self.assert_locked_and_kept(self.complete_update(self.with_host))
+        self.assert_refreshed_by_the_next_command()
+        self.assert_edits_kept(edits)
+
+    @windows_locks
     def test_an_interrupted_replacement_of_a_locked_host_is_repaired_after_unlock(self):
         self.prepare()
         before = tree(self.stage)

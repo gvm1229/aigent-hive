@@ -5,12 +5,10 @@
 //! user hears that once at setup and once at first use. Without clear evidence nothing is said:
 //! an unknown Claude Code version or a session that has not answered yet is no evidence.
 //!
-//! The same evidence lets automatic work start there (OV170-246, decision D6): nobody could ever
-//! hand such a session a number. The worker limit, the disk floor and every measured value past a
-//! line keep holding. The desktop app has the `get_usage` tool, so it keeps asking for a relay.
-//!
-//! Codex and Antigravity follow the same rule (OV170-298): Hive reads their usage itself and no
-//! agent can hand it over, so a missing or old value there already means it cannot be measured now.
+//! Automatic work never waits for a measurement (OV170-329): without a usable value it starts with
+//! the "usage unconfirmed" label, whatever the reason and the app. The worker limit, the disk floor
+//! and every measured value past a line keep holding. The evidence above only decides whether the
+//! notice may say that this screen cannot measure.
 use super::{ActionResult, AutoView};
 use crate::run::FileSnapshot;
 use crate::usage_tools::{judge_stored, korean, load_config, now, parse_tool, reading};
@@ -40,6 +38,8 @@ enum Cause {
     NothingArrived,
     /// Codex or Antigravity gave Hive no current value.
     NoHostValue,
+    /// A Claude session has no usable value now, and nothing proves that none can come.
+    NoCurrentValue,
 }
 
 impl Cause {
@@ -49,6 +49,7 @@ impl Cause {
             Self::OldVersion => "old-version",
             Self::NothingArrived => "nothing-arrived",
             Self::NoHostValue => "no-host-value",
+            Self::NoCurrentValue => "no-current-value",
         }
     }
 
@@ -58,43 +59,35 @@ impl Cause {
             Self::OldVersion,
             Self::NothingArrived,
             Self::NoHostValue,
+            Self::NoCurrentValue,
         ]
         .into_iter()
         .find(|cause| cause.as_str() == value)
     }
 }
 
-/// Names only what the evidence showed; `None` where another notice already says it. In the
-/// desktop app a new worker still waits for the app's own usage answer, so the line says that
-/// there.
-fn text(cause: Cause, korean: bool, desktop: bool) -> Option<String> {
+/// Names only what the evidence showed; `None` where another notice already says it, or where the
+/// label alone says enough.
+fn text(cause: Cause, korean: bool) -> Option<String> {
     let (reason, line) = if korean {
         (
             match cause {
                 Cause::HooksDisabled => "Claude 설정 `disableAllHooks`가 플러그인과 상태 줄을 모두 막음. 재려면 그 설정을 끔",
-                Cause::OldVersion => return None,
+                Cause::OldVersion | Cause::NoCurrentValue => return None,
                 Cause::NothingArrived => "이 세션에는 플러그인도 상태 줄도 사용량을 보내지 않음",
                 Cause::NoHostValue => "이 앱에서 지금 사용량 값을 받지 못함",
             },
-            if desktop {
-                "Hive가 스스로 사용량을 잴 수 없음. 직접 시킨 일은 그대로 진행하고, 새 작업자를 시작할 때만 에이전트가 앱의 사용량 답을 Hive에 전달"
-            } else {
-                "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음"
-            },
+            "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음",
         )
     } else {
         (
             match cause {
                 Cause::HooksDisabled => "the Claude setting `disableAllHooks` blocks both the plugin and the status line; turn it off to measure",
-                Cause::OldVersion => return None,
+                Cause::OldVersion | Cause::NoCurrentValue => return None,
                 Cause::NothingArrived => "neither the plugin nor the status line sent usage for this session",
                 Cause::NoHostValue => "this app gave no current usage value",
             },
-            if desktop {
-                "Hive cannot measure usage by itself. Work you ask for goes on; only for a new worker does the agent hand Hive the app's usage answer"
-            } else {
-                "Usage cannot be measured on this screen, so automatic work is not stopped"
-            },
+            "Usage cannot be measured on this screen, so automatic work is not stopped",
         )
     };
     Some(format!("{line} ({reason})."))
@@ -156,8 +149,7 @@ fn setup_notice(user_root: &Path) -> Option<String> {
         return None;
     }
     let config = relevant(user_root, SelectedHost::Claude)?;
-    let desktop = calling_shell().is_some_and(|shell| shell.desktop);
-    let line = text(setup_cause(user_root, || None)?, korean(&config), desktop)?;
+    let line = text(setup_cause(user_root, || None)?, korean(&config))?;
     claim(user_root, "setup").then_some(line)
 }
 
@@ -199,6 +191,12 @@ fn calling_shell() -> Option<ClaudeShell> {
     })
 }
 
+/// Whether the agent of this shell has the desktop app's `get_usage` tool, so a relay can be
+/// suggested to it.
+pub(crate) fn can_relay() -> bool {
+    calling_shell().is_some_and(|shell| shell.desktop)
+}
+
 /// Evidence that neither source can measure `session_id`. The plugin sends a reading right before
 /// each shell command, so a command from this very session without one shows that neither source
 /// works here. A version that does not name the session is judged by the settings and its version.
@@ -214,12 +212,11 @@ fn evidence(user_root: Option<&Path>, session_id: &str) -> Option<Cause> {
     })
 }
 
-/// Give automatic work its usual worker limit when `result` has no measurement and nothing can
-/// give one. In Claude only an absent measurement counts, because an old one can be renewed by a
-/// relay. Codex and Antigravity have no such way, so an old value counts there too. A damaged or
-/// rejected value never does.
-/// Every screen of one account shares its limits, so a reading of another screen past the user's
-/// line still holds automatic work back until that limit resets.
+/// Give automatic work its usual worker limit when `result` has no usable measurement: missing,
+/// old, damaged or another session's (OV170-329). Only an account without any limit is left out;
+/// the structural exception answers for it. Every screen of one account shares its limits, so a
+/// Claude reading of any screen past the user's line still holds automatic work back until that
+/// limit resets.
 pub(super) fn open_slots(
     user_root: Option<&Path>,
     session_id: &str,
@@ -232,41 +229,22 @@ pub(super) fn open_slots(
     let Some(tool) = data["host_scope"].as_str().and_then(parse_tool) else {
         return;
     };
-    if data["threshold_enabled"] == false || !data["auto"].is_object() {
+    let unknown = data["auto"]["unknown"]["cause"].as_str();
+    if unknown.is_none()
+        || unknown == Some(NO_TARGET)
+        || data["observation_cause"].as_str() == Some(NO_TARGET)
+    {
         return;
     }
-    let observed = data["observation_cause"].as_str();
     let cause = match tool {
-        SelectedHost::Claude if matches!(observed, Some("no-measurement" | "relay-required")) => {
-            evidence(user_root, session_id)
-        }
-        SelectedHost::Codex | SelectedHost::Antigravity
-            if matches!(
-                observed,
-                Some(
-                    "no-measurement"
-                        | "sensor-unavailable"
-                        | "fallback-required"
-                        | "measurement-stale"
-                        | "window-missing"
-                )
-            ) =>
-        {
-            Some(Cause::NoHostValue)
-        }
-        _ => None,
-    };
-    let Some(cause) = cause else {
-        return;
+        SelectedHost::Claude => evidence(user_root, session_id).unwrap_or(Cause::NoCurrentValue),
+        SelectedHost::Codex | SelectedHost::Antigravity => Cause::NoHostValue,
     };
     let past_line = root_or_default(user_root).and_then(|user_root| {
         judge_stored(
             &load_config(&user_root)?,
             tool,
-            // Only a Claude crossing is known to last until the reset (OV170-240).
-            reading::read(&user_root, tool.as_str())
-                .filter(|reading| tool == SelectedHost::Claude || !reading.stale(now()))
-                .as_ref(),
+            holding(&user_root, tool, now()).as_ref(),
             view,
             now(),
         )
@@ -283,6 +261,40 @@ pub(super) fn open_slots(
     auto["reason_code"] = json!("hive.usage-observation-warning");
     auto["unmeasurable"] = json!(cause.as_str());
 }
+
+/// The user-level reading that can still hold work back. Only a Claude crossing is known to last
+/// until the reset (OV170-240).
+fn holding(user_root: &Path, tool: SelectedHost, now: u64) -> Option<reading::ToolReading> {
+    reading::read(user_root, tool.as_str())
+        .filter(|reading| tool == SelectedHost::Claude || !reading.stale(now))
+}
+
+/// Every limit of that reading past the line of `view`, with its reset.
+pub(super) fn crossed_limits(
+    user_root: &Path,
+    host: &str,
+    view: &AutoView,
+    now: u64,
+) -> Vec<(reading::Limit, u64)> {
+    let Some((config, tool)) = load_config(user_root).zip(parse_tool(host)) else {
+        return Vec::new();
+    };
+    let Some(stored) = holding(user_root, tool, now) else {
+        return Vec::new();
+    };
+    reading::Limit::ALL
+        .into_iter()
+        .filter_map(|limit| {
+            let mut alone = stored.clone();
+            alone.limits.retain(|name, _| name == limit.as_str());
+            judge_stored(&config, tool, Some(&alone), view, now)?.block?;
+            Some((limit, stored.limit(limit)?.resets_at_unix_seconds))
+        })
+        .collect()
+}
+
+/// The cause of an account that has no limit to measure.
+const NO_TARGET: &str = "no-measurement-target";
 
 fn root_or_default(user_root: Option<&Path>) -> Option<PathBuf> {
     user_root
@@ -307,9 +319,17 @@ fn first_use_marker(tool: SelectedHost) -> &'static str {
     }
 }
 
-/// Whether [`open_slots`] found that nothing can measure this session.
+/// Whether [`open_slots`] let automatic work go on without a usable measurement.
 pub(super) fn unmeasurable(result: &ActionResult) -> bool {
     cause_of(result).is_some()
+}
+
+/// The words every report of such work shows.
+pub(super) fn label(user_root: Option<&Path>) -> &'static str {
+    let korean = root_or_default(user_root)
+        .and_then(|root| load_config(&root))
+        .is_some_and(|config| korean(&config));
+    super::exception::report_label(if korean { "ko" } else { "en" })
 }
 
 /// The one notice for automatic work that starts without a measurement; `None` once shown.
@@ -320,7 +340,7 @@ pub(super) fn start_notice(user_root: Option<&Path>, result: &ActionResult) -> O
     if shown(&user_root, kind) {
         return None;
     }
-    let line = text(cause, korean(&load_config(&user_root)?), false)?;
+    let line = text(cause, korean(&load_config(&user_root)?))?;
     claim(&user_root, kind).then_some(line)
 }
 
