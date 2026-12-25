@@ -1666,6 +1666,181 @@ fn a_go_ahead_covers_a_model_limit_until_its_reset() {
     assert!(!may(now + 86_401));
 }
 
+/// The weekly limit is spent faster than time passes and resets in 100 hours: `defer-large`,
+/// 1 slot, while the 5-hour limit has plenty.
+const WEEKLY_TIGHT: &[(&str, u32, f64, u64)] =
+    &[("session", 300, 80.0, 60), ("weekly", 10_080, 30.0, 6_000)];
+
+fn go_on(home: &Path, session: &str, at: u64) {
+    crate::usage_monitor::reminder::continue_for_test(home, session, false, at);
+}
+
+fn claim_at(repo: &Repo, task: &str, more: &[&str], at: u64) -> Value {
+    let home = repo.home.to_str().unwrap();
+    let words = [
+        &["--host", "claude", "--session-id", TEST_SESSION][..],
+        &["--process-id", "1", "--user-root", home][..],
+        &["--generation", "1", "--task", task][..],
+        more,
+    ]
+    .concat();
+    run_at("claim", &repo.main, &words, at)
+}
+
+/// OV170-334: each pacing refusal names the limit, what is left and its reset, and offers the
+/// user's go-ahead. Another session's word changes nothing; this session's lets the same claim
+/// start, at the difficulty it asked for.
+#[test]
+fn the_three_pacing_refusals_follow_the_users_word() {
+    let large = ["--size", "large", "--difficulty", "standard"];
+    let hard = ["--size", "small", "--difficulty", "standard", "--hard"];
+    let easy = ["--size", "small", "--difficulty", "standard"];
+    for (refusal, held, more) in [
+        ("hive.slot-task-too-large", 0, &large[..]),
+        ("hive.slot-task-deferred", 0, &hard[..]),
+        ("hive.slot-usage-limit", 2, &easy[..]),
+    ] {
+        let repo = repo();
+        write_test_capture(&repo.main, SMALL_ONLY_TWO);
+        repo.takeover(TEST_SESSION, 0, false);
+        for index in 0..held {
+            let first = small(&repo, &format!("s-{index}"), &[]);
+            assert_eq!(code(&first), "hive.slot-claimed", "{first}");
+            assert_eq!(first["data"]["user_go_ahead"], false);
+        }
+        let claim = || repo.claim_from(&repo.main, 1, "task", more);
+        let refused = claim();
+        assert_eq!(code(&refused), refusal, "{refused}");
+        let message = refused["message"].as_str().unwrap();
+        assert!(
+            message.contains("held back by the 5-hour limit (session): 35.0% left, resets at 2"),
+            "{message}"
+        );
+        assert_eq!(message.lines().count(), 1, "{message}");
+        let command = format!("hive usage monitor continue --session {TEST_SESSION}");
+        let next = refused["next_action"].as_str().unwrap();
+        assert_eq!(next.matches(&command).count(), 1, "{next}");
+        let data = &refused["data"];
+        assert_eq!(data["go_ahead_command"], command.as_str());
+        assert_eq!(data["held_by"].as_array().unwrap().len(), 1, "{data}");
+        assert_eq!(data["held_by"][0]["remaining_percent"], 35.0);
+        assert!(data["held_by"][0]["resets_at_unix_seconds"].is_u64());
+
+        go_on(&repo.home, "another", super::now());
+        assert_eq!(code(&claim()), refusal);
+        go_on(&repo.home, TEST_SESSION, super::now());
+        let claimed = claim();
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        assert_eq!(claimed["data"]["user_go_ahead"], true);
+        assert_eq!(claimed["data"]["difficulty"], "standard");
+        assert_eq!(claimed["data"]["difficulty_lowered"], false);
+    }
+}
+
+/// OV170-334: the word lasts until the reset of the limit it was about: the weekly one past the
+/// 5-hour reset, the 5-hour one no longer than its own.
+#[test]
+fn a_pacing_go_ahead_ends_with_the_reset_of_its_limit() {
+    // With the weekly limit tight one slot is allowed, so the number of slots refuses the second.
+    for (capture, reset_minutes, still, then) in [
+        (WEEKLY_TIGHT, 6_000, 20 * 3_600, "hive.slot-usage-limit"),
+        (SMALL_ONLY_TWO, 120, 3_600, "hive.slot-task-too-large"),
+    ] {
+        let repo = repo();
+        write_test_capture(&repo.main, capture);
+        repo.takeover(TEST_SESSION, 0, false);
+        let large = |task: &str, at: u64| claim_at(&repo, task, &["--size", "large"], at);
+        let refused = large("a", *START);
+        assert_eq!(code(&refused), "hive.slot-task-too-large", "{refused}");
+        go_on(&repo.home, TEST_SESSION, super::now());
+        let claimed = large("a", *START + still);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        let refused = large("b", super::now() + reset_minutes * 60 + 1);
+        assert_eq!(code(&refused), then, "{refused}");
+    }
+}
+
+/// OV170-334: a word about one limit does not cover another that gets low after the 5-hour
+/// reset, and a tier 1 model or a full worker limit still refuses.
+#[test]
+fn a_pacing_go_ahead_covers_its_own_limit_only() {
+    let repo = repo();
+    write_test_capture(&repo.main, WEEKLY_TIGHT);
+    repo.takeover(TEST_SESSION, 0, false);
+    let large = |task: &str, at: u64| claim_at(&repo, task, &["--size", "large"], at);
+    assert_eq!(code(&large("a", *START)), "hive.slot-task-too-large");
+    go_on(&repo.home, TEST_SESSION, super::now());
+    let later = *START + 6 * 3_600;
+    assert_eq!(code(&large("a", later)), "hive.slot-claimed");
+    write_test_capture(&repo.main, SMALL_ONLY_TWO);
+    let refused = large("b", later);
+    assert_eq!(code(&refused), "hive.slot-task-too-large", "{refused}");
+
+    // The number of slots goes up to the worker limit, never past it.
+    for task in ["b", "c"] {
+        assert_eq!(code(&large(task, *START)), "hive.slot-claimed");
+    }
+    assert_eq!(code(&large("d", *START)), "hive.slot-full");
+}
+
+/// OV170-334: a refill before the reset ends the word on pace too, as the reset would.
+#[test]
+fn a_refill_ends_a_pacing_go_ahead() {
+    use crate::usage_tools::reading::{write, ToolReading};
+    let repo = repo();
+    let now = super::now();
+    let reset = now + 3 * 3_600;
+    let store = |left: f64, at: u64| {
+        let stored = ToolReading::new("claude", "claude-statusline", at).with_limit(
+            Limit::FiveHour,
+            left,
+            reset,
+        );
+        assert!(write(&repo.home, &stored, at).unwrap());
+    };
+    let paced = [PacedLimit {
+        limit: Some(Limit::FiveHour),
+        resets_at: reset,
+        used_up: false,
+    }];
+    let may = || {
+        session_choice::paced_may_start(Some(&repo.home), TEST_SESSION, "claude", &paced, now + 60)
+    };
+    store(35.0, now - 60);
+    assert!(!may());
+    go_on(&repo.home, TEST_SESSION, now);
+    assert!(may());
+    store(100.0, now);
+    assert!(!may());
+}
+
+/// OV170-334: at the monitor's own maximum no limit is low. The word lets the claim start until
+/// the 5-hour reset; the automatic limit switched off does the same.
+#[test]
+fn the_monitors_own_maximum_follows_the_users_word() {
+    for switched_off in [false, true] {
+        let repo = repo();
+        user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
+        repo.takeover(TEST_SESSION, 0, false);
+        let codes = claim_until_refused(&repo, 4);
+        assert_eq!(codes.last().unwrap(), "hive.slot-usage-limit");
+        let refused = repo.claim(1, "w-4");
+        assert!(refused.to_string().contains("no limit is low"), "{refused}");
+        if switched_off {
+            let off = session_choice::Switches {
+                automatic_limit: Some(false),
+                ..session_choice::Switches::default()
+            };
+            let now = super::now();
+            crate::usage_monitor::reminder::switch_session(&repo.home, TEST_SESSION, off, now)
+                .unwrap();
+        } else {
+            go_on(&repo.home, TEST_SESSION, super::now());
+        }
+        assert_eq!(code(&repo.claim(1, "w-4")), "hive.slot-claimed");
+    }
+}
+
 /// Test 70 (changed by OV170-244): a session whose only measurement is a plentiful relay claims
 /// 3 slots, as the same values measured locally do, and the fourth is refused.
 #[test]

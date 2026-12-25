@@ -25,9 +25,9 @@ use hive_core::sha256_digest;
 use super::record_recovery::{self, Evidence};
 use super::{
     capability_parent, claim_name, new_backup_relative, pending_host, portable,
-    read_installed_manifest, read_optional_regular, retained_claim_error, unix_seconds, user_edits,
-    InstallError, UserHost, ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE,
-    MAX_USER_FILE_BYTES,
+    read_installed_manifest, read_optional_regular, retained_claim_error, selected_host,
+    unix_seconds, user_edits, InstallError, UserHost, ANTIGRAVITY_SOURCE_RELATIVE,
+    ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
 };
 use crate::user_setup::InterfaceLanguage;
 
@@ -121,11 +121,12 @@ fn walk(directory: &Dir, folder: &Path, depth: usize, found: &mut Vec<(PathBuf, 
 }
 
 /// Hive's own small files that are replaced outside a transaction, whichever host runs.
-fn shared_files() -> [&'static str; 3] {
+fn shared_files() -> [&'static str; 4] {
     [
         pending_host::MARKER,
         pending_host::PACKAGES,
         user_edits::RECORD,
+        user_edits::host_copies::SEEN,
     ]
 }
 
@@ -274,6 +275,9 @@ pub(super) fn settle(user_root: &Path, root: &Dir, host: UserHost) -> Result<boo
     if claims.is_empty() {
         return Ok(false);
     }
+    // Half of this repair would leave no claim folder, and so no sign that the files and the
+    // install record still have to be brought in line.
+    pending_host::refuse_while_in_use(user_root, selected_host(host))?;
     let evidence = record_recovery::evidence(user_root, host)?;
     name_paths(root, host, evidence.as_ref(), &recorded, &mut claims);
     let mut outcome = Outcome::default();

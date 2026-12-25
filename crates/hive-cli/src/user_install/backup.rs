@@ -238,6 +238,16 @@ pub(super) fn create(
                 skipped.push(portable(&path));
                 continue;
             }
+            // So is a host file its running app holds open: nobody can write it either, and an
+            // install that changes it later keeps its own copy (OV170-340).
+            Err(error)
+                if !affected.contains(&path)
+                    && HOST_FILES.iter().any(|file| path == Path::new(file))
+                    && super::file_locked_or_busy(error.message()) =>
+            {
+                skipped.push(portable(&path));
+                continue;
+            }
             Err(error) => {
                 return Err(error.with_suffix("; the backup failed, so nothing was changed"))
             }

@@ -42,7 +42,8 @@ also stops at the slots the usage monitor allows now: the auto number, or
 refuses a task without --size small while only small tasks may start,
 defers a --hard task while tiers are lowered (an easy one gets the next
 lighter --difficulty), and refuses a model whose own limit is measured
-tight until the user says to go ahead or it resets. Usage that is not known
+tight. All of these obey "hive usage monitor continue", the user's
+go-ahead for this session, until the limit resets. Usage that is not known
 refuses nothing: the claim carries the label "usage unconfirmed". update
 refuses a new --model that claim would refuse. The largest generation
 owns the record.

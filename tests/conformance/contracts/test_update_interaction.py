@@ -1,6 +1,7 @@
 """Update input contracts reject missing consent before any installation work."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -265,6 +266,33 @@ def minimal_answers(hosts: list[str]) -> dict:
                        "zero_quota_enabled": False, "observation_failure": "warn"}}}
 
 
+@contextlib.contextmanager
+def held_open(path: Path, share: int = 0):
+    """Hold a file open like a running Windows app: `share` 0 refuses every other open, 3 lets
+    others read and write it but not move or delete it."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(str(path), 0x80000000, share, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise OSError(ctypes.get_last_error(), f"cannot hold {path}")
+    try:
+        yield
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def tree(root: Path) -> dict:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+windows_locks = unittest.skipUnless(os.name == "nt", "mandatory file locks exist only on Windows")
+
+
 class SkippedHostRefreshConformance(Phase1CliTestCase):
     """Upgrade contract U2 (#253): a host the update skips is recorded and refreshed later.
 
@@ -273,7 +301,10 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
     next ordinary command after the host is usable again refreshes it and clears the marker.
     """
 
-    def prepare(self):
+    SKILL = "skills/product-update/SKILL.md"
+    OTHER = "skills/quick-answer/SKILL.md"
+
+    def prepare(self, hosts=("antigravity",)):
         (self.setup_user_root / ".hive/config/user-setup.yml").unlink()
         commands = self.work_root / "commands"
         commands.mkdir()
@@ -287,10 +318,18 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
             program = commands / "agy"
             program.write_text(f"#!{os.sys.executable}\n" + wrapper, encoding="utf-8")
             program.chmod(0o700)
+        if "claude" in hosts:
+            plugin_host = (REPOSITORY_ROOT / "tests/fixtures/native-orchestration/plugin-host-stub.py").read_text(encoding="utf-8")
+            if os.name == "nt":
+                (commands / "claude.py").write_text(plugin_host, encoding="utf-8")
+                (commands / "claude.cmd").write_text(f'@{python} "%~dp0\\claude.py" %*\r\n', encoding="utf-8")
+            else:
+                (commands / "claude").write_text(f"#!{os.sys.executable}\n{plugin_host}", encoding="utf-8")
+                (commands / "claude").chmod(0o700)
         self.with_host = {**os.environ, "PATH": str(commands),
                           "HIVE_TEST_HOST_LOG": str(self.work_root / "host-actions")}
         answers = self.work_root / "answers.json"
-        answers.write_text(json.dumps(minimal_answers(["antigravity"])), encoding="utf-8")
+        answers.write_text(json.dumps(minimal_answers(list(hosts))), encoding="utf-8")
         installed = self.hive("setup", "--scope", "user", "--answers", str(answers), "--apply",
                               env=self.with_host)
         self.assertEqual(installed.returncode, 0, (installed.stdout, installed.stderr))
@@ -323,7 +362,6 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
         later = self.hive("knowledge", "subjects", "list", env=self.with_host)
         self.assertFalse(self.marker.exists(), (later.stdout, later.stderr))
         self.assertIn("antigravity refreshed", later.stderr)
-        tree = lambda root: {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
         self.assertEqual(tree(self.stage), tree(self.source), "the host stage is current")
 
     def test_a_removed_host_is_recorded_and_the_next_command_refreshes_it(self):
@@ -332,28 +370,154 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
         self.assert_skipped(self.complete_update(without_host), "executable is unavailable", "reinstall antigravity")
         self.assert_refreshed_by_the_next_command()
 
+    def assert_locked_and_kept(self, completed):
+        self.assert_skipped(completed, "host-folder-locked", "then run `hive update` once more")
+
+    @windows_locks
     def test_a_locked_host_is_recorded_and_the_next_command_after_unlock_refreshes_it(self):
-        if os.name != "nt":
-            self.skipTest("mandatory file locks exist only on Windows")
-        import ctypes
-        from ctypes import wintypes
+        # OV170-340: any plugin file, not only the manifest, and also an app that lets others
+        # read the file.
         self.prepare()
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.CreateFileW.restype = wintypes.HANDLE
-        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        held = self.stage / "plugin.json"
-        handle = kernel32.CreateFileW(str(held), 0x80000000, 0, None, 3, 0, None)
-        self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
-        try:
-            self.assert_skipped(self.complete_update(self.with_host), "host-folder-locked",
-                                "then run `hive update` once more")
-            # Still locked: the next command leaves it pending.
-            self.hive("knowledge", "subjects", "list", env=self.with_host)
-            self.assertTrue(self.marker.is_file())
-        finally:
-            kernel32.CloseHandle(handle)
+        for name, share in (("plugin.json", 0), (self.SKILL, 0), (self.SKILL, 3)):
+            with self.subTest(name=name, share=share):
+                shipped = tree(self.stage)
+                # Lost in both folders, so only an install brings the file back.
+                for root in (self.source, self.stage):
+                    (root / self.OTHER).unlink()
+                before = tree(self.stage)
+                with held_open(self.stage / name, share):
+                    self.assert_locked_and_kept(self.complete_update(self.with_host))
+                    # Still locked: the next command leaves it pending.
+                    self.hive("knowledge", "subjects", "list", env=self.with_host)
+                    self.assertTrue(self.marker.is_file())
+                self.assertEqual(tree(self.stage), before, "no install was tried while the app was open")
+                self.assert_refreshed_by_the_next_command()
+                self.assertEqual(tree(self.stage), shipped)
+        # An open app whose copy is readable and current has nothing to wait for.
+        with held_open(self.stage / self.SKILL, 3):
+            completed = self.complete_update(self.with_host)
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        self.assertFalse(self.marker.exists())
+
+    def edit_two_skills(self) -> dict:
+        """The user changed a file the app holds open and one it does not."""
+        edits = {}
+        for name in (self.SKILL, self.OTHER):
+            path = self.stage / name
+            path.write_bytes(path.read_bytes() + b"\nmy own line\n")
+            edits[name] = path.read_bytes()
+        return edits
+
+    def assert_edits_kept(self, edits):
+        for root in (self.stage, self.source):
+            for name, data in edits.items():
+                self.assertEqual((root / name).read_bytes(), data, (root, name))
+
+    @windows_locks
+    def test_user_edits_of_a_locked_host_survive_the_later_refresh(self):
+        for name in (self.SKILL, "plugin.json"):
+            with self.subTest(held=name):
+                if name == self.SKILL:
+                    self.prepare()
+                edits = self.edit_two_skills()
+                before = tree(self.stage)
+                with held_open(self.stage / name):
+                    self.assert_locked_and_kept(self.complete_update(self.with_host))
+                self.assertEqual(tree(self.stage), before, "nothing changed while the app was open")
+                self.assert_refreshed_by_the_next_command()
+                self.assert_edits_kept(edits)
+
+    @windows_locks
+    def test_a_locked_host_is_recorded_although_the_state_files_were_damaged(self):
+        self.prepare()
+        edits = self.edit_two_skills()
+        listed = self.complete_update(self.with_host)
+        self.assertEqual(listed.returncode, 0, (listed.stdout, listed.stderr))
+        record = self.setup_user_root / ".hive/backups/user-edits/record.json"
+        self.assertTrue(record.is_file())
+        # OV170-337 rebuilds both files; the open app must still be named as the reason.
+        record.write_bytes(b"{ cut off")
+        self.marker.write_bytes(b"{ cut off")
+        with held_open(self.stage / self.SKILL):
+            self.assert_locked_and_kept(self.complete_update(self.with_host))
         self.assert_refreshed_by_the_next_command()
+        self.assert_edits_kept(edits)
+
+    @windows_locks
+    def test_an_interrupted_replacement_of_a_locked_host_is_repaired_after_unlock(self):
+        self.prepare()
+        before = tree(self.stage)
+        # A killed install moved the file aside and lost its journal (OV170-328).
+        relative = f".gemini/config/plugins/aigent-hive/{self.OTHER}"
+        claim = (self.stage / self.OTHER).parent / (
+            ".hive-user-claim-" + hashlib.sha256(relative.encode()).hexdigest())
+        claim.mkdir()
+        (self.stage / self.OTHER).rename(claim / "claimed.bin")
+        for held in (self.stage / self.SKILL, claim / "claimed.bin"):
+            with self.subTest(held=held.name), held_open(held):
+                self.assert_locked_and_kept(self.complete_update(self.with_host))
+                self.assertTrue((claim / "claimed.bin").is_file())
+                recovered = self.hive("install", "--scope", "user", "--host", "antigravity", "--recover",
+                                      env=self.with_host)
+                self.assert_locked_and_kept(recovered)
+        self.assert_refreshed_by_the_next_command()
+        self.assertFalse(claim.exists())
+        self.assertEqual(tree(self.stage), before)
+
+    @windows_locks
+    def test_a_locked_host_does_not_stop_the_other_host(self):
+        self.prepare(("antigravity", "claude"))
+        edits = self.edit_two_skills()
+        other = self.setup_user_root / ".hive/marketplaces/claude/plugins/aigent-hive"
+        shipped = tree(other)
+        update = ("update", "--scope", "user", "--hosts", "antigravity,claude", "--apply")
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                (other / self.SKILL).unlink()
+                with held_open(self.stage / self.SKILL):
+                    self.assert_locked_and_kept(self.hive(*update, env=self.with_host) if direct
+                                                else self.complete_update(self.with_host))
+                    self.assertEqual(tree(other), shipped, "the usable host is updated")
+                    self.assertEqual(list(json.loads(self.marker.read_text(encoding="utf-8"))["hosts"]),
+                                     ["antigravity"])
+        self.assert_refreshed_by_the_next_command()
+        self.assert_edits_kept(edits)
+
+    @windows_locks
+    def test_a_direct_install_skips_a_locked_host_and_finishes_it_after_unlock(self):
+        self.prepare()
+        install = ("install", "--scope", "user", "--host", "antigravity", "--apply")
+        edits = self.edit_two_skills()
+        for name, share in ((self.SKILL, 0), ("plugin.json", 3)):
+            with self.subTest(name=name, share=share):
+                before = tree(self.stage)
+                with held_open(self.stage / name, share):
+                    self.assert_locked_and_kept(self.hive(*install, env=self.with_host))
+                self.assertEqual(tree(self.stage), before)
+                completed = self.hive(*install, env=self.with_host)
+                self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+                self.assertFalse(self.marker.exists())
+                self.assertEqual(tree(self.stage), tree(self.source))
+                self.assert_edits_kept(edits)
+
+    @windows_locks
+    def test_the_first_run_of_a_new_version_skips_a_locked_host(self):
+        self.prepare()
+        edits = self.edit_two_skills()
+        version = next(line.split('"')[1] for line in (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines()
+                       if line.startswith("version = "))
+        done = self.setup_user_root / f".hive/migrations/{version}.done"
+        done.unlink(missing_ok=True)
+        # A host record an older Hive left starts the automatic update of the first command.
+        (self.setup_user_root / ".hive/install/codex.json").write_text(
+            json.dumps({"schema_version": 1, "product_version": "0.16.1"}), encoding="utf-8")
+        with held_open(self.stage / self.SKILL):
+            self.hive("knowledge", "subjects", "list", env=self.with_host)
+            entry = json.loads(self.marker.read_text(encoding="utf-8"))["hosts"]["antigravity"]
+            self.assertIn("host-folder-locked", entry["reason"])
+            self.assertTrue(done.is_file(), "everything else of the first run is finished")
+        self.assert_refreshed_by_the_next_command()
+        self.assert_edits_kept(edits)
 
     # #407 결함 9 재현: 등록 프로젝트 하나가 남아(`<version>.pending`, done 없음) 있고 더 오래된
     # 호스트 기록이 있으면 `first_run::migrate_before`가 `retry_pending_hosts`를 건너뛰어

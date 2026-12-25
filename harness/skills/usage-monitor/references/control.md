@@ -100,7 +100,8 @@ hook rely on this check alone.
 ## The user's go-ahead
 
 The limit protects by default; the user decides last. When a start is held back
-(`hive.usage-auto-*`, `hive.slot-model-limit`):
+(`hive.usage-auto-*`, `hive.slot-model-limit`, `hive.slot-usage-limit`, `hive.slot-task-too-large`,
+`hive.slot-task-deferred`):
 
 1. If the user asked for this start in their own words, or says to go ahead (“진행해”, “go ahead”,
    “그냥 계속해”), run the command and start it again. Do not ask again and do not argue.

@@ -12,7 +12,7 @@ pub(crate) use automatic::{
     spend_hook_permit, usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest,
     UsageView, USAGE_UNKNOWN,
 };
-pub(crate) use exception::STRUCTURALLY_UNAVAILABLE;
+pub(crate) use exception::{STRUCTURALLY_UNAVAILABLE, STRUCTURAL_EXCEPTION};
 pub(crate) use relay::relay_steps;
 #[cfg(test)]
 pub(crate) use relay::{
