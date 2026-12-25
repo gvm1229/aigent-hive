@@ -380,8 +380,10 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
         self.prepare()
         for name, share in (("plugin.json", 0), (self.SKILL, 0), (self.SKILL, 3)):
             with self.subTest(name=name, share=share):
-                # A lost file makes this run refresh the host, so a shared lock is met too.
-                (self.source / self.OTHER).unlink()
+                shipped = tree(self.stage)
+                # Lost in both folders, so only an install brings the file back.
+                for root in (self.source, self.stage):
+                    (root / self.OTHER).unlink()
                 before = tree(self.stage)
                 with held_open(self.stage / name, share):
                     self.assert_locked_and_kept(self.complete_update(self.with_host))
@@ -390,7 +392,12 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
                     self.assertTrue(self.marker.is_file())
                 self.assertEqual(tree(self.stage), before, "no install was tried while the app was open")
                 self.assert_refreshed_by_the_next_command()
-                self.assertEqual(tree(self.stage), before)
+                self.assertEqual(tree(self.stage), shipped)
+        # An open app whose copy is readable and current has nothing to wait for.
+        with held_open(self.stage / self.SKILL, 3):
+            completed = self.complete_update(self.with_host)
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        self.assertFalse(self.marker.exists())
 
     def edit_two_skills(self) -> dict:
         """The user changed a file the app holds open and one it does not."""

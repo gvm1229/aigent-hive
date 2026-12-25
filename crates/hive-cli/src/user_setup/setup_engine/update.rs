@@ -382,10 +382,7 @@ fn complete_bound<R: BufRead, W: Write>(
         restart.questions,
         mode,
     );
-    let hosts = config
-        .as_ref()
-        .map(|config| config.selected_hosts.as_slice());
-    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent.is_some(), hosts)?;
+    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent, config.as_ref())?;
     let before = super::update_summary::baseline(&root, config.as_ref());
     let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
@@ -439,9 +436,10 @@ fn settle_user_edits(
     root: &Path,
     cap: &cap_std::fs::Dir,
     selected: Route,
-    legacy_parent: bool,
-    hosts: Option<&[user_setup::SelectedHost]>,
+    legacy_parent: Option<&LegacyCompletion<'_>>,
+    config: Option<&UserSetupConfig>,
 ) -> Result<Vec<Recovered>, SetupError> {
+    let legacy_parent = legacy_parent.is_some();
     // These routes only ask or report, so they change nothing.
     if selected == Route::NeedsInput || (legacy_parent && selected == Route::PreserveDraft) {
         return Ok(Vec::new());
@@ -454,7 +452,7 @@ fn settle_user_edits(
     };
     let settled = user_edits::settle(root, cap).map_err(SetupError::Conflict)?;
     for host in settled.held {
-        if hosts.is_none_or(|hosts| hosts.contains(&host)) {
+        if config.is_none_or(|config| config.selected_hosts.contains(&host)) {
             user_setup::park_held_host(root, host).map_err(SetupError::Conflict)?;
         }
     }
