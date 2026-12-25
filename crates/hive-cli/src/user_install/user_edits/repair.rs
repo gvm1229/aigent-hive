@@ -175,13 +175,18 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 
 /// The command that starts the repair. The home folder is named only when it is not this user's.
 pub(crate) fn command(user_root: &Path) -> String {
+    format!("hive update repair{}", user_root_option(user_root))
+}
+
+/// ` --user-root "..."` when the folder is not this user's own home, else nothing.
+pub(in crate::user_install) fn user_root_option(user_root: &Path) -> String {
     let plain = crate::disk_space::strip_verbatim(user_root);
     let own = resolve_user_root()
         .is_ok_and(|home| home == plain || home.canonicalize().is_ok_and(|home| home == user_root));
     if own {
-        "hive update repair".to_owned()
+        String::new()
     } else {
-        format!("hive update repair --user-root \"{}\"", plain.display())
+        format!(" --user-root \"{}\"", plain.display())
     }
 }
 

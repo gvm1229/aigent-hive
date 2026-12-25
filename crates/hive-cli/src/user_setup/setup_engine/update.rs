@@ -1,5 +1,7 @@
 //! The newly activated executable completes settings and harness work on the selected input channel.
 use super::{interactive, legacy, recovery, terminal::Terminal};
+use crate::user_install::record_recovery::{self, Recovered};
+use crate::user_install::user_edits;
 use crate::user_setup::{
     self,
     progress_store::{ProgressPhase, ProgressSnapshot, ProgressStore},
@@ -380,7 +382,7 @@ fn complete_bound<R: BufRead, W: Write>(
         restart.questions,
         mode,
     );
-    settle_user_edits(&root, &cap, selected, legacy_parent.is_some())?;
+    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent.is_some())?;
     let before = super::update_summary::baseline(&root, config.as_ref());
     let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
@@ -415,13 +417,15 @@ fn complete_bound<R: BufRead, W: Write>(
             apply_saved(&root, cap, &store, &snapshot, base, prior, legacy_parent)
         }
     };
-    finish_result(
+    let mut result = finish_result(
         &root,
         (selected, restart.fresh),
         terminal,
         (before.as_ref(), prior_version.as_deref()),
         application,
-    )
+    )?;
+    record_recovery::attach(&recovered, terminal.language, &mut result);
+    Ok(result)
 }
 
 /// OV170-309: before any setting or host changes, list what the user changed in Hive's own
@@ -431,10 +435,10 @@ fn settle_user_edits(
     cap: &cap_std::fs::Dir,
     selected: Route,
     legacy_parent: bool,
-) -> Result<(), SetupError> {
+) -> Result<Vec<Recovered>, SetupError> {
     // These routes only ask or report, so they change nothing.
     if selected == Route::NeedsInput || (legacy_parent && selected == Route::PreserveDraft) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // An older parent already holds the setup lock.
     let _lease = if legacy_parent {
@@ -442,54 +446,7 @@ fn settle_user_edits(
     } else {
         Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
     };
-    crate::user_install::user_edits::settle(root, cap).map_err(SetupError::Conflict)
-}
-
-/// OV170-309: every result names the changed files that still wait to be merged, and links the
-/// help section about them.
-fn with_user_edits(root: &Path, language: InterfaceLanguage, result: &mut ActionResult) {
-    use crate::user_install::user_edits::repair;
-    let Some(edits) = crate::user_install::open_user_root_for_setup(root)
-        .ok()
-        .and_then(|cap| crate::user_install::user_edits::report(&cap))
-    else {
-        return;
-    };
-    if !result.message.ends_with(['.', '!', '?']) {
-        result.message.push('.');
-    }
-    result.message.push(' ');
-    result
-        .message
-        .push_str(&crate::user_install::user_edits::sentence(
-            &edits,
-            language == InterfaceLanguage::Ko,
-        ));
-    let data = result.data.get_or_insert_with(|| json!({}));
-    data["user_edits"] = edits;
-    // A failed update stopped for its own reason and keeps that link.
-    if result.exit_code == 0 {
-        data["help_url"] = json!(crate::update_help::help_url_here(
-            None,
-            Some(env!("CARGO_PKG_VERSION")),
-            crate::user_install::user_edits::HELP_CODE,
-            result.status,
-        ));
-    }
-    // The program that shows this result may face a person or an agent, so it names both. A
-    // failed update is finished first.
-    if result.exit_code == 0 {
-        let korean = language == InterfaceLanguage::Ko;
-        let line = format!(
-            "{}. {}",
-            repair::person_line(korean),
-            repair::agent_line(root, korean)
-        );
-        result.next_action = Some(match result.next_action.take() {
-            Some(next) => format!("{next}; {line}"),
-            None => line,
-        });
-    }
+    user_edits::settle(root, cap).map_err(SetupError::Conflict)
 }
 
 /// How the update restarts after an unfinished operation it cannot resume.
@@ -784,7 +741,7 @@ fn finish_result<R: BufRead, W: Write>(
         }
         rename_sub_function_settings(root, terminal.language, &mut result);
     }
-    with_user_edits(root, terminal.language, &mut result);
+    user_edits::attach(root, terminal.language, &mut result);
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
 }
 
@@ -1595,7 +1552,7 @@ mod tests {
             for exit_code in [0, 5] {
                 let mut result = interactive::pending(language, "test");
                 result.exit_code = exit_code;
-                with_user_edits(root.path(), language, &mut result);
+                user_edits::attach(root.path(), language, &mut result);
                 assert!(result.message.contains(path), "{}", result.message);
                 let data = result.data.unwrap();
                 assert_eq!(data["user_edits"]["count"], 1);
@@ -1613,7 +1570,7 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let mut quiet = interactive::pending(InterfaceLanguage::En, "test");
         let before = quiet.message.clone();
-        with_user_edits(empty.path(), InterfaceLanguage::En, &mut quiet);
+        user_edits::attach(empty.path(), InterfaceLanguage::En, &mut quiet);
         assert_eq!(quiet.message, before);
         #[cfg(windows)]
         assert_eq!(

@@ -29,6 +29,10 @@ use serde_json::{json, Value};
 
 pub(crate) mod repair;
 
+use crate::user_setup::InterfaceLanguage;
+use crate::ActionResult;
+
+use super::record_recovery::{self, Recovered};
 use super::{
     file_permissions, has_open_transaction_at, hive_exclusive_entry, installed_unix_mode,
     inventory_digest, is_managed_ownership, json_line, pending_host,
@@ -43,7 +47,7 @@ const FOLDER: &str = ".hive/backups/user-edits";
 const RECORD: &str = ".hive/backups/user-edits/record.json";
 /// The help code whose page section explains changed files.
 pub(crate) const HELP_CODE: &str = "hive.update-user-edits-kept";
-const HOSTS: [UserHost; 3] = [UserHost::Codex, UserHost::Claude, UserHost::Antigravity];
+pub(super) const HOSTS: [UserHost; 3] = [UserHost::Codex, UserHost::Claude, UserHost::Antigravity];
 /// Where Antigravity releases up to 0.16.1 kept a second copy of every Skill (OV170-083).
 const OLD_ANTIGRAVITY_SKILLS: &str = ".gemini/config/skills/";
 /// The machine result has an 8 KiB budget, so it names this many files and counts the rest.
@@ -284,11 +288,11 @@ pub(super) fn record_installed(
     store(root, &mut ledger)
 }
 
-fn manifest_relative(host: UserHost) -> PathBuf {
+pub(super) fn manifest_relative(host: UserHost) -> PathBuf {
     PathBuf::from(format!(".hive/install/{}.json", host.as_str()))
 }
 
-fn plan_digest(manifest: &UserOwnershipManifest) -> String {
+pub(super) fn plan_digest(manifest: &UserOwnershipManifest) -> String {
     inventory_digest(
         manifest.host,
         &manifest.product_version,
@@ -335,7 +339,7 @@ pub(super) fn has_drift(root: &Dir, manifest: &UserOwnershipManifest) -> bool {
     drifted(root, manifest).is_ok_and(|found| !found.is_empty())
 }
 
-fn read_folder(root: &Dir, relative: &str) -> Vec<String> {
+pub(super) fn read_folder(root: &Dir, relative: &str) -> Vec<String> {
     let Ok(mut current) = root.try_clone() else {
         return Vec::new();
     };
@@ -428,7 +432,7 @@ fn save(root: &Dir, relative: &Path, bytes: &[u8]) -> Result<(), InstallError> {
 }
 
 /// Keeps a copy named by its digest.
-fn keep_copy(root: &Dir, path: &str, bytes: &[u8]) -> Result<(), InstallError> {
+pub(super) fn keep_copy(root: &Dir, path: &str, bytes: &[u8]) -> Result<(), InstallError> {
     save(
         root,
         Path::new(&copy_path(path, &sha256_digest(bytes))),
@@ -436,7 +440,7 @@ fn keep_copy(root: &Dir, path: &str, bytes: &[u8]) -> Result<(), InstallError> {
     )
 }
 
-fn write_managed(
+pub(super) fn write_managed(
     root: &Dir,
     relative: &Path,
     entry: &UserOwnershipEntry,
@@ -575,7 +579,7 @@ fn list_edit(
 
 fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError> {
     let relative = manifest_relative(host);
-    // A record that cannot be read is reported by the installer itself.
+    // A record that stayed unreadable is reported by the installer itself.
     let Ok(Some(mut manifest)) = read_installed_manifest(root, &relative, host) else {
         return Ok(());
     };
@@ -657,21 +661,91 @@ fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError> {
 
 /// Lists every change the user made to Hive's installed files and makes the install records
 /// name the bytes on disk. A host whose earlier transaction is still open is left to its
-/// recovery, and a host an earlier update set aside is left to its own restore.
-pub(crate) fn settle(user_root: &Path, root: &Dir) -> Result<(), String> {
+/// recovery, and a host an earlier update set aside is left to its own restore. A damaged
+/// install record is rebuilt first (OV170-314); returns what was rebuilt.
+pub(crate) fn settle(user_root: &Path, root: &Dir) -> Result<Vec<Recovered>, String> {
+    settle_hosts(user_root, root, &HOSTS).map_err(|error| error.message().to_owned())
+}
+
+pub(super) fn settle_hosts(
+    user_root: &Path,
+    root: &Dir,
+    hosts: &[UserHost],
+) -> Result<Vec<Recovered>, InstallError> {
     let parked = pending_host::pending(user_root)
         .into_iter()
         .map(|(host, _)| host.as_str())
         .collect::<BTreeSet<_>>();
-    for host in HOSTS {
-        if parked.contains(host.as_str())
-            || has_open_transaction_at(root, host).map_err(|error| error.message().to_owned())?
-        {
+    let damaged = record_recovery::damaged(user_root);
+    let mut recovered = Vec::new();
+    for host in hosts.iter().copied() {
+        if parked.contains(host.as_str()) || has_open_transaction_at(root, host)? {
             continue;
         }
-        settle_host(root, host).map_err(|error| error.message().to_owned())?;
+        // Files without a record are taken over only for a host the user selected.
+        if damaged.iter().any(|(name, _)| *name == host.as_str())
+            || read_installed_manifest(root, &manifest_relative(host), host).is_err()
+        {
+            recovered.extend(record_recovery::heal(user_root, host)?);
+        }
+        settle_host(root, host)?;
     }
-    Ok(())
+    Ok(recovered)
+}
+
+/// The Hive content behind every user version that [`overlay`] put into a file set.
+pub(super) fn replaced_content(
+    observed: &[Observed],
+) -> impl Iterator<Item = (&str, Option<&[u8]>)> {
+    observed
+        .iter()
+        .filter(|seen| seen.in_place)
+        .map(|seen| (seen.path.as_str(), seen.incoming.as_deref()))
+}
+
+/// Bytes that were ever kept as a changed file's content. An install backup that names them does
+/// not prove that Hive shipped them.
+pub(super) struct SavedVersions {
+    copies: BTreeSet<String>,
+    ledger: Ledger,
+}
+
+impl SavedVersions {
+    pub(super) fn read(root: &Dir) -> Self {
+        Self {
+            copies: read_folder(root, FOLDER)
+                .into_iter()
+                .map(|name| format!("{FOLDER}/{name}"))
+                .collect(),
+            ledger: load(root),
+        }
+    }
+
+    pub(super) fn contain(&self, path: &str, digest: &str) -> bool {
+        self.copies.contains(&copy_path(path, digest))
+            || self
+                .ledger
+                .files
+                .iter()
+                .any(|edit| edit.path == path && edit.edited_digest == digest)
+    }
+}
+
+/// Lists changed files found while an install record was rebuilt; each entry's digest names the
+/// Hive content the change is based on.
+pub(super) fn list_changes(
+    root: &Dir,
+    host: UserHost,
+    changed: &[(UserOwnershipEntry, Vec<u8>)],
+) -> Result<(), InstallError> {
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let mut ledger = load(root);
+    for (entry, bytes) in changed {
+        list_edit(root, &mut ledger, host, entry, bytes)?;
+    }
+    store(root, &mut ledger)
 }
 
 /// Machine-readable list of the changed files that wait to be merged, or nothing.
@@ -700,6 +774,42 @@ pub(crate) fn report(root: &Dir) -> Option<Value> {
         "replaced": waiting.iter().filter(|edit| !edit.in_place).count(),
         "files": files,
     }))
+}
+
+/// Every result names the changed files that still wait to be merged, and links the help
+/// section about them.
+pub(crate) fn attach(user_root: &Path, language: InterfaceLanguage, result: &mut ActionResult) {
+    let Some(edits) = report_at(user_root) else {
+        return;
+    };
+    let korean = language == InterfaceLanguage::Ko;
+    if !result.message.ends_with(['.', '!', '?']) {
+        result.message.push('.');
+    }
+    result.message.push(' ');
+    result.message.push_str(&sentence(&edits, korean));
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["user_edits"] = edits;
+    // A failed update stopped for its own reason, keeps that link and is finished first.
+    if result.exit_code != 0 {
+        return;
+    }
+    data["help_url"] = json!(crate::update_help::help_url_here(
+        None,
+        Some(env!("CARGO_PKG_VERSION")),
+        HELP_CODE,
+        result.status,
+    ));
+    // The program that shows this result may face a person or an agent, so it names both.
+    let line = format!(
+        "{}. {}",
+        repair::person_line(korean),
+        repair::agent_line(user_root, korean)
+    );
+    result.next_action = Some(match result.next_action.take() {
+        Some(next) => format!("{next}; {line}"),
+        None => line,
+    });
 }
 
 pub(crate) fn report_at(user_root: &Path) -> Option<Value> {

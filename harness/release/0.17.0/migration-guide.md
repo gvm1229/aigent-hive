@@ -515,6 +515,7 @@ The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
 | `hive.update-repair-needed` | New Hive content waits for Hive files that the user changed | Merge them as step 2 of "Update the program" says. |
 | `hive.update-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
 | `hive.update-repair-failed` | A host refused the merged files; its files are back | Correct what the message names, then run `hive update repair --output json` again. |
+| `hive.doctor-install-record-damaged` | The record of the Hive files installed in an app is damaged or gone | Run the `hive install` command from `next_action` yourself. It rebuilds the record and keeps the content of files that the user changed. |
 | `hive.update-invalid-input` | For example an invalid `project.toml`, a missing `schema_version`, or a `schema_version` from a newer Hive | Fix the named line (a missing `schema_version = 1` may be added). For a newer `schema_version`, update the global Hive. Then run `hive project sync --target .`. |
 | `hive.update-release-verification-failed` | `--check` found a difference, or a verification failed | See 4.7. |
 | `hive.update-migration-unsupported` | No route from the source version | Stop and tell the user. |

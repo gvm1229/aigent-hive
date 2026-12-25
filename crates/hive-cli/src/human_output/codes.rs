@@ -17,6 +17,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.project-repair-needed", "Hive 갱신이 중간에 멈춘 프로젝트가 있습니다.", "The Hive upgrade of a project stopped part-way."),
     ("hive.doctor-update-unfinished", "Hive 설치 상태를 확인했습니다. 지난 갱신이 끝나지 않아 앱에 옛 Hive 파일이 남아 있습니다.", "Hive installation inspected. An update did not finish, so older Hive files are left in your apps."),
     ("hive.doctor-user-edits-waiting", "Hive 설치 상태를 확인했습니다. 직접 고친 Hive 파일에 새 Hive 내용이 아직 합쳐지지 않았습니다.", "Hive installation inspected. The new Hive content is not merged yet into Hive files you changed."),
+    ("hive.doctor-install-record-damaged", "Hive 설치 상태를 확인했습니다. 앱에 설치한 Hive 파일의 기록이 망가졌습니다.", "Hive installation inspected. The record of the Hive files installed in an app is damaged."),
     ("hive.doctor-host-version", "Hive 설치 상태를 확인했습니다. 버전이 맞지 않는 호스트 프로그램이 있습니다.", "Hive installation inspected. A host program's version does not fit this Hive."),
     ("hive.release-verified", "배포 파일이 손상되지 않았음을 확인했습니다.", "The release files are intact."),
     // Project sync. The skip reason itself follows on its own line.
@@ -76,6 +77,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.project-registry-preview", "등록 목록에 더할 프로젝트를 미리 봤습니다. 아무것도 바꾸지 않았습니다.", "Previewed projects to add to the registry. Nothing changed."),
     ("hive.project-registry-rebuilt", "찾은 프로젝트를 등록 목록에 더했습니다. 기존 항목은 바꾸거나 지우지 않았습니다.", "Added the found projects to the registry. No existing entry was changed or removed."),
     ("hive.user-install-complete-after-adoption", "이전 설치의 Hive 전용 파일을 채택해 다시 설치하지 않고 갱신했습니다.", "Adopted the earlier install's Hive-only files and updated it without reinstalling."),
+    ("hive.user-install-dry-run-record-recovery-planned", "망가진 설치 기록을 다시 만들 계획입니다. 아무것도 바꾸지 않았습니다.", "Planned to rebuild the damaged install record. Nothing changed."),
     ("hive.user-install-dry-run-adoption-planned", "다시 설치 대신 이전 설치 채택을 계획했습니다. 아무것도 바꾸지 않았습니다.", "Planned to adopt the earlier install instead of reinstalling. Nothing changed."),
     ("hive.msg-prune-preview", "보관할 끝난 메시지와 훅 기록을 미리 봤습니다. 아무것도 바꾸지 않았습니다.", "Previewed finished messages and hook records to archive. Nothing changed."),
     ("hive.msg-pruned", "끝난 메시지와 오래된 훅 기록을 보관함으로 옮겼습니다. 지운 것은 없습니다.", "Moved finished messages and old hook records to an archive. Nothing was deleted."),
