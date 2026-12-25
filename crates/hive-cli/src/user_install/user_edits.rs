@@ -34,15 +34,15 @@ pub(crate) mod host_copies;
 pub(crate) mod list_repair;
 pub(crate) mod repair;
 
-use crate::user_setup::InterfaceLanguage;
+use crate::user_setup::{InterfaceLanguage, SelectedHost};
 use crate::ActionResult;
 
 use super::claim_recovery;
 use super::record_recovery::{self, Evidence, Recovered};
 use super::{
-    file_permissions, has_open_transaction_at, hive_exclusive_entry, installed_unix_mode,
-    inventory_digest, is_managed_ownership, json_line, lock_user_setup, pending_host,
-    permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
+    file_locked_or_busy, file_permissions, has_open_transaction_at, hive_exclusive_entry,
+    installed_unix_mode, inventory_digest, is_managed_ownership, json_line, lock_user_setup,
+    pending_host, permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
     remove_regular_if_exists, selected_host, source_release_digest_from_entries,
     write_atomic_with_permissions, FilePermissions, InstallError, PlannedFile, UserHost,
     UserOwnershipEntry, UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE,
@@ -524,15 +524,21 @@ pub(super) fn write_managed(
 
 /// Antigravity loads its own copy of the plugin folder, and the installer requires both to be
 /// equal. Returns that copy's path for a plugin file while the copy exists.
-fn stage_path(root: &Dir, entry: &UserOwnershipEntry) -> Option<PathBuf> {
-    let relative = Path::new(&entry.path)
-        .strip_prefix(ANTIGRAVITY_SOURCE_RELATIVE)
-        .ok()?;
+fn stage_path(root: &Dir, entry: &UserOwnershipEntry) -> Result<Option<PathBuf>, InstallError> {
+    let Ok(relative) = Path::new(&entry.path).strip_prefix(ANTIGRAVITY_SOURCE_RELATIVE) else {
+        return Ok(None);
+    };
     let stage = Path::new(ANTIGRAVITY_STAGE_RELATIVE);
-    read_optional_regular(root, &stage.join("plugin.json"), MAX_USER_FILE_BYTES)
-        .ok()
-        .flatten()?;
-    Some(stage.join(relative))
+    Ok(read_unless_held(root, &stage.join("plugin.json"))?.map(|_| stage.join(relative)))
+}
+
+/// A file in a folder the host owns: anything that is no readable regular file counts as absent.
+/// A file its app holds open is an error instead, or a change in it would go unnoticed.
+fn read_unless_held(root: &Dir, relative: &Path) -> Result<Option<Vec<u8>>, InstallError> {
+    match read_optional_regular(root, relative, MAX_USER_FILE_BYTES) {
+        Err(error) if file_locked_or_busy(error.message()) => Err(error),
+        read => Ok(read.ok().flatten()),
+    }
 }
 
 /// Files that only Antigravity's copy lost: the unchanged source file is put back there.
@@ -552,7 +558,7 @@ fn lost_in_stage(
         {
             continue;
         }
-        let Some(stage) = stage_path(root, entry) else {
+        let Some(stage) = stage_path(root, entry)? else {
             continue;
         };
         if read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)?.is_none() {
@@ -703,7 +709,7 @@ fn settle_found(
         {
             manifest.entries.push(entry.clone());
         }
-        let stage = stage_path(root, &entry);
+        let stage = stage_path(root, &entry)?;
         if let Some(bytes) = &bytes {
             write_managed(root, Path::new(&entry.path), &entry, bytes)?;
             if let Some(stage) = stage {
@@ -754,48 +760,76 @@ fn settle_found(
 /// that was cut off after its journal was gone is ended first (OV170-328), then a damaged
 /// install record is rebuilt (OV170-314). A damaged list of changes comes first of all
 /// (OV170-337). Returns what was rebuilt.
-pub(crate) fn settle(user_root: &Path, root: &Dir) -> Result<Vec<Recovered>, String> {
+///
+/// A host whose app holds its files open is left for a later run and named in the result, so it
+/// never stops the other hosts (OV170-340). Its caller must not install that host now: a change
+/// the user made in its copy may not be listed yet.
+pub(crate) fn settle(user_root: &Path, root: &Dir) -> Result<Settled, String> {
     settle_hosts(user_root, root, &HOSTS).map_err(|error| error.message().to_owned())
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Settled {
+    pub(crate) recovered: Vec<Recovered>,
+    /// Hosts whose app holds their files open.
+    pub(crate) held: Vec<SelectedHost>,
 }
 
 pub(super) fn settle_hosts(
     user_root: &Path,
     root: &Dir,
     hosts: &[UserHost],
-) -> Result<Vec<Recovered>, InstallError> {
-    let mut recovered = list_repair::heal(user_root, root)?
-        .map(Recovered::EditList)
-        .into_iter()
-        .collect::<Vec<_>>();
+) -> Result<Settled, InstallError> {
+    let mut settled = Settled::default();
+    settled
+        .recovered
+        .extend(list_repair::heal(user_root, root)?.map(Recovered::EditList));
     let parked = pending_host::pending(user_root)
         .into_iter()
         .map(|(host, _)| host.as_str())
         .collect::<BTreeSet<_>>();
     let damaged = record_recovery::damaged(user_root);
     for host in hosts.iter().copied() {
-        if has_open_transaction_at(root, host)? {
-            continue;
-        }
         let selected = selected_host(host);
-        if pending_host::copy_is_away(root, selected) {
-            if parked.contains(host.as_str()) {
-                continue;
+        let damaged = damaged.iter().any(|(name, _)| *name == host.as_str());
+        let parked = parked.contains(host.as_str());
+        let recovered = &mut settled.recovered;
+        match settle_whole_host(user_root, root, host, (damaged, parked), recovered) {
+            Err(error) if pending_host::held_by_app(user_root, selected, error.message()) => {
+                settled.held.push(selected);
             }
-            // The run that set the copy aside was killed before it noted that.
-            pending_host::restore(user_root, selected).map_err(InstallError::Conflict)?;
+            result => result?,
         }
-        if claim_recovery::settle(user_root, root, host)? {
-            recovered.extend(record_recovery::heal_interrupted(user_root, host)?);
-        }
-        // Files without a record are taken over only for a host the user selected.
-        if damaged.iter().any(|(name, _)| *name == host.as_str())
-            || read_installed_manifest(root, &manifest_relative(host), host).is_err()
-        {
-            recovered.extend(record_recovery::heal(user_root, host)?);
-        }
-        settle_host(root, host, true)?;
     }
-    Ok(recovered)
+    Ok(settled)
+}
+
+fn settle_whole_host(
+    user_root: &Path,
+    root: &Dir,
+    host: UserHost,
+    (damaged, parked): (bool, bool),
+    recovered: &mut Vec<Recovered>,
+) -> Result<(), InstallError> {
+    if has_open_transaction_at(root, host)? {
+        return Ok(());
+    }
+    let selected = selected_host(host);
+    if pending_host::copy_is_away(root, selected) {
+        if parked {
+            return Ok(());
+        }
+        // The run that set the copy aside was killed before it noted that.
+        pending_host::restore(user_root, selected).map_err(InstallError::Conflict)?;
+    }
+    if claim_recovery::settle(user_root, root, host)? {
+        recovered.extend(record_recovery::heal_interrupted(user_root, host)?);
+    }
+    // Files without a record are taken over only for a host the user selected.
+    if damaged || read_installed_manifest(root, &manifest_relative(host), host).is_err() {
+        recovered.extend(record_recovery::heal(user_root, host)?);
+    }
+    settle_host(root, host, true)
 }
 
 /// The Hive content behind every user version that [`overlay`] put into a file set.

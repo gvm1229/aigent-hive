@@ -28,9 +28,9 @@ use serde_json::Value;
 use super::{
     claim_recovery, fits, hive_exclusive_entry, is_managed_ownership, json_line, load,
     lock_user_setup, manifest_relative, pending_host, plan_digest, read_folder,
-    read_installed_manifest, read_optional_regular, record_recovery, save, selected_host,
-    sha256_digest, stage_path, Drift, Edit, InstallError, Ledger, UserHost, UserOwnershipEntry,
-    UserOwnershipManifest, MAX_USER_FILE_BYTES,
+    read_installed_manifest, read_optional_regular, read_unless_held, record_recovery, save,
+    selected_host, sha256_digest, stage_path, Drift, Edit, InstallError, Ledger, UserHost,
+    UserOwnershipEntry, UserOwnershipManifest, MAX_USER_FILE_BYTES,
 };
 use crate::user_install::{has_open_transaction_at, open_user_root_for_setup};
 
@@ -102,11 +102,12 @@ const fn cache_of(host: UserHost) -> Option<(&'static str, &'static str)> {
 
 /// The exact version, test number included, that a plugin folder names. Codex's own manifest
 /// carries only the product version, so the Claude one beside it is read for both.
-fn version(root: &Dir, plugin: &str) -> Option<String> {
+fn version(root: &Dir, plugin: &str) -> Result<Option<String>, InstallError> {
     let manifest = format!("{plugin}/.claude-plugin/plugin.json");
-    let bytes = read_optional_regular(root, Path::new(&manifest), MAX_USER_FILE_BYTES).ok()??;
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
-    value["version"].as_str().map(str::to_owned)
+    let bytes = read_unless_held(root, Path::new(&manifest))?;
+    Ok(bytes
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value["version"].as_str().map(str::to_owned)))
 }
 
 /// The host's cache copy of the plugin folder Hive installed.
@@ -118,20 +119,26 @@ struct Copy {
     current: bool,
 }
 
-fn cache_copy(root: &Dir, host: UserHost) -> Option<Copy> {
-    let (source, cache) = cache_of(host)?;
-    let installed = version(root, source)?;
-    let folders = read_folder(root, cache)
-        .into_iter()
-        .map(|name| format!("{cache}/{name}"))
-        .filter_map(|folder| Some((version(root, &folder)?, folder)))
-        .collect::<Vec<_>>();
+fn cache_copy(root: &Dir, host: UserHost) -> Result<Option<Copy>, InstallError> {
+    let Some((source, cache)) = cache_of(host) else {
+        return Ok(None);
+    };
+    let Some(installed) = version(root, source)? else {
+        return Ok(None);
+    };
+    let mut folders = Vec::new();
+    for name in read_folder(root, cache) {
+        let folder = format!("{cache}/{name}");
+        if let Some(found) = version(root, &folder)? {
+            folders.push((found, folder));
+        }
+    }
     if let Some((_, folder)) = folders.iter().find(|(found, _)| *found == installed) {
-        return Some(Copy {
+        return Ok(Some(Copy {
             source,
             folder: folder.clone(),
             current: true,
-        });
+        }));
     }
     // Claude Code marks a copy it no longer loads.
     let mut loaded = folders.into_iter().filter(|(_, folder)| {
@@ -139,12 +146,12 @@ fn cache_copy(root: &Dir, host: UserHost) -> Option<Copy> {
             .iter()
             .any(|name| name == ".orphaned_at")
     });
-    let (_, folder) = loaded.next()?;
-    loaded.next().is_none().then_some(Copy {
+    let only = loaded.next().filter(|_| loaded.next().is_none());
+    Ok(only.map(|(_, folder)| Copy {
         source,
         folder,
         current: false,
-    })
+    }))
 }
 
 /// Whether the host's copy of a file is only old, so it never replaces a newer version. `seen` is
@@ -185,7 +192,7 @@ fn changed(
     let mut digests = Digests::new();
     // Changes that Hive's own content may be: the user put it back.
     let mut taken_back = BTreeSet::new();
-    let cache = cache_copy(root, host);
+    let cache = cache_copy(root, host)?;
     let mut entries = manifest.entries.clone();
     if let Some(copy) = cache.as_ref().filter(|copy| !copy.current) {
         // The interrupted install may have taken a file away, so the record lacks it.
@@ -210,7 +217,7 @@ fn changed(
             continue;
         }
         let bytes = if host == UserHost::Antigravity {
-            let Some(stage) = stage_path(root, entry) else {
+            let Some(stage) = stage_path(root, entry)? else {
                 continue;
             };
             read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)?
@@ -222,9 +229,7 @@ fn changed(
                 continue;
             };
             // The host owns this folder: a link or a folder in a file's place is not Hive's.
-            read_optional_regular(root, &copy, MAX_USER_FILE_BYTES)
-                .ok()
-                .flatten()
+            read_unless_held(root, &copy)?
         };
         let Some(bytes) = bytes else {
             continue;
@@ -312,7 +317,7 @@ fn caught_up(root: &Dir, host: UserHost) -> Option<Digests> {
     if before.is_empty() && !ledger.files.iter().any(|edit| edit.host == host) {
         return None;
     }
-    let copy = cache_copy(root, host).filter(|copy| copy.current)?;
+    let copy = cache_copy(root, host).ok()?.filter(|copy| copy.current)?;
     let manifest = read_installed_manifest(root, &manifest_relative(host), host).ok()??;
     let mut noted = before.clone();
     for entry in &manifest.entries {
