@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
+use hive_core::held_lock::HeldLock;
 use serde::{Deserialize, Serialize};
 
 use super::capability_parent;
@@ -74,7 +75,7 @@ struct Holder {
 pub(crate) struct SetupLease {
     owned: Option<Owned>,
     /// The locked [`WORKER`] file of an apply worker.
-    _worker: Option<File>,
+    _worker: Option<HeldLock>,
 }
 
 impl SetupLease {
@@ -101,7 +102,7 @@ pub(crate) struct SetupHold {
 struct Owned {
     root: Dir,
     token: String,
-    _file: File,
+    _file: HeldLock,
 }
 
 enum Refused {
@@ -218,9 +219,9 @@ pub(crate) fn join(root: &Dir, token: Option<&str>, wait: Duration) -> Result<Se
     let Some(token) = token else {
         return lock_within(root, wait);
     };
-    let (file, _) = open(root, WORKER, true)
+    let file = open(root, WORKER, true)
         .and_then(|file| file.ok_or_else(|| Refused::Failed("no setup worker lock".into())))
-        .and_then(|file| lock_file(&file.0).map(|()| file))
+        .and_then(|(file, _)| lock_file(file))
         .map_err(|refused| match refused {
             Refused::Busy => "another setup apply worker is running".to_owned(),
             Refused::Transient(reason) | Refused::Failed(reason) => reason,
@@ -267,9 +268,9 @@ fn open(root: &Dir, path: &str, create: bool) -> Result<Option<(File, RootId)>, 
     Ok(Some((file.into_std(), id)))
 }
 
-fn lock_file(file: &File) -> Result<(), Refused> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
+fn lock_file(file: File) -> Result<HeldLock, Refused> {
+    match HeldLock::try_exclusive(file) {
+        Ok(held) => Ok(held),
         Err(TryLockError::WouldBlock) => Err(Refused::Busy),
         Err(TryLockError::Error(error)) => Err(Refused::Failed(format!(
             "cannot take the setup lock: {error}"
@@ -280,7 +281,7 @@ fn lock_file(file: &File) -> Result<(), Refused> {
 fn take(root: &Dir) -> Result<Owned, Refused> {
     let gone = || Refused::Transient("the setup lock was removed by another command".into());
     let (file, id) = open(root, LOCK, true)?.ok_or_else(gone)?;
-    lock_file(&file)?;
+    let file = lock_file(file)?;
     // A holder that installed nothing removes the file; a lock on the removed file is no lock.
     if open(root, LOCK, false)?.is_none_or(|(_, current)| current != id) {
         return Err(gone());
@@ -298,7 +299,7 @@ fn take(root: &Dir) -> Result<Owned, Refused> {
     write_holder(root, &owned.token)?;
     // Only after the token is written (see the module text).
     if let Some((worker, _)) = open(root, WORKER, false)? {
-        lock_file(&worker)?;
+        drop(lock_file(worker)?);
     }
     Ok(owned)
 }
@@ -507,6 +508,38 @@ mod tests {
         let _held = hold(&open_root(Path::new(&home)), WAIT).unwrap();
         std::fs::write(Path::new(&home).join("locked"), "").unwrap();
         std::thread::sleep(Duration::from_mins(2));
+    }
+
+    /// OV170-348: what a program that another thread starts has for a moment.
+    #[test]
+    #[allow(clippy::used_underscore_binding)]
+    fn released_locks_are_free_while_a_copy_of_their_file_is_open() {
+        let home = tempfile::tempdir().unwrap();
+        let root = open_root(home.path());
+        let lease = lock(&root).unwrap();
+        let copy = lease.owned.as_ref().unwrap()._file.try_clone().unwrap();
+        assert!(is_busy(&try_lock(&root).err().unwrap()));
+        drop(lease);
+        drop(try_lock(&root).unwrap());
+        drop(copy);
+
+        let held = hold(&root, WAIT).unwrap();
+        let token = hand_over(&root).unwrap();
+        let worker = join(&root, Some(&token), WAIT).unwrap();
+        let copy = worker._worker.as_ref().unwrap().try_clone().unwrap();
+        assert!(join(&root, Some(&token), WAIT).is_err());
+        drop(worker);
+        drop(join(&root, Some(&token), WAIT).unwrap());
+        drop(copy);
+        drop(held);
+
+        let scope = "a".repeat(64);
+        let state = crate::user_install::lock_setup_state(&root, &scope).unwrap();
+        let copy = state.try_clone().unwrap();
+        assert!(crate::user_install::lock_setup_state(&root, &scope).is_err());
+        drop(state);
+        drop(crate::user_install::lock_setup_state(&root, &scope).unwrap());
+        drop(copy);
     }
 
     #[test]

@@ -7,7 +7,8 @@ use crate::{
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use hive_core::{
-    ensure_consumer_target, ensure_no_symlink_ancestors, normalize_platform_root, sha256_digest,
+    ensure_consumer_target, ensure_no_symlink_ancestors, held_lock::HeldLock,
+    normalize_platform_root, sha256_digest,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
@@ -36,7 +37,7 @@ pub struct VectorFiles {
 
 /// An exclusive writer lease. Queries only read atomically published control files.
 pub struct VectorWriterLease {
-    _file: std::fs::File,
+    _held: HeldLock,
 }
 
 /// Validate a digest-derived path component, never an arbitrary caller path.
@@ -304,9 +305,9 @@ impl VectorFiles {
             ));
         }
         let file = file.into_std();
-        file.try_lock()
+        let held = HeldLock::try_exclusive(file)
             .map_err(|_| WikiError::Conflict("vector writer is busy".to_owned()))?;
-        Ok(VectorWriterLease { _file: file })
+        Ok(VectorWriterLease { _held: held })
     }
 
     /// Reserve a fresh runtime directory. It remains inactive until the control record points to it.
@@ -792,6 +793,19 @@ mod tests {
             .expect("CAS");
         drop(lease);
         assert!(files.writer(None).is_ok());
+    }
+
+    #[test]
+    #[allow(clippy::used_underscore_binding)]
+    fn a_released_writer_lease_is_free_while_a_copy_of_its_file_is_open() {
+        let root = temporary();
+        let files = VectorFiles::open(root.path(), false).expect("user boundary");
+        let lease = files.writer(None).expect("writer");
+        let copy = lease._held.try_clone().expect("copy");
+        assert!(files.writer(None).is_err());
+        drop(lease);
+        assert!(files.writer(None).is_ok());
+        drop(copy);
     }
 
     #[test]

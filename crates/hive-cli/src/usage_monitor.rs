@@ -34,11 +34,10 @@ use crate::{emit_action_result, ActionResult};
 use base64::Engine;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
-use hive_core::sha256_digest;
+use hive_core::{held_lock::HeldLock, sha256_digest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use state::{MonitorState, BLIND_SECONDS, POLL_SECONDS};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver};
@@ -137,7 +136,7 @@ fn keep_record_mode(_: &PinnedTarget, _: &Path) -> Result<(), AdapterError> {
 }
 /// Order: a command may wait for the monitor's locks while it holds the setup lock
 /// (`user_install::setup_lock`), never the other way round.
-fn lock(root: &PinnedTarget, name: &str) -> Result<File, AdapterError> {
+fn lock(root: &PinnedTarget, name: &str) -> Result<HeldLock, AdapterError> {
     let path = Path::new(BASE).join(name);
     root.ensure_owned_parent(&path, Path::new(".hive"))?;
     let mut parent = root
@@ -173,12 +172,11 @@ fn lock(root: &PinnedTarget, name: &str) -> Result<File, AdapterError> {
         .open_with(name, &options)
         .map_err(|_| error("cannot pin monitor lock"))?
         .into_std();
-    file.try_lock()
-        .map_err(|_| AdapterError::Conflict("monitor operation already running".into()))?;
-    Ok(file)
+    HeldLock::try_exclusive(file)
+        .map_err(|_| AdapterError::Conflict("monitor operation already running".into()))
 }
 
-fn existing_lock(root: &PinnedTarget, name: &str) -> Result<File, AdapterError> {
+fn existing_lock(root: &PinnedTarget, name: &str) -> Result<HeldLock, AdapterError> {
     let mut parent = root
         .target_dir()
         .try_clone()
@@ -200,9 +198,8 @@ fn existing_lock(root: &PinnedTarget, name: &str) -> Result<File, AdapterError> 
         .open_with(name, &options)
         .map_err(|_| error("cannot pin monitor lock"))?
         .into_std();
-    file.try_lock()
-        .map_err(|_| AdapterError::Conflict("monitor operation already running".into()))?;
-    Ok(file)
+    HeldLock::try_exclusive(file)
+        .map_err(|_| AdapterError::Conflict("monitor operation already running".into()))
 }
 
 fn with_state<T>(
