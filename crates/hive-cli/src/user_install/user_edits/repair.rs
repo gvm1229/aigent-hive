@@ -320,7 +320,8 @@ pub(in crate::user_install) fn inspect(user_root: &Path) -> Result<Inspection, I
                 item.edit.path,
                 item.edit.original_digest,
                 item.edit.edited_digest,
-                item.incoming_digest()
+                item.incoming_digest(),
+                item.edit.others
             ])
         })
         .collect::<Vec<_>>();
@@ -377,11 +378,19 @@ pub(in crate::user_install) fn materials(
             "before": before.map(|_| copy(original)),
             "incoming": item.incoming.as_ref().map(|_| copy(&item.incoming_digest())),
             "current": copy(&item.edit.edited_digest),
+            "also": item.edit.others.iter().map(|digest| copy(digest)).collect::<Vec<_>>(),
         }));
     }
     let mut next = format!(
         "the AI agent reads the files (relative to data.user_root), writes the decisions and runs `{command} --finish --request <decisions.json>`"
     );
+    if inspection
+        .items
+        .iter()
+        .any(|item| !item.edit.others.is_empty())
+    {
+        next.push_str("; the user also changed the app's own copy of a file: merge each version listed under `also` into the same content");
+    }
     if let Some(unfinished) = unfinished {
         next = format!("{next}; {unfinished}");
     }
@@ -589,7 +598,10 @@ fn finish_host(
         for edit in &mut ledger.files {
             if edit.host == host && edit.path == item.edit.path {
                 edit.original_digest = item.incoming_digest();
-                edit.edited_digest = sha256_digest(bytes);
+                edit.replace_version(sha256_digest(bytes));
+                // The decision covers the versions made in the host's own copy as well.
+                let merged = std::mem::take(&mut edit.others);
+                edit.earlier.extend(merged);
             }
         }
     }

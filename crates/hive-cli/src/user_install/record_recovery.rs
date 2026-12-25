@@ -141,7 +141,7 @@ pub(super) fn damage(root: &Dir, host: UserHost) -> Option<Damage> {
 /// The content Hive is known to have shipped, per path. Nothing here is a guess: a digest comes
 /// from this program, from the tables of published releases, or from Hive's own install backups,
 /// which name every file an install wrote.
-struct Evidence {
+pub(super) struct Evidence {
     host: UserHost,
     /// What this Hive installs: digest and entry of every managed file.
     shipped: BTreeMap<String, UserOwnershipEntry>,
@@ -150,6 +150,11 @@ struct Evidence {
 }
 
 impl Evidence {
+    /// What earlier installs and published releases prove, without this program's own files.
+    pub(super) fn of_installs(root: &Dir, host: UserHost) -> Self {
+        Self::collect(root, host, BTreeMap::new())
+    }
+
     fn collect(root: &Dir, host: UserHost, shipped: BTreeMap<String, UserOwnershipEntry>) -> Self {
         let mut installed = BTreeMap::<String, Vec<String>>::new();
         let folder = format!(".hive/backups/user-install/{}", host.as_str());
@@ -196,7 +201,7 @@ impl Evidence {
                 })
     }
 
-    fn proves(&self, path: &str, digest: &str) -> bool {
+    pub(super) fn proves(&self, path: &str, digest: &str) -> bool {
         self.shipped
             .get(path)
             .is_some_and(|entry| entry.digest == digest)

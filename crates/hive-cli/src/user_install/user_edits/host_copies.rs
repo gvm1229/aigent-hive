@@ -1,0 +1,218 @@
+//! Changes the user made in the plugin copy a host loads (OV170-315).
+//!
+//! Every host copies Hive's plugin folder to a place of its own and loads that copy, so that is
+//! where a user finds and edits a Skill. Claude Code and Codex keep it in their plugin cache and
+//! drop it when Hive registers the plugin again; Antigravity keeps one folder beside the source.
+//! Hive never writes to a cache. It reads the copy before the host replaces it and puts the
+//! change into the source folder, so the host's next copy holds it, and everything
+//! [`super`] does for a changed source file applies.
+//!
+//! A cache copy may also just be old. A file counts as changed only in a copy of the installed
+//! version, and only when its bytes are neither Hive's own nor a version this list already has.
+
+use std::path::{Path, PathBuf};
+
+use cap_std::fs::Dir;
+use serde_json::Value;
+
+use super::{
+    fits, hive_exclusive_entry, is_managed_ownership, load, lock_user_setup, manifest_relative,
+    pending_host, plan_digest, read_folder, read_installed_manifest, read_optional_regular,
+    record_recovery, sha256_digest, stage_path, Drift, Edit, InstallError, Ledger, UserHost,
+    UserOwnershipEntry, UserOwnershipManifest, MAX_USER_FILE_BYTES,
+};
+use crate::user_install::{has_open_transaction_at, open_user_root_for_setup};
+
+/// Changed in the source folder and, differently, in the host's copy.
+pub(super) type SecondVersion = (UserOwnershipEntry, Vec<u8>);
+
+/// The plugin folder Hive installs for a host that keeps its copy in a cache, and that cache.
+/// The cache holds one folder per version, named by the host.
+const fn cache_of(host: UserHost) -> Option<(&'static str, &'static str)> {
+    match host {
+        UserHost::Claude => Some((
+            ".hive/marketplaces/claude/plugins/aigent-hive",
+            ".claude/plugins/cache/aigent-hive/aigent-hive",
+        )),
+        UserHost::Codex => Some((
+            ".hive/marketplaces/codex/plugins/aigent-hive",
+            ".codex/plugins/cache/aigent-hive/aigent-hive",
+        )),
+        UserHost::Antigravity => None,
+    }
+}
+
+/// The exact version, test number included, that a plugin folder names. Codex's own manifest
+/// carries only the product version, so the Claude one beside it is read for both.
+fn version(root: &Dir, plugin: &str) -> Option<String> {
+    let manifest = format!("{plugin}/.claude-plugin/plugin.json");
+    let bytes = read_optional_regular(root, Path::new(&manifest), MAX_USER_FILE_BYTES).ok()??;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    value["version"].as_str().map(str::to_owned)
+}
+
+/// The cache folder that holds the version Hive installed for `host`.
+fn cache_folder(root: &Dir, host: UserHost) -> Option<(&'static str, String)> {
+    let (source, cache) = cache_of(host)?;
+    let installed = version(root, source)?;
+    read_folder(root, cache)
+        .into_iter()
+        .map(|name| format!("{cache}/{name}"))
+        .find(|folder| version(root, folder).as_deref() == Some(installed.as_str()))
+        .map(|folder| (source, folder))
+}
+
+/// Whether the list already accounts for these bytes, so an old cache copy never replaces a
+/// newer version. A listed version that is not in the install record yet comes from a run that
+/// stopped half way, and is taken up again.
+pub(super) fn listed(edit: &Edit, digest: &str) -> bool {
+    edit.original_digest == digest
+        || edit.earlier.iter().any(|known| known == digest)
+        || edit.others.iter().any(|known| known == digest)
+        || (!edit.in_place && edit.edited_digest == digest)
+}
+
+/// Files whose copy differs from the install record because the user changed the copy.
+fn changed(
+    root: &Dir,
+    manifest: &UserOwnershipManifest,
+    ledger: &Ledger,
+) -> Result<Vec<SecondVersion>, InstallError> {
+    let host = manifest.host;
+    let cache = cache_folder(root, host);
+    let mut found = Vec::new();
+    for entry in &manifest.entries {
+        if !is_managed_ownership(&entry.ownership) || !hive_exclusive_entry(host, entry) {
+            continue;
+        }
+        let bytes = if host == UserHost::Antigravity {
+            let Some(stage) = stage_path(root, entry) else {
+                continue;
+            };
+            read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)?
+        } else {
+            let Some(copy) = cache.as_ref().and_then(|(source, folder)| {
+                let relative = entry.path.strip_prefix(source)?;
+                Some(PathBuf::from(format!("{folder}{relative}")))
+            }) else {
+                continue;
+            };
+            // The host owns this folder: a link or a folder in a file's place is not Hive's.
+            read_optional_regular(root, &copy, MAX_USER_FILE_BYTES)
+                .ok()
+                .flatten()
+        };
+        let Some(bytes) = bytes else {
+            continue;
+        };
+        let digest = sha256_digest(&bytes);
+        // Every settle makes Antigravity's folder equal to the source, so it is never just old.
+        if digest == entry.digest
+            || host != UserHost::Antigravity
+                && ledger.files.iter().any(|edit| {
+                    edit.host == host && edit.path == entry.path && listed(edit, &digest)
+                })
+        {
+            continue;
+        }
+        found.push((entry.clone(), bytes));
+    }
+    if host != UserHost::Antigravity && !found.is_empty() {
+        let shipped = record_recovery::Evidence::of_installs(root, host);
+        found.retain(|(entry, bytes)| !shipped.proves(&entry.path, &sha256_digest(bytes)));
+    }
+    Ok(found)
+}
+
+/// Adds the changes made in the host's copy to those `found` in the source folder. Returns the
+/// ones that cannot take the source file's place because that file was changed differently.
+pub(super) fn add_changes(
+    root: &Dir,
+    manifest: &UserOwnershipManifest,
+    ledger: &Ledger,
+    found: &mut Vec<(UserOwnershipEntry, Drift)>,
+) -> Result<Vec<SecondVersion>, InstallError> {
+    if manifest.plan_digest != plan_digest(manifest) {
+        return Ok(Vec::new());
+    }
+    let mut second = Vec::new();
+    for (entry, bytes) in changed(root, manifest, ledger)? {
+        match found.iter_mut().find(|(seen, _)| seen.path == entry.path) {
+            Some((_, Drift::Edited(source))) if *source == bytes => {}
+            // The file Hive installs from wins; the other version is listed beside it.
+            Some((_, Drift::Edited(_))) => second.push((entry, bytes)),
+            Some((_, drift)) => *drift = Drift::Edited(bytes),
+            None => found.push((entry, Drift::Edited(bytes))),
+        }
+    }
+    Ok(second)
+}
+
+/// Whether the host can load every changed file of its copy from the source folder too. When it
+/// cannot, only an install can settle the change, because it brings Hive's own file along.
+fn loadable(root: &Dir, changes: &[SecondVersion]) -> bool {
+    changes.iter().all(|(entry, bytes)| {
+        read_optional_regular(root, Path::new(&entry.path), MAX_USER_FILE_BYTES)
+            .ok()
+            .flatten()
+            .is_some_and(|source| fits(&entry.path, bytes, &source))
+    })
+}
+
+fn unsettled(
+    user_root: &Path,
+    root: &Dir,
+    host: UserHost,
+) -> Result<Option<Vec<SecondVersion>>, InstallError> {
+    if cache_of(host).is_none()
+        || has_open_transaction_at(root, host)?
+        || pending_host::pending(user_root)
+            .iter()
+            .any(|(name, _)| name.as_str() == host.as_str())
+    {
+        return Ok(None);
+    }
+    // A damaged record is reported and rebuilt elsewhere.
+    let Ok(Some(manifest)) = read_installed_manifest(root, &manifest_relative(host), host) else {
+        return Ok(None);
+    };
+    if manifest.plan_digest != plan_digest(&manifest) {
+        return Ok(None);
+    }
+    changed(root, &manifest, &load(root)).map(|found| (!found.is_empty()).then_some(found))
+}
+
+/// Before Hive registers `host` again: settle a change that exists only in the host's cache. The
+/// caller holds the setup lock.
+pub(in crate::user_install) fn keep(
+    user_root: &Path,
+    root: &Dir,
+    host: UserHost,
+) -> Result<(), InstallError> {
+    if unsettled(user_root, root, host)?.is_some() {
+        super::settle_host(root, host, false)?;
+    }
+    Ok(())
+}
+
+/// At a session start: the same, so a change also survives when the user reinstalls the plugin
+/// with the host's own command. Nothing waits to be merged yet, and a problem is left to the
+/// next update, which reports it.
+pub(crate) fn keep_at_session_start(user_root: &Path) {
+    let Ok(root) = open_user_root_for_setup(user_root) else {
+        return;
+    };
+    for host in super::HOSTS {
+        let Ok(Some(changes)) = unsettled(user_root, &root, host) else {
+            continue;
+        };
+        if !loadable(&root, &changes) {
+            continue;
+        }
+        // Another Hive command is at work and settles the change itself.
+        let Ok(_lease) = lock_user_setup(&root) else {
+            return;
+        };
+        let _ = keep(user_root, &root, host);
+    }
+}

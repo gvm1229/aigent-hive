@@ -259,6 +259,7 @@ fn with_monitor_line(text: Option<String>, input: &Value, user_root: &Path) -> O
         .and_then(|_| {
             let korean =
                 crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+            crate::user_install::user_edits::host_copies::keep_at_session_start(user_root);
             let lines = [
                 crate::usage_monitor::stopped_monitor_line(user_root, korean),
                 crate::user_install::pending_host::notice(user_root, korean),
