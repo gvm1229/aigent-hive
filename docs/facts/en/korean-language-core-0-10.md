@@ -9,13 +9,13 @@ summary: "The Korean language core uses a pinned im-not-ai-derived rule pack, de
 tags: [korean, language, skill, v0-10]
 aliases: ["Korean output gate", "humanize-kor"]
 sources:
-  - "repo:.github/workflows/public-test-acceptance.yml#sha256:2c2a9888648018fcdc615a33290616139af0c3c38b0dab46f98abb56e9450af3"
+  - "repo:.github/workflows/public-test-acceptance.yml#sha256:83d1c1e3f50b5e3c6344c91eb2fdbe979e5bcb611d1050d621ea852b0aeb933c"
   - "repo:crates/hive-core/src/korean.rs#sha256:bb575d5e73f1567755656c7e6be98cca871416a052e83e920d95b91e77186188"
   - "repo:docs/architecture/korean-language-core.md#sha256:20e44390a0f608f24c2403c3af42ca4077310f94381048713a78a0ac24805a55"
   - "repo:docs/archive/plans/korean-language-core-0.10.0.md#sha256:d84549268a83748e23da88c1e9c1d51163776e9511b258feb2b79c3318239e09"
   - "repo:harness/language-packs/im-not-ai/2.3.2/manifest.json#sha256:50e8bec5fb4c7a479f9e0800f262d49c3e01258ba3c7b9066aab65ba3f7ca34e"
   - "repo:harness/skills/humanize-kor/SKILL.md#sha256:9b3bab28585b5682de4c5b47f26603bd3c51ae6ab3b4915f615ec4663cbfc162"
-  - "repo:scripts/qualify-korean-public-test.py#sha256:f65f27b409d902b3d44beb1fd7f30f843eacbcb7f3acf5c9288bc04bef659a0c"
+  - "repo:scripts/qualify-korean-public-test.py#sha256:3263e0ac4802da9f499937524b2159cf65e6f071f916cc1a611ce7cdede52224"
 links: [language-consistency, public-skill-identity, v0-10-product-scope]
 reviewed_revision: "git:1b691561aa96be60b3ca6c3af7ebe0997f42226f"
 status: active

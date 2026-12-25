@@ -9,8 +9,8 @@ summary: "Selected global project-refresh Skills accept natural-language project
 tags: [project, routing, skill]
 aliases: ["project-refresh"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade/skill_merge.rs#sha256:9c3362827e588d15401dd0f11a4853ea02155749864615a9083ebdfdd8126ae3"
-  - "repo:harness/skills/project-refresh/SKILL.md#sha256:0e6cfab722e748e9b2e93d9a7b850ccaab875f695a08c7d7959651de0e5e631e"
+  - "repo:crates/hive-cli/src/project_upgrade/skill_merge.rs#sha256:49a554bb7bb525c8674870e92bb1fd922bc83a40ca545d36006ccd5d2d3d585f"
+  - "repo:harness/skills/project-refresh/SKILL.md#sha256:a9b7733f90a5cfc9fb8200969e903899231cee3da4e5b6fb9cd1886eadd2bd74"
   - "repo:harness/skills/project-refresh/agents/openai.yaml#sha256:b2563a605a8a14b629efb04dc36c7f4b4e4c556f91b5ea9c6cdb454bc92fccf8"
   - "repo:schemas/project-skill-merge.schema.json#sha256:d0e320be45bbc7873261a9b125359d87e883c54903b2a11ab13939c56404a599"
 links: [project-onboarding, skill-routing]

@@ -9,7 +9,7 @@ summary: "같은 프로그램의 실제 종료가 확인된 경우만 조회 실
 tags: [acceptance, process, windows]
 aliases: []
 sources:
-  - "repo:scripts/qualify-vector-runtime.py#sha256:bb1e358f2e3405328d35e9d52f92a2f96b4d1d74e6c79a61aacdb3764d70d2d5"
+  - "repo:scripts/qualify-vector-runtime.py#sha256:474a40dc9a30c2c215aab70f4c0d2da4677517f29d4c21da3500c4e1234ad6d1"
   - "repo:tests/results/runs/20260920T205130-e7a95052dc21.md#sha256:7d30c302522f60c5def30463e4115ad9f3b0c9f5652ae82c86f726420b398291"
 links: [source-development]
 reviewed_revision: "git:6296726906d4b24f82243c4fafae43dbf8f3245f"

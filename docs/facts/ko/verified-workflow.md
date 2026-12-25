@@ -12,7 +12,7 @@ sources:
   - "repo:docs/archive/plans/verified-workflow-0.10.0.md#sha256:6b2ee66b721493ad6c69f2f22d56ed16a6b47886e7609a4be42bff9aea768c57"
   - "repo:docs/decisions/ADR-0020-0.10.0-product-scope.md#sha256:ad9cb8515b898f2af4e7f196fcb5e9d147dede8f61b35df7987a79de511eaf56"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
-  - "repo:scripts/accept-verified-workflow.py#sha256:2b2b43f8f98c0ce8fbc583a6cf5ef360d6c5d18c7f6890812a3bea0625a75d0a"
+  - "repo:scripts/accept-verified-workflow.py#sha256:fbe158c52669954909f296bb2e9def92d1467eae12283848d8a96a7cab3096d5"
 links: [host-neutral-continuation, v0-10-product-scope]
 reviewed_revision: "git:c06e1d0e8077c4fb0a20bb209c2580570454f354"
 status: active
