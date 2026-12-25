@@ -206,12 +206,30 @@ pub(in crate::user_setup) fn execute(
         serde_json::to_vec(&config).map_err(|error| SetupError::Internal(error.to_string()))?;
     let mut result =
         user_setup::execute_answers(arguments, &bytes, SetupBase::Expected(existing.as_deref()))?;
-    if arguments.mode == SetupMode::DryRun {
-        super::index_rebuild::describe(arguments, &config, &mut result)?;
-        super::monitor_stop::describe(arguments, &config, &mut result)?;
-        super::monitor_start::describe(arguments, &config, &mut result)?;
-    }
+    complete(arguments, &config, &mut result)?;
     Ok(result)
+}
+
+/// What a preview adds to its result, and what a check makes of a host it could not look at.
+fn complete(
+    arguments: &Arguments,
+    config: &UserSetupConfig,
+    result: &mut ActionResult,
+) -> Result<(), SetupError> {
+    if arguments.mode == SetupMode::DryRun {
+        super::index_rebuild::describe(arguments, config, result)?;
+        super::monitor_stop::describe(arguments, config, result)?;
+        super::monitor_start::describe(arguments, config, result)?;
+    }
+    if arguments.mode == SetupMode::Validate {
+        // OV170-330: a check that could not look at every selected host is not a success.
+        crate::user_install::verdict::settle_setup(
+            &arguments.user_root,
+            &config.selected_hosts,
+            result,
+        );
+    }
+    Ok(())
 }
 
 fn merge_answers_patch(

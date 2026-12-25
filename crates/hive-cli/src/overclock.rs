@@ -15,8 +15,8 @@ use super::slot::{
 };
 use super::{emit, open_or_create_directory, SessionResult};
 use crate::usage_control::{
-    usage_view, AutomaticKind, AutomaticRequest, UsageView, POLICY_CHANGED, RELAY_REQUIRED,
-    SESSION_MISMATCH, STRUCTURALLY_UNAVAILABLE, UNKNOWN_AUTOMATIC,
+    usage_view, AutomaticKind, AutomaticRequest, UsageView, POLICY_CHANGED,
+    STRUCTURALLY_UNAVAILABLE, USAGE_UNKNOWN,
 };
 use cap_std::fs::Dir;
 use hive_core::overclock::{
@@ -140,6 +140,8 @@ fn parse(arguments: &[String]) -> Result<(Action, Arguments), (Action, String)> 
         return Err(fail("overclock accepts only --output json".to_owned()));
     }
     parsed.target = target.unwrap_or_else(|| PathBuf::from("."));
+    parsed.user_root =
+        crate::usage_control::folder_user_root(&parsed.target, parsed.user_root.take());
     Ok((action, parsed))
 }
 
@@ -436,20 +438,12 @@ pub(super) fn carry_to_generation(
     Ok(Some(switch_path(record)))
 }
 
-/// The `usage_monitor_state` while usage is not known.
-const USAGE_UNKNOWN: &str = "unknown";
-
-/// Which end a refused claim means, or `None` when the refusal says only that usage is unknown
-/// or that the check must run again
-/// (OV170-311): the usage monitor never acts because usage is unknown, so the claim is refused
-/// and overclock stays on. Any other code ends overclock, a new one included.
+/// Which end a refused claim means, or `None` when the refusal says only that the account has no
+/// limit to measure or that the check must run again (OV170-311). Unknown usage refuses no claim
+/// (OV170-329). Any other code ends overclock, a new one included.
 fn refusal_end(code: &str) -> Option<EndReason> {
     match code {
-        RELAY_REQUIRED
-        | UNKNOWN_AUTOMATIC
-        | STRUCTURALLY_UNAVAILABLE
-        | SESSION_MISMATCH
-        | POLICY_CHANGED => None,
+        STRUCTURALLY_UNAVAILABLE | POLICY_CHANGED => None,
         hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
             Some(EndReason::DiskFloor)
         }
@@ -1000,8 +994,8 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
         ));
     }
     let mut usage = usage_of(record, arguments)?.unwrap_or_default();
-    // Unknown usage is no limit reached (OV170-311): overclock turns on, every claim still needs
-    // a reading, and the first one that shows a limit ends it.
+    // Unknown usage is no limit reached (OV170-311): overclock turns on, and the first claim whose
+    // reading shows a limit ends it.
     let unknown = usage
         .stop
         .take_if(|(code, _)| refusal_end(code).is_none())
@@ -1061,9 +1055,12 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
         format!(
             "overclock is on for {} minutes; tell the user every end condition{}",
             limit_seconds / 60,
-            unknown.map_or_else(String::new, |code| format!(
-                ". Usage is not known now ({code}), so claims are refused until it is"
-            ))
+            match unknown {
+                Some(code) => format!(". Claims are refused for now ({code})"),
+                None if usage.state.as_deref() == Some(USAGE_UNKNOWN) =>
+                    ". Usage is not known now; claims go on, and the first reading that shows a limit ends overclock".to_owned(),
+                None => String::new(),
+            }
         ),
         changed,
         Some(format!(

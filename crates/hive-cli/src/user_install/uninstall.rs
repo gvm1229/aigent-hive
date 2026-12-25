@@ -275,6 +275,10 @@ fn tree(
     {
         let child = child.map_err(|e| io_internal("read removal entry", path, e))?;
         let relative = path.join(child.file_name());
+        // Any Hive command may make this empty lock at any moment, removal itself included.
+        if relative == Path::new(crate::run::RUNTIME_LOCK) {
+            continue;
+        }
         // A running usage monitor may replace or remove its own runtime files
         // between listing and inspection; a vanished entry has nothing to remove.
         let metadata = match directory.symlink_metadata(child.file_name()) {

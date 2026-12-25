@@ -122,8 +122,8 @@ fn a_relayed_crossing_is_kept_too_and_a_newer_reading_replaces_a_kept_one() {
     assert_eq!(authorize(&fixture), Ok(true));
 }
 
-/// OV170-240 A4: only a refused slot reservation tells an agent to relay usage. The checks an
-/// ordinary request or another automatic path runs just report (the claim itself is tested in
+/// OV170-240 A4: only a slot reservation suggests a relay to an agent. The checks an ordinary
+/// request or another automatic path runs just report (the claim itself is tested in
 /// `session/slot_tests.rs`).
 #[test]
 fn no_other_usage_answer_asks_for_a_relay() {
@@ -131,28 +131,9 @@ fn no_other_usage_answer_asks_for_a_relay() {
     let evaluated = check(&arguments(&fixture)).unwrap();
     assert_eq!(evaluated.code, "hive.usage-observation-warning");
     let shown = serde_json::to_string(&evaluated).unwrap();
-    let refused = authorize(&fixture).expect_err("no measurement");
-    assert!(
-        refused.starts_with("hive.usage-relay-required"),
-        "{refused}"
-    );
-    for text in [shown.as_str(), refused.as_str()] {
-        assert!(!text.contains("usage relay"), "{text}");
-        assert!(!text.contains("get_usage"), "{text}");
-    }
-    // An old relay is not renewed by asking for another one either.
-    fs::write(fixture.project.path().join("hive-source.json"), b"{}\n").unwrap();
-    let relayed = super::super::relay_answer_for_test(
-        fixture.project.path(),
-        fixture.user.path(),
-        SESSION,
-        1,
-        (10, 10),
-        now() - 600,
-    );
-    assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
-    let refused = authorize(&fixture).expect_err("an old relay");
-    assert!(!refused.contains("get_usage"), "{refused}");
+    assert!(!shown.contains("usage relay"), "{shown}");
+    assert!(!shown.contains("get_usage"), "{shown}");
+    assert_eq!(authorize(&fixture), Ok(true), "unknown holds nothing back");
 }
 
 /// The sentence itself is written once in the program, and no shipped Skill repeats it.

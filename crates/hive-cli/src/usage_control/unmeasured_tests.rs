@@ -90,21 +90,21 @@ fn setup_says_it_once_only_where_nothing_can_measure() {
     assert_eq!(setup(&blocked), None, "only once");
 }
 
-/// The desktop app still asks for a relay before a new worker, so it never says that automatic
-/// work is not stopped.
+/// OV170-329: no app waits for a measurement, so the desktop app says the same.
 #[test]
-fn setup_in_the_desktop_app_says_what_happens_there() {
+fn setup_in_the_desktop_app_says_the_same() {
     let blocked = korean_fixture();
     settings(&blocked, BLOCKED);
-    let shell = ClaudeShell {
-        session: Some(SESSION.to_owned()),
-        desktop: true,
-    };
-    let line = from_shell(Some(shell), || setup_notice(blocked.user.path())).unwrap();
-    assert!(!line.contains("멈추지 않음"), "{line}");
-    assert!(line.contains("새 작업자를 시작할 때만"), "{line}");
-    assert!(line.contains("disableAllHooks"), "{line}");
+    let line = from_shell(Some(desktop()), || setup_notice(blocked.user.path())).unwrap();
+    assert!(line.starts_with(LINE), "{line}");
     assert_eq!(setup(&blocked), None, "only once");
+}
+
+fn desktop() -> ClaudeShell {
+    ClaudeShell {
+        desktop: true,
+        ..terminal(SESSION)
+    }
 }
 
 /// OV170-248: an old Claude Code is still evidence that nothing measures, but only the host
@@ -115,8 +115,8 @@ fn an_old_version_opens_the_slots_and_leaves_the_notice_to_the_version_table() {
     let cause = |version: &str| setup_cause(old.user.path(), || Some(version.to_owned()));
     assert_eq!(cause("2.1.286"), Some(Cause::OldVersion));
     assert_eq!(cause("2.1.287"), None);
-    assert_eq!(text(Cause::OldVersion, true, false), None);
-    assert_eq!(text(Cause::OldVersion, false, true), None);
+    assert_eq!(text(Cause::OldVersion, true), None);
+    assert_eq!(text(Cause::OldVersion, false), None);
     assert_eq!(setup(&old), None);
 }
 
@@ -213,40 +213,41 @@ fn a_reading_from_another_screen_moves_the_notice_to_the_first_start() {
     assert!(notice(&authorize_from(&fixture, shell, "slot")).is_none());
 }
 
-/// Without that evidence the relay is still required: the desktop app, which has `get_usage`
-/// (decision D5), a command outside this session's shell, and an old reading of this session.
+/// OV170-329: without that evidence, with an old or a damaged value, work goes on all the same.
+/// The label says that usage is unconfirmed, and no notice claims that it cannot be measured.
 #[test]
-fn automatic_work_still_asks_for_a_measurement_where_one_can_come() {
-    let desktop = ClaudeShell {
-        desktop: true,
-        ..terminal(SESSION)
-    };
-    for shell in [Some(desktop.clone()), Some(terminal("another")), None] {
-        let fixture = korean_fixture();
-        let refused = authorize_from(&fixture, shell.clone(), "slot");
-        assert_eq!(refused.code, "hive.usage-relay-required", "{shell:?}");
-        assert_eq!(refused.exit_code, 3);
-        assert!(notice(&refused).is_none());
-    }
-    // The notice would be untrue there, and requested work goes on without it.
-    let fixture = korean_fixture();
-    let direct = from_shell(Some(desktop), || check(&arguments(&fixture)).unwrap());
-    assert_eq!(direct.exit_code, 0);
-    assert!(notice(&direct).is_none());
-
-    let old = korean_fixture();
+fn unknown_usage_never_holds_automatic_work_back() {
     let windows = [("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)];
-    capture_aged(old.project.path(), &windows, 121);
-    let refused = authorize_from(&old, Some(terminal(SESSION)), "slot");
-    assert_eq!(refused.code, "hive.usage-relay-required");
+    let label = "사용량 미확인 상태";
+    for shell in [Some(desktop()), Some(terminal("another")), None] {
+        let none = korean_fixture();
+        let old = korean_fixture();
+        capture_aged(old.project.path(), &windows, 121);
+        let stored = korean_fixture();
+        stored_reading(&stored, 3_600);
+        let damaged = korean_fixture();
+        capture(damaged.project.path(), &[("session", 300, 180.0, 60)]);
+        for fixture in [&none, &old, &stored, &damaged] {
+            let passed = authorize_from(fixture, shell.clone(), "slot");
+            assert_eq!(passed.code, automatic::AUTHORIZED, "{}", passed.message);
+            assert!(passed.message.starts_with(label), "{}", passed.message);
+            let data = passed.data.as_ref().unwrap();
+            assert_eq!(data["report_label"], label);
+            assert_eq!(data["permit"]["measurement_trust"], "unmeasured");
+            assert!(notice(&passed).is_none(), "{}", passed.message);
+            let direct = from_shell(shell.clone(), || check(&arguments(fixture)).unwrap());
+            assert_eq!(direct.exit_code, 0);
+            assert!(notice(&direct).is_none());
+        }
+    }
 }
 
-/// A version that does not name the session is judged by the Claude settings.
+/// A version that does not name the session is judged by the Claude settings, only for the words.
 #[test]
 fn an_unnamed_session_needs_the_settings_as_evidence() {
     let unnamed = Some(ClaudeShell::default());
     let blocked = korean_fixture();
-    settings(&blocked, r#"{"disableAllHooks": true}"#);
+    settings(&blocked, BLOCKED);
     let passed = authorize_from(&blocked, unnamed.clone(), "slot");
     assert_eq!(passed.code, automatic::AUTHORIZED, "{}", passed.message);
     assert!(notice(&passed).unwrap().contains("disableAllHooks"));
@@ -256,8 +257,9 @@ fn an_unnamed_session_needs_the_settings_as_evidence() {
         &connected,
         r#"{"statusLine": {"type": "command", "command": "hive usage statusline --host claude"}}"#,
     );
-    let refused = authorize_from(&connected, unnamed, "slot");
-    assert_eq!(refused.code, "hive.usage-relay-required");
+    let passed = authorize_from(&connected, unnamed, "slot");
+    assert_eq!(passed.code, automatic::AUTHORIZED, "{}", passed.message);
+    assert!(notice(&passed).is_none());
 }
 
 /// UM-2 stays: a measured value at or below the line refuses new automatic work in the same
@@ -308,7 +310,8 @@ fn unmeasured_result(host: &str, cause: &str) -> ActionResult {
             "host_scope": host,
             "threshold_enabled": true,
             "observation_cause": cause,
-            "auto": {"allowed_slots": 0, "block": null, "effective": {"max_slots": 3}},
+            "auto": {"allowed_slots": 0, "block": null, "unknown": {"cause": cause},
+                "effective": {"max_slots": 3}},
         })),
     }
 }
@@ -321,8 +324,7 @@ fn select_every_host(fixture: &Fixture) {
 }
 
 /// OV170-298 UG-6: Codex and Antigravity start automatic work without a measurement as Claude does,
-/// say so once each, and keep refusing damaged values, accounts without a limit and a current
-/// value past the line.
+/// say so once each, and keep refusing accounts without a limit and a current value past the line.
 #[test]
 fn ug_6_codex_and_antigravity_start_without_a_measurement() {
     let fixture = korean_fixture();
@@ -347,13 +349,11 @@ fn ug_6_codex_and_antigravity_start_without_a_measurement() {
             let auto = &opened.data.as_ref().unwrap()["auto"];
             assert_eq!(auto["allowed_slots"], 3, "{host} {cause}");
         }
-        for cause in [
-            "measurement-invalid",
-            "no-measurement-target",
-            "capture-failed",
-        ] {
-            assert!(!unmeasurable(&open(host, cause)), "{host} {cause}");
-        }
+        assert!(unmeasurable(&open(host, "measurement-invalid")), "{host}");
+        assert!(
+            !unmeasurable(&open(host, "no-measurement-target")),
+            "{host}"
+        );
         let line = start_notice(Some(user), &open(host, "no-measurement")).unwrap();
         assert!(line.starts_with(LINE), "{line}");
         assert_eq!(
@@ -374,9 +374,8 @@ fn ug_6_codex_and_antigravity_start_without_a_measurement() {
         assert!(!unmeasurable(&held), "{host}: current");
         assert!(held.data.as_ref().unwrap()["auto"]["block"].is_object());
     }
-    // Claude still asks for a relay without evidence from its own shell.
-    assert!(!unmeasurable(&from_shell(None, || open(
-        "claude",
-        "no-measurement"
-    ))));
+    // Claude does the same without evidence from its own shell.
+    let claude = from_shell(None, || open("claude", "no-measurement"));
+    assert!(unmeasurable(&claude));
+    assert_eq!(start_notice(Some(user), &claude), None);
 }

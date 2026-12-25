@@ -2560,7 +2560,7 @@ fn isolate_failed_host_using(
 
 /// A short, single-line reason for one unverified host. The host error already avoids
 /// secrets; the user root is replaced so the report names no local path.
-fn host_failure_reason(user_root: &Path, error: &str) -> String {
+pub(crate) fn host_failure_reason(user_root: &Path, error: &str) -> String {
     const LIMIT: usize = 240;
     if super::user_install::is_unresponsive_host_probe(error) {
         return HOST_UNRESPONSIVE.to_owned();

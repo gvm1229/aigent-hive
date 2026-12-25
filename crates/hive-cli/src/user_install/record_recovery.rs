@@ -34,7 +34,7 @@ use super::{
 use crate::user_setup::InterfaceLanguage;
 use crate::ActionResult;
 
-const FOLDER: &str = ".hive/backups/install-records";
+pub(super) const FOLDER: &str = ".hive/backups/install-records";
 /// Original content nobody can name any more: such a change always waits to be merged.
 pub(super) const UNKNOWN: &str = "unknown";
 /// The machine result has an 8 KiB budget, so it names this many files and counts the rest.
@@ -69,9 +69,26 @@ impl Damage {
     }
 }
 
-/// What one rebuild did, for the result.
+/// What one repair did, for the result.
 #[derive(Clone, Debug)]
-pub(crate) struct Recovered {
+pub(crate) enum Recovered {
+    /// A host's install record.
+    Record(RecordRebuilt),
+    /// The list of files the user changed (OV170-337).
+    EditList(user_edits::list_repair::Rebuilt),
+}
+
+impl Recovered {
+    const fn record(&self) -> Option<&RecordRebuilt> {
+        match self {
+            Self::Record(record) => Some(record),
+            Self::EditList(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RecordRebuilt {
     host: UserHost,
     damage: Damage,
     backup: Option<String>,
@@ -119,6 +136,11 @@ pub(super) fn damage(root: &Dir, host: UserHost) -> Option<Damage> {
     if exists(root, &transaction_journal_relative(host)) {
         return None;
     }
+    record_damage(root, host)
+}
+
+/// The same while a journal that cannot be followed is still there.
+fn record_damage(root: &Dir, host: UserHost) -> Option<Damage> {
     let relative = record_relative(host);
     match read_optional_regular(root, &relative, MAX_USER_FILE_BYTES) {
         Ok(Some(bytes)) => match read_installed_manifest(root, &relative, host) {
@@ -151,6 +173,10 @@ pub(super) struct Evidence {
     shipped: BTreeMap<String, UserOwnershipEntry>,
     /// Digests that install backups name, newest first.
     installed: BTreeMap<String, Vec<String>>,
+    /// The same with the user's versions that an install wrote in their place.
+    written: BTreeMap<String, Vec<String>>,
+    /// What each install found in a file's place, newest first.
+    replaced: Vec<(String, String)>,
 }
 
 impl Evidence {
@@ -159,8 +185,24 @@ impl Evidence {
         Self::collect(root, host, BTreeMap::new())
     }
 
+    /// The same with `files`, the file set this program builds before any change of the user.
+    pub(super) fn of_files(
+        root: &Dir,
+        host: UserHost,
+        files: &BTreeMap<PathBuf, super::PlannedFile>,
+    ) -> Self {
+        let shipped = super::ownership_entries(files)
+            .into_iter()
+            .filter(|entry| is_managed_ownership(&entry.ownership))
+            .map(|entry| (entry.path.clone(), entry))
+            .collect();
+        Self::collect(root, host, shipped)
+    }
+
     fn collect(root: &Dir, host: UserHost, shipped: BTreeMap<String, UserOwnershipEntry>) -> Self {
         let mut installed = BTreeMap::<String, Vec<String>>::new();
+        let mut written = BTreeMap::<String, Vec<String>>::new();
+        let mut replaced = Vec::new();
         let folder = format!(".hive/backups/user-install/{}", host.as_str());
         let saved = user_edits::SavedVersions::read(root);
         for name in user_edits::read_folder(root, &folder).iter().rev() {
@@ -173,9 +215,18 @@ impl Evidence {
                 continue;
             };
             for entry in backup.entries {
+                if let Some(digest) = entry.digest {
+                    if entry.installed_digest.as_ref() != Some(&digest) {
+                        replaced.push((entry.path.clone(), digest));
+                    }
+                }
                 let Some(digest) = entry.installed_digest else {
                     continue;
                 };
+                let digests = written.entry(entry.path.clone()).or_default();
+                if !digests.contains(&digest) {
+                    digests.push(digest.clone());
+                }
                 // An install also writes the user's version of a changed file.
                 if saved.contain(&entry.path, &digest) {
                     continue;
@@ -190,7 +241,47 @@ impl Evidence {
             host,
             shipped,
             installed,
+            written,
+            replaced,
         }
+    }
+
+    pub(super) fn replaced(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.replaced
+            .iter()
+            .map(|(path, digest)| (path.as_str(), digest.as_str()))
+    }
+
+    /// Whether an install put these bytes there, whoever made them.
+    pub(super) fn wrote(&self, path: &str, digest: &str) -> bool {
+        self.written
+            .get(path)
+            .is_some_and(|known| known.iter().any(|known| known == digest))
+    }
+
+    /// The content that was in place before the user's version `edited`: what the newest install
+    /// wrote there apart from it, when that is Hive's.
+    pub(super) fn base_of(&self, path: &str, edited: &str) -> String {
+        self.written
+            .get(path)
+            .and_then(|digests| digests.iter().find(|digest| *digest != edited))
+            .filter(|digest| self.proves(path, digest))
+            .cloned()
+            .unwrap_or_else(|| UNKNOWN.to_owned())
+    }
+
+    /// Whether Hive shipped these bytes under any path.
+    pub(super) fn shipped_anywhere(&self, digest: &str) -> bool {
+        self.shipped.values().any(|entry| entry.digest == digest)
+            || self
+                .installed
+                .values()
+                .flatten()
+                .any(|known| known == digest)
+            || HISTORICAL_USER_PLUGIN_RELEASES
+                .iter()
+                .flat_map(|(_, files)| files.iter())
+                .any(|(_, known)| *known == digest)
     }
 
     /// A record that still agrees with itself names what Hive installed, also for a numbered
@@ -245,13 +336,19 @@ impl Evidence {
     }
 
     pub(super) fn proves(&self, path: &str, digest: &str) -> bool {
-        self.shipped
-            .get(path)
-            .is_some_and(|entry| entry.digest == digest)
+        self.published(path, digest)
             || self
                 .installed
                 .get(path)
                 .is_some_and(|known| known.iter().any(|known| known == digest))
+    }
+
+    /// Whether this program or a published release ships these bytes for `path`. No file on
+    /// this computer can make that true for a change of the user.
+    pub(super) fn published(&self, path: &str, digest: &str) -> bool {
+        self.shipped
+            .get(path)
+            .is_some_and(|entry| entry.digest == digest)
             || HISTORICAL_USER_PLUGIN_RELEASES.iter().any(|(version, _)| {
                 historical_user_artifact_matches(version, self.host, path, digest)
                     || (path == ".hive/marketplaces/claude/.claude-plugin/marketplace.json"
@@ -332,6 +429,15 @@ fn files_under(root: &Dir, relative: &str, other: &mut Vec<String>) -> Vec<Strin
     files
 }
 
+/// Files in Hive's plugin folder at paths Hive is known to have shipped.
+pub(super) fn shipped_paths_on_disk(root: &Dir, evidence: &Evidence) -> Vec<String> {
+    let folder = format!(".hive/marketplaces/{}", evidence.host.as_str());
+    files_under(root, &folder, &mut Vec::new())
+        .into_iter()
+        .filter(|path| evidence.knows_path(path))
+        .collect()
+}
+
 /// A plugin file only the copy Antigravity loads still has goes back to the folder Hive installs
 /// from; the installer compares both. Without `plugin.json` the folder is no plugin at all, so
 /// Hive's own one is written when no copy is left.
@@ -406,7 +512,11 @@ fn refill_antigravity_stage(
 }
 
 /// Moves `relative` (a file, a link or a folder) into the backup folder.
-fn move_to_backup(root: &Dir, relative: &Path, target: &str) -> Result<String, InstallError> {
+pub(super) fn move_to_backup(
+    root: &Dir,
+    relative: &Path,
+    target: &str,
+) -> Result<String, InstallError> {
     let target = format!("{FOLDER}/{target}");
     let failed = |error: std::io::Error| {
         InstallError::Verification(format!(
@@ -591,7 +701,7 @@ pub(super) fn heal_interrupted(
     host: UserHost,
 ) -> Result<Option<Recovered>, InstallError> {
     let root = open_user_root(user_root)?;
-    if let Some(damage) = damage(&root, host) {
+    if let Some(damage) = record_damage(&root, host) {
         return rebuild(user_root, host, damage);
     }
     match read_installed_manifest(&root, &record_relative(host), host)? {
@@ -715,14 +825,14 @@ fn rebuild(
         write_record(&arguments, &relative, guidance_path, entries)?;
     }
     left.sort();
-    Ok(Some(Recovered {
+    Ok(Some(Recovered::Record(RecordRebuilt {
         host,
         damage,
         backup,
         recorded,
         kept,
         left,
-    }))
+    })))
 }
 
 fn listed(paths: &[String]) -> Value {
@@ -745,6 +855,22 @@ fn names(paths: &[&String], korean: bool) -> String {
 
 /// What the rebuild did, in plain words.
 pub(crate) fn sentence(recovered: &[Recovered], korean: bool) -> String {
+    let records = recovered
+        .iter()
+        .filter_map(Recovered::record)
+        .collect::<Vec<_>>();
+    recovered
+        .iter()
+        .filter_map(|entry| match entry {
+            Recovered::EditList(list) => Some(user_edits::list_repair::sentence(list, korean)),
+            Recovered::Record(_) => None,
+        })
+        .chain((!records.is_empty()).then(|| record_sentence(&records, korean)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn record_sentence(recovered: &[&RecordRebuilt], korean: bool) -> String {
     let hosts = recovered
         .iter()
         .map(|entry| entry.host.as_str())
@@ -786,6 +912,7 @@ pub(crate) fn sentence(recovered: &[Recovered], korean: bool) -> String {
 pub(crate) fn report(recovered: &[Recovered]) -> Value {
     recovered
         .iter()
+        .filter_map(Recovered::record)
         .map(|entry| {
             json!({
                 "host": entry.host.as_str(),
@@ -814,7 +941,15 @@ pub(crate) fn attach(
     result.message.push(' ');
     let korean = language == InterfaceLanguage::Ko;
     result.message.push_str(&sentence(recovered, korean));
-    result.data.get_or_insert_with(|| json!({}))["record_recovery"] = report(recovered);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    for entry in recovered {
+        match entry {
+            Recovered::Record(_) => data["record_recovery"] = report(recovered),
+            Recovered::EditList(list) => {
+                data["user_edit_list_recovery"] = user_edits::list_repair::report(list);
+            }
+        }
+    }
 }
 
 /// Selected hosts whose record must be rebuilt. A host an earlier update skipped has its own
