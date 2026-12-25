@@ -52,10 +52,10 @@ hive usage check --target <폴더> --host <앱> --session-id <세션 ID> --proce
 hive usage monitor continue --session <세션 ID> [--host claude|codex|antigravity] [--paid-ok]
 ```
 
-- 범위: 그 세션만, 모든 폴더에서 사용 가능. 걸린 한도는 그 초기화까지, 나머지는 5시간 한도의 초기화까지(시각을 모르면 5시간)
+- 범위: 그 세션만, 모든 폴더에서 사용 가능. 걸린 한도(모델별 한도 포함)는 그 초기화까지, 나머지는 5시간 한도의 초기화까지(시각을 모르면 5시간)
 - 효과: 하위 에이전트·세션 시작 훅과 `hive usage authorize` 통과(`hive.usage-user-go-ahead`), 하한 안내와 마무리 알림 중단
 - 다 쓴 한도: 유료 사용이 될 수 있어 한 번 더 확인. 사용자가 그래도 진행하라고 하면 `--paid-ok`
-- 통과하지 않는 것: 디스크 여유 공간 확인, 다른 프로세스의 전달 값, 지휘 세션의 자리 예약
+- 통과하지 않는 것: 디스크 여유 공간 확인, 지휘 세션의 자리 예약
 
 ## 제안과 제한 끄기
 
@@ -149,15 +149,15 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 일부 요금제는 계정 전체 한도 말고 특정 모델만의 한도도 둠. `auto`는 그 한도를 모델 계열마다 판정해 자동 작업의 단계(모델) 선택과 자리 예약에 씀. 직접 시킨 일에는 적용 없음.
 
 - 읽는 곳: 데스크톱 앱의 전달 값(`hive usage relay`)에 든 `Weekly · <모델>` 한도, Codex 답의 한도별 묶음(아래 "Codex 모델별 한도"). 터미널 Claude(상태 줄만 있음)는 읽기 불가
-- 결과 위치: `data.auto.model_windows`(항목마다 `family`·`model`·`limit_id`·`pace`·`windows`), 읽을 수 있는 환경인지는 `data.auto.model_windows_readable`
+- 결과 위치: `data.auto.model_windows`(항목마다 `family`·`model`·`limit_id`·`pace`·`windows`, `tight`이면 `tight_until_unix_seconds`·`used_up`), 읽을 수 있는 환경인지는 `data.auto.model_windows_readable`
 - 모델 계열(`family`): Claude는 모델 이름의 첫 단어(`claude-opus-5-5`·`opus`·`Weekly · Opus` 모두 `opus`), Codex는 모델 이름 전체(소문자). `hive roster models` 답의 `model_family`와 같은 값이라 둘을 이어 읽으면 됨
-- 속도 판정(`pace`): 계정 한도와 같은 계산(`pace_margin`). 판정에 따른 자리 예약(`hive session slot claim --model`) 동작:
+- 속도 판정(`pace`): 계정 한도와 같은 계산(`pace_margin`). 판정에 따른 자리 예약(`hive session slot claim --model`) 동작. 모델을 바꾸는 `update --model`도 같은 판정:
 
 | `pace` | 뜻 | 자리 예약 |
 | --- | --- | --- |
 | `spare`·`on-pace` | 여유·적정 | 모델별 상한 없음 |
-| `tight` | 이 속도면 초기화 전에 바닥(남은 0% 포함) | 그 모델의 새 예약 거부(`hive.slot-model-limit`). 작업을 미루거나 허용된 다음 단계의 모델로 예약 |
-| `unknown` | 읽지 못함(터미널 Claude, 읽지 못한 묶음, 길이 미상, 지난 초기화 시각) | 그 모델 계열의 자리 `unknown_pace_slots`(기본 2)개까지 |
+| `tight` | 이 속도면 초기화 전에 바닥(남은 0% 포함) | 그 모델의 새 예약 거부(`hive.slot-model-limit`). 사용자가 진행하라고 하면 `hive usage monitor continue --session <id>` 실행 뒤 그 한도의 초기화까지 허용(다 쓴 한도는 `--paid-ok` 필요). 아니면 미루거나 허용된 다음 단계의 모델로 예약 |
+| `unknown` | 읽지 못함(터미널 Claude, 읽지 못한 묶음, 길이 미상, 지난 초기화 시각) | 제한 없음(OV170-329). 모른다는 이유로 막지 않음 |
 
 - 터미널 Claude: `model_windows`에 모든 모델을 덮는 `unknown` 항목 하나(`scope: all-models`, `unreadable: not-readable-here`). "넉넉"으로 보는 경로 없음
 - 읽을 수 있는 환경에서 자기 한도가 없는 모델: 모델별 상한 없음(계정 한도의 판정만 적용). Codex 답에 한도별 묶음이 없을 때도 동일
@@ -171,8 +171,9 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 - 쉬운 설명: 놀이기구 표와 비슷. 표(허가)는 한 사람(세션·프로세스), 한 놀이기구(작업 종류·작업 ID)에 한 번만 쓸 수 있고 60초가 지나거나 규칙(정책)이 바뀌면 못 씀. 직접 시킨 일의 통과와 그 일에서 넘겨주는 다음 일(위임)의 표는 별개
 - 명령: `hive usage authorize --kind <종류> --task-id <ID> --target <폴더> --session-id <ID> --process-id <PID>`가 표를 주고(`hive.usage-automatic-authorized`, `data.permit`), 시작 직전에 `hive usage authorize consume --permit <ID> ...`가 표를 씀(`hive.usage-permit-consumed`). 표는 `.hive/runtime/usage-permits/`에 저장, 쓴 표·만료 뒤 12시간 지난 표는 새 표를 줄 때 정리
 - 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`hive msg` 중개 작업자, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
-- 거부 코드: 측정 없음 `hive.usage-unknown-automatic`, Claude 세션에 쓸 수 있는 측정값 없음 `hive.usage-relay-required`, 다른 프로세스의 전달 값 `hive.usage-relay-session-mismatch`, `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 기준 도달 `hive.usage-auto-threshold`, 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`
-- 측정 없음(`hive.usage-observation-warning`): `run-resume`·`loop-iteration`은 경고 뒤 계속, 나머지 종류는 거부. 측정값이 손상되면 모든 종류 거부
+- 거부 코드: `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 기준 도달 `hive.usage-auto-threshold`, 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`
+- 측정 없음(OV170-329): 모든 종류 통과. 표의 `usage_code`는 `hive.usage-observation-warning`, `measurement_trust`는 `unmeasured`, `report_label`은 "사용량 미확인 상태". 손상된 값과 오래된 값도 측정 없음으로 처리
+- 세션 자신의 값이 없을 때: 같은 도구의 사용자 전역 최신 값(15분 이내)으로 판정. 같은 계정의 모든 화면이 한도를 공유하기 때문. 기준을 넘은 Claude 값은 오래되어도 초기화 전까지 유효
 - 통과로 남는 것: 사용자가 고른 세션 해제(`hive.usage-session-bypassed`)와 모니터 끔(`hive.usage-disabled`·`hive.usage-preflight-disabled`). 표의 `usage_code`에 기록
 - 바뀐 호출부: `hive run resume`은 이 검사를 직접 부르고 실행 허가 기록(`dispatch-authorizations`)을 쓰기 직전에 표를 씀(기록의 `usage_permit_id`). 자율 루프의 준비는 그 실행 허가를 다시 확인. `hive msg flow start|advance|requeue`와 `hive msg ack`은 Hive 프로젝트에서 사용량 모니터가 켜져 있으면 `--session-id`·`--process-id`가 필요하고, 없거나 거부되면 단계 메시지 생성 0건(`hive.msg-flow-usage-session-required` 또는 거부 코드). 거부된 `flow start`의 파일 쓰기 0건
 - 도구별 훅: 직접 도구 호출과 요청은 하한 아래여도 멈추지 않고 안내 한 줄(Claude `systemMessage`, Antigravity `PreToolUse`의 `reason`). 하위 에이전트·세션을 띄우는 Claude 도구(`Agent`·`Task`·`Workflow`·`mcp__ccd_session__start_session`·`mcp__ccd_session__hand_off_to_session`)만 판정(OV170-234, 유지관리자 결정 D2): 그 세션의 쓰지 않은 `subagent` 표가 있으면 그 표를 쓰고 통과. 그 밖의 거부 조건은 하나뿐: 실제로 잰 값이 사용자가 정한 선을 넘었고(`hive.usage-auto-threshold`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`) 그 한도가 아직 초기화 전. 측정 없음·초기화가 지난 값·5시간 속도 조절만 걸린 경우는 통과와 한 줄 알림. 기록 나이는 따지지 않음(이유: 한 창 안의 사용량은 증가만 가능). `hive usage relay`로 넘긴 데스크톱 값도 사용자 루트의 도구별 기록(`.hive/runtime/usage-readings/tools/claude.json`)에도 저장, 훅의 판정 근거로 사용. `hive usage session --action disable`로 끈 세션은 통과
@@ -346,36 +347,33 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 - 설정 때: `disableAllHooks`가 켜졌거나, 상태 줄 연결 없이 터미널 Claude Code가 2.1.287보다 오래된 경우
 - 첫 사용 때: Claude 세션의 셸에서 그 세션의 `hive usage check`를 실행했는데 측정값이 없는 경우. 플러그인은 셸 명령 직전에 값을 보내므로, 그때 값이 없으면 잴 수 없는 환경
 - 표시 제외: 최근 24시간 안에 다른 화면(예: 데스크톱 앱)이 잰 기록, 확인되지 않은 Claude Code 버전
-- 자동 작업(OV170-246): 첫 사용 조건을 만족하는 터미널 세션은 작업자 자리 예약·`hive usage authorize`·`hive msg flow` 통과. 다른 화면의 최근 기록이 있어 알림이 미뤄졌으면 첫 자동 작업 때 한 번 표시. 허가 기록에는 `measurement_trust: unmeasured`
-- Codex와 Antigravity(OV170-298): 같은 규칙. Hive가 직접 읽는 앱이라 지금 쓸 값이 없으면 잴 수 없는 환경으로 판정. 알림은 앱마다 한 번
+- 자동 작업(OV170-246, OV170-329): 이 알림의 조건과 관계없이 측정값이 없으면 모두 시작. 다른 화면의 기록이 있어 알림이 미뤄졌으면 첫 자동 작업 때 한 번 표시
 
-앱별 자동 작업의 시작:
+세 앱 공통의 자동 작업 시작(OV170-329):
 
-| 상황 | Claude Code | Codex | Antigravity |
-| --- | --- | --- | --- |
-| 값 없음, 측정 실패 | 터미널은 시작. 데스크톱 앱은 `get_usage` 전달 요청 | 시작 | 시작 |
-| 오래된 값, 한도 일부 누락 | 전달 요청 | 시작 | 시작 |
-| 손상된 값 | 보류 | 보류 | 보류 |
-| 구독 한도가 없는 계정 | 그 세션의 허락 필요 | 그 세션의 허락 필요 | 구분 불가. 값 없음으로 처리 |
-| 지금 잰 값이 기준 이하 | 보류 | 보류 | 보류 |
+| 상황 | 동작 |
+| --- | --- |
+| 세션의 값은 없고, 같은 앱의 다른 화면이 15분 안에 잰 값 있음 | 그 값으로 판정 |
+| 값 없음, 측정 실패, 오래된 값, 한도 일부 누락, 손상된 값 | 시작. "사용량 미확인 상태" 표시 |
+| 구독 한도가 없는 계정 | 그 세션의 허락 필요(위 "구조적 측정 불가 예외"). Antigravity는 구분 불가라 값 없음으로 처리 |
+| 잰 값이 기준 이하 | 보류. 사용자가 진행하라고 하면 시작(위 "막혔을 때 진행하기") |
 
-보류된 시작도 사용자가 진행하라고 하면 시작(위 "막혔을 때 진행하기").
-
-- 그대로인 제한: 작업자 수 상한(기본 3, overclock 중에도 유지), 디스크 기준, 기준에 닿은 측정값. 데스크톱 앱은 전달 도구 `get_usage`가 있으므로 `hive.usage-relay-required`로 전달 요청
+- 그대로인 제한: 작업자 수 상한(기본 3), 디스크 기준, 기준에 닿은 측정값. overclock을 켜면 측정값이 없어도 작업자 수 상한 해제
+- 데스크톱 앱에서 값 없이 자리를 예약하면 결과의 `data.measure_usage`에 `get_usage` 전달 방법 표시. 선택 사항이며 기다리는 작업 없음. 그 도구가 없는 터미널에는 표시 제외
 
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
 
-플러그인 모드가 막혔거나 아직 첫 응답이 없는 데스크톱 세션의 예비 방법(OV170-245 이전의 유일한 방법). 에이전트에게 전달을 시키는 곳은 거부된 자리 예약(`hive session slot claim`의 `next_action`) 한 곳뿐(OV170-240). 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
+플러그인 모드가 막혔거나 아직 첫 응답이 없는 데스크톱 세션의 예비 방법(OV170-245 이전의 유일한 방법). 에이전트에게 전달을 권하는 곳은 값 없이 성공한 자리 예약(`hive session slot claim`의 `data.measure_usage`) 한 곳뿐(OV170-240, OV170-329). 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
 
 - 전달: `get_usage` 답 JSON 원문을 표준 입력으로 `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json [--target <폴더>]`. 요약하거나 고친 값은 거부
 - 형식 검사: 아는 형식 판(`ccd.get_usage/2026-12-16`, 실제 답 고정 자료 `tests/fixtures/usage-control/ccd-get-usage-max-2026-12-16.json`)만 수용. 모르는 필드, 0–100 밖 비율, 지난 초기화 시각, 모르는 한도 이름, 숫자만 든 요약은 `hive.usage-relay-schema-unknown`으로 거부하고 기록 0건. 이때는 `hive update --check`로 Hive 갱신 확인, 그동안 자동 작업은 측정 없음으로 처리
 - 한도 이름: `5-hour limit` → 5시간(300분), `Weekly · all models` → 주간(10,080분), `Weekly · <모델>` → 모델별 주간(계정 판정에는 미사용, 모델별 판정은 OV170-168). 5시간 한도가 시작 전(`percentUsed` 0, 초기화 시각 없음)이면 남은 100%로 기록
 - 상태: `ok`만 측정. `not_applicable`은 "측정 대상 없음", `unavailable`은 일시적 실패로 기록하고 앱의 설명 문구 보존
-- 시각과 묶음: 받은 순간 Hive 시계로 기록, 120초 동안 유효. 세션 ID와 프로세스 번호에 묶임. 같은 세션의 다른 프로세스나 다른 세션·하위 에이전트의 값은 거부(`hive.usage-relay-session-mismatch`)
+- 시각과 묶음: 받은 순간 Hive 시계로 기록, 120초 동안 유효. 세션 ID와 프로세스 번호에 묶임. 같은 세션의 다른 프로세스나 다른 세션·하위 에이전트의 값은 전달 기록에서 거부(`hive.usage-relay-session-mismatch`). 자동 작업의 판정은 사용자 전역 최신 값으로 계속
 - 저장: 한도 이름·비율·초기화 시각·상태만. 요금제 이름·추가 사용량·문맥 창은 검사 대상일 뿐 저장 제외. 저장 위치는 상태 줄 기록 옆 `relayed/` 폴더
 - 더 조심하는 쪽으로만: 초기화 전인데 사용률이 직전 전달보다 2점 넘게 줄면 거부(`hive.usage-relay-regression`)하고 직전 값 유지. 소진(100%)은 즉시 반영. 상태 줄 측정이 함께 있으면 상태 줄 우선, 전달 값이 더 낮으면 그 값 적용
-- 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_monitor.relayed_max_slots`, 1–3, 기본 3, OV170-244 이전 기본 2). 사용자가 켠 overclock 중에는 이 상한 해제(120초 안의 전달 값은 그대로 필수). 순서는 자리 예약 먼저, `hive.usage-relay-required`로 거부될 때만 안내대로 전달한 뒤 다시 예약
-- 사용량 확인(`hive usage check`): 지역 측정이 없으면 그 세션의 새 전달 값으로 판정. 전달이 120초보다 오래되면 원인 `relay-required` 표시, 전달 요청 없음
+- 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_monitor.relayed_max_slots`, 1–3, 기본 3, OV170-244 이전 기본 2). 사용자가 켠 overclock 중에는 이 상한 해제
+- 사용량 확인(`hive usage check`): 지역 측정이 없으면 그 세션의 새 전달 값으로 판정. 120초가 지나면 사용자 전역 최신 값(15분 이내)으로 판정
 - 직접 요청: 전달 없이도 진행(기존 경고 뒤 계속)
 - 하지 않는 일: 앱의 비공개 주소·쿠키·인증 파일 읽기, 에이전트가 요약한 숫자 받기
 - 한계: 전달 값은 에이전트가 넣는 값이라 위조를 완전히 막지 못함. 막는 것은 "넉넉하다고 속여 더 많이 쓰는 방향"뿐. `extraUsage`가 켜진 계정의 답 형식과 `not_applicable`·`unavailable` 답의 실제 형식은 미확인([OV170-175 기록](../research/overhaul/OV170-175.md))
@@ -387,7 +385,7 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 | 경우 | 분류 | 근거 |
 | --- | --- | --- |
 | Claude 데스크톱 앱 Code 탭(Pro·Max·Ultra) | 측정 가능(플러그인 자동 측정, 예비로 에이전트 전달) | 플러그인 모드가 5시간·주간 한도를 기록(위 "Claude 플러그인의 자동 측정"). 예비 방법은 앱이 에이전트에게 주는 도구 `get_usage`가 5시간·주간·모델별 주간 한도를 줌. 에이전트가 답 원문을 `hive usage relay`로 전달(아래 "데스크톱 앱의 에이전트 전달 측정") |
-| Claude 터미널의 모델별 주간 한도 | 측정 불가(`auto`는 `unknown` 표시와 그 모델 자리 2개 상한) | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
+| Claude 터미널의 모델별 주간 한도 | 측정 불가(`auto`는 `unknown` 표시, 자리 제한 없음) | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
 | Claude API 키·Bedrock·Vertex | 측정 대상 없음 | 구독 한도가 없는 계정. `get_usage`도 `not_applicable` |
 | Claude gateway | 터미널은 지출 한도만 측정 가능(OV170-179), 데스크톱은 측정 불가 | 상태 줄 `rate_limits.spend_limit`(2.1.251 이상, 100 초과는 소진). 실제 계정 입력은 미확인. 데스크톱 `get_usage`는 gateway에서 `not_applicable` |
 | Claude Team·Enterprise | 미확인 | 도움말 문서상 Team과 좌석제 Enterprise는 5시간·주간 한도가 있고, 사용량 과금 Enterprise는 좌석별 한도가 없음. 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 계정이 없어 실제 답은 미확인([OV170-171 기록](../research/overhaul/OV170-171.md)) |
