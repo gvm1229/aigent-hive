@@ -1292,7 +1292,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 self.assertNotIn(RAW_ACCOUNT, process.stdout)
                 self.assertNotIn("{not-json", process.stdout)
                 self.assertNotIn("discord_notification", result["data"])
-                self.assertEqual(result["data"]["auto"]["allowed_slots"], 0)
+                # OV170-329: a damaged value is unknown usage and holds nothing back.
+                self.assertEqual(result["data"]["auto"]["allowed_slots"], 3)
+                self.assertEqual(result["data"]["auto"]["unmeasurable"], "no-host-value")
 
     def test_host_scope_changes_session_digest_and_wrong_fallback_provider_fails_closed(
         self,
