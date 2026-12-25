@@ -873,10 +873,10 @@ mod tests {
             b"older backup",
         )
         .unwrap();
-        let plan = preview(&target, &env::current_exe().unwrap()).unwrap();
         // OV170-335: the lock of the runtime records may appear after the approval.
         let lock = target.user_root.join(crate::run::RUNTIME_LOCK);
         fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let plan = preview(&target, &env::current_exe().unwrap()).unwrap();
         fs::write(&lock, b"").unwrap();
         let result = start(&target, plan, true).unwrap();
         assert!(!lock.exists());
