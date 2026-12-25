@@ -25,8 +25,8 @@ use hive_core::sha256_digest;
 use super::record_recovery::{self, Evidence};
 use super::{
     capability_parent, claim_name, new_backup_relative, pending_host, portable,
-    read_installed_manifest, read_optional_regular, retained_claim_error, selected_host,
-    unix_seconds, user_edits, InstallError, UserHost, ANTIGRAVITY_SOURCE_RELATIVE,
+    read_installed_manifest, read_optional_regular, remove_emptied_dir, retained_claim_error,
+    selected_host, unix_seconds, user_edits, InstallError, UserHost, ANTIGRAVITY_SOURCE_RELATIVE,
     ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
 };
 use crate::user_setup::InterfaceLanguage;
@@ -46,6 +46,17 @@ pub(super) fn step(_relative: &Path) {}
 #[cfg(test)]
 thread_local! {
     static STOP: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
+    static WATCH: std::cell::RefCell<Option<Watcher>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+type Watcher = Box<dyn FnMut(&str)>;
+
+/// Calls `watcher` with the path at every finished file operation of this thread, while the run
+/// goes on.
+#[cfg(test)]
+pub(super) fn watch(watcher: Option<Watcher>) {
+    WATCH.set(watcher);
 }
 
 /// Stops the run at the given file operation on this path.
@@ -56,6 +67,11 @@ pub(super) fn stop_at(point: Option<(&str, usize)>) {
 
 #[cfg(test)]
 pub(super) fn step(relative: &Path) {
+    // Taken out while it runs, so file operations of the watcher itself are not watched.
+    if let Some(mut watcher) = WATCH.take() {
+        watcher(&portable(relative));
+        WATCH.set(Some(watcher));
+    }
     let stop = STOP.with_borrow_mut(|point| match point {
         Some((path, left)) if *path == portable(relative) => {
             *left = left.saturating_sub(1);
@@ -374,7 +390,7 @@ fn settle_claim(
         .is_none();
     drop(directory);
     if empty {
-        return parent.remove_dir(&claim_folder).map_err(|error| {
+        return remove_emptied_dir(&parent, &claim_folder).map_err(|error| {
             retained_claim_error(&locator, "clean interrupted replacement folder", error)
         });
     }

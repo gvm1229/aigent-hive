@@ -2,6 +2,7 @@ use super::{
     catalog,
     terminal::{Reply, Terminal},
 };
+use crate::user_install::setup_lock;
 use crate::user_setup::{
     self,
     progress_store::{ProgressPhase, ProgressSnapshot, ProgressStore, SetupProgress},
@@ -1725,11 +1726,8 @@ fn preview_apply<R: BufRead, W: Write>(
     }
     record_bundle_acceptance(progress, &displayed)?;
     super::monitor_start::preflight(root, &progress.record)?;
-    let _lease = if options.legacy_budget.is_none() {
-        Some(crate::user_install::lock_user_setup(root_cap).map_err(SetupError::Conflict)?)
-    } else {
-        None
-    };
+    // Held for this thread, so the apply worker of an older updater's child can join it.
+    let _hold = setup_lock::hold(root_cap, setup_lock::WAIT).map_err(SetupError::Conflict)?;
     let bytes = serde_json::to_vec(&progress.answers)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
     input

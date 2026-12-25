@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -1306,6 +1307,103 @@ class InterruptedInstallFinishes(HistoricalHandoffRuns):
                 self.assertEqual([(root / logo).read_bytes() for logo in logos], content)
                 self.assertEqual(list((root / ".hive").rglob(".hive-user-claim-*")), [])
                 self.assertFalse((root / ".hive/install-transactions").exists())
+
+
+class ConcurrentInstalls(HistoricalHandoffRuns):
+    """OV170-336: real Hive processes that install, update and start sessions in one user root at
+    the same time take turns; each one succeeds and none undoes another one's work."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+    INSTALL = ["install", "--scope", "user", "--hosts", "codex,claude", "--user-root", "{user_root}",
+               "--apply", "--output", "json"]
+    UPDATE = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",
+              "non-interactive", "--protocol", "1"]
+
+    def look(self, root: Path, mode: str) -> tuple[int, dict]:
+        return self.run_form([mode if word == "--apply" else word for word in self.INSTALL], root, terminal=False)
+
+    def together(self, root: Path, commands: list[list[str]]) -> None:
+        with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+            runs = [pool.submit(self.run_form, command, root, terminal=False) for command in commands]
+            for run in runs:
+                code, result = run.result()
+                self.assertEqual(code, 0, result)
+
+    def assert_settled(self, root: Path) -> None:
+        self.assertEqual(list((root / ".hive").rglob(".hive-user-claim-*")), [])
+        self.assertFalse((root / ".hive/install-transactions").exists())
+        self.assertFalse((root / ".hive/config/setup-apply-holder.lock").exists())
+        code, result = self.look(root, "--validate")
+        self.assertEqual(code, 0, result)
+
+    def test_first_installs_on_an_empty_home_take_turns(self) -> None:
+        root = self.work_root / "empty"
+        root.mkdir()
+        code, result = self.look(root, "--dry-run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(snapshot_tree(root), {}, "a preview creates nothing")
+        self.together(root, [self.INSTALL] * 3)
+        self.assert_settled(root)
+        plugins = snapshot_tree(root / ".hive/marketplaces")
+        self.together(root, [self.INSTALL])
+        self.assert_settled(root)
+        self.assertEqual(snapshot_tree(root / ".hive/marketplaces"), plugins)
+
+    def test_an_update_finishes_among_installs_and_session_starts(self) -> None:
+        root = self.installed_root("busy")
+        manifest = root / ".hive/marketplaces/claude/plugins/aigent-hive/.claude-plugin/plugin.json"
+        version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+        cache = root / ".claude/plugins/cache/aigent-hive/aigent-hive" / version
+        shutil.copytree(manifest.parents[1], cache)
+        skill = cache / "skills/product-update/SKILL.md"
+        skill.write_bytes(skill.read_bytes() + b"\nmy line\n")
+        edited = skill.read_bytes()
+        folder = self.work_root / "plain-folder"
+        folder.mkdir()
+        done = []
+
+        def sessions() -> int:
+            started = 0
+            while not done or not started:
+                hook = subprocess.run(
+                    [str(self.hive_binary), "workspace", "hook", "session-start", "--stdin-json",
+                     "--user-root", str(root)],
+                    input=json.dumps({"cwd": str(folder), "session_id": f"s{started}"}), check=False, text=True,
+                    encoding="utf-8", capture_output=True, env=self.environment(root), timeout=60)
+                self.assertEqual(hook.returncode, 0, hook.stderr)
+                started += 1
+            return started
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            running = [pool.submit(sessions) for _ in range(2)]
+            try:
+                self.together(root, [self.UPDATE, self.INSTALL, self.UPDATE])
+            finally:
+                done.append(True)
+            for run in running:
+                self.assertGreater(run.result(), 0)
+        # Only now: a session start that still runs holds the lock for a moment itself.
+        self.assert_settled(root)
+        source = root / ".hive/marketplaces/claude/plugins/aigent-hive/skills/product-update/SKILL.md"
+        self.assertEqual(source.read_bytes(), edited, "the change of the user is kept")
+
+    def test_a_killed_install_blocks_nobody(self) -> None:
+        root = self.work_root / "killed"
+        root.mkdir()
+        command = [str(self.hive_binary), *[word.replace("{user_root}", str(root)) for word in self.INSTALL]]
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env=self.environment(root))
+        try:
+            deadline = time.monotonic() + 120
+            while not (root / ".hive/install-transactions/codex.json").exists():
+                self.assertIsNone(process.poll(), "the install ended before it was killed")
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.005)
+        finally:
+            process.kill()
+            process.wait()
+        self.together(root, [self.INSTALL, self.INSTALL])
+        self.assert_settled(root)
 
 
 class UninstallFinishesOverDamagedRecords(HistoricalHandoffRuns):

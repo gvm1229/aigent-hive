@@ -1,5 +1,6 @@
 //! A legacy updater's apply/validate phase runs in an owned, time-bounded process tree.
 use crate::update_bridge::LegacyBudget;
+use crate::user_install::setup_lock;
 use crate::user_setup::{self, Arguments, SetupBase, SetupError, SetupMode};
 use crate::ActionResult;
 use base64::Engine;
@@ -38,6 +39,9 @@ struct Request {
     operation_id: String,
     answers: String,
     expected_config: Option<String>,
+    /// The setup lock token of the command that started this worker and holds the lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    setup_lock: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -149,7 +153,12 @@ fn apply_request_using(
     let expected = request.expected_config.as_deref().map(decode).transpose()?;
     let (root, cap) = crate::user_install::open_canonical_user_root_for_setup(&request.user_root)
         .map_err(SetupError::Conflict)?;
-    let _lease = crate::user_install::lock_user_setup(&cap).map_err(SetupError::Conflict)?;
+    let _lease = setup_lock::join(
+        &cap,
+        request.setup_lock.as_deref(),
+        setup_lock::WAIT.min(Duration::from_millis(remaining)),
+    )
+    .map_err(SetupError::Conflict)?;
     let store = user_setup::progress_store::ProgressStore::open(&request.user_root, None)?;
     let answer_value = serde_json::from_slice(&answers)
         .map_err(|_| SetupError::Input("invalid setup worker answers".into()))?;
@@ -224,6 +233,7 @@ pub(super) fn apply(
         operation_id: operation_id.to_owned(),
         answers: encode(answers),
         expected_config: expected.map(encode),
+        setup_lock: setup_lock::hand_over(&arguments.root_cap),
     };
     let input =
         serde_json::to_vec(&request).map_err(|error| SetupError::Internal(error.to_string()))?;
@@ -371,6 +381,7 @@ mod tests {
             operation_id: "a".repeat(64),
             answers: base64::engine::general_purpose::STANDARD.encode(b"{}"),
             expected_config: None,
+            setup_lock: None,
         }
     }
 

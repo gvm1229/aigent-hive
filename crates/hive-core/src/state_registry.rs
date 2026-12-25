@@ -398,6 +398,19 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         Keep,
         "setup apply lock",
     ),
+    // OV170-336: who holds the lock above, and the lock of its apply worker.
+    derived(
+        ".hive/config/setup-apply-holder.lock",
+        StartEmpty,
+        Keep,
+        "setup apply lock holder",
+    ),
+    derived(
+        ".hive/config/setup-apply-worker.lock",
+        StartEmpty,
+        Keep,
+        "setup apply worker lock",
+    ),
     derived(
         ".hive/config/project-base.json",
         Recompute,

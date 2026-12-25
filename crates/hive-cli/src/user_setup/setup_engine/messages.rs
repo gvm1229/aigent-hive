@@ -1,5 +1,6 @@
 //! Localize user guidance without translating or discarding technical diagnostics.
 use crate::{
+    user_install::setup_lock,
     user_setup::{self, InterfaceLanguage, SetupError},
     ActionResult,
 };
@@ -67,6 +68,18 @@ pub(in crate::user_setup) fn failure(
             format!("알 수 없는 설정 질문입니다. 혹시 이것인가요? {hint}")
         } else {
             format!("Unknown setup question. Did you mean: {hint}")
+        };
+        result.data = Some(
+            json!({"interface_language":language,"diagnostic":{"original_message":error.message()}}),
+        );
+        return result;
+    }
+    if let Some(holder) = setup_lock::busy_holder(error.message()) {
+        result.message = if language == InterfaceLanguage::Ko {
+            let holder = holder.replace("process", "프로세스");
+            format!("다른 Hive 명령{holder}이 설치 중이라 기다렸지만 끝나지 않았습니다. 바꾼 것은 없습니다. 그 명령이 끝난 뒤 다시 실행해 주세요.")
+        } else {
+            format!("Waited for another Hive command{holder} that is installing, but it did not finish. Nothing was changed. Run this command again when it has finished.")
         };
         result.data = Some(
             json!({"interface_language":language,"diagnostic":{"original_message":error.message()}}),

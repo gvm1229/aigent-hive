@@ -7,6 +7,7 @@ mod index_removal;
 mod monitor_claim_retirement;
 pub(crate) mod pending_host;
 pub(crate) mod record_recovery;
+pub(crate) mod setup_lock;
 mod uninstall;
 pub(crate) mod user_edits;
 pub(crate) mod verdict;
@@ -48,6 +49,7 @@ pub(crate) use monitor_claim_retirement::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+pub(crate) use setup_lock::lock as lock_user_setup;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -1283,8 +1285,7 @@ fn remove_owned_tree(
     })?;
     remove_owned_dir_contents(&directory, relative, changed_paths)?;
     drop(directory);
-    parent
-        .remove_dir(&name)
+    remove_emptied_dir(&parent, name.as_ref())
         .map_err(|error| io_internal("remove uninstall directory", relative, error))?;
     Ok(())
 }
@@ -1336,6 +1337,30 @@ fn remove_owned_dir_contents(
     Ok(())
 }
 
+/// Removes a folder Hive just emptied. On Windows a folder cannot be removed while another process
+/// lists it, and `--validate`, `--dry-run` or an antivirus may do that for a moment without the
+/// setup lock, so a refused removal is tried again for a short time (OV170-336).
+fn remove_emptied_dir(parent: &Dir, name: &OsStr) -> io::Result<()> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    let started = std::time::Instant::now();
+    loop {
+        match parent.remove_dir(name) {
+            Err(error)
+                if cfg!(windows)
+                    && matches!(
+                        error.raw_os_error(),
+                        Some(ACCESS_DENIED | SHARING_VIOLATION)
+                    )
+                    && started.elapsed() < Duration::from_secs(2) =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+}
+
 fn remove_owned_empty_dir(root: &Dir, relative: &Path) -> Result<(), InstallError> {
     let Some((parent, name)) = capability_parent(root, relative, false)? else {
         return Ok(());
@@ -1352,8 +1377,7 @@ fn remove_owned_empty_dir(root: &Dir, relative: &Path) -> Result<(), InstallErro
         .is_none()
     {
         drop(directory);
-        parent
-            .remove_dir(&name)
+        remove_emptied_dir(&parent, name.as_ref())
             .map_err(|error| io_internal("remove empty uninstall directory", relative, error))?;
     }
     Ok(())
@@ -1684,53 +1708,20 @@ pub(crate) fn settle_restored_host(
     }
 }
 
-/// How long a direct install waits for another command that installs or sets up. One install of
-/// every host takes tens of seconds on a slow computer.
-const SETUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_mins(2);
-
-/// Keeps two commands from writing one host at the same time (OV170-328). `child`: an older
-/// updater may have started this install and holds the lock itself, so it is not waited for.
-/// Nothing was interrupted in a folder without `.hive`, and nothing is created there.
+/// Keeps two commands from writing one host at the same time (OV170-328, OV170-336). Every
+/// install and recovery takes the lock, whatever started it: no released updater (0.9.5 to
+/// 0.16.1) holds it while it runs the new program, so a parent process is no reason to go on
+/// without it.
 fn lock_direct_install(
     user_root: &Path,
-    child: bool,
     wait: std::time::Duration,
-) -> Result<Option<std::fs::File>, InstallError> {
+) -> Result<setup_lock::SetupLease, InstallError> {
     let root = open_user_root(user_root)?;
-    if !root
-        .symlink_metadata(".hive")
-        .is_ok_and(|kind| kind.is_dir())
-    {
-        return Ok(None);
-    }
-    let started = std::time::Instant::now();
-    let mut told = false;
-    loop {
-        match lock_user_setup(&root) {
-            Ok(lease) => return Ok(Some(lease)),
-            Err(_) if child => return Ok(None),
-            Err(_) if started.elapsed() < wait => {
-                if !std::mem::replace(&mut told, true) {
-                    eprintln!(
-                        "{}",
-                        if crate::human_output::language()
-                            == crate::user_setup::InterfaceLanguage::Ko
-                        {
-                            "Aigent Hive: 다른 Hive 명령이 설치 중이라 끝나기를 기다리는 중"
-                        } else {
-                            "Aigent Hive: waiting for another Hive command that is installing"
-                        }
-                    );
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            Err(error) => {
-                return Err(InstallError::Conflict(format!(
-                    "{error}; nothing was changed, run this command again when it has finished"
-                )))
-            }
-        }
-    }
+    setup_lock::lock_within(&root, wait).map_err(|error| {
+        InstallError::Conflict(format!(
+            "{error}; nothing was changed, run this command again when it has finished"
+        ))
+    })
 }
 
 fn run(operation: UserOperation, arguments: &[String]) -> ExitCode {
@@ -1754,21 +1745,7 @@ fn execute_command(
             .map(|host| host.as_str().to_owned())
             .collect();
         let bridge = crate::update_bridge::maybe_setup(&command.user_root, &hosts);
-        let mut result = if let Some(mut result) = bridge.result {
-            result.action = action_name(operation, command.mode);
-            result
-        } else {
-            let child = bridge.parent_check.is_some();
-            match lock_direct_install(&command.user_root, child, SETUP_LOCK_WAIT) {
-                Ok(_lease) => finish_settled(operation, command, runner),
-                Err(error) => failure(action_name(operation, command.mode), &error),
-            }
-        };
-        report_parent_check(&mut result, bridge.parent_check);
-        if operation == UserOperation::Update || bridge.parent_check.is_some() {
-            settle_handoff(&command.user_root, &mut result, bridge.parent_check);
-        }
-        return result;
+        return apply_bridged(operation, command, runner, bridge);
     }
     if command.mode == UserMode::Validate {
         let result = verdict::validate_hosts(operation, command, runner);
@@ -1780,14 +1757,38 @@ fn execute_command(
         return result;
     }
     let _lease = if command.mode == UserMode::Recover {
-        match lock_direct_install(&command.user_root, false, SETUP_LOCK_WAIT) {
-            Ok(lease) => lease,
+        match lock_direct_install(&command.user_root, setup_lock::WAIT) {
+            Ok(lease) => Some(lease),
             Err(error) => return failure(action_name(operation, command.mode), &error),
         }
     } else {
         None
     };
     finish_command(operation, command, runner, &[])
+}
+
+/// An install or update after the parent check. What the check found changes the report, never
+/// the lock (OV170-336).
+fn apply_bridged(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+    bridge: crate::update_bridge::Bridge,
+) -> ActionResult {
+    let mut result = if let Some(mut result) = bridge.result {
+        result.action = action_name(operation, command.mode);
+        result
+    } else {
+        match lock_direct_install(&command.user_root, setup_lock::WAIT) {
+            Ok(_lease) => finish_settled(operation, command, runner),
+            Err(error) => failure(action_name(operation, command.mode), &error),
+        }
+    };
+    report_parent_check(&mut result, bridge.parent_check);
+    if operation == UserOperation::Update || bridge.parent_check.is_some() {
+        settle_handoff(&command.user_root, &mut result, bridge.parent_check);
+    }
+    result
 }
 
 /// An apply first rebuilds a damaged install record (OV170-314) and lists the files the user
@@ -2969,32 +2970,6 @@ pub(crate) fn inspect_setup_host(host: crate::user_setup::SelectedHost) -> (bool
     )
 }
 
-pub(crate) fn lock_user_setup(root: &Dir) -> Result<std::fs::File, String> {
-    let (parent, name) = capability_parent(root, Path::new(".hive/config/setup-apply.lock"), true)
-        .map_err(|error| error.message().to_owned())?
-        .ok_or_else(|| "setup lock parent is unavailable".to_owned())?;
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .write(true)
-        .create(true)
-        .follow(FollowSymlinks::No);
-    let file = parent
-        .open_with(&name, &options)
-        .map_err(|_| "cannot open the owned setup lock".to_owned())?;
-    if !file
-        .metadata()
-        .map_err(|_| "cannot inspect setup lock")?
-        .is_file()
-    {
-        return Err("setup lock is not a regular file".into());
-    }
-    let file = file.into_std();
-    file.try_lock()
-        .map_err(|_| "another setup apply or recovery is running".to_owned())?;
-    Ok(file)
-}
-
 pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<std::fs::File, String> {
     if scope.len() != 64 || !scope.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("invalid setup state scope".into());
@@ -3058,8 +3033,7 @@ pub(crate) fn quarantine_setup_write_claim(
             reason,
         )?);
     }
-    parent
-        .remove_dir(&name)
+    remove_emptied_dir(&parent, name.as_ref())
         .map_err(|error| format!("cannot remove the emptied setup state claim: {error}"))?;
     Ok(moved)
 }
@@ -3345,8 +3319,7 @@ fn finish_setup_claim(
             .map_err(|error| io_internal("finish setup recovery object", relative, error))?;
     }
     drop(claim);
-    parent
-        .remove_dir(name)
+    remove_emptied_dir(&parent, name.as_ref())
         .map_err(|error| io_internal("finish setup recovery claim", relative, error))?;
     Ok(true)
 }
@@ -3497,8 +3470,7 @@ fn recover_bound_user_file(
                     }
                 }
                 drop(claim);
-                parent
-                    .remove_dir(&claim_name)
+                remove_emptied_dir(&parent, claim_name.as_ref())
                     .map_err(|error| error.to_string())?;
                 let _ = name;
                 return Ok(());
@@ -3559,7 +3531,7 @@ fn execute(
     let mut archived = None;
     // OV170-328: an apply first ends whatever an earlier run left half done.
     if arguments.mode == UserMode::Apply {
-        if has_open_transaction(arguments)? {
+        if settle_open_transaction(&arguments.root_cap, arguments.host)? {
             let ended = recover(arguments, runner)?;
             archived = (ended.code == TRANSACTION_ARCHIVED).then_some(ended.message);
         }
@@ -7352,16 +7324,30 @@ fn has_open_transaction(arguments: &UserArguments) -> Result<bool, InstallError>
     has_open_transaction_at(&arguments.root_cap, arguments.host)
 }
 
+/// Reads only, so a session start, `--validate` or `--dry-run` may ask without the setup lock. A
+/// journal counts while it is in its place: one that is only staged was never seen, and one that
+/// is only moved aside is being deleted as the last step.
 fn has_open_transaction_at(root: &Dir, host: UserHost) -> Result<bool, InstallError> {
     let journal = transaction_journal_relative(host);
-    let read = settle_transaction_record_claim(root, &journal, TransactionRecord::Journal)
-        .and_then(|()| read_optional_regular(root, &journal, MAX_USER_FILE_BYTES));
+    open_when_unreadable(read_optional_regular(root, &journal, MAX_USER_FILE_BYTES))
+}
+
+/// Something that is no journal lies in its place: recovery sets it aside (OV170-337).
+fn open_when_unreadable(read: Result<Option<Vec<u8>>, InstallError>) -> Result<bool, InstallError> {
     match read {
         Ok(journal) => Ok(journal.is_some()),
-        // Something that is no journal lies in its place: recovery sets it aside (OV170-337).
         Err(InstallError::Conflict(_) | InstallError::Verification(_)) => Ok(true),
         Err(error) => Err(error),
     }
+}
+
+/// The same after ending a journal write that was cut off. The caller holds the setup lock.
+fn settle_open_transaction(root: &Dir, host: UserHost) -> Result<bool, InstallError> {
+    let journal = transaction_journal_relative(host);
+    open_when_unreadable(
+        settle_transaction_record_claim(root, &journal, TransactionRecord::Journal)
+            .and_then(|()| read_optional_regular(root, &journal, MAX_USER_FILE_BYTES)),
+    )
 }
 
 fn has_recoverable_dangling_codex_marketplace(
@@ -7376,17 +7362,18 @@ fn has_recoverable_dangling_codex_marketplace(
         return Ok(false);
     };
     let backup_relative = PathBuf::from(journal.backup);
-    settle_transaction_record_claim(
-        &arguments.root_cap,
-        &backup_relative.join("manifest.json"),
-        TransactionRecord::BackupManifest,
-    )?;
-    let backup_bytes = read_optional_regular(
-        &arguments.root_cap,
-        &backup_relative.join("manifest.json"),
-        MAX_USER_FILE_BYTES,
-    )?
-    .ok_or_else(|| InstallError::Verification("user backup manifest is missing".to_owned()))?;
+    // Reads only: a dry run holds no setup lock. A rewrite that was cut off left the earlier copy
+    // in its claim folder, where the recovery takes it from too.
+    let manifest = backup_relative.join("manifest.json");
+    let moved_aside = manifest
+        .with_file_name(claim_name(&manifest))
+        .join("claimed.bin");
+    let backup_bytes =
+        match read_optional_regular(&arguments.root_cap, &manifest, MAX_USER_FILE_BYTES)? {
+            Some(bytes) => Some(bytes),
+            None => read_optional_regular(&arguments.root_cap, &moved_aside, MAX_USER_FILE_BYTES)?,
+        }
+        .ok_or_else(|| InstallError::Verification("user backup manifest is missing".to_owned()))?;
     let backup: UserBackupManifest = serde_json::from_slice(&backup_bytes)
         .map_err(|_| InstallError::Verification("user backup manifest is malformed".to_owned()))?;
     if journal.plan_digest != backup.plan_digest {
@@ -7451,7 +7438,13 @@ fn recover(
     let manifest_relative =
         PathBuf::from(format!(".hive/install/{}.json", arguments.host.as_str()));
     let journal_relative = transaction_journal_relative(arguments.host);
-    let journal = match read_transaction_journal(arguments, &journal_relative) {
+    let read = settle_transaction_record_claim(
+        &arguments.root_cap,
+        &journal_relative,
+        TransactionRecord::Journal,
+    )
+    .and_then(|()| read_transaction_journal(arguments, &journal_relative));
+    let journal = match read {
         Ok(journal) => journal,
         Err(InstallError::Internal(error)) => return Err(InstallError::Internal(error)),
         // OV170-337: a journal that does not read names no backup, so nothing can be undone.
@@ -8035,7 +8028,8 @@ enum TransactionRecord {
 }
 
 /// Finishes or undoes an atomic write of a transaction record that a killed process left as a
-/// claim folder beside it (OV170-199). A record that reached its place keeps it and loses the
+/// claim folder beside it (OV170-199). The caller holds the setup lock: without it, the folder may
+/// belong to a running install (OV170-336). A record that reached its place keeps it and loses the
 /// leftovers. An unpublished staged copy was never seen, so it goes. An unfinished journal
 /// deletion is completed, because deletion is the last step of a commit or recovery. A backup
 /// manifest moved aside for a rewrite goes back: every rewrite either records planned digests
@@ -8117,8 +8111,7 @@ fn settle_transaction_record_claim(
         })?;
     }
     drop(claim);
-    parent
-        .remove_dir(&claim_name)
+    remove_emptied_dir(&parent, claim_name.as_ref())
         .map_err(|error| retained_claim_error(relative, "clean transaction record claim", error))
 }
 
@@ -8167,11 +8160,6 @@ fn read_transaction_journal(
     arguments: &UserArguments,
     journal_relative: &Path,
 ) -> Result<Option<UserTransactionJournal>, InstallError> {
-    settle_transaction_record_claim(
-        &arguments.root_cap,
-        journal_relative,
-        TransactionRecord::Journal,
-    )?;
     let Some(bytes) =
         read_optional_regular(&arguments.root_cap, journal_relative, MAX_USER_FILE_BYTES)?
     else {
@@ -8345,7 +8333,7 @@ fn reconcile_retained_claim_bounded(
         maximum,
     )? {
         drop(claim);
-        return parent.remove_dir(&claim_name).map_err(|error| {
+        return remove_emptied_dir(&parent, claim_name.as_ref()).map_err(|error| {
             retained_claim_error(relative, "clean retained claim directory", error)
         });
     }
@@ -8536,8 +8524,7 @@ fn reconcile_retained_claim_bounded(
             .map_err(|error| retained_claim_error(relative, "clean staged replacement", error))?;
     }
     drop(claim);
-    parent
-        .remove_dir(&claim_name)
+    remove_emptied_dir(&parent, claim_name.as_ref())
         .map_err(|error| retained_claim_error(relative, "clean retained claim directory", error))
 }
 
@@ -8668,8 +8655,7 @@ fn reconcile_empty_replacement_claim(
         )));
     }
     drop(claim);
-    parent
-        .remove_dir(claim_name)
+    remove_emptied_dir(parent, claim_name)
         .map_err(|error| retained_claim_error(relative, "clean empty retained claim", error))
 }
 
@@ -10008,12 +9994,17 @@ fn capability_parent(
                     )))
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
-                    current.create_dir(component).map_err(|error| {
-                        InstallError::Conflict(format!(
-                            "cannot create user installation ancestor {}: {error}",
-                            relative.display()
-                        ))
-                    })?;
+                    match current.create_dir(component) {
+                        Ok(()) => {}
+                        // Another command created it just now; it is opened and checked below.
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(error) => {
+                            return Err(InstallError::Conflict(format!(
+                                "cannot create user installation ancestor {}: {error}",
+                                relative.display()
+                            )))
+                        }
+                    }
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(error) => return Err(io_internal("inspect ancestor", relative, error)),
@@ -10105,7 +10096,7 @@ fn cas_activate_with_barrier(
         })?;
     if let Err(error) = parent.rename(&name, &quarantine, OsStr::new("claimed.bin")) {
         drop(quarantine);
-        let _ = parent.remove_dir(&quarantine_name);
+        let _ = remove_emptied_dir(&parent, quarantine_name.as_ref());
         return Err(InstallError::Conflict(format!(
             "user installation path changed before atomic claim at {}: {error}",
             relative.display()
@@ -10170,8 +10161,7 @@ fn cas_activate_with_barrier(
         .map_err(|error| retained_claim_error(relative, "clean prior bytes", error))?;
     step(relative);
     drop(quarantine);
-    parent
-        .remove_dir(&quarantine_name)
+    remove_emptied_dir(&parent, quarantine_name.as_ref())
         .map_err(|error| retained_claim_error(relative, "clean claim directory", error))
 }
 
@@ -10200,7 +10190,7 @@ fn create_new_exclusive(
     if let Err(error) = stage_file(&quarantine, "replacement.bin", bytes, permissions, relative) {
         let _ = quarantine.remove_file("replacement.bin");
         drop(quarantine);
-        if let Err(cleanup) = parent.remove_dir(&quarantine_name) {
+        if let Err(cleanup) = remove_emptied_dir(&parent, quarantine_name.as_ref()) {
             return Err(InstallError::Verification(format!(
                 "{}; empty creation claim cleanup failed at {}: {cleanup}",
                 error.message(),
@@ -10215,7 +10205,7 @@ fn create_new_exclusive(
     {
         let _ = quarantine.remove_file("replacement.bin");
         drop(quarantine);
-        let _ = parent.remove_dir(&quarantine_name);
+        let _ = remove_emptied_dir(&parent, quarantine_name.as_ref());
         return Err(InstallError::Conflict(format!(
             "user installation destination appeared before exclusive activation at {}: {error}",
             relative.display()
@@ -10227,8 +10217,7 @@ fn create_new_exclusive(
         .map_err(|error| retained_claim_error(relative, "clean staged creation", error))?;
     step(relative);
     drop(quarantine);
-    parent
-        .remove_dir(&quarantine_name)
+    remove_emptied_dir(&parent, quarantine_name.as_ref())
         .map_err(|error| retained_claim_error(relative, "clean creation claim", error))
 }
 
@@ -10264,8 +10253,7 @@ fn restore_claim(
         .remove_file("claimed.bin")
         .map_err(|error| retained_claim_error(relative, "clean restored claim", error))?;
     drop(quarantine);
-    parent
-        .remove_dir(quarantine_name)
+    remove_emptied_dir(parent, quarantine_name)
         .map_err(|error| retained_claim_error(relative, "clean restored claim directory", error))
 }
 
@@ -21802,17 +21790,254 @@ mod tests {
             host_files(root) == before,
             "the automatic retry left it alone"
         );
-        let error = lock_direct_install(root, false, wait).expect_err("a second install waits");
-        assert!(error.message().contains("another setup apply"));
-        // An older updater holds the lock itself while it runs this install.
-        assert!(lock_direct_install(root, true, wait).unwrap().is_none());
+        let refused = |root: &Path| {
+            lock_direct_install(root, wait)
+                .err()
+                .map(|error| error.message().to_owned())
+        };
+        let message = refused(root).expect("a second install waits");
+        assert!(message.contains("another setup apply"), "{message}");
+        assert!(
+            message.contains(&std::process::id().to_string()),
+            "names the holder: {message}"
+        );
         drop(lease);
-        assert!(lock_direct_install(root, false, wait).unwrap().is_some());
+        assert_eq!(refused(root), None);
+        // The first install on a clean home takes the lock too and leaves nothing of it behind.
         let fresh = tempdir().expect("tempdir");
-        assert!(lock_direct_install(fresh.path(), false, wait)
-            .unwrap()
-            .is_none());
+        let first = lock_direct_install(fresh.path(), wait).unwrap_or_else(|_| panic!("free"));
+        assert!(refused(fresh.path()).is_some());
+        drop(first);
         assert_eq!(fs::read_dir(fresh.path()).unwrap().count(), 0);
+    }
+
+    fn command(home: &Path, host: UserHost, mode: UserMode) -> UserCommandArguments {
+        UserCommandArguments {
+            hosts: vec![host],
+            mode,
+            user_root: home.to_path_buf(),
+        }
+    }
+
+    /// Everything on disk but the lock files, which Windows does not let anybody read while they
+    /// are locked. Folders count too.
+    fn whole_home(home: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+        fn walk(home: &Path, folder: &Path, found: &mut BTreeMap<String, Option<Vec<u8>>>) {
+            for entry in fs::read_dir(folder).expect("folder") {
+                let path = entry.expect("entry").path();
+                let name = portable(path.strip_prefix(home).expect("below the home"));
+                if name.starts_with(".hive/config/setup-apply") {
+                    continue;
+                }
+                if path.is_dir() {
+                    found.insert(name, None);
+                    walk(home, &path, found);
+                } else {
+                    found.insert(name, Some(fs::read(&path).expect("file")));
+                }
+            }
+        }
+        let mut found = BTreeMap::new();
+        walk(home, home, &mut found);
+        found
+    }
+
+    /// OV170-336 finding 1: whatever the parent check said, an install without the lock stops
+    /// before it reads or repairs the other command's unfinished work.
+    #[test]
+    fn no_parent_check_lets_an_install_go_on_without_the_lock() {
+        let (temporary, _) = interrupted_like_the_real_case(b"any");
+        let home = temporary.path();
+        let host = UserHost::Antigravity;
+        let run = |parent_check, operation| {
+            apply_bridged(
+                operation,
+                &command(home, host, UserMode::Apply),
+                &AntigravityRunner::new(home),
+                crate::update_bridge::Bridge {
+                    result: None,
+                    parent_check,
+                },
+            )
+        };
+        let cap = open_user_root(home).expect("root");
+        let lease = lock_user_setup(&cap).expect("the other command");
+        // The failure note for the next run, after an older updater, is the one new file.
+        let state = || {
+            let mut files = whole_home(home);
+            files.remove(crate::update_help::MARKER);
+            files
+        };
+        let before = state();
+        let checks = [
+            None,
+            Some("timeout"),
+            Some("spawn-failed"),
+            Some("query-failed"),
+            Some("hive-parent-unproved"),
+            Some("proven"),
+        ];
+        for parent_check in checks {
+            for operation in [UserOperation::Install, UserOperation::Update] {
+                let result = run(parent_check, operation);
+                assert_eq!(result.exit_code, 3, "{parent_check:?}: {}", result.message);
+                assert!(
+                    result.message.contains("another setup apply"),
+                    "{parent_check:?}: {}",
+                    result.message
+                );
+                assert!(state() == before, "{parent_check:?} changed the home");
+            }
+        }
+        drop(lease);
+        let result = run(Some("timeout"), UserOperation::Install);
+        assert_eq!(result.exit_code, 0, "{}", result.message);
+        let done = whole_home(home);
+        let result = run(None, UserOperation::Install);
+        assert_eq!(result.exit_code, 0, "{}", result.message);
+        assert!(
+            host_files(home).keys().all(|path| done.contains_key(path)),
+            "a second run has nothing left to do"
+        );
+    }
+
+    /// OV170-336 finding 5: at every file operation of an update, a session starts and somebody
+    /// checks and previews the installation. None of them changes a byte, and the update ends
+    /// like one that nobody watched.
+    fn watched_update(host: UserHost) {
+        let installed = || {
+            let temporary = tempdir().expect("tempdir");
+            write_operational_setup(temporary.path(), &[host.as_str()]);
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let cache = host_copies_plugin(temporary.path(), host, "0.16.1");
+            append(&cache.join(PRODUCT_UPDATE), "my line");
+            temporary
+        };
+        let update = |home: &Path| {
+            let result = apply_bridged(
+                UserOperation::Update,
+                &command(home, host, UserMode::Apply),
+                &StatefulHostRunner::new(home, HostSabotage::None),
+                crate::update_bridge::Bridge {
+                    result: None,
+                    parent_check: None,
+                },
+            );
+            assert_eq!(result.exit_code, 0, "{}", result.message);
+            let mut files = whole_home(home);
+            // Backup names and the digests of records that name them differ between two runs.
+            files.retain(|path, _| {
+                path.starts_with(".hive/marketplaces")
+                    || path.starts_with(".hive/backups/user-edits/")
+            });
+            files.remove(".hive/backups/user-edits/record.json");
+            files
+        };
+        let clean = installed();
+        let expected = update(clean.path());
+
+        let temporary = installed();
+        let home = temporary.path().to_path_buf();
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(BTreeMap::<String, usize>::new()));
+        let watched = [
+            plugin_file(host, PRODUCT_UPDATE),
+            format!(".hive/install/{}.json", host.as_str()),
+            portable(&transaction_journal_relative(host)),
+            user_edits::RECORD.to_owned(),
+        ];
+        let (count, folder) = (seen.clone(), home.clone());
+        claim_recovery::watch(Some(Box::new(move |path| {
+            let known = watched.iter().any(|name| name == path);
+            if !known && !path.ends_with("/manifest.json") {
+                return;
+            }
+            *count.borrow_mut().entry(path.to_owned()).or_default() += 1;
+            let before = whole_home(&folder);
+            let home = folder.clone();
+            // Another process holds no share of this thread's lock, and neither does a thread.
+            std::thread::spawn(move || {
+                user_edits::host_copies::keep_at_session_start(&home);
+                for mode in [UserMode::Validate, UserMode::DryRun] {
+                    let _ = execute_command(
+                        UserOperation::Install,
+                        &command(&home, host, mode),
+                        &StatefulHostRunner::new(&home, HostSabotage::None),
+                    );
+                }
+                let _ = configured_host_has_open_transaction(&home, selected_host(host));
+            })
+            .join()
+            .expect("the other commands");
+            assert!(whole_home(&folder) == before, "changed at {path}");
+        })));
+        let files = update(&home);
+        claim_recovery::watch(None);
+        assert!(files == expected, "the watched update ended differently");
+        let seen = seen.borrow();
+        for path in [
+            plugin_file(host, PRODUCT_UPDATE),
+            format!(".hive/install/{}.json", host.as_str()),
+            portable(&transaction_journal_relative(host)),
+        ] {
+            assert!(seen.get(&path).is_some_and(|count| *count > 3), "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_start_or_a_check_changes_nothing_while_claude_is_updated() {
+        watched_update(UserHost::Claude);
+    }
+
+    #[test]
+    fn a_session_start_or_a_check_changes_nothing_while_codex_is_updated() {
+        watched_update(UserHost::Codex);
+    }
+
+    /// The same for what a killed update left: only an apply or a recovery cleans it up.
+    #[test]
+    fn a_check_leaves_an_interrupted_update_to_the_next_install() {
+        let host = UserHost::Codex;
+        for path in [
+            portable(&transaction_journal_relative(host)),
+            plugin_file(host, PRODUCT_UPDATE),
+        ] {
+            for stop in 1.. {
+                let temporary = tempdir().expect("tempdir");
+                let home = temporary.path();
+                write_operational_setup(home, &[host.as_str()]);
+                seed_historical_09x_user_install(home, "0.16.1", host);
+                let cache = host_copies_plugin(home, host, "0.16.1");
+                append(&cache.join(PRODUCT_UPDATE), "my line");
+                let runner = StatefulHostRunner::new(home, HostSabotage::None);
+                let run = |mode| {
+                    execute_command(UserOperation::Update, &command(home, host, mode), &runner)
+                };
+                claim_recovery::stop_at(Some((&path, stop)));
+                let killed =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(UserMode::Apply)))
+                        .is_err();
+                claim_recovery::stop_at(None);
+                if !killed {
+                    assert!(stop > 4, "{path}: {stop}");
+                    break;
+                }
+                let before = whole_home(home);
+                let _ = run(UserMode::Validate);
+                let _ = run(UserMode::DryRun);
+                assert!(whole_home(home) == before, "{path} stop {stop}");
+                let cap = open_user_root(home).expect("root");
+                let lease = lock_user_setup(&cap).expect("another command");
+                user_edits::host_copies::keep_at_session_start(home);
+                assert!(whole_home(home) == before, "{path} stop {stop}: session");
+                drop(lease);
+                let result = run(UserMode::Apply);
+                assert_eq!(
+                    result.exit_code, 0,
+                    "{path} stop {stop}: {}",
+                    result.message
+                );
+            }
+        }
     }
 }
 

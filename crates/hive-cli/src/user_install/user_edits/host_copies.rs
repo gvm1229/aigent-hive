@@ -27,12 +27,12 @@ use serde_json::Value;
 
 use super::{
     claim_recovery, fits, hive_exclusive_entry, is_managed_ownership, json_line, load,
-    lock_user_setup, manifest_relative, pending_host, plan_digest, read_folder,
-    read_installed_manifest, read_optional_regular, read_unless_held, record_recovery, save,
-    selected_host, sha256_digest, stage_path, Drift, Edit, InstallError, Ledger, UserHost,
-    UserOwnershipEntry, UserOwnershipManifest, MAX_USER_FILE_BYTES,
+    manifest_relative, pending_host, plan_digest, read_folder, read_installed_manifest,
+    read_optional_regular, read_unless_held, record_recovery, save, selected_host, sha256_digest,
+    stage_path, Drift, Edit, InstallError, Ledger, UserHost, UserOwnershipEntry,
+    UserOwnershipManifest, MAX_USER_FILE_BYTES,
 };
-use crate::user_install::{has_open_transaction_at, open_user_root_for_setup};
+use crate::user_install::{has_open_transaction_at, open_user_root_for_setup, setup_lock};
 
 /// Changed in the source folder and, differently, in the host's copy.
 pub(super) type SecondVersion = (UserOwnershipEntry, Vec<u8>);
@@ -394,6 +394,8 @@ fn waits(root: &Dir, host: UserHost) -> bool {
         || claim_recovery::waiting(root, host)
 }
 
+/// Reads only, but the caller holds the setup lock: on Windows even an open folder can stop the
+/// installer that wants to remove it (OV170-336).
 fn unsettled(root: &Dir, host: UserHost) -> Result<Option<Vec<SecondVersion>>, InstallError> {
     if cache_of(host).is_none() || waits(root, host) {
         return Ok(None);
@@ -419,9 +421,20 @@ pub(in crate::user_install) fn keep(root: &Dir, host: UserHost) -> Result<(), In
 
 /// At a session start: the same, so a change also survives when the user reinstalls the plugin
 /// with the host's own command. Nothing waits to be merged yet, and a problem is left to the
-/// next update, which reports it.
+/// next update, which reports it. It never waits: while another command holds the lock, the
+/// change is left to that command or to the next session start.
 pub(crate) fn keep_at_session_start(user_root: &Path) {
     let Ok(root) = open_user_root_for_setup(user_root) else {
+        return;
+    };
+    if !super::HOSTS
+        .into_iter()
+        .filter_map(cache_of)
+        .any(|(source, cache)| root.is_dir(source) && root.is_dir(cache))
+    {
+        return;
+    }
+    let Ok(_lease) = setup_lock::try_lock(&root) else {
         return;
     };
     // The next install or update rebuilds a damaged list first (OV170-337).
@@ -432,19 +445,13 @@ pub(crate) fn keep_at_session_start(user_root: &Path) {
         let Ok(Some(changes)) = unsettled(&root, host) else {
             // Nothing to save, but the host may have copied the plugin folder again since.
             if !waits(&root, host) && caught_up(&root, host).is_some() {
-                if let Ok(_lease) = lock_user_setup(&root) {
-                    note_new_copy(&root, host);
-                }
+                note_new_copy(&root, host);
             }
             continue;
         };
         if !loadable(&root, &changes) {
             continue;
         }
-        // Another Hive command is at work and settles the change itself.
-        let Ok(_lease) = lock_user_setup(&root) else {
-            return;
-        };
         let _ = keep(&root, host);
     }
 }

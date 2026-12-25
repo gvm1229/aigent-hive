@@ -2502,7 +2502,7 @@ pub(crate) fn retry_pending_hosts(user_root: &Path) {
     let Ok((_, root)) = super::user_install::open_canonical_user_root_for_setup(user_root) else {
         return;
     };
-    let Ok(_lease) = super::user_install::lock_user_setup(&root) else {
+    let Ok(_lease) = super::user_install::setup_lock::try_lock(&root) else {
         return;
     };
     // Read again under the lock: the command that held it may have refreshed the host.

@@ -40,13 +40,13 @@ use crate::ActionResult;
 use super::claim_recovery;
 use super::record_recovery::{self, Evidence, Recovered};
 use super::{
-    file_locked_or_busy, file_permissions, has_open_transaction_at, hive_exclusive_entry,
-    installed_unix_mode, inventory_digest, is_managed_ownership, json_line, lock_user_setup,
-    pending_host, permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
-    remove_regular_if_exists, selected_host, source_release_digest_from_entries,
-    write_atomic_with_permissions, FilePermissions, InstallError, PlannedFile, UserHost,
-    UserOwnershipEntry, UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE,
-    ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
+    file_locked_or_busy, file_permissions, hive_exclusive_entry, installed_unix_mode,
+    inventory_digest, is_managed_ownership, json_line, pending_host,
+    permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
+    remove_regular_if_exists, selected_host, settle_open_transaction,
+    source_release_digest_from_entries, write_atomic_with_permissions, FilePermissions,
+    InstallError, PlannedFile, UserHost, UserOwnershipEntry, UserOwnershipManifest,
+    ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
 };
 
 pub(super) const FOLDER: &str = ".hive/backups/user-edits";
@@ -824,7 +824,7 @@ fn settle_whole_host(
     (damaged, parked): (bool, bool),
     recovered: &mut Vec<Recovered>,
 ) -> Result<(), InstallError> {
-    if has_open_transaction_at(root, host)? {
+    if settle_open_transaction(root, host)? {
         return Ok(());
     }
     let selected = selected_host(host);

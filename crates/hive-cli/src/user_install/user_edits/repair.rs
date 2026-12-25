@@ -99,7 +99,7 @@ pub(in crate::user_install) struct Inspection {
     /// Hosts whose own update did not finish; their files cannot be merged yet.
     unfinished: Vec<String>,
     repair_id: String,
-    _lease: std::fs::File,
+    _lease: crate::user_install::setup_lock::SetupLease,
 }
 
 fn parse(arguments: &[String]) -> Result<Request, InstallError> {

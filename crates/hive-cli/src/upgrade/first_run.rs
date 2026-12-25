@@ -14,6 +14,7 @@ use crate::project_upgrade::{
 };
 use crate::session::{process_liveness, process_started, Liveness};
 use crate::user_install::pending_host::{self, Behind};
+use crate::user_install::setup_lock;
 use crate::user_setup::InterfaceLanguage;
 use cap_fs_ext::OpenOptionsFollowExt as _;
 use cap_primitives::fs::FollowSymlinks;
@@ -38,6 +39,12 @@ const STALE_LOCK: Duration = Duration::from_mins(30);
 const LONGEST_RUN: Duration = Duration::from_hours(24);
 /// After a failed attempt, commands wait this long before trying again.
 const RETRY_AFTER: Duration = Duration::from_mins(10);
+/// How long an ordinary command waits for another one that installs before it leaves the update
+/// to the next command.
+#[cfg(not(test))]
+const INSTALL_WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const INSTALL_WAIT: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -543,6 +550,12 @@ fn rename_usage_settings(arguments: &[String], update: bool) {
     let Some(_lock) = lock(&root) else {
         return;
     };
+    // The settings belong to a running install or setup too; the next command renames them.
+    let Ok(_lease) = crate::user_install::open_user_root_for_setup(&root)
+        .and_then(|cap| setup_lock::try_lock(&cap))
+    else {
+        return;
+    };
     let ko = crate::human_output::language() == InterfaceLanguage::Ko;
     match crate::user_setup::store_current_usage_names(&root) {
         Ok(moved) => {
@@ -882,7 +895,11 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
         return;
     };
     let finished_before = marker(root, "done").exists();
-    let mut outcome = migrate(root, user_level, only);
+    // Another command is installing now. That is no failure of this update: the markers stay as
+    // they are, so the next command finishes it without the wait after a failure (OV170-336).
+    let Some(mut outcome) = migrate(root, user_level, only) else {
+        return;
+    };
     if let Some(subset) = only {
         carry_left_projects(root, subset, user_level, &mut outcome);
     }
@@ -1010,9 +1027,25 @@ fn carry_left_projects(root: &Path, subset: &[PathBuf], user_level: bool, outcom
     }
 }
 
-fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
+/// `None`: another command holds the setup lock, so nothing was changed.
+fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Option<Outcome> {
     let mut outcome = Outcome::default();
     if user_level {
+        // A root or a lock that cannot be used is reported by the update itself.
+        let _hold = match crate::user_install::open_user_root_for_setup(root) {
+            Ok(cap) => match setup_lock::hold(&cap, INSTALL_WAIT) {
+                Ok(hold) => Some(hold),
+                Err(reason) if setup_lock::is_busy(&reason) => {
+                    eprintln!(
+                        "{}",
+                        postponed_line(&reason, crate::human_output::language())
+                    );
+                    return None;
+                }
+                Err(_) => None,
+            },
+            Err(_) => None,
+        };
         outcome.hosts_before = pending_host::behind(root).iter().map(host_label).collect();
         let result = crate::user_setup::first_run_update(root);
         if result.exit_code == 0 {
@@ -1036,7 +1069,7 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
                     outcome.failed.push((project, reason.clone()));
                 }
             }
-            return outcome;
+            return Some(outcome);
         }
     };
     for project in projects {
@@ -1077,7 +1110,15 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
     // It does nothing while the Markdown global Wiki is off (`catalog_available` says why);
     // user setup runs it when the Wiki is turned on.
     let _ = crate::project_catalog::refresh_all(root);
-    outcome
+    Some(outcome)
+}
+
+fn postponed_line(reason: &str, language: InterfaceLanguage) -> String {
+    if language == InterfaceLanguage::Ko {
+        format!("Aigent Hive: 다른 Hive 명령이 설치 중이라 이번 갱신은 다음 Hive 명령 때 이어서 진행({reason})")
+    } else {
+        format!("Aigent Hive: another Hive command is installing, so the next Hive command finishes this update ({reason})")
+    }
 }
 
 /// What the conversion does to an individually chosen Skill list, read before it runs:
@@ -2160,5 +2201,31 @@ mod tests {
         run(clean.path(), false, true, None);
         let done = read_marker(&marker(clean.path(), "done")).unwrap();
         assert_eq!(done["old_formats"], serde_json::Value::Null);
+    }
+
+    /// OV170-336: a busy setup lock leaves the markers as they are, so the next command goes on
+    /// at once instead of waiting [`RETRY_AFTER`] after a failure.
+    #[test]
+    fn a_busy_setup_lock_is_no_failed_update() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        std::fs::create_dir_all(root.join(".hive/config")).unwrap();
+        write_marker(
+            root,
+            "pending",
+            &json!({"schema_version": 1, "status": "started"}),
+        )
+        .unwrap();
+        let before = std::fs::read(marker(root, "pending")).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root).unwrap();
+        let lease = setup_lock::lock(&cap).unwrap();
+        run(root, true, true, None);
+        assert_eq!(std::fs::read(marker(root, "pending")).unwrap(), before);
+        assert!(!recently_failed(&marker(root, "pending")));
+        assert!(!marker(root, "done").exists());
+        assert!(!marker(root, "lock").exists());
+        drop(lease);
+        run(root, true, true, None);
+        assert_ne!(std::fs::read(marker(root, "pending")).unwrap(), before);
     }
 }

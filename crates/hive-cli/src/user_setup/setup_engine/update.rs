@@ -1,6 +1,7 @@
 //! The newly activated executable completes settings and harness work on the selected input channel.
 use super::{interactive, legacy, recovery, terminal::Terminal};
 use crate::user_install::record_recovery::{self, Recovered};
+use crate::user_install::setup_lock::{self, SetupHold};
 use crate::user_install::user_edits;
 use crate::user_setup::{
     self,
@@ -33,9 +34,8 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
                 .request
                 .resolve(io::stdin().is_terminal(), io::stderr().is_terminal())
                 .map_err(SetupError::Input)?;
-            crate::user_install::backup::before_update(&handoff.root)
-                .map_err(SetupError::Conflict)?;
-            complete(&handoff.root, mode, &mut terminal)
+            let hold = hold_with_backup(&handoff.root)?;
+            complete_held(&handoff.root, mode, &mut terminal, Some(hold))
         })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
     result.action = crate::user_install::HANDOFF_ACTION;
@@ -179,23 +179,7 @@ fn asks_backup(config: &UserSetupConfig, mode: InteractionMode, legacy_parent: b
 /// once, on its first update with a terminal; the answer joins the saved settings. Without a
 /// terminal the update does not wait: the default folder stays and the question waits for the
 /// next interactive setup or update.
-fn with_backup_answer<R: BufRead, W: Write>(
-    root: &Path,
-    saved: &UserSetupConfig,
-    mode: InteractionMode,
-    legacy_parent: Option<&LegacyCompletion<'_>>,
-    terminal: &mut Terminal<R, W>,
-) -> Result<Option<UserSetupConfig>, SetupError> {
-    if !asks_backup(saved, mode, legacy_parent.is_some()) {
-        return Ok(None);
-    }
-    Ok(ask_backup_once(root, terminal)?.map(|backup| {
-        let mut config = saved.clone();
-        config.backup = backup;
-        config
-    }))
-}
-
+///
 /// Ask the backup folder questions once. `None` when the person stops (end of input or
 /// `:cancel`): nothing is saved, the default folder stays and the question is asked later.
 fn ask_backup_once<R: BufRead, W: Write>(
@@ -246,12 +230,31 @@ fn ask_backup_once<R: BufRead, W: Write>(
     }
 }
 
+/// Takes the setup lock like a direct install does, then the verified backup that every update
+/// completion starts from. The completion keeps the lock, so no other command gets in between.
+fn hold_with_backup(root: &Path) -> Result<SetupHold, SetupError> {
+    let cap = crate::user_install::open_user_root_for_setup(root).map_err(SetupError::Conflict)?;
+    let hold = setup_lock::hold(&cap, setup_lock::WAIT).map_err(SetupError::Conflict)?;
+    crate::user_install::backup::before_update(root).map_err(SetupError::Conflict)?;
+    Ok(hold)
+}
+
+#[cfg(test)]
 pub(super) fn complete<R: BufRead, W: Write>(
     root: &Path,
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
 ) -> Result<ActionResult, SetupError> {
-    let mut result = complete_bound(root, mode, terminal, None)?;
+    complete_held(root, mode, terminal, None)
+}
+
+fn complete_held<R: BufRead, W: Write>(
+    root: &Path,
+    mode: InteractionMode,
+    terminal: &mut Terminal<R, W>,
+    hold: Option<SetupHold>,
+) -> Result<ActionResult, SetupError> {
+    let mut result = complete_bound(root, mode, terminal, None, hold)?;
     // OV170-248: only a person in this terminal can answer. An older parent waits with a
     // deadline and never comes here, so its user is asked in the next session instead.
     if mode == InteractionMode::Terminal {
@@ -283,14 +286,14 @@ pub(in crate::user_setup) fn legacy_noninteractive(
     };
     // OV170-103 3.1 item 2: an older parent's non-interactive path starts only after a verified
     // backup, like every other update completion. No backup, no start.
-    let mut result = crate::user_install::backup::before_update(root)
-        .map_err(SetupError::Conflict)
-        .and_then(|_| {
+    let mut result = hold_with_backup(root)
+        .and_then(|hold| {
             complete_bound(
                 root,
                 InteractionMode::NonInteractive,
                 &mut terminal,
                 Some(&LegacyCompletion { budget, hosts }),
+                Some(hold),
             )
         })
         .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
@@ -308,9 +311,15 @@ pub(in crate::user_setup) fn first_run(root: &Path) -> ActionResult {
         writer: io::sink(),
         language: super::messages::language_at(root, None),
     };
-    let mut result = crate::user_install::backup::before_update(root)
-        .map_err(SetupError::Conflict)
-        .and_then(|_| complete(root, InteractionMode::NonInteractive, &mut terminal))
+    let mut result = hold_with_backup(root)
+        .and_then(|hold| {
+            complete_held(
+                root,
+                InteractionMode::NonInteractive,
+                &mut terminal,
+                Some(hold),
+            )
+        })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
     result.action = crate::user_install::HANDOFF_ACTION;
     if result.exit_code == 0 {
@@ -325,6 +334,7 @@ fn complete_bound<R: BufRead, W: Write>(
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
     legacy_parent: Option<&LegacyCompletion<'_>>,
+    hold: Option<SetupHold>,
 ) -> Result<ActionResult, SetupError> {
     if legacy_parent.is_some_and(|context| {
         !context.budget.is_connected() || context.budget.apply_deadline().is_none()
@@ -336,53 +346,20 @@ fn complete_bound<R: BufRead, W: Write>(
     }
     let (root, cap) = crate::user_install::open_canonical_user_root_for_setup(root)
         .map_err(SetupError::Conflict)?;
-    let existing = crate::user_install::read_user_setup_file(
-        &cap,
-        Path::new(user_setup::USER_SETUP_RELATIVE),
-        user_setup::MAX_USER_SETUP_BYTES,
-    )
-    .map_err(SetupError::Conflict)?;
-    let config = existing
-        .as_deref()
-        .map(user_setup::parse_and_validate_installed_config)
-        .transpose()?;
-    if let Some(config) = &config {
-        terminal.language = config.interface_language;
-    }
-    let store = ProgressStore::open(&root, None)?;
-    if mode != InteractionMode::NeedsInput {
-        store.recover_pending_state()?;
-    }
-    let mut snapshot = store.load()?;
-    let restart = restart_choice(&store, &snapshot, existing.is_some(), mode, terminal)?;
-    if mode != InteractionMode::NeedsInput
-        && retire_unresumable(
-            &root,
-            &cap,
-            &store,
-            &snapshot,
-            existing.as_deref(),
-            legacy_parent.is_none(),
-        )?
-    {
-        snapshot = store.load()?;
-    }
-    if let (Some(context), Some(progress)) = (
-        legacy_parent,
-        snapshot
-            .progress
-            .as_ref()
-            .filter(|p| p.phase != ProgressPhase::Complete),
-    ) {
-        super::host_scope::check_request(progress, context.hosts)?;
-    }
-    let selected = route(
-        config.as_ref(),
-        snapshot.progress.as_ref().map(|progress| progress.phase),
-        restart.questions,
-        mode,
-    );
+    let Prepared {
+        mut hold,
+        existing,
+        config,
+        store,
+        snapshot,
+        selected,
+        asked,
+    } = prepare(&root, &cap, mode, terminal, legacy_parent, hold)?;
     let recovered = settle_user_edits(&root, &cap, selected, legacy_parent, config.as_ref())?;
+    if selected == Route::Questions {
+        // The person answers first; the setup takes the lock itself when it applies.
+        hold = None;
+    }
     let before = super::update_summary::baseline(&root, config.as_ref());
     let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
@@ -407,31 +384,150 @@ fn complete_bound<R: BufRead, W: Write>(
             existing.as_deref().expect("saved configuration"),
         ),
         Route::ApplySaved => {
-            let saved = config.as_ref().expect("saved configuration");
-            let answered = with_backup_answer(&root, saved, mode, legacy_parent, terminal)?;
-            let base = answered.as_ref().unwrap_or(saved);
+            let mut base = config.expect("saved configuration");
+            if let Some(backup) = asked.backup {
+                base.backup = backup;
+            }
             if mode == InteractionMode::Terminal && legacy_parent.is_none() {
                 terminal.finishing_update()?;
             }
             let prior = existing.as_deref();
-            apply_saved(&root, cap, &store, &snapshot, base, prior, legacy_parent)
+            apply_saved(&root, cap, &store, &snapshot, &base, prior, legacy_parent)
         }
     };
     let mut result = finish_result(
         &root,
-        (selected, restart.fresh),
+        (selected, asked.restart.fresh),
         terminal,
         (before.as_ref(), prior_version.as_deref()),
         application,
     )?;
+    drop(hold);
     record_recovery::attach(&recovered, terminal.language, &mut result);
     Ok(result)
+}
+
+/// The state an update starts from, read under `hold`.
+struct Prepared {
+    hold: Option<SetupHold>,
+    existing: Option<Vec<u8>>,
+    config: Option<UserSetupConfig>,
+    store: ProgressStore,
+    snapshot: ProgressSnapshot,
+    selected: Route,
+    asked: Answers,
+}
+
+/// Takes the lock, reads the state and asks what only a person can answer.
+fn prepare<R: BufRead, W: Write>(
+    root: &Path,
+    cap: &cap_std::fs::Dir,
+    mode: InteractionMode,
+    terminal: &mut Terminal<R, W>,
+    legacy_parent: Option<&LegacyCompletion<'_>>,
+    mut hold: Option<SetupHold>,
+) -> Result<Prepared, SetupError> {
+    let mut asked = Answers::default();
+    // Everything is read under the lock. A person may take any time to answer, so the lock is
+    // released for a question and the state is read again afterwards.
+    loop {
+        // Without input this only reports, so it changes nothing and needs no lock.
+        if mode == InteractionMode::NeedsInput {
+            hold = None;
+        } else if hold.is_none() {
+            hold = Some(setup_lock::hold(cap, setup_lock::WAIT).map_err(SetupError::Conflict)?);
+        }
+        let existing = crate::user_install::read_user_setup_file(
+            cap,
+            Path::new(user_setup::USER_SETUP_RELATIVE),
+            user_setup::MAX_USER_SETUP_BYTES,
+        )
+        .map_err(SetupError::Conflict)?;
+        let config = existing
+            .as_deref()
+            .map(user_setup::parse_and_validate_installed_config)
+            .transpose()?;
+        if let Some(config) = &config {
+            terminal.language = config.interface_language;
+        }
+        let store = ProgressStore::open(root, None)?;
+        if mode != InteractionMode::NeedsInput {
+            store.recover_pending_state()?;
+        }
+        let mut snapshot = store.load()?;
+        let Some(restart) = restart_choice(
+            &store,
+            &snapshot,
+            existing.is_some(),
+            mode,
+            terminal,
+            asked.start_over,
+        )?
+        else {
+            hold = None;
+            asked.start_over = Some(ask_start_over(terminal)?);
+            continue;
+        };
+        asked.restart.questions |= restart.questions;
+        asked.restart.fresh |= restart.fresh;
+        if mode != InteractionMode::NeedsInput
+            && retire_unresumable(root, cap, &store, &snapshot, existing.as_deref())?
+        {
+            snapshot = store.load()?;
+        }
+        if let (Some(context), Some(progress)) = (
+            legacy_parent,
+            snapshot
+                .progress
+                .as_ref()
+                .filter(|p| p.phase != ProgressPhase::Complete),
+        ) {
+            super::host_scope::check_request(progress, context.hosts)?;
+        }
+        let selected = route(
+            config.as_ref(),
+            snapshot.progress.as_ref().map(|progress| progress.phase),
+            asked.restart.questions,
+            mode,
+        );
+        if selected == Route::ApplySaved
+            && !asked.backup_done
+            && config
+                .as_ref()
+                .is_some_and(|saved| asks_backup(saved, mode, legacy_parent.is_some()))
+        {
+            hold = None;
+            asked.backup = ask_backup_once(root, terminal)?;
+            asked.backup_done = true;
+            continue;
+        }
+        return Ok(Prepared {
+            hold,
+            existing,
+            config,
+            store,
+            snapshot,
+            selected,
+            asked,
+        });
+    }
+}
+
+/// What a person already answered during this update, so no question comes twice.
+#[derive(Default)]
+struct Answers {
+    start_over: Option<bool>,
+    restart: Restart,
+    backup_done: bool,
+    /// `None` after the question: the person stopped there, so it waits.
+    backup: Option<user_setup::BackupPreferences>,
 }
 
 /// OV170-309: before any setting or host changes, list what the user changed in Hive's own
 /// installed files, so the update always ends with the program, settings and hosts in step.
 /// A selected host whose app holds its files open is recorded as pending here (OV170-340); the
-/// apply that follows tries it once more and otherwise leaves it to a later command.
+/// apply that follows tries it once more and otherwise leaves it to a later command. The
+/// caller holds the setup lock.
 fn settle_user_edits(
     root: &Path,
     cap: &cap_std::fs::Dir,
@@ -444,12 +540,6 @@ fn settle_user_edits(
     if selected == Route::NeedsInput || (legacy_parent && selected == Route::PreserveDraft) {
         return Ok(Vec::new());
     }
-    // An older parent already holds the setup lock.
-    let _lease = if legacy_parent {
-        None
-    } else {
-        Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
-    };
     let settled = user_edits::settle(root, cap).map_err(SetupError::Conflict)?;
     for host in settled.held {
         if config.is_none_or(|config| config.selected_hosts.contains(&host)) {
@@ -473,14 +563,16 @@ struct Restart {
 /// - its record is damaged or bound to another target: start fresh. A terminal says so and
 ///   asks the setup questions again; a machine run says so in its result.
 /// - another build left it (only answer, intent or migration digests differ): a terminal asks
-///   whether to continue with the saved settings or start over.
+///   whether to continue with the saved settings or start over. `None`: ask that question
+///   ([`ask_start_over`]) and come back with the answer in `start_over`.
 fn restart_choice<R: BufRead, W: Write>(
     store: &ProgressStore,
     snapshot: &ProgressSnapshot,
     saved: bool,
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
-) -> Result<Restart, SetupError> {
+    start_over: Option<bool>,
+) -> Result<Option<Restart>, SetupError> {
     let Some(progress) = snapshot.progress.as_ref().filter(|progress| {
         saved
             && mode != InteractionMode::NeedsInput
@@ -489,7 +581,7 @@ fn restart_choice<R: BufRead, W: Write>(
                 ProgressPhase::Applying | ProgressPhase::RecoverableFailure
             )
     }) else {
-        return Ok(Restart::default());
+        return Ok(Some(Restart::default()));
     };
     let terminal_mode = mode == InteractionMode::Terminal;
     if store.lifecycle_damaged(progress) {
@@ -497,17 +589,18 @@ fn restart_choice<R: BufRead, W: Write>(
             let (ko, en) = fresh_start_sentence();
             terminal.say(ko, en)?;
         }
-        return Ok(Restart {
+        return Ok(Some(Restart {
             questions: terminal_mode,
             fresh: true,
-        });
+        }));
     }
-    Ok(Restart {
-        questions: terminal_mode
-            && store.lifecycle_from_other_build(progress)
-            && ask_start_over(terminal)?,
+    if !terminal_mode || !store.lifecycle_from_other_build(progress) {
+        return Ok(Some(Restart::default()));
+    }
+    Ok(start_over.map(|questions| Restart {
+        questions,
         fresh: false,
-    })
+    }))
 }
 
 fn fresh_start_sentence() -> (&'static str, &'static str) {
@@ -568,16 +661,15 @@ fn retire_unresumable(
     store: &ProgressStore,
     snapshot: &ProgressSnapshot,
     existing: Option<&[u8]>,
-    lease: bool,
 ) -> Result<bool, SetupError> {
-    if retire_stale_monitor_preview(root, cap, store, snapshot, existing, lease)? {
+    if retire_stale_monitor_preview(root, cap, store, snapshot, existing)? {
         return Ok(true);
     }
     // Only with valid saved settings: the fresh update applies them again.
     if existing.is_none() {
         return Ok(false);
     }
-    retire_other_catalog_progress(cap, store, &store.load()?, lease)
+    retire_other_catalog_progress(cap, store, &store.load()?)
 }
 
 /// An interrupted update recorded by an earlier product binds that product's question catalog.
@@ -593,7 +685,6 @@ fn retire_other_catalog_progress(
     cap: &cap_std::fs::Dir,
     store: &ProgressStore,
     snapshot: &ProgressSnapshot,
-    lease: bool,
 ) -> Result<bool, SetupError> {
     let stale = |snapshot: &ProgressSnapshot| {
         snapshot.progress.as_ref().is_some_and(|progress| {
@@ -608,11 +699,7 @@ fn retire_other_catalog_progress(
     if !stale(snapshot) {
         return Ok(false);
     }
-    let _lease = if lease {
-        Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
-    } else {
-        None
-    };
+    let _lease = crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?;
     // Recheck under the lease: another process may have advanced the operation meanwhile.
     let snapshot = store.load()?;
     if !stale(&snapshot) {
@@ -633,16 +720,11 @@ fn retire_stale_monitor_preview(
     store: &ProgressStore,
     snapshot: &ProgressSnapshot,
     existing: Option<&[u8]>,
-    lease: bool,
 ) -> Result<bool, SetupError> {
     if stale_monitor_candidate(snapshot, existing).is_none() {
         return Ok(false);
     }
-    let _lease = if lease {
-        Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
-    } else {
-        None
-    };
+    let _lease = crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?;
     // Recheck under the lease: another process may have advanced the operation meanwhile.
     let snapshot = store.load()?;
     let existing = crate::user_install::read_user_setup_file(
@@ -810,6 +892,7 @@ fn rename_sub_function_settings(
     data["renamed_settings"] = json!(entries);
 }
 
+/// The caller holds the setup lock; an older updater's apply worker joins it.
 fn apply_saved(
     root: &Path,
     cap: cap_std::fs::Dir,
@@ -819,11 +902,6 @@ fn apply_saved(
     existing: Option<&[u8]>,
     legacy_parent: Option<&LegacyCompletion<'_>>,
 ) -> Result<ActionResult, SetupError> {
-    let _lease = if legacy_parent.is_none() {
-        Some(crate::user_install::lock_user_setup(&cap).map_err(SetupError::Conflict)?)
-    } else {
-        None
-    };
     let mut progress = legacy::transition_progress(root, store, config)?;
     if let Some(context) = legacy_parent {
         if !context.budget.is_connected() || context.budget.apply_deadline().is_none() {
@@ -1158,6 +1236,7 @@ mod tests {
             InteractionMode::NonInteractive,
             &mut terminal,
             Some(&context),
+            None,
         )
         .unwrap();
         assert_eq!(result.status, "needs-input");
@@ -1195,15 +1274,8 @@ mod tests {
 
     fn retire(root: &Path, store: &ProgressStore, original: &[u8]) -> bool {
         let cap = crate::user_install::open_user_root_for_setup(root).unwrap();
-        retire_stale_monitor_preview(
-            root,
-            &cap,
-            store,
-            &store.load().unwrap(),
-            Some(original),
-            true,
-        )
-        .unwrap()
+        retire_stale_monitor_preview(root, &cap, store, &store.load().unwrap(), Some(original))
+            .unwrap()
     }
 
     #[test]
@@ -1250,7 +1322,7 @@ mod tests {
         let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
         assert!(!store.questions_match(store.load().unwrap().progress.as_ref().unwrap()));
 
-        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap()).unwrap());
 
         assert!(store.load().unwrap().progress.is_none());
         assert_eq!(std::fs::read(&path).unwrap(), original);
@@ -1265,9 +1337,7 @@ mod tests {
         assert_eq!(receipt["phase"], "recoverable-failure");
         // Current-catalog progress is never retired by this rule.
         let (current, _) = stale_legacy_progress(root.path(), |_| {});
-        assert!(
-            !retire_other_catalog_progress(&cap, &current, &current.load().unwrap(), true).unwrap()
-        );
+        assert!(!retire_other_catalog_progress(&cap, &current, &current.load().unwrap()).unwrap());
         assert!(current.load().unwrap().progress.is_some());
     }
 
@@ -1291,7 +1361,7 @@ mod tests {
         std::fs::write(&receipt, b"{damaged").unwrap();
         let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
 
-        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap()).unwrap());
 
         // The operation can never complete, so it is retired; settings stay exactly as saved
         // and the damaged record is kept in quarantine (OV170-088, U4).
@@ -1376,7 +1446,7 @@ mod tests {
         let receipt_bytes = std::fs::read(&receipt_path).unwrap();
         let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
 
-        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap()).unwrap());
 
         // The operation is set aside with its record kept as evidence; the saved settings stay
         // exactly as they were and the update applies them again.
@@ -1431,7 +1501,7 @@ mod tests {
             assert!(!store.lifecycle_from_other_build(&progress), "{field}");
             let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
             assert!(
-                !retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap(),
+                !retire_other_catalog_progress(&cap, &store, &store.load().unwrap()).unwrap(),
                 "{field}"
             );
             let refused = store.record_failure(&progress).unwrap_err();
@@ -1474,7 +1544,9 @@ mod tests {
             true,
             InteractionMode::NonInteractive,
             &mut machine,
+            None,
         )
+        .unwrap()
         .unwrap();
         assert_eq!(
             restart,
@@ -1495,7 +1567,9 @@ mod tests {
             true,
             InteractionMode::Terminal,
             &mut person,
+            None,
         )
+        .unwrap()
         .unwrap();
         // The terminal offers only a fresh start: the setup questions, never the record's answers.
         assert_eq!(
@@ -1519,7 +1593,7 @@ mod tests {
         );
 
         let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
-        assert!(retire_other_catalog_progress(&cap, &store, &snapshot, true).unwrap());
+        assert!(retire_other_catalog_progress(&cap, &store, &snapshot).unwrap());
         // The operation and its answers are gone; the record is kept aside as evidence.
         let after = store.load().unwrap();
         assert!(after.progress.is_none());
@@ -1610,15 +1684,17 @@ mod tests {
                 &snapshot,
                 true,
                 InteractionMode::Terminal,
-                &mut person
+                &mut person,
+                None
             )
+            .unwrap()
             .unwrap(),
             Restart::default()
         );
         assert_eq!(person.reader.position(), 0);
         assert_eq!(person.writer, Vec::<u8>::new());
         let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
-        assert!(!retire_other_catalog_progress(&cap, &store, &snapshot, true).unwrap());
+        assert!(!retire_other_catalog_progress(&cap, &store, &snapshot).unwrap());
         assert_eq!(
             route(
                 Some(&existing()),
@@ -1833,6 +1909,7 @@ mod tests {
             InteractionMode::NonInteractive,
             &mut terminal,
             Some(&context),
+            None,
         )
         .unwrap();
         assert_ne!(
@@ -1867,4 +1944,106 @@ mod tests {
         }
     }
     // #407 결함 12 재현 끝
+
+    /// OV170-336 finding 6: while another command holds the setup lock, no completion touches
+    /// anything, whoever started it, and the first run does not count that as a failed update.
+    #[test]
+    fn a_completion_waits_for_the_setup_lock_and_changes_nothing_without_it() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, user_setup::canonical_config(&existing()).unwrap()).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        let entries = || {
+            let mut names = std::fs::read_dir(root.path().join(".hive"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        let lease = setup_lock::lock(&cap).unwrap();
+        let before = entries();
+        let budget = crate::update_bridge::LegacyBudget::testing();
+        for result in [
+            first_run(root.path()),
+            legacy_noninteractive(root.path(), &["codex".into()], &budget),
+        ] {
+            assert_eq!(result.exit_code, 3, "{}", result.message);
+            assert!(
+                result.message.contains("다른 Hive 명령")
+                    && result.message.contains(&std::process::id().to_string()),
+                "{}",
+                result.message
+            );
+            assert_eq!(entries(), before);
+        }
+        drop(lease);
+
+        // From the backup to the end nobody else gets the lock.
+        let hold = hold_with_backup(root.path()).unwrap();
+        let other = cap.try_clone().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            let lease = setup_lock::lock_within(&other, std::time::Duration::from_mins(1)).unwrap();
+            send.send(()).unwrap();
+            drop(lease);
+        });
+        let mut terminal = Terminal {
+            reader: io::empty(),
+            writer: io::sink(),
+            language: InterfaceLanguage::En,
+        };
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(receive.try_recv().is_err(), "held after the backup");
+        let _ = complete_held(
+            root.path(),
+            InteractionMode::NonInteractive,
+            &mut terminal,
+            Some(hold),
+        );
+        receive
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the lock is free after the completion");
+        waiting.join().unwrap();
+    }
+
+    /// A person may think as long as they like: the lock is free while a question is open.
+    #[test]
+    fn a_question_of_an_update_does_not_keep_the_lock() {
+        struct Answers {
+            root: cap_std::fs::Dir,
+            asked: usize,
+        }
+        impl io::Read for Answers {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                drop(setup_lock::try_lock(&self.root).expect("free while the question is open"));
+                assert_eq!(setup_lock::hand_over(&self.root), None);
+                self.asked += 1;
+                buffer[0] = b'\n';
+                Ok(1)
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, user_setup::canonical_config(&existing()).unwrap()).unwrap();
+        let mut terminal = Terminal {
+            reader: io::BufReader::new(Answers {
+                root: crate::user_install::open_user_root_for_setup(root.path()).unwrap(),
+                asked: 0,
+            }),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let hold = hold_with_backup(root.path()).unwrap();
+        let _ = complete_bound(
+            root.path(),
+            InteractionMode::Terminal,
+            &mut terminal,
+            None,
+            Some(hold),
+        );
+        assert_eq!(terminal.reader.get_ref().asked, 1, "asked once");
+    }
 }

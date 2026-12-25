@@ -351,6 +351,28 @@ fn uninstall_finishes_after_an_update_killed_while_replacing_a_file_with_a_damag
     uninstalls_after_a_killed_update(0, "damaged");
 }
 
+/// An install killed while it deleted its journal, its last step, leaves only the journal's claim
+/// folder. The preview reads it, and the removal ends that step under the setup lock (OV170-336).
+#[test]
+fn uninstall_finishes_after_an_install_killed_while_deleting_its_journal() {
+    for host in EVERY_HOST {
+        let (temporary, runner) = installed(&[host]);
+        let home = temporary.path();
+        let journal = transaction_journal_relative(host);
+        let claim = home.join(journal.with_file_name(claim_name(&journal)));
+        fs::create_dir_all(&claim).expect("claim folder");
+        fs::write(claim.join("claimed.bin"), b"{}").expect("claimed journal");
+        let context = host.as_str();
+        let before = everything(home);
+        let preview = uninstall::run_for_test(home, "--dry-run", &runner).expect("preview");
+        assert_eq!(everything(home), before, "{context}");
+        let repairs = &preview.data.expect("data")["preview"]["repairs"];
+        assert_eq!(repairs[0]["reason"], "unfinished-install", "{context}");
+        let result = uninstall(home, &runner);
+        assert_removed(home, &[host], &result, context);
+    }
+}
+
 /// The record is fine, but the user changed one file and deleted another; or an update set the
 /// older copy aside, as on a PC whose host did not answer, and one of its files is missing.
 #[test]
