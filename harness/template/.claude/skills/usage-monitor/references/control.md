@@ -65,13 +65,13 @@ Report saved global and project thresholds, active threshold, selected window, e
 
 - `data.auto.allowed_slots`, `task_size`, `state` and `reason_code` govern automatic work only; `0`
   slots means start nothing and report the reason (`hive.usage-auto-threshold`,
-  `hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`, `hive.usage-auto-exhausted`,
-  `hive.usage-unknown-automatic`). A request the user typed is never refused: show
+  `hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`, `hive.usage-auto-exhausted`).
+  A request the user typed is never refused: show
   `data.auto_notice`, the advice for the person, once, again only when `data.auto.state` changes,
   and continue.
-- Where usage cannot be measured, automatic work starts on every host after one notice, with the
-  usual worker limit (`data.auto.unmeasurable`). A damaged value starts nothing
-  (`hive.usage-unknown-automatic`), and Claude can ask for a relay first. A typed request continues.
+- Unknown usage holds nothing back on any host: missing, old and damaged values all start automatic
+  work with the usual worker limit (`data.auto.unmeasurable`). A session without its own value uses
+  the newest one of any screen of the same app, up to 15 minutes old.
 - Credits or paid overage never move a floor or open a slot.
 
 ## One automatic check
