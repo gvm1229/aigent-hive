@@ -19,7 +19,7 @@ Repository agent rules (maintainer, 2026-11-12). Items marked **maintainer PC** 
 ## Stalls
 
 - Never terminate a long-running test, build or CI watch mid-way; a non-long command may be killed only after 45 minutes without output.
-- If Codex itself has no running command and is quiet for 15 minutes, terminate it and use `codex exec resume <session-id>`; at most two resumes.
+- If Codex itself has no running command and is quiet for 15 minutes, terminate it and use `codex exec resume <session-id>`; at most two resumes, only for the same task ([one session, one task](../../skills/orchestrator/references/worker-sessions.md)).
 - Exception: if a CI step exceeds three times its normal duration, cancel that run, use `gh run rerun <id> --failed`, and record the duration, cancellation and retry in the owning evidence.
 
 ## Review and release

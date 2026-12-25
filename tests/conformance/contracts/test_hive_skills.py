@@ -357,9 +357,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
             self.assertEqual(
                 {path.relative_to(root / "orchestrator").as_posix() for path in (root / "orchestrator").rglob("*") if path.is_file()},
-                {"SKILL.md", "agents/openai.yaml"},
+                {"SKILL.md", "agents/openai.yaml", "references/worker-sessions.md"},
             )
-        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator").iterdir()], ["SKILL.md"])
+        self.assertEqual(
+            sorted(path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator").iterdir()), ["SKILL.md", "references"]
+        )
+        details = (SOURCE_SKILL_ROOT / "orchestrator/references/worker-sessions.md").read_bytes()
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((root / "orchestrator/references/worker-sessions.md").read_bytes(), details, root)
         flat = " ".join(source.decode("utf-8").split())
         brief = flat.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
         for rule in (
@@ -457,6 +462,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
             self.assertIn(ORCHESTRATOR_SINGLE_DIFFERENCE, flat_skill(root, "orchestrator"), root)
         orchestrator = flat_skill(SKILL_ROOT, "orchestrator")
+        details = " ".join(
+            (SKILL_ROOT / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+        )
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
             with self.subTest(root=root.relative_to(ROOT).as_posix()):
                 cloud = flat_skill(root, "orchestrator-cloud")
@@ -470,6 +478,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 )
                 # No copied wording.
                 self.assertEqual(restated_runs(cloud, orchestrator), [])
+                self.assertEqual(restated_runs(cloud, details), [])
                 # No orchestrator command, option, result code or tool name: a code span the two bodies
                 # share is a restated rule, except the two Skill names and the session tool.
                 spans = set(re.findall(r"`([^`]+)`", cloud))
@@ -606,18 +615,84 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
                     self.assertIn(rule, duties)
 
-    def test_orchestrator_revives_the_session_that_has_the_task_before_starting_a_new_one(self) -> None:
-        """OV170-294 (maintainer, 2026-12-24): one task keeps one session; a new one needs a confirmed reason."""
+    def test_orchestrator_gives_each_worker_session_one_task_and_revives_only_for_the_same_task(self) -> None:
+        """OV170-294, OV170-310 (maintainer, 2026-12-25): one task per session; reviving is for the same task only."""
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
             retries = flat_skill(root, "orchestrator").split("## 6. Retries and documents", 1)[1].split("## 7.", 1)[0]
-            for rule in (
-                "A task stays with its session: revive that worker first, even stopped, archived or at a usage limit "
-                "(after the reset): message or unarchive it; cloud: session message.",
-                "It has the context, and fewer sessions are better.",
-                "Start a new one only once you confirm it cannot be reached or revived; say why.",
+            details = " ".join(
+                (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+            )
+            for text, rule in (
+                (retries, "One worker session does one task. Another task always starts in a new session, never a "
+                          "finished or idle one: a mix breaks context, branch and slot record."),
+                (retries, "Revive a session only for its same task (plan item ID, branch and PR), and then before a new "
+                          "one."),
+                (retries, "No new session possible this turn: claim the slot, tell the user in one line, start next "
+                          "user turn."),
+                (retries, "[Details, retry rules](references/worker-sessions.md)"),
+                (details, "They apply to local and cloud workers alike."),
+                (details, "All three match, or it is a different task."),
+                (details, "A new defect or follow-up item that a task brings up gets its own task ID, so it gets a "
+                          "new session"),
+                (details, "Revive it to resume a stopped worker, to fix or extend the same task, to update its PR or "
+                          "to work in review comments."),
+                (details, "Revive it first, even stopped, archived or at a usage limit (after the reset): message or "
+                          "unarchive it; for a cloud worker, send a session message."),
+                (details, "Start a new session for the same task only once you confirm the old one cannot be reached "
+                          "or revived; say why."),
+                (details, "## The only exception The guide session `> USER HERE <` (`hive-slot: read-only`)"),
+                (details, "It does no task: it explains steps and passes results on."),
+                (details, "Do not hand the task to another session, whatever its state."),
             ):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
-                    self.assertIn(rule, retries)
+                    self.assertIn(rule, text)
+            # The unbounded wording that let a finished worker take the next task must not come back.
+            self.assertNotIn("fewer sessions are better", retries + details)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertIn(
+                'A cloud session, too, holds a single task: follow "6. Retries and documents".',
+                flat_skill(root, "orchestrator-cloud"),
+            )
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("A session never gets a second task, finished or idle; it is revived only for its own task", workflow)
+        self.assertIn("never give the task to another session instead", workflow)
+
+    def test_only_the_commanding_session_may_run_on_a_tier_1_model(self) -> None:
+        """OV170-310 (maintainer, 2026-12-25): every other session, local or cloud, runs on tier 2 or lower."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            models = flat_skill(root, "orchestrator").split("## 3. Models", 1)[1].split("## 4.", 1)[0]
+            details = " ".join(
+                (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+            )
+            for text, rule in (
+                (models, "Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier "
+                         "2 or lower, except a pre-stable review."),
+                (details, "The only exception: the one review round right before a stable release, when the project's "
+                          "own rules ask for a tier 1 reviewer. Every other helper, worker and guide session stays at "
+                          "tier 2 or lower."),
+                (models, "Use no route that takes no model or may ignore it."),
+                (models, "Right after a start [check the model](references/worker-sessions.md#models). Tier 1: stop "
+                         "it at once, move its task to tier 2 or lower. Unreadable: tell the user, give it no new "
+                         "work."),
+                (models, "inherit the session model only if `--session-model` passes with tier 2 or lower"),
+                (details, "one retry a tier up with `--hard`, but never on tier 1. A task that already ran on tier 2 "
+                          "gets that retry on tier 2."),
+                (details, "exit code 0 alone is not enough. On tier 1, or when the inherited model is unknown, start "
+                          "nothing by that route."),
+                (details, "## Usage answers"),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, text)
+            # Tiers only: a model name in the Skill would go stale with the next model table.
+            self.assertIsNone(re.search(r"\b(fable|opus|sonnet|haiku|astra|gemini)\b", models + details, re.IGNORECASE))
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertIn(
+                "The top model tier is barred here as well. If the cloud start tool takes no model or ignores it, "
+                "start nothing in the cloud, tell the user why and ask whether the task should run locally.",
+                flat_skill(root, "orchestrator-cloud"),
+            )
 
     def test_overclock_gives_every_ready_task_a_worker_right_after_on(self) -> None:
         """OV170-294 (rule D): turning overclock on is followed by filling, held back only by measured limits."""

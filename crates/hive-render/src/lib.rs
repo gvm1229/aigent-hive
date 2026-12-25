@@ -9417,6 +9417,7 @@ mod tests {
             "advisor/references/evidence.md",
             "amend-directive/references/rule-writing.md",
             "amend-directive/references/transplant.md",
+            "orchestrator/references/worker-sessions.md",
             "poseidon/references/mediation.md",
             "ai-slop-cleaner/references/code.md",
             "ai-slop-cleaner/references/design.md",
@@ -11558,8 +11559,9 @@ mod tests {
         // wrap-up (OV170-253) Skills, without the three Skills OV170-238 retired, and since
         // OV170-259 project-setup, project-transition and custom-subagent-create.
         // OV170-274 added knowledge-manage's cloud.md reference.
+        // It also includes the worker-sessions.md reference of orchestrator (OV170-310).
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
-        assert_eq!(deletions.len(), 59 + upstream);
+        assert_eq!(deletions.len(), 60 + upstream);
         assert!(deletions
             .iter()
             .all(|path| path.starts_with(".claude/skills")));
