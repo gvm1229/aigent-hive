@@ -125,6 +125,23 @@ pub fn cloud_pull_from(user_root: &Path, state: &CloudState) -> Result<u64, Wiki
     }))
 }
 
+/// Present content of the given portable paths, for a backup before they are deleted here.
+///
+/// # Errors
+///
+/// Returns an error for an unsafe user root or invalid canonical files.
+pub fn cloud_local_files(
+    user_root: &Path,
+    paths: &[String],
+) -> Result<BTreeMap<String, Vec<u8>>, WikiError> {
+    let root_path = crate::shared::canonical_root(user_root)?;
+    let root = pin_absolute_directory(&root_path, "user root")?;
+    let registry = load_registry(&root_path, &root)?.registry;
+    let mut files = LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.files;
+    files.retain(|path, _| paths.contains(path));
+    Ok(files)
+}
+
 /// Compare this computer with the pulled cloud changes and write the local side.
 ///
 /// # Errors

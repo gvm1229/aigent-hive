@@ -109,6 +109,15 @@ impl NeonOwner {
         Ok(Self { session })
     }
 
+    /// Whether this database already holds Hive tables.
+    pub(crate) fn installed(&mut self) -> Result<bool, CloudError> {
+        let found = self.session.text(
+            "select (to_regclass('public.hive_state') is not null)::text",
+            None,
+        )?;
+        Ok(found.as_deref() == Some("true"))
+    }
+
     /// Install or repair the tables and functions. Existing knowledge stays.
     pub(crate) fn install(&mut self) -> Result<(), CloudError> {
         self.session.batch(INSTALL_SQL)
@@ -138,6 +147,7 @@ impl NeonOwner {
     }
 
     /// Take the access of one computer away. Removing an unknown computer succeeds.
+    #[cfg_attr(not(test), allow(dead_code))] // OV170-281 calls it.
     pub(crate) fn remove_computer(&mut self, computer_id: &str) -> Result<(), CloudError> {
         let role = role_name(computer_id)?;
         self.session.batch(&format!("drop role if exists {role}"))

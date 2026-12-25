@@ -1778,6 +1778,10 @@ fn add_skill_resources(files: &mut BTreeMap<String, Vec<u8>>, host: Host, name: 
         ],
         "knowledge-manage" => &[
             (
+                "references/cloud.md",
+                include_bytes!("../../../harness/skills/knowledge-manage/references/cloud.md"),
+            ),
+            (
                 "references/maintenance.md",
                 include_bytes!(
                     "../../../harness/skills/knowledge-manage/references/maintenance.md"
@@ -3508,7 +3512,7 @@ description: Inspect one local file without changing it.
                 .iter()
                 .filter(|(skill, _, _)| first.active_skills.skills.iter().any(|s| s.name == *skill))
                 .count();
-            let expected_file_count = upstream + if host == Host::Claude { 59 } else { 92 };
+            let expected_file_count = upstream + if host == Host::Claude { 60 } else { 93 };
             assert_eq!(first.files.len(), expected_file_count);
             for skill in [
                 "ai-slop-cleaner",

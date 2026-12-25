@@ -9,15 +9,30 @@
 //! the key or password in the operating system's own store. Deciding and applying changes stays
 //! in `hive_wiki`.
 //!
-//! No command reaches this module yet. The connect command (OV170-274) calls it.
-#![cfg_attr(not(test), allow(dead_code))]
+//! `command` is the entry of `hive knowledge cloud` (OV170-274): `connect` walks through the
+//! steps, `sync_run` does one synchronization, `job` holds what both share, `record` what this
+//! computer remembers, `official_cli` runs the services' own programs and `world` is all of
+//! that behind one trait for the tests.
 
+mod command;
+mod connect;
 mod cost;
 mod credential;
+mod job;
 mod mongodb;
 mod mongodb_access;
 mod mongodb_program;
 mod neon;
+mod official_cli;
+mod record;
 mod store;
 mod supabase;
+mod sync_run;
 mod wire;
+mod world;
+
+pub(crate) use command::{human, run, setup_offer};
+pub(crate) use cost::CloudProvider;
+
+#[cfg(test)]
+mod command_tests;

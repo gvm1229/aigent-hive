@@ -1207,7 +1207,7 @@ fn ask_again(arguments: &[String]) -> Result<ActionResult, String> {
 /// The program a person's shell would start for `program`. `usage::qualify_program` looks behind
 /// npm's launcher for the native file, but `codex update` learns from that launcher how it was
 /// installed, so an update must go through it.
-fn launcher(program: &str) -> Option<PathBuf> {
+pub(crate) fn launcher(program: &str) -> Option<PathBuf> {
     #[cfg(test)]
     if ["codex", "claude", "agy"].contains(&program) {
         return None;

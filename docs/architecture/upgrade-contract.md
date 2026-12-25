@@ -51,6 +51,7 @@
   - 다음 `hive update`나, 호스트를 다시 쓸 수 있게 된 뒤의 다음 보통 명령이 옮긴 사본을 되돌리고 호스트를 새로 맞춘 뒤 대기 표시를 지우고 "<host> refreshed" 출력. 아직 잠겨 있거나 없으면 대기 유지. 응답 없는 호스트의 보통 명령 재시도는 하루 한 번(강제: `CodexPluginListingConformance`)
   - 대기 중인 호스트는 `hive setup --validate`와 옛 갱신 프로그램이 부르는 `hive update --scope user --validate` 모두 확인하지 않은 호스트(`unverified_hosts`)로 보고하고 나머지 호스트만 확인. 옮긴 사본을 없어진 관리 파일로 보지 않음(OV170-117)
   - 갱신이 활성화 뒤 실패해 되돌리면 Antigravity 플러그인 원본 폴더를 백업에서 먼저 되살린 뒤 다시 등록. 옛 등록 모양(hooks 없던 판의 `["skills"]`)을 그대로 되살림(OV170-115)
+  - 사용자가 고친 Hive 설치 파일은 갱신을 멈추지 않음(OV170-309). 새 프로그램이 설정·호스트를 바꾸기 전에 모든 호스트를 검사해 고친 파일을 `.hive/backups/user-edits/`에 복사·기록하고, 사용자의 바이트를 제자리에 둔 채 나머지를 모두 갱신. 새 Hive 내용이 다르면 합칠 때까지 파일 이름과 `#conflict` 링크 표시. 버전을 담은 플러그인 정보 파일처럼 호스트가 검사하는 파일만 Hive 파일로 바꾸고 사용자 내용은 보관(강제: Rust `user_install::tests::an_update_keeps_user_edits_in_place_and_finishes_every_host`)
   - 다시 만들기의 임시 폴더는 링크를 푼 실제 경로 사용(macOS `/var` → `/private/var`). 운영체제별 임시 폴더 모양과 무관
   - Windows 직접 설치에서 옛 갱신 프로그램(0.16.1 이하)이 넘긴 갱신은 버전·설정 검증·첫 실행 변환이 모두 통과하면, 아직 실행 중인 옛 실행 파일의 정리 기록을 옆으로 옮겨 "Old program image cleanup deferred to next run" 출력 뒤 종료 0. 옛 프로그램은 이 버전의 접두 경로 정체를 못 읽어 직접 정리하면 실패. 다음 `hive update`가 옛 실행 파일을 지우고 "Old program image cleanup finished" 보고. 그 밖의 정리 실패는 그대로 실패
   - 합격 기준: 갱신 뒤 현재 버전 구조만 존재. 옛 구조 파일 0(등록된 모든 프로젝트 포함). 옛 구조가 하나라도 남으면 실패
@@ -137,7 +138,7 @@
   - (다) 무작위로 섞은 옛 견본 묶음(서로 다른 버전의 파일이 한 사용자 루트에 섞인 경우) 이전
   - (라) U1·U3·U5 정적 검사
 - 이유: 버전 행렬은 버전이 늘수록 커지지만, 스키마와 넘김 형식은 거의 그대로
-- 강제: `.github/workflows/ci.yml`이 `test_upgrade_contract`·`test_static_contracts`를 운영체제마다 실행. Linux는 `conformance` 작업, Windows는 `conformance-windows` 작업, macOS는 `platform-smoke` 작업의 macOS 칸(같은 작업에서 빌드한 `target/debug/hive` 재사용). Windows·macOS는 운영체제에 영향 있는 제품 변경일 때만(`platform: full`). 0.17.0의 대표 칸 행렬(0.10.1·0.11.0·0.13.1·0.16.1 × 3 운영체제, 유지관리자 결정 2026-12-15) 결과로 견본 묶음이 실제 갱신과 같은 결과를 내는지 한 번 대조한 뒤에는 행렬을 출시 관문에서 뺌. 대조 범위는 대표 칸의 묶음 B·C·D이며 묶음 A와 대표 칸 밖 버전은 견본(가)·(나)로만 증명
+- 강제: `.github/workflows/ci.yml`이 `test_upgrade_contract`·`test_static_contracts`를 운영체제마다 실행. Linux는 `conformance` 작업, Windows는 `conformance-windows` 작업(운영체제에 영향 있는 제품 변경일 때만, `platform: full`). macOS는 `ci.yml` 밖: `scripts/mac-local-checks.py`의 `contracts` 단계, 정식판 전 필수(유지관리자 결정 2026-12-23 [로컬 검사](../../.agents/directives/references/local-ci.md), 문구 교체 승인 2026-12-24 [OV170-090](../research/overhaul/OV170-090.md) 5.5). 0.17.0의 대표 칸 행렬(0.10.1·0.11.0·0.13.1·0.16.1 × 3 운영체제, 유지관리자 결정 2026-12-15) 결과로 견본 묶음이 실제 갱신과 같은 결과를 내는지 한 번 대조한 뒤에는 행렬을 출시 관문에서 뺌. 대조 범위는 대표 칸의 묶음 B·C·D이며 묶음 A와 대표 칸 밖 버전은 견본(가)·(나)로만 증명
 
 ## 변경 규칙
 

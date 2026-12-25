@@ -149,12 +149,8 @@ pub(super) fn complete(
             json!(crate::migration::pointer_sentence(&pointer));
         data["migration_guide"] = pointer;
     }
+    let root = crate::disk_space::strip_verbatim(root);
     let path = root.to_string_lossy();
-    // A Windows `\\?\C:\...` root is shown as the plain path a person would type.
-    let path = match path.strip_prefix(r"\\?\") {
-        Some(plain) if !plain.starts_with("UNC\\") => plain,
-        _ => &path,
-    };
     let quoted = if cfg!(windows) {
         path.replace('\'', "''")
     } else {
