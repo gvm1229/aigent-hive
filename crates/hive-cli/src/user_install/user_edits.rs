@@ -784,6 +784,9 @@ pub(super) fn settle_hosts(
     settled
         .recovered
         .extend(list_repair::heal(user_root, root)?.map(Recovered::EditList));
+    // After `heal`, which first puts back what a killed write moved aside (OV170-325).
+    crate::user_setup::projection_recovery::set_aside_unreadable(root)
+        .map_err(InstallError::Conflict)?;
     let parked = pending_host::pending(user_root)
         .into_iter()
         .map(|(host, _)| host.as_str())

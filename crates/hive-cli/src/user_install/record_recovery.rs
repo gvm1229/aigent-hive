@@ -122,7 +122,7 @@ fn exists(root: &Dir, relative: &Path) -> bool {
 }
 
 /// A record written by a newer Hive is not damage: this program must not take it over.
-fn from_newer_hive(bytes: &[u8]) -> bool {
+pub(crate) fn from_newer_hive(bytes: &[u8]) -> bool {
     serde_json::from_slice::<Value>(bytes)
         .ok()
         .and_then(|record| record["product_version"].as_str().map(str::to_owned))

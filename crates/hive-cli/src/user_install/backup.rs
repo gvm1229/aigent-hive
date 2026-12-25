@@ -493,6 +493,30 @@ fn set_aside_unread(root: &Dir, relative: &Path) -> Result<(), InstallError> {
         .map_err(|error| io_internal("set aside", relative, error))
 }
 
+/// [`set_aside_unread`] for a derived file outside this module.
+pub(crate) fn set_aside(root: &Dir, relative: &Path) -> Result<(), String> {
+    registered_derived(relative)
+        .and_then(|_| set_aside_unread(root, relative))
+        .map_err(|error| error.message().to_owned())
+}
+
+/// Every copy of one file in the backups, newest first. Only evidence: what cannot be read is
+/// left out.
+pub(crate) fn saved_copies(root: &Dir, relative: &Path) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    for (location, folder) in readable_folders(root).unwrap_or_default() {
+        let label = PathBuf::from(location.label());
+        for (created_at, id, _) in complete_backups(&folder, &label).unwrap_or_default() {
+            let copy = Path::new(&id).join("files").join(relative);
+            if let Ok(Some(bytes)) = read_optional_regular(&folder, &copy, FILE_LIMIT) {
+                found.push((created_at, bytes));
+            }
+        }
+    }
+    found.sort_by_key(|(created_at, _)| std::cmp::Reverse(*created_at));
+    found.into_iter().map(|(_, bytes)| bytes).collect()
+}
+
 /// Back up one derived file, move it to `.hive/quarantine/<date>/`, and report it. `None`
 /// when the file is already gone. The caller holds the lock that guards the file.
 pub(crate) fn quarantine(
