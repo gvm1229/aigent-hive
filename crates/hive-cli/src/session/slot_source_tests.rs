@@ -204,3 +204,24 @@ fn a_normal_folder_without_hive_is_refused_with_its_own_reason() {
     assert!(english.contains("slot record"), "{english}");
     assert!(english.contains("Next"), "{english}");
 }
+
+/// OV170-334: in a folder that is no Hive project the user's word works the same and leaves no
+/// `.hive` folder there.
+#[test]
+fn a_pacing_go_ahead_works_outside_a_hive_project() {
+    let source = source_repo();
+    let low = [("session", 300, 35.0, 120), ("weekly", 10_080, 80.0, 120)];
+    write_test_source_capture(&source.main, &source.home, &low);
+    source.takeover();
+    let refused = source.claim(&source.main, "big");
+    assert_eq!(code(&refused), "hive.slot-task-too-large", "{refused}");
+    crate::usage_monitor::reminder::continue_for_test(
+        &source.home,
+        TEST_SESSION,
+        false,
+        super::now(),
+    );
+    let claimed = source.claim(&source.main, "big");
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    source.assert_no_consumer_folder();
+}
