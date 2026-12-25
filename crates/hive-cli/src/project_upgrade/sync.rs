@@ -1825,11 +1825,7 @@ pub(super) fn sync_with(
         || package_changed
         || !unrecorded.is_empty()
     {
-        let mut plan = prepare_with_reviewed_skills(
-            &dir,
-            &hive_render::skill_delivery::VerifiedPlugins::default(),
-            None,
-        )?;
+        let mut plan = prepare_with_reviewed_skills(&dir, None, None)?;
         if convert_anyway {
             keep_user_bytes(&dir, &mut plan)?;
         } else if let Some(review) = gate_review(&plan, target, data) {
