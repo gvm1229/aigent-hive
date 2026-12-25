@@ -129,7 +129,7 @@ class VersionPlan(unittest.TestCase):
         self.assertEqual(plan("pr"), (4, 4 + 7 + 4, {"linux"}))
         self.assertEqual(plan("nightly"), (12, 12 * full, {"linux", "windows", "macos"}))
         jobs, runs, _ = plan("test-release", "0.17.0-test.13")
-        self.assertEqual((jobs, runs), (15, 12 * full + 3 * 5))
+        self.assertEqual((jobs, runs), (15, 12 * full + 3 * (5 + 2)))
         self.assertEqual(plan("stable-full"), (12, 12 * full, {"linux", "windows", "macos"}))
         with self.assertRaises(SystemExit):
             matrix.jobs("test-release", "public-test", versions)
@@ -178,8 +178,11 @@ class VersionPlan(unittest.TestCase):
                          {f"old-update.npm.{s}.{h}" for h in ("codex", "claude") for s in ("clean", "host-removed")})
         self.assertEqual([r for r in matrix.runs_for("pr", "linux", "0.13.1", "public-test")
                           if r.host != matrix.DEFAULT_HOST], [])
-        # A previous numbered test runs only its clean paths.
-        self.assertTrue(all(r.host == matrix.DEFAULT_HOST for r in matrix.full_runs("public-test", "0.17.0-test.13")))
+        # A previous numbered test runs its clean paths and an open host app (OV170-340).
+        numbered = matrix.full_runs("public-test", "0.17.0-test.13")
+        self.assertTrue(all(r.host == matrix.DEFAULT_HOST for r in numbered))
+        self.assertEqual([r.id for r in numbered if r.state != "clean"],
+                         ["old-update.npm.host-lock", "old-update.direct.host-lock"])
         printed = subprocess.run([sys.executable, str(HERE / "matrix.py"), "runs", "--scope", "nightly", "--registry",
                                   "public-test", "--os", "windows", "--version", "0.16.1"],
                                  capture_output=True, text=True, check=True)
@@ -325,6 +328,15 @@ class HostAxisCell(unittest.TestCase):
     def test_a_locked_host_is_retried_without_reinstalling(self):
         problems, _, reinstalled, _ = self.recovery(marked=True, recovers=True, state="host-lock")
         self.assertEqual((problems, reinstalled), ([], []))
+
+    def test_the_job_log_and_the_summary_name_every_violation(self):
+        violations = [f"violation {number}" for number in range(6)]
+        record = {"id": "old-update.npm.host-lock", "status": "fail", "reason": None, "violations": violations}
+        self.assertEqual(run_cell.outcome_lines(record),
+                         ["old-update.npm.host-lock: fail", *(f"  violation: {v}" for v in violations)])
+        planned = [{"os": "linux", "version": "0.16.1", "bundle": "D", "runs": 1}]
+        text = "\n".join(aggregate.judge(planned, [receipt("0.16.1", [record], verdict="fail")])["failures"])
+        self.assertIn("; ".join(violations), text)
 
     def test_missing_record_or_failed_retry_fails_the_cell(self):
         problems, calls, _, _ = self.recovery(marked=False, recovers=False)

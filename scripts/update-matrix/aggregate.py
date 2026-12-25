@@ -124,7 +124,7 @@ def judge(planned: list[dict], receipts: list[dict], expected: str | None = None
                     f"| {receipt.get('run_attempt') or '-'} |")
         for run in receipt["runs"]:
             if run["status"] not in PASSING:
-                detail = run.get("reason") or "; ".join(run.get("violations", [])[:4])
+                detail = run.get("reason") or "; ".join(run.get("violations", []))
                 failures.append(f"- {job['os']} {job['version']} `{run['id']}`: {run['status']} — {detail}")
     byte_errors, candidate = integrity_gate(receipts, expected, require_expected=require_expected)
     failures += byte_errors

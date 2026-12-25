@@ -48,6 +48,9 @@ STALE_STATES = (
 # Antigravity only: Hive detects a held plugin folder only for the Antigravity stage on Windows
 # (user_install/pending_host.rs `stage_locked`); Codex and Claude keep their own plugin copies.
 HOST_PROBE_STATES = (CLEAN, "host-removed")
+# The state an update from the previous numbered test also runs: 0.17.0-test.30 stopped at an
+# open host app and no test-to-test cell noticed (OV170-340).
+NUMBERED_TEST_STATES = ("host-lock",)
 # States after which Hive must leave a pending host refresh record and a later command must
 # refresh the host once it is usable again (upgrade-contract U6, pending_host.rs).
 PENDING_STATES = ("host-lock", "host-removed")
@@ -190,8 +193,9 @@ def full_runs(registry: str, version: str) -> list[Run]:
     paths = ["old-update", "rescue-npx"] if bundle(version) == "T" else ["old-update", "agent-replay", "rescue-npx"]
     runs = [Run(path, install, CLEAN) for path in paths for install in INSTALLS]
     runs.append(Run("npm-first-run", "npm", CLEAN))
+    states = NUMBERED_TEST_STATES if bundle(version) == "T" else STALE_STATES
+    runs += [Run(stale_path(registry), install, state) for install in INSTALLS for state in states]
     if bundle(version) != "T":
-        runs += [Run(stale_path(registry), install, state) for install in INSTALLS for state in STALE_STATES]
         runs += host_runs(registry)
     return runs
 

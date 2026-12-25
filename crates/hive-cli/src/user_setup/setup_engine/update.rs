@@ -355,7 +355,7 @@ fn complete_bound<R: BufRead, W: Write>(
         selected,
         asked,
     } = prepare(&root, &cap, mode, terminal, legacy_parent, hold)?;
-    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent.is_some())?;
+    let recovered = settle_user_edits(&root, &cap, selected, legacy_parent, config.as_ref())?;
     if selected == Route::Questions {
         // The person answers first; the setup takes the lock itself when it applies.
         hold = None;
@@ -524,19 +524,29 @@ struct Answers {
 }
 
 /// OV170-309: before any setting or host changes, list what the user changed in Hive's own
-/// installed files, so the update always ends with the program, settings and hosts in step. The
+/// installed files, so the update always ends with the program, settings and hosts in step.
+/// A selected host whose app holds its files open is recorded as pending here (OV170-340); the
+/// apply that follows tries it once more and otherwise leaves it to a later command. The
 /// caller holds the setup lock.
 fn settle_user_edits(
     root: &Path,
     cap: &cap_std::fs::Dir,
     selected: Route,
-    legacy_parent: bool,
+    legacy_parent: Option<&LegacyCompletion<'_>>,
+    config: Option<&UserSetupConfig>,
 ) -> Result<Vec<Recovered>, SetupError> {
+    let legacy_parent = legacy_parent.is_some();
     // These routes only ask or report, so they change nothing.
     if selected == Route::NeedsInput || (legacy_parent && selected == Route::PreserveDraft) {
         return Ok(Vec::new());
     }
-    user_edits::settle(root, cap).map_err(SetupError::Conflict)
+    let settled = user_edits::settle(root, cap).map_err(SetupError::Conflict)?;
+    for host in settled.held {
+        if config.is_none_or(|config| config.selected_hosts.contains(&host)) {
+            user_setup::park_held_host(root, host).map_err(SetupError::Conflict)?;
+        }
+    }
+    Ok(settled.recovered)
 }
 
 /// How the update restarts after an unfinished operation it cannot resume.
