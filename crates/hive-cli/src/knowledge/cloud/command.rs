@@ -14,11 +14,14 @@ use hive_wiki::WikiError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::path::Path;
+use std::time::Duration;
 
 const CONNECT: &str = "ConnectCloudKnowledge";
 const STATUS: &str = "ShowCloudKnowledge";
 const SYNC: &str = "SyncCloudKnowledge";
 const DISCONNECT: &str = "DisconnectCloudKnowledge";
+/// How long a command waits for another one that is about to finish.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) fn run(arguments: &[String]) -> KnowledgeResult {
     let action = match arguments.first().map(String::as_str) {
@@ -148,7 +151,7 @@ fn locked<T>(
     job: &mut Job<'_>,
     work: impl FnOnce(&mut Job<'_>) -> Result<T, Stop>,
 ) -> Result<T, Stop> {
-    let Some(_lock) = job.records.lock()? else {
+    let Some(_lock) = job.records.lock_within(LOCK_WAIT)? else {
         return Err(Stop::Failed {
             code: "hive.cloud-busy",
             text: job
