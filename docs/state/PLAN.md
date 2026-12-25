@@ -41,7 +41,7 @@
 | [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087`, `OV170-091–102`, `OV170-195`, `OV170-303–304`, `OV170-306` | 정식판 전 수정 |
-| [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090`, `OV170-299–300`, `OV170-313–314`, `OV170-323–325`, `OV170-328`, `OV170-330`, `OV170-336–338`, `OV170-340–341`, `OV170-344–345` | 업그레이드 계약 닫기 |
+| [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090`, `OV170-299–300`, `OV170-313–314`, `OV170-323–325`, `OV170-328`, `OV170-330`, `OV170-336–338`, `OV170-340–341`, `OV170-344–346` | 업그레이드 계약 닫기 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241`, `OV170-305`, `OV170-307` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117,248,252,260` | 갱신 실패 안내·계획 밖 작업 등록 |

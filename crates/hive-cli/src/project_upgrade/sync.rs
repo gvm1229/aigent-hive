@@ -325,12 +325,14 @@ pub(crate) enum FileState {
     UserModified,
     /// Differs from the base and from every recorded override.
     UnrecordedChange,
+    /// Not present: the recorded host plugin provides this Skill (OV170-346).
+    PluginProvided,
     /// Not present.
     Missing,
 }
 
 /// Local digests recorded in the override ledger, by path.
-fn recorded_overrides(
+pub(super) fn recorded_overrides(
     dir: &Dir,
 ) -> Result<std::collections::BTreeMap<String, String>, UpdateError> {
     let Some(bytes) = read_bounded_optional(dir, Path::new(OVERRIDES_PATH), MAX_LEDGER_BYTES)?
@@ -358,11 +360,24 @@ pub(crate) fn file_states(
     ledger: &BaseLedger,
 ) -> Result<Vec<(String, FileState)>, UpdateError> {
     let overrides = recorded_overrides(dir)?;
+    let provided = hive_render::project_skill_provider_bytes_in(dir)
+        .ok()
+        .flatten()
+        .and_then(|bytes| {
+            serde_json::from_slice::<hive_render::skill_delivery::SkillProviders>(&bytes).ok()
+        })
+        .map_or_else(std::collections::BTreeMap::new, |record| record.skills);
     ledger
         .files
         .iter()
         .map(|entry| {
             let state = match read_mergeable(dir, &entry.path)? {
+                None if entry.kind == "skill"
+                    && super::skill_of(&entry.path)
+                        .is_some_and(|name| provided.contains_key(name)) =>
+                {
+                    FileState::PluginProvided
+                }
                 None => FileState::Missing,
                 Some(bytes) if bytes == entry.content.as_bytes() => FileState::Base,
                 Some(bytes)
@@ -504,6 +519,37 @@ pub(super) fn git(target: &Path, arguments: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// The Hive records and settings whose uncommitted changes make a sync wait, besides the managed
+/// files.
+const HIVE_PATHS: [&str; 5] = [
+    PROJECT_TOML,
+    PROJECT_LOCK,
+    BASE_PATH,
+    ".hive/config",
+    ".hive/setup-answers.yml",
+];
+
+/// The paths, relative to the project, behind the `uncommitted-hive-changes` of [`skip_reason`].
+pub(super) fn uncommitted_paths(target: &Path, managed: &[String]) -> Vec<String> {
+    let mut arguments = vec![
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--relative",
+        "-z",
+        "HEAD",
+        "--",
+    ];
+    arguments.extend(HIVE_PATHS);
+    arguments.extend(managed.iter().map(String::as_str));
+    git(target, &arguments)
+        .unwrap_or_default()
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Why an automatic sync waits for a later session, if it must.
 pub(crate) fn skip_reason(target: &Path, managed: &[String]) -> Option<&'static str> {
     // Without a working Git, uncommitted edits cannot be told apart: wait (OV170-044).
@@ -522,17 +568,8 @@ pub(crate) fn skip_reason(target: &Path, managed: &[String]) -> Option<&'static 
             return Some("rebase-or-merge");
         }
     }
-    let mut arguments = vec![
-        "status",
-        "--porcelain",
-        "--untracked-files=no",
-        "--",
-        PROJECT_TOML,
-        PROJECT_LOCK,
-        BASE_PATH,
-        ".hive/config",
-        ".hive/setup-answers.yml",
-    ];
+    let mut arguments = vec!["status", "--porcelain", "--untracked-files=no", "--"];
+    arguments.extend(HIVE_PATHS);
     arguments.extend(managed.iter().map(String::as_str));
     let Some(status) = git(target, &arguments) else {
         return Some("git-unavailable");
@@ -708,7 +745,7 @@ pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
         match state {
             FileState::UnrecordedChange => issues.push(LockIssue::UnrecordedChange(path.clone())),
             FileState::Missing => issues.push(LockIssue::MissingFile(path.clone())),
-            FileState::Base | FileState::UserModified => {}
+            FileState::Base | FileState::UserModified | FileState::PluginProvided => {}
         }
     }
     let files: Vec<Value> = states
@@ -1193,13 +1230,15 @@ fn render_fresh_in(
     // An upgrade can stop while it holds the answers file in its claim folder (OV170-307).
     let saved = std::fs::read(target.join(".hive/setup-answers.yml"))
         .ok()
-        .or_else(|| super::repair::claimed_answers(target));
+        .or_else(|| super::repair::claimed_answers(target))
+        .map(|saved| at_least_global_threshold(saved, &scratch_path));
     let mut attempts = Vec::new();
     if let Some(saved) = saved {
         attempts.push(saved);
     }
     attempts.push(default_answers(target).into_bytes());
-    let mut last = String::from("no answers");
+    // The first failure names the real cause; the default answers are only a last resort.
+    let mut first = None;
     for answers in attempts {
         let file = scratch_path.as_path().join("answers.yml");
         std::fs::write(&file, &answers).map_err(|error| error.to_string())?;
@@ -1221,12 +1260,37 @@ fn render_fresh_in(
             })
         }) {
             Ok(()) => return Ok((stage, stage_path)),
-            Err(error) => last = error.to_string(),
+            Err(error) => {
+                first.get_or_insert(error.to_string());
+            }
         }
         let _ = std::fs::remove_dir_all(stage_path.as_path());
         std::fs::create_dir_all(stage_path.as_path()).map_err(|error| error.to_string())?;
     }
-    Err(format!("fresh project render failed: {last}"))
+    Err(format!(
+        "fresh project render failed: {}",
+        first.unwrap_or_else(|| "no answers".to_owned())
+    ))
+}
+
+/// OV170-346: a project threshold below the global one never lowers it, because the usage monitor
+/// applies `max(global, project)`. Setup refuses to choose such a value, but a user who raises the
+/// global one later leaves it behind, and it must not stop an upgrade. The disposable copy of the
+/// answers gets the value in effect; the project's own answers keep theirs.
+fn at_least_global_threshold(saved: Vec<u8>, user_root: &Path) -> Vec<u8> {
+    const KEY: &str = "usage_stop_remaining_percent";
+    let raised = (|| {
+        let global = crate::user_setup::project_preferences(user_root).ok()?;
+        let mut answers: serde_yaml::Value = serde_yaml::from_slice(&saved).ok()?;
+        let project = answers.get(KEY)?.as_u64()?;
+        let global_percent = u64::from(global.usage_stop_remaining_percent);
+        if !global.usage_monitor_enabled || project >= global_percent {
+            return None;
+        }
+        answers[KEY] = serde_yaml::Value::from(global_percent);
+        serde_yaml::to_string(&answers).ok()
+    })();
+    raised.map_or(saved, String::into_bytes)
 }
 
 /// Old settings files back in a disposable fresh render, without its `project.toml`/`project.lock`.

@@ -9,12 +9,12 @@
 //! decision per file, backs the project up, and completes the conversion or puts every byte
 //! back. `repair_id` only rejects decisions made for an older state; it approves nothing.
 use super::{
-    canonical_json, capability_parent, claim_directory_path, claim_quarantine_name,
-    ensure_prior_package_unedited, extract_marker, io_error, is_prior_package, is_shared,
-    keep_local_line_ends, lf_line_ends, open_target_capability, package_relation, protection,
-    read_base_ledger, read_bounded_optional, read_full_optional, replace_marker, sync,
-    validate_journal, BaseLedger, PackageRelation, ProjectEvidence, ProjectResult, UpgradeJournal,
-    BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES,
+    canonical_json, capability_parent, claim_directory_path, claim_quarantine_name, extract_marker,
+    io_error, is_development_base, is_prior_package, is_shared, keep_local_line_ends, lf_line_ends,
+    open_target_capability, package_relation, partly_written_files, protection, read_base_ledger,
+    read_bounded_optional, read_full_optional, replace_marker, sync, validate_journal, BaseLedger,
+    PackageRelation, ProjectEvidence, ProjectResult, UpgradeJournal, BASE_PATH, JOURNAL_PATH,
+    MAX_LEDGER_BYTES,
 };
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
@@ -38,7 +38,8 @@ pub(crate) enum StallReason {
     UserEdited,
     /// The record of the stopped upgrade, or its backup, cannot be read.
     JournalDamaged,
-    /// Files differ from the installed record and no upgrade record explains them.
+    /// Files hold this Hive's text, the installed record an earlier one, and no upgrade record
+    /// is left.
     HalfApplied,
 }
 
@@ -50,7 +51,9 @@ pub(crate) struct ProjectStall {
 }
 
 /// The stall of one project, or `None` when Hive finishes or has nothing to finish. Reads the
-/// journal first; without one, only the recorded files of an earlier test package.
+/// journal first; without one, only files an upgrade itself wrote prove it stopped part-way
+/// (OV170-346). A local edit, a Skill a host plugin provides and the record of a development
+/// build are no stall: the ordinary sync handles them.
 pub(crate) fn project_stall(target: &Path) -> Option<ProjectStall> {
     let dir = open_target_capability(target).ok()?;
     match journal(&dir) {
@@ -61,27 +64,23 @@ pub(crate) fn project_stall(target: &Path) -> Option<ProjectStall> {
         JournalState::Valid(journal) => journal_stall(&dir, &journal),
         JournalState::None => {
             let ledger = read_base_ledger(&dir, None).ok()??;
-            if !is_prior_package(&ledger) || ensure_prior_package_unedited(&dir, &ledger).is_ok() {
+            if !is_prior_package(&ledger) || is_development_base(&ledger) {
                 return None;
             }
-            let files = ledger
-                .files
-                .iter()
-                .filter(|entry| {
-                    super::read_mergeable(&dir, &entry.path)
-                        .ok()
-                        .flatten()
-                        .as_deref()
-                        != Some(entry.content.as_bytes())
-                })
-                .map(|entry| entry.path.clone())
-                .collect();
-            Some(ProjectStall {
+            let files = partly_written_files(&dir, &ledger).ok()?;
+            (!files.is_empty()).then_some(ProjectStall {
                 reason: StallReason::HalfApplied,
                 files,
             })
         }
     }
+}
+
+/// Whether a recovery or repair of this project can still read its upgrade backups, however old
+/// they are.
+pub(crate) fn needs_backups(target: &Path) -> bool {
+    open_target_capability(target).is_ok_and(|dir| !matches!(journal(&dir), JournalState::None))
+        || project_stall(target).is_some()
 }
 
 impl StallReason {
@@ -223,6 +222,7 @@ const NONE: &str = "hive.project-repair-none";
 const REFUSED: &str = "hive.project-repair-refused";
 const FAILED: &str = "hive.project-repair-failed";
 const DONE: &str = "hive.project-repaired";
+const WAITS: &str = "hive.project-repair-waits";
 /// Derived material, removed when the repair finishes.
 const MATERIALS: &str = ".hive/runtime/project-repair";
 const BACKUPS: &str = ".hive/backups/project-upgrade";
@@ -236,7 +236,8 @@ Without --finish no project file changes: the result names why the upgrade stopp
 where to read its content before the upgrade, from this Hive and now. The decisions file is
 {\"repair_id\": \"...\", \"files\": [{\"path\": \"...\", \"take\": \"current|incoming|merged\",
 \"content\": \"...\"}]}, with content only for merged. --finish backs the project up first and either
-completes the upgrade or puts every file back.
+completes the upgrade or puts every file back. While Hive files hold uncommitted changes of
+yours, the repair waits and changes nothing, as `hive project sync` does.
 ";
 
 /// One file that needs a decision.
@@ -252,11 +253,13 @@ struct Inspection {
     stall: ProjectStall,
     journal: Option<UpgradeJournal>,
     items: Vec<Item>,
-    /// Settings files with the user's own changes; their bytes stay.
+    /// Settings files with the user's own changes and recorded local overrides; their bytes stay.
     kept: Vec<String>,
     /// Hive files nobody changed; the finish brings them to this Hive's version.
     hive: BTreeSet<String>,
     fresh: BTreeMap<String, Vec<u8>>,
+    /// Every path an installed record, or this Hive, manages.
+    managed: BTreeSet<String>,
     /// Every path that can have a claim folder.
     known: BTreeSet<String>,
     repair_id: String,
@@ -443,6 +446,7 @@ fn inspect(target: &Path, dir: &Dir, user_root: &Path) -> Result<Option<Inspecti
         items: Vec::new(),
         kept: Vec::new(),
         hive: BTreeSet::new(),
+        managed: managed.clone(),
         fresh,
         known,
         repair_id: String::new(),
@@ -497,6 +501,7 @@ fn classify(
             .find(|file| file.path == path)
             .map(|file| file.content.clone().into_bytes())
     };
+    let overrides = sync::recorded_overrides(dir).unwrap_or_default();
     for path in managed {
         let Some(current) = current_bytes(dir, path)? else {
             continue;
@@ -506,6 +511,7 @@ fn classify(
         } else {
             Some(lf_line_ends(current.clone()))
         };
+        let compared_digest = compared.as_deref().map(sha256_digest);
         let from_hive = compared.is_some_and(|bytes| {
             ledgers
                 .iter()
@@ -517,8 +523,13 @@ fn classify(
                 change.path == *path && change.after_digest == Some(sha256_digest(&current))
             })
         });
+        let recorded_override =
+            compared_digest.is_some() && overrides.get(path) == compared_digest.as_ref();
         if from_hive {
             inspection.hive.insert(path.clone());
+        } else if recorded_override {
+            // Hive already recorded this text as the user's: nothing to decide.
+            inspection.kept.push(path.clone());
         } else if !merged_by_upgrade {
             inspection.items.push(Item {
                 path: path.clone(),
@@ -630,6 +641,44 @@ fn remove_materials(target: &Path) -> Result<(), UpdateError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io_error(error)),
     }
+}
+
+/// Uncommitted changes of a person in Hive files, which the repair leaves alone until they are
+/// committed or undone, as the sync does (OV170-346). What the stopped upgrade itself wrote is
+/// uncommitted too and never counts: files equal to a Hive text, files its record names, files it
+/// removed because this Hive no longer has them, and the old settings files it writes. Outside Git nothing can be told apart; the repair then goes on,
+/// because it keeps every byte in its backup.
+fn uncommitted_by_a_person(target: &Path, inspection: &Inspection) -> Vec<String> {
+    let managed: Vec<String> = inspection.managed.iter().cloned().collect();
+    if sync::skip_reason(target, &managed) != Some("uncommitted-hive-changes") {
+        return Vec::new();
+    }
+    let by_upgrade = |path: &str| {
+        inspection.hive.contains(path)
+            || (!inspection.fresh.contains_key(path)
+                && std::fs::symlink_metadata(target.join(path)).is_err())
+            || (path.starts_with(".hive/") && !matches!(path, SETTINGS_PATH | LOCK_PATH))
+            || inspection
+                .journal
+                .as_ref()
+                .is_some_and(|journal| journal.changes.iter().any(|change| change.path == path))
+    };
+    sync::uncommitted_paths(target, &managed)
+        .into_iter()
+        .filter(|path| !by_upgrade(path))
+        .collect()
+}
+
+fn waits(files: &[String]) -> ProjectResult {
+    result(
+        ("success", 0, WAITS),
+        format!(
+            "the repair of the stopped upgrade waits for a later session: uncommitted changes in {}; no files changed",
+            files.join(", ")
+        ),
+        Some("commit or undo these changes; the next agent session repairs the project".to_owned()),
+        json!({"reason": "uncommitted-hive-changes", "files": files}),
+    )
 }
 
 fn load_decisions(path: &Path) -> Result<Decisions, UpdateError> {
@@ -1144,6 +1193,10 @@ pub(super) fn execute(
             json!({}),
         ));
     };
+    let uncommitted = uncommitted_by_a_person(target, &inspection);
+    if !uncommitted.is_empty() {
+        return Ok(waits(&uncommitted));
+    }
     let Some(decisions) = decisions else {
         return materials(target, &inspection);
     };

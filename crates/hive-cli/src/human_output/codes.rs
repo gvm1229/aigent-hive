@@ -28,6 +28,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.update-repaired", "고친 Hive 파일에 새 Hive 내용을 결정대로 반영했습니다. 합치기 전 내용은 백업에 있습니다.", "Your changed Hive files now hold the decided content. The earlier content is in the backup."),
     // Project repair. Refused and failed results keep their own message: it names the file.
     ("hive.project-repair-none", "고칠 멈춘 갱신이 없습니다. 파일은 바꾸지 않았습니다.", "No stopped upgrade needs a repair. No files were changed."),
+    ("hive.project-repair-waits", "저장하지 않은(커밋 전) Hive 파일 수정이 있어 멈춘 갱신 고치기를 다음 세션으로 미뤘습니다. 파일은 바꾸지 않았습니다.", "Hive files have uncommitted changes, so the repair of the stopped upgrade waits for a later session. No files were changed."),
     ("hive.project-repaired", "멈춘 Hive 갱신을 끝냈습니다. 직접 쓴 내용은 결정한 대로 남겼습니다.", "The stopped Hive upgrade is finished. Your own text was kept as decided."),
     // Usage monitor.
     ("hive.usage-allowed", "사용량이 충분해 작업을 계속할 수 있습니다.", "Enough usage remains to continue."),

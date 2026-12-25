@@ -508,8 +508,9 @@ Other notes:
 ### 4.10 Repair an upgrade that stopped part-way (OV170-307)
 
 An upgrade can stop when the computer turns off or the program is closed. Hive finishes most of
-these by itself. When a file changed since, the record is damaged, or only some files moved on,
-the agent session repairs it without a separate go-ahead:
+these by itself. Edits of Hive files alone are no stopped upgrade: the project sync keeps them
+and moves the other files forward. When a file changed since the upgrade stopped, the record is
+damaged, or only some files moved on, the agent session repairs it without a separate go-ahead:
 
 1. `hive project repair --target <project-root> --output json`. It changes no project file and
    names, per file, the content before the upgrade, from this Hive and now.
@@ -533,6 +534,7 @@ The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
 | `hive.update-conflict` | Two different copies, a deleted `project.toml`, or a lock conflict with equal versions | Follow the message and the table in 4.5. |
 | `hive.update-recovery-required` | An interrupted project upgrade left a journal | `hive project upgrade --target . --recover` |
 | `hive.project-repair-needed` | An upgrade stopped part-way and needs a decision per file | Follow 4.10. |
+| `hive.project-repair-waits` | The user has uncommitted changes in Hive files; nothing changed | Tell the user once. The next session repairs the project after they are committed or undone. |
 | `hive.project-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
 | `hive.project-repair-failed` | The repair could not finish; every byte is back | Correct what the message names, then start 4.10 again. |
 | `hive.update-repair-needed` | New Hive content waits for Hive files that the user changed | Merge them as step 2 of "Update the program" says. |

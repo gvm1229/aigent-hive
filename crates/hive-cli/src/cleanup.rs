@@ -389,6 +389,7 @@ fn scan(
     };
     let keep = u64::from(keep_days) * DAY;
     let mut sweep_retired = false;
+    let mut upgrade_unfinished = None;
     for name in names {
         let path = folder.join(&name);
         let metadata = match fs::symlink_metadata(&path) {
@@ -422,6 +423,19 @@ fn scan(
             report
                 .pending
                 .push(pending(&path, target, &reason, Some(at)));
+            continue;
+        }
+        // Asked only for an expired backup, because it reads the project's records.
+        if target.folder == ".hive/backups/project-upgrade"
+            && *upgrade_unfinished
+                .get_or_insert_with(|| crate::project_upgrade::repair::needs_backups(base))
+        {
+            report.pending.push(pending(
+                &path,
+                target,
+                "a stopped project upgrade may still need it; removed after that upgrade is finished",
+                None,
+            ));
             continue;
         }
         if let Some((field, value)) = target.finished {
@@ -743,6 +757,28 @@ mod tests {
             cleared,
             "the released lock never let the cleanup remove the stale pack"
         );
+    }
+
+    /// OV170-346: recovery and repair put files back from these copies, so they outlive their
+    /// seven days until the stopped upgrade is finished.
+    #[test]
+    fn upgrade_backups_stay_while_a_stopped_upgrade_needs_them() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let backup = write(root, ".hive/backups/project-upgrade/txn-a/files/0000.bin");
+        let journal = write(root, ".hive/runtime/project-upgrade-journal.json");
+        let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
+        assert!(backup.exists(), "{:?}", report.removed);
+        assert!(report.pending.iter().any(|item| {
+            item["path"].as_str().unwrap().ends_with("txn-a")
+                && item["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("stopped project upgrade")
+        }));
+        fs::remove_file(journal).unwrap();
+        run(&roots(root), SystemTime::now() + OLD, true, 100);
+        assert!(!backup.exists());
     }
 
     #[test]
