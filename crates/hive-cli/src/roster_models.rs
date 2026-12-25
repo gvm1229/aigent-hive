@@ -128,6 +128,7 @@ fn day(now: i64) -> i64 {
 }
 
 /// Answer one request. Returns the JSON result and the exit code: 0 answered, 1 refused.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn execute(
     arguments: &[String],
     root: Option<&TrustRoot>,

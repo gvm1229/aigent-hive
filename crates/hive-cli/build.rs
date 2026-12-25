@@ -167,16 +167,14 @@ fn write_built_in_models(manifest_dir: &Path) {
         .expect("the model table names hosts")
         .clone();
     for host in hosts.iter_mut().filter_map(|(_, host)| host.as_table_mut()) {
-        host.retain(|key, _| matches!(&key[..], "provider" | "id_template" | "models"));
+        host.retain(|key, _| matches!(key, "provider" | "id_template" | "models"));
         let models = host.get_mut("models").and_then(toml::Value::as_array_mut);
         for model in models
             .into_iter()
             .flatten()
             .filter_map(toml::Value::as_table_mut)
         {
-            model.retain(|key, _| {
-                matches!(&key[..], "tier" | "name" | "model" | "alias" | "efforts")
-            });
+            model.retain(|key, _| matches!(key, "tier" | "name" | "model" | "alias" | "efforts"));
         }
     }
     let text = toml::to_string(&hosts).expect("model names render");

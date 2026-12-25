@@ -21,7 +21,7 @@ use super::{
 use crate::roster_models::KnownModels;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
-use hive_core::slot_ledger::{OwnerRecord, SlotState};
+use hive_core::slot_ledger::{OwnerRecord, SlotState, SlotTask};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -281,19 +281,19 @@ enum ModelProblem {
     Differs(String, String),
 }
 
-/// Judge the model of a start. `slot` is the model its reservation records, for a worker.
+/// Judge the model of a start. `slot` is a worker's reservation.
 fn model_problem(
     known: &KnownModels,
     host: &str,
     model: &Named<'_>,
-    slot: Option<Option<&str>>,
+    slot: Option<&SlotTask>,
 ) -> Option<ModelProblem> {
     let models = match model {
         Named::Models(models) => models.as_slice(),
         Named::Inherited => return Some(ModelProblem::Inherited),
         Named::Unseen => &[],
     };
-    let slot_model = slot.flatten();
+    let slot_model = slot.and_then(|task| task.model.as_deref());
     if let Some(top) = models
         .iter()
         .copied()
@@ -339,7 +339,7 @@ fn judge(
     else {
         return Ok(Judged::Unregistered);
     };
-    let by_model = |slot| {
+    let by_model = |slot: Option<&SlotTask>| {
         let known = KnownModels::read(Some(user_root), i64::try_from(now).unwrap_or(i64::MAX));
         model_problem(&known, host, &start.model, slot).map_or(Judged::Allowed, Judged::Model)
     };
@@ -356,7 +356,7 @@ fn judge(
     for ticket in tickets(brief) {
         match check_ticket(&record, Action::Verify, &ticket) {
             Ok(Ok((_, task))) if task.state == SlotState::Launching => {
-                return Ok(by_model(Some(task.model.as_deref())))
+                return Ok(by_model(Some(&task)))
             }
             Ok(Ok(_)) => missing = Missing::Used,
             Ok(Err(_)) if missing == Missing::NoTicket => missing = Missing::Stale,
