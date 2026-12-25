@@ -52,6 +52,16 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
     crate::emit_action_result(&result)
 }
 
+/// The user root of a handoff whose user sits at this terminal.
+pub(super) fn terminal_root(arguments: &[String]) -> Option<PathBuf> {
+    let handoff = parse(arguments).ok()?;
+    let mode = handoff
+        .request
+        .resolve(io::stdin().is_terminal(), io::stderr().is_terminal())
+        .ok()?;
+    (mode == InteractionMode::Terminal).then_some(handoff.root)
+}
+
 /// U7: whether a historical `__complete-user-update` handoff still parses.
 #[cfg(test)]
 pub(in crate::user_setup) fn accepts_handoff(arguments: &[String]) -> Result<(), String> {

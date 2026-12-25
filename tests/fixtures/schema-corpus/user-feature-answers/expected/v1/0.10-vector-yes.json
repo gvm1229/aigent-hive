@@ -1,0 +1,6 @@
+{
+  "answered_at_unix": 1788352358,
+  "introduced_in": "0.10.0",
+  "schema_version": 2,
+  "vector_search": "yes"
+}

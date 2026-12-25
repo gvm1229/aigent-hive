@@ -45,7 +45,11 @@ fn needs_setup(arguments: &[String]) -> Option<(PathBuf, JoinAnswer)> {
 
 /// After a finished setup in a terminal: go on with the connection the user asked for in it.
 pub(super) fn after_setup(root: &Path, language: InterfaceLanguage) -> Option<ExitCode> {
-    let answer = knowledge::pending_join(root)?;
+    let Some(answer) = knowledge::pending_join(root) else {
+        // OV170-284: setup is finished whatever becomes of a new cloud copy.
+        setup_engine::cloud_question::after_setup(root, language);
+        return None;
+    };
     eprintln!(
         "\n{}",
         match language {

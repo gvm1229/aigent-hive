@@ -23,7 +23,7 @@ struct Link {
     apply: fn(&str) -> Result<Option<String>, String>,
 }
 
-const LINKS: [Link; 4] = [
+const LINKS: [Link; 5] = [
     // `hive update` (user roster) and the project upgrade (project roster) both call it.
     Link {
         kind: "roster",
@@ -50,6 +50,15 @@ const LINKS: [Link; 4] = [
         function: "hive_core::usage_name_migration::stored_user_setup",
         extension: "json",
         apply: hive_core::usage_name_migration::stored_user_setup,
+    },
+    // Only when an answer about a cloud copy is written down (OV170-284); until then v1 stays.
+    Link {
+        kind: "user-feature-answers",
+        from: 1,
+        to: 2,
+        function: "user_setup::feature_answers_to_v2",
+        extension: "json",
+        apply: crate::user_setup::feature_answers_as_v2,
     },
     // Read this way until the project upgrade renders the file again; the format stays v1.
     Link {

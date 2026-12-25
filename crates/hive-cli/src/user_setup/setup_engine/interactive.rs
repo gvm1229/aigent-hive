@@ -857,6 +857,7 @@ fn collect<R: BufRead, W: Write>(
             && progress.setup_mode.is_none()
             && progress.selected_section.is_none()
             && crate::knowledge::join_answer(&options.root).is_none(),
+        asks_cloud_copy: super::cloud_question::unanswered(&options.root),
         asks_mode: progress.setup_mode.is_none() && progress.selected_section.is_none(),
         history: Vec::new(),
         revisit: BTreeSet::new(),
@@ -969,12 +970,15 @@ impl Steps {
 }
 
 /// One pass through the user questions with a way back.
+#[allow(clippy::struct_excessive_bools)] // Each one is a separate thing this run may ask.
 struct Walk<'a> {
     store: &'a ProgressStore,
     questions: &'a [Question],
     options: &'a Options,
     /// Whether this run asks about other computers: only in a first setup, and only once.
     asks_other_computer: bool,
+    /// Whether the user of a single computer is asked about a cloud copy next (OV170-284).
+    asks_cloud_copy: bool,
     /// Whether this run asks how much to set up.
     asks_mode: bool,
     /// Screens answered in this run, newest last, with how many step numbers each used.
@@ -1031,6 +1035,7 @@ impl Walk<'_> {
         let asked = self.asked();
         let total = 1
             + usize::from(self.asks_other_computer)
+            + usize::from(self.asks_other_computer && self.asks_cloud_copy)
             + usize::from(progress.setup_mode.is_none())
             + self.planned(progress, quick, 0);
         let step = self.steps.step(terminal, asked + 1, total)?;
@@ -1044,7 +1049,8 @@ impl Walk<'_> {
         Ok(flow)
     }
 
-    /// Ask the first setup question about other computers and, after a yes, for the service;
+    /// Ask the first setup question about other computers and, after a yes, for the service,
+    /// or after "this is my first" whether to keep a cloud copy (OV170-284);
     /// `None` when this run does not ask. The answer is saved at once and nothing connects
     /// here: `hive setup --join` does that once setup is applied.
     fn other_computer<R: BufRead, W: Write>(
@@ -1057,18 +1063,36 @@ impl Walk<'_> {
         }
         let first = selected(self.questions, "user-other-computer")?;
         let service = selected(self.questions, "user-cloud-service")?;
+        let copy = super::cloud_question::question(true)?;
         let asked = self.asked();
         let after = usize::from(self.asks_mode) + self.planned(progress, true, 0);
         let back = !self.history.is_empty();
+        let mut copy_answer = None;
         let (value, count) = loop {
             progress.step.clone_from(&first.id);
             persist(self.store, progress)?;
-            let step = self.steps.step(terminal, asked + 1, asked + 1 + after)?;
+            let more = usize::from(self.asks_cloud_copy);
+            let step = self
+                .steps
+                .step(terminal, asked + 1, asked + 1 + more + after)?;
             let value = match terminal.ask_reply(first, None, step, back)? {
                 Reply::Answer { value, .. } => value,
                 Reply::Back => return Ok(Some(Flow::Back)),
                 Reply::Stop => return Ok(Some(Flow::Stop)),
             };
+            if value == "first" && self.asks_cloud_copy {
+                progress.step.clone_from(&copy.id);
+                persist(self.store, progress)?;
+                let step = self.steps.step(terminal, asked + 2, asked + 2 + after)?;
+                match terminal.ask_reply(&copy, None, step, true)? {
+                    Reply::Answer { value: answer, .. } => {
+                        copy_answer = Some(answer);
+                        break (value, 2);
+                    }
+                    Reply::Back => continue,
+                    Reply::Stop => return Ok(Some(Flow::Stop)),
+                }
+            }
             if value != "join" {
                 break (value, 1);
             }
@@ -1088,6 +1112,9 @@ impl Walk<'_> {
         if !self.options.dry_run {
             crate::knowledge::save_join_answer(&self.options.root, answer)
                 .map_err(SetupError::Conflict)?;
+            if let Some(answer) = copy_answer {
+                super::cloud_question::save_from_setup(&self.options.root, &answer)?;
+            }
         }
         self.history.push((Visit::OtherComputer, count));
         Ok(Some(Flow::Next))
@@ -1301,6 +1328,8 @@ fn will_ask_user(
             "user-language"
                 | "user-other-computer"
                 | "user-cloud-service"
+                | "user-cloud-copy"
+                | "user-cloud-new-service"
                 | "user-mode"
                 | "user-section"
                 | "user-index-rebuild"
@@ -3028,11 +3057,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
-        // English, no other computer, quick setup, then `<` three times from the backup folder
-        // question back to the language, Korean, no other computer, quick setup, the default
-        // backup folder, a background and two apps.
+        // English, no other computer, no cloud copy, quick setup, then `<` three times from the
+        // backup folder question back to the language, Korean, no other computer, no cloud copy,
+        // quick setup, the default backup folder, a background and two apps.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n\n<\n<\n<\n1\n\n\n1\n1\n1 2\n\n".to_vec()),
+            reader: Cursor::new(b"2\n\n\n\n<\n<\n<\n1\n\n\n\n1\n1\n1 2\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3418,7 +3447,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("2\n\n\n1\n1\n1\n\n".as_bytes()),
+            reader: Cursor::new("2\n\n\n\n1\n1\n1\n\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3476,7 +3505,7 @@ mod tests {
         };
         let asked = "Do you use Hive on another computer?";
         for (input, answer) in [
-            ("2\n\n", JoinAnswer::First),
+            ("2\n\n\n", JoinAnswer::First),
             ("2\n3\n", JoinAnswer::Separate),
             ("2\n2\n1\n", JoinAnswer::Neon),
             ("2\n2\n4\n", JoinAnswer::Unsure),
@@ -3496,6 +3525,51 @@ mod tests {
             assert!(before.contains("[2/"), "{screen}");
             let again = run(root.path(), "2\n");
             assert!(!again.contains(asked), "{again}");
+        }
+    }
+
+    /// SB-42 for a new installation: the user of a single computer is asked about a cloud copy
+    /// right away, without the answer that needs another computer, and never again.
+    #[test]
+    fn the_first_setup_asks_the_only_computer_about_a_cloud_copy() {
+        let run = |root: &Path, input: &str| {
+            let store = ProgressStore::open(root, None).unwrap();
+            let mut progress = conversation(&store);
+            let mut terminal = Terminal {
+                reader: Cursor::new(input.as_bytes().to_vec()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            let questions = catalog().unwrap().questions;
+            let options = options(root);
+            collect(&store, &mut progress, &questions, &options, &mut terminal).unwrap();
+            String::from_utf8(terminal.writer).unwrap()
+        };
+        let saved = |root: &Path| {
+            let cap = crate::user_install::open_user_root_for_setup(root).unwrap();
+            let (_, answers) = user_setup::load_feature_answers(&cap).unwrap();
+            answers
+                .cloud_copy
+                .and_then(|record| serde_json::to_value(record.answer).ok())
+        };
+        let asked = "Keep a copy of your Hive knowledge in a cloud too?";
+        for (input, answer) in [
+            ("2\n\n\n", "local"),
+            ("2\n1\n2\n", "new"),
+            ("2\n1\n3\n", "later"),
+            // Back to the question before, and on again.
+            ("2\n1\n<\n1\n2\n", "new"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let screen = run(root.path(), input);
+            assert_eq!(saved(root.path()), Some(json!(answer)), "{screen}");
+            assert!(!screen.contains("Another computer of mine"), "{screen}");
+            assert!(!run(root.path(), "2\n").contains(asked));
+        }
+        for input in ["2\n3\n", "2\n2\n1\n"] {
+            let root = tempfile::tempdir().unwrap();
+            assert!(!run(root.path(), input).contains(asked));
+            assert_eq!(saved(root.path()), None);
         }
     }
 
@@ -3529,7 +3603,7 @@ mod tests {
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = conversation(&store);
             let mut terminal = Terminal {
-                reader: Cursor::new(format!("2\n\n\n1\n1\n{hosts}\n\n").into_bytes()),
+                reader: Cursor::new(format!("2\n\n\n\n1\n1\n{hosts}\n\n").into_bytes()),
                 writer: Vec::new(),
                 language: InterfaceLanguage::En,
             };
@@ -3567,7 +3641,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("1\n\n\n1\n1\n".as_bytes()),
+            reader: Cursor::new("1\n\n\n\n1\n1\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3601,11 +3675,11 @@ mod tests {
         assert!(!shown.contains("배경이나 관심사"));
     }
 
-    /// Start a fresh setup in English, say that there is no other computer and stop at the
-    /// setup-mode question.
+    /// Start a fresh setup in English, say that there is no other computer and no cloud copy,
+    /// and stop at the setup-mode question.
     fn leave_setup_unfinished(root: &Path) -> String {
         let mut first = Terminal {
-            reader: Cursor::new(b"2\n\n".to_vec()),
+            reader: Cursor::new(b"2\n\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3744,7 +3818,7 @@ mod tests {
         super::super::host_scope::bind(&mut progress.record, &["antigravity".into()], true, true)
             .unwrap();
         let mut terminal = Terminal {
-            reader: Cursor::new(b"1\n\n\n\n\n"),
+            reader: Cursor::new(b"1\n\n\n\n\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3770,7 +3844,7 @@ mod tests {
         let mut progress = conversation(&store);
         let questions = catalog().unwrap().questions;
         let mut initial = Terminal {
-            reader: Cursor::new(b"1\n\n1\n1\n1\n\n"),
+            reader: Cursor::new(b"1\n\n\n1\n1\n1\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -4194,9 +4268,10 @@ mod backup_answer_tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store, fresh_answers(), true);
-        // English, quick setup, default backup folder, a background, one app.
+        // English, no other computer, no cloud copy, quick setup, default backup folder, a
+        // background.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n1\n1\n1\n\n".to_vec()),
+            reader: Cursor::new(b"2\n\n\n1\n1\n1\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };

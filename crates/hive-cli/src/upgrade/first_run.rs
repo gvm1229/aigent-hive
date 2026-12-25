@@ -213,6 +213,12 @@ fn remove_marker(root: &Path, suffix: &str) {
     }
 }
 
+/// Whether an upgrade still has something to convert here: an earlier installation that no
+/// command finished yet, or a project that failed or waits. Reads only.
+pub(crate) fn unfinished(root: &Path) -> bool {
+    marker(root, "pending").exists() || older_installation(root).is_some()
+}
+
 /// The oldest installed host manifest, when it is older than this product.
 fn older_installation(root: &Path) -> Option<String> {
     let installed = crate::user_install::oldest_installed_product_version(root)?;

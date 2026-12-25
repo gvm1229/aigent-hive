@@ -15,6 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKUP_QUESTION = b"Where should Hive keep the backups"
+CLOUD_QUESTION = b"Keep a copy of your Hive knowledge in a cloud too?"
 sys.path.insert(0, str(ROOT))
 from scripts.test_artifacts import Run
 from tests.conformance.support.harness import write_operational_user_setup
@@ -93,7 +94,7 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
     steps = []
     status = None
     replied = set()
-    software_answered = backup_answered = False
+    software_answered = backup_answered = cloud_answered = False
     observed_images = set()
     began = time.monotonic()
     try:
@@ -163,6 +164,11 @@ def posix_terminal(binary, arguments, environment, user, project=False, cancel=F
                 os.write(descriptor, b"\n")
                 backup_answered = True
                 steps.append({"phase": "backup-location", "step": "backup-location"})
+            # The finished update asks once about a cloud copy (OV170-284). Enter keeps knowledge here.
+            if preserve_legacy and not cloud_answered and CLOUD_QUESTION in output and output.rstrip().endswith(b">"):
+                os.write(descriptor, b"\n")
+                cloud_answered = True
+                steps.append({"phase": "cloud-copy", "step": "cloud-copy"})
             state = journal(user, project)
             phase, step = state.get("phase"), state.get("step")
             key = (phase, step)

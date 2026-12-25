@@ -407,6 +407,18 @@ impl Records {
         write_json(&self.folder.join(STATE), &saved, "cloud state")
     }
 
+    /// Forget what both sides agreed on, not what the user decided to keep only here. The next
+    /// sync then compares everything, deletes nothing and asks about differences.
+    pub(super) fn compare_again(&self) {
+        if let Some(mut saved) = self.read::<SavedState>(STATE) {
+            saved.state.compare_all();
+            saved.state.base.clear();
+            if write_json(&self.folder.join(STATE), &saved, "cloud state").is_err() {
+                let _ = self.remove(STATE);
+            }
+        }
+    }
+
     /// The shared settings of the last sync. `None`: this computer never looked for them.
     pub(super) fn settings(&self, saved: &CloudWikiPreferences) -> Option<SettingsState> {
         self.read::<SavedSettings>(SETTINGS)

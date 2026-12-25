@@ -358,6 +358,56 @@ fn claims_that_differ_only_in_lifetime_merge_without_a_question() {
     assert!(text.contains("no longer true") && text.contains("pinned"));
 }
 
+/// SB-47: an old computer has the same facts in the formats of an older Hive.
+#[test]
+fn sb47_the_same_facts_in_an_older_format_are_no_conflict() {
+    let old = claim("user-root", 'a', "Same fact.");
+    let mut current = old.clone();
+    current.subject = Some("tools/editor".to_owned());
+    current.revision += 4;
+    current.lifetime = Some(ClaimLifetime {
+        recorded_at: Some("2026-12-24T00:00:00Z".to_owned()),
+        ..ClaimLifetime::default()
+    });
+    current.digest = claim_digest(&current);
+    let version = |claim: &CanonicalClaim| {
+        let text = render_claim_markdown(claim).expect("render");
+        text.lines().nth(1).expect("version").to_owned()
+    };
+    assert_eq!(version(&old), "schema_version: 1");
+    assert_eq!(version(&current), "schema_version: 3");
+    // Whichever side comes first, both computers end with the newer format.
+    for newer_first in [true, false] {
+        let mut cloud = Cloud::default();
+        let (mut first, mut second) = (Computer::new(), Computer::new());
+        first.write_claim(if newer_first { &current } else { &old });
+        second.write_claim(if newer_first { &old } else { &current });
+        first.sync(&mut cloud);
+        let met = second.sync(&mut cloud);
+        assert!(met.state.conflicts.is_empty(), "newer first: {newer_first}");
+        first.sync(&mut cloud);
+        assert_eq!(first.files(), second.files());
+        assert_eq!(
+            first.files()[&claim_path(&current)],
+            render_claim_markdown(&current).expect("render")
+        );
+        for computer in [&mut first, &mut second] {
+            let settled = computer.sync(&mut cloud);
+            assert!(!settled.canonical_mutation && settled.uploads.is_empty());
+        }
+    }
+    // Another subject, or another fact, still is the user's decision.
+    let mut other = current.clone();
+    other.subject = Some("tools/terminal".to_owned());
+    other.digest = claim_digest(&other);
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    first.write_claim(&current);
+    second.write_claim(&other);
+    first.sync(&mut cloud);
+    assert_eq!(second.sync(&mut cloud).state.conflicts.len(), 1);
+}
+
 #[test]
 fn a_failed_write_restores_files_index_and_state() {
     let mut cloud = Cloud::default();
