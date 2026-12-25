@@ -71,6 +71,29 @@ fn pause_of(
     .then_some(Pause::Moved))
 }
 
+/// Whether the saved configuration is the one a setup previewed, which a refresh without an
+/// operation then moved to its own version: the same on or off choice, exactly as that refresh
+/// recorded it (OV170-345). Any other edit differs from the record and stays a changed choice.
+fn refreshed_since_preview(
+    root: &PinnedTarget,
+    previewed: &str,
+    bytes: &[u8],
+) -> Result<bool, AdapterError> {
+    let Some(moved) = load::<Value>(root, upgrade::JOURNAL)? else {
+        return Ok(false);
+    };
+    let Ok(from) = serde_json::from_value::<Configuration>(moved["from"].clone()) else {
+        return Ok(false);
+    };
+    let current: Configuration =
+        serde_json::from_slice(bytes).map_err(|_| error("invalid monitor configuration"))?;
+    let to = serde_json::to_value(&current).map_err(|_| error("invalid monitor configuration"))?;
+    Ok(moved["setup_operation"].is_null()
+        && moved["to"] == to
+        && from.enabled == current.enabled
+        && previewed == sha256_digest(&super::serialize(&from)?))
+}
+
 /// Whether an unfinished setup turned a monitor off that it still has to bring back, so no
 /// other command may change the saved copy. A setup that only confirmed an already stopped
 /// monitor has nothing to bring back.
@@ -104,7 +127,7 @@ pub(super) fn selection(root: &PinnedTarget) -> Result<Option<bool>, AdapterErro
     };
     if config.enabled {
         let binary = upgrade::owned_binary_relative(root, &config.executable)?;
-        let bytes = root.read_required(&binary, 128 * 1024 * 1024)?;
+        let bytes = root.read_required(&binary, upgrade::EXECUTABLE_LIMIT)?;
         if sha256_digest(&bytes) != config.executable_digest {
             return Err(error("monitor executable does not match its saved choice"));
         }
@@ -275,14 +298,21 @@ fn quiesce_inner(
         .map_or_else(|| "absent".into(), sha256_digest);
     if expected_digest.is_some_and(|expected| expected != digest) {
         let prior: Option<Value> = load(root, JOURNAL)?;
-        if !prior.is_some_and(|journal| {
-            operation_id.is_some_and(|id| journal["operation_id"] == id)
-                && journal["before_digest"] == expected_digest.unwrap_or_default()
-                && (journal["after_digest"] == digest
-                    || before.as_deref().is_some_and(|bytes| {
-                        matches!(pause_of(root, &journal, bytes), Ok(Some(Pause::Moved)))
-                    }))
-        }) {
+        let refreshed = operation_id.is_some()
+            && match (expected_digest, before.as_deref()) {
+                (Some(previewed), Some(bytes)) => refreshed_since_preview(root, previewed, bytes)?,
+                _ => false,
+            };
+        if !refreshed
+            && !prior.is_some_and(|journal| {
+                operation_id.is_some_and(|id| journal["operation_id"] == id)
+                    && journal["before_digest"] == expected_digest.unwrap_or_default()
+                    && (journal["after_digest"] == digest
+                        || before.as_deref().is_some_and(|bytes| {
+                            matches!(pause_of(root, &journal, bytes), Ok(Some(Pause::Moved)))
+                        }))
+            })
+        {
             return Err(error("monitor choice changed since setup preview"));
         }
     }
