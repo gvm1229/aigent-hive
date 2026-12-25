@@ -175,7 +175,7 @@ fn a_folder_that_is_not_a_project_is_judged_by_the_user_setup() {
             "seven_day": {"used_percentage": 98.0, "resets_at": now + 86_400},
         },
     });
-    let mut statusline = Command::new(env!("CARGO_BIN_EXE_hive"))
+    let mut statusline = support::hive()
         .args(["usage", "statusline", "--host", "claude"])
         .env("USERPROFILE", &root)
         .env("HOME", &root)

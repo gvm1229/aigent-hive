@@ -18,6 +18,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -1074,8 +1075,6 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
         return process.returncode, json.loads(stdout)
 
     def test_every_historical_handoff_form_runs_to_its_expected_result(self) -> None:
-        from concurrent.futures import ThreadPoolExecutor
-
         ran = 0
         # Each run has its own user root, and almost all the time is spent in `hive` processes:
         # the runs start side by side, one per processor, and each form is checked in order.
@@ -1177,6 +1176,39 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
                     code, result = self.run_form(arguments, root, terminal=False)
                     self.assertEqual(code, 0, result)
                     self.assertEqual(result["status"], "success", result)
+
+
+class InterruptedInstallFinishes(HistoricalHandoffRuns):
+    """OV170-328: an install that was killed after its journal was gone leaves a file only in its
+    claim folder. The next command puts it back, also when two commands start together."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    def test_the_next_install_or_update_puts_the_missing_file_back(self) -> None:
+        install = ["install", "--scope", "user", "--hosts", "codex,claude", "--user-root", "{user_root}",
+                   "--apply", "--output", "json"]
+        update = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",
+                  "non-interactive", "--protocol", "1"]
+        root = self.installed_root("interrupted")
+        logos = [f".hive/marketplaces/{host}/plugins/aigent-hive/assets/hive-logo-plugin.png"
+                 for host in ("codex", "claude")]
+        content = [(root / logo).read_bytes() for logo in logos]
+        for name, commands in (("two installs", (install, install)), ("update", (update,))):
+            with self.subTest(command=name):
+                for logo, data in zip(logos, content, strict=True):
+                    claim = root / claim_folder(logo)
+                    claim.mkdir()
+                    (root / logo).rename(claim / "claimed.bin")
+                    (claim / "replacement.bin").write_bytes(data)
+                shutil.rmtree(root / ".hive/backups/user-install")
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    runs = [pool.submit(self.run_form, command, root, terminal=False) for command in commands]
+                    for run in runs:
+                        code, result = run.result()
+                        self.assertEqual(code, 0, result)
+                self.assertEqual([(root / logo).read_bytes() for logo in logos], content)
+                self.assertEqual(list((root / ".hive").rglob(".hive-user-claim-*")), [])
+                self.assertFalse((root / ".hive/install-transactions").exists())
 
 
 class ScopedRememberAfterUpdate(Phase1CliTestCase):

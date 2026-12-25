@@ -19,11 +19,11 @@ use serde_json::{json, Value};
 
 use crate::user_setup::{SelectedHost, SkipKind};
 
-const MARKER: &str = ".hive/install/pending-host-refresh.json";
+pub(super) const MARKER: &str = ".hive/install/pending-host-refresh.json";
 const PARKED: &str = ".hive/install/pending-host-refresh";
 /// The exact package version (`0.17.0-test.N`) behind each host's ownership record, which
 /// names only the product version. An entry counts only while its record's digest matches.
-const PACKAGES: &str = ".hive/install/host-packages.json";
+pub(super) const PACKAGES: &str = ".hive/install/host-packages.json";
 const PACKAGE_VERSION: &str = env!("HIVE_PACKAGE_VERSION");
 const RETRY_WAIT_SECONDS: u64 = 24 * 60 * 60;
 const LIMIT: u64 = 64 * 1024;
@@ -178,7 +178,6 @@ pub(crate) fn park(
         },
         |package| package != PACKAGE_VERSION,
     );
-    let mut set_aside = false;
     if stale
         && host == SelectedHost::Antigravity
         && is_dir(&root, &source(host))
@@ -188,11 +187,10 @@ pub(crate) fn park(
             .map_err(|error| format!("cannot prepare {PARKED}: {error}"))?;
         root.rename(source(host), &root, parked(host))
             .map_err(|error| format!("cannot set aside the older Hive plugin copy: {error}"))?;
-        set_aside = true;
     }
+    // The folder decides: an earlier marker also says so after the copy was put back.
+    let set_aside = is_dir(&root, &parked(host));
     let (before, mut marker) = read_marker(&root)?;
-    let previous = marker["hosts"][name(host)].clone();
-    let set_aside = set_aside || previous["set_aside"].as_bool() == Some(true);
     marker["hosts"][name(host)] = json!({
         "reason": reason,
         "next": hint,
@@ -231,6 +229,19 @@ pub(crate) fn pending(user_root: &Path) -> Vec<(SelectedHost, String)> {
         })
     })
     .collect()
+}
+
+/// Whether a killed command left the marker moved aside in the middle of its own rewrite.
+pub(crate) fn marker_write_was_cut_off(user_root: &Path) -> bool {
+    let marker = Path::new(MARKER);
+    let claim = marker.with_file_name(super::claim_name(marker));
+    open(user_root).is_ok_and(|root| is_dir(&root, &claim))
+}
+
+/// Puts such a marker back. The caller holds the setup lock.
+pub(crate) fn restore_marker(user_root: &Path) -> Result<(), String> {
+    super::claim_recovery::settle_shared(&open(user_root)?)
+        .map_err(|error| error.message().to_owned())
 }
 
 /// Whether an ordinary command may try a silent host again now, once a day. The try is noted
@@ -420,6 +431,11 @@ pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
         &super::user_edits::repair::agent_line(user_root, korean),
     ));
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Whether the host's plugin copy is set aside now, so its record names files that are away.
+pub(super) fn copy_is_away(root: &Dir, host: SelectedHost) -> bool {
+    is_dir(root, &parked(host)) && !is_dir(root, &source(host))
 }
 
 /// Put a set-aside copy back where its ownership record expects it, before Hive refreshes the

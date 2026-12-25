@@ -12,9 +12,11 @@ use crate::project_upgrade::repair::{project_stall, report_line};
 use crate::project_upgrade::{
     first_run_project, mediation_tracked, needs_first_run, FirstRunProject,
 };
+use crate::session::{process_liveness, Liveness};
 use crate::user_install::pending_host::{self, Behind};
 use crate::user_setup::InterfaceLanguage;
 use serde_json::json;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -23,8 +25,11 @@ const REGISTRY: &str = ".hive/config/projects.yml";
 const MAX_REGISTRY_BYTES: u64 = 1024 * 1024;
 /// Turns the first-run migration off for one process (`off`).
 pub(crate) const SWITCH: &str = "HIVE_FIRST_RUN_MIGRATION";
-/// A lock older than this belongs to a run that died; the next command takes over.
+/// A lock that names no process (an older Hive wrote it empty) belongs to a run that died once
+/// it is this old; the next command takes over.
 const STALE_LOCK: Duration = Duration::from_mins(30);
+/// No run takes this long, so a live process with the lock's number is another one.
+const LONGEST_RUN: Duration = Duration::from_hours(24);
 /// After a failed attempt, commands wait this long before trying again.
 const RETRY_AFTER: Duration = Duration::from_mins(10);
 
@@ -285,6 +290,7 @@ fn migrate_before(arguments: &[String], kind: Kind) {
         // only the current project is checked, with `stat` calls, and only an ordinary command
         // converts it. `hive update` checks every registered project (`after_command`).
         if kind == Kind::Run {
+            clear_leftovers(&root);
             if let Some(project) = current_project(arguments) {
                 if needs_first_run(&project) && !same_folder(&project, &root) {
                     // The registered spelling, so the done marker lists it as `update` does.
@@ -532,6 +538,40 @@ impl Drop for Lock {
     }
 }
 
+/// Whether the run that holds this lock is over. A process that cannot be checked, or a lock
+/// without a process number, counts as over only after [`STALE_LOCK`].
+fn abandoned(path: &Path) -> bool {
+    let owner = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    let limit = match owner.map(process_liveness) {
+        Some(Liveness::Dead) => return true,
+        // The system gives a dead run's number to another process sooner or later.
+        Some(Liveness::Live) => LONGEST_RUN,
+        _ => STALE_LOCK,
+    };
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age > limit)
+}
+
+/// This version is done, so a `started` note or a lock beside its done marker was left by a run
+/// that was killed (OV170-328). A run that is still going holds the lock and keeps both.
+fn clear_leftovers(root: &Path) {
+    let pending = marker(root, "pending");
+    let started = read_marker(&pending).is_some_and(|value| value["status"] == "started");
+    if !started && !marker(root, "lock").exists() {
+        return;
+    }
+    if let Some(_lock) = lock(root) {
+        if started {
+            let _ = std::fs::remove_file(pending);
+        }
+    }
+}
+
 fn lock(root: &Path) -> Option<Lock> {
     let path = marker(root, "lock");
     std::fs::create_dir_all(path.parent()?).ok()?;
@@ -541,14 +581,13 @@ fn lock(root: &Path) -> Option<Lock> {
             .create_new(true)
             .open(&path)
         {
-            Ok(_) => return Some(Lock(path)),
+            Ok(mut file) => {
+                // Without the number the lock still works, with the wait of an empty one.
+                let _ = write!(file, "{}", std::process::id());
+                return Some(Lock(path));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let stale = std::fs::metadata(&path)
-                    .and_then(|meta| meta.modified())
-                    .ok()
-                    .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-                    .is_some_and(|age| age > STALE_LOCK);
-                if !stale || std::fs::remove_file(&path).is_err() {
+                if !abandoned(&path) || std::fs::remove_file(&path).is_err() {
                     return None;
                 }
             }
@@ -1318,6 +1357,73 @@ mod tests {
         )
         .unwrap();
         assert!(recently_failed(&marker(root.path(), "pending")));
+    }
+
+    #[test]
+    fn a_dead_runs_lock_is_taken_over_and_a_live_or_new_empty_one_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let path = marker(root.path(), "lock");
+        drop(lock(root.path()).unwrap());
+        // No system gives out this number (Windows numbers are multiples of four). Starting and
+        // ending a real process here would let it inherit another test's lock for a moment.
+        let dead = 999_999_997_u32;
+        std::fs::write(&path, dead.to_string()).unwrap();
+        let held = lock(root.path()).expect("a dead run's lock");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            std::process::id().to_string()
+        );
+        // This process lives, so its lock stays; so does an empty one younger than the wait.
+        assert!(lock(root.path()).is_none());
+        drop(held);
+        std::fs::write(&path, "").unwrap();
+        assert!(lock(root.path()).is_none());
+        let old = |age: Duration| {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(SystemTime::now() - age)
+                .unwrap();
+        };
+        old(STALE_LOCK + Duration::from_secs(60));
+        assert!(lock(root.path()).is_some());
+        // A live process that got a dead run's number does not hold the lock forever.
+        std::fs::write(&path, std::process::id().to_string()).unwrap();
+        old(STALE_LOCK + Duration::from_secs(60));
+        assert!(lock(root.path()).is_none());
+        old(LONGEST_RUN + Duration::from_secs(60));
+        assert!(lock(root.path()).is_some());
+    }
+
+    #[test]
+    fn a_started_note_beside_the_done_marker_is_cleared_unless_a_run_is_going() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".hive")).unwrap();
+        let command: Vec<String> = [
+            "knowledge",
+            "status",
+            "--user-root",
+            &root.path().display().to_string(),
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let write = |suffix: &str, status: &str| {
+            write_marker(root.path(), suffix, &json!({"status": status})).unwrap();
+        };
+        write("done", "done");
+        write("pending", "started");
+        let going = lock(root.path()).unwrap();
+        migrate_before(&command, Kind::Run);
+        assert!(marker(root.path(), "pending").exists());
+        drop(going);
+        migrate_before(&command, Kind::Run);
+        assert!(!marker(root.path(), "pending").exists());
+        assert!(!marker(root.path(), "lock").exists());
+        // A failed run's note keeps its own retry.
+        write("pending", "failed");
+        migrate_before(&command, Kind::Run);
+        assert!(marker(root.path(), "pending").exists());
     }
 
     /// The files an install of an earlier numbered test of this product leaves for one host.

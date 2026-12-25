@@ -2120,9 +2120,19 @@ fn execute_answers(
             for host in &config.selected_hosts {
                 // A host an earlier update skipped: put its set-aside Hive copy back first, so
                 // its ownership record matches again and this run refreshes it.
-                if let Err(error) =
+                let restored =
                     super::user_install::pending_host::restore(&arguments.user_root, *host)
-                {
+                        .and_then(|()| {
+                            if was_pending.contains(host) {
+                                super::user_install::settle_restored_host(
+                                    &arguments.user_root,
+                                    *host,
+                                )
+                            } else {
+                                Ok(())
+                            }
+                        });
+                if let Err(error) = restored {
                     unverified_hosts
                         .push((*host, host_failure_reason(&arguments.user_root, &error)));
                     continue;
@@ -2457,16 +2467,24 @@ fn skippable_unresponsive_host(user_root: &Path, host: SelectedHost, message: &s
 /// The next ordinary command after an update skipped a host (pending record) refreshes that
 /// host once it is usable again: its program is found and it no longer holds its files open.
 /// Success clears the record and says so; a failure leaves the host as it was and keeps the
-/// record for the next try.
+/// record for the next try. While another command installs or sets up, nothing is tried: two
+/// writers of one host would undo each other's files (OV170-328).
 pub(crate) fn retry_pending_hosts(user_root: &Path) {
     use super::user_install::pending_host;
-    let pending = pending_host::pending(user_root);
-    if pending.is_empty() {
+    if pending_host::pending(user_root).is_empty()
+        && !pending_host::marker_write_was_cut_off(user_root)
+    {
         return;
     }
     let Ok((_, root)) = super::user_install::open_canonical_user_root_for_setup(user_root) else {
         return;
     };
+    let Ok(_lease) = super::user_install::lock_user_setup(&root) else {
+        return;
+    };
+    // Read again under the lock: the command that held it may have refreshed the host.
+    let _ = pending_host::restore_marker(user_root);
+    let pending = pending_host::pending(user_root);
     let Ok(Some((config, resolved))) = resolved_operational_skills(&root) else {
         return;
     };
@@ -2485,7 +2503,10 @@ pub(crate) fn retry_pending_hosts(user_root: &Path) {
         {
             continue;
         }
-        if pending_host::restore(user_root, host).is_err() {
+        if pending_host::restore(user_root, host)
+            .and_then(|()| super::user_install::settle_restored_host(user_root, host))
+            .is_err()
+        {
             continue;
         }
         match super::user_install::apply_configured_host(user_root, host, &config, &resolved) {
