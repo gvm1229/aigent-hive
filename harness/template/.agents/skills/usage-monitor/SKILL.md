@@ -13,8 +13,8 @@ Check or control only the installed Hive usage policy and the current host sessi
    *Switching suggestions and the limit off*. A request about the background measurement, such as “백그라운드 측정을 꺼 줘”,
    means the monitor's `disable`: *Windows midway monitor*. If unclear, ask.
 2. Otherwise classify the target: installed project harness, Hive source workspace, or
-   non-Hive folder. In a non-Hive folder do not invoke threshold, session, status, or check,
-   and create no runtime state. Read *Target and policy*.
+   non-Hive folder. A non-Hive folder follows the global policy and gets no files of its own.
+   Read *Target and policy*.
 3. Run `hive usage check --help`. If unavailable, report unsupported; never reconstruct it. Take the exact current session ID and process ID
    from the host context. Never invent, reuse, persist, or transfer a binding.
 4. Run `hive usage check` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, ordinary read-only audits, other non-dispatch manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified

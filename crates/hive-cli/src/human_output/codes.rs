@@ -49,6 +49,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.backup-restored", "선택한 백업 파일을 복원했습니다. 삭제한 파일이 없습니다.", "Backup files were restored; none were deleted."),
     ("hive.usage-observed", "사용량을 확인했습니다. 저장한 설정과 작업 상태는 바꾸지 않았습니다.", ""),
     ("hive.usage-observation-unavailable", "지금은 사용량을 읽을 수 없습니다. 저장한 설정과 작업 상태는 바꾸지 않았습니다.", ""),
+    ("hive.usage-check-not-usable", "사용량 확인 결과로는 자동 작업을 시작할 수 없습니다.", "The usage check answer cannot start automatic work."),
     ("hive.usage-not-configured", "이 폴더는 Hive 프로젝트가 아니라 사용량 모니터를 적용하지 않습니다.", "This folder is not a Hive project, so the usage monitor does not apply."),
     ("hive.usage-status", "사용량과 모니터 상태를 확인했습니다.", "Usage and monitor status checked."),
     ("hive.usage-threshold-unchanged", "사용량 모니터 기준은 그대로입니다.", "The usage monitor threshold is unchanged."),

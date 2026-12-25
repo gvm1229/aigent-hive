@@ -15,7 +15,7 @@ pub(crate) use automatic::{
 pub(crate) use exception::STRUCTURALLY_UNAVAILABLE;
 #[cfg(test)]
 pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
-pub(crate) use relay::{RELAY_REQUIRED, RELAY_STEPS, SESSION_MISMATCH};
+pub(crate) use relay::{relay_steps, RELAY_REQUIRED, SESSION_MISMATCH};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
@@ -166,6 +166,9 @@ pub(crate) struct InstalledUsageConfig {
     pub(crate) bytes: Vec<u8>,
     pub(crate) config_locator: String,
     target_class: UsageTargetClass,
+    /// The user root that keeps each session's own readings, whatever folder they came from
+    /// (OV170-318).
+    session_store: Option<PathBuf>,
     /// The host's `auto` settings and thresholds (OV170-165).
     pub(crate) auto_view: auto_mode::AutoView,
 }
@@ -227,6 +230,8 @@ impl InstalledUsageConfig {
 enum UsageTargetClass {
     Project,
     Source,
+    /// A folder that is not a Hive project, judged by the user-wide setup (OV170-318).
+    Folder,
     NonHive,
 }
 
@@ -236,7 +241,7 @@ impl UsageTargetClass {
     }
 
     const fn uses_global_runtime(self) -> bool {
-        matches!(self, Self::Source)
+        matches!(self, Self::Source | Self::Folder)
     }
 }
 
@@ -874,6 +879,9 @@ fn capture_claude_bytes(
             .ok_or_else(|| AdapterError::Input("capture target is missing".to_owned()))?
     };
     let outcome = capture_claude_folder(&parsed, &target_path, user_root, scope);
+    if let Some(user_root) = user_root {
+        let _ = capture_claude_session(&parsed, user_root);
+    }
     // OV170-245: a session may start in the main checkout and work in a linked worktree, or the
     // reverse, while worker slots are claimed for the main checkout. The same reading serves
     // each of these folders; the project folder answers.
@@ -897,6 +905,40 @@ fn capture_claude_bytes(
         }
     }
     outcome
+}
+
+/// Keep the session's own capture in the user root, so a check of any folder finds it, also
+/// when the session runs outside the folder the work is for (OV170-318).
+fn capture_claude_session(
+    parsed: &ClaudeStatusInput,
+    user_root: &Path,
+) -> Result<(), AdapterError> {
+    if !host_selected(Some(user_root), "claude") {
+        return Ok(());
+    }
+    let store = PinnedTarget::open(user_root)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| AdapterError::Internal("system clock is before Unix epoch".to_owned()))?;
+    let capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    let binding = bind_session(
+        &ParsedBinding {
+            session_id: parsed.session_id.clone(),
+            process_id: 1,
+        },
+        "claude",
+    );
+    let mut desired = serde_json::to_vec(&capture)
+        .map_err(|error| AdapterError::Internal(format!("cannot encode capture: {error}")))?;
+    desired.push(b'\n');
+    publish_capture::<ClaudeCapture>(
+        &store,
+        &claude_capture_path_for(&binding)?,
+        &desired,
+        capture.received_at_unix_millis,
+        |old| old.received_at_unix_millis,
+    )?;
+    Ok(())
 }
 
 /// Record one parsed status-line payload for one folder.
@@ -1309,7 +1351,10 @@ fn parse_status(arguments: &[String]) -> Result<StatusArguments, AdapterError> {
     Ok(StatusArguments {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
     })
 }
@@ -1340,7 +1385,10 @@ fn parse_check(arguments: &[String]) -> Result<CheckArguments, AdapterError> {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
         account_digest,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
     })
 }
@@ -1566,7 +1614,10 @@ fn parse_session(arguments: &[String]) -> Result<SessionArguments, AdapterError>
     Ok(SessionArguments {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
         action,
         confirm_disable,
@@ -2338,8 +2389,8 @@ fn read_usage_snapshot(
         "claude" => native_then_consented_fallback(
             usage::UsageHost::Claude,
             relay::combine(
-                read_claude_capture_snapshot(target, binding, sampled_at),
-                relay::read_snapshot(target, binding, sampled_at),
+                session_capture(target, config.session_store.as_deref(), binding, sampled_at),
+                session_relay(target, config.session_store.as_deref(), binding, sampled_at),
             ),
             config.codexbar_fallback_enabled,
             || match account_digest {
@@ -2369,6 +2420,76 @@ fn read_claude_capture_snapshot(
     sampled_at: SystemTime,
 ) -> Result<usage::NormalizedSnapshot, usage::SensorError> {
     read_claude_capture(target, binding, sampled_at, false)
+}
+
+/// The signed-in user's root, for a command that named none. Unit tests never read it.
+fn default_user_root() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    crate::user_install::resolve_user_root_path().ok()
+}
+
+/// The user root of a command: the named one, or the signed-in user's for a folder that is not
+/// a Hive project, because only the user-wide setup judges it (OV170-318).
+fn folder_user_root(target: &Path, named: Option<PathBuf>) -> Option<PathBuf> {
+    let project = target.join(CONFIG_PATH).is_file() || target.join("hive-source.json").is_file();
+    named.or_else(|| if project { None } else { default_user_root() })
+}
+
+/// Where the user root keeps one Claude session's own readings, whatever folder sent them
+/// (OV170-318). `None` when the user root cannot be opened.
+fn session_store(
+    user_root: Option<&Path>,
+    binding: &SessionBinding,
+) -> Option<(PinnedTarget, SessionBinding)> {
+    let user_root = user_root
+        .map(Path::to_path_buf)
+        .or_else(default_user_root)?;
+    let store = PinnedTarget::open(&user_root).ok()?;
+    let mut binding = binding.clone();
+    binding.runtime_scope = None;
+    Some((store, binding))
+}
+
+/// The session's current capture: the target's, or the one another folder of this session sent.
+fn session_capture(
+    target: &PinnedTarget,
+    user_root: Option<&Path>,
+    binding: &SessionBinding,
+    sampled_at: SystemTime,
+) -> Result<usage::NormalizedSnapshot, usage::SensorError> {
+    match read_claude_capture_snapshot(target, binding, sampled_at) {
+        Err(error @ (usage::SensorError::Unavailable | usage::SensorError::Stale)) => {
+            session_store(user_root, binding)
+                .and_then(|(store, binding)| {
+                    read_claude_capture_snapshot(&store, &binding, sampled_at).ok()
+                })
+                .ok_or(error)
+        }
+        answer => answer,
+    }
+}
+
+/// [`session_capture`] for the relay.
+fn session_relay(
+    target: &PinnedTarget,
+    user_root: Option<&Path>,
+    binding: &SessionBinding,
+    sampled_at: SystemTime,
+) -> Result<Option<usage::NormalizedSnapshot>, usage::SensorError> {
+    let own = relay::read_snapshot(target, binding, sampled_at);
+    if !matches!(own, Ok(None) | Err(usage::SensorError::RelayRequired)) {
+        return own;
+    }
+    match session_store(user_root, binding) {
+        Some((store, binding)) => match relay::read_snapshot(&store, &binding, sampled_at) {
+            // Nothing to use there; the target's own answer says what is missing.
+            Ok(None) | Err(usage::SensorError::WrongSession) => own,
+            answer => answer,
+        },
+        None => own,
+    }
 }
 
 /// The session's own capture. `held` ignores its age and leaves out windows that have reset.
@@ -2551,6 +2672,7 @@ pub(crate) fn effective_policy_digest(
     let target_class = match config.target_class {
         UsageTargetClass::Project => "project",
         UsageTargetClass::Source => "source",
+        UsageTargetClass::Folder => "folder",
         UsageTargetClass::NonHive => "non-hive",
     };
     let mut value = json!({
@@ -2896,8 +3018,55 @@ pub(crate) fn loop_usage_policy(
     Ok(Some(config.auto_view))
 }
 
-/// Resolve one policy for a configured Hive project or the Hive source workspace. Other folders
-/// are deliberately inactive even when global preferences exist.
+/// The host a folder that is not a Hive project is judged for: the named one, or the only
+/// selected one. `None` without a user-wide setup that selects it (OV170-318).
+fn folder_host(user_root: Option<&Path>, requested: Option<&str>) -> Option<String> {
+    let config = crate::usage_tools::load_config(user_root?)?;
+    let mut selected = config.selected_hosts.iter().map(|host| host.as_str());
+    match requested {
+        Some(requested) => selected.find(|host| *host == requested),
+        None => selected.next().filter(|_| selected.next().is_none()),
+    }
+    .map(str::to_owned)
+}
+
+/// A folder with no usage policy at all: no user-wide setup for its host.
+fn unconfigured_config(
+    target: &PinnedTarget,
+    requested_host: Option<&str>,
+) -> InstalledUsageConfig {
+    InstalledUsageConfig {
+        project_name: target
+            .requested_path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("non-hive-target")
+            .to_owned(),
+        project_identity: String::new(),
+        interface_language: "en".to_owned(),
+        threshold: 0,
+        global_threshold: None,
+        project_threshold: None,
+        primary_host: requested_host.unwrap_or("unconfigured").to_owned(),
+        threshold_enabled: false,
+        codexbar_fallback_enabled: false,
+        policy: None,
+        checked_windows: None,
+        discord_notice_enabled: false,
+        discord_channel_id: None,
+        discord_routes: crate::discord::DiscordRoutes::default(),
+        discord_request_privacy: "summary".to_owned(),
+        discord_message_fields: Vec::new(),
+        bytes: Vec::new(),
+        config_locator: "usage-monitor:not-configured".to_owned(),
+        target_class: UsageTargetClass::NonHive,
+        session_store: None,
+        auto_view: auto_mode::AutoView::from_threshold(None),
+    }
+}
+
+/// Resolve one policy for a configured Hive project, the Hive source workspace or, from the
+/// user-wide setup, any other folder. Without that setup other folders are inactive.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn read_effective_config(
     target: &PinnedTarget,
@@ -2909,35 +3078,16 @@ pub(crate) fn read_effective_config(
         .is_some();
     let installed_bytes = target.read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?;
     let mut installed = installed_bytes.map(parse_installed_config).transpose()?;
-    if installed.is_none() && !source_workspace {
-        return Ok(InstalledUsageConfig {
-            project_name: target
-                .requested_path()
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("non-hive-target")
-                .to_owned(),
-            project_identity: String::new(),
-            interface_language: "en".to_owned(),
-            threshold: 0,
-            global_threshold: None,
-            project_threshold: None,
-            primary_host: requested_host.unwrap_or("unconfigured").to_owned(),
-            threshold_enabled: false,
-            codexbar_fallback_enabled: false,
-            policy: None,
-            checked_windows: None,
-            discord_notice_enabled: false,
-            discord_channel_id: None,
-            discord_routes: crate::discord::DiscordRoutes::default(),
-            discord_request_privacy: "summary".to_owned(),
-            discord_message_fields: Vec::new(),
-            bytes: Vec::new(),
-            config_locator: "usage-monitor:not-configured".to_owned(),
-            target_class: UsageTargetClass::NonHive,
-            auto_view: auto_mode::AutoView::from_threshold(None),
-        });
-    }
+    let folder = installed.is_none() && !source_workspace;
+    let folder_host = if folder {
+        let Some(host) = folder_host(user_root, requested_host) else {
+            return Ok(unconfigured_config(target, requested_host));
+        };
+        Some(host)
+    } else {
+        None
+    };
+    let requested_host = folder_host.as_deref().or(requested_host);
     if let (Some(config), Some(host)) = (installed.as_ref(), requested_host) {
         // OV170-053 fix 3: every selected host is checked, not only the project's primary one.
         if config.primary_host != host && !host_selected(user_root, host) {
@@ -3017,6 +3167,7 @@ pub(crate) fn read_effective_config(
         bytes: global_bytes.clone(),
         config_locator: USER_CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Source,
+        session_store: None,
         auto_view: auto_mode::AutoView::from_threshold(None),
     });
     // The requested selected host, which may differ from the project's primary host.
@@ -3059,6 +3210,7 @@ pub(crate) fn read_effective_config(
     effective.global_threshold = Some(prefs.threshold_remaining_percent);
     effective.project_threshold = project_threshold;
     effective.checked_windows = thresholds.windows;
+    effective.session_store = Some(user_root.to_path_buf());
     effective.threshold_enabled = prefs.threshold_enabled();
     effective.policy.clone_from(&prefs.policy);
     effective.codexbar_fallback_enabled =
@@ -3087,7 +3239,9 @@ pub(crate) fn read_effective_config(
     };
     effective.bytes = global_bytes;
     USER_CONFIG_PATH.clone_into(&mut effective.config_locator);
-    effective.target_class = if source_workspace {
+    effective.target_class = if folder {
+        UsageTargetClass::Folder
+    } else if source_workspace {
         UsageTargetClass::Source
     } else {
         UsageTargetClass::Project
@@ -3361,6 +3515,7 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
         bytes,
         config_locator: CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Project,
+        session_store: None,
         auto_view: auto_mode::AutoView::from_threshold(threshold_enabled.then_some(threshold)),
     })
 }
@@ -3554,13 +3709,11 @@ pub(crate) fn hook_session_disabled(
     host: &str,
     session_id: &str,
 ) -> bool {
-    let Some(project) = cwd
+    let project = cwd
         .ancestors()
         .take(64)
         .find(|path| path.join(CONFIG_PATH).is_file() || path.join("hive-source.json").is_file())
-    else {
-        return false;
-    };
+        .unwrap_or(cwd);
     let Ok(target) = PinnedTarget::open_usage(project) else {
         return false;
     };
@@ -4539,7 +4692,14 @@ mod tests {
                 true,
                 true,
             ),
-            (Setup::NonHive, "hive.usage-not-configured", 0, false, false),
+            // OV170-318: a folder that is not a Hive project follows the user-wide setup.
+            (
+                Setup::NonHive,
+                "hive.usage-observation-warning",
+                0,
+                true,
+                true,
+            ),
         ];
         for (setup, code, exit, accepted, verified) in table {
             let user = temporary_target();
@@ -5430,11 +5590,8 @@ usage_monitor:
                 host: Some("codex".to_owned()),
             })
             .expect("inactive status");
-            assert_eq!(shown.code, "hive.usage-not-configured");
-            assert_eq!(
-                shown.data.as_ref().map(|data| &data["threshold_enabled"]),
-                Some(&json!(false))
-            );
+            // OV170-318: the user-wide setup judges a folder that is not a Hive project.
+            assert_eq!(shown.code, "hive.usage-status");
             let checked = check(&CheckArguments {
                 target: target.path().to_owned(),
                 binding: binding.clone(),
@@ -5443,8 +5600,19 @@ usage_monitor:
                 host: Some("codex".to_owned()),
             })
             .expect("inactive check");
-            assert_eq!(checked.code, "hive.usage-not-configured");
-            assert!(control_session(&SessionArguments {
+            assert_ne!(checked.code, "hive.usage-not-configured");
+            let bare = temporary_target();
+            let unset = check(&CheckArguments {
+                target: bare.path().to_owned(),
+                binding: binding.clone(),
+                account_digest: None,
+                user_root: None,
+                host: Some("codex".to_owned()),
+            })
+            .expect("a folder without any setup");
+            assert_eq!(unset.code, "hive.usage-not-configured");
+            assert!(!bare.path().join(".hive").exists());
+            control_session(&SessionArguments {
                 target: target.path().to_owned(),
                 binding,
                 user_root: Some(user.path().to_owned()),
@@ -5452,7 +5620,7 @@ usage_monitor:
                 action: SessionAction::Disable,
                 confirm_disable: true,
             })
-            .is_err());
+            .expect("this session's check can be switched off anywhere");
             assert!(set_threshold(&ThresholdArguments {
                 target: Some(target.path().to_owned()),
                 user_root: None,
@@ -5465,7 +5633,6 @@ usage_monitor:
             .is_err());
             assert!(!target.path().join(".hive").exists());
         }
-        assert!(!user.path().join(".hive/runtime").exists());
     }
 
     #[test]
