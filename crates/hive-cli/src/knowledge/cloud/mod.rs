@@ -13,12 +13,18 @@
 //! steps, `sync_run` does one synchronization, `job` holds what both share, `record` what this
 //! computer remembers, `official_cli` runs the services' own programs and `world` is all of
 //! that behind one trait for the tests.
+//!
+//! `join` finds the copy of another computer, `computers` shows, adds and removes the computers
+//! that share it, and `local_only` asks about knowledge the others do not have (OV170-281).
 
 mod command;
+mod computers;
 mod connect;
 mod cost;
 mod credential;
 mod job;
+mod join;
+mod local_only;
 mod mongodb;
 mod mongodb_access;
 mod mongodb_program;
@@ -31,8 +37,11 @@ mod sync_run;
 mod wire;
 mod world;
 
-pub(crate) use command::{human, run, setup_offer};
+pub(crate) use command::{
+    human, join_answer, pending_join, run, run_join, save_join_answer, setup_offer,
+};
 pub(crate) use cost::CloudProvider;
+pub(crate) use record::JoinAnswer;
 
 #[cfg(test)]
 mod command_tests;

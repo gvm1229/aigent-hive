@@ -10,6 +10,12 @@
     {"pull": 0, "answer": [{"path": "b", "collection_id": "user-root", "content": "new", "sha256": "sha256:x", "version": 3, "deleted": false}, {"path": "d", "collection_id": "user-root", "content": "twice", "sha256": "sha256:x", "version": 5, "deleted": false}, {"path": "a", "collection_id": "user-root", "content": "", "sha256": "sha256:x", "version": 6, "deleted": true}]},
     {"pull": 5, "answer": [{"path": "a", "collection_id": "user-root", "content": "", "sha256": "sha256:x", "version": 6, "deleted": true}]},
     {"pull": 99, "answer": []},
-    {"probe": null, "answer": {"schema_version": 1, "min_client_schema": 1, "last_version": 6}}
+    {"probe": null, "answer": {"schema_version": 1, "min_client_schema": 1, "last_version": 6}},
+    {"seen": ["abcd1234", "windows", "2026-12-24"], "answer": [{"computer_id": "abcd1234", "os": "windows", "number": 1, "last_sync_on": "2026-12-24"}]},
+    {"seen": ["efgh5678", "macos", "2026-12-25"], "answer": [{"computer_id": "abcd1234", "os": "windows", "number": 1, "last_sync_on": "2026-12-24"}, {"computer_id": "efgh5678", "os": "macos", "number": 2, "last_sync_on": "2026-12-25"}]},
+    {"seen": ["abcd1234", "windows", "2026-12-26"], "answer": [{"computer_id": "abcd1234", "os": "windows", "number": 1, "last_sync_on": "2026-12-26"}, {"computer_id": "efgh5678", "os": "macos", "number": 2, "last_sync_on": "2026-12-25"}]},
+    {"forget": "efgh5678", "answer": true},
+    {"forget": "efgh5678", "answer": true},
+    {"seen": ["ijkl9012", "linux", "2026-12-26"], "answer": [{"computer_id": "abcd1234", "os": "windows", "number": 1, "last_sync_on": "2026-12-26"}, {"computer_id": "ijkl9012", "os": "linux", "number": 3, "last_sync_on": "2026-12-26"}]}
   ]
 }

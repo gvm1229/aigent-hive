@@ -1028,6 +1028,14 @@
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
+      "text": "9. Only in a first setup, and only while no answer is saved, ask `user-other-computer` right after"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
+      "text": "\"join\" also ask `user-cloud-service`, finish and apply this setup, then run"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
       "text": "Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a"
     },
     {

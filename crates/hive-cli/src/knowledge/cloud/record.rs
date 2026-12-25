@@ -2,9 +2,12 @@
 //!
 //! `connecting.json` holds the steps of a connection in progress, so `connect` goes on where it
 //! stopped. `connection.json` holds the finished one and `state.json` the last comparison.
+//! `computers.json` is the list of computers of the last sync and `setup.json` the answer to
+//! the first setup question about other computers (OV170-281).
 //! None of them holds a key, a password or the name of this computer.
 
 use super::cost::CloudProvider;
+use super::store::Computer;
 use crate::knowledge::optimize_apply::write_json;
 use crate::user_setup::CloudWikiPreferences;
 use hive_wiki::cloud_sync::CloudState;
@@ -19,6 +22,8 @@ const FOLDER: &str = ".hive/runtime/cloud";
 const CONNECTION: &str = "connection.json";
 const CONNECTING: &str = "connecting.json";
 const STATE: &str = "state.json";
+const COMPUTERS: &str = "computers.json";
+const SETUP: &str = "setup.json";
 const LOCK: &str = "work.lock";
 const SCHEMA_VERSION: u32 = 1;
 
@@ -41,6 +46,63 @@ pub(super) enum AddressAnswer {
     Always,
     ThisPlace,
     SevenDays,
+}
+
+/// How knowledge that is here already meets the cloud copy in the first sync.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum MergeAnswer {
+    /// Different content follows the cloud; the content of this computer is backed up first.
+    Cloud,
+    /// Every difference stays a conflict for the user, and this computer keeps its content.
+    OneByOne,
+}
+
+/// The answer to "Do you use Hive on another computer?" and, when it is yes, the service.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum JoinAnswer {
+    /// There is no other computer.
+    First,
+    /// There is one, but this computer keeps its own knowledge.
+    Separate,
+    Neon,
+    Mongodb,
+    Supabase,
+    /// The user does not remember the service.
+    Unsure,
+}
+
+impl JoinAnswer {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Separate => "separate",
+            Self::Neon => "neon",
+            Self::Mongodb => "mongodb",
+            Self::Supabase => "supabase",
+            Self::Unsure => "unsure",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        serde_json::from_value(value.into()).ok()
+    }
+
+    /// Whether the user wants the knowledge of the other computer here.
+    pub(crate) const fn joins(self) -> bool {
+        !matches!(self, Self::First | Self::Separate)
+    }
+}
+
+impl From<CloudProvider> for JoinAnswer {
+    fn from(provider: CloudProvider) -> Self {
+        match provider {
+            CloudProvider::Neon => Self::Neon,
+            CloudProvider::Mongodb => Self::Mongodb,
+            CloudProvider::Supabase => Self::Supabase,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -84,6 +146,16 @@ pub(super) struct Connection {
     pub(super) waiting: usize,
     #[serde(default)]
     pub(super) used_bytes: Option<u64>,
+    /// Set until the first sync with a copy that holds knowledge already is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) merge: Option<MergeAnswer>,
+    /// Supabase only: the computer for whose removal the user replaced the shared key, once
+    /// the service refused the old one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) key_replaced_for: Option<String>,
+    /// Supabase only: the day this computer found its key refused and took the new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) key_changed_on: Option<String>,
 }
 
 impl Connection {
@@ -113,6 +185,9 @@ impl Connection {
             last_sync_on: None,
             waiting: 0,
             used_bytes: None,
+            merge: None,
+            key_replaced_for: None,
+            key_changed_on: None,
         })
     }
 
@@ -130,6 +205,19 @@ struct SavedState {
     provider: CloudProvider,
     target: String,
     state: CloudState,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedComputers {
+    provider: CloudProvider,
+    target: String,
+    computers: Vec<Computer>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedSetup {
+    schema_version: u32,
+    other_computer: JoinAnswer,
 }
 
 /// The files of one user root.
@@ -229,9 +317,45 @@ impl Records {
         write_json(&self.folder.join(STATE), &saved, "cloud state")
     }
 
-    /// Forget everything about the connection on this computer.
+    /// The computers of the last sync; empty when unknown.
+    pub(super) fn computers(&self, saved: &CloudWikiPreferences) -> Vec<Computer> {
+        self.read::<SavedComputers>(COMPUTERS)
+            .filter(|list| list.provider == saved.provider && list.target == saved.target)
+            .map_or_else(Vec::new, |list| list.computers)
+    }
+
+    pub(super) fn save_computers(
+        &self,
+        saved: &CloudWikiPreferences,
+        computers: Vec<Computer>,
+    ) -> Result<(), WikiError> {
+        let list = SavedComputers {
+            provider: saved.provider,
+            target: saved.target.clone(),
+            computers,
+        };
+        write_json(&self.folder.join(COMPUTERS), &list, "cloud computers")
+    }
+
+    pub(super) fn join_answer(&self) -> Option<JoinAnswer> {
+        self.read::<SavedSetup>(SETUP)
+            .filter(|saved| saved.schema_version == SCHEMA_VERSION)
+            .map(|saved| saved.other_computer)
+    }
+
+    pub(super) fn save_join_answer(&self, answer: JoinAnswer) -> Result<(), WikiError> {
+        let saved = SavedSetup {
+            schema_version: SCHEMA_VERSION,
+            other_computer: answer,
+        };
+        write_json(&self.folder.join(SETUP), &saved, "answer about computers")
+    }
+
+    /// Forget everything about the connection on this computer. The answer of the first setup
+    /// stays, so nobody is asked twice.
     pub(super) fn clear(&self) -> Result<(), WikiError> {
         self.remove(STATE)?;
+        self.remove(COMPUTERS)?;
         self.remove(CONNECTING)?;
         self.remove(CONNECTION)
     }

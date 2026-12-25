@@ -608,3 +608,26 @@ fn an_older_computer_can_follow_the_cloud_and_keep_its_own_extras() {
     main.sync(&mut cloud);
     assert_eq!(main.files(), old.files());
 }
+
+#[test]
+fn a_computer_without_any_registry_receives_everything() {
+    let mut cloud = Cloud::default();
+    let mut main = Computer::new();
+    main.write_page("guide", "Text.");
+    main.write_claim(&claim(
+        USER_ROOT_COLLECTION_ID,
+        'a',
+        "The user prefers tabs.",
+    ));
+    main.sync(&mut cloud);
+    let mut new = Computer {
+        root: knowledge_folder(),
+        state: CloudState::default(),
+    };
+    let registry = new.root.path().join(COLLECTION_REGISTRY_RELATIVE);
+    assert!(!registry.exists());
+    new.sync(&mut cloud);
+    assert!(registry.exists());
+    assert_eq!(new.files(), main.files());
+    assert_eq!(new.sync(&mut cloud).uploads, Vec::new());
+}

@@ -223,6 +223,58 @@ fn one_push_is_one_transaction_that_starts_with_the_state() {
 }
 
 #[test]
+fn a_new_computer_gets_the_next_number_and_a_known_one_keeps_it() {
+    let row = |id: &str, number: i64| {
+        doc! { "_id": id, "os": "windows", "number": number, "last_sync_on": "2026-12-25" }
+    };
+    let list = || rows(COMPUTERS, vec![row("abcd1234", 1), row("efgh5678", 2)]);
+    let mut counted = state(7);
+    counted
+        .get_document_mut("value")
+        .unwrap()
+        .insert("computers", 2_i64);
+    let (port, server) = Server::default()
+        .answer("update", doc! { "n": 0, "nModified": 0 })
+        .answer("findAndModify", counted)
+        .answer("find", list())
+        .answer("find", list())
+        .start();
+    let shown = run(async {
+        let mut database = Database::open(local(port), LIMIT).unwrap();
+        let first = database.seen("efgh5678", "windows", "2026-12-25").await;
+        database
+            .seen("efgh5678", "windows", "2026-12-26")
+            .await
+            .unwrap();
+        assert!(database.forget("abcd1234").await.unwrap());
+        for (computer, day) in [("a$b", "2026-12-25"), ("abcd1234", "yesterday!")] {
+            let refused = database.seen(computer, "windows", day).await;
+            assert_eq!(refused.unwrap_err(), Problem::InvalidRequest);
+        }
+        first.unwrap()
+    });
+    assert_eq!(
+        serde_json::to_value(&shown[1]).unwrap(),
+        json!({ "computer_id": "efgh5678", "os": "windows", "number": 2, "last_sync_on": "2026-12-25" })
+    );
+    assert_eq!(
+        server.commands(),
+        [
+            "update",
+            "findAndModify",
+            "insert",
+            "find",
+            "update",
+            "find",
+            "delete"
+        ]
+    );
+    let inserted = server.sent("insert");
+    let inserted = inserted.get_array("documents").unwrap()[0].as_document();
+    assert_eq!(inserted.unwrap().get_i64("number"), Ok(2));
+}
+
+#[test]
 fn a_push_without_a_fitting_change_writes_nothing() {
     let (port, server) = Server::default()
         .answer("findAndModify", state(7))
@@ -481,6 +533,11 @@ fn a_real_server_keeps_every_promise() {
     });
 }
 
+fn seen(step: &Value) -> Option<[&str; 3]> {
+    let words = step.get("seen")?;
+    Some([0, 1, 2].map(|at| words[at].as_str().unwrap()))
+}
+
 /// SB-54.
 async fn same_results(database: &mut Database) {
     let cases: Value = serde_json::from_str(include_str!(
@@ -493,6 +550,10 @@ async fn same_results(database: &mut Database) {
             serde_json::to_value(database.push(&items).await.unwrap())
         } else if let Some(since) = step.get("pull") {
             serde_json::to_value(database.pull(since.as_u64().unwrap()).await.unwrap())
+        } else if let Some([computer, system, day]) = seen(step) {
+            serde_json::to_value(database.seen(computer, system, day).await.unwrap())
+        } else if let Some(computer) = step.get("forget") {
+            serde_json::to_value(database.forget(computer.as_str().unwrap()).await.unwrap())
         } else {
             let mut probe = serde_json::to_value(database.probe().await.unwrap()).unwrap();
             let bytes = probe.as_object_mut().unwrap().remove("database_bytes");

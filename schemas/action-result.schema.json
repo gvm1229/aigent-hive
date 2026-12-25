@@ -80,6 +80,7 @@
         "ShowCloudKnowledge",
         "SyncCloudKnowledge",
         "DisconnectCloudKnowledge",
+        "ManageCloudComputers",
         "AuthorizeConfidentialKnowledge",
         "MapKnowledgeCollection",
         "NotionKnowledge",

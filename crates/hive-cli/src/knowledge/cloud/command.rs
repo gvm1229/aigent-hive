@@ -1,67 +1,173 @@
-//! `hive knowledge cloud connect|status|sync|disconnect` (OV170-274).
+//! `hive knowledge cloud connect|status|sync|disconnect` (OV170-274), `add-computer`,
+//! `remove-computer` and `hive setup --join` (OV170-281).
 
+use super::computers::{self, Removal, Removed};
 use super::connect::{connect, ConnectOptions, Connected};
 use super::cost::{CloudProvider, PROJECT_NAME};
 use super::job::{Job, Stop};
-use super::record::{AddressAnswer, PlanPage, Records};
-use super::sync_run::{sync, SyncOptions, SyncReport};
+use super::record::{AddressAnswer, Connection, JoinAnswer, MergeAnswer, PlanPage, Records};
+use super::sync_run::{sync, LocalOnly, SyncOptions, SyncReport};
 use super::world::{RealWorld, World};
+use super::{join, local_only};
 use crate::knowledge::{
     failure, lifetime, optional, parse_options, required, resolve_transfer_root, KnowledgeResult,
 };
-use crate::user_setup::{set_cloud_wiki, InterfaceLanguage};
+use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const CONNECT: &str = "ConnectCloudKnowledge";
 const STATUS: &str = "ShowCloudKnowledge";
 const SYNC: &str = "SyncCloudKnowledge";
 const DISCONNECT: &str = "DisconnectCloudKnowledge";
+const COMPUTERS: &str = "ManageCloudComputers";
+
+/// What the arguments ask for. Joining reports as connecting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Command {
+    Connect,
+    Join(Option<JoinAnswer>),
+    Status,
+    Sync,
+    Disconnect,
+    AddComputer,
+    RemoveComputer,
+}
+
+impl Command {
+    pub(super) fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "connect" => Self::Connect,
+            "status" => Self::Status,
+            "sync" => Self::Sync,
+            "disconnect" => Self::Disconnect,
+            "add-computer" => Self::AddComputer,
+            "remove-computer" => Self::RemoveComputer,
+            _ => return None,
+        })
+    }
+
+    const fn action(self) -> &'static str {
+        match self {
+            Self::Connect | Self::Join(_) => CONNECT,
+            Self::Status => STATUS,
+            Self::Sync => SYNC,
+            Self::Disconnect => DISCONNECT,
+            Self::AddComputer | Self::RemoveComputer => COMPUTERS,
+        }
+    }
+
+    const fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::Connect => &[
+                "--user-root",
+                "--provider",
+                "--organization",
+                "--project",
+                "--region",
+                "--plan",
+                "--address",
+                "--key-file",
+                "--merge",
+                "--confirm",
+            ],
+            Self::Join(_) => &[
+                "--user-root",
+                "--project",
+                "--plan",
+                "--address",
+                "--key-file",
+                "--merge",
+                "--confirm",
+            ],
+            Self::Sync => &[
+                "--user-root",
+                "--address",
+                "--allow-mass-delete",
+                "--local-only",
+            ],
+            Self::RemoveComputer => &["--user-root", "--computer", "--confirm", "--key-replaced"],
+            Self::Status | Self::Disconnect | Self::AddComputer => &["--user-root"],
+        }
+    }
+}
 
 pub(crate) fn run(arguments: &[String]) -> KnowledgeResult {
-    let action = match arguments.first().map(String::as_str) {
-        Some("connect") => CONNECT,
-        Some("status") => STATUS,
-        Some("sync") => SYNC,
-        Some("disconnect") => DISCONNECT,
-        _ => {
-            return failure(
-                STATUS,
-                &WikiError::InvalidInput(
-                    "knowledge cloud takes connect, status, sync or disconnect".to_owned(),
-                ),
-            )
-        }
+    let Some(command) = arguments.first().and_then(|word| Command::parse(word)) else {
+        return failure(
+            STATUS,
+            &WikiError::InvalidInput(
+                "knowledge cloud takes connect, status, sync, disconnect, add-computer or remove-computer"
+                    .to_owned(),
+            ),
+        );
     };
-    let root = parse_options(
-        &arguments[1..],
-        &[
-            "--user-root",
-            "--provider",
-            "--organization",
-            "--project",
-            "--region",
-            "--plan",
-            "--address",
-            "--key-file",
-            "--confirm",
-            "--allow-mass-delete",
-        ],
-    )
-    .and_then(|options| resolve_transfer_root(&options));
+    let root = parse_options(&arguments[1..], command.options())
+        .and_then(|options| resolve_transfer_root(&options));
+    start(command, &arguments[1..], root)
+}
+
+/// `hive setup --join [<answer>] [<options of connect>]`.
+pub(crate) fn run_join(arguments: &[String]) -> KnowledgeResult {
+    let parsed = split_join(arguments).and_then(|(answer, rest)| {
+        let command = Command::Join(answer);
+        let options = parse_options(&rest, command.options())?;
+        // Before the first setup there is no wiki setting yet, and the command says so itself.
+        let root = if optional(&options, "--user-root").is_some() {
+            resolve_transfer_root(&options)?
+        } else {
+            let root =
+                crate::user_install::resolve_user_root_path().map_err(WikiError::InvalidInput)?;
+            hive_core::ensure_consumer_target(&root)
+                .map_err(|error| WikiError::InvalidInput(error.to_string()))?;
+            root
+        };
+        Ok((command, rest, root))
+    });
+    match parsed {
+        Ok((command, rest, root)) => start(command, &rest, Ok(root)),
+        Err(error) => failure(CONNECT, &error),
+    }
+}
+
+/// Take `--join` and the answer behind it out of the arguments.
+pub(super) fn split_join(
+    arguments: &[String],
+) -> Result<(Option<JoinAnswer>, Vec<String>), WikiError> {
+    let mut rest = arguments.to_vec();
+    let at = rest.iter().position(|word| word == "--join");
+    let at = at.ok_or_else(|| WikiError::InvalidInput("missing --join".to_owned()))?;
+    rest.remove(at);
+    if rest.get(at).is_none_or(|word| word.starts_with("--")) {
+        return Ok((None, rest));
+    }
+    let word = rest.remove(at);
+    let answer = JoinAnswer::parse(&word).ok_or_else(|| {
+        WikiError::InvalidInput(
+            "--join takes neon, mongodb, supabase, unsure, separate or first".to_owned(),
+        )
+    })?;
+    Ok((Some(answer), rest))
+}
+
+fn start(
+    command: Command,
+    arguments: &[String],
+    root: Result<PathBuf, WikiError>,
+) -> KnowledgeResult {
     let user_root = match root {
         Ok(root) => root,
-        Err(error) => return failure(action, &error),
+        Err(error) => return failure(command.action(), &error),
     };
     let language = crate::user_setup::output_language(arguments);
     let mut world = RealWorld {
         user_root: user_root.clone(),
     };
     run_in(
-        action,
-        &arguments[1..],
+        command,
+        arguments,
         &user_root,
         language,
         lifetime::today(),
@@ -71,29 +177,15 @@ pub(crate) fn run(arguments: &[String]) -> KnowledgeResult {
 
 /// The whole command with a replaceable outside world.
 pub(super) fn run_in(
-    action: &'static str,
+    command: Command,
     arguments: &[String],
     user_root: &Path,
     language: InterfaceLanguage,
     today: String,
     world: &mut dyn World,
 ) -> KnowledgeResult {
-    let allowed: &[&str] = match action {
-        CONNECT => &[
-            "--user-root",
-            "--provider",
-            "--organization",
-            "--project",
-            "--region",
-            "--plan",
-            "--address",
-            "--key-file",
-            "--confirm",
-        ],
-        SYNC => &["--user-root", "--address", "--allow-mass-delete"],
-        _ => &["--user-root"],
-    };
-    let options = match parse_options(arguments, allowed) {
+    let action = command.action();
+    let options = match parse_options(arguments, command.options()) {
         Ok(options) => options,
         Err(error) => return failure(action, &error),
     };
@@ -103,13 +195,24 @@ pub(super) fn run_in(
         language,
         today,
         records: Records::new(user_root),
+        join: matches!(command, Command::Join(_)),
         world,
     };
-    let done = match action {
-        CONNECT => run_connect(&mut job, &options),
-        SYNC => run_sync(&mut job, &options),
-        DISCONNECT => run_disconnect(&mut job),
-        _ => run_status(&job),
+    let done = match command {
+        Command::Connect => required(&options, "--provider")
+            .map_err(Stop::from)
+            .and_then(|name| {
+                let provider = CloudProvider::parse(name).ok_or_else(|| {
+                    WikiError::InvalidInput("--provider takes neon, mongodb or supabase".to_owned())
+                })?;
+                run_connect(&mut job, provider, &options)
+            }),
+        Command::Join(answer) => run_join_in(&mut job, answer, &options),
+        Command::Sync => run_sync(&mut job, &options),
+        Command::Disconnect => run_disconnect(&mut job),
+        Command::Status => run_status(&job),
+        Command::AddComputer => run_add_computer(&job),
+        Command::RemoveComputer => run_remove_computer(&mut job, &options),
     };
     match done {
         Ok(done) => done,
@@ -162,13 +265,74 @@ fn locked<T>(
     work(job)
 }
 
-fn run_connect(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult, Stop> {
+/// The first question about other computers, or its answer.
+fn run_join_in(
+    job: &mut Job<'_>,
+    answer: Option<JoinAnswer>,
+    options: &Options<'_>,
+) -> Result<KnowledgeResult, Stop> {
+    let Some(answer) = answer else {
+        return Err(join::ask_service(job));
+    };
+    let provider = CloudProvider::parse(answer.as_str());
+    // A connection that works needs no answer about other computers any more.
+    let connected = job.records.connection().is_some();
+    if answer.joins() || !connected {
+        job.records.save_join_answer(answer)?;
+    }
+    if let Some(provider) = provider {
+        if !crate::user_setup::is_set_up(job.user_root).map_err(WikiError::InvalidInput)? {
+            return Err(setup_first(job, provider));
+        }
+        return run_connect(job, provider, options);
+    }
+    if answer == JoinAnswer::Unsure {
+        return Err(join::ask_account(job));
+    }
+    locked(job, |job| {
+        // Only an unfinished attempt ends here; a finished connection stays.
+        job.records.end_connecting()?;
+        let text = job.say(
+            "답을 저장했습니다. 이 컴퓨터의 지식과 설정은 그대로이고 다시 묻지 않습니다. 나중에 다른 컴퓨터의 지식을 쓰려면 `hive setup --join`을 실행하세요.",
+            "Your answer is saved. The knowledge and settings of this computer stay as they are, and Hive does not ask again. To use the knowledge of another computer later, run `hive setup --join`.",
+        );
+        Ok(done(
+            CONNECT,
+            "hive.cloud-join-answer-saved",
+            text,
+            Vec::new(),
+            json!({ "other_computer": answer.as_str(), "items": [] }),
+        ))
+    })
+}
+
+/// The knowledge needs a finished first setup to live in. The answer is saved already, so
+/// setup does not ask about other computers again.
+fn setup_first(job: &Job<'_>, provider: CloudProvider) -> Stop {
+    let command = job.join_command(provider.as_str(), &[]);
+    let text = if job.language == InterfaceLanguage::Ko {
+        format!("이 컴퓨터의 Hive 첫 설정을 먼저 끝내야 합니다. `hive setup`을 실행한 뒤 `{command}`를 다시 실행하세요. 어느 서비스에 연결할지는 저장해 두었습니다.")
+    } else {
+        format!("Hive needs its first setup on this computer before it can connect. Run `hive setup`, then `{command}` again. The service you chose is saved.")
+    };
+    Stop::Next {
+        code: "hive.cloud-setup-first",
+        text,
+        next: format!("Finish the global Hive setup of this computer with the user-setup Skill without asking about other computers again, then run `{command}`."),
+        choices: Vec::new(),
+    }
+}
+
+fn run_connect(
+    job: &mut Job<'_>,
+    provider: CloudProvider,
+    options: &Options<'_>,
+) -> Result<KnowledgeResult, Stop> {
     let text = |name| optional(options, name).map(str::to_owned);
-    let provider = required(options, "--provider")?;
     let wanted = ConnectOptions {
-        provider: CloudProvider::parse(provider).ok_or_else(|| {
-            WikiError::InvalidInput("--provider takes neon, mongodb or supabase".to_owned())
-        })?,
+        provider,
+        join: job.join,
+        merge: choice::<MergeAnswer>(options, "--merge", "cloud or one-by-one")?,
         organization: text("--organization"),
         project: text("--project"),
         region: text("--region"),
@@ -182,7 +346,13 @@ fn run_connect(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResu
             mut connection,
             cloud,
             changed_paths,
+            new,
         } = connect(job, &wanted)?;
+        if new && job.records.join_answer().is_some_and(JoinAnswer::joins) {
+            // The service that works counts, whatever was answered before.
+            job.records.save_join_answer(provider.into())?;
+        }
+        let first = connection.last_sync_on.is_none();
         let name = cloud.provider.name();
         let ko = job.language == InterfaceLanguage::Ko;
         let head = if ko {
@@ -191,15 +361,29 @@ fn run_connect(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResu
             format!("Connected to {name}.")
         };
         match sync(job, &mut connection, &cloud, &SyncOptions::default()) {
-            Ok(report) => Ok(synced(
-                job,
-                CONNECT,
-                "hive.cloud-connected",
-                &head,
-                &report,
-                changed_paths,
-                &cloud,
-            )),
+            Ok(report) => {
+                let mut result = synced(
+                    job,
+                    CONNECT,
+                    "hive.cloud-connected",
+                    &head,
+                    &report,
+                    changed_paths,
+                    &cloud,
+                );
+                if first && !report.held.is_empty() {
+                    let entries = local_only::entries(job, &report.held)?;
+                    return Err(local_only::ask(job, &with_items(&result), &entries));
+                }
+                if new && !job.join {
+                    let (guide, commands) = computers::guide(job, cloud.provider);
+                    result.message = format!("{}\n\n{guide}", result.message);
+                    if let Some(data) = result.data.as_mut() {
+                        data["other_computer"] = json!({ "commands": commands });
+                    }
+                }
+                Ok(result)
+            }
             // The connection itself is finished; only the first sync has to run again.
             Err(Stop::Failed { code, text }) => Err(Stop::Failed {
                 code,
@@ -220,42 +404,18 @@ fn run_sync(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult,
     let wanted = SyncOptions {
         address: address(options)?,
         allow_mass_delete: yes(options, "--allow-mass-delete")?,
+        local_only: choice::<LocalOnly>(options, "--local-only", "upload, keep or delete")?,
     };
     locked(job, |job| {
-        let Some(cloud) = job.saved()? else {
-            return Ok(done(
-                SYNC,
-                "hive.cloud-off",
-                job.say(
-                    "클라우드 동기화를 쓰지 않습니다. 지식은 이 컴퓨터에만 있습니다. 켜려면 `hive knowledge cloud connect --provider neon`을 실행하세요.",
-                    "Cloud sync is off. Your knowledge is only on this computer. To turn it on, run `hive knowledge cloud connect --provider neon`.",
-                ),
-                Vec::new(),
-                json!({ "connected": false, "items": [] }),
-            ));
+        let Some((cloud, mut connection)) = connected(job)? else {
+            return Ok(off(job, SYNC));
         };
-        let known = job
-            .records
-            .connection()
-            .filter(|known| known.is_for(&cloud));
-        let Some(mut connection) = known else {
-            let command = job.connect_command(cloud.provider, &[]);
-            return Err(Stop::Next {
-                code: "hive.cloud-connection-unfinished",
-                text: if job.language == InterfaceLanguage::Ko {
-                    format!("이 컴퓨터의 연결 기록이 없거나 연결이 끝나지 않았습니다. `{command}`를 다시 실행하세요.")
-                } else {
-                    format!("The connection record of this computer is missing or unfinished. Run `{command}` again.")
-                },
-                next: format!("Run `{command}` and follow its next step."),
-                choices: Vec::new(),
-            });
-        };
+        let first = connection.last_sync_on.is_none();
         let report = sync(job, &mut connection, &cloud, &wanted)?;
         let head = job
             .say("클라우드와 맞췄습니다.", "Synced with the cloud.")
             .to_owned();
-        Ok(synced(
+        let result = synced(
             job,
             SYNC,
             "hive.cloud-synced",
@@ -263,6 +423,133 @@ fn run_sync(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult,
             &report,
             Vec::new(),
             &cloud,
+        );
+        // Also after a first sync that `connect` could not finish.
+        if first && wanted.local_only.is_none() && !report.held.is_empty() {
+            let entries = local_only::entries(job, &report.held)?;
+            return Err(local_only::ask(job, &with_items(&result), &entries));
+        }
+        Ok(result)
+    })
+}
+
+/// The database of the settings and the record that belongs to it. `None`: sync is off.
+fn connected(job: &Job<'_>) -> Result<Option<(CloudWikiPreferences, Connection)>, Stop> {
+    let Some(cloud) = job.saved()? else {
+        return Ok(None);
+    };
+    let known = job.records.connection();
+    if let Some(connection) = known.filter(|known| known.is_for(&cloud)) {
+        return Ok(Some((cloud, connection)));
+    }
+    let command = job.connect_command(cloud.provider, &[]);
+    Err(Stop::Next {
+        code: "hive.cloud-connection-unfinished",
+        text: if job.language == InterfaceLanguage::Ko {
+            format!("이 컴퓨터의 연결 기록이 없거나 연결이 끝나지 않았습니다. `{command}`를 다시 실행하세요.")
+        } else {
+            format!("The connection record of this computer is missing or unfinished. Run `{command}` again.")
+        },
+        next: format!("Run `{command}` and follow its next step."),
+        choices: Vec::new(),
+    })
+}
+
+fn off(job: &Job<'_>, action: &'static str) -> KnowledgeResult {
+    done(
+        action,
+        "hive.cloud-off",
+        job.say(
+            "클라우드 동기화를 쓰지 않습니다. 지식은 이 컴퓨터에만 있습니다. 켜려면 `hive knowledge cloud connect --provider neon`을 실행하세요. 다른 컴퓨터가 이미 쓰는 클라우드에는 `hive setup --join`으로 연결합니다.",
+            "Cloud sync is off. Your knowledge is only on this computer. To turn it on, run `hive knowledge cloud connect --provider neon`. To use the cloud copy of another computer, run `hive setup --join`.",
+        ),
+        Vec::new(),
+        json!({ "connected": false, "items": [] }),
+    )
+}
+
+/// Reads only this computer. The text holds nothing secret.
+fn run_add_computer(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
+    let Some((cloud, _)) = connected(job)? else {
+        return Ok(off(job, COMPUTERS));
+    };
+    let (guide, commands) = computers::guide(job, cloud.provider);
+    Ok(done(
+        COMPUTERS,
+        "hive.cloud-computer-guide",
+        &guide,
+        Vec::new(),
+        json!({
+            "provider": cloud.provider.as_str(),
+            "commands": commands,
+            "items": [],
+        }),
+    ))
+}
+
+fn run_remove_computer(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult, Stop> {
+    let wanted = Removal {
+        computer: optional(options, "--computer"),
+        confirm: optional(options, "--confirm"),
+        key_replaced: yes(options, "--key-replaced")?,
+    };
+    locked(job, |job| {
+        let Some((cloud, connection)) = connected(job)? else {
+            return Ok(off(job, COMPUTERS));
+        };
+        let own = connection.computer_id.clone();
+        let (computer, left) = match computers::remove(job, connection, &cloud, &wanted)? {
+            Removed::Done { computer, left } => (computer, left),
+            Removed::Nobody => {
+                let text = job.say(
+                    "이 클라우드를 쓰는 다른 컴퓨터가 없습니다. 바뀐 것은 없습니다.",
+                    "No other computer uses this cloud copy. Nothing changed.",
+                );
+                let data = json!({ "removed": null, "items": [] });
+                return Ok(done(
+                    COMPUTERS,
+                    "hive.cloud-computer-none",
+                    text,
+                    Vec::new(),
+                    data,
+                ));
+            }
+        };
+        let label = computers::label(&computer, job.language);
+        let name = cloud.provider.name();
+        let ko = job.language == InterfaceLanguage::Ko;
+        let mut lines = vec![if ko {
+            format!("{label}의 접속을 막았습니다. 클라우드의 지식과 이 컴퓨터는 그대로입니다.")
+        } else {
+            format!("{label} is blocked. The knowledge in the cloud and this computer stay as they are.")
+        }];
+        lines.push(if ko {
+            format!("잃어버린 컴퓨터라면 {name} 웹 화면에서 비밀번호를 바꾸고 모든 기기에서 로그아웃하세요. {name} 로그인이 그 컴퓨터에 남아 있으면 다시 연결할 수 있습니다.")
+        } else {
+            format!("If the computer is lost, change your {name} password on its website and sign out everywhere. A {name} sign-in that is still on that computer could connect it again.")
+        });
+        if cloud.provider == CloudProvider::Supabase {
+            lines.push(job.say(
+                "계속 쓸 다른 컴퓨터마다 `hive setup --join supabase`를 한 번 실행하세요. 새 key를 받을 때까지 동기화만 멈춥니다.",
+                "Run `hive setup --join supabase` once on every other computer you keep. Until it has the new key, only its sync stops.",
+            ).to_owned());
+        }
+        lines.extend(computers::lines(job, &left, &own));
+        let item = if ko {
+            format!("{label} 접속 차단")
+        } else {
+            format!("{label} blocked")
+        };
+        Ok(done(
+            COMPUTERS,
+            "hive.cloud-computer-removed",
+            &lines.join("\n"),
+            Vec::new(),
+            json!({
+                "removed": computer.computer_id,
+                "computers": left,
+                "items": [{ "target": item, "outcome": "done" }],
+            }),
         ))
     })
 }
@@ -312,6 +599,10 @@ fn run_disconnect(job: &mut Job<'_>) -> Result<KnowledgeResult, Stop> {
             .map_err(|error| job.cloud_problem(CloudProvider::Mongodb, error))?;
         let changed = set_cloud_wiki(job.user_root, None).map_err(WikiError::Conflict)?;
         job.records.clear()?;
+        if job.records.join_answer().is_some_and(JoinAnswer::joins) {
+            // Setup must not start the connection the user just ended.
+            job.records.save_join_answer(JoinAnswer::Separate)?;
+        }
         let provider = places.first().map(|(provider, _)| *provider);
         let name = provider.map_or("", CloudProvider::name);
         let ko = job.language == InterfaceLanguage::Ko;
@@ -385,6 +676,31 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
             lines.push(if ko { format!("- 마지막 동기화 때 쓴 저장 공간: {used}MB") } else { format!("- Storage used at the last sync: {used} MB") });
         }
     }
+    let own = connection.as_ref().map(|known| known.computer_id.as_str());
+    let list = cloud
+        .as_ref()
+        .filter(|_| own.is_some())
+        .map_or_else(Vec::new, |cloud| job.records.computers(cloud));
+    if !list.is_empty() {
+        lines.push(
+            job.say(
+                "연결한 컴퓨터(마지막 동기화 때 기준)",
+                "Connected computers, as of the last sync",
+            )
+            .to_owned(),
+        );
+        lines.extend(computers::lines(job, &list, own.unwrap_or_default()));
+    }
+    let held = cloud
+        .as_ref()
+        .map_or(0, |cloud| job.records.state(cloud).held.len());
+    if held > 0 {
+        lines.push(if ko {
+            format!("- 이 컴퓨터에만 둔 지식: {held}개. 올리려면 `hive knowledge cloud sync --local-only upload`")
+        } else {
+            format!("- Knowledge kept only here: {held}. To send it, run `hive knowledge cloud sync --local-only upload`")
+        });
+    }
     lines.extend(started);
     let data = json!({
         "connected": connection.is_some(),
@@ -396,6 +712,9 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "conflicts": conflicts,
         "plan_allowed_on": connection.as_ref().and_then(|known| known.plan_allowed_on.as_ref()),
         "used_bytes": connection.as_ref().and_then(|known| known.used_bytes),
+        "computer_id": own,
+        "computers": list,
+        "held": held,
     });
     Ok(done(
         STATUS,
@@ -470,11 +789,25 @@ fn synced(
         "Pages skipped because their project folder is not here",
         "skipped",
     );
+    count(
+        report.held.len(),
+        "이 컴퓨터에만 두고 올리지 않은 파일",
+        "Files only this computer has, not sent",
+        "skipped",
+    );
     if items.is_empty() {
         lines.push(
             job.say("바뀐 지식이 없습니다.", "Nothing had changed.")
                 .to_owned(),
         );
+    }
+    if !report.backups.is_empty() {
+        let places = report.backups.join(", ");
+        lines.push(if ko {
+            format!("바꾸거나 지우기 전의 파일을 백업했습니다: {places}")
+        } else {
+            format!("Files were backed up before they changed or went away: {places}")
+        });
     }
     lines.extend(report.notices.iter().cloned());
     changed_paths.extend(report.backups.iter().cloned());
@@ -490,10 +823,24 @@ fn synced(
         "conflicts": report.conflicts,
         "withheld": report.withheld,
         "without_folder": report.without_folder,
+        "held": report.held,
         "notices": report.notices,
         "items": items,
     });
     done(action, code, &lines.join("\n"), changed_paths, data)
+}
+
+/// The message with what moved, for a screen that no notice goes with.
+fn with_items(result: &KnowledgeResult) -> String {
+    let mut text = result.message.clone();
+    let items = result
+        .data
+        .as_ref()
+        .and_then(|data| data["items"].as_array());
+    for item in items.into_iter().flatten() {
+        let _ = write!(text, "\n- {}", item["target"].as_str().unwrap_or_default());
+    }
+    text
 }
 
 fn done(
@@ -552,7 +899,7 @@ fn stopped(action: &'static str, stop: Stop) -> KnowledgeResult {
 pub(crate) fn human(value: &Value, korean: bool) -> Option<String> {
     if !matches!(
         value["action"].as_str(),
-        Some(CONNECT | STATUS | SYNC | DISCONNECT)
+        Some(CONNECT | STATUS | SYNC | DISCONNECT | COMPUTERS)
     ) {
         return None;
     }
@@ -607,6 +954,7 @@ pub(crate) fn setup_offer(
         return None;
     }
     let connected = wiki.cloud.as_ref().map(|cloud| cloud.provider);
+    let other = join_answer(user_root);
     let mut choices = vec![json!({
         "id": "off",
         "recommended": false,
@@ -635,6 +983,12 @@ pub(crate) fn setup_offer(
                 "question_pending": connected.is_none(),
                 "connected": connected.map(CloudProvider::as_str),
                 "choices": choices,
+                "other_computer": {
+                    "question_pending": connected.is_none() && other.is_none(),
+                    "answer": other.map(JoinAnswer::as_str),
+                    "command": "hive setup --join --user-root <home>",
+                    "effect": "use the knowledge another computer already keeps in a cloud; creates no new project",
+                },
             }),
         );
     }
@@ -642,4 +996,24 @@ pub(crate) fn setup_offer(
         InterfaceLanguage::Ko => "지식을 무료 클라우드에도 보관해 여러 컴퓨터에서 쓰려면 `hive knowledge cloud connect --provider neon`을 실행하세요. 선택 사항입니다.",
         InterfaceLanguage::En => "To keep a free cloud copy of your knowledge for several computers, run `hive knowledge cloud connect --provider neon`. This is optional.",
     })
+}
+
+/// The saved answer to the first setup question about other computers.
+pub(crate) fn join_answer(user_root: &Path) -> Option<JoinAnswer> {
+    Records::new(user_root).join_answer()
+}
+
+pub(crate) fn save_join_answer(user_root: &Path, answer: JoinAnswer) -> Result<(), String> {
+    Records::new(user_root)
+        .save_join_answer(answer)
+        .map_err(|error| error.to_string())
+}
+
+/// The answer that setup still has to act on: the user wants the knowledge of another computer
+/// and this one is not connected yet.
+pub(crate) fn pending_join(user_root: &Path) -> Option<JoinAnswer> {
+    let answer = join_answer(user_root).filter(|answer| answer.joins())?;
+    let wiki = crate::user_setup::operational_wiki_preferences(user_root).ok()?;
+    let usable = wiki.enabled && wiki.backend == crate::user_setup::WikiBackend::Markdown;
+    (usable && wiki.cloud.is_none()).then_some(answer)
 }

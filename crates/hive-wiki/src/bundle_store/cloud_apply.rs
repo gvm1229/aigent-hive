@@ -246,7 +246,11 @@ pub fn sync_cloud_local(
 
     let mut writes = writes;
     let new_registry = registry_bytes(&records.registry)?;
-    if !records.added.is_empty() && loaded.bytes.as_deref() != Some(new_registry.as_slice()) {
+    // A new computer has no registry file yet, and the search index needs one.
+    let first_files = loaded.bytes.is_none() && !writes.is_empty();
+    if (!records.added.is_empty() || first_files)
+        && loaded.bytes.as_deref() != Some(new_registry.as_slice())
+    {
         writes.insert(
             0,
             PlannedWrite {

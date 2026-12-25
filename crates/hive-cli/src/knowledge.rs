@@ -3,7 +3,10 @@ mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod cloud;
-pub(crate) use cloud::{human as cloud_human, setup_offer as cloud_offer, CloudProvider};
+pub(crate) use cloud::{
+    human as cloud_human, join_answer, pending_join, save_join_answer, setup_offer as cloud_offer,
+    CloudProvider, JoinAnswer,
+};
 mod host_memory;
 pub(crate) mod index_state;
 mod lifetime;
@@ -105,9 +108,11 @@ USAGE:
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]   (undoes an apply, adopt or rehome)
     hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
     hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
-    hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root <dir>] [--organization <id>] [--project <id>] [--region <region>] [--plan free|pro-spend-cap|team|unknown] [--address always|this-place|seven-days] [--key-file yes] [--confirm <code>] [--output json]   (run it again after each step; the result names the next one)
+    hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root <dir>] [--organization <id>] [--project <id>] [--region <region>] [--plan free|pro-spend-cap|team|unknown] [--address always|this-place|seven-days] [--key-file yes] [--merge cloud|one-by-one] [--confirm <code>] [--output json]   (run it again after each step; the result names the next one)
     hive knowledge cloud status [--user-root <dir>] [--output json]
-    hive knowledge cloud sync [--user-root <dir>] [--address always|this-place|seven-days] [--allow-mass-delete yes] [--output json]
+    hive knowledge cloud sync [--user-root <dir>] [--address always|this-place|seven-days] [--allow-mass-delete yes] [--local-only upload|keep|delete] [--output json]
+    hive knowledge cloud add-computer [--user-root <dir>] [--output json]   (shows what to do on the other computer; holds nothing secret)
+    hive knowledge cloud remove-computer [--user-root <dir>] [--computer <id>] [--confirm <code>] [--key-replaced yes] [--output json]   (ends the access of one other computer)
     hive knowledge cloud disconnect [--user-root <dir>] [--output json]   (removes the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
@@ -267,6 +272,14 @@ pub(crate) fn optimization_offer(user_root: &Path, data: &mut Option<serde_json:
             schedule::setup_offer(user_root),
         );
     }
+}
+
+/// `hive setup --join` (OV170-281): it reports like `hive knowledge cloud connect`.
+pub(crate) fn run_cloud_join(arguments: &[String]) -> ExitCode {
+    let mut result = cloud::run_join(arguments);
+    index_state::annotate(&mut result);
+    emit(&result);
+    ExitCode::from(result.exit_code)
 }
 
 pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {

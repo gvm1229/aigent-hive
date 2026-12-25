@@ -273,3 +273,40 @@ fn the_installed_sql_matches_the_client_limits() {
         assert!(INSTALL_SQL.contains(&text), "{text}");
     }
 }
+
+/// SB-33: the computers travel through functions of their own, and a replaced key gets nothing.
+#[test]
+fn the_list_of_computers_is_read_and_a_replaced_key_is_refused() {
+    let list =
+        r#"[{"computer_id":"computer1","os":"macos","number":1,"last_sync_on":"2026-12-25"}]"#;
+    let refused = || answer("401 Unauthorized", "", r#"{"message":"Invalid API key"}"#);
+    let server = serve(vec![
+        answer("200 OK", "", list),
+        answer("200 OK", "", "true"),
+        answer("200 OK", "", r#"{"knowledge":2,"last_sync_on":null}"#),
+        answer("404 Not Found", "", r#"{"code":"PGRST202"}"#),
+        refused(),
+        refused(),
+        refused(),
+    ]);
+    let mut store = client(&server.base, Duration::from_secs(5));
+    let computers = store.seen("macos", "2026-12-25").unwrap();
+    assert_eq!((computers.len(), computers[0].number), (1, 1));
+    store.forget("computer2").unwrap();
+    let contents = store.contents().unwrap();
+    assert_eq!((contents.knowledge, contents.last_sync_on), (2, None));
+    // Tables from before the list.
+    assert_eq!(store.contents().unwrap_err(), CloudError::NotInstalled);
+    assert_eq!(store.pull(0).unwrap_err(), CloudError::Unauthorized);
+    let late = store.push(&[upload("a", 0)]);
+    assert_eq!(late.unwrap_err(), CloudError::Unauthorized);
+    let seen = store.seen("macos", "2026-12-26");
+    assert_eq!(seen.unwrap_err(), CloudError::Unauthorized);
+    let requests = server.requests.lock().unwrap();
+    assert!(requests[0].starts_with("POST /rest/v1/rpc/hive_seen "));
+    assert!(
+        requests[0].ends_with(r#"{"computer":"computer-1","day":"2026-12-25","system":"macos"}"#)
+    );
+    assert!(requests[1].starts_with("POST /rest/v1/rpc/hive_forget "));
+    assert!(requests[2].starts_with("POST /rest/v1/rpc/hive_survey "));
+}

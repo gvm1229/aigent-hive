@@ -95,6 +95,7 @@ EXPECTED_ACTIONS = {
     "ShowCloudKnowledge",
     "SyncCloudKnowledge",
     "DisconnectCloudKnowledge",
+    "ManageCloudComputers",
     "AuthorizeConfidentialKnowledge",
     "MapKnowledgeCollection",
     "RefreshKnowledge",

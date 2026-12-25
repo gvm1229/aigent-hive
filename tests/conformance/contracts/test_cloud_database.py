@@ -122,6 +122,15 @@ class DatabaseServer(unittest.TestCase):
     def pull(self, since: int = 0) -> list[dict]:
         return json.loads(self.sql(f"set role {self.caller}; select public.hive_pull({since})"))
 
+    def seen(self, computer: str, system: str, day: str) -> list[dict]:
+        return json.loads(self.sql(
+            f"set role {self.caller}; select public.hive_seen('{computer}', '{system}', '{day}')"))
+
+    def forget(self, computer: str) -> bool:
+        # The Neon functions run for the owner here: a computer role may not call this one.
+        role = "" if self.provider == "neon" else f"set role {self.caller}; "
+        return json.loads(self.sql(f"{role}select public.hive_forget('{computer}')"))
+
     def probe(self) -> dict:
         return json.loads(self.sql(f"set role {self.caller}; select public.hive_probe()"))
 
@@ -141,6 +150,31 @@ class SharedChecks:
         probe = self.probe()
         self.assertEqual((probe["schema_version"], probe["min_client_schema"], probe["last_version"]), (1, 1, 4))
         self.assertGreater(probe["database_bytes"], 0)
+
+    def test_the_list_of_computers_and_what_the_owner_sees_before_connecting(self):
+        """SB-30: a person recognizes the right copy by its size and last use."""
+        survey = lambda: json.loads(self.sql("select public.hive_survey()"))  # noqa: E731
+        self.assertEqual(survey(), {"knowledge": 0, "last_sync_on": None})
+        folder = ".hive/portable/collections/user-root"
+        self.push(change(f"{folder}/Claims/a.md"), change(f"{folder}/Wiki/b.md"), change(f"{folder}/collection.json"),
+                  change(f"{folder}/Claims/c.md"))
+        self.push(change(f"{folder}/Claims/c.md", 4, "", deleted=True))
+        self.seen("abcd1234", "windows", "2026-12-24")
+        self.seen("efgh5678", "linux", "2026-12-25")
+        self.assertEqual(survey(), {"knowledge": 2, "last_sync_on": "2026-12-25"})
+        for computer, system, day in (("a'b", "linux", "2026-12-25"), ("abcd1234", "My-PC", "2026-12-25"),
+                                      ("abcd1234", "linux", "today")):
+            done = self.run_sql(f"set role {self.caller}; select public.hive_seen("
+                                f"{quoted(computer)}, {quoted(system)}, {quoted(day)})")
+            self.assertIn("violates check constraint", done.stderr)
+
+    def test_tables_from_before_the_list_are_brought_up_to_date(self):
+        self.push(change("a"))
+        self.sql("drop function public.hive_survey(), public.hive_seen(text, text, text), public.hive_forget(text); "
+                 "drop table public.hive_computers; alter table public.hive_state drop column computers")
+        self.install()
+        self.assertEqual(self.pull()[0]["path"], "a")
+        self.assertEqual(self.seen("abcd1234", "windows", "2026-12-25")[0]["number"], 1)
 
     def test_a_missing_base_version_never_overwrites(self):
         self.push(change("a"))
@@ -219,7 +253,10 @@ class SupabaseDatabase(SharedChecks, DatabaseServer):
         self.push(change("a"))
         statements = ["select * from public.hive_items", "select * from public.hive_state",
                       "delete from public.hive_items", "select public.hive_probe()",
-                      "select public.hive_pull(0)", "select public.hive_push('[]')"]
+                      "select public.hive_pull(0)", "select public.hive_push('[]')",
+                      "select * from public.hive_computers", "select public.hive_survey()",
+                      "select public.hive_seen('abcd1234', 'windows', '2026-12-25')",
+                      "select public.hive_forget('abcd1234')"]
         for role in ("anon", "authenticated"):
             for statement in statements:
                 done = self.run_sql(f"set role {role}; {statement}")
@@ -244,12 +281,13 @@ class NeonDatabase(SharedChecks, DatabaseServer):
         self.push(change("a"))
         for statement in ("select * from public.hive_items", "delete from public.hive_items",
                           "select * from public.hive_state", "update public.hive_state set last_version = 0",
+                          "select * from public.hive_computers", "select public.hive_forget('abcd1234')",
                           "truncate public.hive_items", "create table public.x (i int)", "create role evil"):
             done = self.run_sql(f"set role {self.caller}; {statement}")
             self.assertIn("permission denied", done.stderr, statement)
         # A role outside the group gets nothing, not even the functions.
         self.sql("create role outsider nologin")
-        for statement in ("select public.hive_probe()", "select public.hive_pull(0)", "select public.hive_push('[]')"):
+        for statement in ("select public.hive_seen('abcd1234', 'windows', '2026-12-25')", "select public.hive_probe()", "select public.hive_pull(0)", "select public.hive_push('[]')"):
             done = self.run_sql(f"set role outsider; {statement}")
             self.assertIn("permission denied", done.stderr, statement)
 
@@ -276,6 +314,10 @@ class SameResults(DatabaseServer):
                         answer = store.push(*step["push"])
                     elif "pull" in step:
                         answer = store.pull(step["pull"])
+                    elif "seen" in step:
+                        answer = store.seen(*step["seen"])
+                    elif "forget" in step:
+                        answer = store.forget(step["forget"])
                     else:
                         answer = store.probe()
                         self.assertGreater(answer.pop("database_bytes"), 0)
