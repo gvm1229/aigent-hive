@@ -1769,17 +1769,13 @@ class Phase4Contracts(unittest.TestCase):
                 after = snapshot_tree(target)
                 for path, value in before.items():
                     self.assertEqual(after[path], value)
-                # Only the one-use authorization and the record of the shown warning are new.
-                for path in after.keys() - before.keys():
-                    self.assertTrue(
-                        path.startswith(
-                            (
-                                ".hive/runtime/usage-notices",
-                                ".hive/runtime/dispatch-authorizations",
-                            )
-                        ),
-                        path,
-                    )
+                # New are only the shown warning, the one-use permit and the authorization.
+                allowed = tuple(
+                    f".hive/runtime/{name}"
+                    for name in ("usage-notices", "usage-permits", "dispatch-authorizations")
+                )
+                added = after.keys() - before.keys()
+                self.assertEqual([p for p in sorted(added) if not p.startswith(allowed)], [])
 
     def test_claude_automatic_resume_allowlisted_errors_fallback_once(
         self,
