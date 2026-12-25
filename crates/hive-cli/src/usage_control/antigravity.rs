@@ -368,9 +368,19 @@ fn record_tool_reading(arguments: &CaptureArguments, input: &Input) -> Option<Pa
         .or_else(|| crate::user_install::resolve_user_root_path().ok())?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     if supported_version(&input.version) {
-        if let Some(reading) =
+        if let Some(mut reading) =
             crate::usage_tools::reading::from_antigravity_quota(&input.quota, now.as_secs())
+                .filter(|_| super::host_selected(Some(&root), "antigravity"))
         {
+            // The payload names no measuring time and no API time (OV170-332).
+            reading.observed_at_unix_seconds = crate::usage_tools::measured::observed_at(
+                &root,
+                "antigravity",
+                &input.conversation_id,
+                crate::usage_tools::measured::SessionClock::default(),
+                &reading.limits,
+                u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
+            );
             crate::usage_tools::record_reading_and_notify(&root, &reading);
         }
     }

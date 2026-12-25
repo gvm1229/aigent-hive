@@ -27,9 +27,9 @@ const DISCONNECT: &str = "DisconnectCloudKnowledge";
 const CONFLICTS: &str = "ShowCloudConflicts";
 const RESOLVE: &str = "ResolveCloudConflict";
 const AUTO: &str = "SetCloudAutoSync";
-/// A running sync mostly ends within seconds; a command of the user waits that long for it.
-const LOCK_TRIES: usize = 20;
-const LOCK_PAUSE: Duration = Duration::from_millis(500);
+/// How long a command of the user waits for another one. A sync in the background mostly ends
+/// within seconds. Tests hold the lock on purpose and need not wait that long.
+const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 pub(crate) fn run(arguments: &[String]) -> KnowledgeResult {
     let action = match arguments.first().map(String::as_str) {
@@ -182,15 +182,7 @@ fn locked<T>(
     job: &mut Job<'_>,
     work: impl FnOnce(&mut Job<'_>) -> Result<T, Stop>,
 ) -> Result<T, Stop> {
-    let mut lock = job.records.lock()?;
-    for _ in 0..LOCK_TRIES {
-        if lock.is_some() {
-            break;
-        }
-        job.world.wait(LOCK_PAUSE);
-        lock = job.records.lock()?;
-    }
-    let Some(_lock) = lock else {
+    let Some(_lock) = job.records.lock_within(LOCK_WAIT)? else {
         return Err(Stop::Failed {
             code: "hive.cloud-busy",
             text: job

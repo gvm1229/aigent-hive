@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const FOLDER: &str = ".hive/runtime/cloud";
 const CONNECTION: &str = "connection.json";
@@ -167,6 +168,21 @@ impl Problem {
     }
 }
 
+/// The right to work with the cloud, given back on drop.
+///
+/// Closing the file is not enough: a program that another thread starts at that moment holds a
+/// copy of the open file until it runs, and on Linux and macOS the copy keeps the lock. Unlocking
+/// releases it for every copy.
+#[derive(Debug)]
+pub(super) struct WorkLock(fs::File);
+
+impl Drop for WorkLock {
+    fn drop(&mut self) {
+        // The system releases the lock when the last copy closes.
+        let _ = self.0.unlock();
+    }
+}
+
 /// The files of one user root.
 #[derive(Clone, Debug)]
 pub(super) struct Records {
@@ -182,7 +198,7 @@ impl Records {
 
     /// Held for a whole command, so two sessions never connect or sync at once. `None` when
     /// another command holds it. The system releases it when the process ends.
-    pub(super) fn lock(&self) -> Result<Option<fs::File>, WikiError> {
+    pub(super) fn lock(&self) -> Result<Option<WorkLock>, WikiError> {
         let problem = |error: std::io::Error| WikiError::Io(format!("cloud lock: {error}"));
         fs::create_dir_all(&self.folder).map_err(problem)?;
         let file = fs::OpenOptions::new()
@@ -192,9 +208,21 @@ impl Records {
             .open(self.folder.join(LOCK))
             .map_err(problem)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(WorkLock(file))),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(error)) => Err(problem(error)),
+        }
+    }
+
+    /// Like `lock`, but waits up to `limit` for a command that is about to finish.
+    pub(super) fn lock_within(&self, limit: Duration) -> Result<Option<WorkLock>, WikiError> {
+        let started = Instant::now();
+        loop {
+            let lock = self.lock()?;
+            if lock.is_some() || started.elapsed() >= limit {
+                return Ok(lock);
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -310,5 +338,48 @@ impl Records {
         self.remove(STATE)?;
         self.remove(CONNECTING)?;
         self.remove(CONNECTION)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finished_command_releases_the_lock_even_while_a_copy_of_the_file_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let records = Records::new(root.path());
+        let lock = records.lock().unwrap().unwrap();
+        // What a program started by another thread holds for a moment (OV170-331).
+        let copy = lock.0.try_clone().unwrap();
+        assert!(records.lock().unwrap().is_none());
+        drop(lock);
+        assert!(records.lock().unwrap().is_some());
+        drop(copy);
+    }
+
+    #[test]
+    fn a_waiting_command_starts_when_the_other_one_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let records = Records::new(root.path());
+        let lock = records.lock().unwrap().unwrap();
+        assert!(records.lock_within(Duration::ZERO).unwrap().is_none());
+        let waiting = records.clone();
+        let other = std::thread::spawn(move || {
+            waiting
+                .lock_within(Duration::from_mins(1))
+                .unwrap()
+                .is_some()
+        });
+        drop(lock);
+        assert!(other.join().unwrap());
+    }
+
+    #[test]
+    fn two_user_roots_never_wait_for_each_other() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let first = Records::new(one.path()).lock().unwrap();
+        let second = Records::new(two.path()).lock().unwrap();
+        assert!(first.is_some() && second.is_some());
     }
 }
