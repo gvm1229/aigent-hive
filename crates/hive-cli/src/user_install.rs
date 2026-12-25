@@ -6,6 +6,7 @@ mod index_removal;
 mod monitor_claim_retirement;
 pub(crate) mod pending_host;
 mod uninstall;
+pub(crate) mod user_edits;
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::usage::{CommandOutput, CommandRunner, QualifiedExecutable, SystemCommandRunner};
 use cap_fs_ext::{DirExt, OpenOptionsFollowExt};
@@ -379,6 +380,25 @@ const ROOT_SUPPRESSION: &[u8] =
     include_bytes!("../../../harness/template/.hive/knowledge/suppression.yml");
 const ROOT_DISCORD_USAGE_GUIDE: &[u8] =
     include_bytes!("../../../harness/template/.hive/guides/discord-usage-notifications.html");
+/// Digests of every published edition of the Discord guide, oldest first; the last one is the
+/// current page (OV170-308). An update replaces a guide only when its bytes are one of these, so
+/// a guide the user edited stays. Append the new digest when the page changes; never remove one.
+const PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS: &[&str] = &[
+    // 0.9.0-test.7 to 0.17.0-test.4, 0.16.1 included.
+    "sha256:31084e4708f5e6fd47f9148ce0333fd137b1b66a37bfaa665996b4a8f84b51e5",
+    // 0.17.0-test.5
+    "sha256:8c84a130e3d1e480ba2e0b151439cf3795f08580b9d4880a0bc836fcddc543c0",
+    // 0.17.0-test.10
+    "sha256:bb1b1b3e1f56b41ab95ec72b845b19207c789cd148dd5c7f75a681bf23e8b0b3",
+    // 0.17.0-test.11
+    "sha256:b7fc4cc7198720dafa4ff66a1a66301d76bc891b24e20cc72c3350eae97496ce",
+    // 0.17.0-test.19
+    "sha256:17ccb1f2f09d0e622102ff63d976058488788d5c337f8356848ba4698222c30a",
+    // 0.17.0-test.21
+    "sha256:2638edc790fbe53f39e8a68779599e1ee021d9664153539aba2691a8c346f25c",
+    // 0.17.0-test.29
+    "sha256:3c896ba5e4b273ac4bc924dd6bb93bcf081f302149c298cf39147536bb8cbdf0",
+];
 const USER_070_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -517,6 +537,7 @@ struct RegularTree {
 }
 
 struct UserPlan {
+    user_edits: Vec<user_edits::Observed>,
     deferred_projection: crate::user_setup::AppliedProjection,
     files: BTreeMap<PathBuf, PlannedFile>,
     retired_files: BTreeMap<PathBuf, RetiredFile>,
@@ -2424,6 +2445,10 @@ pub(crate) fn saved_projection_scope(
         };
         match authenticate_saved_projection_host(&arguments, &manifest) {
             Ok(()) => hosts.push(host.as_str().to_owned()),
+            // OV170-309: files the user changed are listed and kept by the update completion.
+            Err(_) if user_edits::has_drift(&root_cap, &manifest) => {
+                hosts.push(host.as_str().to_owned());
+            }
             Err(error) => rejected.push(format!("{}: {}", host.as_str(), error.message())),
         }
     }
@@ -3688,6 +3713,7 @@ fn execute_apply(
                 primary,
             )
         })?;
+    user_edits::record_installed(&arguments.root_cap, arguments.host, &refreshed.user_edits)?;
     pending_host::record_package(&arguments.root_cap, arguments.host.as_str());
     refreshed.changed_paths = applied_changed_paths;
     refreshed.changed_paths.extend(projection.changed_paths);
@@ -3801,6 +3827,8 @@ struct DesiredUserFiles {
     files: BTreeMap<PathBuf, PlannedFile>,
     guidance_relative: PathBuf,
     marketplace_root: Option<PathBuf>,
+    /// Files the user changed, already in `files` where they can stay (OV170-309).
+    user_edits: Vec<user_edits::Observed>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -4000,10 +4028,17 @@ fn build_desired_user_files(
             Some(plugin_relative)
         }
     };
+    let user_edits = user_edits::overlay(
+        &arguments.root_cap,
+        arguments.host,
+        &selected_skills,
+        &mut files,
+    );
     Ok(DesiredUserFiles {
         files,
         guidance_relative,
         marketplace_root,
+        user_edits,
     })
 }
 
@@ -4070,6 +4105,7 @@ fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, I
         mut files,
         guidance_relative,
         marketplace_root,
+        user_edits,
     } = build_desired_user_files(arguments, operational)?;
     let owns_setup_review = prior_manifest.as_ref().is_some_and(|manifest| {
         manifest.entries.iter().any(|entry| {
@@ -4183,6 +4219,7 @@ fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, I
     changed_paths.sort();
     changed_paths.dedup();
     Ok(UserPlan {
+        user_edits,
         deferred_projection,
         files,
         retired_files,
@@ -4938,19 +4975,23 @@ fn seed_root_knowledge(
     root: &Dir,
     files: &mut BTreeMap<PathBuf, PlannedFile>,
 ) -> Result<(), InstallError> {
-    for (relative, seed) in [
-        (".hive/knowledge/Raw/README.md", ROOT_RAW_README),
-        (".hive/knowledge/Schema/schema.md", ROOT_SCHEMA),
-        (".hive/knowledge/Wiki/index.md", ROOT_WIKI_INDEX),
-        (".hive/knowledge/Wiki/log.md", ROOT_WIKI_LOG),
-        (".hive/knowledge/suppression.yml", ROOT_SUPPRESSION),
+    // The knowledge files are the user's once written. The guide is Hive's page: its published
+    // editions are replaced, and only an edited copy is the user's.
+    for (relative, seed, replaceable) in [
+        (".hive/knowledge/Raw/README.md", ROOT_RAW_README, &[][..]),
+        (".hive/knowledge/Schema/schema.md", ROOT_SCHEMA, &[]),
+        (".hive/knowledge/Wiki/index.md", ROOT_WIKI_INDEX, &[]),
+        (".hive/knowledge/Wiki/log.md", ROOT_WIKI_LOG, &[]),
+        (".hive/knowledge/suppression.yml", ROOT_SUPPRESSION, &[]),
         (
             ".hive/guides/discord-usage-notifications.html",
             ROOT_DISCORD_USAGE_GUIDE,
+            PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS,
         ),
     ] {
         let relative = PathBuf::from(relative);
         let bytes = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?
+            .filter(|bytes| !replaceable.contains(&sha256_digest(bytes).as_str()))
             .unwrap_or_else(|| seed.to_vec());
         files.insert(
             relative,
@@ -6839,17 +6880,13 @@ fn ensure_no_open_transaction(
 }
 
 fn has_open_transaction(arguments: &UserArguments) -> Result<bool, InstallError> {
-    settle_transaction_record_claim(
-        &arguments.root_cap,
-        &transaction_journal_relative(arguments.host),
-        TransactionRecord::Journal,
-    )?;
-    read_optional_regular(
-        &arguments.root_cap,
-        &transaction_journal_relative(arguments.host),
-        MAX_USER_FILE_BYTES,
-    )
-    .map(|journal| journal.is_some())
+    has_open_transaction_at(&arguments.root_cap, arguments.host)
+}
+
+fn has_open_transaction_at(root: &Dir, host: UserHost) -> Result<bool, InstallError> {
+    let journal = transaction_journal_relative(host);
+    settle_transaction_record_claim(root, &journal, TransactionRecord::Journal)?;
+    read_optional_regular(root, &journal, MAX_USER_FILE_BYTES).map(|journal| journal.is_some())
 }
 
 fn has_recoverable_dangling_codex_marketplace(
@@ -11473,8 +11510,16 @@ mod tests {
             .find(|entry| is_managed_ownership(&entry.ownership))
             .expect("managed entry");
         fs::write(temporary.path().join(&protected.path), b"tampered\n").expect("tamper");
-        let error = authenticated_saved_projection_hosts(temporary.path()).expect_err("tamper");
-        assert!(error.contains("not an authenticated current product file"));
+        // OV170-309: a changed file stays in scope only while the record itself is intact.
+        assert_eq!(
+            authenticated_saved_projection_hosts(temporary.path()).expect("user edit"),
+            ["codex"]
+        );
+        let mut forged = manifest;
+        forged.plan_digest = sha256_digest(b"forged");
+        fs::write(&manifest_path, json_line(&forged).expect("JSON")).expect("forged manifest");
+        let error = authenticated_saved_projection_hosts(temporary.path()).expect_err("forged");
+        assert!(error.contains("not internally reproducible"), "{error}");
 
         fs::write(&manifest_path, b"not JSON\n").expect("malformed manifest");
         let error = authenticated_saved_projection_hosts(temporary.path()).expect_err("malformed");
@@ -11529,7 +11574,11 @@ mod tests {
             .find(|entry| is_managed_ownership(&entry.ownership))
             .expect("managed entry");
         fs::write(temporary.path().join(&protected.path), b"tampered\n").expect("tamper");
-        assert!(authenticated_saved_projection_hosts(temporary.path()).is_err());
+        // OV170-309: the update completion saves the user's change, so the host stays in scope.
+        assert_eq!(
+            authenticated_saved_projection_hosts(temporary.path()).expect("user edit"),
+            ["codex"]
+        );
     }
 
     struct ClaudeRefusingRunner<'a> {
@@ -12351,6 +12400,7 @@ mod tests {
                 language: WikiLanguage::Both,
                 backend: WikiBackend::Markdown,
                 notion: None,
+                cloud: None,
             },
             profile: UserProfile {
                 contexts: vec!["web-developer".to_owned()],
@@ -13916,27 +13966,96 @@ mod tests {
 
     #[test]
     fn prior_0_15_3_user_install_updates_without_reinstall() {
-        prior_published_user_install_updates_without_reinstall("0.15.3");
+        prior_published_user_install_updates_without_reinstall("0.15.3", |_| {});
     }
 
     #[test]
     fn prior_0_16_0_user_install_updates_without_reinstall() {
         // Every published stable needs its frozen Claude marketplace digest, or updating a real
         // installation of it fails authentication (found on the maintainer PC with 0.16.1-test.1).
-        prior_published_user_install_updates_without_reinstall("0.16.0");
+        prior_published_user_install_updates_without_reinstall("0.16.0", |_| {});
     }
 
     #[test]
     fn prior_0_16_1_user_install_updates_without_reinstall() {
-        prior_published_user_install_updates_without_reinstall("0.16.1");
+        prior_published_user_install_updates_without_reinstall("0.16.1", |_| {});
     }
 
-    fn prior_published_user_install_updates_without_reinstall(version: &str) {
+    const DISCORD_GUIDE: &str = ".hive/guides/discord-usage-notifications.html";
+    const DISCORD_GUIDE_0_16_1: &[u8] = include_bytes!(
+        "../../../tests/fixtures/user-predecessors/0.16.1/discord-usage-notifications.html"
+    );
+
+    fn guide_after_update_from_0_16_1(guide: &[u8]) -> (tempfile::TempDir, Vec<u8>) {
+        let root = prior_published_user_install_updates_without_reinstall("0.16.1", |root| {
+            let path = root.join(DISCORD_GUIDE);
+            fs::create_dir_all(path.parent().expect("guides folder")).expect("guides folder");
+            fs::write(path, guide).expect("installed guide");
+        });
+        let updated = fs::read(root.path().join(DISCORD_GUIDE)).expect("updated guide");
+        (root, updated)
+    }
+
+    #[test]
+    fn an_update_replaces_the_published_discord_guide_and_backs_it_up() {
+        // OV170-308: the guide 0.16.1 shipped stayed after the update to 0.17.0-test.29.
+        assert_eq!(
+            sha256_digest(DISCORD_GUIDE_0_16_1),
+            PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS[0]
+        );
+        let (root, updated) = guide_after_update_from_0_16_1(DISCORD_GUIDE_0_16_1);
+        assert_eq!(updated, ROOT_DISCORD_USAGE_GUIDE);
+        let backups = backup::tree_files(
+            &open_user_root(&root.path().canonicalize().expect("user root")).expect("user root"),
+            Path::new(".hive/backups"),
+        )
+        .expect("backups");
+        assert!(backups.iter().any(|path| {
+            path.ends_with(DISCORD_GUIDE)
+                && fs::read(root.path().join(path)).expect("backup") == DISCORD_GUIDE_0_16_1
+        }));
+    }
+
+    #[test]
+    fn an_update_keeps_a_discord_guide_the_user_edited() {
+        let mut edited = DISCORD_GUIDE_0_16_1.to_vec();
+        edited.extend_from_slice(b"<!-- my channel: #alerts -->\n");
+        assert_eq!(guide_after_update_from_0_16_1(&edited).1, edited);
+    }
+
+    #[test]
+    fn a_changed_seed_file_names_its_published_editions() {
+        // Changing the guide without appending its digest would freeze it on updated installs.
+        assert_eq!(
+            PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS.last().copied(),
+            Some(sha256_digest(ROOT_DISCORD_USAGE_GUIDE).as_str())
+        );
+        // An update never replaces these, and every release since 0.7.0 wrote the same bytes.
+        // Before changing one, decide how existing installs receive the change.
+        for (seed, digest) in [
+            (ROOT_RAW_README, USER_070_CODEX_ONBOARDING_RAW_README_DIGEST),
+            (ROOT_SCHEMA, USER_070_CODEX_ONBOARDING_SCHEMA_DIGEST),
+            (ROOT_WIKI_INDEX, USER_070_CODEX_ONBOARDING_WIKI_INDEX_DIGEST),
+            (ROOT_WIKI_LOG, USER_070_CODEX_ONBOARDING_WIKI_LOG_DIGEST),
+            (
+                ROOT_SUPPRESSION,
+                USER_070_CODEX_ONBOARDING_SUPPRESSION_DIGEST,
+            ),
+        ] {
+            assert_eq!(sha256_digest(seed), digest);
+        }
+    }
+
+    fn prior_published_user_install_updates_without_reinstall(
+        version: &str,
+        prepare: impl Fn(&Path),
+    ) -> tempfile::TempDir {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex", "claude", "antigravity"]);
         for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
             seed_historical_09x_user_install(temporary.path(), version, host);
         }
+        prepare(temporary.path());
 
         let manifest_path = temporary.path().join(".hive/install/claude.json");
         let mut manifest: UserOwnershipManifest =
@@ -14003,6 +14122,249 @@ mod tests {
             &AntigravityRunner::new(temporary.path()),
         )
         .expect("prior Antigravity projection updates without reinstall");
+        temporary
+    }
+
+    fn plugin_file(host: UserHost, relative: &str) -> String {
+        match host {
+            UserHost::Antigravity => format!("{ANTIGRAVITY_SOURCE_RELATIVE}/{relative}"),
+            _ => format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/{relative}",
+                host.as_str()
+            ),
+        }
+    }
+
+    fn append(path: &Path, line: &str) -> Vec<u8> {
+        let mut bytes = fs::read(path).expect("installed file");
+        bytes.extend_from_slice(format!("{line}\n").as_bytes());
+        fs::write(path, &bytes).expect("user edit");
+        bytes
+    }
+
+    fn copy_of(home: &Path, bytes: &[u8]) -> PathBuf {
+        let digest = sha256_digest(bytes);
+        let name = format!("{}-SKILL.md", &digest["sha256:".len()..][..16]);
+        home.join(".hive/backups/user-edits").join(name)
+    }
+
+    fn update_every_host(root: &Path) {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            execute(
+                UserOperation::Update,
+                &args(root, host, UserMode::Apply),
+                &StatefulHostRunner::new(root, HostSabotage::None),
+            )
+            .unwrap_or_else(|error| panic!("{host:?}: {}", error.message()));
+        }
+        execute(
+            UserOperation::Update,
+            &args(root, UserHost::Antigravity, UserMode::Apply),
+            &AntigravityRunner::new(root),
+        )
+        .unwrap_or_else(|error| panic!("Antigravity: {}", error.message()));
+    }
+
+    fn installed_0_16_1_everywhere() -> tempfile::TempDir {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude", "antigravity"]);
+        for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+        }
+        temporary
+    }
+
+    /// OV170-309: one Skill of every host was changed. The update finishes for every host, the
+    /// user's bytes stay where they are and the files are listed as waiting.
+    fn update_after_user_edits(keep_originals: bool) {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let hosts = [UserHost::Codex, UserHost::Claude, UserHost::Antigravity];
+        let relative = "skills/product-update/SKILL.md";
+        let skill = |host: UserHost| home.join(plugin_file(host, relative));
+        let originals = hosts.map(|host| fs::read(skill(host)).expect("installed Skill"));
+        if keep_originals {
+            // The copy Claude Code made for itself when Hive registered the plugin.
+            for (host, bytes) in hosts.iter().zip(&originals) {
+                let cache = home.join(format!(
+                    ".claude/plugins/cache/aigent-hive/aigent-hive/{}/skills/product-update",
+                    host.as_str()
+                ));
+                fs::create_dir_all(&cache).expect("host cache");
+                fs::write(cache.join("SKILL.md"), bytes).expect("host copy");
+            }
+        }
+        let edited =
+            hosts.map(|host| append(&skill(host), &format!("my line for {}", host.as_str())));
+        assert_eq!(
+            authenticated_saved_projection_hosts(home).expect("hosts stay in scope"),
+            ["codex", "claude", "antigravity"]
+        );
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("settle");
+        let listed = user_edits::report(&root).expect("listed changes");
+        // An interrupted update runs this step again.
+        user_edits::settle(home, &root).expect("settle again");
+        assert_eq!(user_edits::report(&root), Some(listed));
+
+        // The second round stands for the next `hive update`.
+        for _ in 0..2 {
+            update_every_host(home);
+            user_edits::settle(home, &root).expect("settle after the update");
+            assert_eq!(
+                authenticated_saved_projection_hosts(home).expect("current hosts"),
+                ["codex", "claude", "antigravity"]
+            );
+            let listed = user_edits::report(&root).expect("waiting changes");
+            assert_eq!(
+                (&listed["count"], &listed["replaced"]),
+                (&json!(3), &json!(0))
+            );
+            for (host, bytes) in hosts.iter().zip(&edited) {
+                assert_eq!(&fs::read(skill(*host)).expect("kept Skill"), bytes);
+                let manifest: UserOwnershipManifest = serde_json::from_slice(
+                    &fs::read(home.join(format!(".hive/install/{}.json", host.as_str())))
+                        .expect("manifest"),
+                )
+                .expect("manifest JSON");
+                assert_eq!(manifest.product_version, env!("CARGO_PKG_VERSION"));
+                assert!(!user_edits::has_drift(&root, &manifest), "{host:?}");
+                assert!(listed["files"]
+                    .as_array()
+                    .expect("files")
+                    .iter()
+                    .any(|file| file["host"] == host.as_str()
+                        && file["path"] == plugin_file(*host, relative)));
+                assert_eq!(&fs::read(copy_of(home, bytes)).expect("copy"), bytes);
+            }
+        }
+        for bytes in &originals {
+            assert!(copy_of(home, bytes).is_file() || !keep_originals);
+        }
+    }
+
+    #[test]
+    fn an_update_keeps_user_edits_in_place_and_finishes_every_host() {
+        update_after_user_edits(true);
+    }
+
+    #[test]
+    fn an_update_finishes_every_host_when_no_original_copy_exists() {
+        update_after_user_edits(false);
+    }
+
+    /// A change to a file whose Hive content stays the same needs no merge.
+    #[test]
+    fn a_change_stays_unlisted_while_hive_ships_the_same_content() {
+        let temporary = tempdir().expect("tempdir");
+        let home = temporary.path();
+        write_operational_setup(home, &["claude"]);
+        let runner = StatefulHostRunner::new(home, HostSabotage::None);
+        let update = |operation| {
+            execute(
+                operation,
+                &args(home, UserHost::Claude, UserMode::Apply),
+                &runner,
+            )
+            .expect("apply");
+        };
+        update(UserOperation::Install);
+        let skill = home.join(plugin_file(
+            UserHost::Claude,
+            "skills/product-update/SKILL.md",
+        ));
+        let original = fs::read(&skill).expect("Skill");
+        let root = open_user_root(home).expect("root");
+        for line in ["first", "second"] {
+            let edited = append(&skill, line);
+            user_edits::settle(home, &root).expect("settle");
+            update(UserOperation::Update);
+            assert_eq!(fs::read(&skill).expect("kept"), edited);
+            assert_eq!(user_edits::report(&root), None);
+        }
+        // Deleting the changed file, or putting Hive's bytes back, ends the change.
+        fs::remove_file(&skill).expect("deletion");
+        user_edits::settle(home, &root).expect("settle");
+        update(UserOperation::Update);
+        assert_eq!(fs::read(&skill).expect("Hive's file"), original);
+        append(&skill, "third");
+        user_edits::settle(home, &root).expect("settle");
+        fs::write(&skill, &original).expect("reverted");
+        user_edits::settle(home, &root).expect("settle");
+        update(UserOperation::Update);
+        assert_eq!(fs::read(&skill).expect("Hive's file"), original);
+        let record =
+            fs::read_to_string(home.join(".hive/backups/user-edits/record.json")).expect("record");
+        assert!(!record.contains("SKILL.md"), "{record}");
+    }
+
+    /// The host checks a plugin manifest's version, so Hive's own file is installed there. A
+    /// Skill this Hive dropped stays with the user's change.
+    #[test]
+    fn a_changed_manifest_is_replaced_and_a_changed_retired_skill_stays() {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let manifest = home.join(plugin_file(UserHost::Claude, ".claude-plugin/plugin.json"));
+        let mine = append(&manifest, " ");
+        let retired = home.join(plugin_file(UserHost::Codex, "skills/usage-guard/SKILL.md"));
+        let kept = append(&retired, "my line");
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("settle");
+        update_every_host(home);
+        assert_ne!(fs::read(&manifest).expect("manifest"), mine);
+        assert_eq!(fs::read(&retired).expect("retired Skill"), kept);
+        let listed = user_edits::report(&root).expect("listed");
+        assert_eq!(
+            (&listed["count"], &listed["replaced"]),
+            (&json!(2), &json!(1))
+        );
+        update_every_host(home);
+        assert_eq!(fs::read(&retired).expect("retired Skill"), kept);
+    }
+
+    /// Antigravity loads its own copy of the plugin, so a user may change that one.
+    #[test]
+    fn a_change_in_the_copy_antigravity_loads_is_kept() {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        update_every_host(home);
+        let relative = "skills/product-update/SKILL.md";
+        let stage = home.join(ANTIGRAVITY_STAGE_RELATIVE).join(relative);
+        let edited = append(&stage, "my line");
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("settle");
+        update_every_host(home);
+        assert_eq!(fs::read(&stage).expect("loaded copy"), edited);
+        assert_eq!(
+            fs::read(home.join(plugin_file(UserHost::Antigravity, relative))).expect("source"),
+            edited
+        );
+        // Hive ships the same content as before, so nothing waits.
+        assert_eq!(user_edits::report(&root), None);
+    }
+
+    #[test]
+    fn a_deleted_hive_file_is_installed_again_without_a_saved_change() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            write_operational_setup(temporary.path(), &[host.as_str()]);
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let skill = temporary.path().join(format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/skills/product-update/SKILL.md",
+                host.as_str()
+            ));
+            fs::remove_file(&skill).expect("user deletion");
+            let root = open_user_root(temporary.path()).expect("root");
+            user_edits::settle(temporary.path(), &root).expect("settle");
+            assert_eq!(user_edits::report(&root), None);
+            execute(
+                UserOperation::Update,
+                &args(temporary.path(), host, UserMode::Apply),
+                &StatefulHostRunner::new(temporary.path(), HostSabotage::None),
+            )
+            .expect("update after a deletion");
+            assert!(skill.is_file());
+        }
     }
 
     #[test]

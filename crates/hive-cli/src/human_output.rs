@@ -138,6 +138,9 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
             return text;
         }
     }
+    if let Some(text) = crate::knowledge::cloud_human(value, korean) {
+        return text;
+    }
     if failed {
         let failure = failure(value, language, &ko, family);
         // A claim refused right after overclock ended names the limit it returned to (OV170-197).

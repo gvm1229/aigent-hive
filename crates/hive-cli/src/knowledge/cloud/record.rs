@@ -1,0 +1,238 @@
+//! What this computer remembers about its cloud connection (OV170-274).
+//!
+//! `connecting.json` holds the steps of a connection in progress, so `connect` goes on where it
+//! stopped. `connection.json` holds the finished one and `state.json` the last comparison.
+//! None of them holds a key, a password or the name of this computer.
+
+use super::cost::CloudProvider;
+use crate::knowledge::optimize_apply::write_json;
+use crate::user_setup::CloudWikiPreferences;
+use hive_wiki::cloud_sync::CloudState;
+use hive_wiki::WikiError;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+const FOLDER: &str = ".hive/runtime/cloud";
+const CONNECTION: &str = "connection.json";
+const CONNECTING: &str = "connecting.json";
+const STATE: &str = "state.json";
+const LOCK: &str = "work.lock";
+const SCHEMA_VERSION: u32 = 1;
+
+/// What the user read on the Supabase organization page. The Supabase CLI does not tell.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum PlanPage {
+    Free,
+    ProSpendCap,
+    /// Team or Enterprise.
+    Team,
+    Unknown,
+}
+
+/// The user's answer about MongoDB's list of internet addresses.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum AddressAnswer {
+    /// Hive may add the address of this computer whenever it changes.
+    Always,
+    ThisPlace,
+    SevenDays,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Connection {
+    pub(super) schema_version: u32,
+    pub(super) provider: CloudProvider,
+    /// Random; names the database user of this computer.
+    pub(super) computer_id: String,
+    #[serde(default)]
+    pub(super) organization: Option<String>,
+    #[serde(default)]
+    pub(super) region: Option<String>,
+    /// The project in the cloud, once it is known.
+    #[serde(default)]
+    pub(super) project: Option<String>,
+    /// The user saw the confirmation screen and agreed.
+    #[serde(default)]
+    pub(super) confirmed: bool,
+    /// Hive asked the service to create the project, or the user chose an existing one, so
+    /// Hive may install its tables there.
+    #[serde(default)]
+    pub(super) own_project: bool,
+    #[serde(default)]
+    pub(super) plan_page: Option<PlanPage>,
+    #[serde(default)]
+    pub(super) address: Option<AddressAnswer>,
+    /// The user agreed to a key file on a Linux computer without a credential store.
+    #[serde(default)]
+    pub(super) key_file: bool,
+    /// Last day the plan was looked up, whatever the answer.
+    #[serde(default)]
+    pub(super) plan_checked_on: Option<String>,
+    /// Last day the plan allowed sync.
+    #[serde(default)]
+    pub(super) plan_allowed_on: Option<String>,
+    #[serde(default)]
+    pub(super) last_sync_on: Option<String>,
+    /// Changes that could not be sent in the last run.
+    #[serde(default)]
+    pub(super) waiting: usize,
+    #[serde(default)]
+    pub(super) used_bytes: Option<u64>,
+}
+
+impl Connection {
+    pub(super) fn new(provider: CloudProvider) -> Result<Self, WikiError> {
+        let mut random = [0_u8; 8];
+        getrandom::fill(&mut random)
+            .map_err(|_| WikiError::Io("cannot create a random identifier".to_owned()))?;
+        let computer_id = random.iter().fold(String::new(), |mut text, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(text, "{byte:02x}");
+            text
+        });
+        Ok(Self {
+            schema_version: SCHEMA_VERSION,
+            provider,
+            computer_id,
+            organization: None,
+            region: None,
+            project: None,
+            confirmed: false,
+            own_project: false,
+            plan_page: None,
+            address: None,
+            key_file: false,
+            plan_checked_on: None,
+            plan_allowed_on: None,
+            last_sync_on: None,
+            waiting: 0,
+            used_bytes: None,
+        })
+    }
+
+    /// Whether this record belongs to the database the settings name.
+    pub(super) fn is_for(&self, saved: &CloudWikiPreferences) -> bool {
+        self.provider == saved.provider && self.project.as_deref() == Some(saved.target.as_str())
+    }
+}
+
+/// The comparison state of one database. For another database it counts as absent, so changing
+/// the service always starts with a full comparison.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SavedState {
+    provider: CloudProvider,
+    target: String,
+    state: CloudState,
+}
+
+/// The files of one user root.
+#[derive(Clone, Debug)]
+pub(super) struct Records {
+    folder: PathBuf,
+}
+
+impl Records {
+    pub(super) fn new(user_root: &Path) -> Self {
+        Self {
+            folder: user_root.join(FOLDER),
+        }
+    }
+
+    /// Held for a whole command, so two sessions never connect or sync at once. `None` when
+    /// another command holds it. The system releases it when the process ends.
+    pub(super) fn lock(&self) -> Result<Option<fs::File>, WikiError> {
+        let problem = |error: std::io::Error| WikiError::Io(format!("cloud lock: {error}"));
+        fs::create_dir_all(&self.folder).map_err(problem)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.folder.join(LOCK))
+            .map_err(problem)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(problem(error)),
+        }
+    }
+
+    /// A missing or damaged record counts as absent: connecting again repairs it.
+    fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_slice(&fs::read(self.folder.join(name)).ok()?).ok()
+    }
+
+    fn remove(&self, name: &str) -> Result<(), WikiError> {
+        match fs::remove_file(self.folder.join(name)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                Err(WikiError::Io(format!("cannot remove {name}: {error}")))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn connection_file(&self, name: &str) -> Option<Connection> {
+        self.read::<Connection>(name)
+            .filter(|record| record.schema_version == SCHEMA_VERSION)
+    }
+
+    pub(super) fn connection(&self) -> Option<Connection> {
+        self.connection_file(CONNECTION)
+    }
+
+    pub(super) fn save_connection(&self, connection: &Connection) -> Result<(), WikiError> {
+        write_json(
+            &self.folder.join(CONNECTION),
+            connection,
+            "cloud connection",
+        )
+    }
+
+    pub(super) fn connecting(&self) -> Option<Connection> {
+        self.connection_file(CONNECTING)
+    }
+
+    pub(super) fn save_connecting(&self, connection: &Connection) -> Result<(), WikiError> {
+        write_json(
+            &self.folder.join(CONNECTING),
+            connection,
+            "cloud connection",
+        )
+    }
+
+    pub(super) fn end_connecting(&self) -> Result<(), WikiError> {
+        self.remove(CONNECTING)
+    }
+
+    pub(super) fn state(&self, saved: &CloudWikiPreferences) -> CloudState {
+        self.read::<SavedState>(STATE)
+            .filter(|state| state.provider == saved.provider && state.target == saved.target)
+            .map_or_else(CloudState::default, |state| state.state)
+    }
+
+    pub(super) fn save_state(
+        &self,
+        saved: &CloudWikiPreferences,
+        state: &CloudState,
+    ) -> Result<(), WikiError> {
+        let saved = SavedState {
+            provider: saved.provider,
+            target: saved.target.clone(),
+            state: state.clone(),
+        };
+        write_json(&self.folder.join(STATE), &saved, "cloud state")
+    }
+
+    /// Forget everything about the connection on this computer.
+    pub(super) fn clear(&self) -> Result<(), WikiError> {
+        self.remove(STATE)?;
+        self.remove(CONNECTING)?;
+        self.remove(CONNECTION)
+    }
+}

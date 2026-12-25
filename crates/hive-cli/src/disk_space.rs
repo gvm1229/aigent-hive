@@ -86,7 +86,7 @@ fn resolved(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn strip_verbatim(path: &Path) -> PathBuf {
+pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     text.strip_prefix(r"\\?\")
         .filter(|rest| !rest.starts_with("UNC\\"))

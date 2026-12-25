@@ -73,6 +73,7 @@
     ".agents/skills/knowledge-import/SKILL.md",
     ".agents/skills/knowledge-maintain/SKILL.md",
     ".agents/skills/knowledge-manage/SKILL.md",
+    ".agents/skills/knowledge-manage/references/cloud.md",
     ".agents/skills/knowledge-manage/references/maintenance.md",
     ".agents/skills/knowledge-manage/references/promote.md",
     ".agents/skills/knowledge-manage/references/transfer.md",
