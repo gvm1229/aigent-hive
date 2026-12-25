@@ -1,10 +1,12 @@
 //! Process-level checks for the wrap-up reminder hook (OV170-258, UI-7 and the failure answer).
 //! Every test uses a temporary home; no host, network or real quota.
+mod support;
+
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LIMIT: Duration = Duration::from_millis(200);
@@ -37,7 +39,7 @@ fn home(remaining: f64) -> tempfile::TempDir {
 
 fn hook(home: &Path, arguments: &[&str], input: &[u8]) -> (Value, Duration) {
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hive"))
+    let mut child = support::hive()
         .args(["usage", "monitor", "remind"])
         .args(arguments)
         .arg("--user-root")
