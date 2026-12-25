@@ -121,10 +121,34 @@ fn unmarked_or_changed_questions_save_nothing() {
     let mut extra = good.clone();
     let option = json!({"label": "Something else", "description": ""});
     extra["options"].as_array_mut().unwrap().push(option);
+    // OV170-335: the labels are Hive's, but the words that explain them are not.
+    let mut misdescribed = good.clone();
+    misdescribed["options"][1]["description"] = json!("Hive asks again next time.");
+    let mut undescribed = good.clone();
+    undescribed["options"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("description");
+    let mut swapped = good.clone();
+    swapped["options"][0]["description"] = good["options"][1]["description"].clone();
+    swapped["options"][1]["description"] = good["options"][0]["description"].clone();
+    let mut previewed = good.clone();
+    previewed["options"][1]["preview"] = json!("Nothing is saved.");
     let mut multi = good.clone();
     multi["multiSelect"] = json!(true);
     let elsewhere = question(&f.home.join("Other"), false);
-    for changed in [&reworded, &relabelled, &fewer, &extra, &multi, &elsewhere] {
+    for changed in [
+        &reworded,
+        &relabelled,
+        &fewer,
+        &extra,
+        &misdescribed,
+        &undescribed,
+        &swapped,
+        &previewed,
+        &multi,
+        &elsewhere,
+    ] {
         let output = answer(&answered(&f, changed, picked), &f.home);
         assert!(output.is_none(), "{changed}");
     }

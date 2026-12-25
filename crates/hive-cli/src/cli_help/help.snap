@@ -266,6 +266,13 @@ export, import, transfer, scan, graph, vector
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address
         always|this-place|seven-days] [--allow-mass-delete yes] [--output json]
+    hive knowledge cloud auto on|off [--user-root <dir>] [--output json] (on
+        after connecting; syncs in the background at a session start and after
+        knowledge is recorded)
+    hive knowledge cloud conflicts [--user-root <dir>] [--output json] (the next
+        question about knowledge changed differently on two computers)
+    hive knowledge cloud resolve --id <question> --answer
+        this-computer|cloud|both [--user-root <dir>] [--output json]
     hive knowledge cloud disconnect [--user-root <dir>] [--output json] (removes
         the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
@@ -723,6 +730,13 @@ Full syntax
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address
         always|this-place|seven-days] [--allow-mass-delete yes] [--output json]
+    hive knowledge cloud auto on|off [--user-root <dir>] [--output json] (on
+        after connecting; syncs in the background at a session start and after
+        knowledge is recorded)
+    hive knowledge cloud conflicts [--user-root <dir>] [--output json] (the next
+        question about knowledge changed differently on two computers)
+    hive knowledge cloud resolve --id <question> --answer
+        this-computer|cloud|both [--user-root <dir>] [--output json]
     hive knowledge cloud disconnect [--user-root <dir>] [--output json] (removes
         the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
