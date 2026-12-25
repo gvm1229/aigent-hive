@@ -1,7 +1,9 @@
 //! OV170-202: an agent that passes the Hive data folder (`~/.hive`) as `--user-root` gets its
 //! command run with the home folder and one notice, never the old setup error.
 
-use std::{fs, path::Path, process::Command};
+mod support;
+
+use std::{fs, path::Path};
 
 const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: en\nprofile:\n  id: non-developer\npersona:\n  id: strict\nselected_hosts:\n  - codex\nskills:\n  mode: individual\n  selected:\n    - setup-hive\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n";
 
@@ -18,7 +20,7 @@ fn write_setup(dot_hive: &Path) {
 }
 
 fn hive(home: &Path, user_root: &Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(["update", "--check", "--user-root"])
         .arg(user_root)
         .args(["--output", "json"])
