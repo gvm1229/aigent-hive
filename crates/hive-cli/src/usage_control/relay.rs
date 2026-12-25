@@ -468,7 +468,20 @@ fn locate(arguments: &RelayArguments) -> Result<Option<Located>, AdapterError> {
         &mut scope,
     )?
     else {
-        return Ok(None);
+        // A folder that is not a Hive project keeps the value with the session (OV170-318).
+        let user_root = arguments.user_root.as_deref();
+        if !super::host_selected(user_root, "claude") {
+            return Ok(None);
+        }
+        let binding = super::bind_session(&arguments.binding, "claude");
+        let relative = relay_path_for(&binding)?;
+        return Ok(
+            super::session_store(user_root, &binding).map(|(runtime, binding)| Located {
+                runtime,
+                binding,
+                relative,
+            }),
+        );
     };
     let binding = super::bind_runtime_session(
         &arguments.binding,
@@ -574,6 +587,20 @@ fn relay_bytes(
         now_millis,
         |old| old.received_at_unix_millis,
     )?;
+    // The same value under the session alone, so a check of another folder finds it (OV170-318).
+    if let Some((store, binding)) =
+        super::session_store(arguments.user_root.as_deref(), &located.binding)
+    {
+        if super::host_selected(arguments.user_root.as_deref(), "claude") {
+            let _ = publish_capture::<RelayRecord>(
+                &store,
+                &relay_path_for(&binding)?,
+                &desired,
+                now_millis,
+                |old| old.received_at_unix_millis,
+            );
+        }
+    }
     if record.plan_status == "ok" {
         if let Some(user_root) = arguments.user_root.as_deref() {
             // OV170-234: the host hook reads only the per-tool reading of the user root. A
@@ -976,9 +1003,17 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
 
 // ---- Results ----
 
-/// How an agent relays a measurement. Only a refused slot reservation (`hive session slot
-/// claim`) tells an agent to do this (OV170-240); every other result just reports.
-pub(crate) const RELAY_STEPS: &str = "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json`, then retry";
+/// How an agent relays a measurement, as a command that works from any folder (OV170-318). Only
+/// a refused slot reservation (`hive session slot claim`) tells an agent to do this (OV170-240);
+/// every other result just reports.
+pub(crate) fn relay_steps(session_id: &str, process_id: u32, user_root: Option<&Path>) -> String {
+    let user_root = user_root.map_or_else(String::new, |root| {
+        format!(" --user-root \"{}\"", root.display())
+    });
+    format!(
+        "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id {session_id} --process-id {process_id} --stdin-json{user_root}`, then retry"
+    )
+}
 
 fn schema_unknown(reason: &str) -> ActionResult {
     ActionResult {

@@ -40,8 +40,8 @@ fn um_10_each_judgment_has_exact_korean_and_english_words() {
         (
             judged(Some((82.0, 2 * HOUR)), week),
             AutoState::LargeNow,
-            "5시간 한도가 82% 남았으니 지금 큰 작업을 하시기 좋습니다. 초기화는 약 2시간 뒤이고, 시키신 일은 그대로 진행합니다.",
-            "The 5-hour limit has 82% left, so now is a good time for large work. It resets in about 2 hours, and work you asked for goes on as it is.",
+            "주간 한도가 80% 남았으니 지금 큰 작업을 하시기 좋습니다. 초기화는 약 3일 뒤이고, 시키신 일은 그대로 진행합니다.",
+            "The weekly limit has 80% left, so now is a good time for large work. It resets in about 3 days, and work you asked for goes on as it is.",
         ),
         (
             judged(None, week),
@@ -76,6 +76,23 @@ fn um_10_each_judgment_has_exact_korean_and_english_words() {
             assert_eq!(advice.line(), words);
         }
     }
+}
+
+/// OV170-318: the tighter limit speaks, and a long limit with too little left for large work
+/// takes "large work now" back.
+#[test]
+fn the_tighter_limit_decides_the_advice() {
+    let decision = judged(Some((92.0, 2 * HOUR)), (21.0, 2 * DAY));
+    assert_eq!(decision.state, AutoState::LargeNow);
+    let advice = recommend(&decision, NOW, true).unwrap();
+    assert_eq!(advice.state, AutoState::Normal);
+    assert!(
+        advice
+            .line()
+            .starts_with("주간 한도가 21% 남았으니 평소대로"),
+        "{}",
+        advice.line()
+    );
 }
 
 /// At the user's line the advice is never "large work now", and a used-up limit is said as it is.

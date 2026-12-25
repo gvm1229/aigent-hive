@@ -591,6 +591,8 @@ struct SyncArguments {
     target: PathBuf,
     mode: Mode,
     hook: Hook,
+    /// The session the start hook named on standard input.
+    session: Option<String>,
 }
 
 fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
@@ -598,6 +600,7 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
     let mut mode = Mode::Apply;
     let mut hook = Hook::None;
     let mut stdin_json = false;
+    let mut session = None;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -637,6 +640,10 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
         std::io::Read::read_to_string(&mut std::io::stdin().take(64 * 1024), &mut input)
             .map_err(|error| UpdateError::Input(error.to_string()))?;
         let value: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
+        session = value["session_id"]
+            .as_str()
+            .or_else(|| value["conversationId"].as_str())
+            .map(str::to_owned);
         target = value["cwd"]
             .as_str()
             .or_else(|| value["workspacePaths"][0].as_str())
@@ -658,7 +665,12 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
             "--check cannot run as a hook".to_owned(),
         ));
     }
-    Ok(SyncArguments { target, mode, hook })
+    Ok(SyncArguments {
+        target,
+        mode,
+        hook,
+        session,
+    })
 }
 
 use std::io::Read as _;
@@ -2160,7 +2172,7 @@ fn host_version_line() -> Option<String> {
 }
 
 /// What to do now with the usage that is left, when that advice changed (OV170-257).
-fn usage_advice_line(hook: Hook) -> Option<String> {
+fn usage_advice_line(hook: Hook, session: Option<&str>) -> Option<String> {
     let host = match hook {
         Hook::None => return None,
         Hook::Claude => SelectedHost::Claude,
@@ -2168,16 +2180,21 @@ fn usage_advice_line(hook: Hook) -> Option<String> {
         Hook::Antigravity => SelectedHost::Antigravity,
     };
     let user_root = crate::user_install::resolve_user_root_path().ok()?;
-    crate::usage_tools::session_start_line(&user_root, host, crate::usage_tools::now())
+    crate::usage_tools::session_start_line(&user_root, host, session, crate::usage_tools::now())
 }
 
-fn hook_line(target: &Path, result: &ProjectResult, hook: Hook) -> Option<String> {
+fn hook_line(
+    target: &Path,
+    result: &ProjectResult,
+    hook: Hook,
+    session: Option<&str>,
+) -> Option<String> {
     let lines = [
         // A stopped upgrade is named every time until an agent repairs it (OV170-306); the
         // sync's own refusal would only repeat it with another command.
         super::repair_notice::session_text(target).or_else(|| session_line(target, result)),
         usage_monitor_line(),
-        usage_advice_line(hook),
+        usage_advice_line(hook, session),
         skipped_host_line(),
         host_version_line(),
     ]
@@ -2252,13 +2269,23 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         }
         // Hooks never block a session: the line is the whole output.
         Hook::Claude | Hook::Codex => {
-            if let Some(line) = hook_line(&parsed.target, &result, parsed.hook) {
+            if let Some(line) = hook_line(
+                &parsed.target,
+                &result,
+                parsed.hook,
+                parsed.session.as_deref(),
+            ) {
                 println!("{}", session_start_output(&line));
             }
             ExitCode::SUCCESS
         }
         Hook::Antigravity => {
-            match hook_line(&parsed.target, &result, parsed.hook) {
+            match hook_line(
+                &parsed.target,
+                &result,
+                parsed.hook,
+                parsed.session.as_deref(),
+            ) {
                 Some(line) => println!("{}", antigravity_session_start_output(&line)),
                 None => println!("{{}}"),
             }
