@@ -1364,14 +1364,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = marker(root.path(), "lock");
         drop(lock(root.path()).unwrap());
-        // A process that is over: its number names nobody any more.
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("--help")
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let dead = child.id();
-        child.wait().unwrap();
+        // No system gives out this number (Windows numbers are multiples of four). Starting and
+        // ending a real process here would let it inherit another test's lock for a moment.
+        let dead = 999_999_997_u32;
         std::fs::write(&path, dead.to_string()).unwrap();
         let held = lock(root.path()).expect("a dead run's lock");
         assert_eq!(
