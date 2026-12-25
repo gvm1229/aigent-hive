@@ -133,6 +133,7 @@ USAGE:
     hive source-wiki graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --language en|ko --host codex [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
     hive update [--channel stable|test] [--user-root <absolute-dir>] [--confirm] [--interactive|--non-interactive] [--output json]
     hive update --check --user-root <absolute-dir> [--output json]
+    hive update repair [--finish --request <decisions.json>] [--user-root <dir>] [--output json]
     hive knowledge add|authorize-confidential|collection|delete|export|import|ingest|lint|list|promote|query|read|refresh|remember|retrieve|scan|suppress --help
     hive discord inbound --host codex|claude|antigravity [--output json]
     hive report preview|collect|export --help
@@ -449,6 +450,13 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("korean") => korean::run(&arguments[1..]),
         Some("release") => update::run_release(&arguments[1..]),
         Some("migration") => migration::run(&arguments[1..]),
+        Some("update")
+            if arguments
+                .get(1)
+                .is_some_and(|argument| argument == "repair") =>
+        {
+            user_install::user_edits::repair::run(&arguments[2..])
+        }
         Some("update") if arguments.iter().any(|argument| argument == "--scope") => {
             user_install::run_update(&arguments[1..])
         }
@@ -2562,7 +2570,11 @@ fn doctor() -> Result<(), String> {
     let edits = user_install::resolve_user_root_path().ok();
     let kept = edits.as_deref().and_then(|root| {
         let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
-        user_install::user_edits::notice(root, korean)
+        user_install::user_edits::notice(
+            root,
+            korean,
+            &user_install::user_edits::repair::next_line(root, korean),
+        )
     });
     let edits = edits.and_then(|root| user_install::user_edits::report_at(&root));
     // Read-only: projects whose Hive upgrade stopped and needs a repair (OV170-306).

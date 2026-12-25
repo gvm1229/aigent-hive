@@ -26,6 +26,10 @@ ScanProjectUpgrade
 ko: 프로젝트 갱신 대상 확인 완료.
 en: Success. Project update targets inspected.
 
+RepairUserUpdate
+ko: 직접 고친 Hive 파일 합치기 처리 완료.
+en: Success. Changed Hive file merge processed.
+
 RepairProjectUpgrade
 ko: 멈춘 프로젝트 갱신 고치기 처리 완료.
 en: Success. Stopped project update repair processed.

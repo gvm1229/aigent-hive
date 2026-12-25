@@ -69,6 +69,10 @@ Obey these rules in every step.
    - `hive.update-cleanup-pending`: the old program image is still in use. Run the same command
      after it exits.
    - `hive.update-declined`: stop. The user said no.
+   - `data.user_edits` in any of these: the update kept Hive files that the user changed. Merge the
+     new Hive content into them now, without a separate go-ahead. The `product-update` Skill has the
+     steps under "Merge the user's changed Hive files"; they start with
+     `hive update repair --output json`.
    - Any other error: stop and report the message.
 3. Check `hive --version` shows 0.17.0, then read this guide with
    `hive migration guide --from <old>`.
@@ -508,6 +512,9 @@ The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
 | `hive.project-repair-needed` | An upgrade stopped part-way and needs a decision per file | Follow 4.10. |
 | `hive.project-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
 | `hive.project-repair-failed` | The repair could not finish; every byte is back | Correct what the message names, then start 4.10 again. |
+| `hive.update-repair-needed` | New Hive content waits for Hive files that the user changed | Merge them as step 2 of "Update the program" says. |
+| `hive.update-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
+| `hive.update-repair-failed` | A host refused the merged files; its files are back | Correct what the message names, then run `hive update repair --output json` again. |
 | `hive.update-invalid-input` | For example an invalid `project.toml`, a missing `schema_version`, or a `schema_version` from a newer Hive | Fix the named line (a missing `schema_version = 1` may be added). For a newer `schema_version`, update the global Hive. Then run `hive project sync --target .`. |
 | `hive.update-release-verification-failed` | `--check` found a difference, or a verification failed | See 4.7. |
 | `hive.update-migration-unsupported` | No route from the source version | Stop and tell the user. |
