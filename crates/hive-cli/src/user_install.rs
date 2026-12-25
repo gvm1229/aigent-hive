@@ -1720,8 +1720,7 @@ fn finish_settled(
     };
     let mut result = finish_command(operation, command, runner);
     let language = crate::human_output::language();
-    let korean = language == crate::user_setup::InterfaceLanguage::Ko;
-    record_recovery::attach(&recovered, korean, &mut result);
+    record_recovery::attach(&recovered, language, &mut result);
     user_edits::attach(&command.user_root, language, &mut result);
     result
 }
@@ -3371,8 +3370,8 @@ fn execute(
         Some(summary) => adoption_result(result, &summary, arguments.mode),
         None => result,
     };
-    let korean = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-    record_recovery::attach(recovered.as_slice(), korean, &mut result);
+    let language = crate::human_output::language();
+    record_recovery::attach(recovered.as_slice(), language, &mut result);
     Ok(result)
 }
 
@@ -11633,7 +11632,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_of_a_newer_hive_leaves_the_other_hosts_in_the_update_scope() {
+    fn one_broken_host_record_leaves_the_other_hosts_in_the_update_scope() {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex", "claude"]);
         let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
@@ -14543,7 +14542,7 @@ mod tests {
         let runner = EveryHostRunner::new(home);
         let installed = apply_to(home, UserOperation::Install, &EVERY_HOST, &runner);
         assert_eq!(installed.exit_code, 0, "{}", installed.message);
-        assert!(record_recovery::damaged(home).is_empty());
+        assert_eq!(record_recovery::damaged(home).len(), 0);
         let guide = |host| home.join(plugin_file(host, "skills/user-setup/SKILL.md"));
         let notes = ".hive/marketplaces/codex/my-notes.txt";
         fs::write(home.join(notes), b"my notes").expect("user file");
@@ -14588,7 +14587,7 @@ mod tests {
                 assert_eq!(report[0]["left_untouched"]["count"], 1);
                 assert_record_owns(home, UserHost::Codex, notes, false);
             }
-            assert!(record_recovery::damaged(home).is_empty());
+            assert_eq!(record_recovery::damaged(home).len(), 0);
         }
 
         // The next update has nothing left to rebuild, and the user's version stays.
@@ -14715,22 +14714,31 @@ mod tests {
         let runner = EveryHostRunner::new(home);
         let hosts = [UserHost::Codex];
         apply_to(home, UserOperation::Install, &hosts, &runner);
-        let relative = Path::new(".hive/install/codex.json");
-        let claim = home.join(".hive/install").join(claim_name(relative));
-        fs::create_dir(&claim).expect("claim");
-        fs::rename(home.join(relative), claim.join("claimed.bin")).expect("claimed record");
-        let result = apply_to(home, UserOperation::Install, &hosts, &runner);
-        assert_eq!(result.exit_code, 0, "{}", result.message);
-        assert!(!claim.exists());
-        let backup = result.data.expect("data")["record_recovery"][0]["backup"].clone();
-        let backup = home.join(backup.as_str().expect("backup"));
-        assert!(backup.join("claimed.bin").is_file());
-        assert_record_owns(
-            home,
-            UserHost::Codex,
-            &plugin_file(UserHost::Codex, PRODUCT_UPDATE),
-            true,
-        );
+        let record = record_path(home, UserHost::Codex);
+        let claim = home
+            .join(".hive/install")
+            .join(claim_name(Path::new(".hive/install/codex.json")));
+        // Cut off before the new record was in place, and after it.
+        for in_place in [false, true] {
+            fs::create_dir(&claim).expect("claim");
+            fs::copy(&record, claim.join("claimed.bin")).expect("claimed record");
+            if !in_place {
+                fs::remove_file(&record).expect("no record in place");
+            }
+            let result = apply_to(home, UserOperation::Install, &hosts, &runner);
+            assert_eq!(result.exit_code, 0, "{}", result.message);
+            assert!(!claim.exists());
+            let report = result.data.expect("data")["record_recovery"][0].clone();
+            assert_eq!(report["reason"], "unfinished-write");
+            let backup = home.join(report["backup"].as_str().expect("backup"));
+            assert_eq!(backup.join("claimed.bin").is_file(), !in_place);
+            assert_record_owns(
+                home,
+                UserHost::Codex,
+                &plugin_file(UserHost::Codex, PRODUCT_UPDATE),
+                true,
+            );
+        }
     }
 
     /// A dry run only announces the rebuild; a record of a newer Hive is not damage.
@@ -14771,7 +14779,7 @@ mod tests {
         newer["schema_version"] = json!(2);
         let newer = json_line(&newer).expect("JSON");
         fs::write(&path, &newer).expect("newer record");
-        assert!(record_recovery::damaged(home).is_empty());
+        assert_eq!(record_recovery::damaged(home).len(), 0);
         let refused = apply_to(home, UserOperation::Install, &[UserHost::Codex], &runner);
         assert_eq!(refused.exit_code, 3, "{}", refused.message);
         assert_eq!(fs::read(&path).expect("record"), newer);

@@ -1,6 +1,7 @@
 //! The newly activated executable completes settings and harness work on the selected input channel.
 use super::{interactive, legacy, recovery, terminal::Terminal};
-use crate::user_install::{record_recovery::Recovered, user_edits};
+use crate::user_install::record_recovery::{self, Recovered};
+use crate::user_install::user_edits;
 use crate::user_setup::{
     self,
     progress_store::{ProgressPhase, ProgressSnapshot, ProgressStore},
@@ -423,8 +424,7 @@ fn complete_bound<R: BufRead, W: Write>(
         (before.as_ref(), prior_version.as_deref()),
         application,
     )?;
-    let korean = terminal.language == InterfaceLanguage::Ko;
-    crate::user_install::record_recovery::attach(&recovered, korean, &mut result);
+    record_recovery::attach(&recovered, terminal.language, &mut result);
     Ok(result)
 }
 

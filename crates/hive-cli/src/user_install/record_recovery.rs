@@ -31,6 +31,9 @@ use super::{
     USER_070_CODEX_MARKETPLACE_DIGEST,
 };
 
+use crate::user_setup::InterfaceLanguage;
+use crate::ActionResult;
+
 const FOLDER: &str = ".hive/backups/install-records";
 /// Original content nobody can name any more: such a change always waits to be merged.
 const UNKNOWN: &str = "unknown";
@@ -47,6 +50,8 @@ pub(crate) enum Damage {
     Unreadable,
     /// It reads, but its own digest does not match its entries.
     Inconsistent,
+    /// Hive's own write of the record was cut off, which also blocks every later write.
+    UnfinishedWrite,
 }
 
 impl Damage {
@@ -55,6 +60,7 @@ impl Damage {
             Self::Missing => "missing",
             Self::Unreadable => "unreadable",
             Self::Inconsistent => "inconsistent",
+            Self::UnfinishedWrite => "unfinished-write",
         }
     }
 }
@@ -72,6 +78,12 @@ pub(crate) struct Recovered {
 
 fn record_relative(host: UserHost) -> PathBuf {
     user_edits::manifest_relative(host)
+}
+
+/// The folder a write of the record uses. It exists only while that write runs.
+fn claim_relative(host: UserHost) -> PathBuf {
+    let record = record_relative(host);
+    record.with_file_name(claim_name(&record))
 }
 
 fn plugin_relative(host: UserHost) -> String {
@@ -107,11 +119,13 @@ pub(super) fn damage(root: &Dir, host: UserHost) -> Option<Damage> {
     match read_optional_regular(root, &relative, MAX_USER_FILE_BYTES) {
         Ok(Some(bytes)) => match read_installed_manifest(root, &relative, host) {
             _ if from_newer_hive(&bytes) => None,
+            _ if exists(root, &claim_relative(host)) => Some(Damage::UnfinishedWrite),
             Ok(Some(manifest)) => (manifest.plan_digest != user_edits::plan_digest(&manifest))
                 .then_some(Damage::Inconsistent),
             Ok(None) => None,
             Err(_) => Some(Damage::Unreadable),
         },
+        Ok(None) if exists(root, &claim_relative(host)) => Some(Damage::UnfinishedWrite),
         Ok(None) => {
             let plugin = plugin_relative(host);
             ["plugin.json", ".claude-plugin/plugin.json", "skills"]
@@ -362,32 +376,13 @@ fn installed_release(user_root: &Path, host: UserHost) -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
 }
 
-/// Rebuilds a damaged record. `None`: nothing was damaged, or this Hive cannot tell what it
-/// would install, which the installer reports itself.
-pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>, InstallError> {
-    let (user_root, root_cap) = open_canonical_user_root(user_root)?;
-    let Some(damage) = damage(&root_cap, host) else {
-        return Ok(None);
-    };
-    let arguments = UserArguments {
-        host,
-        mode: UserMode::Validate,
-        user_root,
-        root_cap,
-        setup_override: None,
-    };
-    let root = &arguments.root_cap;
-    let Ok(operational) = crate::user_setup::resolved_operational_skills(root) else {
-        return Ok(None);
-    };
-    let Ok(desired) = build_desired_user_files(&arguments, operational.as_ref()) else {
-        return Ok(None);
-    };
-    let guidance_path = super::portable(&desired.guidance_relative);
-    let own_manifest = desired
-        .files
-        .get(&Path::new(ANTIGRAVITY_SOURCE_RELATIVE).join("plugin.json"))
-        .map(|file| file.bytes.clone());
+/// Hive's own content of a file set: the managed files, and the entries of shared files.
+fn shipped_entries(
+    desired: &super::DesiredUserFiles,
+) -> (
+    BTreeMap<String, UserOwnershipEntry>,
+    Vec<UserOwnershipEntry>,
+) {
     // The file set holds the user's version of a changed file; Hive's own content counts here.
     let mut shipped = BTreeMap::new();
     let mut entries = Vec::new();
@@ -406,11 +401,19 @@ pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>
             }
         }
     }
-    let evidence = Evidence::collect(root, host, shipped);
-    if host == UserHost::Antigravity {
-        refill_antigravity_source(root, &evidence, own_manifest.as_deref())?;
-    }
+    (shipped, entries)
+}
 
+/// How the files in Hive's folders were told apart.
+struct Files {
+    recorded: usize,
+    /// The user's version of a Hive file, with the Hive content it is based on.
+    changed: Vec<(UserOwnershipEntry, Vec<u8>)>,
+    left: Vec<String>,
+}
+
+fn classify(root: &Dir, evidence: &Evidence, entries: &mut Vec<UserOwnershipEntry>) -> Files {
+    let host = evidence.host;
     let mut left = Vec::new();
     let mut changed = Vec::new();
     let mut recorded = 0;
@@ -442,6 +445,96 @@ pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>
             left.push(path);
         }
     }
+    Files {
+        recorded,
+        changed,
+        left,
+    }
+}
+
+fn write_record(
+    arguments: &UserArguments,
+    relative: &Path,
+    guidance_path: String,
+    entries: Vec<UserOwnershipEntry>,
+) -> Result<(), InstallError> {
+    let (root, host) = (&arguments.root_cap, arguments.host);
+    let mut manifest = UserOwnershipManifest {
+        schema_version: 1,
+        product_version: installed_release(&arguments.user_root, host),
+        host,
+        host_version_range: host.version_range().to_owned(),
+        source_release_digest: source_release_digest_from_entries(&entries),
+        plan_digest: String::new(),
+        last_backup: None,
+        guidance_path,
+        entries,
+    };
+    manifest.plan_digest = user_edits::plan_digest(&manifest);
+    write_atomic_with_permissions(
+        root,
+        relative,
+        &json_line(&manifest)?,
+        FilePermissions {
+            executable: false,
+            unix_mode: installed_unix_mode(false),
+        },
+        None,
+        None,
+    )?;
+    // Only the bytes decide ownership; a lost permission bit is put back.
+    for entry in manifest
+        .entries
+        .iter()
+        .filter(|entry| is_managed_ownership(&entry.ownership))
+    {
+        let path = Path::new(&entry.path);
+        if !permissions_match_managed_mode(file_permissions(root, path)?, entry.executable) {
+            if let Some(bytes) = read_optional_regular(root, path, MAX_USER_FILE_BYTES)? {
+                user_edits::write_managed(root, path, entry, &bytes)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Rebuilds a damaged record. `None`: nothing was damaged, or this Hive cannot tell what it
+/// would install, which the installer reports itself.
+pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>, InstallError> {
+    let (user_root, root_cap) = open_canonical_user_root(user_root)?;
+    let Some(damage) = damage(&root_cap, host) else {
+        return Ok(None);
+    };
+    let arguments = UserArguments {
+        host,
+        mode: UserMode::Validate,
+        user_root,
+        root_cap,
+        setup_override: None,
+    };
+    let root = &arguments.root_cap;
+    let Ok(operational) = crate::user_setup::resolved_operational_skills(root) else {
+        return Ok(None);
+    };
+    let Ok(desired) = build_desired_user_files(&arguments, operational.as_ref()) else {
+        return Ok(None);
+    };
+    let guidance_path = super::portable(&desired.guidance_relative);
+    let own_manifest = desired
+        .files
+        .get(&Path::new(ANTIGRAVITY_SOURCE_RELATIVE).join("plugin.json"))
+        .map(|file| file.bytes.clone());
+    let (shipped, mut entries) = shipped_entries(&desired);
+    let evidence = Evidence::collect(root, host, shipped);
+    if host == UserHost::Antigravity {
+        refill_antigravity_source(root, &evidence, own_manifest.as_deref())?;
+    }
+
+    let Files {
+        recorded,
+        changed,
+        mut left,
+    } = classify(root, &evidence, &mut entries);
     entries.sort_by(|left, right| left.path.cmp(&right.path));
     if host == UserHost::Antigravity {
         refill_antigravity_stage(root, &evidence, &entries, &changed)?;
@@ -462,7 +555,7 @@ pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>
         backup = Some(move_to_backup(root, &relative, &name)?);
     }
     // A write that was cut off keeps the previous record in this folder and blocks the next one.
-    let claim = relative.with_file_name(claim_name(&relative));
+    let claim = claim_relative(host);
     if exists(root, &claim) {
         let name = format!("{}-{stamp}-unfinished-write", host.as_str());
         let moved = move_to_backup(root, &claim, &name)?;
@@ -473,42 +566,7 @@ pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>
         .map(|(entry, _)| entry.path)
         .collect::<Vec<_>>();
     if recorded + kept.len() > 0 {
-        let mut manifest = UserOwnershipManifest {
-            schema_version: 1,
-            product_version: installed_release(&arguments.user_root, host),
-            host,
-            host_version_range: host.version_range().to_owned(),
-            source_release_digest: source_release_digest_from_entries(&entries),
-            plan_digest: String::new(),
-            last_backup: None,
-            guidance_path,
-            entries,
-        };
-        manifest.plan_digest = user_edits::plan_digest(&manifest);
-        write_atomic_with_permissions(
-            root,
-            &relative,
-            &json_line(&manifest)?,
-            FilePermissions {
-                executable: false,
-                unix_mode: installed_unix_mode(false),
-            },
-            None,
-            None,
-        )?;
-        // Only the bytes decide ownership; a lost permission bit is put back.
-        for entry in manifest
-            .entries
-            .iter()
-            .filter(|entry| is_managed_ownership(&entry.ownership))
-        {
-            let path = Path::new(&entry.path);
-            if !permissions_match_managed_mode(file_permissions(root, path)?, entry.executable) {
-                if let Some(bytes) = read_optional_regular(root, path, MAX_USER_FILE_BYTES)? {
-                    user_edits::write_managed(root, path, entry, &bytes)?;
-                }
-            }
-        }
+        write_record(&arguments, &relative, guidance_path, entries)?;
     }
     left.sort();
     Ok(Some(Recovered {
@@ -558,18 +616,22 @@ pub(crate) fn sentence(recovered: &[Recovered], korean: bool) -> String {
     };
     if !mine.is_empty() {
         let (count, names) = (mine.len(), names(&mine, korean));
-        text.push_str(&if korean {
-            format!(" 내용이 다른 파일 {count}개는 사용자 파일로 보고 내용을 보존했습니다: {names}.")
+        let line = if korean {
+            format!(
+                " 내용이 다른 파일 {count}개는 사용자 파일로 보고 내용을 보존했습니다: {names}."
+            )
         } else {
             format!(" {count} files with other content count as yours, and their content was kept: {names}.")
-        });
+        };
+        text.push_str(&line);
     }
     if recovered.iter().any(|entry| entry.backup.is_some()) {
-        text.push_str(&if korean {
+        let line = if korean {
             format!(" 이전 기록은 {FOLDER}에 있습니다.")
         } else {
             format!(" The earlier record is in {FOLDER}.")
-        });
+        };
+        text.push_str(&line);
     }
     text
 }
@@ -592,7 +654,11 @@ pub(crate) fn report(recovered: &[Recovered]) -> Value {
 }
 
 /// Adds the report to a result, or nothing when no record was rebuilt.
-pub(crate) fn attach(recovered: &[Recovered], korean: bool, result: &mut crate::ActionResult) {
+pub(crate) fn attach(
+    recovered: &[Recovered],
+    language: InterfaceLanguage,
+    result: &mut ActionResult,
+) {
     if recovered.is_empty() {
         return;
     }
@@ -600,6 +666,7 @@ pub(crate) fn attach(recovered: &[Recovered], korean: bool, result: &mut crate::
         result.message.push('.');
     }
     result.message.push(' ');
+    let korean = language == InterfaceLanguage::Ko;
     result.message.push_str(&sentence(recovered, korean));
     result.data.get_or_insert_with(|| json!({}))["record_recovery"] = report(recovered);
 }
