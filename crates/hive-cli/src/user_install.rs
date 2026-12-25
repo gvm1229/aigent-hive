@@ -1510,6 +1510,14 @@ fn validated_plugin_files_for_host(
         .collect())
 }
 
+/// Every place where a released Hive wrote a Skill file for the user.
+pub(crate) fn historical_user_skill_paths() -> impl Iterator<Item = PathBuf> {
+    HISTORICAL_USER_SKILL_CONTENTS
+        .iter()
+        .flat_map(|(_, files)| files.iter())
+        .map(|(artifact, _)| Path::new(".agents").join(artifact))
+}
+
 pub(crate) fn authentic_historical_user_skill(
     version: &str,
     relative: &Path,
@@ -4065,7 +4073,7 @@ fn build_desired_user_files(
     files.insert(
         guidance_relative.clone(),
         PlannedFile {
-            bytes: merge_user_marker(&guidance_existing, &guidance)?,
+            bytes: merge_user_marker(&guidance_existing, &guidance),
             executable: false,
             ownership: "shared-marker",
         },
@@ -5142,7 +5150,7 @@ fn validate_operational_guidance(
         })
 }
 
-fn merge_user_marker(existing: &[u8], marker: &[u8]) -> Result<Vec<u8>, InstallError> {
+fn merge_user_marker(existing: &[u8], marker: &[u8]) -> Vec<u8> {
     let starts = find_all(existing, USER_MARKER_START);
     let ends = find_all(existing, USER_MARKER_END);
     match (starts.as_slice(), ends.as_slice()) {
@@ -5152,7 +5160,7 @@ fn merge_user_marker(existing: &[u8], marker: &[u8]) -> Result<Vec<u8>, InstallE
                 output.push(b'\n');
             }
             output.extend_from_slice(marker);
-            Ok(output)
+            output
         }
         ([start], [end]) if start < end => {
             let end = end + USER_MARKER_END.len();
@@ -5164,13 +5172,93 @@ fn merge_user_marker(existing: &[u8], marker: &[u8]) -> Result<Vec<u8>, InstallE
             } else {
                 output.extend_from_slice(&existing[end..]);
             }
-            Ok(output)
+            output
         }
-        _ => Err(InstallError::Conflict(
-            "user guidance contains malformed, duplicate, or nested Aigent Hive user markers"
-                .to_owned(),
-        )),
+        _ => repair_user_marker(existing, marker),
     }
+}
+
+/// Puts one valid block into a file whose markers are broken: one is missing, doubled or nested
+/// (OV170-325). A complete block is Hive's. Next to a marker without its partner, only lines
+/// that Hive writes itself are removed; every other line stays, because it may be the user's.
+fn repair_user_marker(existing: &[u8], marker: &[u8]) -> Vec<u8> {
+    fn lines(bytes: &[u8]) -> std::collections::BTreeSet<&[u8]> {
+        bytes
+            .split(|byte| *byte == b'\n')
+            .map(<[u8]>::trim_ascii)
+            .filter(|line| !line.is_empty())
+            .collect()
+    }
+    let with_newline = |end: usize| end + usize::from(existing.get(end) == Some(&b'\n'));
+    let mut points = find_all(existing, USER_MARKER_START)
+        .into_iter()
+        .map(|at| (at, true, with_newline(at + USER_MARKER_START.len())))
+        .chain(
+            find_all(existing, USER_MARKER_END)
+                .into_iter()
+                .map(|at| (at, false, with_newline(at + USER_MARKER_END.len()))),
+        )
+        .collect::<Vec<_>>();
+    points.sort_unstable();
+    let complete =
+        |index: usize| points[index].1 && points.get(index + 1).is_some_and(|next| !next.1);
+
+    let mut known = lines(marker);
+    for index in (0..points.len()).filter(|index| complete(*index)) {
+        known.extend(lines(&existing[points[index].0..points[index + 1].2]));
+    }
+    // Keeps what is not Hive's, up to the outermost Hive line of the part.
+    let strip = |part: &[u8], marker_first: bool| -> (Vec<u8>, Vec<u8>) {
+        let all = part
+            .split_inclusive(|byte| *byte == b'\n')
+            .collect::<Vec<_>>();
+        let hive = |line: &&[u8]| known.contains(line.trim_ascii());
+        let (from, to) = if marker_first {
+            (0, all.iter().rposition(hive).map_or(0, |at| at + 1))
+        } else {
+            (all.iter().position(hive).unwrap_or(all.len()), all.len())
+        };
+        let mut rest = all[from..to]
+            .iter()
+            .filter(|line| !line.trim_ascii().is_empty() && !hive(line))
+            .copied()
+            .collect::<Vec<_>>()
+            .concat();
+        rest.extend(all[to..].concat());
+        (all[..from].concat(), rest)
+    };
+
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut placed = false;
+    let mut at = 0;
+    let mut index = 0;
+    while index < points.len() {
+        let (start, opens, end) = points[index];
+        let next = points.get(index + 1).map_or(existing.len(), |next| next.0);
+        if complete(index) {
+            let target = if placed { &mut after } else { &mut before };
+            target.extend_from_slice(&existing[at..start]);
+            at = points[index + 1].2;
+            index += 2;
+        } else if opens {
+            let target = if placed { &mut after } else { &mut before };
+            target.extend_from_slice(&existing[at..start]);
+            after.extend(strip(&existing[end..next], true).1);
+            at = next;
+            index += 1;
+        } else {
+            let (outside, rest) = strip(&existing[at..start], false);
+            let target = if placed { &mut after } else { &mut before };
+            target.extend(outside);
+            after.extend(rest);
+            at = end;
+            index += 1;
+        }
+        placed = true;
+    }
+    after.extend_from_slice(&existing[at..]);
+    [before.as_slice(), marker, after.as_slice()].concat()
 }
 
 fn find_all(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
@@ -12809,12 +12897,10 @@ mod tests {
     #[test]
     fn user_marker_append_and_replace_preserve_foreign_bytes() {
         let foreign = b"before\r\n<!-- omx:block -->\r\nafter";
-        let first = merge_user_marker(foreign, &render_user_guidance(UserHost::Codex, None, false))
-            .expect("append");
+        let first = merge_user_marker(foreign, &render_user_guidance(UserHost::Codex, None, false));
         assert!(first.starts_with(foreign));
         let second =
-            merge_user_marker(&first, &render_user_guidance(UserHost::Claude, None, false))
-                .expect("replace");
+            merge_user_marker(&first, &render_user_guidance(UserHost::Claude, None, false));
         let outside = [&second[..foreign.len()]];
         assert_eq!(outside[0], foreign);
         assert_eq!(find_all(&second, USER_MARKER_START).len(), 1);
@@ -13285,7 +13371,7 @@ mod tests {
         for language in [InterfaceLanguage::En, InterfaceLanguage::Ko] {
             let block =
                 render_user_guidance(UserHost::Claude, Some(&operational_config(language)), false);
-            let merged = merge_user_marker(&existing, &block).expect("merge");
+            let merged = merge_user_marker(&existing, &block);
             assert!(merged.starts_with(before));
             assert!(merged.ends_with(after));
             assert_eq!(
@@ -13369,7 +13455,7 @@ mod tests {
             );
             for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
                 let block = render_user_guidance(host, Some(&operational_config(language)), false);
-                let merged = merge_user_marker(bytes, &block).expect("merge");
+                let merged = merge_user_marker(bytes, &block);
                 let expected = [&bytes[..start], block.as_slice(), &bytes[end..]].concat();
                 assert!(
                     merged == expected,
@@ -13395,15 +13481,62 @@ mod tests {
     }
 
     #[test]
-    fn malformed_user_markers_fail_closed() {
-        let malformed = b"<!-- AIGENT-HIVE:USER:START -->\nmissing end";
-        assert!(matches!(
-            merge_user_marker(
-                malformed,
-                &render_user_guidance(UserHost::Codex, None, false)
+    fn broken_user_markers_end_as_one_block_and_keep_every_user_line() {
+        let block = render_user_guidance(UserHost::Codex, None, false);
+        let text = std::str::from_utf8(&block).expect("UTF-8");
+        let start = "<!-- AIGENT-HIVE:USER:START -->\n";
+        let end = "<!-- AIGENT-HIVE:USER:END -->\n";
+        let body = text
+            .strip_prefix(start)
+            .and_then(|rest| rest.strip_suffix(end))
+            .expect("one block");
+        let (above, below) = ("# Mine\r\n\r\nkeep  me\r\n\n", "\n\nmy tail\n\nno newline");
+        let cases = [
+            (
+                "no end",
+                format!("{above}{start}{body}{below}"),
+                format!("{above}{text}{below}"),
             ),
-            Err(InstallError::Conflict(_))
-        ));
+            (
+                "no start",
+                format!("{above}{body}{end}{below}"),
+                format!("{above}{text}{below}"),
+            ),
+            (
+                "two blocks",
+                format!("{above}{text}between\n{text}{below}"),
+                format!("{above}{text}between\n{below}"),
+            ),
+            (
+                "nested",
+                format!("{above}{start}{text}{end}{below}"),
+                format!("{above}{text}{below}"),
+            ),
+            (
+                "reversed",
+                format!("{above}{end}{start}{below}"),
+                format!("{above}{text}{below}"),
+            ),
+            (
+                "no end and a line of the user inside",
+                format!("{above}{start}my line\n{body}{below}"),
+                format!("{above}{text}my line\n{below}"),
+            ),
+            (
+                "only a start",
+                format!("{start}missing end"),
+                format!("{text}missing end"),
+            ),
+        ];
+        for (name, existing, expected) in cases {
+            let merged = merge_user_marker(existing.as_bytes(), &block);
+            assert_eq!(
+                String::from_utf8(merged.clone()).expect("UTF-8"),
+                expected,
+                "{name}"
+            );
+            assert_eq!(merge_user_marker(&merged, &block), merged, "{name}");
+        }
     }
 
     #[test]

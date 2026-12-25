@@ -724,6 +724,8 @@ pub(super) fn settle_hosts(
     hosts: &[UserHost],
 ) -> Result<Vec<Recovered>, InstallError> {
     claim_recovery::settle_shared(root)?;
+    crate::user_setup::projection_recovery::set_aside_unreadable(root)
+        .map_err(InstallError::Conflict)?;
     let parked = pending_host::pending(user_root)
         .into_iter()
         .map(|(host, _)| host.as_str())

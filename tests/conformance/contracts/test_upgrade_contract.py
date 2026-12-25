@@ -1115,9 +1115,9 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
 # Derived files whose damage still stops a command, each with its reason. They are open
 # decisions, not passes: docs/research/overhaul/OV170-088.md chapter 9 lists them.
 DAMAGE_STILL_STOPS = {
-    ".hive/install/user-projection.json": "ownership proof of the user projection",
     ".hive/marketplaces/": "a changed plugin copy counts as an edit of a managed file; that host is not updated",
 }
+USER_PROJECTION = ".hive/install/user-projection.json"
 DAMAGE_KINDS = {
     "broken-bytes": b"{{{ damaged \x00\xff",
     "foreign-document": b"not: [what, hive, wrote\n",
@@ -1158,7 +1158,7 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
         targets = self.derived_targets(root)
         for required in (".hive/config/user-active-skills.yml", ".hive/config/user-setup-progress.yml",
                          PROGRESS, ".hive/migrations/0.17.0.done", ".hive/install/host-packages.json",
-                         ".hive/install/codex.json", ".hive/install/claude.json",
+                         ".hive/install/codex.json", ".hive/install/claude.json", USER_PROJECTION,
                          ".hive/index/rag-dirty.json", ".hive/index/rag-generation.json",
                          ".hive/index/.knowledge.lock"):
             self.assertIn(required, targets)
@@ -1176,6 +1176,96 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
                     code, result = self.run_form(arguments, root, terminal=False)
                     self.assertEqual(code, 0, result)
                     self.assertEqual(result["status"], "success", result)
+
+
+class DamagedUserProjectionRecordHeals(HistoricalHandoffRuns):
+    """OV170-325: a damaged or missing `user-projection.json` is rebuilt by every command that
+    refreshes Hive, whatever state the global guidance files are in. The user's bytes outside
+    the Hive block and a user line in the Hive directive stay."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    START, END = b"<!-- AIGENT-HIVE:USER:START -->", b"<!-- AIGENT-HIVE:USER:END -->\n"
+    ABOVE, BELOW = b"# My rules\r\n\r\nkeep  me\n\n", b"\nmy tail\n\nno newline at the end"
+    GUIDANCE = (".claude/CLAUDE.md", ".codex/AGENTS.md")
+    DIRECTIVE = ".agents/directives/00-hive-user.md"
+    UPDATE = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",
+              "non-interactive", "--protocol", "1"]
+    INSTALL = ["install", "--scope", "user", "--hosts", "codex,claude", "--user-root", "{user_root}",
+               "--apply", "--output", "json"]
+    ORDINARY = ["knowledge", "subjects", "list", "--user-root", "{user_root}", "--output", "json"]
+
+    @staticmethod
+    def damage(record: Path, kind: str) -> None:
+        content = record.read_bytes()
+        record.unlink()
+        if kind == "cut":
+            record.write_bytes(content[:len(content) // 2])
+        elif kind == "empty":
+            record.write_bytes(b"")
+        elif kind == "foreign":
+            record.write_bytes(b"[1, 2]\n")
+        elif kind == "folder":
+            record.mkdir()
+            (record / "note.txt").write_bytes(b"mine")
+        elif kind == "interrupted":
+            claim = record.parent.parent.parent / claim_folder(USER_PROJECTION)
+            claim.mkdir()
+            (claim / "claimed.bin").write_bytes(content)
+            (claim / "replacement.bin").write_bytes(b"{}")
+
+    def guidance(self, block: bytes, state: str) -> bytes:
+        body = block[len(self.START):-len(self.END)]
+        middle = {
+            "block": block,
+            "no block": b"",
+            "no end marker": self.START + body,
+            "two blocks": block + block,
+            "edited block": self.START + body + b"- my own line\n" + self.END,
+        }[state]
+        return self.ABOVE + middle + self.BELOW
+
+    def check(self, *cases: tuple[str, str, list[str]]) -> None:
+        root = self.installed_root(f"projection-{cases[0][0]}")
+        for case in cases:
+            self.check_case(root, *case)
+
+    def check_case(self, root: Path, kind: str, state: str, command: list[str]) -> None:
+        label = f"{kind}, {state}, {command[0]}"
+        record = root / USER_PROJECTION
+        blocks = {name: (root / name).read_bytes() for name in self.GUIDANCE}
+        for name, content in blocks.items():
+            blocks[name] = content[content.index(self.START):content.index(self.END) + len(self.END)]
+            (root / name).write_bytes(self.guidance(blocks[name], state))
+        note = b"\nMy own note stays.\n"
+        directive = (root / self.DIRECTIVE).read_bytes().removesuffix(note) + note
+        (root / self.DIRECTIVE).write_bytes(directive)
+        self.damage(record, kind)
+        if command is self.ORDINARY:
+            # Without its marker the first ordinary command runs the update itself.
+            for done in (root / ".hive/migrations").glob("*.done"):
+                done.unlink()
+        expected = [directive, *(self.guidance(block, "block") for block in blocks.values())]
+        records = []
+        for _ in range(2):
+            code, result = self.run_form(command, root, terminal=False)
+            self.assertEqual((code, result["status"]), (0, "success"), f"{label}: {result}")
+            self.assertEqual([(root / name).read_bytes() for name in (self.DIRECTIVE, *blocks)],
+                             expected, label)
+            records.append(record.read_bytes())
+        self.assertEqual(json.loads(records[0])["schema_version"], 2, label)
+        self.assertEqual(records[0], records[1], f"{label}: the second run changed the record")
+        self.assertEqual(list((root / ".hive/install").glob(".hive-user-claim-*")), [], label)
+
+    def test_every_refresh_rebuilds_the_record_and_keeps_user_bytes(self) -> None:
+        # The record and the guidance files are repaired by separate code, so each damage meets
+        # one guidance state. Rust tests cover every damage with every state of Hive's own files.
+        cases = [("cut", "block", self.UPDATE), ("empty", "no block", self.UPDATE),
+                 ("foreign", "no end marker", self.UPDATE), ("missing", "two blocks", self.INSTALL),
+                 ("folder", "edited block", self.ORDINARY), ("interrupted", "no end marker", self.INSTALL)]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for run in [pool.submit(self.check, *cases[at:at + 2]) for at in range(0, len(cases), 2)]:
+                run.result()
 
 
 class InterruptedInstallFinishes(HistoricalHandoffRuns):

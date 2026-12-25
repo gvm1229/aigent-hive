@@ -33,6 +33,7 @@ pub(crate) mod host_settings_ledger;
 mod migration;
 mod progress_store;
 mod projection_journal;
+pub(crate) mod projection_recovery;
 mod setup_engine;
 mod usage_preferences;
 pub(crate) use usage_preferences::{UsageMonitorPreferences, WrapUpReminder};
@@ -2701,7 +2702,9 @@ fn apply_setup_projection(
     if let SetupBase::Bound { progress, .. } = base {
         let store = progress_store::ProgressStore::open(&arguments.user_root, None)?;
         projection_journal::apply(&arguments.root_cap, &store, progress, || {
-            plan_user_projection(&arguments.root_cap, config, skills, desired)
+            let mut planned = plan_user_projection(&arguments.root_cap, config, skills, desired)?;
+            projection_recovery::keep_damaged(&arguments.root_cap, &mut planned)?;
+            Ok(planned)
         })
     } else {
         apply_user_projection(&arguments.root_cap, config, skills, desired)
@@ -3894,13 +3897,11 @@ fn plan_user_projection(
 ) -> Result<AppliedProjection, SetupError> {
     let mut files = user_projection_files(config, resolved_skills)?;
     let manifest_relative = Path::new(USER_PROJECTION_MANIFEST_RELATIVE);
-    let prior_bytes =
-        super::user_install::read_user_setup_file(root, manifest_relative, MAX_USER_SETUP_BYTES)
-            .map_err(SetupError::Conflict)?;
-    let prior = prior_bytes
-        .as_deref()
-        .map(parse_projection_manifest)
-        .transpose()?;
+    let projection_recovery::Prior {
+        bytes: manifest_before,
+        manifest: prior,
+        damage,
+    } = projection_recovery::read(root, config, resolved_skills, &files)?;
     let mut base_files = projection_base_files(root, prior.as_ref())?;
     // A changed resource keeps the entire local Skill usable. Its original
     // bytes remain in the ownership ledger; it is never adopted as Hive input.
@@ -4039,8 +4040,12 @@ fn plan_user_projection(
             });
             continue;
         }
-        let base = base_files.get(&path);
         let incoming = files.get(&path);
+        // The directive and the active Skill list come back when they were deleted, as every
+        // deleted Hive file does (OV170-309). A deleted Skill stays deleted.
+        let base = base_files.get(&path).filter(|_| {
+            before.is_some() || incoming.is_none() || path.starts_with(".agents/skills/")
+        });
         if prior.is_some()
             && base.is_none()
             && before.is_some()
@@ -4113,9 +4118,19 @@ fn plan_user_projection(
     }
 
     let manifest_bytes = render_projection_manifest(setup_bytes, &files)?;
-    let manifest_before =
-        super::user_install::read_user_setup_file(root, manifest_relative, MAX_USER_SETUP_BYTES)
-            .map_err(SetupError::Conflict)?;
+    if let Some(damage) = damage {
+        planned.reports.push(UserProjectionPathReport {
+            path: USER_PROJECTION_MANIFEST_RELATIVE.to_owned(),
+            reason: Some(damage.to_owned()),
+            base_digest: None,
+            local_digest: manifest_before.as_deref().map(sha256_digest),
+            incoming_digest: Some(sha256_digest(&manifest_bytes)),
+            final_digest: Some(sha256_digest(&manifest_bytes)),
+            disposition: MergeDisposition::IncomingReplace,
+            omitted_incoming_hunks: 0,
+            local_priority: false,
+        });
+    }
     if manifest_before.as_deref() != Some(manifest_bytes.as_slice()) {
         planned
             .changed_paths
@@ -4431,35 +4446,19 @@ pub(crate) fn apply_planned_user_projection(
     root: &Dir,
     planned: &AppliedProjection,
 ) -> Result<AppliedProjection, SetupError> {
+    let mut planned = planned.clone();
+    projection_recovery::keep_damaged(root, &mut planned)?;
     let AppliedProjection {
         changes,
         changed_paths,
         reports,
-    } = planned.clone();
+    } = planned;
     let mut applied = AppliedProjection {
         changes: Vec::new(),
         changed_paths,
         reports,
     };
     for change in changes {
-        if let Some(report) = applied.reports.iter_mut().find(|report| {
-            report.reason.as_deref() == Some(DAMAGED_DERIVED)
-                && Path::new(&report.path) == change.path
-        }) {
-            let kept = super::user_install::backup::keep_damaged_copy(
-                root,
-                &change.path,
-                "document",
-                "the active Skill list could not be read",
-            )
-            .map_err(SetupError::Conflict)?;
-            if let Some(kept) = kept {
-                report.reason = Some(format!(
-                    "{DAMAGED_DERIVED}: backup {}, copy {}",
-                    kept.backup, kept.moved_to
-                ));
-            }
-        }
         if let Err(primary) = super::user_install::replace_user_setup_file(
             root,
             &change.path,
@@ -4527,6 +4526,8 @@ pub(crate) fn plan_saved_projection_after_host_install(
     plan_user_projection(root, &config, &resolved_skills, &setup_bytes)
 }
 
+/// Fails when an apply would still change something. Content that the user changed and Hive
+/// keeps is not drift: it must not stop the update that just kept it (OV170-325).
 fn validate_user_projection(
     root: &Dir,
     config: &UserSetupConfig,
@@ -4537,13 +4538,7 @@ fn validate_user_projection(
     let mut drifted_paths = planned
         .reports
         .iter()
-        .filter(|report| {
-            report.local_digest != report.incoming_digest
-                && !((config.selected_hosts.contains(&SelectedHost::Codex)
-                    || config.selected_hosts.contains(&SelectedHost::Antigravity))
-                    && report.path.starts_with(".agents/skills/")
-                    && report.local_priority)
-        })
+        .filter(|report| report.local_digest != report.incoming_digest && !report.local_priority)
         .map(|report| report.path.clone())
         .collect::<Vec<_>>();
     drifted_paths.extend(planned.changed_paths);
@@ -6123,7 +6118,7 @@ mod tests {
         assert!(host_failure_reason(root, &"x".repeat(1000)).len() <= 243);
     }
 
-    fn valid_config() -> UserSetupConfig {
+    pub(super) fn valid_config() -> UserSetupConfig {
         parse_and_validate_config(
             br"
 schema_version: 1
@@ -6945,7 +6940,7 @@ usage_monitor:
     }
 
     #[test]
-    fn validation_keeps_modified_or_malformed_projection_fail_closed() {
+    fn validation_accepts_kept_user_content_and_refuses_real_drift() {
         let temporary = tempfile::tempdir().expect("temporary user root");
         let mut config = valid_config();
         config.selected_hosts = vec![SelectedHost::Claude];
@@ -6976,13 +6971,25 @@ usage_monitor:
             root_cap: super::super::user_install::open_user_root_for_setup(temporary.path())
                 .expect("validation root"),
         };
+        // The host itself is not installed here, so only the projection part is asserted.
+        if let Err(error) = execute(&arguments) {
+            assert!(
+                error.message().contains("host validation failed"),
+                "{}",
+                error.message()
+            );
+        }
+        let directive = temporary.path().join(".agents/directives/00-hive-user.md");
+        let directive_bytes = fs::read(&directive).expect("directive");
+        fs::remove_file(&directive).expect("deleted directive");
         let Err(error) = execute(&arguments) else {
-            panic!("local projection change must fail");
+            panic!("a deleted directive must fail");
         };
         assert_eq!(error.status(), "conflict");
         assert!(error
             .message()
-            .contains(".agents/skills/user-setup/SKILL.md"));
+            .contains(".agents/directives/00-hive-user.md"));
+        fs::write(&directive, directive_bytes).expect("restored directive");
 
         fs::write(
             temporary.path().join(USER_PROJECTION_MANIFEST_RELATIVE),
@@ -7003,7 +7010,7 @@ usage_monitor:
             panic!("malformed receipt must fail");
         };
         assert_eq!(error.status(), "conflict");
-        assert!(error.message().contains("manifest is invalid"));
+        assert!(error.message().contains(USER_PROJECTION_MANIFEST_RELATIVE));
 
         fs::write(&manifest_path, manifest).expect("restore manifest");
         fs::write(&projection_path, projection).expect("restore projection");
