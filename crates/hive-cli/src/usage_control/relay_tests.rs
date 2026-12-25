@@ -391,13 +391,13 @@ fn sixty_nine_a_drop_before_reset_is_rejected_and_exhaustion_applies_at_once() {
     );
     let path = record_path(&workspace, &arguments);
     let before = fs::read(&path).unwrap();
-    let dropped = relay_at(&arguments, &answer(30, 50, reset), now + 1);
+    let dropped = relay_at(&arguments, &answer(31, 50, reset), now + 1);
     assert_eq!(dropped.code, REGRESSION, "{}", dropped.message);
     assert_eq!(dropped.exit_code, 3);
     let data = dropped.data.as_ref().unwrap();
     assert_eq!(data["window"], "session");
     assert_eq!(data["previous_used_percent"], 40.0);
-    assert_eq!(data["relayed_used_percent"], 30.0);
+    assert_eq!(data["relayed_used_percent"], 31.0);
     assert_eq!(
         fs::read(&path).unwrap(),
         before,

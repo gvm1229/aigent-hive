@@ -24,7 +24,7 @@
 //!   (`hive.disk-unmeasured`, OV170-188). Usage choices never pass this floor.
 
 use super::{
-    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception,
+    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception, held,
     read_effective_config, unmeasured, verify_dispatch_preflight, ActionResult, AdapterError,
     DispatchPreflight, ParsedBinding,
 };
@@ -384,7 +384,7 @@ fn judge(
                         &preflight,
                     )?;
                 }
-                return Err(with_next_step(request, refused.error));
+                return Err(with_next_step(request, &preflight, refused.error));
             }
             waiver
         }
@@ -414,10 +414,7 @@ fn go_ahead(
     let auto = result.data.as_ref().map(|data| &data["auto"]);
     let limit = auto
         .and_then(|auto| auto["block"]["window"].as_str())
-        .map(|window| match window {
-            "session" => Limit::FiveHour,
-            _ => Limit::Weekly,
-        });
+        .map(window_limit);
     let now = now_millis().ok()? / 1000;
     session_choice::read(request.user_root, request.session_id, now)
         .filter(|choices| choices.lets_start(limit, code == EXHAUSTED, now))
@@ -431,22 +428,76 @@ fn go_ahead(
         })
 }
 
+/// Note every limit past the line that refused `request`, so a later go-ahead covers it until its
+/// reset. That line can be the project's, which the go-ahead command does not see (OV170-329).
+fn note_crossed(request: &AutomaticRequest<'_>, preflight: &DispatchPreflight, now: u64) {
+    let Some(root) = request
+        .user_root
+        .map(Path::to_path_buf)
+        .or_else(super::default_user_root)
+    else {
+        return;
+    };
+    let Some(view) = preflight.trace.auto.as_ref().map(|auto| &auto.view) else {
+        return;
+    };
+    let mut crossed: Vec<(Limit, u64)> = Vec::new();
+    if let Some(snapshot) = preflight.observed() {
+        for window in &snapshot.windows {
+            // A spend limit has no name of its own in a go-ahead.
+            if window.quota_pool != Some(super::CLAUDE_SPEND_LIMIT_POOL)
+                && held::past_line(view, request.host, snapshot, window, now)
+            {
+                crossed.push((window_limit(window.name), window.resets_at));
+            }
+        }
+    }
+    // The user-level reading answered for a session without a usable value.
+    let unknown = preflight
+        .result
+        .data
+        .as_ref()
+        .is_some_and(|data| data["auto"]["unknown"].is_object());
+    if unknown {
+        crossed.extend(unmeasured::crossed_limits(&root, request.host, view, now));
+    }
+    // Without the note a go-ahead still covers every limit until the 5-hour reset.
+    let _ = session_choice::note_limits(&root, request.session_id, request.host, &crossed, now);
+}
+
+/// The limit a go-ahead names for a measured window.
+fn window_limit(name: &str) -> Limit {
+    match name {
+        "session" => Limit::FiveHour,
+        _ => Limit::Weekly,
+    }
+}
+
 /// Add how the user's go-ahead is recorded to a refusal it overrides.
-fn with_next_step(request: &AutomaticRequest<'_>, error: AdapterError) -> AdapterError {
+fn with_next_step(
+    request: &AutomaticRequest<'_>,
+    preflight: &DispatchPreflight,
+    error: AdapterError,
+) -> AdapterError {
     match refusal_parts(&error).filter(|(code, _)| USER_DECIDES.contains(code)) {
-        Some((code, reason)) => refusal(
-            code,
-            format!(
-                "{reason}. {}",
-                session_choice::next_step(
-                    request.host,
-                    request.session_id,
-                    code == EXHAUSTED,
-                    false
+        Some((code, reason)) => {
+            if let Ok(now) = now_millis() {
+                note_crossed(request, preflight, now / 1000);
+            }
+            refusal(
+                code,
+                format!(
+                    "{reason}. {}",
+                    session_choice::next_step(
+                        request.host,
+                        request.session_id,
+                        code == EXHAUSTED,
+                        false
+                    )
                 )
+                .trim_end_matches([' ', '.']),
             )
-            .trim_end_matches([' ', '.']),
-        ),
+        }
         None => error,
     }
 }
