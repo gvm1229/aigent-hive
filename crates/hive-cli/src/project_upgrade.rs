@@ -1963,7 +1963,7 @@ fn apply_with_failure_after(
     let removed_skill_paths = plan
         .final_files
         .iter()
-        .filter(|(path, after)| after.is_none() && Path::new(path).starts_with(".agents/skills/"))
+        .filter(|(path, after)| after.is_none() && project_skill_root(Path::new(path)).is_some())
         .map(|(path, _)| Path::new(path))
         .collect::<Vec<_>>();
     if let Err(error) = prune_empty_project_skill_ancestors(target, removed_skill_paths) {
@@ -1977,15 +1977,29 @@ fn apply_with_failure_after(
     Ok(result)
 }
 
+/// The Skill folder of a host that holds this path, for every host Hive writes Skills for.
+fn project_skill_root(path: &Path) -> Option<&'static Path> {
+    [
+        hive_projection::Host::Codex,
+        hive_projection::Host::Claude,
+        hive_projection::Host::Antigravity,
+    ]
+    .into_iter()
+    .map(|host| Path::new(host.skill_root()))
+    .find(|root| path.starts_with(root))
+}
+
 fn prune_empty_project_skill_ancestors<'a>(
     target: &Dir,
     paths: impl IntoIterator<Item = &'a Path>,
 ) -> Result<(), UpdateError> {
-    let skills_root = Path::new(".agents/skills");
     let mut directories = BTreeMap::new();
     for path in paths {
         validate_hive_skill_projection_relative(path)
             .map_err(|error| UpdateError::Verification(error.to_string()))?;
+        let skills_root = project_skill_root(path).ok_or_else(|| {
+            UpdateError::Internal("project Skill path has no host Skill folder".to_owned())
+        })?;
         let skill_name = path
             .strip_prefix(skills_root)
             .ok()
@@ -2025,80 +2039,32 @@ fn remove_empty_project_owned_dir(
     relative: &Path,
     owned_file: &Path,
 ) -> Result<(), UpdateError> {
-    let skills_root = Path::new(".agents/skills");
     validate_hive_skill_projection_relative(owned_file)
         .map_err(|error| UpdateError::Verification(error.to_string()))?;
-    if !relative.starts_with(skills_root) || !owned_file.starts_with(relative) {
+    if !project_skill_root(owned_file).is_some_and(|root| relative.starts_with(root))
+        || !owned_file.starts_with(relative)
+    {
         return Err(UpdateError::Verification(
             "project Skill directory is not an ancestor of its owned file".to_owned(),
         ));
     }
-    let (parent, name) = if relative == skills_root {
-        let agents = match target.open_dir_nofollow(".agents") {
-            Ok(agents) => agents,
+    let name = relative
+        .file_name()
+        .ok_or_else(|| UpdateError::Internal("project Skill directory has no name".to_owned()))?;
+    let mut parent = target.try_clone().map_err(io_error)?;
+    for folder in relative.parent().into_iter().flat_map(Path::components) {
+        parent = match parent.open_dir_nofollow(folder.as_os_str()) {
+            Ok(next) => next,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => {
                 return Err(UpdateError::Conflict(format!(
-                    "cannot open project-owned .agents directory: {error}"
+                    "cannot open project-owned Skill directory {}: {error}",
+                    relative.display()
                 )))
             }
         };
-        (agents, OsString::from("skills"))
-    } else {
-        let suffix = relative.strip_prefix(skills_root).map_err(|_| {
-            UpdateError::Verification("project Skill directory escaped its root".to_owned())
-        })?;
-        let components = suffix.components().collect::<Vec<_>>();
-        if components.is_empty() {
-            return Err(UpdateError::Verification(
-                "project Skill directory has an unsupported depth".to_owned(),
-            ));
-        }
-        let agents = match target.open_dir_nofollow(".agents") {
-            Ok(agents) => agents,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                return Err(UpdateError::Conflict(format!(
-                    "cannot open project-owned .agents directory: {error}"
-                )))
-            }
-        };
-        let skills = match agents.open_dir_nofollow("skills") {
-            Ok(skills) => skills,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                return Err(UpdateError::Conflict(format!(
-                    "cannot open project-owned .agents/skills directory: {error}"
-                )))
-            }
-        };
-        if let Some((last, folders)) = components.split_last().filter(|(_, rest)| !rest.is_empty())
-        {
-            let mut parent = skills;
-            for folder in folders {
-                parent = match parent.open_dir_nofollow(folder.as_os_str()) {
-                    Ok(next) => next,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(error) => {
-                        return Err(UpdateError::Conflict(format!(
-                            "cannot open project-owned Skill directory {}: {error}",
-                            relative.display()
-                        )))
-                    }
-                };
-            }
-            (parent, last.as_os_str().to_os_string())
-        } else {
-            let name = relative
-                .file_name()
-                .ok_or_else(|| {
-                    UpdateError::Internal("project Skill directory has no name".to_owned())
-                })?
-                .to_os_string();
-            (skills, name)
-        }
-    };
-    let directory = match parent.open_dir_nofollow(&name) {
+    }
+    let directory = match parent.open_dir_nofollow(name) {
         Ok(directory) => directory,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
@@ -2110,7 +2076,7 @@ fn remove_empty_project_owned_dir(
     };
     if directory.entries().map_err(io_error)?.next().is_none() {
         drop(directory);
-        parent.remove_dir(&name).map_err(io_error)?;
+        parent.remove_dir(name).map_err(io_error)?;
     }
     Ok(())
 }
@@ -4005,24 +3971,26 @@ mod tests {
 
     #[test]
     fn project_reference_cleanup_preserves_foreign_resources() {
-        let temporary = tempdir().expect("temporary target");
-        let target = target_dir(temporary.path());
-        let relative = ".agents/skills/usage-monitor/references/control.md";
-        let owned = temporary.path().join(relative);
-        let foreign = owned.with_file_name("user-notes.md");
-        fs::create_dir_all(owned.parent().expect("resource parent")).expect("parent");
-        fs::write(&owned, b"owned\n").expect("owned resource");
-        fs::write(&foreign, b"user resource\n").expect("foreign resource");
-        let plan = deletion_plan(&target, BTreeMap::from([(relative.to_owned(), None)]));
+        for root in [".agents/skills", ".claude/skills"] {
+            let temporary = tempdir().expect("temporary target");
+            let target = target_dir(temporary.path());
+            let relative = format!("{root}/usage-monitor/references/control.md");
+            let owned = temporary.path().join(&relative);
+            let foreign = owned.with_file_name("user-notes.md");
+            fs::create_dir_all(owned.parent().expect("resource parent")).expect("parent");
+            fs::write(&owned, b"owned\n").expect("owned resource");
+            fs::write(&foreign, b"user resource\n").expect("foreign resource");
+            let plan = deletion_plan(&target, BTreeMap::from([(relative, None)]));
 
-        apply_with_failure_after(&target, &plan, None).expect("delete only owned resource");
+            apply_with_failure_after(&target, &plan, None).expect("delete only owned resource");
 
-        assert!(!owned.exists());
-        assert_eq!(
-            fs::read(foreign).expect("foreign resource"),
-            b"user resource\n"
-        );
-        assert!(!temporary.path().join(JOURNAL_PATH).exists());
+            assert!(!owned.exists());
+            assert_eq!(
+                fs::read(foreign).expect("foreign resource"),
+                b"user resource\n"
+            );
+            assert!(!temporary.path().join(JOURNAL_PATH).exists());
+        }
     }
 
     #[test]
@@ -4052,25 +4020,27 @@ mod tests {
     fn project_reference_cleanup_rejects_linked_directory() {
         use std::os::unix::fs::symlink;
 
-        let temporary = tempdir().expect("temporary target");
-        let outside = tempdir().expect("outside");
-        let parent = temporary.path().join(".agents/skills/usage-monitor");
-        fs::create_dir_all(&parent).expect("Skill parent");
-        fs::write(outside.path().join("keep"), b"outside\n").expect("outside sentinel");
-        symlink(outside.path(), parent.join("references")).expect("resource alias");
+        for root in [".agents/skills", ".claude/skills"] {
+            let temporary = tempdir().expect("temporary target");
+            let outside = tempdir().expect("outside");
+            let parent = temporary.path().join(root).join("usage-monitor");
+            fs::create_dir_all(&parent).expect("Skill parent");
+            fs::write(outside.path().join("keep"), b"outside\n").expect("outside sentinel");
+            symlink(outside.path(), parent.join("references")).expect("resource alias");
 
-        assert!(prune_empty_project_skill_ancestors(
-            &target_dir(temporary.path()),
-            [Path::new(
-                ".agents/skills/usage-monitor/references/control.md"
-            )],
-        )
-        .is_err());
-        assert_eq!(
-            fs::read(outside.path().join("keep")).expect("outside"),
-            b"outside\n"
-        );
-        assert!(parent.join("references").is_symlink());
+            assert!(prune_empty_project_skill_ancestors(
+                &target_dir(temporary.path()),
+                [Path::new(&format!(
+                    "{root}/usage-monitor/references/control.md"
+                ))],
+            )
+            .is_err());
+            assert_eq!(
+                fs::read(outside.path().join("keep")).expect("outside"),
+                b"outside\n"
+            );
+            assert!(parent.join("references").is_symlink());
+        }
     }
 
     #[cfg(unix)]

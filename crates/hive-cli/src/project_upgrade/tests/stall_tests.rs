@@ -301,14 +301,45 @@ fn an_upgrade_restores_the_skills_of_a_disabled_host_plugin() {
                 &prepare_with_plugin(&cap, &host_plugin(host)).unwrap(),
             )
             .unwrap();
-            // An emptied `.claude/skills/<name>/` folder may stay; no file does.
-            let left: Vec<_> = snapshot(&root)
-                .into_keys()
-                .filter(|path| {
-                    path.starts_with(".agents/skills") || path.starts_with(".claude/skills")
-                })
-                .collect();
-            assert_eq!(left, Vec::<PathBuf>::new(), "{case}");
+            // OV170-353: the emptied folders go with the files, for every host.
+            assert!(!has_skill_files(&root), "{case}");
+        }
+    }
+}
+
+/// OV170-353: only folders that Hive emptied go. A user's file keeps its folder, and a user's own
+/// Skill keeps the Skill folder of the host.
+#[test]
+fn removed_skill_copies_leave_the_files_of_the_user() {
+    let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+    for host in HOSTS {
+        let (_keep, root) = compact(host);
+        let cap = target_dir(&root);
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        let folders: &[&str] = if host == "claude" {
+            &[".agents/skills", ".claude/skills"]
+        } else {
+            &[".agents/skills"]
+        };
+        for folder in folders {
+            assert!(root.join(folder).join("usage-monitor").is_dir(), "{host}");
+            for file in ["prompt-refine/my-notes.md", "team-notes/SKILL.md"] {
+                let path = root.join(folder).join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, b"mine\n").unwrap();
+            }
+        }
+        apply(
+            &cap,
+            &prepare_with_plugin(&cap, &host_plugin(host)).unwrap(),
+        )
+        .unwrap();
+        for folder in folders {
+            for file in ["prompt-refine/my-notes.md", "team-notes/SKILL.md"] {
+                let path = root.join(folder).join(file);
+                assert_eq!(fs::read(path).unwrap(), b"mine\n", "{host} {folder}");
+            }
+            assert!(!root.join(folder).join("usage-monitor").exists(), "{host}");
         }
     }
 }
