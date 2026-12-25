@@ -238,14 +238,13 @@ fn oc_2f_overclock_lifts_the_three_slots_of_a_fresh_relay() {
 }
 
 /// OC-2g (OV170-244): the lifted limit still rests on a fresh reading. A relay older than 120
-/// seconds starts nothing, even while overclock is on.
+/// seconds starts nothing, even while overclock is on. Overclock itself turns on (OV170-311).
 #[test]
 fn oc_2g_a_stale_relay_starts_nothing_under_overclock() {
     let repo = ready();
     forget_local_measurement(&repo);
     relay(&repo, *START - 10 * MINUTE);
-    let refused = overclock(&repo, &["on"], *START);
-    assert_eq!(code(&refused), "hive.overclock-blocked-usage", "{refused}");
+    turn_on(&repo, &[]);
     let refused = owner_claim(&repo, "w-1");
     assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
     assert_eq!(repo.slot_count(), 0);
@@ -495,6 +494,37 @@ fn oc_25_a_missing_measurement_refuses_the_claim_and_keeps_overclock_on() {
     }
 }
 
+/// OC-28 (OV170-311): without a usage reading overclock turns on and says so; a limit that a
+/// later reading shows ends it at the next claim.
+#[test]
+fn oc_28_on_without_a_measurement_turns_on_until_a_real_limit_is_seen() {
+    let repo = ready();
+    forget_local_measurement(&repo);
+    let on = turn_on(&repo, &[]);
+    assert_eq!(
+        on["data"]["workers"]["usage_monitor_state"], "unknown",
+        "{on}"
+    );
+    assert!(
+        on["message"]
+            .as_str()
+            .unwrap()
+            .contains("hive.usage-relay-required"),
+        "{on}"
+    );
+    let korean = crate::human_output::render(&on, InterfaceLanguage::Ko, "overclock");
+    assert!(korean.contains("지금 상태: 아직 모름"), "{korean}");
+    let english = crate::human_output::render(&on, InterfaceLanguage::En, "overclock");
+    assert!(english.contains("now: not known yet"), "{english}");
+    write_test_capture(
+        &repo.main,
+        &[("session", 300, 10.0, 20), ("weekly", 10_080, 80.0, 120)],
+    );
+    let refused = repo.claim(1, "w-1");
+    assert_eq!(code(&refused), "hive.usage-auto-wait-reset", "{refused}");
+    assert_eq!(ended(&repo), Some(EndReason::UsageStop));
+}
+
 /// OC-26 (OV170-311): only a refusal that says usage is unknown keeps overclock on.
 #[test]
 fn oc_26_each_refusal_code_ends_overclock_or_not() {
@@ -507,16 +537,10 @@ fn oc_26_each_refusal_code_ends_overclock_or_not() {
         ("hive.usage-auto-exhausted", Some(EndReason::UsageStop)),
         ("hive.disk-floor", Some(EndReason::DiskFloor)),
         ("hive.disk-unmeasured", Some(EndReason::DiskFloor)),
-        // Not decided yet, so they end it as before (OV170-311 record).
-        (
-            "hive.usage-structurally-unavailable",
-            Some(EndReason::UsageStop),
-        ),
-        (
-            "hive.usage-relay-session-mismatch",
-            Some(EndReason::UsageStop),
-        ),
-        ("hive.usage-policy-changed", Some(EndReason::UsageStop)),
+        ("hive.usage-structurally-unavailable", None),
+        ("hive.usage-relay-session-mismatch", None),
+        ("hive.usage-policy-changed", None),
+        // Any unnamed error, file errors included, ends it.
         ("hive.slot-usage-check-failed", Some(EndReason::UsageStop)),
     ] {
         assert_eq!(refusal_end(code), reason, "{code}");

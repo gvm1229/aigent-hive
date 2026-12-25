@@ -21,9 +21,10 @@ an autonomous loop that is still running.
 It ends at the first of: the task done (or, without --task, the
 orchestrator's generation ending), off, free disk space below 10% of the
 drive, the automatic work limit, the time limit, no lease renewal for 30
-minutes, or another orchestrator taking over. A claim refused only because
-usage is not measured does not end it. Running workers are never stopped;
-new workers wait until fewer than the limit run.
+minutes, or another orchestrator taking over. Usage that is not known
+never keeps it from starting and never ends it; it only refuses the claim.
+Running workers are never stopped; new workers wait until fewer than the
+limit run.
 The switch is the main checkout's .hive/runtime/orchestrator/overclock.json
 (in the Hive source repository, .agents/work/orchestrator/record/) and
 each overclock leaves one record in overclock-history/ (kept 90 days).

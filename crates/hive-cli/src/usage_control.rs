@@ -12,9 +12,10 @@ pub(crate) use automatic::{
     usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
     UNKNOWN_AUTOMATIC,
 };
+pub(crate) use exception::STRUCTURALLY_UNAVAILABLE;
 #[cfg(test)]
 pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
-pub(crate) use relay::{RELAY_REQUIRED, RELAY_STEPS};
+pub(crate) use relay::{RELAY_REQUIRED, RELAY_STEPS, SESSION_MISMATCH};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
@@ -2578,13 +2579,16 @@ pub(crate) fn effective_policy_digest(
     Ok(sha256_digest(&bytes))
 }
 
+/// The usage settings changed while the check ran; the same check passes when run again.
+pub(crate) const POLICY_CHANGED: &str = "hive.usage-policy-changed";
+
 fn policy_changed_result(binding: &SessionBinding, config: &InstalledUsageConfig) -> ActionResult {
     ActionResult {
         schema_version: 1,
         action: "CheckUsage",
         status: "blocked",
         exit_code: 3,
-        code: "hive.usage-policy-changed",
+        code: POLICY_CHANGED,
         message: "the usage policy changed during measurement; retry check for the same session"
             .to_owned(),
         changed_paths: Vec::new(),

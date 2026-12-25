@@ -55,7 +55,7 @@ overclock은 "잠깐 동안 작업자 수 제한을 푸는 스위치". 평소 �
 | 항 | 종류 | overclock 켜진 상태 |
 | --- | --- | --- |
 | 상태의 허용 자리가 0(`wait-reset`, 소진, 주간 하한, 사용자 기준) | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
-| 사용량을 모름(`hive.usage-relay-required`, `hive.usage-unknown-automatic`) | 측정 없음 | 그대로 거부, overclock은 계속(OV170-311, 2026-12-25 변경) |
+| 사용량을 모름(`hive.usage-relay-required`, `hive.usage-unknown-automatic`, `hive.usage-structurally-unavailable`, `hive.usage-relay-session-mismatch`) 또는 다시 확인 필요(`hive.usage-policy-changed`) | 측정 없음 | 그대로 거부, overclock은 계속(OV170-311, 2026-12-25 변경) |
 | 자동 실행 허가 검사의 나머지 거부 코드 | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
 | 상태의 허용 자리가 1 이상(`small-only`·`defer-large`·`normal` 등의 숫자) | 속도 조절 숫자 상한 | 해제 |
 | 상수 3, 사용자 `max_slots`, OV170-187 설정 상한 | 숫자 상한 | 해제 |
@@ -178,7 +178,7 @@ hive overclock renew [--output json]
 
 - `--for`: `<숫자>m` 또는 `<숫자>h`. 기본 `4h`, 최소 `10m`, 최대 `24h`. 범위 밖은 `hive.overclock-duration-invalid`로 거부(조용한 잘라내기 금지)
 - `--task`: 계획 항목 ID(예: `OV170-158`) 또는 자율 루프 ID. 자리 기록·루프 기록에 없는 ID는 거부(`hive.overclock-task-unknown`). 완료된 ID도 거부
-- `on`이 거부되는 경우(변경 0건): 이미 켜짐(`hive.overclock-already-on`, 바꾸려면 끈 뒤 다시 켬. 그래야 켤 때마다 조건 안내가 다시 나옴), 지휘 세대 없음(`hive.overclock-no-orchestrator`, 다음 행동: 지휘 시작), 디스크 기준 미달(`hive.overclock-blocked-disk`), 사용량 모니터 정지(`hive.overclock-blocked-usage`), Git 저장소 아님(`hive.overclock-not-available`)
+- `on`이 거부되는 경우(변경 0건): 이미 켜짐(`hive.overclock-already-on`, 바꾸려면 끈 뒤 다시 켬. 그래야 켤 때마다 조건 안내가 다시 나옴), 지휘 세대 없음(`hive.overclock-no-orchestrator`, 다음 행동: 지휘 시작), 디스크 기준 미달(`hive.overclock-blocked-disk`), 한도나 기준 도달(`hive.overclock-blocked-usage`, 사용량을 모르는 경우는 제외), Git 저장소 아님(`hive.overclock-not-available`)
 - `off`: 상태 검증 없이 동작(OV170-088 3.4 탈출구). 꺼져 있으면 종료 0과 "이미 꺼짐". 망가진 파일도 백업 뒤 지움
 - `status`: 읽기 전용이지만 끝 조건을 평가하고, 맞으면 끝을 기록(다른 명령과 같은 규칙). 출력: 켜진 상태·꺼진 상태, 남은 시간, 임대 기한, 작업 ID, 지금 작업자 수, 지금의 실제 상한, 최근 끝 이유
 - `renew`: 꺼져 있으면 종료 0이 아닌 `hive.overclock-off`(지휘 세션이 끝난 것을 알아채게)
@@ -350,7 +350,7 @@ policy:
 | OC-2a | overclock 켬, `small-only`(허용 1), 2번째 예약 | 성공(속도 조절 숫자 해제) |
 | OC-2b | overclock 켬, 길이 미상 한도(`unknown_pace_slots` 2), 3번째 예약 | 거부(측정 신뢰 상한 유지), overclock은 계속 |
 | OC-2f | overclock 켬, 120초 안의 전달 측정만 있음, 3·4·5번째 예약 | 모두 성공(OV170-244). 끈 뒤에는 다시 거부 |
-| OC-2g | 120초 지난 전달 측정만 있음 | 켜기와 예약 모두 거부 |
+| OC-2g | 120초 지난 전달 측정만 있음 | 켜기는 성공, 예약은 거부(OV170-311) |
 | OC-2c | overclock 켬, `wait-reset`(허용 0) | 거부, `usage-stop` |
 | OC-3 | 켬 → 시간 제한 지난 시계 → 예약 | 거부, 끝 기록 `time-limit`, `overclock.json` 없음 |
 | OC-4 | 임대 30분 지난 시계 → `status` | 꺼진 상태, `lease-expired` |
@@ -372,8 +372,9 @@ policy:
 | OC-20 | Git 저장소 아닌 폴더에서 `on` | `hive.overclock-not-available` |
 | OC-21 | 다른 worktree에서 `on`, 주 checkout에서 `status` | 같은 상태(주 checkout 정본) |
 | OC-25 | overclock 켬, 측정 없음 → 예약, 이어서 새 측정 → 예약 4건 | 첫 예약만 거부, overclock 계속, 4건 성공 |
-| OC-26 | 거부 코드별 끝 판정 | 사용량 미확인 2종만 계속, 나머지는 종료 |
+| OC-26 | 거부 코드별 끝 판정 | 사용량 미확인·재확인 5종만 계속, 나머지는 종료 |
 | OC-27 | 갱신 2초 뒤로 간 시계 → `renew` | 계속, 기록된 시각 유지 |
+| OC-28 | 측정 없이 `on` → 한도에 닿은 측정 → 예약 | 켜짐과 사용량 미확인 표시, 예약에서 `usage-stop` |
 | OC-22 | 상태 분류표 | `check-state-registry.py` 통과, 분류표 실행 대조 시험 통과 |
 | OC-23 | 도움말·번역 | 도움말 스냅샷, 사람용 출력 번역 시험 |
 | OC-24 | Skill | 사본 4곳 바이트 동일, 본문 길이 한도, 경로 동작 고정 자료 2건, 소비자 Skill 수 |
