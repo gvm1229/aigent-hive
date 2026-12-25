@@ -41,6 +41,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Cloud sync reuses the private readers, validators and transaction of this module.
 pub mod cloud_apply;
+pub mod cloud_questions;
 
 /// Portable logical collection inventory carried by every Hive bundle.
 pub const PORTABLE_REGISTRY_PATH: &str = ".hive/portable/collections.json";
