@@ -65,13 +65,13 @@ Report saved global and project thresholds, active threshold, selected window, e
 
 - `data.auto.allowed_slots`, `task_size`, `state` and `reason_code` govern automatic work only; `0`
   slots means start nothing and report the reason (`hive.usage-auto-threshold`,
-  `hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`, `hive.usage-auto-exhausted`,
-  `hive.usage-unknown-automatic`). A request the user typed is never refused: show
+  `hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`, `hive.usage-auto-exhausted`).
+  A request the user typed is never refused: show
   `data.auto_notice`, the advice for the person, once, again only when `data.auto.state` changes,
   and continue.
-- Where usage cannot be measured, automatic work starts on every host after one notice, with the
-  usual worker limit (`data.auto.unmeasurable`). A damaged value starts nothing
-  (`hive.usage-unknown-automatic`), and Claude can ask for a relay first. A typed request continues.
+- Unknown usage holds nothing back on any host: missing, old and damaged values all start automatic
+  work with the usual worker limit (`data.auto.unmeasurable`). A session without its own value uses
+  the newest one of any screen of the same app, up to 15 minutes old.
 - Credits or paid overage never move a floor or open a slot.
 
 ## One automatic check
@@ -84,8 +84,9 @@ hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --ta
 ```
 
 `hive.usage-automatic-authorized` gives a one-use permit valid 60 seconds; spend it with
-`consume` right before the start. Any other code starts nothing: report it
-(`hive.usage-relay-required`: this session has no measurement yet). A permit never covers
+`consume` right before the start. Any other code starts nothing: report it.
+Without a measurement the permit carries `report_label` "usage unconfirmed": the work goes on and
+every report of it shows the label. A permit never covers
 another session, process, kind or work ID, a second start, or a changed policy. A typed
 request's `check` pass never covers work it hands on (`delegation`). A run woken by a schedule
 checks `scheduled` before it continues. `hive run resume` and `hive msg flow` run this check
@@ -99,7 +100,7 @@ hook rely on this check alone.
 ## The user's go-ahead
 
 The limit protects by default; the user decides last. When a start is held back
-(`hive.usage-auto-*`, `hive.usage-unknown-automatic`, `hive.usage-relay-required`):
+(`hive.usage-auto-*`, `hive.slot-model-limit`):
 
 1. If the user asked for this start in their own words, or says to go ahead (“진행해”, “go ahead”,
    “그냥 계속해”), run the command and start it again. Do not ask again and do not argue.

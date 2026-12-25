@@ -600,8 +600,10 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 (slots, "Measure, never estimate: keep at least 10% of the drive free by the real size of a built "
                         "worker folder."),
                 (slots, "If unmeasurable, say so and add workers one by one."),
-                (slots, "Free space or usage unmeasured: start nothing, say why (`hive.disk-floor`, "
+                (slots, "Free space unmeasured: start nothing, say why (`hive.disk-floor`, "
                         "`hive.disk-unmeasured`)."),
+                # OV170-329: only measured usage holds a worker back.
+                (slots, "Usage unmeasured never blocks: just `claim`."),
                 # F: the every-turn line carries the counts, and waiting work stands out.
                 (duties, 'Add section 5 counts: "running 3, ready but waiting 2, blocked 7".'),
                 (duties, "A waiting count above zero goes first, bold, with reasons."),
