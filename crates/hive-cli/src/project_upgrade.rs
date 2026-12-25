@@ -263,9 +263,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                     "project upgrade journal requires explicit --recover".to_owned(),
                 ));
             }
+            // Without a user folder nobody looked for a plugin; with one, no verified plugin means
+            // that this machine has none to rely on.
             let plugin = user_root.as_deref()
-                .and_then(|root| crate::user_install::validated_project_plugin_files(root).ok())
-                .unwrap_or_default();
+                .map(|root| crate::user_install::validated_project_plugin_files(root).unwrap_or_default());
             if let Some(SkillReview::Inputs(name)) = skill_merges.as_ref() {
                 if mode != CommandMode::Scan || approval.is_some() {
                     return Err(UpdateError::Input("Skill merge inputs require --scan without apply approval".to_owned()));
@@ -276,7 +277,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 Some(SkillReview::Proposal(path)) => Some(SkillMergeRequest::load(path)?),
                 _ => None,
             };
-            let plan = prepare_with_reviewed_skills(&target_dir, &plugin, reviewed.as_ref())?;
+            let plan = prepare_with_reviewed_skills(&target_dir, plugin.as_ref(), reviewed.as_ref())?;
             let review_digest = reviewed.as_ref().map(|_| skill_merge::approval_digest(&target, &plan)).transpose()?;
             if mode == CommandMode::Apply {
                 skill_merge::ensure_no_unreviewed_overlaps(&plan.reports)?;
@@ -299,7 +300,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 ));
             }
             if mode == CommandMode::Apply {
-                if !plugin.is_empty() {
+                if let Some(plugin) = plugin.filter(|plugin| !plugin.is_empty()) {
                     let refreshed = user_root.as_deref()
                         .and_then(|root| crate::user_install::validated_project_plugin_files(root).ok())
                         .unwrap_or_default();
@@ -548,12 +549,14 @@ fn prepare_with_plugin(
     target: &Dir,
     plugin: &hive_render::skill_delivery::VerifiedPlugins,
 ) -> Result<UpgradePlan, UpdateError> {
-    prepare_with_reviewed_skills(target, plugin, None)
+    prepare_with_reviewed_skills(target, Some(plugin), None)
 }
 
+/// `plugin` is what this machine's host plugins were found to provide, empty when none verified,
+/// or `None` when nobody looked.
 fn prepare_with_reviewed_skills(
     target: &Dir,
-    plugin: &hive_render::skill_delivery::VerifiedPlugins,
+    plugin: Option<&hive_render::skill_delivery::VerifiedPlugins>,
     review: Option<&SkillMergeRequest>,
 ) -> Result<UpgradePlan, UpdateError> {
     prepare_candidate(target, plugin, review, None)
@@ -562,7 +565,7 @@ fn prepare_with_reviewed_skills(
 #[allow(clippy::too_many_lines)]
 fn prepare_candidate(
     target: &Dir,
-    plugin: &hive_render::skill_delivery::VerifiedPlugins,
+    plugin: Option<&hive_render::skill_delivery::VerifiedPlugins>,
     review: Option<&SkillMergeRequest>,
     incoming: Option<hive_render::ProjectUpgradeCandidate>,
 ) -> Result<UpgradePlan, UpdateError> {
@@ -632,16 +635,22 @@ fn prepare_candidate(
         .map_err(render_error)?,
     };
     let recorded_plugin;
-    let plugin = if plugin.is_empty() && !previous_plugin_skills.is_empty() {
-        recorded_plugin = recorded_plugin_delivery(
-            target,
-            provider_bytes.as_deref(),
-            &previous_plugin_skills,
-            &candidate.files,
-        )?;
-        &recorded_plugin
-    } else {
-        plugin
+    let plugin = match plugin {
+        // OV170-352: a check that found no plugin restores the shared copies of a compact project.
+        Some(checked) => checked,
+        None if previous_plugin_skills.is_empty() => {
+            recorded_plugin = hive_render::skill_delivery::VerifiedPlugins::default();
+            &recorded_plugin
+        }
+        None => {
+            recorded_plugin = recorded_plugin_delivery(
+                target,
+                provider_bytes.as_deref(),
+                &previous_plugin_skills,
+                &candidate.files,
+            )?;
+            &recorded_plugin
+        }
     };
     let candidate = match incoming {
         Some(candidate) => candidate,
@@ -849,10 +858,11 @@ fn prepare_candidate(
     })
 }
 
-/// OV170-346: a compact project left its Skills to the host plugin when it was set up, and a
-/// machine that cannot see the plugin must not change that shared choice by writing every Skill
-/// into the project. Its record stands in for the plugin: the Skills it names, or every Skill when
-/// it left none in the project, stay with the plugin. A full-layout project gets nothing here.
+/// OV170-346: a compact project left its Skills to the host plugin when it was set up, and an
+/// automatic sync, which does not look for the plugin, must not change that shared choice by
+/// writing every Skill into the project. Its record stands in for the plugin: the Skills it names,
+/// or every Skill when it left none in the project, stay with the plugin. A full-layout project
+/// gets nothing here.
 fn recorded_plugin_delivery(
     target: &Dir,
     record: Option<&[u8]>,
@@ -7348,7 +7358,7 @@ mod tests {
         let request = SkillMergeRequest::load(&request_path).unwrap();
         let plan = prepare_with_reviewed_skills(
             &cap,
-            &hive_render::skill_delivery::VerifiedPlugins::default(),
+            Some(&hive_render::skill_delivery::VerifiedPlugins::default()),
             Some(&request),
         )
         .unwrap();
@@ -7392,7 +7402,7 @@ mod tests {
         );
         assert!(prepare_with_reviewed_skills(
             &cap,
-            &hive_render::skill_delivery::VerifiedPlugins::default(),
+            Some(&hive_render::skill_delivery::VerifiedPlugins::default()),
             Some(&request)
         )
         .is_err());

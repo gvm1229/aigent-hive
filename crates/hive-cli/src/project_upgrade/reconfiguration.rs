@@ -21,7 +21,7 @@ pub(crate) fn prepare(request: &SetupRequest<'_>) -> Result<PreparedSetup, Rende
     let mut tree = canonical.clone();
     let plan = prepare_candidate(
         &target,
-        &plugin.codex_plugin_files,
+        Some(&plugin.codex_plugin_files),
         None,
         Some(candidate.projection),
     )

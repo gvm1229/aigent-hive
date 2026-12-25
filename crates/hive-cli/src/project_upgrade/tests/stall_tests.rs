@@ -174,20 +174,26 @@ fn an_unrecorded_edit_is_the_users_and_is_recorded() {
     assert!(sync::check(&root).is_ok());
 }
 
+/// What a machine finds when its host plugin is installed and enabled.
+fn host_plugin(host: &str) -> hive_render::skill_delivery::VerifiedPlugins {
+    let projection = match host {
+        "claude" => hive_projection::Host::Claude,
+        "antigravity" => hive_projection::Host::Antigravity,
+        _ => hive_projection::Host::Codex,
+    };
+    let skills = hive_projection::project_default_skills().unwrap();
+    let files = hive_projection::compile_user_projection(projection, &skills, &[])
+        .unwrap()
+        .files;
+    hive_render::skill_delivery::VerifiedPlugins::for_host(host, files)
+}
+
 /// A new project of a user whose host plugin provides every Skill: no Skill file in the project.
 fn compact(host: &str) -> (tempfile::TempDir, PathBuf) {
     let temporary = tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap().join("project");
     fs::create_dir_all(&root).unwrap();
     let skills = hive_projection::project_default_skills().unwrap();
-    let projection = match host {
-        "claude" => hive_projection::Host::Claude,
-        "antigravity" => hive_projection::Host::Antigravity,
-        _ => hive_projection::Host::Codex,
-    };
-    let files = hive_projection::compile_user_projection(projection, &skills, &[])
-        .unwrap()
-        .files;
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/setup");
     let mut answers: Value =
         serde_yaml::from_slice(&fs::read(fixture.join("answers-no-role-no-hook.yml")).unwrap())
@@ -206,7 +212,7 @@ fn compact(host: &str) -> (tempfile::TempDir, PathBuf) {
         mode: hive_render::SetupMode::Apply,
         reconfigure_roles: BTreeSet::new(),
         global_preferences: Some(hive_render::GlobalProjectPreferences {
-            codex_plugin_files: hive_render::skill_delivery::VerifiedPlugins::for_host(host, files),
+            codex_plugin_files: host_plugin(host),
             interface_language: "en".to_owned(),
             wiki_enabled: true,
             wiki_backend: "markdown".to_owned(),
@@ -260,6 +266,49 @@ fn skills_a_host_plugin_provides_are_no_stopped_upgrade() {
                     "{case}"
                 );
             }
+        }
+    }
+}
+
+/// OV170-352: `hive project upgrade` looks for the host plugin itself. When it finds none, a
+/// compact project gets its shared Skills back in this Hive's text; when the plugin is back, the
+/// copies go again. Only the sync, which does not look, keeps the recorded choice.
+#[test]
+fn an_upgrade_restores_the_skills_of_a_disabled_host_plugin() {
+    let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+    for host in HOSTS {
+        for older in [false, true] {
+            let case = format!("{host} older={older}");
+            let (_keep, root) = compact(host);
+            if older {
+                written_by(&root, Some(1));
+            }
+            assert!(!has_skill_files(&root), "{case}");
+            let cap = target_dir(&root);
+            apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+            let folder = if host == "claude" {
+                ".claude"
+            } else {
+                ".agents"
+            };
+            let copy = text(&root, &format!("{folder}/skills/prompt-refine/SKILL.md"));
+            assert!(!copy.contains("description: Older. "), "{case}: {copy}");
+            let again = prepare_with_plugin(&cap, &empty).unwrap().changed_paths;
+            assert_eq!(again, Vec::<String>::new(), "{case}");
+
+            apply(
+                &cap,
+                &prepare_with_plugin(&cap, &host_plugin(host)).unwrap(),
+            )
+            .unwrap();
+            // An emptied `.claude/skills/<name>/` folder may stay; no file does.
+            let left: Vec<_> = snapshot(&root)
+                .into_keys()
+                .filter(|path| {
+                    path.starts_with(".agents/skills") || path.starts_with(".claude/skills")
+                })
+                .collect();
+            assert_eq!(left, Vec::<PathBuf>::new(), "{case}");
         }
     }
 }
