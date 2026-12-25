@@ -415,7 +415,7 @@ fn computers_connect_share_and_lose_access_on_a_real_server() {
     let mut owner = NeonOwner {
         session: server.owner("neondb_owner", "knowledge"),
     };
-    assert!(!owner.installed().unwrap());
+    assert_eq!(owner.survey().unwrap(), None);
     owner.install().unwrap();
     assert!(owner.installed().unwrap());
     let first = owner.add_computer("firstcomputer").unwrap();
@@ -465,11 +465,47 @@ fn computers_connect_share_and_lose_access_on_a_real_server() {
     let mut old = server.computer(&first, "firstcomputer");
     assert_eq!(old.probe().unwrap_err(), CloudError::Unauthorized);
     server.computer(&renewed, "firstcomputer").probe().unwrap();
+    // SB-33: the list names both, and the removed one loses even an open connection.
+    let mut open = server.computer(&renewed, "firstcomputer");
+    open.seen("windows", "2026-12-24").unwrap();
+    let list = two.seen("linux", "2026-12-25").unwrap();
+    let shown: Vec<_> = list
+        .iter()
+        .map(|one| (one.computer_id.as_str(), one.number, one.os.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("firstcomputer", 1, "windows"),
+            ("secondcomputer", 2, "linux")
+        ]
+    );
+    let survey = owner.survey().unwrap().unwrap();
+    assert!(!survey.outdated());
+    let day = survey.contents.unwrap().last_sync_on;
+    assert_eq!(day.as_deref(), Some("2026-12-25"));
+    assert_eq!(two.forget("firstcomputer"), Err(CloudError::Unauthorized));
+    assert!(open.session.open.is_some());
     owner.remove_computer("firstcomputer").unwrap();
     owner.remove_computer("firstcomputer").unwrap();
+    assert_eq!(open.pull(0).unwrap_err(), CloudError::Unauthorized);
+    assert_eq!(
+        open.push(&[upload("c", 0, "late")]).unwrap_err(),
+        CloudError::Unauthorized
+    );
     let mut gone = server.computer(&renewed, "firstcomputer");
     assert_eq!(gone.probe().unwrap_err(), CloudError::Unauthorized);
     two.probe().unwrap();
+    assert_eq!(two.seen("linux", "2026-12-26").unwrap().len(), 1);
+
+    // SB-30: a newer structure is named, and an older Hive never installs over it.
+    let newer = "update public.hive_state set schema_version = 2, min_client_schema = 2";
+    owner.session.batch(newer).unwrap();
+    let survey = owner.survey().unwrap().unwrap();
+    assert!(survey.probe.ensure_supported().is_err() && !survey.outdated());
+    assert_eq!(owner.install(), Err(CloudError::UpdateRequired));
+    let back = "update public.hive_state set schema_version = 1, min_client_schema = 1";
+    owner.session.batch(back).unwrap();
 
     // After a stopped connection the next call opens a new one.
     two.session.open = None;

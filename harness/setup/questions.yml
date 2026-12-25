@@ -10,6 +10,26 @@ questions:
     prompt: {"ko":"사용할 언어를 골라 주세요. / Choose a language.","en":"Choose a language. / 사용할 언어를 골라 주세요."}
     help: {"ko":"","en":""}
     options: [{"value":"ko","label":{"ko":"한국어","en":"Korean"}},{"value":"en","label":{"ko":"영어","en":"English"}}]
+  - id: user-other-computer
+    revision: 1
+    scope: "user"
+    section: "setup"
+    key: "/operation/other_computer"
+    input: "choice"
+    prompt: {"ko":"다른 컴퓨터에서 Hive를 쓰고 있나요?","en":"Do you use Hive on another computer?"}
+    help: {"ko":"그 컴퓨터의 지식을 클라우드에 연결해 두었다면 여기서도 이어서 쓸 수 있습니다. 비밀번호는 묻지 않습니다.","en":"If that computer keeps its knowledge in a cloud, you can go on with it here. Hive does not ask for a password."}
+    default: "first"
+    options: [{"value":"first","label":{"ko":"아니요, 처음이에요","en":"No, this is my first"}},{"value":"join","label":{"ko":"네, 그 지식을 여기서도 쓸래요","en":"Yes, and I want that knowledge here too"}},{"value":"separate","label":{"ko":"네, 하지만 이 컴퓨터는 따로 쓸래요","en":"Yes, but keep this computer separate"}}]
+  - id: user-cloud-service
+    revision: 1
+    scope: "user"
+    section: "setup"
+    key: "/operation/cloud_service"
+    input: "choice"
+    prompt: {"ko":"그 지식은 어느 서비스에 있나요?","en":"Which service keeps that knowledge?"}
+    help: {"ko":"설정을 마친 뒤 그 서비스에 로그인하면 Hive가 찾아서 연결합니다. 새 프로젝트는 만들지 않습니다.","en":"After setup you sign in there, and Hive finds it and connects. No new project is created."}
+    options: [{"value":"neon","label":{"ko":"Neon","en":"Neon"}},{"value":"mongodb","label":{"ko":"MongoDB Atlas","en":"MongoDB Atlas"}},{"value":"supabase","label":{"ko":"Supabase","en":"Supabase"}},{"value":"unsure","label":{"ko":"기억나지 않음","en":"I do not remember"}}]
+    when: [{"key":"/operation/other_computer","equals":"join"}]
   - id: user-mode
     revision: 1
     scope: "user"

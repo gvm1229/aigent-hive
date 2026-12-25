@@ -21,6 +21,12 @@ impl CloudStore for Script {
         self.asked.push(since);
         self.pages.pop_front().unwrap()
     }
+    fn seen(&mut self, _os: &str, _day: &str) -> Result<Vec<Computer>, CloudError> {
+        Err(CloudError::NotInstalled)
+    }
+    fn forget(&mut self, _computer_id: &str) -> Result<(), CloudError> {
+        Err(CloudError::NotInstalled)
+    }
 }
 
 fn item(path: &str, version: u64) -> CloudItem {

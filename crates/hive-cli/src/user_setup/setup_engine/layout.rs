@@ -277,6 +277,8 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
     let (ko, en) = match id {
         "user-language" | "project-language" => ("언어", "Language"),
         "user-mode" | "project-mode" => ("설정 방식", "Setup mode"),
+        "user-other-computer" => ("다른 컴퓨터", "Another computer"),
+        "user-cloud-service" => ("지식이 있는 서비스", "Knowledge service"),
         "user-section" => ("변경할 설정", "Settings to change"),
         "user-resume" => ("끝내지 않은 설정", "Unfinished setup"),
         "user-wiki" | "project-wiki" => ("지식 저장", "Knowledge storage"),
