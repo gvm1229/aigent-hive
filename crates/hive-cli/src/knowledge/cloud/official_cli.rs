@@ -159,12 +159,34 @@ pub(super) fn listed(output: &Secret) -> Option<Vec<Listed>> {
 
 /// The first word of the output that starts with `start`, such as a connection string or key.
 pub(super) fn word(output: &Secret, start: &str) -> Option<Secret> {
-    let text = output.expose();
-    let rest = &text[text.find(start)?..];
-    let end = rest
-        .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','))
-        .unwrap_or(rest.len());
-    Some(Secret::new(rest[..end].to_owned()))
+    words(output, start).into_iter().next()
+}
+
+pub(super) fn words(output: &Secret, start: &str) -> Vec<Secret> {
+    let mut found = Vec::new();
+    let mut text = output.expose();
+    while let Some(at) = text.find(start) {
+        let rest = &text[at..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','))
+            .unwrap_or(rest.len());
+        found.push(Secret::new(rest[..end].to_owned()));
+        text = &rest[end..];
+    }
+    found
+}
+
+/// The names of the database users in the output of `dbusers list`.
+pub(super) fn database_users(output: &Secret) -> Option<Vec<String>> {
+    let value: Value = serde_json::from_str(output.expose()).ok()?;
+    if value["totalCount"] == 0 {
+        return Some(Vec::new());
+    }
+    let users = value.as_array().or_else(|| value["results"].as_array())?;
+    users
+        .iter()
+        .map(|user| user["username"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// Host name of the ready Atlas cluster in the output of `clusters describe`.

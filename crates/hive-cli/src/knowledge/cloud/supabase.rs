@@ -1,10 +1,10 @@
-//! Supabase over its HTTPS data API: three database functions and nothing else.
+//! Supabase over its HTTPS data API: its own database functions and nothing else.
 //!
 //! The only address is `https://<project>.supabase.co`. Redirects are refused, so the key
 //! never travels to another server, and no error carries the key or a response body.
 
 use super::credential::Secret;
-use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome};
+use super::store::{CloudContents, CloudError, CloudProbe, CloudStore, Computer, PushOutcome};
 use super::wire;
 use hive_wiki::bundle_store::cloud_apply::CloudUpload;
 use hive_wiki::cloud_sync::CloudItem;
@@ -134,6 +134,23 @@ impl CloudStore for Supabase {
 
     fn pull(&mut self, since: u64) -> Result<Vec<CloudItem>, CloudError> {
         wire::page(self.call("hive_pull", &serde_json::json!({ "since": since }))?)
+    }
+
+    fn seen(&mut self, os: &str, day: &str) -> Result<Vec<Computer>, CloudError> {
+        let sent = serde_json::json!({ "computer": self.computer_id, "system": os, "day": day });
+        self.call("hive_seen", &sent)
+    }
+
+    fn forget(&mut self, computer_id: &str) -> Result<(), CloudError> {
+        self.call::<bool>(
+            "hive_forget",
+            &serde_json::json!({ "computer": computer_id }),
+        )
+        .map(|_| ())
+    }
+
+    fn contents(&mut self) -> Result<CloudContents, CloudError> {
+        self.call("hive_survey", &serde_json::json!({}))
     }
 }
 

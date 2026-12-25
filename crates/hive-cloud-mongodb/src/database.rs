@@ -21,6 +21,7 @@ const SCHEMA_VERSION: u64 = 1;
 const DATABASE: &str = "hive_knowledge";
 const STATE: &str = "hive_state";
 const ITEMS: &str = "hive_items";
+const COMPUTERS: &str = "hive_computers";
 const HOST_SUFFIX: &str = ".mongodb.net";
 /// Largest document MongoDB takes, less room for the fields around the text.
 const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024 - 64 * 1024;
@@ -46,6 +47,16 @@ pub(crate) struct Row {
     sha256: String,
     version: u64,
     deleted: bool,
+}
+
+/// One computer, with the names the SQL functions use.
+#[derive(Debug, Serialize)]
+pub(crate) struct Computer {
+    #[allow(clippy::struct_field_names)] // The name the SQL functions use.
+    computer_id: String,
+    os: String,
+    number: u64,
+    last_sync_on: String,
 }
 
 type LastCheck = Arc<Mutex<Option<Error>>>;
@@ -136,6 +147,10 @@ impl Database {
 
     fn items(&self) -> Collection<Document> {
         self.client.database(DATABASE).collection(ITEMS)
+    }
+
+    fn computers(&self) -> Collection<Document> {
+        self.client.database(DATABASE).collection(COMPUTERS)
     }
 
     async fn read_state(&self) -> Result<Option<Document>, Problem> {
@@ -339,6 +354,85 @@ impl Database {
         }
         Ok(rows)
     }
+
+    /// The rules of `hive_seen` in `schema.sql`: a new computer gets the next number, and a
+    /// number is never used again.
+    pub(crate) async fn seen(
+        &mut self,
+        computer: &str,
+        system: &str,
+        day: &str,
+    ) -> Result<Vec<Computer>, Problem> {
+        if !valid_name(computer) || !valid_name(system) || !valid_day(day) {
+            return Err(Problem::InvalidRequest);
+        }
+        let known = self
+            .computers()
+            .update_one(
+                doc! { "_id": computer },
+                doc! { "$set": { "os": system, "last_sync_on": day } },
+            )
+            .write_concern(WriteConcern::majority())
+            .await
+            .map_err(|error| self.problem(&error))?;
+        if known.matched_count == 0 {
+            let state = self
+                .state()
+                .find_one_and_update(doc! { "_id": 1 }, doc! { "$inc": { "computers": 1_i64 } })
+                .return_document(ReturnDocument::After)
+                .write_concern(WriteConcern::majority())
+                .await
+                .map_err(|error| self.problem(&error))?
+                .ok_or(Problem::NotInstalled)?;
+            let number = signed(number(&state, "computers")?)?;
+            self.computers()
+                .insert_one(
+                    doc! { "_id": computer, "os": system, "number": number, "last_sync_on": day },
+                )
+                .write_concern(WriteConcern::majority())
+                .await
+                .map_err(|error| self.problem(&error))?;
+        }
+        let mut found = self
+            .computers()
+            .find(doc! {})
+            .sort(doc! { "number": 1 })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(|error| self.problem(&error))?;
+        let mut computers = Vec::new();
+        while let Some(row) = found.next().await {
+            let row = row.map_err(|error| self.problem(&error))?;
+            computers.push(Computer {
+                computer_id: text(&row, "_id")?,
+                os: text(&row, "os")?,
+                number: number(&row, "number")?,
+                last_sync_on: text(&row, "last_sync_on")?,
+            });
+        }
+        Ok(computers)
+    }
+
+    /// Forgetting an unknown computer succeeds.
+    pub(crate) async fn forget(&mut self, computer: &str) -> Result<bool, Problem> {
+        self.computers()
+            .delete_one(doc! { "_id": computer })
+            .write_concern(WriteConcern::majority())
+            .await
+            .map(|_| true)
+            .map_err(|error| self.problem(&error))
+    }
+}
+
+fn valid_day(day: &str) -> bool {
+    day.len() == 10
+        && day.bytes().enumerate().all(|(at, byte)| {
+            if at == 4 || at == 7 {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        })
 }
 
 fn valid_host(host: &str) -> bool {

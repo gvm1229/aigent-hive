@@ -16,7 +16,7 @@ Global setup never authorizes project inspection or setup.
    problems only, read [workflow](references/workflow.md).
 2. Ask the needed choices in chat as choice questions (fixed rule, no setting turns it off), one
    personal preference per message, starting with an unset
-   interface language, then `selected_hosts` (offer the current host) and quick or custom setup.
+   interface language, then in a first setup `user-other-computer` (step 9), then `selected_hosts` (offer the current host) and quick or custom setup.
    Use `--describe --question <question-id>` for exact options; skip saved choices. Always ask the
    interface language and `selected_hosts`; never invent them. Only after they are answered, an
    explicit "use defaults" keeps factory defaults for the remaining quick-setup choices; report each.
@@ -60,6 +60,13 @@ Global setup never authorizes project inspection or setup.
    Hive knowledge: this computer only (`off`, default), then `neon` (recommended for a cloud copy),
    `mongodb`, `supabase`, each with its `effect`. For a service run its `command` and follow the
    cloud reference of `knowledge-manage`. `off` needs no command.
+9. Only in a first setup, and only while no answer is saved, ask `user-other-computer` right after
+   the language: does the user have Hive on another computer? For "first" or "separate" run
+   `hive setup --join first|separate --user-root <home> --output json`, which saves the answer. For
+   "join" also ask `user-cloud-service`, finish and apply this setup, then run
+   `hive setup --join <service>` and follow the cloud reference of `knowledge-manage`. For a
+   computer that is set up already, the user's wish to use the knowledge of another one starts with
+   `hive setup --join`; `data.cloud_sync.other_computer` tells whether it was answered.
 
 Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a
 Judge/subagent for ordinary setup. Explicit question explanations use

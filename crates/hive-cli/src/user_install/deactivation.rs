@@ -56,6 +56,14 @@ pub(super) fn without_marker(bytes: &[u8]) -> Result<Vec<u8>, InstallError> {
     }
 }
 
+/// Removal needs the host's program to undo the registration; without it nothing starts.
+pub(super) fn require_program(
+    arguments: &UserArguments,
+    runner: &impl CommandRunner,
+) -> Result<(), InstallError> {
+    executable(arguments, runner).map(|_| ())
+}
+
 fn executable(
     arguments: &UserArguments,
     runner: &impl CommandRunner,
@@ -82,10 +90,13 @@ fn same_product_package(version: &str, product: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
+/// `repaired`: the record was rebuilt from the files, so its version is only a label. The
+/// registration still has to point at Hive's own folder.
 fn verify_native_owner(
     arguments: &UserArguments,
     manifest: &UserOwnershipManifest,
     native: &HostStateSnapshot,
+    repaired: bool,
 ) -> Result<(), InstallError> {
     let valid = match native {
         HostStateSnapshot::Codex(state) => {
@@ -99,7 +110,7 @@ fn verify_native_owner(
                     state.marketplace.is_some()
                         && value.marketplace_source == root
                         && value.source_path == source
-                        && value.version == manifest.product_version
+                        && (repaired || value.version == manifest.product_version)
                 })
         }
         HostStateSnapshot::Claude(state) => {
@@ -111,7 +122,8 @@ fn verify_native_owner(
                 && state.plugin.as_ref().is_none_or(|value| {
                     state.marketplace.is_some()
                         && value.scope == "user"
-                        && same_product_package(&value.version, &manifest.product_version)
+                        && (repaired
+                            || same_product_package(&value.version, &manifest.product_version))
                 })
         }
         HostStateSnapshot::Antigravity(state) => state
@@ -136,6 +148,18 @@ pub(crate) fn preview(root: &Path, removed: &[SelectedHost]) -> Result<Vec<Plan>
 pub(super) fn preview_using(
     root: &Path,
     removed: &[SelectedHost],
+    runner: &impl CommandRunner,
+) -> Result<Vec<Plan>, InstallError> {
+    preview_repaired(root, removed, &[], runner)
+}
+
+/// `repaired` names the hosts whose files a removal just compared one by one with what Hive
+/// shipped (OV170-324). An install plan would only ask again who owns them, and it refuses a
+/// record that lists less than a whole release.
+pub(super) fn preview_repaired(
+    root: &Path,
+    removed: &[SelectedHost],
+    repaired: &[UserHost],
     runner: &impl CommandRunner,
 ) -> Result<Vec<Plan>, InstallError> {
     if removed.is_empty() {
@@ -165,12 +189,17 @@ pub(super) fn preview_using(
                 .map_err(|e| InstallError::Internal(e.to_string()))?,
             setup_override: operational.clone(),
         };
-        let install = build_plan(&arguments)?;
+        let repaired = repaired.contains(&host);
+        let install = if repaired {
+            None
+        } else {
+            Some(build_plan(&arguments)?)
+        };
         let exe = executable(&arguments, runner)?;
         let native = probe_host_snapshot(host, &exe, runner)?;
-        verify_native_owner(&arguments, &manifest, &native)?;
-        if let HostStateSnapshot::Antigravity(state) = &native {
-            validate_antigravity_prestate(&arguments, &install, Some(state))?;
+        verify_native_owner(&arguments, &manifest, &native, repaired)?;
+        if let (HostStateSnapshot::Antigravity(state), Some(install)) = (&native, &install) {
+            validate_antigravity_prestate(&arguments, install, Some(state))?;
         }
         let bytes = read_optional_regular(
             &cap,

@@ -387,6 +387,16 @@ fn drifted(
     Ok(found)
 }
 
+/// Whether a file of the install record is gone or holds other bytes. Reads only.
+pub(super) fn differs(root: &Dir, host: UserHost) -> Result<bool, InstallError> {
+    let Some(manifest) = read_installed_manifest(root, &manifest_relative(host), host)? else {
+        return Ok(false);
+    };
+    Ok(drifted(root, &manifest)?
+        .iter()
+        .any(|(_, drift)| !matches!(drift, Drift::Mode(_))))
+}
+
 /// Whether the update can settle this host's changed files itself.
 pub(super) fn has_drift(root: &Dir, manifest: &UserOwnershipManifest) -> bool {
     drifted(root, manifest).is_ok_and(|found| !found.is_empty())
@@ -784,6 +794,9 @@ pub(super) fn settle_hosts(
     settled
         .recovered
         .extend(list_repair::heal(user_root, root)?.map(Recovered::EditList));
+    // After `heal`, which first puts back what a killed write moved aside (OV170-325).
+    crate::user_setup::projection_recovery::set_aside_unreadable(root)
+        .map_err(InstallError::Conflict)?;
     let parked = pending_host::pending(user_root)
         .into_iter()
         .map(|(host, _)| host.as_str())

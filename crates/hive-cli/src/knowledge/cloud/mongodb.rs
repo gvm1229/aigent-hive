@@ -6,7 +6,7 @@
 
 use super::credential::{role_name, Secret, ROLE_PREFIX};
 use super::mongodb_program::MongodbProgram;
-use super::store::{CloudError, CloudProbe, CloudStore, PushOutcome};
+use super::store::{CloudError, CloudProbe, CloudStore, Computer, PushOutcome};
 use super::wire;
 use hive_wiki::bundle_store::cloud_apply::CloudUpload;
 use hive_wiki::cloud_sync::CloudItem;
@@ -85,6 +85,16 @@ impl CloudStore for Mongodb {
 
     fn pull(&mut self, since: u64) -> Result<Vec<CloudItem>, CloudError> {
         wire::page(self.call(&json!({ "call": "pull", "since": since }))?)
+    }
+
+    fn seen(&mut self, os: &str, day: &str) -> Result<Vec<Computer>, CloudError> {
+        let computer = self.computer_id.clone();
+        self.call(&json!({ "call": "seen", "computer": computer, "system": os, "day": day }))
+    }
+
+    fn forget(&mut self, computer_id: &str) -> Result<(), CloudError> {
+        self.call::<bool>(&json!({ "call": "forget", "computer": computer_id }))
+            .map(|_| ())
     }
 }
 

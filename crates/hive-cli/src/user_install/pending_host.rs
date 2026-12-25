@@ -516,6 +516,16 @@ pub(super) fn copy_is_away(root: &Dir, host: SelectedHost) -> bool {
     is_dir(root, &parked(host)) && !is_dir(root, &source(host))
 }
 
+/// Where the files of a set-aside copy lie now: the folder they belong to, and the one they are in.
+pub(super) fn away(root: &Dir, host: SelectedHost) -> Option<(String, String)> {
+    copy_is_away(root, host).then(|| {
+        (
+            super::portable(&source(host)),
+            super::portable(&parked(host)),
+        )
+    })
+}
+
 /// Put a set-aside copy back where its ownership record expects it, before Hive refreshes the
 /// host. Nothing to do when nothing was set aside.
 pub(crate) fn restore(user_root: &Path, host: SelectedHost) -> Result<(), String> {

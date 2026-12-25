@@ -235,6 +235,35 @@ fn sb25_an_empty_atlas_project_needs_consent_and_has_fixed_arguments() {
 }
 
 #[test]
+fn sb33_removing_a_computer_needs_consent_and_names_one_user() {
+    let user = "hive_sync_abcd1234";
+    assert_eq!(
+        atlas_user_removal_command("p1", user, false),
+        Err(CommandRefusal::NotConfirmed)
+    );
+    for (project, name) in [
+        ("p1", "--force"),
+        ("--help", user),
+        ("p1", "a b"),
+        ("", user),
+    ] {
+        assert_eq!(
+            atlas_user_removal_command(project, name, true),
+            Err(CommandRefusal::InvalidValue),
+            "{project} {name}"
+        );
+    }
+    let command = atlas_user_removal_command("p1", user, true).expect("confirmed");
+    assert_eq!(command.program(), "atlas");
+    assert_eq!(
+        command.arguments().join(" "),
+        "dbusers delete hive_sync_abcd1234 --projectId p1 --force"
+    );
+    let arguments: Vec<_> = command.arguments().iter().map(String::as_str).collect();
+    assert!(read_command(CloudProvider::Mongodb, &arguments).is_err());
+}
+
+#[test]
 fn sb25_values_cannot_smuggle_an_option() {
     for region in ["", "--tier=M10", "us east", "a;b", &"x".repeat(65)] {
         assert_eq!(

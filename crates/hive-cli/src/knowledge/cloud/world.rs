@@ -5,7 +5,7 @@ use super::cost::{CloudCommand, CloudProvider};
 use super::credential::{CredentialStore, Secret, SystemStore};
 use super::mongodb::Mongodb;
 use super::mongodb_program::{download, MongodbProgram};
-use super::neon::{Neon, NeonOwner};
+use super::neon::{Neon, NeonOwner, NeonSurvey};
 use super::official_cli::{self, CliFailure, CliSource};
 use super::store::{CloudError, CloudStore};
 use super::supabase::Supabase;
@@ -33,11 +33,13 @@ pub(super) trait World {
         key: Secret,
         computer_id: &str,
     ) -> Result<Box<dyn CloudStore>, CloudError>;
-    /// Whether the Neon database of this owner already holds Hive tables.
-    fn neon_installed(&mut self, owner: &Secret) -> Result<bool, CloudError>;
+    /// Look at the Neon database of this owner. `None`: it holds no Hive tables.
+    fn neon_survey(&mut self, owner: &Secret) -> Result<Option<NeonSurvey>, CloudError>;
     fn neon_install(&mut self, owner: &Secret) -> Result<(), CloudError>;
     /// Give this computer its own role and return its key.
     fn neon_add(&mut self, owner: &Secret, computer_id: &str) -> Result<Secret, CloudError>;
+    /// Take the role of one computer away.
+    fn neon_remove(&mut self, owner: &Secret, computer_id: &str) -> Result<(), CloudError>;
     fn mongodb_install(&mut self, key: &Secret, computer_id: &str) -> Result<(), CloudError>;
     /// Download the separate MongoDB program unless the right one is here.
     fn mongodb_program(&mut self) -> Result<(), CloudError>;
@@ -93,8 +95,8 @@ impl World for RealWorld {
         })
     }
 
-    fn neon_installed(&mut self, owner: &Secret) -> Result<bool, CloudError> {
-        NeonOwner::new(owner)?.installed()
+    fn neon_survey(&mut self, owner: &Secret) -> Result<Option<NeonSurvey>, CloudError> {
+        NeonOwner::new(owner)?.survey()
     }
 
     fn neon_install(&mut self, owner: &Secret) -> Result<(), CloudError> {
@@ -103,6 +105,10 @@ impl World for RealWorld {
 
     fn neon_add(&mut self, owner: &Secret, computer_id: &str) -> Result<Secret, CloudError> {
         NeonOwner::new(owner)?.add_computer(computer_id)
+    }
+
+    fn neon_remove(&mut self, owner: &Secret, computer_id: &str) -> Result<(), CloudError> {
+        NeonOwner::new(owner)?.remove_computer(computer_id)
     }
 
     fn mongodb_install(&mut self, key: &Secret, computer_id: &str) -> Result<(), CloudError> {
