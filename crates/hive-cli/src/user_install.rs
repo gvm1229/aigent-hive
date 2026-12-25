@@ -2792,6 +2792,18 @@ pub(crate) fn open_user_root_for_setup(root: &Path) -> Result<Dir, String> {
     open_user_root(root).map_err(|error| error.message().to_owned())
 }
 
+/// The folder that holds `relative` in Hive's folder and the file's name there, or nothing when
+/// that folder does not exist. A link anywhere on the way is refused, like for every install.
+pub(crate) fn no_follow_parent(
+    user_root: &Path,
+    relative: &Path,
+    create: bool,
+) -> Result<Option<(Dir, OsString)>, String> {
+    open_user_root(user_root)
+        .and_then(|root| capability_parent(&root, relative, create))
+        .map_err(|error| error.message().to_owned())
+}
+
 pub(crate) fn open_canonical_user_root_for_setup(root: &Path) -> Result<(PathBuf, Dir), String> {
     open_canonical_user_root(root).map_err(|error| error.message().to_owned())
 }
@@ -3924,6 +3936,7 @@ fn execute_apply(
             )
         })?;
     user_edits::record_installed(&arguments.root_cap, arguments.host, &refreshed.user_edits)?;
+    user_edits::host_copies::note_new_copy(&arguments.root_cap, arguments.host);
     pending_host::record_package(&arguments.root_cap, arguments.host.as_str());
     refreshed.changed_paths = applied_changed_paths;
     refreshed.changed_paths.extend(projection.changed_paths);
@@ -15446,6 +15459,124 @@ mod tests {
             if line == "first" {
                 host_copies_plugin(home, UserHost::Claude, env!("CARGO_PKG_VERSION"));
             }
+        }
+    }
+
+    /// OV170-338: what the host's copy holds now is the user's latest wish, also when the user
+    /// had it before: Hive's own content ends the change, an earlier version is the change.
+    #[test]
+    fn a_change_taken_back_in_the_copy_a_host_loads_stays_taken_back() {
+        #[derive(Clone, Copy, Debug)]
+        enum Saved {
+            SessionStart,
+            Update,
+        }
+        for host in CACHE_HOSTS {
+            for saved in [Saved::SessionStart, Saved::Update] {
+                let temporary = tempdir().expect("tempdir");
+                let home = temporary.path();
+                write_operational_setup(home, &[host.as_str()]);
+                let runner = StatefulHostRunner::new(home, HostSabotage::None);
+                let update = |operation| {
+                    let root = open_user_root(home).expect("root");
+                    user_edits::settle(home, &root).expect("settle");
+                    execute(operation, &args(home, host, UserMode::Apply), &runner).expect("apply");
+                    host_copies_plugin(home, host, env!("CARGO_PKG_VERSION"))
+                };
+                let cache = update(UserOperation::Install).join(PRODUCT_UPDATE);
+                let source = home.join(plugin_file(host, PRODUCT_UPDATE));
+                let original = fs::read(&source).expect("Hive's content");
+                let text = |line: &str| [&original[..], line.as_bytes()].concat();
+                let (a, b) = (text("A\n"), text("B\n"));
+                for (step, bytes) in [&a, &b, &a, &b, &original, &a, &original, &b, &a]
+                    .into_iter()
+                    .enumerate()
+                {
+                    fs::write(&cache, bytes).expect("the user's change");
+                    for _ in 0..2 {
+                        match saved {
+                            // The host keeps its own copy until Hive registers again.
+                            Saved::SessionStart => {
+                                user_edits::host_copies::keep_at_session_start(home);
+                            }
+                            Saved::Update => {
+                                update(UserOperation::Update);
+                            }
+                        }
+                        let found = fs::read(&source).expect("source");
+                        assert!(found == *bytes, "{host:?} {saved:?} step {step}");
+                    }
+                    let listed: serde_json::Value = serde_json::from_slice(
+                        &fs::read(home.join(user_edits::RECORD)).expect("list"),
+                    )
+                    .expect("JSON");
+                    assert_eq!(
+                        listed["files"].as_array().expect("files").len(),
+                        usize::from(*bytes != original),
+                        "{host:?} {saved:?} step {step}"
+                    );
+                }
+                assert_eq!(
+                    user_edits::report(&open_user_root(home).expect("root")),
+                    None
+                );
+            }
+        }
+    }
+
+    /// OV170-338: a change taken back in the plugin folder is not undone by the host's old copy,
+    /// and once the host copied again, its copy counts again.
+    #[test]
+    fn an_old_host_copy_does_not_bring_a_removed_change_back() {
+        for host in CACHE_HOSTS {
+            let temporary = tempdir().expect("tempdir");
+            let home = temporary.path();
+            write_operational_setup(home, &[host.as_str()]);
+            let runner = StatefulHostRunner::new(home, HostSabotage::None);
+            execute(
+                UserOperation::Install,
+                &args(home, host, UserMode::Apply),
+                &runner,
+            )
+            .expect("install");
+            let version = env!("CARGO_PKG_VERSION");
+            let source = home.join(plugin_file(host, PRODUCT_UPDATE));
+            let original = fs::read(&source).expect("Hive's content");
+            let root = open_user_root(home).expect("root");
+            let settled = |expected: &[u8], step: &str| {
+                for _ in 0..2 {
+                    user_edits::settle(home, &root).expect("settle");
+                    user_edits::host_copies::keep_at_session_start(home);
+                    let found = fs::read(&source).expect("source");
+                    assert!(found == expected, "{host:?} {step}");
+                }
+            };
+            let a = append(&source, "A");
+            settled(&a, "changed");
+            let cache = host_copies_plugin(home, host, version).join(PRODUCT_UPDATE);
+            settled(&a, "copied");
+            fs::write(&source, &original).expect("taken back in the plugin folder");
+            settled(&original, "taken back");
+            let b = append(&source, "B");
+            settled(&b, "changed again");
+            host_copies_plugin(home, host, version);
+            user_edits::host_copies::keep_at_session_start(home);
+            fs::write(&cache, &a).expect("the user's earlier version");
+            settled(&a, "earlier version in the copy");
+            // An install notes the host's new copy too, before any session starts.
+            let c = append(&source, "C");
+            user_edits::settle(home, &root).expect("settle");
+            host_copies_plugin(home, host, version);
+            execute(
+                UserOperation::Update,
+                &args(home, host, UserMode::Apply),
+                &runner,
+            )
+            .expect("update");
+            assert!(fs::read(&source).expect("source") == c);
+            fs::write(&cache, &a).expect("the user's earlier version");
+            settled(&a, "earlier version after an update");
+            assert_eq!(user_edits::report(&root), None);
         }
     }
 

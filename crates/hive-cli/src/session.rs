@@ -867,6 +867,41 @@ pub(crate) fn process_liveness(process_id: u32) -> Liveness {
     }
 }
 
+/// When the process started, in a unit of the system's own. Together with its number it names one
+/// process: the system gives the number of an ended process to another one (OV170-338).
+pub(crate) fn process_started(process_id: u32) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        // Clock ticks since the system started, so a corrected clock does not change them. The
+        // name before them may hold spaces and parentheses.
+        let status = std::fs::read(format!("/proc/{process_id}/stat")).ok()?;
+        let name_end = status.iter().rposition(|byte| *byte == b')')?;
+        std::str::from_utf8(&status[name_end + 1..])
+            .ok()?
+            .split_whitespace()
+            .nth(19)?
+            .parse()
+            .ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+        let process = Pid::from_u32(process_id);
+        let mut system = System::new();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[process]),
+            true,
+            ProcessRefreshKind::nothing().without_tasks(),
+        );
+        // Zero: the system did not tell.
+        system
+            .process(process)
+            .map(sysinfo::Process::start_time)
+            .filter(|started| *started != 0)
+    }
+}
+
 #[cfg(windows)]
 fn process_liveness_platform(process_id: u32) -> Liveness {
     use std::process::Command;
@@ -885,11 +920,22 @@ fn process_liveness_platform(process_id: u32) -> Liveness {
         Ok(output) if output.status.success() => output,
         _ => return Liveness::Unknown,
     };
-    let stdout = String::from_utf8(output.stdout).ok();
-    match stdout {
-        Some(stdout) if stdout.contains(&format!("\"{process_id}\"")) => Liveness::Live,
-        Some(_) => Liveness::Dead,
-        None => Liveness::Unknown,
+    listed_liveness(&output.stdout, process_id)
+}
+
+/// Whether `tasklist /FO CSV /NH` lists the process.
+#[cfg(windows)]
+fn listed_liveness(output: &[u8], process_id: u32) -> Liveness {
+    // A row reads `"program","number",...`. Everything else, such as the sentence for no match,
+    // is in the language and code page of the system and says nothing here (OV170-338).
+    let number = format!("\",\"{process_id}\",\"");
+    if output
+        .windows(number.len())
+        .any(|part| part == number.as_bytes())
+    {
+        Liveness::Live
+    } else {
+        Liveness::Dead
     }
 }
 
@@ -958,6 +1004,35 @@ fn emit(result: &SessionResult) {
 
 #[cfg(test)]
 mod tests {
+    /// OV170-338: a Korean Windows prints its "no tasks" sentence, and Korean program names, in
+    /// its own code page (CP949), which is not UTF-8.
+    #[cfg(windows)]
+    #[test]
+    fn the_task_list_is_read_in_any_language() {
+        // "정보: " and "한글.exe" in CP949.
+        let none = b"\xc1\xa4\xba\xb8: \xc1\xf6\xc1\xa4\xb5\xc8\r\n";
+        let korean = b"\"\xc7\xd1\xb1\xdb.exe\",\"4242\",\"Console\",\"1\",\"11,592 K\"\r\n";
+        let english = b"INFO: No tasks are running which match the specified criteria.\r\n";
+        for (output, expected) in [
+            (&none[..], super::Liveness::Dead),
+            (english, super::Liveness::Dead),
+            (b"", super::Liveness::Dead),
+            (korean, super::Liveness::Live),
+        ] {
+            assert!(super::listed_liveness(output, 4242) == expected);
+        }
+        // Another process's row does not answer for this one.
+        assert!(super::listed_liveness(korean, 42) == super::Liveness::Dead);
+    }
+
+    #[test]
+    fn a_process_start_names_one_process() {
+        let this = std::process::id();
+        let started = super::process_started(this).expect("this process");
+        assert_eq!(super::process_started(this), Some(started));
+        assert_eq!(super::process_started(999_999_997), None);
+    }
+
     use super::*;
 
     #[test]

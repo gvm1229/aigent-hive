@@ -12,12 +12,17 @@ use crate::project_upgrade::repair::{project_stall, report_line};
 use crate::project_upgrade::{
     first_run_project, mediation_tracked, needs_first_run, FirstRunProject,
 };
-use crate::session::{process_liveness, Liveness};
+use crate::session::{process_liveness, process_started, Liveness};
 use crate::user_install::pending_host::{self, Behind};
 use crate::user_setup::InterfaceLanguage;
+use cap_fs_ext::OpenOptionsFollowExt as _;
+use cap_primitives::fs::FollowSymlinks;
+use cap_std::fs::{Dir, OpenOptions};
 use serde_json::json;
-use std::io::Write as _;
+use std::ffi::OsString;
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 const MARKERS: &str = ".hive/migrations";
@@ -28,7 +33,8 @@ pub(crate) const SWITCH: &str = "HIVE_FIRST_RUN_MIGRATION";
 /// A lock that names no process (an older Hive wrote it empty) belongs to a run that died once
 /// it is this old; the next command takes over.
 const STALE_LOCK: Duration = Duration::from_mins(30);
-/// No run takes this long, so a live process with the lock's number is another one.
+/// No run takes this long, so a live process with the number in a lock that does not say when
+/// its process started (an older Hive wrote it) is another one.
 const LONGEST_RUN: Duration = Duration::from_hours(24);
 /// After a failed attempt, commands wait this long before trying again.
 const RETRY_AFTER: Duration = Duration::from_mins(10);
@@ -132,6 +138,72 @@ fn product() -> &'static str {
 
 fn marker(root: &Path, suffix: &str) -> PathBuf {
     root.join(MARKERS).join(format!("{}.{suffix}", product()))
+}
+
+/// The marker's folder, held open, and its file name. Like an install, this refuses a link
+/// anywhere below the user root: such a marker would be written or removed outside Hive's folder.
+fn marker_place(
+    root: &Path,
+    suffix: &str,
+    create: bool,
+) -> Result<Option<(Dir, OsString)>, String> {
+    // The user root itself may be reached through a link.
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let relative = Path::new(MARKERS).join(format!("{}.{suffix}", product()));
+    crate::user_install::no_follow_parent(&root, &relative, create)
+}
+
+/// The first marker path that is a link (OV170-338). The first-run step then leaves every marker
+/// alone and is skipped; the command itself goes on.
+fn linked_marker(root: &Path) -> Option<PathBuf> {
+    match marker_place(root, "done", false) {
+        Ok(None) => None,
+        Ok(Some((folder, _))) => ["done", "pending", "lock", "usage-names"]
+            .into_iter()
+            .flat_map(|suffix| [suffix.to_owned(), format!("{suffix}.tmp")])
+            .find(|suffix| is_link(&folder, format!("{}.{suffix}", product()).as_ref()))
+            .map(|suffix| marker(root, &suffix)),
+        Err(_) => [".hive", MARKERS]
+            .into_iter()
+            .map(|folder| root.join(folder))
+            .find(|folder| folder.is_symlink())
+            .or_else(|| Some(root.join(MARKERS))),
+    }
+}
+
+fn is_link(folder: &Dir, name: &Path) -> bool {
+    folder
+        .symlink_metadata(name)
+        .is_ok_and(|found| found.file_type().is_symlink())
+}
+
+/// Whether the first-run step has to be skipped. `tell` says so once per command, on stderr.
+fn skipped_for_a_link(root: &Path, tell: bool) -> bool {
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    let Some(link) = linked_marker(root) else {
+        return false;
+    };
+    if tell && !TOLD.swap(true, Ordering::Relaxed) {
+        eprintln!("{}", link_line(&link, crate::human_output::language()));
+    }
+    true
+}
+
+fn link_line(path: &Path, language: InterfaceLanguage) -> String {
+    let path = path.display();
+    if language == InterfaceLanguage::Ko {
+        format!("Hive의 이전 설치 마무리를 건너뜀: {path}이(가) 다른 곳을 가리키는 링크이거나 열 수 없는 폴더. 링크를 지우거나 보통 폴더로 바꾸면 다음 명령이 이어서 진행")
+    } else {
+        format!("Hive skipped finishing the earlier installation: {path} is a link to another place or a folder it cannot open. Remove the link or put an ordinary folder there; the next command continues")
+    }
+}
+
+fn remove_marker(root: &Path, suffix: &str) {
+    if let Ok(Some((folder, name))) = marker_place(root, suffix, false) {
+        if !is_link(&folder, name.as_ref()) {
+            let _ = folder.remove_file(&name);
+        }
+    }
 }
 
 /// The oldest installed host manifest, when it is older than this product.
@@ -278,6 +350,10 @@ fn migrate_before(arguments: &[String], kind: Kind) {
         // waiting, or the skipped host's own older record, would otherwise stop the retry
         // forever (#407 defect 9). With nothing pending it returns at once.
         crate::user_setup::retry_pending_hosts(&root);
+    }
+    // Setup, install and hooks leave the message to an ordinary command.
+    if skipped_for_a_link(&root, kind == Kind::Run) {
+        return;
     }
     // A command that defers the work (setup, install, hooks) stays fast and reads no copy.
     let stale = if kind == Kind::Run {
@@ -447,6 +523,9 @@ fn rename_usage_settings(arguments: &[String], update: bool) {
     if !root.join(".hive").is_dir() {
         return;
     }
+    if skipped_for_a_link(&root, true) {
+        return;
+    }
     let current = current_project(arguments);
     for folder in std::iter::once(&root).chain(&current) {
         // Only measurement records: what cannot move now is measured again.
@@ -467,7 +546,7 @@ fn rename_usage_settings(arguments: &[String], update: bool) {
     let ko = crate::human_output::language() == InterfaceLanguage::Ko;
     match crate::user_setup::store_current_usage_names(&root) {
         Ok(moved) => {
-            let _ = std::fs::remove_file(&failure);
+            remove_marker(&root, "usage-names");
             if let Some(backup) = moved {
                 let backup = backup.display();
                 eprintln!(
@@ -505,6 +584,9 @@ fn migrate_after(arguments: &[String]) {
     if !root.join(".hive").is_dir() {
         return;
     }
+    if skipped_for_a_link(&root, true) {
+        return;
+    }
     // With a done marker, `hive update` still checks every registered project (`stat` calls),
     // so a marker written over leftover old structure heals on the next update.
     if marker(&root, "done").exists()
@@ -530,29 +612,59 @@ fn recently_failed(pending: &Path) -> bool {
             .is_some_and(|age| age < RETRY_AFTER)
 }
 
-struct Lock(PathBuf);
+/// The first-run lock: a file that names the process holding it.
+struct Lock {
+    folder: Dir,
+    name: OsString,
+    owner: String,
+}
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        // Another run took it over: then it is not this run's to remove.
+        if names(&self.folder, &self.name, &self.owner) {
+            let _ = self.folder.remove_file(&self.name);
+        }
     }
 }
 
-/// Whether the run that holds this lock is over. A process that cannot be checked, or a lock
-/// without a process number, counts as over only after [`STALE_LOCK`].
-fn abandoned(path: &Path) -> bool {
-    let owner = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| text.trim().parse::<u32>().ok());
-    let limit = match owner.map(process_liveness) {
+/// Whether the lock file names this owner.
+fn names(folder: &Dir, name: &OsString, owner: &str) -> bool {
+    let mut text = String::new();
+    folder
+        .open_with(name, options().read(true))
+        .is_ok_and(|mut file| file.read_to_string(&mut text).is_ok() && text == owner)
+}
+
+fn options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.follow(FollowSymlinks::No);
+    options
+}
+
+/// This process's number and start, as a lock names them.
+fn owner() -> String {
+    let this = std::process::id();
+    process_started(this).map_or_else(|| this.to_string(), |started| format!("{this} {started}"))
+}
+
+/// Whether the run that holds a lock with this text is over. A process that cannot be checked,
+/// or a lock without a process number, counts as over only after [`STALE_LOCK`].
+fn abandoned(text: &str, modified: Option<SystemTime>) -> bool {
+    let mut parts = text.split_whitespace();
+    let process = parts.next().and_then(|part| part.parse::<u32>().ok());
+    let started = parts.next().and_then(|part| part.parse::<u64>().ok());
+    let limit = match process.map(process_liveness) {
         Some(Liveness::Dead) => return true,
-        // The system gives a dead run's number to another process sooner or later.
-        Some(Liveness::Live) => LONGEST_RUN,
+        // The system gives a dead run's number to another process sooner or later; the start
+        // tells them apart.
+        Some(Liveness::Live) => match (started, process.and_then(process_started)) {
+            (Some(noted), Some(found)) => return noted != found,
+            _ => LONGEST_RUN,
+        },
         _ => STALE_LOCK,
     };
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
+    modified
         .and_then(|modified| SystemTime::now().duration_since(modified).ok())
         .is_some_and(|age| age > limit)
 }
@@ -567,28 +679,40 @@ fn clear_leftovers(root: &Path) {
     }
     if let Some(_lock) = lock(root) {
         if started {
-            let _ = std::fs::remove_file(pending);
+            remove_marker(root, "pending");
         }
     }
 }
 
 fn lock(root: &Path) -> Option<Lock> {
-    let path = marker(root, "lock");
-    std::fs::create_dir_all(path.parent()?).ok()?;
+    if linked_marker(root).is_some() {
+        return None;
+    }
+    let (folder, name) = marker_place(root, "lock", true).ok()??;
+    let owner = owner();
     for _ in 0..2 {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        match folder.open_with(&name, options().write(true).create_new(true)) {
             Ok(mut file) => {
                 // Without the number the lock still works, with the wait of an empty one.
-                let _ = write!(file, "{}", std::process::id());
-                return Some(Lock(path));
+                let _ = file.write_all(owner.as_bytes());
+                return Some(Lock {
+                    folder,
+                    name,
+                    owner,
+                });
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if !abandoned(&path) || std::fs::remove_file(&path).is_err() {
-                    return None;
+                match take_over(&folder, &name, &owner) {
+                    // Its run ended in between and removed it.
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Ok(true) => {
+                        return Some(Lock {
+                            folder,
+                            name,
+                            owner,
+                        })
+                    }
+                    Ok(false) | Err(_) => return None,
                 }
             }
             Err(_) => return None,
@@ -597,12 +721,48 @@ fn lock(root: &Path) -> Option<Lock> {
     None
 }
 
+/// Makes an abandoned lock this run's. The file is never removed for that: several commands may
+/// have seen the same abandoned lock, and one could remove the lock another just took. The
+/// system's own lock on the file lets one of them look and write at a time, and ends with its
+/// process; the next one then reads the number of a live run (OV170-338).
+fn take_over(folder: &Dir, name: &OsString, owner: &str) -> std::io::Result<bool> {
+    let mut file = folder
+        .open_with(name, options().read(true).write(true))?
+        .into_std();
+    if file.try_lock().is_err() {
+        return Ok(false);
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    if !abandoned(&text, file.metadata()?.modified().ok()) {
+        return Ok(false);
+    }
+    file.rewind()?;
+    file.write_all(owner.as_bytes())?;
+    file.set_len(owner.len() as u64)?;
+    drop(file);
+    // The file this run opened may have been removed by its earlier owner meanwhile.
+    Ok(names(folder, name, owner))
+}
+
 fn write_marker(root: &Path, suffix: &str, value: &serde_json::Value) -> std::io::Result<()> {
-    let path = marker(root, suffix);
-    std::fs::create_dir_all(path.parent().expect("marker folder"))?;
-    let temporary = path.with_extension(format!("{suffix}.tmp"));
-    std::fs::write(&temporary, format!("{value}\n"))?;
-    std::fs::rename(&temporary, &path)
+    let refused =
+        |reason: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason);
+    if let Some(link) = linked_marker(root) {
+        return Err(refused(format!("{} is a link", link.display())));
+    }
+    let (folder, name) = marker_place(root, suffix, true)
+        .map_err(refused)?
+        .ok_or(std::io::ErrorKind::NotFound)?;
+    let mut temporary = name.clone();
+    temporary.push(".tmp");
+    folder
+        .open_with(
+            &temporary,
+            options().write(true).create(true).truncate(true),
+        )?
+        .write_all(format!("{value}\n").as_bytes())?;
+    folder.rename(&temporary, &folder, &name)
 }
 
 /// Every registered project root, read leniently so an older registry shape still lists them.
@@ -752,10 +912,10 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
                 "old_formats": old_formats}),
         );
         if written.is_ok() {
-            let _ = std::fs::remove_file(marker(root, "pending"));
+            remove_marker(root, "pending");
         }
     } else {
-        let _ = std::fs::remove_file(marker(root, "done"));
+        remove_marker(root, "done");
         // Only a failure waits before the next try; a merge in progress is checked every run.
         let status = if outcome.user_failure.is_some()
             || !outcome.failed.is_empty()
@@ -1369,10 +1529,9 @@ mod tests {
         let dead = 999_999_997_u32;
         std::fs::write(&path, dead.to_string()).unwrap();
         let held = lock(root.path()).expect("a dead run's lock");
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            std::process::id().to_string()
-        );
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with(&format!("{} ", std::process::id())));
         // This process lives, so its lock stays; so does an empty one younger than the wait.
         assert!(lock(root.path()).is_none());
         drop(held);
@@ -1394,6 +1553,180 @@ mod tests {
         assert!(lock(root.path()).is_none());
         old(LONGEST_RUN + Duration::from_secs(60));
         assert!(lock(root.path()).is_some());
+    }
+
+    /// OV170-338: the system gave a dead run's number to another live process.
+    #[test]
+    fn a_reused_process_number_does_not_hold_the_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let path = marker(root.path(), "lock");
+        drop(lock(root.path()).unwrap());
+        let this = std::process::id();
+        let started = crate::session::process_started(this).expect("this process's start");
+        std::fs::write(&path, format!("{this} {}", started - 1)).unwrap();
+        let held = lock(root.path()).expect("the lock of a run that is over");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{this} {started}")
+        );
+        // The same process still runs, however long ago it took the lock.
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - LONGEST_RUN - Duration::from_secs(60))
+            .unwrap();
+        assert!(lock(root.path()).is_none());
+        drop(held);
+        assert!(!path.exists());
+    }
+
+    /// OV170-338: commands that all see one abandoned lock at the same moment.
+    #[test]
+    fn only_one_of_many_commands_takes_over_an_abandoned_lock() {
+        const COMMANDS: usize = 8;
+        let root = tempfile::tempdir().unwrap();
+        let path = marker(root.path(), "lock");
+        drop(lock(root.path()).unwrap());
+        for round in 0..12 {
+            std::fs::write(&path, "999999997").unwrap();
+            let together = std::sync::Barrier::new(COMMANDS);
+            let held = std::thread::scope(|scope| {
+                let commands = (0..COMMANDS)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            together.wait();
+                            let held = lock(root.path());
+                            // Nobody gives the lock back before everybody has tried.
+                            together.wait();
+                            held.is_some()
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                commands
+                    .into_iter()
+                    .map(|command| command.join().unwrap())
+                    .filter(|held| *held)
+                    .count()
+            });
+            assert_eq!(held, 1, "round {round}");
+            assert!(!path.exists(), "round {round}");
+        }
+    }
+
+    /// A folder link that needs no special right: a junction on Windows.
+    fn link_folder(target: &Path, at: &Path) {
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(at)
+            .arg(target)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, at).unwrap();
+    }
+
+    /// Everything a first run does with its markers, on a root whose markers it must not touch.
+    fn use_every_marker(root: &Path) {
+        let command = ["knowledge", "status", "--user-root"]
+            .map(str::to_owned)
+            .into_iter()
+            .chain([root.display().to_string()])
+            .collect::<Vec<_>>();
+        migrate_before(&command, Kind::Defer);
+        migrate_before(&command, Kind::Run);
+        migrate_after(&command);
+        rename_usage_settings(&command, true);
+        run(root, false, false, Some(&[]));
+        clear_leftovers(root);
+        assert!(lock(root).is_none());
+        assert!(write_marker(root, "pending", &json!({"status": "started"})).is_err());
+    }
+
+    fn files(folder: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut files = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| {
+                (
+                    entry.file_name().into_string().unwrap(),
+                    std::fs::read(entry.path()).unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        files.sort();
+        files
+    }
+
+    /// OV170-338: a linked marker folder leads outside Hive's folder.
+    #[test]
+    fn a_linked_marker_folder_is_left_alone() {
+        for present in [&[][..], &["pending", "lock"], &["done", "pending", "lock"]] {
+            let root = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(root.path().join(".hive")).unwrap();
+            link_folder(
+                outside.path(),
+                &root.path().join(".hive").join("migrations"),
+            );
+            for suffix in present {
+                let text = if *suffix == "lock" {
+                    "999999997"
+                } else {
+                    r#"{"status":"started"}"#
+                };
+                std::fs::write(outside.path().join(format!("{}.{suffix}", product())), text)
+                    .unwrap();
+            }
+            let before = files(outside.path());
+            use_every_marker(root.path());
+            assert_eq!(files(outside.path()), before);
+        }
+    }
+
+    /// The same for a link in the place of one marker file, to a file or to a folder.
+    #[test]
+    fn a_link_in_a_markers_place_is_left_alone() {
+        let mut skipped = None;
+        for suffix in ["done", "pending", "lock", "usage-names", "pending.tmp"] {
+            for to_file in [true, false] {
+                let root = tempfile::tempdir().unwrap();
+                let outside = tempfile::tempdir().unwrap();
+                let target = outside.path().join("mine");
+                std::fs::write(&target, r#"{"status":"started"}"#).unwrap();
+                let folder = root.path().join(".hive").join("migrations");
+                std::fs::create_dir_all(&folder).unwrap();
+                let at = folder.join(format!("{}.{suffix}", product()));
+                if to_file {
+                    #[cfg(windows)]
+                    let linked = std::os::windows::fs::symlink_file(&target, &at);
+                    #[cfg(unix)]
+                    let linked = std::os::unix::fs::symlink(&target, &at);
+                    if let Err(error) = linked {
+                        skipped = Some(error);
+                        continue;
+                    }
+                } else {
+                    link_folder(outside.path(), &at);
+                }
+                let before = files(outside.path());
+                use_every_marker(root.path());
+                assert_eq!(files(outside.path()), before, "{suffix} {to_file}");
+                assert!(at.is_symlink(), "{suffix} {to_file}");
+                let left = std::fs::read_dir(&folder).unwrap().count();
+                assert_eq!(left, 1, "{suffix} {to_file}");
+            }
+        }
+        if let Some(error) = skipped {
+            // Written past the test harness, which hides the output of a passing test.
+            let _ = writeln!(
+                std::io::stderr(),
+                "SKIPPED the file link cases: this account cannot create one: {error}"
+            );
+        }
     }
 
     #[test]

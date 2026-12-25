@@ -121,11 +121,12 @@ fn walk(directory: &Dir, folder: &Path, depth: usize, found: &mut Vec<(PathBuf, 
 }
 
 /// Hive's own small files that are replaced outside a transaction, whichever host runs.
-fn shared_files() -> [&'static str; 3] {
+fn shared_files() -> [&'static str; 4] {
     [
         pending_host::MARKER,
         pending_host::PACKAGES,
         user_edits::RECORD,
+        user_edits::host_copies::SEEN,
     ]
 }
 

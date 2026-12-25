@@ -602,8 +602,14 @@ fn list_other(
         .files
         .iter_mut()
         .find(|edit| edit.host == host && edit.path == entry.path)
-        .filter(|edit| !host_copies::listed(edit, &digest))
+        // Hive's own content put back in the copy adds nothing to the other change.
+        .filter(|edit| {
+            edit.edited_digest != digest
+                && edit.original_digest != digest
+                && !edit.others.contains(&digest)
+        })
     {
+        edit.earlier.retain(|known| *known != digest);
         edit.others.push(digest);
         edit.waiting = true;
     }
@@ -614,11 +620,25 @@ fn list_other(
 pub(super) fn settle_host(root: &Dir, host: UserHost, updating: bool) -> Result<(), InstallError> {
     let relative = manifest_relative(host);
     // A record that stayed unreadable is reported by the installer itself.
-    let Ok(Some(mut manifest)) = read_installed_manifest(root, &relative, host) else {
+    let Ok(Some(manifest)) = read_installed_manifest(root, &relative, host) else {
         return Ok(());
     };
     let mut found = drifted(root, &manifest)?;
-    let second = host_copies::add_changes(root, &manifest, &load(root), &mut found)?;
+    let copies = host_copies::add_changes(root, &manifest, &load(root), &mut found)?;
+    settle_found(root, manifest, found, copies.second, updating)?;
+    // Last: a run that stops before this looks at the host's copy again.
+    host_copies::note_settled(root, host, copies.digests.as_ref())
+}
+
+fn settle_found(
+    root: &Dir,
+    mut manifest: UserOwnershipManifest,
+    mut found: Vec<(UserOwnershipEntry, Drift)>,
+    second: Vec<host_copies::SecondVersion>,
+    updating: bool,
+) -> Result<(), InstallError> {
+    let host = manifest.host;
+    let relative = manifest_relative(host);
     let lost = lost_in_stage(root, &manifest, &found)?;
     found.extend(lost);
     if found.is_empty() {
