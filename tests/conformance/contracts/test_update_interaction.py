@@ -499,6 +499,44 @@ class CodexPluginListingConformance(Phase1CliTestCase):
         self.assertNotEqual(packages["hosts"]["codex"]["package_version"], older)
         self.assert_only_hive_changed_in_codex()
 
+    def test_the_first_command_refreshes_the_copies_of_an_earlier_test_of_this_version(self):
+        # OV170-299: `npm install -g` replaced only the program, and the done marker of this
+        # product version already exists.
+        self.install()
+        version = json.loads((self.setup_user_root / ".hive/install/codex.json").read_text(
+            encoding="utf-8"))["product_version"]
+        done = self.setup_user_root / ".hive/migrations" / f"{version}.done"
+        done.parent.mkdir(parents=True, exist_ok=True)
+        done.write_text(json.dumps({"schema_version": 1, "version": version}), encoding="utf-8")
+        packages = self.setup_user_root / ".hive/install/host-packages.json"
+        current = json.loads(packages.read_text(encoding="utf-8"))["hosts"]["codex"]["package_version"]
+        for host in ("codex", "claude"):
+            older = self.make_older(host)
+        settings = self.setup_user_root / ".hive/config/user-setup.yml"
+        saved = settings.read_bytes()
+
+        # Codex gives no answer: Claude is refreshed, and Codex is named with its next step.
+        first = self.hive("knowledge", "subjects", "list", "--output", "json", listing="unreadable")
+        json.loads(first.stdout)  # stdout stays the command's own JSON
+        self.assertIn(f"Hive {version}", first.stderr)
+        notice = next(line for line in first.stderr.splitlines() if older in line)
+        self.assertIn("codex", notice)
+        self.assertIn("`hive update`", notice)
+        hosts = json.loads(packages.read_text(encoding="utf-8"))["hosts"]
+        self.assertEqual((hosts["codex"]["package_version"], hosts["claude"]["package_version"]), (older, current))
+        self.assertTrue(done.is_file())
+
+        # A second command does nothing more; with Codex back, the next refresh finishes it.
+        self.assertNotIn("Hive", self.hive("knowledge", "subjects", "list", "--output", "json").stderr)
+        self.marker.unlink()
+        second = self.hive("knowledge", "subjects", "list", "--output", "json")
+        self.assertIn(f"Hive {version}", second.stderr)
+        self.assertNotIn(older, second.stderr)
+        hosts = json.loads(packages.read_text(encoding="utf-8"))["hosts"]
+        self.assertEqual({entry["package_version"] for entry in hosts.values()}, {current})
+        self.assertEqual(settings.read_bytes(), saved)
+        self.assert_only_hive_changed_in_codex()
+
     def shown(self, *arguments, input="", cwd=None):
         home = str(self.setup_user_root)
         process = subprocess.run([str(self.hive_binary), *arguments], input=input, capture_output=True, text=True,
