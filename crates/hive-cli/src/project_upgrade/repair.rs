@@ -645,8 +645,8 @@ fn remove_materials(target: &Path) -> Result<(), UpdateError> {
 
 /// Uncommitted changes of a person in Hive files, which the repair leaves alone until they are
 /// committed or undone, as the sync does (OV170-346). What the stopped upgrade itself wrote is
-/// uncommitted too and never counts: files equal to a Hive text, files its record names, and the
-/// old settings files it writes. Outside Git nothing can be told apart; the repair then goes on,
+/// uncommitted too and never counts: files equal to a Hive text, files its record names, files it
+/// removed because this Hive no longer has them, and the old settings files it writes. Outside Git nothing can be told apart; the repair then goes on,
 /// because it keeps every byte in its backup.
 fn uncommitted_by_a_person(target: &Path, inspection: &Inspection) -> Vec<String> {
     let managed: Vec<String> = inspection.managed.iter().cloned().collect();
@@ -655,6 +655,8 @@ fn uncommitted_by_a_person(target: &Path, inspection: &Inspection) -> Vec<String
     }
     let by_upgrade = |path: &str| {
         inspection.hive.contains(path)
+            || (!inspection.fresh.contains_key(path)
+                && std::fs::symlink_metadata(target.join(path)).is_err())
             || (path.starts_with(".hive/") && !matches!(path, SETTINGS_PATH | LOCK_PATH))
             || inspection
                 .journal

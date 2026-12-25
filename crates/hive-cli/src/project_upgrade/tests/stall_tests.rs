@@ -77,6 +77,26 @@ fn written_by(root: &Path, package: Package) {
     commit_all(root);
 }
 
+/// A Skill that the earlier package installed and this Hive retired.
+fn add_retired_skill(root: &Path) -> &'static str {
+    let path = ".agents/skills/multi-goal/SKILL.md";
+    let content = "---\nname: multi-goal\ndescription: former\n---\n";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), content).unwrap();
+    unfold_project_settings(root).unwrap();
+    let base = root.join(BASE_PATH);
+    let mut ledger: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
+    let files = ledger["files"].as_array_mut().unwrap();
+    files.push(json!({"path": path, "kind": "skill", "content": content,
+        "content_digest": sha256_digest(content.as_bytes())}));
+    files.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
+    fs::write(&base, serde_json::to_vec(&ledger).unwrap()).unwrap();
+    mark_base_from_package(root, &format!("{}-test.1", env!("CARGO_PKG_VERSION")));
+    record_project_settings(root).unwrap();
+    commit_all(root);
+    path
+}
+
 /// Nothing names the project as stopped: the judgement, `hive doctor` and the session start.
 fn assert_not_stalled(root: &Path, case: &str) {
     assert_eq!(project_stall(root), None, "{case}");
@@ -337,8 +357,11 @@ fn the_repair_waits_for_uncommitted_edits_of_a_person_only() {
     let directives = managed(&root, "directive");
     let new = text(&root, &directives[1]);
     written_by(&root, Some(1));
-    // Uncommitted, as an interrupted upgrade leaves it.
+    // Uncommitted, as an interrupted upgrade leaves it: one file rewritten, one that this Hive
+    // no longer has removed.
+    let retired = add_retired_skill(&root);
     fs::write(root.join(&directives[1]), &new).unwrap();
+    fs::remove_file(root.join(retired)).unwrap();
     let repair = || repair::execute(&root, None, Some(home.clone())).unwrap();
     assert_eq!(repair().code, repair::NEEDED);
     fs::remove_dir_all(root.join(".hive/runtime/project-repair")).unwrap();
