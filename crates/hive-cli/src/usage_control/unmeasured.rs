@@ -244,10 +244,7 @@ pub(super) fn open_slots(
         judge_stored(
             &load_config(&user_root)?,
             tool,
-            // Only a Claude crossing is known to last until the reset (OV170-240).
-            reading::read(&user_root, tool.as_str())
-                .filter(|reading| tool == SelectedHost::Claude || !reading.stale(now()))
-                .as_ref(),
+            holding(&user_root, tool, now()).as_ref(),
             view,
             now(),
         )
@@ -263,6 +260,37 @@ pub(super) fn open_slots(
     auto["task_size"] = json!("normal");
     auto["reason_code"] = json!("hive.usage-observation-warning");
     auto["unmeasurable"] = json!(cause.as_str());
+}
+
+/// The user-level reading that can still hold work back. Only a Claude crossing is known to last
+/// until the reset (OV170-240).
+fn holding(user_root: &Path, tool: SelectedHost, now: u64) -> Option<reading::ToolReading> {
+    reading::read(user_root, tool.as_str())
+        .filter(|reading| tool == SelectedHost::Claude || !reading.stale(now))
+}
+
+/// Every limit of that reading past the line of `view`, with its reset.
+pub(super) fn crossed_limits(
+    user_root: &Path,
+    host: &str,
+    view: &AutoView,
+    now: u64,
+) -> Vec<(reading::Limit, u64)> {
+    let Some((config, tool)) = load_config(user_root).zip(parse_tool(host)) else {
+        return Vec::new();
+    };
+    let Some(stored) = holding(user_root, tool, now) else {
+        return Vec::new();
+    };
+    reading::Limit::ALL
+        .into_iter()
+        .filter_map(|limit| {
+            let mut alone = stored.clone();
+            alone.limits.retain(|name, _| name == limit.as_str());
+            judge_stored(&config, tool, Some(&alone), view, now)?.block?;
+            Some((limit, stored.limit(limit)?.resets_at_unix_seconds))
+        })
+        .collect()
 }
 
 /// The cause of an account that has no limit to measure.

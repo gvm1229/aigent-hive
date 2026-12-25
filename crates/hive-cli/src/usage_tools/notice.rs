@@ -2,12 +2,17 @@
 //!
 //! Every limit of every tool has its own record in
 //! `.hive/runtime/usage-readings/tools/notices.json`. A value at or below the floor sends one notice
-//! for that limit until the limit is above its floor again. A measured weekly reset sends one
-//! notice; a 5-hour limit resets several times a day, so its reset is said only after its floor
-//! had been reached. When that reset time passes and no new value arrives, one notice says so.
+//! per limit period, however the value moves afterwards and whoever reports it (OV170-332). A
+//! measured weekly reset sends one notice; a 5-hour limit resets several times a day, so its reset
+//! is said only after its floor had been reached. A sharp rise inside one period is a refill and
+//! counts as a reset: a later drop is news again. When an announced reset time passes and no new
+//! value arrives, one notice says so. A value measured before the last one seen changes nothing.
 //! Only measured values are announced: a missing or old value, or a monitor error, never is.
-//! The claim is written before the send, so two writers never both send.
-use super::reading::{self, Limit, ToolReading};
+//! The claim is written before the send, so two writers never both send. The record outlives the
+//! monitor, and fields of a later build are ignored instead of discarding the record.
+use super::reading::{
+    self, follows, refilled, same_period, Limit, LimitReading, ToolReading, NEW_PERIOD_SECONDS,
+};
 use super::{effective_limits, korean, load_config, Crossing, EffectiveLimits, TOOLS};
 use crate::discord::NotificationOutcome;
 use crate::usage_notice::{self as text, Low};
@@ -17,25 +22,33 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const MAX_STATE_BYTES: usize = 16 * 1024;
-/// Hosts round a reset time and can move it by seconds; a later period moves it much further.
-const NEW_PERIOD_SECONDS: u64 = 120;
+/// Running periods kept per limit: two accounts or model pools can report side by side.
+const MAX_PERIODS: usize = 8;
 /// A value older than this names its measuring time in the notice.
 const NAME_TIME_AFTER_SECONDS: u64 = 5 * 60;
 
 /// The last value seen for one limit.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Seen {
     pub(super) remaining_percent: f64,
     pub(super) resets_at: u64,
+    /// When it was measured; `0` in a record from before OV170-332.
+    #[serde(default)]
+    pub(super) observed_at: u64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ToolNoticeState {
     /// Limits at or below their floor that were announced, with their reset time (0: unknown).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) crossed: BTreeMap<String, u64>,
+    /// Reset times of the periods whose reached floor was announced and that still run.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) told: BTreeMap<String, Vec<u64>>,
+    /// Reset times of the running periods whose start was seen, so two accounts or model pools
+    /// that report in turn do not start them again and again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) begun: BTreeMap<String, Vec<u64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) seen: BTreeMap<String, Seen>,
     /// Limits whose passed reset time was announced; the new value is not news any more.
@@ -46,7 +59,6 @@ pub(super) struct ToolNoticeState {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct NoticeState {
     pub(super) schema_version: u32,
     #[serde(default)]
@@ -63,6 +75,22 @@ pub(super) struct News {
 impl News {
     fn is_empty(&self) -> bool {
         self.low.is_empty() && self.reset.is_empty()
+    }
+}
+
+/// The periods in `known` that still run at `now`.
+fn running(known: Option<Vec<u64>>, now: u64) -> Vec<u64> {
+    let mut known = known.unwrap_or_default();
+    known.retain(|at| *at == 0 || *at > now);
+    known
+}
+
+/// Keep `periods` for `key`, the latest [`MAX_PERIODS`] of them.
+fn keep(record: &mut BTreeMap<String, Vec<u64>>, key: &str, mut periods: Vec<u64>) {
+    let extra = periods.len().saturating_sub(MAX_PERIODS);
+    periods.drain(..extra);
+    if !periods.is_empty() {
+        record.insert(key.to_owned(), periods);
     }
 }
 
@@ -86,38 +114,87 @@ pub(super) fn observe(
             continue; // A value from a period that already ended says nothing about now.
         }
         let key = limit.as_str().to_owned();
-        let new_period = entry.seen.get(&key).is_some_and(|old| {
-            old.resets_at != 0
-                && resets_at > old.resets_at.saturating_add(NEW_PERIOD_SECONDS)
-                && left >= old.remaining_percent + 1.0
+        let old = entry.seen.get(&key).cloned();
+        if let Some(old) = &old {
+            let last = LimitReading {
+                remaining_percent: old.remaining_percent,
+                resets_at_unix_seconds: old.resets_at,
+            };
+            let measured_at = value.observed_at_unix_seconds;
+            if !follows((&last, old.observed_at), (current, measured_at), now) {
+                continue;
+            }
+        }
+        let mut begun = running(entry.begun.remove(&key), now);
+        let mut told = running(entry.told.remove(&key), now);
+        // A record from before OV170-332 names only the last announced period.
+        if let Some(at) = entry.crossed.get(&key).filter(|at| **at == 0 || **at > now) {
+            if !told.contains(at) {
+                told.push(*at);
+            }
+        }
+        let was_low = !told.is_empty() || entry.crossed.contains_key(&key);
+        let later = old.as_ref().is_some_and(|old| {
+            old.resets_at != 0 && resets_at > old.resets_at.saturating_add(NEW_PERIOD_SECONDS)
         });
-        let low = floors
-            .floor(limit)
-            .is_some_and(|floor| left <= f64::from(floor));
-        let was_low = entry.crossed.contains_key(&key);
+        let new_period = later
+            && !begun.iter().any(|at| same_period(*at, resets_at))
+            && old
+                .as_ref()
+                .is_some_and(|old| left >= old.remaining_percent + 1.0);
+        let refill = old.as_ref().is_some_and(|old| {
+            same_period(old.resets_at, resets_at)
+                && refilled(old.remaining_percent, left, floors.floor(limit))
+        });
         if new_period {
+            begun.push(resets_at);
+        }
+        if new_period || refill {
             entry.crossed.remove(&key);
-            let told = entry.reset_told.contains(&key);
+            told.retain(|at| !same_period(*at, resets_at));
+            let said = entry.reset_told.contains(&key);
             entry.reset_told.retain(|other| *other != key);
-            if !told && (was_low || limit == Limit::Weekly) {
+            if !said && (was_low || limit == Limit::Weekly) {
                 news.reset.push((limit, left));
             }
         }
-        if !low {
-            entry.crossed.remove(&key);
-        } else if !entry.crossed.contains_key(&key) {
+        let low = floors
+            .floor(limit)
+            .is_some_and(|floor| left <= f64::from(floor));
+        if low && !told.iter().any(|at| same_period(*at, resets_at)) {
+            // A running period whose reset time only moved is still the announced one.
+            let moved = later
+                && !new_period
+                && old.as_ref().is_some_and(|old| {
+                    old.resets_at > now && told.iter().any(|at| same_period(*at, old.resets_at))
+                });
+            told.push(resets_at);
             entry.crossed.insert(key.clone(), resets_at);
-            news.low.push(Crossing {
-                limit,
-                remaining_percent: left,
-                floor: floors.floor(limit).unwrap_or_default(),
-            });
+            if !moved {
+                news.low.push(Crossing {
+                    limit,
+                    remaining_percent: left,
+                    floor: floors.floor(limit).unwrap_or_default(),
+                });
+            }
         }
+        if resets_at != 0 {
+            // The period announced without a reset time is this one.
+            for at in told.iter_mut().filter(|at| **at == 0) {
+                *at = resets_at;
+            }
+            if let Some(at) = entry.crossed.get_mut(&key).filter(|at| **at == 0) {
+                *at = resets_at;
+            }
+        }
+        keep(&mut entry.told, &key, told);
+        keep(&mut entry.begun, &key, begun);
         entry.seen.insert(
             key,
             Seen {
                 remaining_percent: left,
                 resets_at,
+                observed_at: value.observed_at_unix_seconds,
             },
         );
     }
@@ -202,7 +279,7 @@ fn claim<T>(
     let path = state_path();
     for _ in 0..3 {
         let snapshot = root.snapshot_bounded(&path, MAX_STATE_BYTES).ok()?;
-        // A record in another shape is a derived file from another build: start a new one.
+        // A damaged record is a derived file: start a new one.
         let mut state = snapshot
             .bytes()
             .and_then(|bytes| serde_json::from_slice::<NoticeState>(bytes).ok())
@@ -260,7 +337,13 @@ where
 {
     let (config, tool) = selected(user_root, &stored.tool)?;
     let kept = super::with_omitted_crossings(&config, user_root, stored, now);
-    let _ = reading::write(user_root, &kept);
+    let _ = reading::write(user_root, &kept, now);
+    // A newer value of another session is stored: this one is no news (OV170-332).
+    if reading::read(user_root, &stored.tool)
+        .is_some_and(|current| !stored.supersedes(&current, now))
+    {
+        return None;
+    }
     notify_from_config(&config, user_root, tool, stored, now, send)
 }
 
@@ -390,7 +473,7 @@ pub(crate) fn record_reading_and_notify(user_root: &Path, stored: &ToolReading) 
                 super::parse_tool(&stored.tool)
                     .is_some_and(|tool| config.selected_hosts.contains(&tool))
             })
-            .map(|_| reading::write(user_root, stored));
+            .map(|_| reading::write(user_root, stored, super::now()));
         return;
     }
     let _ = record_with(user_root, stored, super::now(), production_send);

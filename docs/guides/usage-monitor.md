@@ -52,7 +52,7 @@ hive usage check --target <폴더> --host <앱> --session-id <세션 ID> --proce
 hive usage monitor continue --session <세션 ID> [--host claude|codex|antigravity] [--paid-ok]
 ```
 
-- 범위: 그 세션만, 모든 폴더에서 사용 가능. 걸린 한도(모델별 한도 포함)는 그 초기화까지, 나머지는 5시간 한도의 초기화까지(시각을 모르면 5시간)
+- 범위: 그 세션만, 모든 폴더에서 사용 가능. 걸린 한도(모델별 한도와 프로젝트가 높인 기준에 걸린 한도 포함)는 그 초기화까지, 나머지는 5시간 한도의 초기화까지(시각을 모르면 5시간)
 - 효과: 하위 에이전트·세션 시작 훅과 `hive usage authorize` 통과(`hive.usage-user-go-ahead`), 하한 안내와 마무리 알림 중단
 - 다 쓴 한도: 유료 사용이 될 수 있어 한 번 더 확인. 사용자가 그래도 진행하라고 하면 `--paid-ok`
 - 자리 예약(`hive session slot claim`)도 같은 허락으로 통과(OV170-334): 자리 수 줄임 `hive.slot-usage-limit`, 큰 작업 `hive.slot-task-too-large`, 어려운 작업 미룸 `hive.slot-task-deferred`, 모델별 한도 `hive.slot-model-limit`. 거부 답의 `data.held_by`에 걸린 한도·남은 양·초기화 시각, `data.go_ahead_command`에 실행할 명령 표시. 허락한 작업은 난이도를 낮추지 않고 처음 요청한 대로 시작(`data.user_go_ahead`)
@@ -174,6 +174,8 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 - 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`hive msg` 중개 작업자, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
 - 거부 코드: `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 기준 도달 `hive.usage-auto-threshold`, 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`
 - 측정 없음(OV170-329): 모든 종류 통과. 표의 `usage_code`는 `hive.usage-observation-warning`, `measurement_trust`는 `unmeasured`, `report_label`은 "사용량 미확인 상태". 손상된 값과 오래된 값도 측정 없음으로 처리
+- 세션 자신의 값과 사용자 전역 값이 모두 있을 때: 한도마다 더 늦게 잰 값으로 판정. 쉬던 세션이 다시 보낸 옛 값은 처음 잰 시각으로 취급
+- 초기화권으로 한도가 다시 차면 그 한도의 진행 허락 종료. 다시 기준에 닿으면 새로 질문
 - 세션 자신의 값이 없을 때: 같은 도구의 사용자 전역 최신 값(15분 이내)으로 판정. 같은 계정의 모든 화면이 한도를 공유하기 때문. 기준을 넘은 Claude 값은 오래되어도 초기화 전까지 유효
 - 통과로 남는 것: 사용자가 고른 세션 해제(`hive.usage-session-bypassed`)와 모니터 끔(`hive.usage-disabled`·`hive.usage-preflight-disabled`). 표의 `usage_code`에 기록
 - 바뀐 호출부: `hive run resume`은 이 검사를 직접 부르고 실행 허가 기록(`dispatch-authorizations`)을 쓰기 직전에 표를 씀(기록의 `usage_permit_id`). 자율 루프의 준비는 그 실행 허가를 다시 확인. `hive msg flow start|advance|requeue`와 `hive msg ack`은 Hive 프로젝트에서 사용량 모니터가 켜져 있으면 `--session-id`·`--process-id`가 필요하고, 없거나 거부되면 단계 메시지 생성 0건(`hive.msg-flow-usage-session-required` 또는 거부 코드). 거부된 `flow start`의 파일 쓰기 0건
@@ -372,7 +374,7 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 - 상태: `ok`만 측정. `not_applicable`은 "측정 대상 없음", `unavailable`은 일시적 실패로 기록하고 앱의 설명 문구 보존
 - 시각과 묶음: 받은 순간 Hive 시계로 기록, 120초 동안 유효. 세션 ID와 프로세스 번호에 묶임. 같은 세션의 다른 프로세스나 다른 세션·하위 에이전트의 값은 전달 기록에서 거부(`hive.usage-relay-session-mismatch`). 자동 작업의 판정은 사용자 전역 최신 값으로 계속
 - 저장: 한도 이름·비율·초기화 시각·상태만. 요금제 이름·추가 사용량·문맥 창은 검사 대상일 뿐 저장 제외. 저장 위치는 상태 줄 기록 옆 `relayed/` 폴더
-- 더 조심하는 쪽으로만: 초기화 전인데 사용률이 직전 전달보다 2점 넘게 줄면 거부(`hive.usage-relay-regression`)하고 직전 값 유지. 소진(100%)은 즉시 반영. 상태 줄 측정이 함께 있으면 상태 줄 우선, 전달 값이 더 낮으면 그 값 적용
+- 더 조심하는 쪽으로만: 초기화 전인데 사용률이 직전 전달보다 2점 넘게, 10점 미만으로 줄면 거부(`hive.usage-relay-regression`)하고 직전 값 유지. 10점 이상 줄면 초기화권을 쓴 것으로 보고 수용(OV170-329). 소진(100%)은 즉시 반영. 상태 줄 측정이 함께 있으면 상태 줄 우선, 전달 값이 더 낮으면 그 값 적용
 - 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_monitor.relayed_max_slots`, 1–3, 기본 3, OV170-244 이전 기본 2). 사용자가 켠 overclock 중에는 이 상한 해제
 - 사용량 확인(`hive usage check`): 지역 측정이 없으면 그 세션의 새 전달 값으로 판정. 120초가 지나면 사용자 전역 최신 값(15분 이내)으로 판정
 - 직접 요청: 전달 없이도 진행(기존 경고 뒤 계속)
@@ -428,7 +430,9 @@ hive usage monitor disable --user-root <사용자 폴더>
 
 - 사용량 모니터의 창·콘솔·대화 상자·알림 배너 표시 없음(모든 OS)
 - 알림 경로: Hive 봇 하나가 보내는 Discord 사용량 알림(`usage_monitor.discord.enabled`, 기본 채널 ID `usage_monitor.discord.default_channel_id`, 사용자가 고른 종류만 따로 채널 `category_channels.<종류>`; `usage-monitor` 종류가 따로 없으면 기본 채널). 토큰은 고정 이름 `HIVE_DISCORD_BOT_TOKEN`의 사용자 환경 변수. 웹후크 없음. 설정: `hive setup --scope user --section notifications`
-- 보내는 사건은 실제로 잰 값에 근거한 것뿐: 하한 도달과 초기화. Codex·Claude·Antigravity 모두 같은 모양. 한도마다 따로 기록해 하한 도달 1회, 하한 위로 회복된 뒤 다시 도달하면 다시 1회
+- 보내는 사건은 실제로 잰 값에 근거한 것뿐: 하한 도달과 초기화. Codex·Claude·Antigravity 모두 같은 모양. 한도마다 따로 기록해 하한 도달은 한 기간에 1회. 값이 하한 위아래로 오가거나 여러 세션이 값을 보내는 때에도 같은 규칙
+- 옛 값 제외(OV170-332): 먼저 잰 값이 나중에 잰 값을 바꾸는 일과 그 값의 알림 0건. 쉬는 Claude Code 세션이 상태 줄로 다시 보내는 값은 마지막 응답 때의 값으로 처리
+- 초기화권: 초기화 시각이 그대로여도 남은 양이 한 번에 10점 이상 늘어 하한보다 높아지면 초기화로 처리. 그 뒤 다시 하한에 닿으면 새 알림
 - 초기화 알림: 주간 한도는 새 값으로 확인될 때마다 1회. 5시간 한도는 하루에도 여러 번 초기화되므로 그 한도가 하한에 닿았던 때만 1회. 하한에 닿은 한도의 초기화 시각이 지났는데 새 값이 없으면 시각 경과 알림 1회, 그 뒤 도착한 새 값은 알림 제외
 - 보내지 않는 것(유지관리자 결정 2026-12-23): 측정 실패, 측정 불가, 백그라운드 측정 상태 확인 불가, 백그라운드 측정 멈춤과 시작 실패. 세 도구 모두. 이런 오류로 작업 중단 0건. 볼 수 있는 곳은 `hive usage monitor status`와 새 세션 시작 안내 한 줄뿐
 - 문구: 구분선을 빼고 5줄 이하. 첫 줄에 도구, 한도, 남은 양. 모르는 값은 줄 자체를 생략, 5분 넘은 값은 측정 시각 표시. 사건 번호와 내부 용어 없음(사건 번호는 상태 명령에서 확인). 기준 때문에 이어가지 않은 실행의 알림도 같은 모양이며 사용자가 고른 `message_fields`만 추가

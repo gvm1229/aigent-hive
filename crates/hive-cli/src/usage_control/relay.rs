@@ -14,6 +14,7 @@ use super::{
 };
 use crate::run::{portable_relative_path, AdapterError, PinnedTarget};
 use crate::usage;
+use crate::usage_tools::reading::REFILL_POINTS;
 use crate::{ActionResult, Evidence};
 use hive_core::session_context::{desktop_reading, ContextReading, ContextSource};
 use hive_core::sha256_digest;
@@ -610,7 +611,7 @@ fn relay_bytes(
                 reading =
                     crate::usage_tools::with_omitted_crossings(&config, user_root, &reading, now);
             }
-            let _ = crate::usage_tools::reading::write(user_root, &reading);
+            let _ = crate::usage_tools::reading::write(user_root, &reading, now);
         }
     }
     let mut result = recorded_result(&record, &located.relative, changed, &desired);
@@ -872,11 +873,17 @@ pub(super) fn combine(
             // The status line has no per-model limits; the relay's stand (OV170-168).
             local.model_windows = relayed.model_windows;
             local.model_windows_read = relayed.model_windows_read;
+            let earlier = relayed.measured_at < local.measured_at;
             for window in &mut local.windows {
                 if let Some(other) = relayed
                     .windows
                     .iter()
                     .find(|other| other.name == window.name)
+                    // A relay from before a refill says nothing about now (OV170-329).
+                    .filter(|other| {
+                        !earlier
+                            || window.remaining_percent - other.remaining_percent < REFILL_POINTS
+                    })
                 {
                     let combined = hive_core::usage_policy::relay::combine_remaining(
                         Some(window.remaining_percent),
@@ -1137,6 +1144,26 @@ pub(crate) fn relay_answer_for_test(
     used: (u8, u8),
     now: u64,
 ) -> ActionResult {
+    relay_answer_until_for_test(
+        target,
+        user_root,
+        session,
+        process_id,
+        used,
+        (now, now + 3_600),
+    )
+}
+
+/// [`relay_answer_for_test`] with the time and the reset of both limits.
+#[cfg(test)]
+pub(crate) fn relay_answer_until_for_test(
+    target: &Path,
+    user_root: &Path,
+    session: &str,
+    process_id: u32,
+    used: (u8, u8),
+    (now, reset): (u64, u64),
+) -> ActionResult {
     let arguments = RelayArguments {
         target: target.to_path_buf(),
         binding: ParsedBinding {
@@ -1147,7 +1174,7 @@ pub(crate) fn relay_answer_for_test(
     };
     relay_bytes(
         &arguments,
-        &tests::answer(used.0, used.1, now + 3_600),
+        &tests::answer(used.0, used.1, reset),
         now,
         u128::from(now) * 1000,
     )

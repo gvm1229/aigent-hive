@@ -17,7 +17,7 @@ use crate::usage_control::{
     authorize_automatic_dispatch, automatic_bundle, refusal_parts, AutomaticKind, AutomaticRequest,
     STRUCTURAL_EXCEPTION,
 };
-use crate::usage_monitor::session_choice::{self, HeldLimit};
+use crate::usage_monitor::session_choice::{self, ModelLimit, PacedLimit};
 use crate::usage_tools::reading::Limit;
 use cap_fs_ext::OpenOptionsFollowExt;
 use cap_primitives::fs::FollowSymlinks;
@@ -2044,7 +2044,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
 /// (OV170-334).
 struct Pacing<'a> {
     choice: &'a ModelChoice<'a>,
-    held: Vec<HeldLimit>,
+    held: Vec<PacedLimit>,
     /// The same limits as the refusal shows them.
     shown: Vec<Value>,
     /// The user's answer, once a refusal needed it.
@@ -2086,13 +2086,11 @@ impl<'a> Pacing<'a> {
                 .or_else(|| window["name"].as_str())
                 .unwrap_or_default();
             let used_up = left <= 0.0;
-            pacing.held.push(HeldLimit::account(
-                choice.host,
-                name,
+            pacing.held.push(PacedLimit {
                 limit,
                 resets_at,
                 used_up,
-            ));
+            });
             pacing.shown.push(json!({
                 "limit": window["length"],
                 "name": name,
@@ -2107,9 +2105,10 @@ impl<'a> Pacing<'a> {
     /// Whether the user lets the claim go on although pacing refuses it.
     fn may_go_on(&mut self) -> bool {
         *self.go_on.get_or_insert_with(|| {
-            session_choice::may_claim(
+            session_choice::paced_may_start(
                 self.choice.user_root,
                 self.choice.session_id,
+                self.choice.host,
                 &self.held,
                 self.choice.now,
             )
@@ -2237,14 +2236,12 @@ impl ModelChoice<'_> {
         let tight = bundle?["model_windows"].as_array()?.iter().find(|window| {
             window["family"].as_str() == Some(family.as_str()) && window["pace"] == "tight"
         })?;
-        let limit = HeldLimit::model(
-            self.host,
-            &family,
-            tight["tight_until_unix_seconds"].as_u64()?,
-            tight["used_up"] == true,
-        );
-        let held = std::slice::from_ref(&limit);
-        if session_choice::may_claim(self.user_root, self.session_id, held, self.now) {
+        let limit = ModelLimit {
+            key: format!("{}:{family}", self.host),
+            resets_at: tight["tight_until_unix_seconds"].as_u64()?,
+            used_up: tight["used_up"] == true,
+        };
+        if session_choice::model_may_start(self.user_root, self.session_id, &limit, self.now) {
             return None;
         }
         let state = if limit.used_up {

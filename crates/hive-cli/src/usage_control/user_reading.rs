@@ -4,14 +4,78 @@
 //! root (`usage_tools::reading`) judges a session that has no current value: a terminal with
 //! hooks off, or an app before its first answer. Only a reading of the last 15 minutes counts; an
 //! older one says nothing about now, apart from a crossed line that lasts until its reset.
+//! A session with its own value is judged by the later measured of the two ([`newest`]): an idle
+//! session hands over its last value again, and another screen may have measured since.
 use super::{InstalledUsageConfig, SessionBinding};
 use crate::usage::{NormalizedSnapshot, NormalizedWindow, SensorError};
-use crate::usage_tools::reading::{self, Limit, LimitReading, STALE_AFTER_SECONDS};
+use crate::usage_tools::reading::{self, Limit, LimitReading, ToolReading, STALE_AFTER_SECONDS};
 use hive_core::usage_policy::relay::MeasurementTrust;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) const SENSOR_ID: &str = "hive-user-reading";
 const FIVE_HOURS: u64 = 5 * 60 * 60;
+
+/// The user-level reading of the session's tool, however old.
+pub(super) fn stored(config: &InstalledUsageConfig) -> Option<ToolReading> {
+    let user_root = config
+        .session_store
+        .clone()
+        .or_else(super::default_user_root)?;
+    reading::read(&user_root, &config.primary_host)
+}
+
+fn trust(stored: &ToolReading) -> MeasurementTrust {
+    if stored
+        .source
+        .starts_with(MeasurementTrust::AgentRelayed.as_str())
+    {
+        MeasurementTrust::AgentRelayed
+    } else {
+        MeasurementTrust::Local
+    }
+}
+
+/// `own`, with every limit the user-level reading measured later taken from there. What only the
+/// session knows (a spend limit, limits of single models) stays.
+pub(super) fn newest(
+    config: &InstalledUsageConfig,
+    mut own: NormalizedSnapshot,
+    sampled_at: SystemTime,
+) -> NormalizedSnapshot {
+    let Ok(now) = sampled_at.duration_since(UNIX_EPOCH) else {
+        return own;
+    };
+    let (now, host) = (now.as_secs(), config.primary_host.as_str());
+    let Some(stored) = stored(config)
+        .filter(|stored| stored.observed_at_unix_seconds > own.measured_at && !stored.ahead(now))
+    else {
+        return own;
+    };
+    let later = Limit::ALL
+        .into_iter()
+        .filter_map(|limit| window(host, limit, stored.limit(limit)?, now))
+        .collect::<Vec<_>>();
+    if later.is_empty() {
+        return own;
+    }
+    // The pools of the session's own Antigravity reading are the same limits in more detail.
+    own.windows.retain(|window| {
+        host != "antigravity" && later.iter().all(|other| other.name != window.name)
+    });
+    own.windows.splice(0..0, later);
+    own.measured_at = stored.observed_at_unix_seconds;
+    own.expires_at = own
+        .windows
+        .iter()
+        .map(|window| window.resets_at)
+        .fold(own.expires_at, u64::min);
+    if trust(&stored) == MeasurementTrust::AgentRelayed {
+        MeasurementTrust::AgentRelayed
+            .as_str()
+            .clone_into(&mut own.source_confidence);
+    }
+    own
+}
 
 /// The current user-level reading of the session's tool as a measurement, or `None`.
 pub(super) fn current(
@@ -25,13 +89,8 @@ pub(super) fn current(
         return None;
     }
     let now = sampled_at.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let user_root = config
-        .session_store
-        .clone()
-        .or_else(super::default_user_root)?;
     let host = config.primary_host.as_str();
-    let stored = reading::read(&user_root, host)
-        .filter(|stored| !stored.stale(now) && stored.observed_at_unix_seconds <= now + 5)?;
+    let stored = stored(config).filter(|stored| !stored.stale(now) && !stored.ahead(now))?;
     let windows = Limit::ALL
         .into_iter()
         .filter_map(|limit| window(host, limit, stored.limit(limit)?, now))
@@ -49,16 +108,7 @@ pub(super) fn current(
             stored.observed_at_unix_seconds + STALE_AFTER_SECONDS + 1,
             u64::min,
         ),
-        source_confidence: if stored
-            .source
-            .starts_with(MeasurementTrust::AgentRelayed.as_str())
-        {
-            MeasurementTrust::AgentRelayed
-        } else {
-            MeasurementTrust::Local
-        }
-        .as_str()
-        .to_owned(),
+        source_confidence: trust(&stored).as_str().to_owned(),
         windows,
         recovery: None,
         model_windows: Vec::new(),
