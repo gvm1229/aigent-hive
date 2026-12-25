@@ -1004,14 +1004,14 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
 // ---- Results ----
 
 /// How an agent relays a measurement, as a command that works from any folder (OV170-318). Only
-/// a refused slot reservation (`hive session slot claim`) tells an agent to do this (OV170-240);
-/// every other result just reports.
+/// a slot reservation (`hive session slot claim`) made without a usable measurement suggests this,
+/// and only in the desktop app, which has the tool (OV170-240, OV170-329). Nothing waits for it.
 pub(crate) fn relay_steps(session_id: &str, process_id: u32, user_root: Option<&Path>) -> String {
     let user_root = user_root.map_or_else(String::new, |root| {
         format!(" --user-root \"{}\"", root.display())
     });
     format!(
-        "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id {session_id} --process-id {process_id} --stdin-json{user_root}`, then retry"
+        "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id {session_id} --process-id {process_id} --stdin-json{user_root}`"
     )
 }
 
@@ -1095,12 +1095,13 @@ fn relay_required(binding: &SessionBinding) -> ActionResult {
         status: "blocked",
         exit_code: 3,
         code: RELAY_REQUIRED,
-        message: "this session has no local usage measurement and no relay from the last 120 seconds; automatic work cannot reserve a slot".to_owned(),
+        message:
+            "this session has no local usage measurement and no relay from the last 120 seconds"
+                .to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "nothing to do now; a slot reservation that needs a measurement says how to get one"
-                .to_owned(),
+            "nothing to do now; automatic work goes on without a measurement".to_owned(),
         ),
         data: Some(json!({
             "session_id_digest": binding.session_digest,

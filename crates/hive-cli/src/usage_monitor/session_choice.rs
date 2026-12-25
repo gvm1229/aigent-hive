@@ -31,6 +31,25 @@ pub(super) struct GoAhead {
     /// The user also accepted going on with a used-up limit, until its reset.
     #[serde(default)]
     paid_until: u64,
+    /// Limits of single models that had held work back, each until its reset (OV170-329).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    models: BTreeMap<String, ModelGoAhead>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+struct ModelGoAhead {
+    until: u64,
+    /// The user also accepted going on with this limit used up.
+    paid: bool,
+}
+
+/// One model's own limit that holds work back.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelLimit {
+    /// The host and the model family.
+    pub(crate) key: String,
+    pub(crate) resets_at: u64,
+    pub(crate) used_up: bool,
 }
 
 impl GoAhead {
@@ -82,7 +101,26 @@ impl GoAhead {
             } else {
                 0
             },
+            models: BTreeMap::new(),
         }
+    }
+
+    /// Cover the model limits that held work of `host` back in this session until their resets.
+    pub(super) fn with_models(
+        mut self,
+        host: &str,
+        held: &BTreeMap<String, u64>,
+        paid: bool,
+    ) -> Self {
+        self.models = held
+            .iter()
+            .filter(|(key, _)| key.split_once(':').is_some_and(|(owner, _)| owner == host))
+            .map(|(key, until)| {
+                let until = *until;
+                (key.clone(), ModelGoAhead { until, paid })
+            })
+            .collect();
+        self
     }
 
     /// Keep what an earlier go-ahead still covers.
@@ -96,11 +134,27 @@ impl GoAhead {
             let kept = self.crossed.entry(limit).or_insert(until);
             *kept = until.max(*kept);
         }
+        for (key, before) in earlier.models {
+            let kept = self.models.entry(key).or_insert(before);
+            if kept.until == before.until {
+                kept.paid |= before.paid;
+            }
+        }
         self
     }
 
     pub(super) fn live(&self, now: u64) -> bool {
-        self.any_until > now || self.crossed.values().any(|until| *until > now)
+        self.any_until > now
+            || self.crossed.values().any(|until| *until > now)
+            || self.models.values().any(|model| model.until > now)
+    }
+
+    fn covers_model(&self, limit: &ModelLimit, now: u64) -> bool {
+        self.covers(None, limit.used_up, now)
+            || self
+                .models
+                .get(&limit.key)
+                .is_some_and(|model| model.until > now && (!limit.used_up || model.paid))
     }
 
     /// `limit` is `None` when the refusal names no limit, such as a missing measurement.
@@ -117,6 +171,11 @@ impl GoAhead {
             "crossed_limits_until": self.crossed,
             "every_limit_until": self.any_until,
             "paid_until": self.paid_until,
+            "model_limits_until": self
+                .models
+                .iter()
+                .map(|(key, model)| (key.clone(), model.until))
+                .collect::<BTreeMap<_, _>>(),
         })
     }
 }
@@ -179,6 +238,15 @@ impl Choices {
                 .as_ref()
                 .is_some_and(|go_ahead| go_ahead.covers(limit, used_up, now))
     }
+
+    /// [`Self::lets_start`] for the own limit of one model.
+    fn lets_model_start(&self, limit: &ModelLimit, now: u64) -> bool {
+        !self.automatic_limit
+            || self
+                .go_ahead
+                .as_ref()
+                .is_some_and(|go_ahead| go_ahead.covers_model(limit, now))
+    }
 }
 
 /// The choices for an automatic start checked by `hive usage authorize`.
@@ -193,6 +261,27 @@ pub(crate) fn read(user_root: Option<&Path>, session: &str, now: u64) -> Option<
         Some(session),
         now,
     ))
+}
+
+/// Whether the user lets work start on a model whose own limit holds it back. A refusal is noted,
+/// so that a later go-ahead covers this limit until its reset.
+pub(crate) fn model_may_start(
+    user_root: Option<&Path>,
+    session: &str,
+    limit: &ModelLimit,
+    now: u64,
+) -> bool {
+    if read(user_root, session, now).is_some_and(|choices| choices.lets_model_start(limit, now)) {
+        return true;
+    }
+    if let Some(root) = user_root
+        .map(Path::to_path_buf)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())
+    {
+        // Without the note a go-ahead still covers every limit until the 5-hour reset.
+        let _ = reminder::note_model_limit(&root, session, limit, now);
+    }
+    false
 }
 
 /// The command that records the user's go-ahead; `None` when the session id needs quoting.

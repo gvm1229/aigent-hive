@@ -9,7 +9,7 @@
 //! One small record per session lives in `.hive/runtime/usage-reminders/`, named by the digest
 //! of the session id. It holds stage numbers and times only.
 
-use super::session_choice::{self, GoAhead, Switches};
+use super::session_choice::{self, GoAhead, ModelLimit, Switches};
 use super::AdapterError;
 use crate::usage_tools::reading::{self, Limit, ToolReading};
 use crate::usage_tools::{hook_limits, korean, load_config, now, tool_name};
@@ -241,6 +241,9 @@ struct Record {
     /// What the user switched off in this session.
     #[serde(default, skip_serializing_if = "Switches::is_empty")]
     switches: Switches,
+    /// Own limits of models that held a claim back, with their resets; a go-ahead covers them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    held_models: BTreeMap<String, u64>,
     /// What was said to the main agent and to each subagent.
     #[serde(default)]
     agents: BTreeMap<String, Vec<Said>>,
@@ -275,6 +278,7 @@ impl Record {
             .continued
             .filter(|continued| continued.until.is_none_or(|until| until > now));
         record.go_ahead = record.go_ahead.filter(|go_ahead| go_ahead.live(now));
+        record.held_models.retain(|_, until| *until > now);
         record
     }
 
@@ -404,6 +408,21 @@ pub(super) fn session_choices(
         .ok()?;
     let record = Record::parse(Some(snapshot.bytes()?), now);
     Some((record.switches, record.go_ahead))
+}
+
+/// Note that the own limit of one model held a claim of this session back.
+pub(super) fn note_model_limit(
+    user_root: &Path,
+    session: &str,
+    limit: &ModelLimit,
+    now: u64,
+) -> Result<(), AdapterError> {
+    update(user_root, session, now, |record| {
+        let before = record
+            .held_models
+            .insert(limit.key.clone(), limit.resets_at);
+        ((), before != Some(limit.resets_at))
+    })
 }
 
 /// Switch advice or the automatic limit for one session. Returns the changed file.
@@ -789,6 +808,7 @@ fn continue_session(
         // Going on after the paid-usage question answers it here too.
         let paid_ok = paid_ok || record.asked_about_paid_usage();
         let go_ahead = GoAhead::new(config.as_ref(), host, stored.as_ref(), paid_ok, now)
+            .with_models(host, &record.held_models, paid_ok)
             .merge(record.go_ahead.take(), now);
         record.go_ahead = Some(go_ahead.clone());
         ((record.go_on(paid_ok), go_ahead), true)

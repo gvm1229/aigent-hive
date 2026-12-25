@@ -581,6 +581,11 @@ fn check_reads_a_fresh_relay_and_names_an_old_one() {
 
     let old = arguments(&workspace, "desktop-old", 41);
     relay_at(&old, &answer(30, 37, now + 3_600), now - 200);
+    // The user's newest reading answers for it (OV170-329); without one, the cause is named.
+    let shared = check(&check_arguments("desktop-old")).unwrap();
+    assert_eq!(shared.code, "hive.usage-allowed", "{}", shared.message);
+    let stored = ".hive/runtime/usage-readings/tools/claude.json";
+    fs::remove_file(workspace.user.path().join(stored)).unwrap();
     let warned = check(&check_arguments("desktop-old")).unwrap();
     assert_eq!(
         warned.code, "hive.usage-observation-warning",
