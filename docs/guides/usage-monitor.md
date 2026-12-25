@@ -396,7 +396,8 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 | Codex 모델별 한도(`rateLimitsByLimitId`의 `codex` 외 묶음) | 측정 가능(OV170-178). 모델별 판정에 사용(OV170-168) | 묶음마다 `limitName`·`normalModelSlug`와 창. 이 PC의 Plus 계정에는 `codex` 묶음만 와서 실제 모양은 미확인(OV170-185) |
 | Codex gateway 계정(`individualLimit`) | 측정 가능(OV170-176). 상한이 `unlimited`이고 다른 창이 없으면 측정 대상 없음 | `individualLimit`의 남은 비율·초기화 시각, 정지 신호 `spendControlReached`. 실제 계정 응답은 미확인(OV170-185) |
 | Antigravity `agy usage --json` | 0.17.0 미사용 | 1.5.32에서 1회 실측(2026-12-17): 대화 없이 4개 묶음의 남은 비율·초기화 시각을 줌. 출력에 계정·대화 값이 없어 측정 원천으로 넣지 않음([OV170-181](../research/overhaul/OV170-181.md)) |
-| Antigravity IDE | 미확인 | 사람이 여는 IDE 대화에서 확인 예정(OV170-186) |
+| Antigravity 앱 | 측정 불가 | 앱 2.43.1의 실제 대화에서 Hive에 기록되는 값 없음(2026-12-25, Windows). 상태 표시줄 연결은 터미널 CLI용. 새 자동 작업은 경고 뒤 계속([확인 기록](../research/overhaul/OV170-test29-antigravity.md)) |
+| Antigravity IDE | 미확인 | 앱과 다른 제품. 0.17.0의 실제 확인 대상은 앱(OV170-186) |
 | 한 세션 안 하위 에이전트 각각의 문맥 사용량 | 미확인 | 공식 필드를 찾지 못함 |
 
 확인한 경로(2026-12-16, Windows 11 PC):

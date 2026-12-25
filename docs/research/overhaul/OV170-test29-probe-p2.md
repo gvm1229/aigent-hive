@@ -68,7 +68,8 @@
 - 되돌리기: 15:06–15:07에 같은 순서로 Claude, Codex, 측정 프로그램 복원. 전역 지침 3개와 `settings.json`은 첫 사고 직전 백업과 바이트 동일, `monitoring_verified: true`
 - 백업: `F:\hive-backups\2026-12-25-1505-before-restore-2`, 2,602개 지문 일치
 - Antigravity: 앱 안의 사본은 29번으로 온전. Hive 쪽 원본은 파일 교체 도중 종료되어 `hive-logo-plugin.png`가 `.hive-user-claim-…` 폴더에 잔존
-- 제품 결함(OV170-314 관련): 이 상태에서 `hive install --dry-run`은 종료 3 "names a missing managed path", `--recover`는 종료 2 "no recoverable backup". 옮겨 둔 파일의 내용이 온전해도 스스로 복구 불가
+- 제품 결함(OV170-328): 이 상태에서 `hive install --dry-run`은 종료 3 "names a missing managed path", `--recover`는 종료 2 "no recoverable backup". 옮겨 둔 파일의 내용이 온전해도 스스로 복구 불가
+- 처리: 수정 확인의 실제 사례로 쓰기 위해 30번까지 그대로 유지. 직접 수정 금지
 
 ### 확인 결과에 주는 영향
 
