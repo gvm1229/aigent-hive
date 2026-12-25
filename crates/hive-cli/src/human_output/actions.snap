@@ -594,6 +594,10 @@ ResolveCloudConflict
 ko: 지식 클라우드 충돌 선택 처리 완료.
 en: Success. Knowledge cloud choice processed.
 
+SyncCloudSettings
+ko: 여러 컴퓨터의 Hive 설정 맞춤 처리 완료.
+en: Success. Hive settings of several computers processed.
+
 SetCloudAutoSync
 ko: 지식 클라우드 자동 동기화 설정 완료.
 en: Success. Knowledge cloud automatic sync setting processed.

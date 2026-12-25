@@ -1,7 +1,8 @@
 //! The questions about knowledge that changed differently on two computers (OV170-275): one
-//! screen per question, and carrying the answer out.
+//! screen per question, and carrying the answer out. `settings` adds its own (OV170-283).
 
 use super::job::{question, Choice, Job, Stop};
+use super::settings;
 use super::sync_run::{apply, back_up, SyncReport};
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::{
@@ -20,7 +21,9 @@ pub(super) fn open(
 ) -> Result<Vec<CloudQuestion>, Stop> {
     let state = job.records.state(cloud);
     let arrived = job.records.auto().arrived;
-    Ok(cloud_questions(job.user_root, &state, &arrived)?)
+    let mut open = cloud_questions(job.user_root, &state, &arrived)?;
+    open.extend(settings::waiting(job, cloud).1);
+    Ok(open)
 }
 
 /// The screen of one question. `count` tells how many are open.

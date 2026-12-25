@@ -98,6 +98,7 @@ EXPECTED_ACTIONS = {
     "ManageCloudComputers",
     "ShowCloudConflicts",
     "ResolveCloudConflict",
+    "SyncCloudSettings",
     "SetCloudAutoSync",
     "AuthorizeConfidentialKnowledge",
     "MapKnowledgeCollection",

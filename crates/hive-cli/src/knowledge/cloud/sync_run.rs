@@ -12,6 +12,7 @@ use super::cost::{
 use super::job::{question, AddressFor, Choice, Job, Stop};
 use super::local_only::replaced_by_cloud;
 use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
+use super::settings;
 use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
 use crate::user_install::backup::location;
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
@@ -70,6 +71,10 @@ pub(super) struct SyncReport {
     pub(super) problems: Vec<(&'static str, String)>,
     /// Open questions for the user.
     pub(super) questions: usize,
+    /// Settings that went up (OV170-283).
+    pub(super) settings_sent: usize,
+    /// Settings another computer changed, which wait for the user.
+    pub(super) settings_waiting: usize,
 }
 
 /// One synchronization, and what the user has to hear about it later.
@@ -160,9 +165,20 @@ fn sync_once(
         let answered = state.held.iter().filter(|path| !topics.contains(path));
         decisions.extend(answered.map(|path| (path.clone(), decision)));
     }
+    // A connection from before the settings were shared, or a lost record: look at everything once.
+    let known = job.records.settings(cloud);
+    let mut reread = known.as_ref().is_none_or(|known| known.reread);
+    let mut shared = known.unwrap_or_default();
     for _ in 0..ROUNDS {
-        let since = cloud_pull_from(job.user_root, &state)?;
-        let pulled = pull_all(store.as_mut(), since).map_err(|error| problem(job, error))?;
+        let since = if reread {
+            0
+        } else {
+            cloud_pull_from(job.user_root, &state)?
+        };
+        let mut pulled = pull_all(store.as_mut(), since).map_err(|error| problem(job, error))?;
+        reread = false;
+        let settings_version = shared.receive(&mut pulled);
+        job.records.save_settings(cloud, &shared)?;
         let mut outcome = apply(job, &state, &pulled, policy, &decisions, &mut report)?;
         if policy.prefer_cloud {
             let old = replaced_by_cloud(job.user_root, &outcome.state)?;
@@ -178,6 +194,7 @@ fn sync_once(
             }
         }
         state = outcome.state;
+        state.last_version = state.last_version.max(settings_version.unwrap_or(0));
         job.records.save_state(cloud, &state)?;
         report.withheld = outcome.withheld;
         report.without_folder = outcome.without_folder;
@@ -207,6 +224,8 @@ fn sync_once(
             job.records.save_state(cloud, &state)?;
         }
     }
+    let may_send = room.uploads_allowed();
+    settings::exchange(job, store.as_mut(), cloud, shared, may_send, &mut report)?;
     report.conflicts = state.conflicts.keys().cloned().collect();
     note_local_only(job, connection, &state, options, &mut report)?;
     connection.waiting = report.waiting;
