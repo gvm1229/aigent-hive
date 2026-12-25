@@ -9,9 +9,9 @@ summary: "28개 제품 Skill과 직접 이름 이관, 지식 스캔·이전 역�
 tags: [localization, migration, plugin, skill]
 aliases: ["Skill naming"]
 sources:
-  - "repo:crates/hive-projection/src/lib.rs#sha256:a59d0861302d8e22f0a14e4f4681174cc9935f199ee93a456da9cf2f67b2fbba"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:b507a71b1f600ff3caeedd641efd263101de3084c853724dd213a6a9a557147b"
   - "repo:docs/archive/plans/foundations/knowledge-skill-display-names-next-release.md#sha256:517f1f10a17537698d1e4e1a30b59bda9fd2488e3062576d01b4cf641dea0e76"
-  - "repo:docs/skills.md#sha256:6b211707fab823e4d49da026cb0bd4d5f07667854a80e0dd1b9b0ed701ba981b"
+  - "repo:docs/skills.md#sha256:c61c733da1e8b42552496713483b7db8276c287226ad563ac3f751d78a62059b"
   - "repo:harness/skills/catalog.yml#sha256:f3b6007c5c653b2a5584ca8fd6a5e68f710424b01a85ea001a7a1b2edf92409f"
 links: [global-onboarding, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

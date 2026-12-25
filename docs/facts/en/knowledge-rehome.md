@@ -10,7 +10,7 @@ tags: [knowledge, optimize, policy]
 aliases: ["hook project pointer", "optimize rehome"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/optimize_rehome.rs#sha256:0269d9cfcaf56c65bac0cbd45e52da3ae393c5e1b1266ca382c96168df498ee6"
-  - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#sha256:1cc877025251b3d9c474bb719c19925d9d4db8793079349e0933dd8adbe597aa"
+  - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#sha256:0d8ce82a19132105680afd05d2dcc1458f4e10c8aab1a82b3012e156da280b3d"
   - "repo:crates/hive-wiki/src/optimize.rs#sha256:f1575c2b8a36dabfb19556af7c113dd11573df9507bc1cb98e6eb91c5a8052db"
 links: [remember-scope-required]
 reviewed_revision: "git:e2530b2aaefe3443421a0d5196bd4daec0f870fb"

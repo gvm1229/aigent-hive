@@ -9,9 +9,9 @@ summary: "`remember --scope project|both`의 저장 위치와 기록하지 않�
 tags: [knowledge, notice, policy]
 aliases: ["remember --scope", "프로젝트 사실 저장"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:a8d4bb1a186d5a5b3ffb8438143f91111967d2ca8dcacb2bf7091e35047068a1"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:be10251ba22af74526b0ca11b0772ca0b1065bbb47ae9bba8439c68a39e96f65"
   - "repo:crates/hive-cli/src/knowledge/remember/project_scope.rs#sha256:5c1d8e7f678b37954fc843b3494ba96c428e6a4da69d5ad6220d17d985c0a503"
-  - "repo:crates/hive-cli/src/notice.rs#sha256:413767b9b01a2be38e950b67dced52fff291a53d85a86395522becf7754154d6"
+  - "repo:crates/hive-cli/src/notice.rs#sha256:88f5247bbff4cc158bb0244ed6cdb866960321724011c2f142988b0a0c4bdfd5"
 links: [project-knowledge-storage-policy, remember-scope-required]
 reviewed_revision: "git:56d9fc5d144fa00af4185c9320e78b2f991a8533"
 status: active
