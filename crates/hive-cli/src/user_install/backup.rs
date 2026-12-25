@@ -1133,6 +1133,39 @@ mod tests {
         assert!(restore(&user, "../x", None, None).is_err());
     }
 
+    /// SB-49: older knowledge never sits beside the record of a newer cloud sync, which would
+    /// read its gaps as deletions. What the user keeps only here stays marked.
+    #[test]
+    fn restored_knowledge_makes_the_next_cloud_sync_compare_everything() {
+        let (_temporary, user, root) = seeded();
+        let page = ".hive/knowledge/Wiki/theme.md";
+        fs::create_dir_all(user.join(".hive/knowledge/Wiki")).unwrap();
+        fs::write(user.join(page), b"old text\n").unwrap();
+        let saved = create(&root, "test", vec![PathBuf::from(page)]);
+        let id = id_of(&saved.unwrap().unwrap());
+        fs::write(user.join(page), b"new text\n").unwrap();
+        fs::write(user.join(PROJECTS), b"projects: []\n").unwrap();
+        let state = user.join(".hive/runtime/cloud/state.json");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        let record = json!({"provider": "neon", "target": "project-1", "state": {
+            "schema_version": 1, "last_version": 7, "held": ["only-here"],
+            "base": {"theme": {"version": 7, "sha256": "sha256:0"}}}});
+        fs::write(&state, record.to_string()).unwrap();
+        let bring_back = |only: Option<&str>| {
+            let preview = restore(&user, &id, only, None).unwrap().data.unwrap();
+            let approval = preview["approval_digest"].as_str().unwrap();
+            restore(&user, &id, only, Some(approval)).unwrap();
+            let text = fs::read_to_string(&state).unwrap();
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        };
+        assert_eq!(bring_back(None), record, "settings alone keep the record");
+        let after = bring_back(Some(page));
+        assert_eq!(fs::read(user.join(page)).unwrap(), b"old text\n");
+        assert_eq!(after["state"]["last_version"], 0);
+        assert_eq!(after["state"]["base"], json!({}));
+        assert_eq!(after["state"]["held"], json!(["only-here"]));
+    }
+
     #[test]
     fn a_default_restore_leaves_state_and_product_files_alone() {
         let (_temporary, user, root) = seeded();
