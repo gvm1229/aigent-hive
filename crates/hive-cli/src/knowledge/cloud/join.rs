@@ -76,11 +76,21 @@ pub(super) fn ask_account(job: &Job<'_>) -> Stop {
             .to_owned(),
         command: Some(job.join_command(JoinAnswer::Separate.as_str(), &[])),
     });
-    let text = job.say(
-        "이미 계정이 있는 서비스는 어느 것인가요? 그 서비스부터 찾아봅니다. 다른 컴퓨터에서 `hive knowledge cloud status`를 실행하면 서비스 이름이 바로 나옵니다.",
-        "Which of these services do you already have an account with? Hive looks there first. Running `hive knowledge cloud status` on the other computer shows the name of the service right away.",
+    let join = job.join_command("neon", &[]);
+    let steps = if ko {
+        format!("서비스 이름을 바로 아는 방법\n1. 다른 컴퓨터에서 `hive knowledge cloud status` 실행. 첫 줄에 서비스 이름 표시\n2. 이 컴퓨터에서 그 서비스에 연결. Neon이면 `{join}`\n3. 안내가 나오면 다른 컴퓨터와 같은 계정으로 로그인")
+    } else {
+        format!("To learn the name of the service right away\n1. On the other computer, run `hive knowledge cloud status`. The first line names the service\n2. On this computer, connect to that service. For Neon: `{join}`\n3. When it asks, sign in to the same account as on the other computer")
+    };
+    let text = format!(
+        "{}\n{steps}\n{}",
+        job.say(
+            "이미 계정이 있는 서비스는 어느 것인가요? 그 서비스부터 찾아봅니다.",
+            "Which of these services do you already have an account with? Hive looks there first.",
+        ),
+        job.guide_line()
     );
-    question("hive.cloud-account-question", text.to_owned(), choices)
+    question("hive.cloud-account-question", text, choices)
 }
 
 /// Find the copy of the other computer and put its place into `draft`. Asks when there are
@@ -296,13 +306,20 @@ pub(super) fn not_found(
         };
         text.push_str(&more);
     }
-    text.push_str(job.say(" 어떻게 할까요?", " What should Hive do?"));
     let sign_in = official_cli::sign_in_command(provider, job.world.cli(provider));
     let again = job.join_command(provider.as_str(), &[]);
     let connect = format!(
         "hive knowledge cloud connect --provider {}",
         provider.as_str()
     );
+    let steps = if ko {
+        format!("\n확인할 순서\n1. 주로 쓰는 컴퓨터에서 `hive knowledge cloud status` 실행. 연결된 서비스가 없으면 거기서 `{connect}` 먼저 실행\n2. 이 컴퓨터에서 그 컴퓨터와 같은 {name} 계정으로 로그인\n3. 이 컴퓨터에서 `{again}` 다시 실행\n")
+    } else {
+        format!("\nWhat to check, in this order\n1. On the computer you use most, run `hive knowledge cloud status`. If it names no service, first run `{connect}` there\n2. On this computer, sign in to the same {name} account as on that one\n3. On this computer, run `{again}` again\n")
+    };
+    text.push_str(&steps);
+    text.push_str(&job.guide_line());
+    text.push_str(job.say("\n어떻게 할까요?", "\nWhat should Hive do?"));
     let choices = vec![
         Choice {
             label: if ko {
