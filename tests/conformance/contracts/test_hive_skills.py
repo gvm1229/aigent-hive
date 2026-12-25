@@ -300,6 +300,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "every choice about money, security, an irreversible step or an approval-required action",
             "Take a safe provisional path if one exists, and keep doing everything that does not depend on the answer",
             "**A serious blocker: ask now.** Only a blocker that stops all later work counts.",
+            # OV170-327: self-check before a question, and one approval covers its repeats.
+            "**Check yourself right before every question.**",
+            "it is a decision, not a question: decide and log it",
+            "never makes money, security, irreversible steps or product direction yours to decide",
+            "**An approval covers its repeats:**",
+            "for the same purpose, on the same target, at equal or lower risk",
+            "Ask again when the action, target or risk changes.",
+            "approve per version, such as a stable release, is never a repeat",
             # Four-part decision log that survives compaction, with a place on every host.
             "four things: the question, the options, the option chosen and why",
             "the scratchpad folder Claude Code names, the conversation's artifact folder in Antigravity, or, in "

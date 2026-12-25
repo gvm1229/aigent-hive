@@ -528,35 +528,27 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "only decisions waiting. Every mid-task question breaks that. **Do not halt and ask midway.**"
+      "text": "only decisions waiting. **Do not halt and ask midway.** The **autonomy stage** runs from a clear"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "Decide, keep going, and ask at the end."
+      "text": "and ask your questions."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "end is the one moment to show your choices and ask your questions."
+      "text": "is doubtful, ask whether the user really means it or meant something else. When the goal is"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "Accept the request as is when it makes sense. When a point is doubtful, ask whether the user really"
+      "text": "unclear, keep asking until it is clear, and offer two to four candidate goals as options. Start"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "means it or meant something else. When the goal is unclear, keep asking until it is clear, and offer"
+      "text": "right away any part that does not depend on the answer. Ask only about meaning: once it is clear,"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "Start right away any part that does not depend on the answer. This check asks only about meaning:"
-    },
-    {
-      "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "once the meaning is clear, never ask permission for an action that no instruction marks as needing"
-    },
-    {
-      "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "approval."
+      "text": "never ask permission for an action that no instruction marks as needing approval."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -576,6 +568,14 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "\"(Recommended)\", can be undone and is not approval-required, it is a decision, not a question:"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "decide and log it. A repeat of an approved action follows the first limit below. Having a"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
       "text": "3. **Keep a decision log.** For each obvious choice that you would otherwise have asked about, record"
     },
     {
@@ -584,11 +584,11 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "buries the one moment that needs the user. If they stay unanswered, ask again only after the user"
+      "text": "Show the log and the questions once, not every turn. If they stay unanswered, ask again only"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "sends a serious blocker there at once and never asks the user itself."
+      "text": "instead. It sends a serious blocker there at once and never asks the user itself."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -600,15 +600,27 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "instruction explicitly allows without asking, such as numbered test releases), purchases,"
+      "text": "instruction explicitly allows without asking, such as numbered test releases), purchases, moving"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "marks as needing approval. Prepare them fully, ask for each approval as a choice question at the"
+      "text": "needing approval. **An approval covers its repeats:** when the user already approved an action in"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "approved; never leave it in a plan or notes unasked."
+      "text": "risk, such as restoring the same approved state, do it without asking, then log and report it. Ask"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "instruction says to approve per version, such as a stable release, is never a repeat. Prepare"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "every other one fully, ask for each approval as a choice question at the end of the stage, or at"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "once when it blocks all later work, and do the step yourself once approved; never leave it in a"
     },
     {
       "path": ".agents/skills/draft-devlog/SKILL.md",
