@@ -5,6 +5,7 @@
 //! Git exclude line for a folder that uses a workspace folder. `hooks` answers the Claude Code
 //! plugin hooks.
 
+mod answer;
 mod hooks;
 
 use crate::{emit_action_result, ActionResult};
@@ -20,7 +21,7 @@ use std::process::{ExitCode, Stdio};
 
 const PREFIX: &str = "[Hive]";
 
-pub(crate) const WORKSPACE_USAGE: &str = "Usage:\n  hive workspace show --target <dir> [--user-root <path>] [--output json]\n  hive workspace set --target <dir> workspace|direct|project [--user-root <path>] [--output json]\n  hive workspace hook session-start|pre-tool|stop|session-end [--host claude|antigravity] --stdin-json [--user-root <path>]\n\nshow tells which workspace rule applies to a folder.\nset saves the answer for a folder in ~/.hive/config/folder-workspaces.toml.\nhook answers the Claude Code and Antigravity plugin hooks.\n";
+pub(crate) const WORKSPACE_USAGE: &str = "Usage:\n  hive workspace show --target <dir> [--user-root <path>] [--output json]\n  hive workspace set --target <dir> workspace|direct|project [--user-root <path>] [--output json]\n  hive workspace hook session-start|pre-tool|answer|stop|session-end [--host claude|antigravity] --stdin-json [--user-root <path>]\n\nshow tells which workspace rule applies to a folder.\nset saves the answer for a folder in ~/.hive/config/folder-workspaces.toml.\nhook answers the Claude Code and Antigravity plugin hooks.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WorkspaceHookHost {
@@ -310,21 +311,44 @@ pub(crate) fn show(target: &Path, user_root: &Path) -> Result<ActionResult, Stri
     ))
 }
 
+/// Why `choice` is never saved for this folder; `None` when it may be saved.
+fn refusal(target: &Path, user_root: &Path, choice: FolderChoice) -> Option<&'static str> {
+    if is_user_home_session(target, user_root) {
+        return Some("the home folder always uses ~/hive-workspace/ (rule 1); nothing to save");
+    }
+    (choice == FolderChoice::Workspace && hive_project_root(target, user_root).is_some()).then_some(
+        "this folder is already a Hive project (.hive/ or hive-source.json) and always works in place; never nest hive-workspace/ inside a project",
+    )
+}
+
+/// The answer is valid but could not be stored, for example because a host sandbox keeps the
+/// agent's shell out of `~/.hive`. The next step is one line for the person's own terminal.
+fn save_failure(target: &Path, choice: FolderChoice, message: String) -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "SetWorkspace",
+        status: "failed",
+        exit_code: 2,
+        code: "hive.workspace-save-failed",
+        message,
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(answer::save_command(target, choice)),
+        data: Some(json!({
+            "target": target,
+            "choice": choice.as_str(),
+            "agent_directive": "The answer is not saved. Follow it in this session, do not ask again, and do not retry outside the sandbox or change permissions. Give the user the next_action line once, to run in their own terminal.",
+        })),
+    }
+}
+
 pub(crate) fn set(
     target: &Path,
     user_root: &Path,
     choice: FolderChoice,
 ) -> Result<ActionResult, String> {
-    if is_user_home_session(target, user_root) {
-        return Err(
-            "the home folder always uses ~/hive-workspace/ (rule 1); nothing to save".to_owned(),
-        );
-    }
-    if choice == FolderChoice::Workspace && hive_project_root(target, user_root).is_some() {
-        return Err(
-            "this folder is already a Hive project (.hive/ or hive-source.json) and always works in place; never nest hive-workspace/ inside a project"
-                .to_owned(),
-        );
+    if let Some(reason) = refusal(target, user_root, choice) {
+        return Err(reason.to_owned());
     }
     let mut choices = read_choices(user_root)?;
     let previous = choices.exact(target).map(|(_, choice)| choice);
@@ -385,7 +409,11 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 let choice = options
                     .choice
                     .ok_or("set requires workspace, direct or project")?;
-                set(&target, &options.user_root, choice)
+                if let Some(reason) = refusal(&target, &options.user_root, choice) {
+                    return Err(reason.to_owned());
+                }
+                Ok(set(&target, &options.user_root, choice)
+                    .unwrap_or_else(|message| save_failure(&target, choice, message)))
             });
             match outcome {
                 Ok(result) => emit_action_result(&result),
