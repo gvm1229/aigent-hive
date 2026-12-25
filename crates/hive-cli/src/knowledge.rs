@@ -3,7 +3,10 @@ mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod cloud;
-pub(crate) use cloud::{human as cloud_human, setup_offer as cloud_offer, CloudProvider};
+pub(crate) use cloud::{
+    human as cloud_human, session_start as cloud_session_start, setup_offer as cloud_offer,
+    CloudProvider,
+};
 mod host_memory;
 pub(crate) mod index_state;
 mod lifetime;
@@ -108,6 +111,9 @@ USAGE:
     hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root <dir>] [--organization <id>] [--project <id>] [--region <region>] [--plan free|pro-spend-cap|team|unknown] [--address always|this-place|seven-days] [--key-file yes] [--confirm <code>] [--output json]   (run it again after each step; the result names the next one)
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address always|this-place|seven-days] [--allow-mass-delete yes] [--output json]
+    hive knowledge cloud auto on|off [--user-root <dir>] [--output json]   (on after connecting; syncs in the background at a session start and after knowledge is recorded)
+    hive knowledge cloud conflicts [--user-root <dir>] [--output json]   (the next question about knowledge changed differently on two computers)
+    hive knowledge cloud resolve --id <question> --answer this-computer|cloud|both [--user-root <dir>] [--output json]
     hive knowledge cloud disconnect [--user-root <dir>] [--output json]   (removes the key here; knowledge and the cloud copy stay)
     hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
@@ -354,8 +360,53 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
             ),
         };
     index_state::annotate(&mut result);
+    let cloud = after_knowledge_write(arguments, &mut result);
     emit(&result);
+    if let Some(line) = cloud.filter(|_| !crate::human_output::machine()) {
+        println!("\n{line}");
+    }
     ExitCode::from(result.exit_code)
+}
+
+/// A command that wrote knowledge starts the optional cloud sync in the background (OV170-275).
+/// The result stays as it is; it only gains what the last sync left to tell the user.
+fn after_knowledge_write(arguments: &[String], result: &mut KnowledgeResult) -> Option<String> {
+    let writes = matches!(
+        arguments.first().map(String::as_str),
+        Some(
+            "ingest"
+                | "add"
+                | "promote"
+                | "delete"
+                | "suppress"
+                | "remember"
+                | "optimize"
+                | "subjects"
+                | "collection"
+                | "scan"
+                | "import"
+                | "transfer"
+        )
+    );
+    if !writes || result.exit_code != 0 || result.changed_paths.is_empty() {
+        return None;
+    }
+    let root = match arguments
+        .iter()
+        .position(|argument| argument == "--user-root")
+    {
+        Some(index) => PathBuf::from(arguments.get(index + 1)?),
+        None => crate::user_install::resolve_user_root_path().ok()?,
+    };
+    let line = cloud::after_write(&root)?;
+    if let Some(data) = result
+        .data
+        .get_or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+    {
+        data.insert("cloud_sync".to_owned(), serde_json::json!(line));
+    }
+    Some(line)
 }
 
 fn run_transfer(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {

@@ -31,13 +31,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub(crate) mod host_copies;
+pub(crate) mod list_repair;
 pub(crate) mod repair;
 
 use crate::user_setup::InterfaceLanguage;
 use crate::ActionResult;
 
 use super::claim_recovery;
-use super::record_recovery::{self, Recovered};
+use super::record_recovery::{self, Evidence, Recovered};
 use super::{
     file_permissions, hive_exclusive_entry, installed_unix_mode, inventory_digest,
     is_managed_ownership, json_line, pending_host, permissions_match_managed_mode,
@@ -122,16 +123,15 @@ enum Drift {
     Mode(Vec<u8>),
 }
 
+/// The list as it reads. Every command that writes rebuilds a damaged one first
+/// ([`list_repair::heal`]); the entries that still read count until then.
 fn load(root: &Dir) -> Ledger {
-    read_optional_regular(root, Path::new(RECORD), MAX_USER_FILE_BYTES)
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice::<Ledger>(&bytes).ok())
-        .filter(|ledger| ledger.schema_version == 1)
-        .unwrap_or_default()
+    list_repair::read(root).0
 }
 
-fn store(root: &Dir, ledger: &mut Ledger) -> Result<(), InstallError> {
+/// Writes the list. A damaged one is saved first; returns where.
+fn store(root: &Dir, ledger: &mut Ledger) -> Result<Option<String>, InstallError> {
+    let damaged = list_repair::keep_damaged(root)?;
     ledger.schema_version = 1;
     ledger.files.sort_by(|left, right| {
         (left.host.as_str(), &left.path).cmp(&(right.host.as_str(), &right.path))
@@ -139,9 +139,21 @@ fn store(root: &Dir, ledger: &mut Ledger) -> Result<(), InstallError> {
     if ledger.files.is_empty()
         && read_optional_regular(root, Path::new(RECORD), MAX_USER_FILE_BYTES)?.is_none()
     {
-        return Ok(());
+        return Ok(damaged);
     }
-    save(root, Path::new(RECORD), &json_line(ledger)?)
+    save(root, Path::new(RECORD), &json_line(ledger)?)?;
+    Ok(damaged)
+}
+
+/// The path a change is listed under. An old second copy of an Antigravity Skill moves to the
+/// plugin folder that replaced it.
+fn listed_path(host: UserHost, path: &str) -> String {
+    path.strip_prefix(OLD_ANTIGRAVITY_SKILLS)
+        .filter(|_| host == UserHost::Antigravity)
+        .map_or_else(
+            || path.to_owned(),
+            |rest| format!("{ANTIGRAVITY_SOURCE_RELATIVE}/skills/{rest}"),
+        )
 }
 
 /// Where the copy of `path` with these bytes is kept. The name holds the digest, so a copy is
@@ -228,7 +240,22 @@ pub(super) fn overlay(
     files: &mut BTreeMap<PathBuf, PlannedFile>,
 ) -> Vec<Observed> {
     let mut observed = Vec::new();
-    for edit in load(root).files {
+    let (mut ledger, damage) = list_repair::read(root);
+    if let Some(damage) = damage {
+        let evidence = Evidence::of_files(root, host, files);
+        let found = list_repair::find(
+            root,
+            host,
+            &evidence,
+            &ledger,
+            damage,
+            &list_repair::copies(root),
+        );
+        ledger
+            .files
+            .extend(found.iter().map(|found| list_repair::edit(host, found)));
+    }
+    for edit in ledger.files {
         let entry = UserOwnershipEntry {
             path: edit.path.clone(),
             digest: edit.edited_digest.clone(),
@@ -311,7 +338,7 @@ pub(super) fn record_installed(
     if ledger == before {
         return Ok(());
     }
-    store(root, &mut ledger)
+    store(root, &mut ledger).map(|_| ())
 }
 
 pub(super) fn manifest_relative(host: UserHost) -> PathBuf {
@@ -547,15 +574,7 @@ fn list_edit(
     waiting: bool,
 ) -> Result<(), InstallError> {
     let edited_digest = sha256_digest(bytes);
-    // An old second copy of a Skill: the change moves to the plugin folder that replaced it.
-    let path = entry
-        .path
-        .strip_prefix(OLD_ANTIGRAVITY_SKILLS)
-        .filter(|_| host == UserHost::Antigravity)
-        .map_or_else(
-            || entry.path.clone(),
-            |rest| format!("{ANTIGRAVITY_SOURCE_RELATIVE}/skills/{rest}"),
-        );
+    let path = listed_path(host, &entry.path);
     keep_copy(root, &path, bytes)?;
     let known = ledger
         .files
@@ -713,7 +732,8 @@ pub(super) fn settle_host(root: &Dir, host: UserHost, updating: bool) -> Result<
 /// name the bytes on disk. A host whose earlier transaction is still open is left to its
 /// recovery, and a host whose plugin copy is set aside is left to its own restore. A replacement
 /// that was cut off after its journal was gone is ended first (OV170-328), then a damaged
-/// install record is rebuilt (OV170-314); returns what was rebuilt.
+/// install record is rebuilt (OV170-314). A damaged list of changes comes first of all
+/// (OV170-337). Returns what was rebuilt.
 pub(crate) fn settle(user_root: &Path, root: &Dir) -> Result<Vec<Recovered>, String> {
     settle_hosts(user_root, root, &HOSTS).map_err(|error| error.message().to_owned())
 }
@@ -723,13 +743,15 @@ pub(super) fn settle_hosts(
     root: &Dir,
     hosts: &[UserHost],
 ) -> Result<Vec<Recovered>, InstallError> {
-    claim_recovery::settle_shared(root)?;
+    let mut recovered = list_repair::heal(user_root, root)?
+        .map(Recovered::EditList)
+        .into_iter()
+        .collect::<Vec<_>>();
     let parked = pending_host::pending(user_root)
         .into_iter()
         .map(|(host, _)| host.as_str())
         .collect::<BTreeSet<_>>();
     let damaged = record_recovery::damaged(user_root);
-    let mut recovered = Vec::new();
     for host in hosts.iter().copied() {
         if settle_open_transaction(root, host)? {
             continue;
@@ -808,7 +830,7 @@ pub(super) fn list_changes(
     for (entry, bytes) in changed {
         list_edit(root, &mut ledger, host, entry, bytes, true)?;
     }
-    store(root, &mut ledger)
+    store(root, &mut ledger).map(|_| ())
 }
 
 /// Machine-readable list of the changed files that wait to be merged, or nothing.
@@ -916,7 +938,16 @@ pub(crate) fn sentence(report: &Value, korean: bool) -> String {
 
 /// The same sentence with the help link and `next`, or nothing when no file waits.
 pub(crate) fn notice(user_root: &Path, korean: bool, next: &str) -> Option<String> {
-    let report = report_at(user_root)?;
+    let root = super::open_user_root_for_setup(user_root).ok()?;
+    if list_repair::unreadable(&root) {
+        let line = if korean {
+            "직접 고친 Hive 파일의 목록이 망가졌습니다. 고친 내용은 그대로이며 Hive가 저장된 사본으로 목록을 다시 만듭니다."
+        } else {
+            "the list of Hive files you changed is damaged. Your content is intact and Hive rebuilds the list from the saved copies."
+        };
+        return Some(format!("Aigent Hive: {line}\n{next}"));
+    }
+    let report = report(&root)?;
     let url = crate::update_help::help_url_here(
         None,
         Some(env!("CARGO_PKG_VERSION")),

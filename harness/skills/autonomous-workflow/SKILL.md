@@ -81,15 +81,16 @@ never ask permission for an action that no instruction marks as needing approval
 - Approval-required actions stay approval-required: sending messages, publishing (except what an
   instruction explicitly allows without asking, such as numbered test releases), purchases, moving
   money, account or security changes, permanent deletion, and anything the host or project marks as
-  needing approval. **An approval covers its repeats:** when the user already approved an action in
-  this session and it is needed again for the same purpose, on the same target, at equal or lower
-  risk, such as restoring the same approved state, do it without asking, then log and report it. Ask
-  again when the action, target or risk changes. A new payment or message, and anything an
-  instruction says to approve per version, such as a stable release, is never a repeat. Prepare
-  every other one fully, ask for each approval as a choice question at the end of the stage, or at
-  once when it blocks all later work, and do the step yourself once approved; never leave it in a
-  plan or notes unasked.
-- Stop immediately when going on is unsafe: observed quota exhaustion, user cancel or interrupt. Never
-  take a destructive step without a backup; postpone that step and go on with the rest.
+  needing approval. **An approval covers its repeats:** only while this Skill is active, when the
+  user already approved an action in this session, in their own message or answer, and it is needed
+  again for the same purpose, on the same target, at equal or lower risk, such as restoring the same
+  approved state, do it without asking, then log and report it. Ask again when the action, target or
+  risk changes. A new payment or message, and anything an instruction says to approve per version,
+  such as a stable release, is never a repeat. Prepare every other one fully, ask for each approval
+  as a choice question at the end of the stage, or at once when it blocks all later work, and do the
+  step yourself once approved; never leave it in a plan or notes unasked.
+- Stop immediately when going on is unsafe: observed quota exhaustion, unless the user says to go on,
+  or user cancel or interrupt. Never take a destructive step without a backup; postpone that step and
+  go on with the rest.
 - Never weaken a check, skip a test or quietly shrink scope to avoid a question.
 - Report failures, skips and unverified results honestly in the final summary.

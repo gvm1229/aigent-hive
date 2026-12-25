@@ -14,9 +14,10 @@ use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
 use crate::user_install::backup::location;
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::{
-    cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncRequest,
+    cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncOutcome,
+    CloudSyncRequest,
 };
-use hive_wiki::cloud_sync::{CloudItem, CloudPolicy, CloudState};
+use hive_wiki::cloud_sync::{CloudDecision, CloudItem, CloudPolicy, CloudState};
 use hive_wiki::WikiError;
 use std::collections::BTreeMap;
 use std::fs;
@@ -47,9 +48,42 @@ pub(super) struct SyncReport {
     pub(super) withheld: Vec<String>,
     pub(super) without_folder: usize,
     pub(super) notices: Vec<String>,
+    /// The notices the automatic sync passes on, with a name that stays the same while the
+    /// numbers in the text change.
+    pub(super) problems: Vec<(&'static str, String)>,
+    /// Open questions for the user.
+    pub(super) questions: usize,
 }
 
+/// One synchronization, and what the user has to hear about it later.
 pub(super) fn sync(
+    job: &mut Job<'_>,
+    connection: &mut Connection,
+    cloud: &CloudWikiPreferences,
+    options: &SyncOptions,
+) -> Result<SyncReport, Stop> {
+    let mut result = sync_once(job, connection, cloud, options);
+    super::auto::remember(job, connection, cloud, &mut result);
+    result
+}
+
+/// Changes here that the cloud does not have, compared without a connection.
+pub(super) fn unsent(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usize, WikiError> {
+    let state = job.records.state(cloud);
+    let request = CloudSyncRequest {
+        state: &state,
+        pulled: &[],
+        decisions: &BTreeMap::new(),
+        policy: CloudPolicy {
+            allow_mass_delete: true,
+            ..CloudPolicy::default()
+        },
+    };
+    sync_cloud_local(job.user_root, &request, CloudSyncMode::Preview)
+        .map(|outcome| outcome.uploads.len())
+}
+
+fn sync_once(
     job: &mut Job<'_>,
     connection: &mut Connection,
     cloud: &CloudWikiPreferences,
@@ -66,9 +100,15 @@ pub(super) fn sync(
     connection.used_bytes = Some(probe.database_bytes);
     let judgement = limit_judgement(connection);
     let room = capacity(&judgement, connection.used_bytes);
-    report
-        .notices
-        .extend(capacity_notice(&judgement, &room, job.language));
+    if let Some(text) = capacity_notice(&judgement, &room, job.language) {
+        let code = if room.uploads_allowed() {
+            "hive.cloud-space-low"
+        } else {
+            "hive.cloud-space-used-up"
+        };
+        report.problems.push((code, text.clone()));
+        report.notices.push(text);
+    }
 
     let policy = CloudPolicy {
         allow_mass_delete: options.allow_mass_delete,
@@ -79,7 +119,7 @@ pub(super) fn sync(
     for _ in 0..ROUNDS {
         let since = cloud_pull_from(job.user_root, &state)?;
         let pulled = pull_all(store.as_mut(), since).map_err(|error| problem(job, error))?;
-        let outcome = apply(job, &state, &pulled, policy, &mut report)?;
+        let outcome = apply(job, &state, &pulled, policy, &BTreeMap::new(), &mut report)?;
         state = outcome.state;
         job.records.save_state(cloud, &state)?;
         report.withheld = outcome.withheld;
@@ -156,7 +196,12 @@ fn check_plan(
     }
     job.records.save_connection(connection)?;
     if !matches!(decision, SyncDecision::Stopped(_)) {
-        report.notices.extend(notice);
+        if let Some(text) = notice {
+            report
+                .problems
+                .push(("hive.cloud-plan-not-read", text.clone()));
+            report.notices.push(text);
+        }
         return Ok(());
     }
     let mut text = notice.unwrap_or_default();
@@ -297,18 +342,18 @@ fn key_missing(job: &Job<'_>, provider: CloudProvider) -> Stop {
 
 /// Write the received changes here. Files that will go away are copied to the backup folder
 /// between the preview and the real run.
-fn apply(
+pub(super) fn apply(
     job: &Job<'_>,
     state: &CloudState,
     pulled: &[CloudItem],
     policy: CloudPolicy,
+    decisions: &BTreeMap<String, CloudDecision>,
     report: &mut SyncReport,
-) -> Result<hive_wiki::bundle_store::cloud_apply::CloudSyncOutcome, Stop> {
-    let decisions = BTreeMap::new();
+) -> Result<CloudSyncOutcome, Stop> {
     let request = CloudSyncRequest {
         state,
         pulled,
-        decisions: &decisions,
+        decisions,
         policy,
     };
     let preview = sync_cloud_local(job.user_root, &request, CloudSyncMode::Preview)?;
@@ -353,7 +398,7 @@ fn apply(
     Ok(outcome)
 }
 
-fn back_up(job: &Job<'_>, paths: &[String]) -> Result<String, WikiError> {
+pub(super) fn back_up(job: &Job<'_>, paths: &[String]) -> Result<String, WikiError> {
     let files = cloud_local_files(job.user_root, paths)?;
     if files.len() != paths.len() {
         return Err(WikiError::Conflict(

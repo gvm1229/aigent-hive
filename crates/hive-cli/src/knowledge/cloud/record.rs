@@ -11,15 +11,21 @@ use hive_wiki::cloud_sync::CloudState;
 use hive_wiki::WikiError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const FOLDER: &str = ".hive/runtime/cloud";
 const CONNECTION: &str = "connection.json";
 const CONNECTING: &str = "connecting.json";
 const STATE: &str = "state.json";
 const LOCK: &str = "work.lock";
+const AUTO: &str = "auto.json";
+/// Its presence turns the automatic sync off, so a damaged record never turns it on again.
+const AUTO_OFF: &str = "auto-off";
+const REQUEST: &str = "sync-requested";
 const SCHEMA_VERSION: u32 = 1;
 
 /// What the user read on the Supabase organization page. The Supabase CLI does not tell.
@@ -132,6 +138,51 @@ struct SavedState {
     state: CloudState,
 }
 
+/// What the automatic sync has to tell the user (OV170-275).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Auto {
+    /// By result code.
+    #[serde(default)]
+    pub(super) problems: BTreeMap<String, Problem>,
+    /// Open questions with the day they were last mentioned.
+    #[serde(default)]
+    pub(super) questions: BTreeMap<String, Option<String>>,
+    /// Claims from the cloud that share their key with a claim of this computer.
+    #[serde(default)]
+    pub(super) arrived: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Problem {
+    pub(super) text: String,
+    pub(super) told_on: Option<String>,
+    /// The last sync did not have it any more.
+    pub(super) over: bool,
+}
+
+impl Problem {
+    pub(super) fn is_new(&self) -> bool {
+        !self.over && self.told_on.is_none()
+    }
+}
+
+/// The right to work with the cloud, given back on drop.
+///
+/// Closing the file is not enough: a program that another thread starts at that moment holds a
+/// copy of the open file until it runs, and on Linux and macOS the copy keeps the lock. Unlocking
+/// releases it for every copy.
+#[derive(Debug)]
+pub(super) struct WorkLock(fs::File);
+
+impl Drop for WorkLock {
+    fn drop(&mut self) {
+        // The system releases the lock when the last copy closes.
+        let _ = self.0.unlock();
+    }
+}
+
 /// The files of one user root.
 #[derive(Clone, Debug)]
 pub(super) struct Records {
@@ -147,7 +198,7 @@ impl Records {
 
     /// Held for a whole command, so two sessions never connect or sync at once. `None` when
     /// another command holds it. The system releases it when the process ends.
-    pub(super) fn lock(&self) -> Result<Option<fs::File>, WikiError> {
+    pub(super) fn lock(&self) -> Result<Option<WorkLock>, WikiError> {
         let problem = |error: std::io::Error| WikiError::Io(format!("cloud lock: {error}"));
         fs::create_dir_all(&self.folder).map_err(problem)?;
         let file = fs::OpenOptions::new()
@@ -157,9 +208,21 @@ impl Records {
             .open(self.folder.join(LOCK))
             .map_err(problem)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(WorkLock(file))),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(error)) => Err(problem(error)),
+        }
+    }
+
+    /// Like `lock`, but waits up to `limit` for a command that is about to finish.
+    pub(super) fn lock_within(&self, limit: Duration) -> Result<Option<WorkLock>, WikiError> {
+        let started = Instant::now();
+        loop {
+            let lock = self.lock()?;
+            if lock.is_some() || started.elapsed() >= limit {
+                return Ok(lock);
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -229,10 +292,94 @@ impl Records {
         write_json(&self.folder.join(STATE), &saved, "cloud state")
     }
 
+    /// Whether a connection was ever finished here. Looks for one file.
+    pub(super) fn connected(&self) -> bool {
+        self.folder.join(CONNECTION).is_file()
+    }
+
+    pub(super) fn auto(&self) -> Auto {
+        self.read(AUTO).unwrap_or_default()
+    }
+
+    pub(super) fn save_auto(&self, auto: &Auto) -> Result<(), WikiError> {
+        write_json(&self.folder.join(AUTO), auto, "cloud notices")
+    }
+
+    pub(super) fn auto_off(&self) -> bool {
+        self.folder.join(AUTO_OFF).exists()
+    }
+
+    pub(super) fn set_auto(&self, on: bool) -> Result<(), WikiError> {
+        if on {
+            return self.remove(AUTO_OFF);
+        }
+        fs::write(self.folder.join(AUTO_OFF), b"")
+            .map_err(|error| WikiError::Io(format!("cannot turn the automatic sync off: {error}")))
+    }
+
+    /// Ask a sync that may be at work for one more round.
+    pub(super) fn ask_for_sync(&self) {
+        let _ = fs::write(self.folder.join(REQUEST), b"");
+    }
+
+    pub(super) fn take_request(&self) {
+        let _ = self.remove(REQUEST);
+    }
+
+    pub(super) fn sync_requested(&self) -> bool {
+        self.folder.join(REQUEST).exists()
+    }
+
     /// Forget everything about the connection on this computer.
     pub(super) fn clear(&self) -> Result<(), WikiError> {
+        for name in [AUTO, AUTO_OFF, REQUEST] {
+            self.remove(name)?;
+        }
         self.remove(STATE)?;
         self.remove(CONNECTING)?;
         self.remove(CONNECTION)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finished_command_releases_the_lock_even_while_a_copy_of_the_file_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let records = Records::new(root.path());
+        let lock = records.lock().unwrap().unwrap();
+        // What a program started by another thread holds for a moment (OV170-331).
+        let copy = lock.0.try_clone().unwrap();
+        assert!(records.lock().unwrap().is_none());
+        drop(lock);
+        assert!(records.lock().unwrap().is_some());
+        drop(copy);
+    }
+
+    #[test]
+    fn a_waiting_command_starts_when_the_other_one_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let records = Records::new(root.path());
+        let lock = records.lock().unwrap().unwrap();
+        assert!(records.lock_within(Duration::ZERO).unwrap().is_none());
+        let waiting = records.clone();
+        let other = std::thread::spawn(move || {
+            waiting
+                .lock_within(Duration::from_mins(1))
+                .unwrap()
+                .is_some()
+        });
+        drop(lock);
+        assert!(other.join().unwrap());
+    }
+
+    #[test]
+    fn two_user_roots_never_wait_for_each_other() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let first = Records::new(one.path()).lock().unwrap();
+        let second = Records::new(two.path()).lock().unwrap();
+        assert!(first.is_some() && second.is_some());
     }
 }
