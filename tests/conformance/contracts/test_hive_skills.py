@@ -755,12 +755,17 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             '"not yet" wins over "check first", and either one wins over yes',
             "Red means yes and nothing else",
             "Never answer yes from memory or a guess",
-            "# 🔴 Yes, you can turn off the PC now 🔴",
-            "# 🟡 Do not turn off the PC yet 🟡",
-            "# 🟡 Check this before you turn off the PC 🟡",
+            "# 🔴 <yes: the PC can be turned off now> 🔴",
+            "# 🟡 <not yet: keep the PC on> 🟡",
+            "# 🟡 <check first, then turn off the PC> 🟡",
+            # OV170-322: the handoff and the notice use the user's language; no English banner to copy.
+            "Write the handoff text and the pointer's `--summary` and `--next` in the user's language",
+            "Write this whole notice, banner included, in the user's language",
+            "replace it with one short sentence in the user's language and never print it as it stands",
         ):
             self.assertIn(rule, flat)
         self.assertNotIn("It is the last item of the reply", flat)
+        self.assertNotRegex(flat, r"# [🔴🟡] [^<]")
         text = body.decode("utf-8")
         headings = [line for line in text.splitlines() if line.startswith("## ")]
         self.assertTrue(headings[-2].startswith("## 8."))
