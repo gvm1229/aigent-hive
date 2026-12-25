@@ -309,6 +309,10 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "for the same purpose, on the same target, at equal or lower risk",
             "Ask again when the action, target or risk changes.",
             "approve per version, such as a stable release, is never a repeat",
+            # OV170-339: the repeat rule belongs to this Skill alone and needs the user's own words.
+            "only while this Skill is active, when the user already approved an action in this session, in their own "
+            "message or answer",
+            "observed quota exhaustion, unless the user says to go on",
             # Four-part decision log that survives compaction, with a place on every host.
             "four things: the question, the options, the option chosen and why",
             "the scratchpad folder Claude Code names, the conversation's artifact folder in Antigravity, or, in "
@@ -600,8 +604,10 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 (slots, "Measure, never estimate: keep at least 10% of the drive free by the real size of a built "
                         "worker folder."),
                 (slots, "If unmeasurable, say so and add workers one by one."),
-                (slots, "Free space or usage unmeasured: start nothing, say why (`hive.disk-floor`, "
+                (slots, "Free space unmeasured: start nothing, say why (`hive.disk-floor`, "
                         "`hive.disk-unmeasured`)."),
+                # OV170-329: only measured usage holds a worker back.
+                (slots, "Usage unmeasured never blocks: just `claim`."),
                 # F: the every-turn line carries the counts, and waiting work stands out.
                 (duties, 'Add section 5 counts: "running 3, ready but waiting 2, blocked 7".'),
                 (duties, "A waiting count above zero goes first, bold, with reasons."),
@@ -739,7 +745,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in (
             "Finish what is already running; never cut it off",
             "Calling this Skill grants no new authority",
-            "Observed quota exhaustion outranks it",
+            "Observed quota exhaustion outranks it unless the user says to go on",
+            "also when it carries the full handoff",
             "Start no new plan item, worker, loop pass or scheduled task",
             "Never stop, kill or time out a running task to close sooner",
             "only the user may choose to cut it off",

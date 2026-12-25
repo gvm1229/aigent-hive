@@ -178,7 +178,9 @@ fn words(action: &str) -> Option<&'static Words> {
         "ConnectCloudKnowledge"
         | "SyncCloudKnowledge"
         | "DisconnectCloudKnowledge"
-        | "ManageCloudComputers" => &CLOUD,
+        | "ManageCloudComputers"
+        | "ResolveCloudConflict"
+        | "SetCloudAutoSync" => &CLOUD,
         "PruneStorage" => &PRUNE,
         "SyncProjectHarness" => &SYNC,
         "RegisterProject" => &CATALOG,

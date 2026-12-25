@@ -16,7 +16,8 @@ use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
 use crate::user_install::backup::location;
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::{
-    cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncRequest,
+    cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncOutcome,
+    CloudSyncRequest,
 };
 use hive_wiki::cloud_sync::{CloudDecision, CloudItem, CloudPolicy, CloudState};
 use hive_wiki::WikiError;
@@ -64,9 +65,43 @@ pub(super) struct SyncReport {
     pub(super) withheld: Vec<String>,
     pub(super) without_folder: usize,
     pub(super) notices: Vec<String>,
+    /// The notices the automatic sync passes on, with a name that stays the same while the
+    /// numbers in the text change.
+    pub(super) problems: Vec<(&'static str, String)>,
+    /// Open questions for the user.
+    pub(super) questions: usize,
 }
 
+/// One synchronization, and what the user has to hear about it later.
 pub(super) fn sync(
+    job: &mut Job<'_>,
+    connection: &mut Connection,
+    cloud: &CloudWikiPreferences,
+    options: &SyncOptions,
+) -> Result<SyncReport, Stop> {
+    let mut result = sync_once(job, connection, cloud, options);
+    super::auto::remember(job, connection, cloud, &mut result);
+    result
+}
+
+/// Changes here that the cloud does not have, compared without a connection.
+pub(super) fn unsent(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usize, WikiError> {
+    let state = job.records.state(cloud);
+    let request = CloudSyncRequest {
+        state: &state,
+        pulled: &[],
+        decisions: &BTreeMap::new(),
+        policy: CloudPolicy {
+            allow_mass_delete: true,
+            ..CloudPolicy::default()
+        },
+    };
+    sync_cloud_local(job.user_root, &request, CloudSyncMode::Preview)
+        .map(|outcome| outcome.uploads.len())
+}
+
+#[allow(clippy::too_many_lines)] // One run from the plan check to the list of computers.
+fn sync_once(
     job: &mut Job<'_>,
     connection: &mut Connection,
     cloud: &CloudWikiPreferences,
@@ -83,9 +118,15 @@ pub(super) fn sync(
     connection.used_bytes = Some(probe.database_bytes);
     let judgement = limit_judgement(connection);
     let room = capacity(&judgement, connection.used_bytes);
-    report
-        .notices
-        .extend(capacity_notice(&judgement, &room, job.language));
+    if let Some(text) = capacity_notice(&judgement, &room, job.language) {
+        let code = if room.uploads_allowed() {
+            "hive.cloud-space-low"
+        } else {
+            "hive.cloud-space-used-up"
+        };
+        report.problems.push((code, text.clone()));
+        report.notices.push(text);
+    }
 
     let problem = |job: &Job<'_>, error| job.cloud_problem(provider, error);
     let mut state = job.records.state(cloud);
@@ -113,13 +154,12 @@ pub(super) fn sync(
         Some(LocalOnly::Delete) => Some(CloudDecision::UseCloud),
         Some(LocalOnly::Keep) | None => None,
     };
-    let decisions: BTreeMap<_, _> = decision.map_or_else(BTreeMap::new, |decision| {
-        state
-            .held
-            .iter()
-            .map(|path| (path.clone(), decision))
-            .collect()
-    });
+    let mut decisions = BTreeMap::new();
+    if let Some(decision) = decision {
+        let topics = replaced_by_cloud(job.user_root, &state)?;
+        let answered = state.held.iter().filter(|path| !topics.contains(path));
+        decisions.extend(answered.map(|path| (path.clone(), decision)));
+    }
     for _ in 0..ROUNDS {
         let since = cloud_pull_from(job.user_root, &state)?;
         let pulled = pull_all(store.as_mut(), since).map_err(|error| problem(job, error))?;
@@ -168,7 +208,7 @@ pub(super) fn sync(
         }
     }
     report.conflicts = state.conflicts.keys().cloned().collect();
-    report.held = state.held.iter().cloned().collect();
+    note_local_only(job, connection, &state, options, &mut report)?;
     connection.waiting = report.waiting;
     connection.last_sync_on = Some(job.today.clone());
     connection.merge = None;
@@ -178,6 +218,40 @@ pub(super) fn sync(
         job.records.save_computers(cloud, computers)?;
     }
     Ok(report)
+}
+
+/// Name what only this computer has, and whether the user still has to decide about it.
+fn note_local_only(
+    job: &Job<'_>,
+    connection: &mut Connection,
+    state: &CloudState,
+    options: &SyncOptions,
+    report: &mut SyncReport,
+) -> Result<(), WikiError> {
+    // Two facts under one key are a question of their own (`questions`).
+    let topics = replaced_by_cloud(job.user_root, state)?;
+    report.held = state.held.iter().cloned().collect();
+    report.held.retain(|path| !topics.contains(path));
+    if options.local_only.is_some() {
+        connection.local_only_open = false;
+    } else if connection.merge.is_some() {
+        connection.local_only_open = true;
+    }
+    connection.local_only_open &= !report.held.is_empty();
+    if connection.local_only_open {
+        // A sync in the background cannot ask, so the next session passes this on.
+        let command = job.command("sync", &[]);
+        let count = report.held.len();
+        let text = if job.language == InterfaceLanguage::Ko {
+            format!("이 컴퓨터에만 있는 Hive 지식 {count}개를 올릴지 아직 정하지 않았습니다. `{command}`를 실행해 고르세요.")
+        } else {
+            format!("Whether to send {count} pieces of Hive knowledge only this computer has is still open. Run `{command}` to choose.")
+        };
+        report
+            .problems
+            .push(("hive.cloud-local-only-question", text));
+    }
+    Ok(())
 }
 
 /// Sending fails in the cloud or while saving the progress here.
@@ -219,7 +293,12 @@ fn check_plan(
     }
     job.records.save_connection(connection)?;
     if !matches!(decision, SyncDecision::Stopped(_)) {
-        report.notices.extend(notice);
+        if let Some(text) = notice {
+            report
+                .problems
+                .push(("hive.cloud-plan-not-read", text.clone()));
+            report.notices.push(text);
+        }
         return Ok(());
     }
     let mut text = notice.unwrap_or_default();
@@ -361,14 +440,14 @@ fn key_missing(job: &Job<'_>, provider: CloudProvider) -> Stop {
 /// Write the received changes here. Files that will go away, and files that differ and follow
 /// the cloud in a first sync, are copied to the backup folder between the preview and the real
 /// run.
-fn apply(
+pub(super) fn apply(
     job: &Job<'_>,
     state: &CloudState,
     pulled: &[CloudItem],
     policy: CloudPolicy,
     decisions: &BTreeMap<String, CloudDecision>,
     report: &mut SyncReport,
-) -> Result<hive_wiki::bundle_store::cloud_apply::CloudSyncOutcome, Stop> {
+) -> Result<CloudSyncOutcome, Stop> {
     let request = CloudSyncRequest {
         state,
         pulled,
@@ -422,7 +501,7 @@ fn apply(
     Ok(outcome)
 }
 
-fn back_up(job: &Job<'_>, paths: &[String]) -> Result<String, WikiError> {
+pub(super) fn back_up(job: &Job<'_>, paths: &[String]) -> Result<String, WikiError> {
     let files = cloud_local_files(job.user_root, paths)?;
     if files.len() != paths.len() {
         return Err(WikiError::Conflict(

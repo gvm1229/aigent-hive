@@ -14,6 +14,7 @@ use hive_wiki::cloud_sync::CloudState;
 use hive_wiki::WikiError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,10 @@ const STATE: &str = "state.json";
 const COMPUTERS: &str = "computers.json";
 const SETUP: &str = "setup.json";
 const LOCK: &str = "work.lock";
+const AUTO: &str = "auto.json";
+/// Its presence turns the automatic sync off, so a damaged record never turns it on again.
+const AUTO_OFF: &str = "auto-off";
+const REQUEST: &str = "sync-requested";
 const SCHEMA_VERSION: u32 = 1;
 
 /// What the user read on the Supabase organization page. The Supabase CLI does not tell.
@@ -108,6 +113,7 @@ impl From<CloudProvider> for JoinAnswer {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[allow(clippy::struct_excessive_bools)] // Each one is a separate answer or step.
 pub(super) struct Connection {
     pub(super) schema_version: u32,
     pub(super) provider: CloudProvider,
@@ -150,6 +156,9 @@ pub(super) struct Connection {
     /// Set until the first sync with a copy that holds knowledge already is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) merge: Option<MergeAnswer>,
+    /// The user has not said yet what happens to knowledge only this computer has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) local_only_open: bool,
     /// Supabase only: the computer for whose removal the user replaced the shared key, once
     /// the service refused the old one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,6 +196,7 @@ impl Connection {
             waiting: 0,
             used_bytes: None,
             merge: None,
+            local_only_open: false,
             key_replaced_for: None,
             key_changed_on: None,
         })
@@ -219,6 +229,36 @@ struct SavedComputers {
 struct SavedSetup {
     schema_version: u32,
     other_computer: JoinAnswer,
+}
+
+/// What the automatic sync has to tell the user (OV170-275).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Auto {
+    /// By result code.
+    #[serde(default)]
+    pub(super) problems: BTreeMap<String, Problem>,
+    /// Open questions with the day they were last mentioned.
+    #[serde(default)]
+    pub(super) questions: BTreeMap<String, Option<String>>,
+    /// Claims from the cloud that share their key with a claim of this computer.
+    #[serde(default)]
+    pub(super) arrived: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Problem {
+    pub(super) text: String,
+    pub(super) told_on: Option<String>,
+    /// The last sync did not have it any more.
+    pub(super) over: bool,
+}
+
+impl Problem {
+    pub(super) fn is_new(&self) -> bool {
+        !self.over && self.told_on.is_none()
+    }
 }
 
 /// The right to work with the cloud, given back on drop.
@@ -345,6 +385,44 @@ impl Records {
         write_json(&self.folder.join(STATE), &saved, "cloud state")
     }
 
+    /// Whether a connection was ever finished here. Looks for one file.
+    pub(super) fn connected(&self) -> bool {
+        self.folder.join(CONNECTION).is_file()
+    }
+
+    pub(super) fn auto(&self) -> Auto {
+        self.read(AUTO).unwrap_or_default()
+    }
+
+    pub(super) fn save_auto(&self, auto: &Auto) -> Result<(), WikiError> {
+        write_json(&self.folder.join(AUTO), auto, "cloud notices")
+    }
+
+    pub(super) fn auto_off(&self) -> bool {
+        self.folder.join(AUTO_OFF).exists()
+    }
+
+    pub(super) fn set_auto(&self, on: bool) -> Result<(), WikiError> {
+        if on {
+            return self.remove(AUTO_OFF);
+        }
+        fs::write(self.folder.join(AUTO_OFF), b"")
+            .map_err(|error| WikiError::Io(format!("cannot turn the automatic sync off: {error}")))
+    }
+
+    /// Ask a sync that may be at work for one more round.
+    pub(super) fn ask_for_sync(&self) {
+        let _ = fs::write(self.folder.join(REQUEST), b"");
+    }
+
+    pub(super) fn take_request(&self) {
+        let _ = self.remove(REQUEST);
+    }
+
+    pub(super) fn sync_requested(&self) -> bool {
+        self.folder.join(REQUEST).exists()
+    }
+
     /// The computers of the last sync; empty when unknown.
     pub(super) fn computers(&self, saved: &CloudWikiPreferences) -> Vec<Computer> {
         self.read::<SavedComputers>(COMPUTERS)
@@ -382,6 +460,9 @@ impl Records {
     /// Forget everything about the connection on this computer. The answer of the first setup
     /// stays, so nobody is asked twice.
     pub(super) fn clear(&self) -> Result<(), WikiError> {
+        for name in [AUTO, AUTO_OFF, REQUEST] {
+            self.remove(name)?;
+        }
         self.remove(STATE)?;
         self.remove(COMPUTERS)?;
         self.remove(CONNECTING)?;

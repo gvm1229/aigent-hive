@@ -13,7 +13,7 @@ use super::{
     claim_has_absolute_locator, collect_export_claims, collect_export_suppression,
     collect_export_wiki, is_absolute_like, load_registry, merge_claim_lifetime, merge_suppression,
     parse_portable_payload_path, payload_destination, payload_max_bytes, pin_absolute_directory,
-    read_bounded_optional, registry_bytes, reject_dirty, validate_local_registry,
+    rag_error, read_bounded_optional, registry_bytes, reject_dirty, validate_local_registry,
     validate_planned_suppressions, wiki_indexing_enabled, ExportExclusions, ImportPlan,
     IncomingKind, PlannedWrite, PortableCollectionRecord, TargetRoot, SUPPRESSION_RELATIVE,
     WIKI_RELATIVE,
@@ -26,6 +26,7 @@ use crate::collection::{
     CollectionRecord, CollectionRegistry, CollectionState, USER_ROOT_COLLECTION_ID,
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
+use crate::rag::{render_claim_markdown, AssertionStatus};
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
 use cap_std::fs::Dir;
@@ -142,6 +143,35 @@ pub fn cloud_local_files(
     Ok(files)
 }
 
+/// Portable paths of the pages below `wiki` (a portable folder) that `ledger` calls forgotten
+/// although they are in use here.
+pub(super) fn cloud_forgotten_pages(
+    user_root: &Path,
+    wiki: &str,
+    ledger: &str,
+) -> Result<Vec<String>, WikiError> {
+    let ledger: crate::SuppressionLedger = serde_yaml::from_str(ledger)
+        .map_err(|error| WikiError::Verification(format!("invalid suppression ledger: {error}")))?;
+    let root_path = crate::shared::canonical_root(user_root)?;
+    let root = pin_absolute_directory(&root_path, "user root")?;
+    let registry = load_registry(&root_path, &root)?.registry;
+    let files = LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.files;
+    Ok(files
+        .into_iter()
+        .filter(|(path, bytes)| {
+            path.strip_prefix(wiki).is_some_and(|name| {
+                let locator = format!("wiki:{}", name.trim_end_matches(".md"));
+                let digest = sha256_digest(bytes);
+                ledger
+                    .entries
+                    .iter()
+                    .any(|entry| entry.source_locator == locator || entry.fingerprint == digest)
+            })
+        })
+        .map(|(path, _)| path)
+        .collect())
+}
+
 /// Compare this computer with the pulled cloud changes and write the local side.
 ///
 /// # Errors
@@ -211,7 +241,7 @@ pub fn sync_cloud_local(
         return Ok(outcome);
     }
 
-    let mut changes = Changes::resolve(&mut plan, &local, request.policy)?;
+    let mut changes = Changes::resolve(&mut plan, &local, request)?;
     changes.stop_duplicate_claims(&mut plan, &local);
     let targets = Targets::new(&records.registry, roots);
     let writes = changes.writes(&mut plan, &targets, &local)?;
@@ -678,7 +708,7 @@ impl Changes {
     fn resolve(
         plan: &mut CloudPlan,
         local: &LocalFiles,
-        policy: CloudPolicy,
+        request: &CloudSyncRequest<'_>,
     ) -> Result<Self, WikiError> {
         let mut changes = BTreeMap::new();
         for (path, step) in &mut plan.steps {
@@ -689,14 +719,19 @@ impl Changes {
                 let (Some(mine), Some(theirs)) = (mine, theirs) else {
                     return Err(WikiError::Io("cloud merge lost one side".to_owned()));
                 };
-                if let Some(merged) = merged_content(path, mine, theirs)? {
+                let both = request.decisions.get(path) == Some(&CloudDecision::KeepBoth);
+                let merged = match merged_content(path, mine, theirs)? {
+                    None if both => both_pages(path, mine, theirs)?,
+                    merged => merged,
+                };
+                if let Some(merged) = merged {
                     if merged != *mine {
                         change.write = Some(merged.clone());
                     }
                     if merged != theirs {
                         change.upload = Some((Some(merged), base_version));
                     }
-                } else if policy.prefer_cloud {
+                } else if request.policy.prefer_cloud {
                     *step = CloudStep::Download;
                 } else {
                     *step = CloudStep::Conflict(CloudConflictKind::BothChanged);
@@ -725,7 +760,79 @@ impl Changes {
                 changes.insert(path.clone(), change);
             }
         }
-        Ok(Self(changes))
+        let mut changes = Self(changes);
+        for (path, decision) in request.decisions {
+            changes.allow_page(plan, local, request.state, path, *decision)?;
+        }
+        Ok(changes)
+    }
+
+    /// A page the user decided to keep leaves the list of forgotten pages; that list would
+    /// refuse it on every computer otherwise.
+    fn allow_page(
+        &mut self,
+        plan: &mut CloudPlan,
+        local: &LocalFiles,
+        state: &CloudState,
+        path: &str,
+        decision: CloudDecision,
+    ) -> Result<(), WikiError> {
+        let (collection, leaf, Some(file_name)) = parse_portable_payload_path(path)? else {
+            return Ok(());
+        };
+        let cloud = plan.cloud.get(path).filter(|item| !item.deleted);
+        let page = match decision {
+            CloudDecision::UseCloud => cloud.map(|item| item.content.as_bytes()),
+            _ => local.files.get(path).map(Vec::as_slice),
+        };
+        let (Some(page), "Wiki") = (page, leaf.as_str()) else {
+            return Ok(());
+        };
+        let fingerprint = sha256_digest(page);
+        let page_locator = format!("wiki:{}", file_name.trim_end_matches(".md"));
+        let ledger_path = format!("{PORTABLE_COLLECTIONS}{collection}/suppression.yml");
+        let mine = local.files.get(&ledger_path);
+        let theirs = plan
+            .cloud
+            .get(&ledger_path)
+            .filter(|item| !item.deleted)
+            .map(|item| item.content.as_bytes());
+        let planned = self.0.get(&ledger_path);
+        let Some(ledger) = planned
+            .and_then(|change| change.write.as_deref())
+            .or(theirs)
+            .or(mine.map(Vec::as_slice))
+            .filter(|bytes| !bytes.is_empty())
+        else {
+            return Ok(());
+        };
+        let mut ledger: crate::SuppressionLedger =
+            serde_yaml::from_slice(&merge_suppression(mine.map(Vec::as_slice), ledger)?)
+                .map_err(|error| WikiError::Verification(format!("invalid ledger: {error}")))?;
+        let before = ledger.entries.len();
+        ledger.entries.retain(|entry| {
+            entry.source_locator != page_locator && entry.fingerprint != fingerprint
+        });
+        if ledger.entries.len() == before {
+            return Ok(());
+        }
+        let bytes = serde_yaml::to_string(&ledger)
+            .map(String::into_bytes)
+            .map_err(|error| WikiError::Io(format!("cannot write ledger: {error}")))?;
+        let base_version = plan.cloud.get(&ledger_path).map_or_else(
+            || state.base.get(&ledger_path).map_or(0, |base| base.version),
+            |item| item.version,
+        );
+        plan.steps
+            .insert(ledger_path.clone(), CloudStep::Upload { base_version });
+        self.0.insert(
+            ledger_path,
+            Change {
+                write: (mine != Some(&bytes)).then(|| bytes.clone()),
+                upload: Some((Some(bytes), base_version)),
+            },
+        );
+        Ok(())
     }
 
     fn conflict(&mut self, plan: &mut CloudPlan, path: &str, kind: CloudConflictKind) {
@@ -842,16 +949,71 @@ fn merged_content(path: &str, mine: &[u8], theirs: &[u8]) -> Result<Option<Vec<u
     match kind_of(path)? {
         IncomingKind::Claim { file_name, .. } => {
             let (collection_id, _, _) = parse_portable_payload_path(path)?;
-            merge_claim_lifetime(
-                &format!("{CLAIMS_RELATIVE}/{collection_id}/{file_name}"),
-                mine,
-                theirs,
-            )
+            let mut ours = checked_portable_claim(&collection_id, &file_name, mine)?;
+            let cloud = checked_portable_claim(&collection_id, &file_name, theirs)?;
+            if ours.status == AssertionStatus::Superseded
+                && cloud.status == AssertionStatus::Superseded
+            {
+                // Both computers already replaced this fact, so nothing current is at stake.
+                // The first copy in the cloud wins and every computer ends with the same file.
+                return Ok(Some(theirs.to_vec()));
+            }
+            let locator = format!("{CLAIMS_RELATIVE}/{collection_id}/{file_name}");
+            if ours.digest == cloud.digest && ours.revision != cloud.revision {
+                // The revision only counts writes on one computer and is outside the digest.
+                let mut theirs = cloud;
+                theirs.revision = theirs.revision.max(ours.revision);
+                ours.revision = theirs.revision;
+                let render = |claim| {
+                    render_claim_markdown(claim)
+                        .map(String::into_bytes)
+                        .map_err(rag_error)
+                };
+                return merge_claim_lifetime(&locator, &render(&ours)?, &render(&theirs)?);
+            }
+            merge_claim_lifetime(&locator, mine, theirs)
         }
         IncomingKind::Suppression => merge_suppression(Some(mine), theirs).map(Some),
         _ => Ok(None),
     }
 }
 
+/// One page with the text of both sides: this computer's page, then the cloud text below a
+/// heading. `None` for anything that is not a page.
+fn both_pages(path: &str, mine: &[u8], theirs: &[u8]) -> Result<Option<Vec<u8>>, WikiError> {
+    let IncomingKind::Wiki { file_name } = kind_of(path)? else {
+        return Ok(None);
+    };
+    let mut page = checked_portable_page(path, &file_name, mine)?;
+    let other = checked_portable_page(path, &file_name, theirs)?;
+    let add = |ours: &mut Vec<String>, more: Vec<String>| {
+        for value in more {
+            if !ours.contains(&value) {
+                ours.push(value);
+            }
+        }
+    };
+    let (ours, more) = (&mut page.frontmatter, other.frontmatter);
+    add(&mut ours.tags, more.tags);
+    add(&mut ours.aliases, more.aliases);
+    add(&mut ours.sources, more.sources);
+    add(&mut ours.source_links, more.source_links);
+    add(&mut ours.links, more.links);
+    add(&mut ours.related_concepts, more.related_concepts);
+    add(&mut ours.topics, more.topics);
+    let body = format!(
+        "{}\n\n## Other computer\n\n{}",
+        page.body.trim(),
+        other.body.trim()
+    );
+    let bytes = crate::render_page(&page.frontmatter, &body)?;
+    if bytes.len() > payload_max_bytes(&IncomingKind::Wiki { file_name }) {
+        return Err(WikiError::Conflict(
+            "both texts together are too long for one page; choose one of them".to_owned(),
+        ));
+    }
+    Ok(Some(bytes))
+}
+
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

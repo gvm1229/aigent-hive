@@ -12,11 +12,14 @@
 //! `command` is the entry of `hive knowledge cloud` (OV170-274): `connect` walks through the
 //! steps, `sync_run` does one synchronization, `job` holds what both share, `record` what this
 //! computer remembers, `official_cli` runs the services' own programs and `world` is all of
-//! that behind one trait for the tests.
+//! that behind one trait for the tests. `auto` starts a sync without a command and keeps what the
+//! user should hear about it, and `questions` asks about changes only the user can settle
+//! (OV170-275).
 //!
 //! `join` finds the copy of another computer, `computers` shows, adds and removes the computers
 //! that share it, and `local_only` asks about knowledge the others do not have (OV170-281).
 
+mod auto;
 mod command;
 mod computers;
 mod connect;
@@ -30,6 +33,7 @@ mod mongodb_access;
 mod mongodb_program;
 mod neon;
 mod official_cli;
+mod questions;
 mod record;
 mod store;
 mod supabase;
@@ -37,11 +41,14 @@ mod sync_run;
 mod wire;
 mod world;
 
+pub(crate) use auto::{after_write, session_start};
 pub(crate) use command::{
     human, join_answer, pending_join, run, run_join, save_join_answer, setup_offer,
 };
 pub(crate) use cost::CloudProvider;
 pub(crate) use record::JoinAnswer;
 
+#[cfg(test)]
+mod auto_tests;
 #[cfg(test)]
 mod command_tests;

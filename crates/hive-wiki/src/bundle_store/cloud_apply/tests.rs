@@ -10,11 +10,11 @@ use tempfile::TempDir;
 
 const EMPTY_LEDGER: &str = "schema_version: 1\nentries: []\n";
 
-fn project_id() -> String {
+pub(in crate::bundle_store) fn project_id() -> String {
     format!("collection-{}", "a".repeat(64))
 }
 
-fn knowledge_folder() -> TempDir {
+pub(in crate::bundle_store) fn knowledge_folder() -> TempDir {
     let folder = tempfile::tempdir().expect("temporary folder");
     fs::create_dir_all(folder.path().join(".hive/config")).expect("config");
     fs::create_dir_all(folder.path().join(WIKI_RELATIVE)).expect("Wiki");
@@ -23,7 +23,7 @@ fn knowledge_folder() -> TempDir {
     folder
 }
 
-fn claim(collection_id: &str, id: char, fact: &str) -> CanonicalClaim {
+pub(in crate::bundle_store) fn claim(collection_id: &str, id: char, fact: &str) -> CanonicalClaim {
     let claim_id = format!("claim-{}", id.to_string().repeat(64));
     let mut claim = CanonicalClaim {
         locator: format!("{CLAIMS_RELATIVE}/{collection_id}/{claim_id}.md"),
@@ -62,7 +62,7 @@ fn page(id: &str, body: &str) -> String {
 
 /// The cloud tables with the same compare-and-swap rule as `hive_push`.
 #[derive(Default)]
-struct Cloud {
+pub(in crate::bundle_store) struct Cloud {
     version: u64,
     items: BTreeMap<String, CloudItem>,
 }
@@ -105,13 +105,13 @@ impl Cloud {
     }
 }
 
-struct Computer {
-    root: TempDir,
-    state: CloudState,
+pub(in crate::bundle_store) struct Computer {
+    pub(in crate::bundle_store) root: TempDir,
+    pub(in crate::bundle_store) state: CloudState,
 }
 
 impl Computer {
-    fn new() -> Self {
+    pub(in crate::bundle_store) fn new() -> Self {
         let root = knowledge_folder();
         RagStore::open(root.path())
             .expect("open store")
@@ -123,7 +123,7 @@ impl Computer {
         }
     }
 
-    fn attach_project(&self, folder: &Path) {
+    pub(in crate::bundle_store) fn attach_project(&self, folder: &Path) {
         RagStore::open(self.root.path())
             .expect("open store")
             .register_collection(CollectionRegistration {
@@ -140,26 +140,26 @@ impl Computer {
             .expect("attach project");
     }
 
-    fn write_claim(&self, claim: &CanonicalClaim) {
+    pub(in crate::bundle_store) fn write_claim(&self, claim: &CanonicalClaim) {
         let path = self.root.path().join(&claim.locator);
         fs::create_dir_all(path.parent().expect("parent")).expect("claim folder");
         fs::write(path, render_claim_markdown(claim).expect("render")).expect("claim");
         self.rebuild();
     }
 
-    fn write_page(&self, id: &str, body: &str) {
+    pub(in crate::bundle_store) fn write_page(&self, id: &str, body: &str) {
         fs::write(self.page_path(id), page(id, body)).expect("page");
         self.rebuild();
     }
 
-    fn page_path(&self, id: &str) -> PathBuf {
+    pub(in crate::bundle_store) fn page_path(&self, id: &str) -> PathBuf {
         self.root
             .path()
             .join(WIKI_RELATIVE)
             .join(format!("{id}.md"))
     }
 
-    fn rebuild(&self) {
+    pub(in crate::bundle_store) fn rebuild(&self) {
         RagStore::open(self.root.path())
             .expect("open store")
             .rebuild()
@@ -185,7 +185,7 @@ impl Computer {
         )
     }
 
-    fn sync_with(
+    pub(in crate::bundle_store) fn sync_with(
         &mut self,
         cloud: &mut Cloud,
         decisions: &BTreeMap<String, CloudDecision>,
@@ -209,11 +209,11 @@ impl Computer {
         outcome
     }
 
-    fn sync(&mut self, cloud: &mut Cloud) -> CloudSyncOutcome {
+    pub(in crate::bundle_store) fn sync(&mut self, cloud: &mut Cloud) -> CloudSyncOutcome {
         self.sync_with(cloud, &BTreeMap::new(), CloudPolicy::default())
     }
 
-    fn files(&self) -> BTreeMap<String, String> {
+    pub(in crate::bundle_store) fn files(&self) -> BTreeMap<String, String> {
         let path = crate::shared::canonical_root(self.root.path()).expect("root");
         let root = pin_absolute_directory(&path, "root").expect("pin");
         let registry = load_registry(&path, &root).expect("registry").registry;
@@ -227,14 +227,14 @@ impl Computer {
     }
 }
 
-fn claim_path(claim: &CanonicalClaim) -> String {
+pub(in crate::bundle_store) fn claim_path(claim: &CanonicalClaim) -> String {
     format!(
         "{PORTABLE_COLLECTIONS}{}/Claims/{}.md",
         claim.collection_id, claim.claim_id
     )
 }
 
-fn page_portable(id: &str) -> String {
+pub(in crate::bundle_store) fn page_portable(id: &str) -> String {
     format!("{PORTABLE_COLLECTIONS}{USER_ROOT_COLLECTION_ID}/Wiki/{id}.md")
 }
 
@@ -317,7 +317,7 @@ fn different_edits_wait_for_the_user_and_both_answers_work() {
         first.sync(&mut cloud);
         let expected = match answer {
             CloudDecision::KeepLocal => "From second.",
-            CloudDecision::UseCloud => "From first.",
+            _ => "From first.",
         };
         assert!(first.files()[&path].contains(expected));
         assert_eq!(first.files(), second.files());

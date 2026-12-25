@@ -1185,8 +1185,8 @@ struct Detailed {
 const INSTALL_HELP: Detailed = Detailed {
     title: "hive install",
     summary: ("사용자 환경에 Hive 설치·확인", "install or check Hive for your user"),
-    about: ("사용자 폴더에 Hive를 설치하고 고른 AI 도구(호스트)에 연결.\n먼저 --dry-run으로 바뀔 내용을 본 뒤 --apply로 적용.",
-            "Installs Hive in your user folder and connects the chosen AI tools (hosts).\nPreview with --dry-run first, then apply with --apply."),
+    about: ("사용자 폴더에 Hive를 설치하고 고른 AI 도구(호스트)에 연결.\n먼저 --dry-run으로 바뀔 내용을 본 뒤 --apply로 적용.\n--validate는 고른 호스트를 모두 확인했을 때만 종료 번호 0. 확인하지 못하면 5.",
+            "Installs Hive in your user folder and connects the chosen AI tools (hosts).\nPreview with --dry-run first, then apply with --apply.\n--validate exits 0 only when every chosen host was checked; 5 when one was not."),
     required: &[
         ("--scope user", "설치 범위 (항상 user)", "Install scope (always user)"),
         ("--hosts <목록>", "쉼표로 구분한 호스트 목록", "Comma-separated hosts"),

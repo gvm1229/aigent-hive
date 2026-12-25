@@ -329,15 +329,9 @@ fn sb31_following_the_cloud_backs_up_first_and_asks_about_the_rest() {
         );
         fs::write(&folder, followed).unwrap();
 
-        // Later syncs neither send it nor ask again.
-        let again = two.sync();
-        assert_eq!(
-            again.data.as_ref().unwrap()["held"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
+        // Until the user answers, no sync sends it, and a sync asks again.
+        let again = two.run("sync");
+        assert_eq!(again.code, step.code, "{}", again.message);
         assert!(two.run("status").message.contains("kept only here: 1"));
 
         let sent = two.choose(&step, 0);
@@ -358,6 +352,7 @@ fn sb31_knowledge_of_one_computer_can_stay_or_go() {
     let kept = two.choose(&step, 1);
     assert_eq!(kept.code, "hive.cloud-synced", "{}", kept.message);
     assert!(two.holds("a small mouse"));
+    two.sync();
     assert_eq!(database.borrow().items.len(), files);
 
     let gone = two.choose(&step, 2);
@@ -368,9 +363,10 @@ fn sb31_knowledge_of_one_computer_can_stay_or_go() {
     assert_eq!(database.borrow().items.len(), files);
 }
 
+/// Every difference becomes a question of `conflicts`, one after the other.
 #[test]
-fn sb31_one_by_one_keeps_this_computer_and_records_each_difference() {
-    let one = first("neon");
+fn sb31_one_by_one_keeps_this_computer_and_leads_through_every_difference() {
+    let mut one = first("neon");
     let mut two = older("neon", &one);
     let before = two.knowledge();
     let step = two.run("join neon --merge one-by-one");
@@ -379,19 +375,69 @@ fn sb31_one_by_one_keeps_this_computer_and_records_each_difference() {
         "{}",
         step.message
     );
-    assert!(
-        step.message.contains("keeps its own: 1"),
-        "{}",
-        step.message
-    );
+    // The other answer to the known topic has a question of its own.
+    assert!(step.message.contains("a small mouse"), "{}", step.message);
+    assert!(!step.message.contains("light editor"), "{}", step.message);
     let now = two.knowledge();
     assert!(before.iter().all(|(file, text)| now[file] == *text));
     assert!(
         two.holds("a dark editor"),
         "what only the cloud had came in"
     );
-    let state = two.records().state(&two.cloud().unwrap());
-    assert_eq!((state.conflicts.len(), state.held.len()), (1, 2));
+
+    let sent = two.choose(&step, 0);
+    assert_eq!(sent.code, "hive.cloud-synced", "{}", sent.message);
+    assert_eq!(sent.data.as_ref().unwrap()["questions"], 2);
+    assert!(sent.next_action.unwrap().contains("cloud conflicts"));
+    let mut seen = String::new();
+    for _ in 0..2 {
+        let asked = two.run("conflicts");
+        assert_eq!(asked.code, "hive.cloud-conflict-question");
+        seen.push_str(&asked.message);
+        let command = choices(&asked).into_iter().flatten();
+        let cloud = command
+            .into_iter()
+            .find(|command| command.ends_with("--answer cloud"))
+            .unwrap();
+        let line = cloud.strip_prefix("hive knowledge cloud ").unwrap();
+        assert_eq!(two.run(line).exit_code, 0);
+    }
+    for text in [
+        "a dark editor",
+        "a light editor",
+        "The dark theme",
+        "The light theme",
+    ] {
+        assert!(seen.contains(text), "{text}: {seen}");
+    }
+    assert_eq!(two.run("conflicts").code, "hive.cloud-no-conflicts");
+    two.sync();
+    one.sync();
+    assert_eq!(one.run("conflicts").code, "hive.cloud-no-conflicts");
+    assert!(one.holds("The dark theme") && one.holds("a small mouse"));
+    assert!(two.holds("The dark theme") && !two.holds("The light theme"));
+}
+
+#[test]
+fn sb31_a_first_sync_in_the_background_leaves_its_question_for_the_next_session() {
+    let one = first("neon");
+    let mut two = older("neon", &one);
+    let database = one.world.database(CloudProvider::Neon);
+    database.borrow_mut().cut_off = true;
+    let step = two.run("join neon --merge cloud");
+    assert_eq!(step.code, "hive.cloud-offline", "{}", step.message);
+    database.borrow_mut().cut_off = false;
+    let files = database.borrow().items.len();
+    two.run("background");
+    assert!(two.holds("a dark editor") && two.holds("a small mouse"));
+    assert_eq!(database.borrow().items.len(), files);
+    let news =
+        super::super::auto::announce(&two.records(), InterfaceLanguage::En, TODAY).expect("news");
+    assert!(news.contains("1 pieces of Hive knowledge only this computer has"));
+    let step = two.run("sync");
+    assert_eq!(step.code, "hive.cloud-local-only-question");
+    assert_eq!(two.choose(&step, 1).code, "hive.cloud-synced");
+    two.sync();
 }
 
 #[test]

@@ -13,20 +13,19 @@ Use installed Hive policy; no source-local sensor, threshold, watcher or halt fo
   transfer a binding (`<user-root>` = home dir, never `~/.hive`):
 
 ```text
-hive usage enforce --target <source-root> --host <active-host> --session-id <current-session-id> --process-id <current-process-id> --user-root <user-root> --output json
+hive usage check --target <source-root> --host <active-host> --session-id <current-session-id> --process-id <current-process-id> --user-root <user-root> --output json
 ```
 
 - No runnable `hive`/user root: skip preflight, continue, report. Create no root.
-- Exit 3, limited or reset blocks dispatch; unknown blocks only automatic dispatch (direct work
-  warns, goes on). Allow exact controls, consented fallback, same-binding threshold recheck or fresh
-  enforcement for new requests. Require fresh `hive.usage-allowed`, or exit-0 v2
-  (`policy_schema_version=2`, `policy_evaluated=true`) with `hive.usage-disabled`,
-  `hive.usage-preflight-disabled` or `hive.usage-observation-warning`. Evaluation grants no dispatch
-  or policy-change authority; retain v1 safeguards. No per-tool recheck (slot-fill reads aside)
-  or session bypass.
-- Observed provider exhaustion: no more tools (checkpoints, knowledge, lint, Git, cleanup,
-  handoff). Keep receipt; short halt notice only. New requests need fresh allowed usage.
-  Run checks alone; inspect before queuing work.
+- Exit 0 (`hive.usage-allowed`, `-observation-warning`, `-disabled`, `-preflight-disabled`,
+  `-session-bypassed`) only reports; it grants no dispatch or policy change. Exit 3
+  `hive.usage-policy-changed`: rerun. Work the user asks for is never refused, also at 0% left;
+  automatic starts follow `hive usage authorize` and the user's go-ahead
+  ([details](../../harness/skills/usage-monitor/references/control.md)). No per-tool recheck
+  (slot-fill reads aside).
+- Observed provider exhaustion, unless the user says to go on: no more tools (checkpoints,
+  knowledge, lint, Git, cleanup, handoff); short notice only, until they do or a new request has
+  fresh usage. Run checks alone; inspect before queuing work.
 - New sessions inherit installed policy, not prior opt-outs. Markers and exact binding govern.
 
 ## Controls and interruption

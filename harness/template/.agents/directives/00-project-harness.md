@@ -81,8 +81,8 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 - Before marking a whole Goal or task `blocked`, require no independent agent-owned criterion.
   Keep a partial host, fixture, test, stale-reference, or evidence failure attached to its criterion
   and continue the rest.
-- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, observed quota exhaustion, or
-  completed criteria. User cancel or interrupt takes priority and permits immediate stop.
+- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, observed quota exhaustion
+  unless the user says to go on, or completed criteria. User cancel or interrupt takes priority and permits immediate stop.
 - Hive hooks may return only their bounded approved result. They never mutate the host Goal, task,
   or canonical run state.
 - For a bound run, call `hive run closure --target <project-root> --run <run-id> --output json`

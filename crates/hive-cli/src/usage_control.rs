@@ -8,14 +8,16 @@ pub(crate) use auto_mode::tests::{
 };
 pub(crate) use auto_mode::{wait_reset_guidance, AutoView};
 pub(crate) use automatic::{
-    authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
-    usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
-    UNKNOWN_AUTOMATIC,
+    authorize_automatic_dispatch, automatic_bundle, automatic_check_host, refusal_parts,
+    spend_hook_permit, usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest,
+    UsageView, USAGE_UNKNOWN,
 };
 pub(crate) use exception::STRUCTURALLY_UNAVAILABLE;
+pub(crate) use relay::relay_steps;
 #[cfg(test)]
-pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
-pub(crate) use relay::{relay_steps, RELAY_REQUIRED, SESSION_MISMATCH};
+pub(crate) use relay::{
+    relay_answer_for_test, relay_answer_until_for_test, relay_model_answer_for_test,
+};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
@@ -31,7 +33,8 @@ mod relay;
 pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
 mod unmeasured;
-pub(crate) use unmeasured::after_setup as unmeasured_after_setup;
+mod user_reading;
+pub(crate) use unmeasured::{after_setup as unmeasured_after_setup, can_relay};
 #[cfg(test)]
 pub(crate) use unmeasured::{from_shell, ClaudeShell};
 
@@ -39,6 +42,7 @@ use super::{emit_action_result, ActionResult, Evidence};
 use crate::run::{portable_relative_path, AdapterError, FileSnapshot, PinnedTarget};
 use crate::usage;
 use hive_core::sha256_digest;
+use hive_core::usage_policy::relay::MAX_FUTURE_SKEW_SECONDS;
 use hive_core::usage_policy::{
     evaluate_observation_only, select_checked_snapshots, CheckedWindow, UsageDecision, UsagePolicy,
     UsageUnknownReason, UsageWindow,
@@ -277,6 +281,9 @@ struct PolicyTrace {
 /// One in-memory observation shared with dispatch qualification; never a stored permission cache.
 pub(crate) struct DispatchPreflight {
     pub(crate) result: ActionResult,
+    /// When the check began. The recheck before the start judges the measurement at this time, so
+    /// one that ends between the two does not fail the call that accepted it (OV170-335).
+    checked_at: i64,
     arguments: CheckArguments,
     trace: PolicyTrace,
 }
@@ -409,10 +416,16 @@ fn dispatch_preflight(
         user_root: user_root.map(Path::to_path_buf),
         host: Some(host.to_owned()),
     };
+    let checked_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_secs()).ok())
+        .ok_or_else(|| AdapterError::Safety("dispatch clock is invalid".to_owned()))?;
     let mut trace = PolicyTrace::default();
     let result = check_captured(&arguments, &mut trace, &mut validate_observation)?;
     Ok(DispatchPreflight {
         result,
+        checked_at,
         arguments,
         trace,
     })
@@ -473,11 +486,10 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
         let snapshot = preflight.snapshot().ok_or_else(|| {
             AdapterError::Safety("evaluated dispatch lacks a fresh sensor observation".to_owned())
         })?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|duration| i64::try_from(duration.as_secs()).ok())
-            .ok_or_else(|| AdapterError::Safety("dispatch clock is invalid".to_owned()))?;
+        // A value measured during the check itself is a moment newer than its beginning.
+        let now = preflight
+            .checked_at
+            .max(i64::try_from(snapshot.measured_at).unwrap_or(i64::MAX));
         let policy = UsagePolicy::new(
             &snapshot.sensor_id,
             &snapshot.sensor_version,
@@ -485,16 +497,18 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
             &snapshot.account_digest,
         );
         // The thresholds and used-up limits already gave the permit 0 slots; this recheck asks
-        // only whether the measurement is still current.
-        if !matches!(
-            check_observation(
-                &policy,
-                config.checked_windows.as_deref(),
-                &snapshot.core_snapshots(),
-                now,
-            ),
-            UsageDecision::Allow(_)
-        ) {
+        // only whether the check accepted a current measurement.
+        let snapshots = snapshot.core_snapshots();
+        let decision =
+            check_observation(&policy, config.checked_windows.as_deref(), &snapshots, now);
+        // A kept crossing has only the windows past a line, and the check already accepted it.
+        let decision = match decision {
+            UsageDecision::Unknown(UsageUnknownReason::MissingWindow { .. }) => {
+                check_observation(&policy, None, &snapshots, now)
+            }
+            decision => decision,
+        };
+        if !matches!(decision, UsageDecision::Allow(_)) {
             return Err(AdapterError::Safety(
                 "usage observation no longer permits dispatch".to_owned(),
             ));
@@ -566,6 +580,10 @@ struct ClaudeCapture {
     session_id_digest: String,
     received_at_unix_seconds: u64,
     received_at_unix_millis: u128,
+    /// When the values were measured: an idle session sends its last ones again. Absent in a
+    /// record from before OV170-329.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured_at_unix_seconds: Option<u64>,
     expires_at_unix_seconds: u64,
     windows: Vec<ClaudeCaptureWindow>,
 }
@@ -868,9 +886,14 @@ fn capture_claude_bytes(
         .map_err(|_| AdapterError::Input("Claude status-line JSON is malformed".to_owned()))?;
     // OV170-053 fix 3: the per-tool floors use one user-level Claude reading, from every
     // folder and surface (CLI and desktop Code tab), when Claude is a selected host.
+    let mut drawn = Drawn::default();
     if let Some(user_root) = user_root.filter(|root| host_selected(Some(root), "claude")) {
+        drawn.shared = crate::usage_tools::reading::read(user_root, "claude");
         if let Some(reading) = claude_tool_reading(&parsed, user_root) {
-            crate::usage_tools::record_reading_and_notify(user_root, &reading);
+            drawn.measured_at = Some(reading.observed_at_unix_seconds);
+            if !reading.limits.is_empty() {
+                crate::usage_tools::record_reading_and_notify(user_root, &reading);
+            }
         }
     }
     let target_path = if arguments.target_from_stdin {
@@ -881,9 +904,9 @@ fn capture_claude_bytes(
             .clone()
             .ok_or_else(|| AdapterError::Input("capture target is missing".to_owned()))?
     };
-    let outcome = capture_claude_folder(&parsed, &target_path, user_root, scope);
+    let outcome = capture_claude_folder(&parsed, &drawn, &target_path, user_root, scope);
     if let Some(user_root) = user_root {
-        let _ = capture_claude_session(&parsed, user_root);
+        let _ = capture_claude_session(&parsed, &drawn, user_root);
     }
     // OV170-245: a session may start in the main checkout and work in a linked worktree, or the
     // reverse, while worker slots are claimed for the main checkout. The same reading serves
@@ -902,7 +925,7 @@ fn capture_claude_bytes(
             .chain([folder])
         {
             if !recorded.contains(&also) {
-                let _ = capture_claude_folder(&parsed, &also, user_root, &mut None);
+                let _ = capture_claude_folder(&parsed, &drawn, &also, user_root, &mut None);
                 recorded.push(also);
             }
         }
@@ -910,10 +933,20 @@ fn capture_claude_bytes(
     outcome
 }
 
+/// What one status-line payload meant before its captures are stored.
+#[derive(Default)]
+struct Drawn {
+    /// When its values were measured (OV170-332); `None` counts as its arrival.
+    measured_at: Option<u64>,
+    /// The user-level reading from before this payload.
+    shared: Option<crate::usage_tools::reading::ToolReading>,
+}
+
 /// Keep the session's own capture in the user root, so a check of any folder finds it, also
 /// when the session runs outside the folder the work is for (OV170-318).
 fn capture_claude_session(
     parsed: &ClaudeStatusInput,
+    drawn: &Drawn,
     user_root: &Path,
 ) -> Result<(), AdapterError> {
     if !host_selected(Some(user_root), "claude") {
@@ -923,7 +956,8 @@ fn capture_claude_session(
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| AdapterError::Internal("system clock is before Unix epoch".to_owned()))?;
-    let capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    let mut capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    capture.measured_at_unix_seconds = drawn.measured_at;
     let binding = bind_session(
         &ParsedBinding {
             session_id: parsed.session_id.clone(),
@@ -947,6 +981,7 @@ fn capture_claude_session(
 /// Record one parsed status-line payload for one folder.
 fn capture_claude_folder(
     parsed: &ClaudeStatusInput,
+    drawn: &Drawn,
     target_path: &Path,
     user_root: Option<&Path>,
     scope: &mut Option<String>,
@@ -974,6 +1009,7 @@ fn capture_claude_folder(
     // a session without plan limits still has a context window. It never changes the capture.
     let session_context = statusline_context(target_path, parsed, now.as_secs());
     let mut capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
+    capture.measured_at_unix_seconds = drawn.measured_at;
     let binding = bind_runtime_session(
         &ParsedBinding {
             session_id: parsed.session_id.clone(),
@@ -984,7 +1020,8 @@ fn capture_claude_folder(
         global_runtime,
         Some(&runtime),
     )?;
-    held::keep_omitted(&runtime, &binding, &mut capture, || {
+    let shared = drawn.shared.as_ref();
+    held::keep_omitted(&runtime, &binding, &mut capture, shared, || {
         read_effective_config(&inspected, user_root, Some("claude"))
             .ok()
             .map(|config| config.auto_view)
@@ -1097,7 +1134,8 @@ fn claude_runtime(
 }
 
 /// The per-tool Claude reading: remaining percent of each limit from `rate_limits`, with the time
-/// it was measured. An idle session's status line repeats an old value (OV170-332).
+/// it was measured. An idle session's status line repeats an old value (OV170-332). Without any
+/// limit only that time is known.
 fn claude_tool_reading(
     input: &ClaudeStatusInput,
     user_root: &Path,
@@ -1131,7 +1169,7 @@ fn claude_tool_reading(
         &reading.limits,
         u64::try_from(now.as_millis()).ok()?,
     );
-    (!reading.limits.is_empty()).then_some(reading)
+    Some(reading)
 }
 
 /// Whether `host` is a selected host of the authenticated global setup in `user_root`.
@@ -1263,6 +1301,7 @@ fn normalize_claude_capture(
         session_id_digest: bind_session(&binding, "claude").session_digest,
         received_at_unix_seconds: received_at,
         received_at_unix_millis: received_at_millis,
+        measured_at_unix_seconds: None,
         expires_at_unix_seconds: received_at.saturating_add(CLAUDE_CAPTURE_MAX_AGE_SECONDS),
         windows,
     })
@@ -1865,6 +1904,12 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
             .filter(|_| !observation.unknown),
         crate::usage_tools::now(),
     );
+    unmeasured::open_slots(
+        arguments.user_root.as_deref(),
+        &arguments.binding.session_id,
+        &context.view,
+        &mut result,
+    );
     Ok(result)
 }
 
@@ -1898,6 +1943,7 @@ fn check_captured(
             &context.view,
             &mut result,
         );
+        trace.auto = Some(context);
     }
     Ok(result)
 }
@@ -2216,13 +2262,12 @@ fn observe_usage(
         .ok()
         .and_then(|duration| i64::try_from(duration.as_secs()).ok());
     let snapshot = read_usage_snapshot(target, config, binding, account_digest, sampled_at);
-    // A measured value past the user's line stays valid until its reset (OV170-240).
     let (snapshot, held) = match snapshot {
-        Ok(snapshot) => (Ok(snapshot), false),
-        Err(error) => match held::crossing(target, config, binding, &error, sampled_at) {
-            Some(snapshot) => (Ok(snapshot), true),
-            None => (Err(error), false),
-        },
+        Ok(snapshot) => (
+            Ok(user_reading::newest(config, snapshot, sampled_at)),
+            false,
+        ),
+        Err(error) => stand_in(target, config, binding, error, sampled_at),
     };
     let Ok(snapshot) = snapshot else {
         let error = snapshot.expect_err("the failed sensor result was matched");
@@ -2308,6 +2353,26 @@ fn observe_usage(
             core_snapshots
         },
         normalized: Some(snapshot),
+    }
+}
+
+/// What answers for a session without a current value of its own: the user's newest reading from
+/// any screen (OV170-329), or a value of this session past the user's line, which stays valid
+/// until its reset (OV170-240) and is marked `true`. The newer one wins.
+fn stand_in(
+    target: &PinnedTarget,
+    config: &InstalledUsageConfig,
+    binding: &SessionBinding,
+    error: usage::SensorError,
+    sampled_at: SystemTime,
+) -> (Result<usage::NormalizedSnapshot, usage::SensorError>, bool) {
+    let shared = user_reading::current(config, binding, &error, sampled_at);
+    let kept = held::crossing(target, config, binding, &error, sampled_at);
+    match (shared, kept) {
+        (Some(shared), Some(kept)) if kept.measured_at > shared.measured_at => (Ok(kept), true),
+        (Some(shared), _) => (Ok(shared), false),
+        (None, Some(kept)) => (Ok(kept), true),
+        (None, None) => (Err(error), false),
     }
 }
 
@@ -2445,19 +2510,35 @@ fn read_claude_capture_snapshot(
     read_claude_capture(target, binding, sampled_at, false)
 }
 
-/// The signed-in user's root, for a command that named none. Unit tests never read it.
+#[cfg(test)]
+thread_local! {
+    /// The signed-in user's root on this test thread.
+    static TEST_USER_ROOT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_default_user_root(root: Option<PathBuf>) {
+    TEST_USER_ROOT.set(root);
+}
+
+/// The signed-in user's root, for a command that named none. Unit tests never read the real one.
 fn default_user_root() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
+    #[cfg(test)]
+    return TEST_USER_ROOT.with_borrow(Clone::clone);
+    #[cfg(not(test))]
     crate::user_install::resolve_user_root_path().ok()
 }
 
-/// The user root of a command: the named one, or the signed-in user's for a folder that is not
-/// a Hive project, because only the user-wide setup judges it (OV170-318).
-fn folder_user_root(target: &Path, named: Option<PathBuf>) -> Option<PathBuf> {
-    let project = target.join(CONFIG_PATH).is_file() || target.join("hive-source.json").is_file();
-    named.or_else(|| if project { None } else { default_user_root() })
+/// The user root of a command: the named one, or the signed-in user's. Only the user-wide setup
+/// judges a folder that is not a Hive project (OV170-318) and names every selected host of a
+/// project (OV170-329). A project on a computer without that setup keeps its own settings.
+pub(crate) fn folder_user_root(target: &Path, named: Option<PathBuf>) -> Option<PathBuf> {
+    named.or_else(|| {
+        let project = target.join(CONFIG_PATH).is_file();
+        default_user_root()
+            .filter(|root| !project || crate::usage_tools::load_config(root).is_some())
+    })
 }
 
 /// Where the user root keeps one Claude session's own readings, whatever folder sent them
@@ -2549,7 +2630,7 @@ fn read_claude_capture(
     if capture.received_at_unix_millis / 1_000 != u128::from(capture.received_at_unix_seconds) {
         return Err(usage::SensorError::AmbiguousData);
     }
-    if capture.received_at_unix_seconds > now.saturating_add(5)
+    if capture.received_at_unix_seconds > now.saturating_add(MAX_FUTURE_SKEW_SECONDS)
         || capture.expires_at_unix_seconds
             != capture
                 .received_at_unix_seconds
@@ -2606,7 +2687,10 @@ fn read_claude_capture(
         sensor_version: capture.sensor_version,
         provider: "claude".to_owned(),
         account_digest: binding.session_digest.clone(),
-        measured_at: capture.received_at_unix_seconds,
+        measured_at: capture
+            .measured_at_unix_seconds
+            .unwrap_or(capture.received_at_unix_seconds)
+            .min(capture.received_at_unix_seconds),
         expires_at: capture.expires_at_unix_seconds,
         source_confidence: "local".to_owned(),
         windows,
@@ -3115,7 +3199,7 @@ pub(crate) fn read_effective_config(
         // OV170-053 fix 3: every selected host is checked, not only the project's primary one.
         if config.primary_host != host && !host_selected(user_root, host) {
             return Err(AdapterError::Safety(format!(
-                "requested host {host} does not match the installed project host {}",
+                "requested host {host} does not match the installed project host {}, and the user's Hive setup does not select it either; select it with `hive setup --scope user`",
                 config.primary_host
             )));
         }
@@ -4078,6 +4162,42 @@ mod tests {
         })
         .expect("disable");
         assert!(super::verify_dispatch_preflight(&preflight).is_err());
+    }
+
+    /// OV170-335: a value that ends between the check and the start does not fail the claim.
+    #[test]
+    fn a_measurement_that_ends_after_the_check_still_spends_its_permit() {
+        let user = claude_user_root();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        capture_from(
+            user.path(),
+            &status_line_input("ends", source.path(), Some((3.0, 3.0))),
+        )
+        .unwrap();
+        let mut answer = super::authorize_automatic_dispatch(
+            &super::AutomaticRequest {
+                target: source.path(),
+                host: "claude",
+                session_id: "ends",
+                process_id: 1,
+                user_root: Some(user.path()),
+                kind: super::AutomaticKind::Slot,
+                task_id: "t-1",
+                run_id: None,
+                account: None,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(answer.preflight.result.code, "hive.usage-allowed");
+        // As if the check had run an hour ago and its value ended just after it.
+        let preflight = &mut answer.preflight;
+        preflight.checked_at -= 3_600;
+        let snapshot = preflight.trace.normalized.as_mut().unwrap();
+        snapshot.measured_at -= 3_600;
+        snapshot.expires_at -= 3_600;
+        answer.spend().expect("the value of the check counts");
     }
 
     fn read_capture_bytes(
@@ -5793,10 +5913,11 @@ usage_monitor:
     /// crossing, and does not carry a value above the line.
     #[test]
     fn a_capture_that_leaves_out_a_limit_keeps_only_its_crossing() {
-        let user = claude_user_root();
-        let source = temporary_target();
-        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
         for (session, weekly_used, kept) in [("low", 97.0, true), ("healthy", 30.0, false)] {
+            // Two values of one second in one user root would contradict each other (OV170-332).
+            let user = claude_user_root();
+            let source = temporary_target();
+            fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
             let full = status_line_input(session, source.path(), Some((10.0, weekly_used)));
             capture_from(user.path(), &full).unwrap();
             let mut partial: Value = serde_json::from_slice(&full).unwrap();
@@ -5856,6 +5977,81 @@ usage_monitor:
         assert_eq!(draw("old", 87.0, 5_000.0, 601_000).0, 100.0);
         // An answer that began five minutes ago is older than the other session's value.
         assert_eq!(draw("old", 87.0, 305_000.0, 602_000).0, 100.0);
+    }
+
+    /// OV170-329: an idle session draws its last value again. It is judged by what another screen
+    /// measured since, lower or higher, and by its own value once that is the later one.
+    #[test]
+    fn an_idle_session_is_judged_by_the_later_measurement() {
+        use crate::usage_tools::reading::{self, Limit, ToolReading};
+        let user = claude_user_root();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let reset = now + 86_400;
+        let draw = |session: &str, left: f64, api_ms: u64| {
+            let window = json!({"used_percentage": 100.0 - left, "resets_at": reset});
+            let input = json!({
+                "session_id": session,
+                "version": "2.1.0",
+                "workspace": {"project_dir": source.path().to_str().unwrap()},
+                "cost": {"total_api_duration_ms": api_ms, "total_duration_ms": 3_600_000},
+                "rate_limits": {
+                    "five_hour": {"used_percentage": 10, "resets_at": now + 7_200},
+                    "seven_day": window,
+                },
+            });
+            capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+            let checked = check(&source_check(source.path(), user.path(), session)).unwrap();
+            assert_eq!(checked.code, "hive.usage-allowed", "{:?}", checked.data);
+            checked.data.unwrap()["auto"]["block"]["window"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        let elsewhere = |left: f64, age: u64| {
+            let stored = ToolReading::new("claude", "claude-statusline", now - age)
+                .with_limit(Limit::FiveHour, 90.0, now + 7_200)
+                .with_limit(Limit::Weekly, left, reset);
+            assert!(reading::write(user.path(), &stored, now).unwrap());
+        };
+        let held = Some("weekly".to_owned());
+        assert_eq!(draw("idle", 30.0, 10_000), None);
+        elsewhere(2.0, 1_500);
+        assert_eq!(draw("idle", 30.0, 10_000), held);
+        assert_eq!(draw("low", 2.0, 10_000), held);
+        elsewhere(100.0, 1_200);
+        assert_eq!(draw("low", 2.0, 10_000), None);
+        // A new answer is the later measurement again.
+        assert_eq!(draw("low", 2.0, 10_500), held);
+    }
+
+    /// OV170-329: a limit the host leaves out does not bring back a crossing from before a refill.
+    #[test]
+    fn a_left_out_limit_does_not_undo_a_refill() {
+        use crate::usage_tools::reading::{self, Limit, ToolReading};
+        let user = claude_user_root();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        let full = status_line_input("one", source.path(), Some((10.0, 97.0)));
+        let mut full: Value = serde_json::from_slice(&full).unwrap();
+        full["cost"] = json!({"total_api_duration_ms": 5_000, "total_duration_ms": 600_000});
+        capture_from(user.path(), &serde_json::to_vec(&full).unwrap()).unwrap();
+        let reset = full["rate_limits"]["seven_day"]["resets_at"]
+            .as_u64()
+            .unwrap();
+        let refill = ToolReading::new("claude", "claude-statusline", reset - 3_600 - 60)
+            .with_limit(Limit::FiveHour, 90.0, reset)
+            .with_limit(Limit::Weekly, 100.0, reset);
+        assert!(reading::write(user.path(), &refill, reset - 3_600).unwrap());
+        full["rate_limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("seven_day");
+        let recorded = capture_from(user.path(), &serde_json::to_vec(&full).unwrap()).unwrap();
+        assert_eq!(recorded.data.unwrap()["windows"], json!(["session"]));
     }
 
     /// OV160-024: status-line input through to the exact words a person reads.
@@ -5985,7 +6181,7 @@ usage_monitor:
     }
 
     /// OV170-245: a session in a linked worktree also measures for the main checkout, where
-    /// worker slots are claimed; another session's reading still does not count there.
+    /// worker slots are claimed; another session's own reading still does not count there.
     #[test]
     fn a_worktree_session_reading_also_serves_the_main_checkout() {
         let user = claude_user_root();
@@ -6027,6 +6223,9 @@ usage_monitor:
             let allowed = check(&source_check(folder, user.path(), "desktop-session")).unwrap();
             assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
         }
+        // Only the user's shared reading answers for another session (OV170-329).
+        let shared = ".hive/runtime/usage-readings/tools/claude.json";
+        fs::remove_file(user.path().join(shared)).unwrap();
         let other = check(&source_check(&main, user.path(), "other-session")).unwrap();
         assert_ne!(other.data.as_ref().unwrap()["selected_window"], "session");
     }

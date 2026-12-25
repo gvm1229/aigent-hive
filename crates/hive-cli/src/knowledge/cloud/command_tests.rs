@@ -24,18 +24,18 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-const TODAY: &str = "2026-12-25";
+pub(super) const TODAY: &str = "2026-12-25";
 const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nusage_monitor:\n  enabled: false\n  threshold_remaining_percent: 20\n";
 /// Parts of every secret the made-up services hand out.
 const SECRETS: [&str; 4] = ["owner-secret", "sb_secret_", "Hv7-", "computer-secret"];
 
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)] // Each one is a separate state of the database.
-struct Database {
-    installed: bool,
-    items: BTreeMap<String, CloudItem>,
-    version: u64,
-    bytes: u64,
+pub(super) struct Database {
+    pub(super) installed: bool,
+    pub(super) items: BTreeMap<String, CloudItem>,
+    pub(super) version: u64,
+    pub(super) bytes: u64,
     computers: Vec<Listing>,
     joined: u32,
     /// The tables come from a Hive that kept no list of computers.
@@ -72,7 +72,7 @@ impl Database {
 }
 
 /// What each service accepts at this moment, shared by every computer of one account.
-struct Access {
+pub(super) struct Access {
     /// Key by computer identifier.
     neon: BTreeMap<String, String>,
     /// Password by database user.
@@ -249,29 +249,33 @@ impl CredentialStore for KeyView<'_> {
 
 /// Three services with one account each.
 #[allow(clippy::struct_excessive_bools)] // Each one is a separate thing that can go wrong.
-struct Fake {
+pub(super) struct Fake {
     missing_cli: bool,
-    signed_in: bool,
+    pub(super) signed_in: bool,
     /// Identifier, name and plan.
-    organizations: Vec<(&'static str, &'static str, &'static str)>,
+    pub(super) organizations: Vec<(&'static str, &'static str, &'static str)>,
     /// Service, identifier, name and state.
-    projects: Vec<(CloudProvider, String, String, &'static str)>,
+    pub(super) projects: Vec<(CloudProvider, String, String, &'static str)>,
     cluster: Option<&'static str>,
-    databases: BTreeMap<&'static str, Rc<RefCell<Database>>>,
+    pub(super) databases: BTreeMap<&'static str, Rc<RefCell<Database>>>,
     /// Databases of further projects, by project.
     more: BTreeMap<String, Rc<RefCell<Database>>>,
-    access: Rc<RefCell<Access>>,
+    pub(super) access: Rc<RefCell<Access>>,
     /// Atlas says yes to a removal and keeps the user.
     keep_users: bool,
     /// Creating works, but its answer gets lost.
     lose_answer: bool,
     refuse_creation: bool,
-    refuse_link: Rc<Cell<Option<CloudError>>>,
+    pub(super) refuse_link: Rc<Cell<Option<CloudError>>>,
     addresses: Vec<String>,
     keys: Keys,
     no_store: bool,
     program: Result<bool, CloudError>,
     ran: Vec<String>,
+    /// How often Hive reached for a database.
+    pub(super) opened: usize,
+    /// Something another session does while the database is open.
+    pub(super) meanwhile: Option<Box<dyn FnMut()>>,
     inputs: Vec<String>,
 }
 
@@ -303,11 +307,13 @@ impl Fake {
             no_store: false,
             program: Ok(false),
             ran: Vec::new(),
+            opened: 0,
+            meanwhile: None,
             inputs: Vec::new(),
         }
     }
 
-    fn database(&self, provider: CloudProvider) -> Rc<RefCell<Database>> {
+    pub(super) fn database(&self, provider: CloudProvider) -> Rc<RefCell<Database>> {
         Rc::clone(&self.databases[provider.as_str()])
     }
 
@@ -503,6 +509,10 @@ impl World for Fake {
     ) -> Result<Box<dyn CloudStore>, CloudError> {
         assert!(SECRETS.iter().any(|secret| key.expose().contains(secret)));
         assert_eq!(computer_id.len(), 16);
+        self.opened += 1;
+        if let Some(work) = &mut self.meanwhile {
+            work();
+        }
         Ok(Box::new(Link {
             database: self.of_project(provider, target),
             refuse: self.refuse_link.get(),
@@ -570,13 +580,13 @@ impl World for Fake {
     fn wait(&mut self, _time: Duration) {}
 }
 
-struct Computer {
-    root: tempfile::TempDir,
-    world: Fake,
+pub(super) struct Computer {
+    pub(super) root: tempfile::TempDir,
+    pub(super) world: Fake,
 }
 
 impl Computer {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let computer = Self::empty();
         computer.remember("editor", "The user prefers a dark editor");
         computer
@@ -620,7 +630,7 @@ impl Computer {
         result
     }
 
-    fn remember(&self, key: &str, fact: &str) {
+    pub(super) fn remember(&self, key: &str, fact: &str) {
         let root = self.root.path().to_str().unwrap();
         let arguments = [
             "--user-root",
@@ -643,7 +653,7 @@ impl Computer {
         assert_eq!(result.exit_code, 0, "{}", result.message);
     }
 
-    fn claims(&self) -> Vec<String> {
+    pub(super) fn claims(&self) -> Vec<String> {
         let folder = self.root.path().join(".hive/knowledge/Claims/user-root");
         let mut names: Vec<_> = fs::read_dir(folder)
             .unwrap()
@@ -659,7 +669,7 @@ impl Computer {
             .cloud
     }
 
-    fn on(&mut self, day: &str, line: &str) -> KnowledgeResult {
+    pub(super) fn on(&mut self, day: &str, line: &str) -> KnowledgeResult {
         let mut words = line.split(' ');
         let first = words.next().unwrap();
         let mut arguments: Vec<_> = words.map(str::to_owned).collect();
@@ -668,6 +678,8 @@ impl Computer {
             let (answer, rest) = split_join(&arguments).unwrap();
             arguments = rest;
             Command::Join(answer)
+        } else if first == "background" {
+            Command::Worker
         } else {
             Command::parse(first).unwrap()
         };
@@ -683,12 +695,12 @@ impl Computer {
         result
     }
 
-    fn run(&mut self, line: &str) -> KnowledgeResult {
+    pub(super) fn run(&mut self, line: &str) -> KnowledgeResult {
         self.on(TODAY, line)
     }
 
     /// Run the command of one offered choice.
-    fn choose(&mut self, result: &KnowledgeResult, index: usize) -> KnowledgeResult {
+    pub(super) fn choose(&mut self, result: &KnowledgeResult, index: usize) -> KnowledgeResult {
         let command = choices(result)[index]
             .clone()
             .expect("a choice with a command");
@@ -699,7 +711,7 @@ impl Computer {
         self.run(line)
     }
 
-    fn connect(&mut self, provider: &str) -> KnowledgeResult {
+    pub(super) fn connect(&mut self, provider: &str) -> KnowledgeResult {
         let screen = self.run(&format!("connect --provider {provider}"));
         assert_eq!(
             screen.code, "hive.cloud-confirmation-needed",
@@ -731,7 +743,7 @@ impl Computer {
     }
 }
 
-fn choices(result: &KnowledgeResult) -> Vec<Option<String>> {
+pub(super) fn choices(result: &KnowledgeResult) -> Vec<Option<String>> {
     result.data.as_ref().unwrap()["choices"]
         .as_array()
         .unwrap()

@@ -62,6 +62,10 @@ What you may fix yourself (a few lines in one file) stays as section 2 says.
   refuses it too (`hive.slot-model-top-tier`). An answer without `tier` means the inherited model is
   unknown: start nothing by that route. Only the pre-stable review adds `--pre-stable-review` to
   `--role advisor`.
+- In Claude Code the hook refuses each start of yours that names a tier 1 model, names no model, or
+  names another model than the slot records: `hive.slot-model-top-tier`,
+  `hive.slot-model-required`, `hive.slot-model-mismatch`. It covers helpers without a slot, forks
+  and handoffs. Name the model in every start.
 - Check right after the start, before the worker goes far: read the real model from the host's
   session list or session details, never from what you asked for.
   - Tier 2 or lower: go on.
@@ -94,4 +98,7 @@ slot, so running workers need theirs again. Prefer the release above for one slo
 - `hive.slot-usage-limit`: fewer slots now; running workers keep theirs.
 - `hive.slot-task-too-large`: split into small tasks that merge alone, else defer.
 - `hive.slot-task-deferred`: a hard task while tiers are lowered. Defer it, never run it lower.
-- `hive.slot-model-limit`: take another tier (never tier 1), or wait.
+- `hive.slot-model-limit`: this model's own limit is measured tight. If the user says to go ahead,
+  run the command in `next_action` and claim again; else take another tier (never tier 1) or wait.
+- `report_label` "usage unconfirmed": the claim went on without a measurement. Repeat the label in
+  reports. `measure_usage`, when present, is an optional way to give Hive a value.

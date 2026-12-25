@@ -11,8 +11,13 @@ use std::ops::RangeInclusive;
 
 /// A relayed measurement is valid for this long after Hive received it.
 pub const RELAY_MAX_AGE_SECONDS: u64 = 120;
-/// Accepted future skew between the receive stamp and the reading clock.
-pub const RELAY_MAX_FUTURE_SKEW_SECONDS: u64 = 5;
+/// How far a stored measurement time may be ahead of the clock that reads it (OV170-329). Both come
+/// from one computer, so only a small clock correction explains a difference; a later time came
+/// from a wrong clock, is not used and holds back no newer value.
+pub const MAX_FUTURE_SKEW_SECONDS: u64 = 5;
+/// Remaining percent that rises by at least this inside one limit period was refilled by the
+/// provider (a reset ticket); rounding explains less (OV170-332).
+pub const REFILL_PERCENT_POINTS: f64 = 10.0;
 /// A relay whose used percent falls by more than this before the window resets is rejected.
 pub const RELAY_MAX_DROP_PERCENT_POINTS: f64 = 2.0;
 /// Default ceiling of automatic slots when the only measurement is relayed.
@@ -67,7 +72,8 @@ pub struct RelayRegression {
 
 /// Reject a relay whose used percent fell by more than
 /// [`RELAY_MAX_DROP_PERCENT_POINTS`] on a window that has not reset since the previous relay.
-/// An increase, including exhaustion, always passes.
+/// An increase, including exhaustion, always passes. So does a fall of
+/// [`REFILL_PERCENT_POINTS`] or more: that is a refill, which keeps the reset time (OV170-329).
 ///
 /// # Errors
 ///
@@ -87,7 +93,8 @@ pub fn check_relay_regression(
         if reset <= now_unix_seconds {
             continue;
         }
-        if before.used_percent - window.used_percent > RELAY_MAX_DROP_PERCENT_POINTS {
+        let fall = before.used_percent - window.used_percent;
+        if fall > RELAY_MAX_DROP_PERCENT_POINTS && fall < REFILL_PERCENT_POINTS {
             return Err(RelayRegression {
                 window: window.key.clone(),
                 previous_used_percent: before.used_percent,
@@ -101,7 +108,7 @@ pub fn check_relay_regression(
 /// Whether a relay received at `received_at` may still be used at `now`.
 #[must_use]
 pub const fn relay_is_fresh(received_at_unix_seconds: u64, now_unix_seconds: u64) -> bool {
-    received_at_unix_seconds <= now_unix_seconds + RELAY_MAX_FUTURE_SKEW_SECONDS
+    received_at_unix_seconds <= now_unix_seconds + MAX_FUTURE_SKEW_SECONDS
         && now_unix_seconds <= received_at_unix_seconds + RELAY_MAX_AGE_SECONDS
 }
 
@@ -183,13 +190,18 @@ mod tests {
     fn sixty_nine_a_drop_before_reset_is_rejected_and_exhaustion_passes() {
         let previous = [used("session", 40.0, Some(2_000))];
         assert_eq!(
-            check_relay_regression(&previous, &[used("session", 30.0, Some(2_000))], 1_000),
+            check_relay_regression(&previous, &[used("session", 31.0, Some(2_000))], 1_000),
             Err(RelayRegression {
                 window: "session".to_owned(),
                 previous_used_percent: 40.0,
-                current_used_percent: 30.0,
+                current_used_percent: 31.0,
             })
         );
+        // Ten points or more is a refill with the same reset time.
+        for refilled in [30.0, 0.0] {
+            let current = [used("session", refilled, Some(2_000))];
+            assert!(check_relay_regression(&previous, &current, 1_000).is_ok());
+        }
         // Exactly 2 points is tolerated; exhaustion is always accepted.
         assert!(
             check_relay_regression(&previous, &[used("session", 38.0, Some(2_000))], 1_000).is_ok()

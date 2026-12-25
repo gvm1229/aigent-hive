@@ -119,11 +119,25 @@ pub(crate) fn label(root: &Dir) -> String {
     load(root).map_or_else(|_| DEFAULT_DIR.to_owned(), |location| location.label())
 }
 
+/// The longest chosen folder, in UTF-8 bytes, that guidance prints in full (OV170-339).
+pub(crate) const MAX_GUIDANCE_PATH_BYTES: usize = 64;
+
 /// How guidance names the backup folder in the session workspace rule 1 (OV170-109). The
-/// default folder keeps the earlier words exactly.
+/// default folder keeps the earlier words exactly. A path over [`MAX_GUIDANCE_PATH_BYTES`] would
+/// push the always-read text over its size limit, so the text names the command that shows it.
 pub(crate) fn guidance_text(location: &BackupLocation, korean: bool) -> String {
     match location {
         BackupLocation::Default => "`~/hive-backups/`".to_owned(),
+        BackupLocation::Custom(path)
+            if path.display().to_string().len() > MAX_GUIDANCE_PATH_BYTES =>
+        {
+            if korean {
+                "`~/hive-backups/`(옛 백업)·고른 백업 폴더(확인: `hive storage`)".to_owned()
+            } else {
+                "`~/hive-backups/` (earlier backups) and the chosen backup folder (see `hive storage`)"
+                    .to_owned()
+            }
+        }
         BackupLocation::Custom(path) if korean => {
             format!("`~/hive-backups/`(옛 백업)·백업 폴더 `{}`", path.display())
         }
