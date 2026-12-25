@@ -1003,9 +1003,9 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
 
 // ---- Results ----
 
-/// How an agent relays a measurement. Only a refused slot reservation (`hive session slot
-/// claim`) tells an agent to do this (OV170-240); every other result just reports.
-/// How an agent hands Hive the value, as a command that works from any folder (OV170-318).
+/// How an agent relays a measurement, as a command that works from any folder (OV170-318). Only
+/// a refused slot reservation (`hive session slot claim`) tells an agent to do this (OV170-240);
+/// every other result just reports.
 pub(crate) fn relay_steps(session_id: &str, process_id: u32, user_root: Option<&Path>) -> String {
     let user_root = user_root.map_or_else(String::new, |root| {
         format!(" --user-root \"{}\"", root.display())

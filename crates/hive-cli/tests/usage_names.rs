@@ -132,3 +132,106 @@ fn the_first_command_moves_released_settings_once() {
     assert_eq!(std::fs::read(&settings).unwrap(), after);
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), count);
 }
+
+/// OV170-318: in a folder that is not a Hive project the commands an agent runs without
+/// `--user-root` are judged by the user-wide setup, find the session's value sent from another
+/// folder, follow the user's go-ahead and leave the folder empty.
+#[test]
+fn a_folder_that_is_not_a_project_is_judged_by_the_user_setup() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let settings = root.join(".hive/config/user-setup.yml");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let released = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../tests/fixtures/schema-corpus/user-setup/v2/0.17.0-test.28-discord-channels.yml",
+    ))
+    .unwrap()
+    .replace("- codex\nskills:", "- codex\n- claude\nskills:")
+    .replace(
+        "discord:\n    enabled: true",
+        "discord:\n    enabled: false",
+    );
+    assert!(released.contains("- claude\n") && released.contains("discord:\n    enabled: false"));
+    std::fs::write(&settings, released).unwrap();
+    let status = ["usage", "monitor", "status", "--output", "json"];
+    assert!(hive(&root, &status).status.success());
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let (sent_from, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let sent = serde_json::json!({
+        "session_id": "folder-session",
+        "version": "2.1.355",
+        "workspace": {"project_dir": sent_from.path(), "current_dir": sent_from.path()},
+        "rate_limits": {
+            "five_hour": {"used_percentage": 20.0, "resets_at": now + 3_600},
+            "seven_day": {"used_percentage": 98.0, "resets_at": now + 86_400},
+        },
+    });
+    let mut statusline = Command::new(env!("CARGO_BIN_EXE_hive"))
+        .args(["usage", "statusline", "--host", "claude"])
+        .env("USERPROFILE", &root)
+        .env("HOME", &root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    statusline
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(sent.to_string().as_bytes())
+        .unwrap();
+    assert!(statusline.wait().unwrap().success());
+
+    let authorize = || {
+        let answer = hive(
+            &root,
+            &[
+                "usage",
+                "authorize",
+                "--target",
+                work.path().to_str().unwrap(),
+                "--kind",
+                "subagent",
+                "--task-id",
+                "work-1",
+                "--host",
+                "claude",
+                "--session-id",
+                "folder-session",
+                "--process-id",
+                "7",
+                "--output",
+                "json",
+            ],
+        );
+        serde_json::from_slice::<Value>(&answer.stdout).unwrap()
+    };
+    let refused = authorize();
+    assert_eq!(refused["code"], "hive.usage-auto-weekly-floor", "{refused}");
+    let go_ahead = hive(
+        &root,
+        &[
+            "usage",
+            "monitor",
+            "continue",
+            "--session",
+            "folder-session",
+        ],
+    );
+    assert!(go_ahead.status.success(), "{go_ahead:?}");
+    let allowed = authorize();
+    assert_eq!(
+        allowed["code"], "hive.usage-automatic-authorized",
+        "{allowed}"
+    );
+    assert_eq!(allowed["data"]["usage_code"], "hive.usage-user-go-ahead");
+    for folder in [&sent_from, &work] {
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+}

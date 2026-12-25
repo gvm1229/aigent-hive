@@ -1351,7 +1351,10 @@ fn parse_status(arguments: &[String]) -> Result<StatusArguments, AdapterError> {
     Ok(StatusArguments {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
     })
 }
@@ -1382,7 +1385,10 @@ fn parse_check(arguments: &[String]) -> Result<CheckArguments, AdapterError> {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
         account_digest,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
     })
 }
@@ -1608,7 +1614,10 @@ fn parse_session(arguments: &[String]) -> Result<SessionArguments, AdapterError>
     Ok(SessionArguments {
         target: PathBuf::from(required(&options, "--target")?),
         binding: parse_binding(&options)?,
-        user_root: optional(&options, "--user-root").map(PathBuf::from),
+        user_root: folder_user_root(
+            Path::new(required(&options, "--target")?),
+            optional(&options, "--user-root").map(PathBuf::from),
+        ),
         host: parse_optional_host(&options)?,
         action,
         confirm_disable,
@@ -2413,13 +2422,31 @@ fn read_claude_capture_snapshot(
     read_claude_capture(target, binding, sampled_at, false)
 }
 
+/// The signed-in user's root, for a command that named none. Unit tests never read it.
+fn default_user_root() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    crate::user_install::resolve_user_root_path().ok()
+}
+
+/// The user root of a command: the named one, or the signed-in user's for a folder that is not
+/// a Hive project, because only the user-wide setup judges it (OV170-318).
+fn folder_user_root(target: &Path, named: Option<PathBuf>) -> Option<PathBuf> {
+    let project = target.join(CONFIG_PATH).is_file() || target.join("hive-source.json").is_file();
+    named.or_else(|| if project { None } else { default_user_root() })
+}
+
 /// Where the user root keeps one Claude session's own readings, whatever folder sent them
 /// (OV170-318). `None` when the user root cannot be opened.
 fn session_store(
     user_root: Option<&Path>,
     binding: &SessionBinding,
 ) -> Option<(PinnedTarget, SessionBinding)> {
-    let store = PinnedTarget::open(user_root?).ok()?;
+    let user_root = user_root
+        .map(Path::to_path_buf)
+        .or_else(default_user_root)?;
+    let store = PinnedTarget::open(&user_root).ok()?;
     let mut binding = binding.clone();
     binding.runtime_scope = None;
     Some((store, binding))
@@ -2457,7 +2484,8 @@ fn session_relay(
     }
     match session_store(user_root, binding) {
         Some((store, binding)) => match relay::read_snapshot(&store, &binding, sampled_at) {
-            Ok(None) => own,
+            // Nothing to use there; the target's own answer says what is missing.
+            Ok(None) | Err(usage::SensorError::WrongSession) => own,
             answer => answer,
         },
         None => own,
@@ -5575,7 +5603,7 @@ usage_monitor:
             assert_ne!(checked.code, "hive.usage-not-configured");
             let bare = temporary_target();
             let unset = check(&CheckArguments {
-                target: target.path().to_owned(),
+                target: bare.path().to_owned(),
                 binding: binding.clone(),
                 account_digest: None,
                 user_root: None,

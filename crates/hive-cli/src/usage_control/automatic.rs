@@ -729,8 +729,7 @@ static PERMIT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// The folder whose `.hive/runtime/` keeps the permits of automatic work started for `target`:
 /// the project itself, or the user root for the Hive source repository (`hive-source.json`,
 /// OV170-235) and for a folder that is not a Hive project (OV170-318). Neither of those gets a
-/// `.hive` folder. The owner check names the target, so permits
-/// of several targets in one user root never mix.
+/// `.hive` folder.
 pub(super) fn permit_runtime(
     target: &Path,
     user_root: Option<&Path>,
@@ -1052,7 +1051,10 @@ fn parse(arguments: &[String], consume: bool) -> Result<AuthorizeArguments, Adap
         ))
     })?;
     let target = PathBuf::from(super::required(&options, "--target")?);
-    let user_root = super::optional(&options, "--user-root").map(PathBuf::from);
+    let user_root = super::folder_user_root(
+        &target,
+        super::optional(&options, "--user-root").map(PathBuf::from),
+    );
     let host = if let Some(host) = super::parse_optional_host(&options)? {
         host
     } else {
