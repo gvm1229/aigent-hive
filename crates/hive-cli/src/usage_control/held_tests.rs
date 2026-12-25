@@ -171,7 +171,7 @@ fn the_relay_request_is_written_in_one_place() {
                 && !name.ends_with("tests.rs")
             {
                 let text = fs::read_to_string(&path).unwrap();
-                if text.contains("usage_control::RELAY_STEPS") {
+                if text.contains("usage_control::relay_steps") {
                     users.push(name.clone());
                 }
                 assert!(

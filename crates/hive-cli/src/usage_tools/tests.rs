@@ -903,7 +903,7 @@ fn um_10_every_surface_shows_the_advice_and_a_session_start_only_a_change() {
     )
     .unwrap();
     let config = load_config(root.path()).unwrap();
-    let start = |at: u64| session_start_line(root.path(), SelectedHost::Claude, at);
+    let start = |at: u64| session_start_line(root.path(), SelectedHost::Claude, Some("one"), at);
     let advice = "5시간 한도가 30%만 남았으니 작은 작업부터 하시는 것이 좋습니다. 초기화는 약 1시간 뒤이고, 시키신 일은 그대로 진행합니다.";
 
     store(root.path(), &claude_reading(60, 30.0, 80.0));
@@ -921,6 +921,8 @@ fn um_10_every_surface_shows_the_advice_and_a_session_start_only_a_change() {
     // The same judgment with another amount is not said again; a changed one is, once.
     store(root.path(), &claude_reading(50, 28.0, 80.0));
     assert_eq!(start(NOW), None);
+    // OV170-318: another session has not heard it, so it does.
+    assert!(session_start_line(root.path(), SelectedHost::Claude, Some("two"), NOW).is_some());
     store(root.path(), &claude_reading(40, 90.0, 80.0));
     assert!(start(NOW)
         .unwrap()
@@ -935,7 +937,7 @@ fn um_10_every_surface_shows_the_advice_and_a_session_start_only_a_change() {
             NOW + 86_400,
         ),
     );
-    let codex = session_start_line(root.path(), SelectedHost::Codex, NOW).unwrap();
+    let codex = session_start_line(root.path(), SelectedHost::Codex, Some("one"), NOW).unwrap();
     assert!(
         codex.contains("Codex: 주간 한도가 90% 남았으니 평소대로"),
         "{codex}"
@@ -1043,7 +1045,7 @@ fn um_12_without_a_current_value_there_is_no_recommendation() {
         let status = tool_status(&config, root.path(), SelectedHost::Claude, NOW);
         assert_eq!(status["recommendation"], Value::Null, "{stored:?}");
         assert_eq!(
-            session_start_line(root.path(), SelectedHost::Claude, NOW),
+            session_start_line(root.path(), SelectedHost::Claude, Some("one"), NOW),
             None,
             "{stored:?}"
         );

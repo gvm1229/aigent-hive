@@ -59,7 +59,10 @@ they allow, and record held slots for the next leader.
 
 ## 6. Write the handoff
 
-Write for a session that has seen nothing of this conversation. Include only the parts that apply:
+Write for a session that has seen nothing of this conversation. Write the handoff text and the
+pointer's `--summary` and `--next` in the user's language; keep only commands, paths and identifiers
+as they are. A project document that has its own language rule follows that rule. Include only the
+parts that apply:
 
 1. Goal, and what is finished, with the evidence.
 2. Unfinished work, and the exact point where it stopped.
@@ -138,20 +141,22 @@ so check again right before the reply. Only look: never message, stop or close a
 
 When several rows apply, "not yet" wins over "check first", and either one wins over yes.
 
-Start with exactly one of these banners, in the user's language. Red means yes and nothing else, so
-that the user can spot it; never use red for the other two.
+Write this whole notice, banner included, in the user's language; keep only commands, paths and
+identifiers as they are. Start with exactly one of these banners. Each `<...>` gives the meaning, not
+the wording: replace it with one short sentence in the user's language and never print it as it
+stands. Red means yes and nothing else, so that the user can spot it; never use red for the other two.
 
 ```text
 🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴
 
-# 🔴 Yes, you can turn off the PC now 🔴
+# 🔴 <yes: the PC can be turned off now> 🔴
 
 🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴
 ```
 
-- `# 🟡 Do not turn off the PC yet 🟡`: name each blocker, what turning it off now would lose, and
+- `# 🟡 <not yet: keep the PC on> 🟡`: name each blocker, what turning it off now would lose, and
   how the user can see that it has finished.
-- `# 🟡 Check this before you turn off the PC 🟡`: name what you could not see and where to look.
+- `# 🟡 <check first, then turn off the PC> 🟡`: name what you could not see and where to look.
 
 Print the banner as normal text, not in a code block. Below it, in a few short lines, give only what
 applies: what you checked, what continues while the computer is off, and what waits until it is on

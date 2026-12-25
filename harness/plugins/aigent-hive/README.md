@@ -56,6 +56,17 @@ the brief. A record it cannot read lets the start go on with a notice.
 subagent's brief before hooks see it, and Antigravity documents no tool that opens a session, so
 neither has this check.
 
+## Workspace folder answer (Claude Code)
+
+In a folder without a saved answer, the session start hook gives the agent one question: use a
+workspace folder, work in the folder, or treat it as a project. The Claude Code manifest registers
+`hive workspace hook answer --stdin-json` for `PostToolUse` of `AskUserQuestion`, and that hook
+saves the option you pick in `~/.hive/config/folder-workspaces.toml`. It works with the Bash
+sandbox on, because Claude Code runs hooks outside it, and it adds no permission or sandbox
+exception. Any other question, a reworded one or a typed answer is never saved by the hook. If
+saving fails, you get one command to run in your own terminal and are not asked again in that
+session. `HIVE_WORKSPACE_GUARD=off` turns this off with the other workspace hooks.
+
 ## Session title mark (Claude Code)
 
 The Claude Code manifest registers `hive session title-hook --stdin-json` for `UserPromptSubmit`.

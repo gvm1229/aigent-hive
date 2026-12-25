@@ -535,7 +535,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         )
         self.assertEqual(repeated_result["changed_paths"], [])
 
-    def test_non_hive_targets_have_no_guard_control_or_runtime_state(self) -> None:
+    def test_non_hive_targets_follow_the_user_setup_and_stay_untouched(self) -> None:
+        # OV170-318: the user-wide setup judges a folder that is not a Hive project; its
+        # runtime state stays in the user root.
         user_root = self.work_root / "usage-non-hive-user"
         user_config = user_root / ".hive/config"
         user_config.mkdir(parents=True, exist_ok=True)
@@ -566,10 +568,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 action="CheckUsage",
                 exit_code=0,
                 status="success",
-                code="hive.usage-not-configured",
+                code="hive.usage-observation-warning",
             )
-            self.assertIs(result["data"]["threshold_enabled"], False)
-            self.assertIsNone(result["data"]["threshold_remaining_percent"])
+            self.assertIs(result["data"]["threshold_enabled"], True)
             threshold, threshold_result = self.invoke(
                 "usage",
                 "threshold",
@@ -587,7 +588,6 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 code="hive.usage-control-blocked",
             )
             self.assertFalse((target / ".hive").exists())
-        self.assertFalse((user_root / ".hive/runtime").exists())
 
     def test_source_uses_explicit_global_threshold_without_source_runtime(self) -> None:
         user_root = self.work_root / "source-user"

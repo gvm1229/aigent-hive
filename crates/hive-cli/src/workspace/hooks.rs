@@ -3,17 +3,22 @@
 //! - `session-start`: rule 1 context, rule 2 question or reminder, and a listing of the folder.
 //! - `pre-tool` (`Write|Edit|NotebookEdit|Bash|PowerShell`): rule 1 refuses a new item directly
 //!   under home, including one a shell command would create (OV170-087).
+//! - `answer` (`PostToolUse` of `AskUserQuestion`): the user's answer to Hive's own rule 2 question
+//!   is saved here, because a sandboxed agent shell cannot write it (OV170-319).
 //! - `stop`: new items since session start are reported once so the agent asks the user.
 //! - `session-end`: the listing is removed.
 //!
 //! Hooks never fail a session: every error prints nothing and exits 0. Nothing is moved or
 //! deleted except this session's own listing. `HIVE_WORKSPACE_GUARD=off` turns them off.
 
-use super::{exclude_workspace_in_git, parse, read_choices, write_user_file, WorkspaceHookHost};
+use super::{
+    answer, exclude_workspace_in_git, parse, read_choices, write_user_file, WorkspaceHookHost,
+};
 use crate::user_setup::SelectedHost;
 use hive_core::workspace::{
     decide, home_write_verdict, is_user_home_session, local_today, reportable_new_items,
-    top_level_names, workspace_dir, Decision, FolderChoice, WriteVerdict, WORKSPACE_DIR,
+    same_folder, top_level_names, workspace_dir, Decision, FolderChoice, WriteVerdict,
+    WORKSPACE_DIR,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -83,7 +88,7 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
                 | "multi_replace_file_content"
         )
     );
-    let today = if event != "pre-tool" || writes {
+    let today = if writes || !matches!(event.as_str(), "pre-tool" | "answer") {
         local_today()
     } else {
         String::new()
@@ -93,6 +98,7 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
             session_start(&input, &options.user_root, &today)
         }
         (WorkspaceHookHost::Claude, "pre-tool") => pre_tool(&input, &options.user_root, &today),
+        (WorkspaceHookHost::Claude, "answer") => answer::answer(&input, &options.user_root),
         (WorkspaceHookHost::Claude, "stop") => stop(&input, &options.user_root, &today),
         (WorkspaceHookHost::Claude, "session-end") => {
             session_end(&input, &options.user_root);
@@ -122,15 +128,19 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
 /// Folder listing kept from session start to session end (OV170-049).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SessionRecord {
+pub(super) struct SessionRecord {
     schema_version: u32,
     /// Folder whose direct items are compared.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     /// `home`, `workspace` or `pending` (rule 2 without an answer yet).
     rule: String,
     baseline: BTreeSet<String>,
     #[serde(default)]
     notified: BTreeSet<String>,
+    /// The user's answer in this session that Hive could not save (OV170-319): follow it and do
+    /// not ask again. Written only then, so other records stay readable by an older Hive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unsaved_answer: Option<FolderChoice>,
 }
 
 fn session_id(input: &Value) -> Option<&str> {
@@ -163,7 +173,19 @@ fn save_record(user_root: &Path, id: &str, record: &SessionRecord) -> Option<Pat
     write_user_file(user_root, &record_relative(id), &bytes).ok()
 }
 
-fn hook_context(event: &str, text: &str) -> Value {
+/// This session's record while its folder still waits for a rule 2 answer.
+pub(super) fn pending_record(input: &Value, user_root: &Path) -> Option<SessionRecord> {
+    read_record(user_root, session_id(input)?).filter(|record| record.rule == "pending")
+}
+
+/// Best effort: a record that cannot be written changes nothing for the user.
+pub(super) fn store_record(input: &Value, user_root: &Path, record: &SessionRecord) {
+    if let Some(id) = session_id(input) {
+        let _ = save_record(user_root, id, record);
+    }
+}
+
+pub(super) fn hook_context(event: &str, text: &str) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}})
 }
 
@@ -185,8 +207,17 @@ fn backup_text(user_root: &Path) -> String {
     )
 }
 
-fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<String> {
+fn session_start_text(
+    input: &Value,
+    user_root: &Path,
+    today: &str,
+    host: WorkspaceHookHost,
+) -> Option<String> {
     let cwd = cwd(input)?;
+    // A compaction starts the same session again; an answer Hive could not save still counts.
+    let unsaved_answer = pending_record(input, user_root)
+        .filter(|record| same_folder(&record.folder, &cwd))
+        .and_then(|record| record.unsaved_answer);
     let choices = read_choices(user_root).unwrap_or_default();
     let decision = decide(&cwd, user_root, &choices);
     let (rule, text) = match &decision {
@@ -212,10 +243,11 @@ fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<St
         }
         Decision::Ask { folder } => (
             "pending",
-            format!(
-                "Hive session workspace, rule 2: {folder} has no saved answer. Before you create the first file in this folder, ask the user once whether to use a dedicated workspace folder `{workspace}` or to work in the folder directly; if the user says the folder is a project, that is `project`. Save the answer with `hive workspace set --target \"{folder}\" workspace|direct|project` so Hive never asks again for this folder. During autonomous-workflow with no answer, continue as `direct` and add the question to the final list.",
-                folder = folder.display(),
-                workspace = folder.join(WORKSPACE_DIR).display(),
+            answer::ask_text(
+                folder,
+                unsaved_answer,
+                host == WorkspaceHookHost::Claude,
+                crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko,
             ),
         ),
         _ => return None,
@@ -227,6 +259,7 @@ fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<St
             rule: rule.to_owned(),
             baseline,
             notified: BTreeSet::new(),
+            unsaved_answer: unsaved_answer.filter(|_| rule == "pending"),
         };
         let _ = save_record(user_root, id, &record);
     }
@@ -236,7 +269,7 @@ fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<St
 /// Session start: rule 1 context, rule 2 question or reminder, and the folder listing.
 pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Option<Value> {
     let text = with_monitor_line(
-        session_start_text(input, user_root, today),
+        session_start_text(input, user_root, today, WorkspaceHookHost::Claude),
         input,
         user_root,
     );
@@ -282,7 +315,12 @@ fn joined(text: Option<String>, line: Option<String>) -> Option<String> {
 /// `.hive/` project gets it from the project-sync hook.
 fn usage_advice_line(input: &Value, user_root: &Path, host: SelectedHost) -> Option<String> {
     cwd(input).filter(|cwd| crate::project_upgrade::project_root(cwd).is_none())?;
-    crate::usage_tools::session_start_line(user_root, host, crate::usage_tools::now())
+    crate::usage_tools::session_start_line(
+        user_root,
+        host,
+        session_id(input),
+        crate::usage_tools::now(),
+    )
 }
 
 pub(crate) fn antigravity_session_start(
@@ -291,7 +329,7 @@ pub(crate) fn antigravity_session_start(
     today: &str,
 ) -> Option<Value> {
     let text = with_monitor_line(
-        session_start_text(input, user_root, today),
+        session_start_text(input, user_root, today, WorkspaceHookHost::Antigravity),
         input,
         user_root,
     );

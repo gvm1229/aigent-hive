@@ -25,15 +25,19 @@ pub(super) fn crossing(
         return None;
     }
     let now = sampled_at.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let mut readings = [
-        read_claude_capture(target, binding, sampled_at, true).ok(),
-        relay::read_recorded(target, binding, sampled_at, true)
-            .ok()
-            .flatten(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
+    let store = super::session_store(config.session_store.as_deref(), binding);
+    let mut readings = std::iter::once((target, binding))
+        .chain(store.as_ref().map(|(store, binding)| (store, binding)))
+        .flat_map(|(target, binding)| {
+            [
+                read_claude_capture(target, binding, sampled_at, true).ok(),
+                relay::read_recorded(target, binding, sampled_at, true)
+                    .ok()
+                    .flatten(),
+            ]
+        })
+        .flatten()
+        .collect::<Vec<_>>();
     // The newest reading speaks for each window it has; an older one cannot contradict it.
     readings.sort_by_key(|reading| std::cmp::Reverse(reading.measured_at));
     let newest = readings.first()?.clone();

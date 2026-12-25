@@ -1,4 +1,6 @@
-use std::{fs, process::Command};
+mod support;
+
+use std::fs;
 
 fn secure_tempdir() -> tempfile::TempDir {
     let root = fs::canonicalize(std::env::temp_dir()).expect("canonical temporary root");
@@ -14,7 +16,7 @@ fn run(arguments: &[&str], language: &str) -> std::process::Output {
         format!("interface_language: {language}\n"),
     )
     .unwrap();
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(arguments)
         .env("USERPROFILE", root.path())
         .env("HOME", root.path())
@@ -109,6 +111,8 @@ fn doctor_and_target_are_readable_and_accept_json_output() {
             // Release and install workflows match this exact line.
             let identity = format!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
             assert_eq!(lines.next(), Some(identity.as_str()));
+            // Only a build that was not published adds this line.
+            assert!(lines.next().unwrap().starts_with("공개되지 않은"));
         }
         let first = lines.next().unwrap_or("");
         assert!(
@@ -220,7 +224,7 @@ usage_monitor:
         .unwrap();
         let target = root.path().join("project");
         fs::create_dir_all(&target).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_hive"))
+        let output = support::hive()
             .args([
                 "setup",
                 "--target",
@@ -289,7 +293,7 @@ fn every_family_reads_as_plain_text_in_both_languages() {
         .map(|args| args.into_iter().map(str::to_owned).collect())
         .collect();
         for arguments in commands {
-            let output = Command::new(env!("CARGO_BIN_EXE_hive"))
+            let output = support::hive()
                 .args(&arguments)
                 .env("USERPROFILE", home.path())
                 .env("HOME", home.path())
@@ -334,7 +338,7 @@ fn every_family_reads_as_plain_text_in_both_languages() {
 }
 
 fn run_in(home: &std::path::Path, arguments: &[String]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_hive"))
+    support::hive()
         .args(arguments)
         .env("USERPROFILE", home)
         .env("HOME", home)
