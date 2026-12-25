@@ -175,7 +175,11 @@ fn words(action: &str) -> Option<&'static Words> {
     Some(match action {
         "RememberKnowledge" => &KNOWLEDGE,
         "RegisterDiscordUser" => &SETTING,
-        "ConnectCloudKnowledge" | "SyncCloudKnowledge" | "DisconnectCloudKnowledge" => &CLOUD,
+        "ConnectCloudKnowledge"
+        | "SyncCloudKnowledge"
+        | "ResolveCloudConflict"
+        | "SetCloudAutoSync"
+        | "DisconnectCloudKnowledge" => &CLOUD,
         "PruneStorage" => &PRUNE,
         "SyncProjectHarness" => &SYNC,
         "RegisterProject" => &CATALOG,
