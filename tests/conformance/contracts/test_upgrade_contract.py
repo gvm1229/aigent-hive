@@ -1117,9 +1117,6 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
 # decisions, not passes: docs/research/overhaul/OV170-088.md chapter 9 lists them.
 DAMAGE_STILL_STOPS = {
     ".hive/install/user-projection.json": "ownership proof of the user projection",
-    ".hive/index/rag-dirty.json": "its presence means an interrupted knowledge write; the index fails closed",
-    ".hive/index/rag-generation.json": "bound to the index trust record; the index fails closed",
-    ".hive/index/.knowledge.lock": "an unknown lock marker is never assumed stale",
     ".hive/marketplaces/": "a changed plugin copy counts as an edit of a managed file; that host is not updated",
 }
 DAMAGE_KINDS = {
@@ -1162,7 +1159,9 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
         targets = self.derived_targets(root)
         for required in (".hive/config/user-active-skills.yml", ".hive/config/user-setup-progress.yml",
                          PROGRESS, ".hive/migrations/0.17.0.done", ".hive/install/host-packages.json",
-                         ".hive/install/codex.json", ".hive/install/claude.json"):
+                         ".hive/install/codex.json", ".hive/install/claude.json",
+                         ".hive/index/rag-dirty.json", ".hive/index/rag-generation.json",
+                         ".hive/index/.knowledge.lock"):
             self.assertIn(required, targets)
         self.assertGreaterEqual(len(targets), 40, targets)
         complete = ["__complete-user-update", "--user-root", "{user_root}", "--interaction",

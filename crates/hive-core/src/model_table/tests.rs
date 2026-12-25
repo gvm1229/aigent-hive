@@ -736,6 +736,7 @@ fn ask<'a>(host: &'a str, role: &'a str, difficulty: Option<&'a str>) -> Request
         role,
         difficulty,
         session_model: None,
+        pre_stable_review: false,
     }
 }
 
@@ -933,11 +934,11 @@ efforts = ["low", "medium", "high"]
 fn inheriting_a_model_outside_the_policy_is_refused() {
     let table = table();
     let (_h, _t, policy) = roster(
-        "[model_policy.claude]\nforbidden = [\"test-one\"]\nmax_tier = 2\n",
+        "[model_policy.claude]\nforbidden = [\"test-three\"]\nmax_tier = 2\n",
         "",
     );
     let mut request = ask("claude", "worker", None);
-    request.session_model = Some("one");
+    request.session_model = Some("three");
     assert_eq!(
         select(Some(&table), &policy, request).unwrap_err().code,
         "hive.model-inherit-refused"
@@ -950,6 +951,79 @@ fn inheriting_a_model_outside_the_policy_is_refused() {
         select(Some(&table), &policy, request).unwrap_err().code,
         "hive.model-inherit-refused"
     );
+}
+
+/// OV170-312: only the commanding session, and the one pre-stable review, inherit tier 1,
+/// judged by the table's tier number on every host.
+#[test]
+fn only_the_commanding_session_inherits_a_tier_1_model() {
+    let text = table_text(3, "mt-test-a", "2027-04-15")
+        + r#"
+[hosts.codex]
+provider = "vendor-b"
+spawn_id = "model"
+
+[[hosts.codex.models]]
+tier = 1
+name = "Test Sun"
+model = "test-sun"
+efforts = ["medium", "high"]
+
+[[hosts.codex.models]]
+tier = 2
+name = "Test Moon"
+model = "test-moon"
+efforts = ["medium", "high"]
+
+[[hosts.antigravity.models]]
+tier = 1
+name = "Test Carbon"
+model = "test-carbon"
+efforts = ["low", "medium", "high"]
+"#;
+    let table = ModelTable::parse(text.as_bytes()).unwrap();
+    let (_h, _t, plain) = roster("", "");
+    let inherit = |host, role, session, pre_stable_review| {
+        let mut request = ask(host, role, None);
+        request.session_model = Some(session);
+        request.pre_stable_review = pre_stable_review;
+        select(Some(&table), &plain, request)
+    };
+    for (host, session, below) in [
+        ("claude", "test-one", "test-two"),
+        ("claude", "one", "test-two"),
+        ("claude", "Test-One[1m]", "test-two"),
+        ("codex", "test-sun", "test-moon"),
+        ("antigravity", "test-carbon", "test-neon"),
+        ("antigravity", "test-carbon-high", "test-neon"),
+    ] {
+        for role in ["worker", "advisor"] {
+            let refusal = inherit(host, role, session, false).unwrap_err();
+            assert_eq!(
+                refusal.code, "hive.model-inherit-top-tier",
+                "{host} {session}"
+            );
+            assert!(
+                refusal
+                    .message
+                    .contains(&format!("use {below} (tier 2) instead")),
+                "{}",
+                refusal.message
+            );
+        }
+        assert_eq!(
+            inherit(host, "orchestrator", session, false)
+                .unwrap()
+                .tier
+                .unwrap()
+                .value,
+            1
+        );
+        inherit(host, "advisor", session, true).unwrap();
+        // The review flag never helps a worker.
+        inherit(host, "worker", session, true).unwrap_err();
+    }
+    inherit("claude", "worker", "two", false).unwrap();
 }
 
 #[test]

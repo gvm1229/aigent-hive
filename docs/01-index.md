@@ -400,4 +400,6 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 - [OV150-010](research/overhaul/OV150-010.md)
 - [OV170 test.29 — 게시와 이 PC 설치 기록](research/overhaul/OV170-test29-local.md)
 - [OV170 test.29 — 설치 뒤 실제 확인](research/overhaul/OV170-test29-session-checks.md)
+- [OV170 test.29 — 앱 세션 P1과 Mac 확인](research/overhaul/OV170-test29-app-mac.md)
+- [OV170 test.29 — 앱 세션 P2와 이 PC의 설치 상태](research/overhaul/OV170-test29-probe-p2.md)
 - [0.15.0 개발 초안](releases/0.15.0.md)

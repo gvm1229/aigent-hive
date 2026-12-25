@@ -676,11 +676,15 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 (models, "Right after a start [check the model](references/worker-sessions.md#models). Tier 1: stop "
                          "it at once, move its task to tier 2 or lower. Unreadable: tell the user, give it no new "
                          "work."),
-                (models, "inherit the session model only if `--session-model` passes with tier 2 or lower"),
+                (models, "inherit the session model only if `--session-model` answers with tier 2 or lower (it refuses "
+                         "tier 1)"),
                 (details, "one retry a tier up with `--hard`, but never on tier 1. A task that already ran on tier 2 "
                           "gets that retry on tier 2."),
-                (details, "exit code 0 alone is not enough. On tier 1, or when the inherited model is unknown, start "
-                          "nothing by that route."),
+                (details, "The command refuses tier 1 for every role but `orchestrator` "
+                          "(`hive.model-inherit-top-tier`) and names what to use instead, and `claim --model` refuses "
+                          "it too (`hive.slot-model-top-tier`). An answer without `tier` means the inherited model is "
+                          "unknown: start nothing by that route. Only the pre-stable review adds "
+                          "`--pre-stable-review` to `--role advisor`."),
                 (details, "## Usage answers"),
             ):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):

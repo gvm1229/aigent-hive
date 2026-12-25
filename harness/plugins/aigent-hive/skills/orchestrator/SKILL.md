@@ -49,7 +49,7 @@ count above zero goes first, bold, with reasons. If nothing needs the user, send
   <project> --user-root <home> --output json`; pass its model and effort at launch. Never name a
   model in a brief or pick one missing from the answer or host list. A refusal launches nothing for
   that role. No command or model parameter: inherit the session model only if `--session-model`
-  passes with tier 2 or lower; report "no model table".
+  answers with tier 2 or lower (it refuses tier 1); report "no model table".
 ## 4. Brief
 Task ID, goal, file scope, size (files, check time), done criteria, check commands, slot ticket or
 ledger generation, "open the PR, report once, then stop", "you are a worker; launch no workers", and
