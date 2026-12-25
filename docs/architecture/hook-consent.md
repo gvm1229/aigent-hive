@@ -188,6 +188,19 @@ Hook 금지 기능:
 - 근거: 사용자 폴더 아래 작업 결과 누적 문제와 유지관리자 결정([0.17.0 세션 작업 폴더](../plans/active/0.17.0-home-workspace.md))
 - 계약 시험: 훅 명령 4개와 `PreToolUse` 대상 도구 고정, 이동·폴더 삭제 코드 0건
 
+명시 예외(0.17.0, OV170-319): Claude 플러그인 선언의 작업 폴더 답 저장 훅 1개(`PostToolUse` 대상 `AskUserQuestion`).
+
+- 동작: `hive workspace hook answer`. 세션 시작 훅이 준 질문 문장과 선택지 세 개가 그대로일 때만 사용자가 고른 답을 `~/.hive/config/folder-workspaces.toml`에 저장하고, 다시 읽은 결과를 `additionalContext`로 전달
+- 이유: 샌드박스가 켜진 에이전트 셸은 `~/.hive`에 쓸 수 없어 세션마다 같은 질문 반복. 샌드박스 예외와 권한 허용 목록 추가 0건
+- 읽는 값: 훅 입력의 세션 ID, 질문과 선택지, 도구 결과의 답. 다른 질문과 답의 저장 0건
+- 쓰기: 위 설정 파일, `workspace`를 고른 Git 저장소의 `.git/info/exclude` 한 줄. 저장 실패 때는 세션 기록에 고른 답만 추가
+- 금지 유지: 차단·거부·입력과 결과 변경, 뜻을 추측하는 분류, Skill 실행, 다른 에이전트 CLI 호출
+- 실패: 종료 코드 0. 사용자 터미널용 한 줄 명령을 한 번 안내, 그 세션의 재질문 없음
+- 동의: 기본 활성. `HIVE_WORKSPACE_GUARD=off` 또는 플러그인 비활성화로 끄기
+- Codex·Antigravity: 훅 등록 없음. 에이전트가 `hive workspace set`을 한 번 실행
+- 근거: [OV170-319](../research/overhaul/OV170-319.md)
+- 계약 시험: 훅 명령과 대상 고정, 도구 입력의 답을 읽는 코드 0건
+
 명시 예외(0.17.0, OV170-076 S16): Claude 플러그인 선언의 규칙 상기 훅 2개(`PreToolUse` 대상 `AskUserQuestion`, `SessionStart` 대상 `startup|compact`).
 
 - 동작: `hive knowledge rule-reminder`. 질문 도구 호출 때와 압축 뒤 세션 시작 때 승인 경계·자기완결 질문 한 줄과 고정 규칙을 `additionalContext`로 추가. 압축 뒤에는 저장된 응답 언어 줄이 맨 앞(OV170-242)
