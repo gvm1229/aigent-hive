@@ -12,7 +12,7 @@
     {
       "name": "overclock",
       "source_type": "built-in",
-      "content_digest": "sha256:c84fbc0267a36e4740f0b197830c909e39f601f10904710d20efc6c5cc2f73a3",
+      "content_digest": "sha256:002aa386ad8382f6a6e2231f1f520444c9af4802b19cfb3dcb683a6a2162c320",
       "side_effect_class": "project-write",
       "capabilities": ["filesystem-read", "filesystem-write", "run-state", "shell"],
       "consent_digest": null,
