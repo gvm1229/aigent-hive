@@ -37,6 +37,7 @@ EXPECTED_ACTIONS = {
     "ConfigurePolicyHooks",
     "ReviewPolicyCandidate",
     "UnknownAction",
+    "ProtectRealUserFolder",
     "SetupHarness",
     "SetupHiveUser",
     "DescribeHiveUserSetup",
