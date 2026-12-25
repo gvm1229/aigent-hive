@@ -154,6 +154,11 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
+    /// What earlier installs and published releases prove, without this program's own files.
+    pub(super) fn of_installs(root: &Dir, host: UserHost) -> Self {
+        Self::collect(root, host, BTreeMap::new())
+    }
+
     fn collect(root: &Dir, host: UserHost, shipped: BTreeMap<String, UserOwnershipEntry>) -> Self {
         let mut installed = BTreeMap::<String, Vec<String>>::new();
         let folder = format!(".hive/backups/user-install/{}", host.as_str());

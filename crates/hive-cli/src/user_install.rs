@@ -1364,6 +1364,17 @@ pub(crate) fn apply_configured_host(
     config: &crate::user_setup::UserSetupConfig,
     resolved_skills: &[String],
 ) -> Result<ActionResult, String> {
+    // The host drops its own plugin copy below, with any change the user made there.
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            let host = match selected_host {
+                crate::user_setup::SelectedHost::Codex => UserHost::Codex,
+                crate::user_setup::SelectedHost::Claude => UserHost::Claude,
+                crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
+            };
+            user_edits::host_copies::keep(&root, host)
+        })
+        .map_err(|error| error.message().to_owned())?;
     configured_host(
         user_root,
         selected_host,
@@ -7408,7 +7419,7 @@ fn end_interrupted_replacement(
         return Ok((false, None));
     }
     let recovered = record_recovery::heal_interrupted(user_root, arguments.host)?;
-    user_edits::settle_host(root, arguments.host)?;
+    user_edits::settle_host(root, arguments.host, true)?;
     Ok((true, recovered))
 }
 
@@ -7418,7 +7429,7 @@ fn settle_interrupted_files(arguments: &UserArguments) -> Result<(), InstallErro
     let (user_root, root) = (&arguments.user_root, &arguments.root_cap);
     claim_recovery::settle(user_root, root, arguments.host)?;
     record_recovery::heal_interrupted(user_root, arguments.host)?;
-    user_edits::settle_host(root, arguments.host)
+    user_edits::settle_host(root, arguments.host, true)
 }
 
 fn interrupted_install_settled(arguments: &UserArguments) -> ActionResult {
@@ -15271,6 +15282,7 @@ mod tests {
         update_every_host(home);
         let relative = "skills/product-update/SKILL.md";
         let stage = home.join(ANTIGRAVITY_STAGE_RELATIVE).join(relative);
+        let original = fs::read(&stage).expect("loaded copy");
         let edited = append(&stage, "my line");
         let root = open_user_root(home).expect("root");
         user_edits::settle(home, &root).expect("settle");
@@ -15282,6 +15294,239 @@ mod tests {
         );
         // Hive ships the same content as before, so nothing waits.
         assert_eq!(user_edits::report(&root), None);
+        // Hive's own content put back in the copy ends the change in both places.
+        fs::write(&stage, &original).expect("reverted");
+        user_edits::settle(home, &root).expect("settle");
+        update_every_host(home);
+        for file in [
+            stage,
+            home.join(plugin_file(UserHost::Antigravity, relative)),
+        ] {
+            assert_eq!(fs::read(file).expect("Hive's file"), original);
+        }
+    }
+
+    /// What Claude Code and Codex do when Hive registers its plugin: drop their copy of that
+    /// version and copy the plugin folder again. Returns the copy.
+    fn host_copies_plugin(home: &Path, host: UserHost, version: &str) -> PathBuf {
+        fn copy(from: &Path, to: &Path) {
+            fs::create_dir_all(to).expect("copy folder");
+            for entry in fs::read_dir(from).expect("plugin folder") {
+                let entry = entry.expect("entry");
+                let target = to.join(entry.file_name());
+                if entry.path().is_dir() {
+                    copy(&entry.path(), &target);
+                } else {
+                    fs::copy(entry.path(), target).expect("copy file");
+                }
+            }
+        }
+        let cache = home.join(format!(
+            ".{}/plugins/cache/aigent-hive/aigent-hive/{version}",
+            host.as_str()
+        ));
+        if cache.exists() {
+            fs::remove_dir_all(&cache).expect("old copy");
+        }
+        copy(&home.join(plugin_file(host, "")), &cache);
+        cache
+    }
+
+    const CACHE_HOSTS: [UserHost; 2] = [UserHost::Codex, UserHost::Claude];
+
+    /// OV170-315: Claude Code and Codex load their own copy, so a user changes that one. The
+    /// update puts the change into the plugin folder, and the host's next copy holds it.
+    #[test]
+    fn an_update_keeps_a_change_made_in_the_copy_a_host_loads() {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let relative = PRODUCT_UPDATE;
+        let untouched = "skills/user-setup/SKILL.md";
+        let caches = CACHE_HOSTS.map(|host| host_copies_plugin(home, host, "0.16.1"));
+        let edited = [0, 1].map(|index| append(&caches[index].join(relative), "my line"));
+        let root = open_user_root(home).expect("root");
+        let before = CACHE_HOSTS.map(|host| {
+            let record = fs::read(record_path(home, host)).expect("record");
+            let skill = fs::read(home.join(plugin_file(host, relative))).expect("source");
+            (record, skill)
+        });
+        user_edits::settle(home, &root).expect("settle");
+        let listed = user_edits::report(&root).expect("listed");
+        // A run that stopped after listing the change, before the plugin folder held it.
+        for (host, (record, skill)) in CACHE_HOSTS.iter().zip(&before) {
+            fs::write(record_path(home, *host), record).expect("old record");
+            fs::write(home.join(plugin_file(*host, relative)), skill).expect("old source");
+        }
+        user_edits::settle(home, &root).expect("settle again");
+        assert_eq!(user_edits::report(&root), Some(listed));
+
+        for _ in 0..2 {
+            update_every_host(home);
+            for (host, bytes) in CACHE_HOSTS.iter().zip(&edited) {
+                let current = host_copies_plugin(home, *host, env!("CARGO_PKG_VERSION"));
+                assert_eq!(&fs::read(current.join(relative)).expect("kept"), bytes);
+                assert_ne!(
+                    fs::read(current.join(untouched)).expect("updated"),
+                    fs::read(home.join(format!(
+                        ".{}/plugins/cache/aigent-hive/aigent-hive/0.16.1/{untouched}",
+                        host.as_str()
+                    )))
+                    .expect("old copy")
+                );
+                assert_eq!(&fs::read(copy_of(home, bytes)).expect("saved"), bytes);
+            }
+            let listed = user_edits::report(&root).expect("waits to be merged");
+            assert_eq!(
+                (&listed["count"], &listed["replaced"]),
+                (&json!(2), &json!(0))
+            );
+            user_edits::settle(home, &root).expect("settle after the update");
+        }
+    }
+
+    /// OV170-315: a session start saves the change while Hive's content is the same, so the
+    /// host's own reinstall keeps it and nothing waits to be merged.
+    #[test]
+    fn a_session_start_saves_a_change_in_the_copy_a_host_loads() {
+        for host in CACHE_HOSTS {
+            let temporary = tempdir().expect("tempdir");
+            let home = temporary.path();
+            write_operational_setup(home, &[host.as_str()]);
+            let runner = StatefulHostRunner::new(home, HostSabotage::None);
+            let apply = |operation| {
+                execute(operation, &args(home, host, UserMode::Apply), &runner).expect("apply")
+            };
+            apply(UserOperation::Install);
+            let root = open_user_root(home).expect("root");
+            let version = env!("CARGO_PKG_VERSION");
+            let cache = host_copies_plugin(home, host, version);
+            let record = fs::read(record_path(home, host)).expect("record");
+            user_edits::host_copies::keep_at_session_start(home);
+            assert_eq!(
+                fs::read(record_path(home, host)).expect("record"),
+                record,
+                "an unchanged copy writes nothing"
+            );
+            for line in ["first", "second"] {
+                let edited = append(&cache.join(PRODUCT_UPDATE), line);
+                user_edits::host_copies::keep_at_session_start(home);
+                assert_eq!(user_edits::report(&root), None);
+                host_copies_plugin(home, host, version);
+                assert_eq!(fs::read(cache.join(PRODUCT_UPDATE)).expect("kept"), edited);
+                apply(UserOperation::Update);
+                assert_eq!(user_edits::report(&root), None);
+            }
+            // A manifest the host could not load from the plugin folder waits for an install.
+            let manifest = plugin_file(host, ".codex-plugin/plugin.json");
+            let source = fs::read(home.join(&manifest)).expect("manifest");
+            fs::write(cache.join(".codex-plugin/plugin.json"), b"{ broken").expect("break");
+            user_edits::host_copies::keep_at_session_start(home);
+            assert_eq!(fs::read(home.join(&manifest)).expect("manifest"), source);
+        }
+    }
+
+    /// OV170-315: a copy that is only old is not a change, and never undoes a newer one.
+    #[test]
+    fn an_old_host_copy_is_not_a_change() {
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        for host in CACHE_HOSTS {
+            host_copies_plugin(home, host, "0.16.1");
+        }
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("settle");
+        assert_eq!(user_edits::report(&root), None);
+        update_every_host(home);
+        user_edits::settle(home, &root).expect("only old copies");
+        assert_eq!(user_edits::report(&root), None);
+
+        // The host did not copy again after either change of the plugin folder.
+        let skill = home.join(plugin_file(UserHost::Claude, PRODUCT_UPDATE));
+        host_copies_plugin(home, UserHost::Claude, env!("CARGO_PKG_VERSION"));
+        for line in ["first", "second"] {
+            let edited = append(&skill, line);
+            for _ in 0..2 {
+                user_edits::settle(home, &root).expect("settle");
+                assert_eq!(fs::read(&skill).expect("newest change"), edited);
+            }
+            if line == "first" {
+                host_copies_plugin(home, UserHost::Claude, env!("CARGO_PKG_VERSION"));
+            }
+        }
+    }
+
+    /// OV170-315: the plugin folder and the host's copy were changed differently. Neither is
+    /// dropped: the agent gets both, and one decision settles them.
+    #[test]
+    fn two_different_changes_of_one_file_both_wait() {
+        use user_edits::repair;
+        let temporary = installed_0_16_1_everywhere();
+        let home = temporary.path();
+        let hosts = [UserHost::Codex, UserHost::Claude, UserHost::Antigravity];
+        update_every_host(home);
+        let mut second = Vec::new();
+        for host in hosts {
+            let copy = if host == UserHost::Antigravity {
+                home.join(ANTIGRAVITY_STAGE_RELATIVE)
+            } else {
+                host_copies_plugin(home, host, env!("CARGO_PKG_VERSION"))
+            };
+            append(&home.join(plugin_file(host, PRODUCT_UPDATE)), "one");
+            second.push(append(&copy.join(PRODUCT_UPDATE), "two"));
+        }
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("settle");
+        update_every_host(home);
+        user_edits::settle(home, &root).expect("settle again");
+        assert_eq!(user_edits::report(&root).expect("waiting")["count"], 3);
+
+        let inspection = repair::inspect(home).expect("inspection");
+        let data = repair::materials(&inspection)
+            .expect("materials")
+            .data
+            .expect("data");
+        let mut decisions = Vec::new();
+        for file in data["files"].as_array().expect("files") {
+            let also = file["also"].as_array().expect("also");
+            assert_eq!(also.len(), 1);
+            let bytes = fs::read(home.join(also[0]["file"].as_str().unwrap())).expect("copy");
+            assert!(second.contains(&bytes));
+            let mut merged = String::from_utf8(bytes).expect("text");
+            merged.push_str("one\n");
+            decisions.push(json!({"path": file["path"], "take": "merged", "content": merged}));
+        }
+        let decisions = serde_json::from_value::<repair::Decisions>(
+            json!({"repair_id": data["repair_id"], "files": decisions}),
+        )
+        .expect("decisions");
+        let done = repair::finish(&inspection, decisions, &|_, host| {
+            let applied = if host == UserHost::Antigravity {
+                execute(
+                    UserOperation::Update,
+                    &args(home, host, UserMode::Apply),
+                    &AntigravityRunner::new(home),
+                )
+            } else {
+                execute(
+                    UserOperation::Update,
+                    &args(home, host, UserMode::Apply),
+                    &StatefulHostRunner::new(home, HostSabotage::None),
+                )
+            };
+            applied
+                .map(|_| ())
+                .map_err(|error| error.message().to_owned())
+        })
+        .expect("finish");
+        assert_eq!(done.code, "hive.update-repaired", "{}", done.message);
+        drop(inspection);
+        user_edits::settle(home, &root).expect("settle after the merge");
+        assert_eq!(user_edits::report(&root), None);
+        for host in hosts {
+            let text = fs::read_to_string(home.join(plugin_file(host, PRODUCT_UPDATE)))
+                .expect("merged Skill");
+            assert!(text.ends_with("two\none\n"), "{host:?}");
+        }
     }
 
     #[test]

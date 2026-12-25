@@ -2158,10 +2158,11 @@ fn usage_monitor_line() -> Option<String> {
 }
 
 /// The hosts the last `hive update` skipped, named at every session start until one refreshes
-/// them (OV170-260).
+/// them (OV170-260). A change in a host's own plugin copy is saved first (OV170-315).
 fn skipped_host_line() -> Option<String> {
     let user_root = crate::user_install::resolve_user_root_path().ok()?;
     let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    crate::user_install::user_edits::host_copies::keep_at_session_start(&user_root);
     crate::user_install::pending_host::notice(&user_root, ko)
 }
 

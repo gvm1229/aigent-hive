@@ -17,6 +17,9 @@
 //! Two kinds of file cannot stay: a host control file whose version or structure the host checks
 //! ([`fits`]), and a file outside the current plugin folder. Hive's version is installed there
 //! and the user's bytes stay in the backup folder, listed the same way.
+//!
+//! A change in the copy a host made for itself counts like a change in the plugin folder
+//! ([`host_copies`], OV170-315).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,6 +30,7 @@ use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub(crate) mod host_copies;
 pub(crate) mod repair;
 
 use crate::user_setup::InterfaceLanguage;
@@ -36,7 +40,7 @@ use super::claim_recovery;
 use super::record_recovery::{self, Recovered};
 use super::{
     file_permissions, has_open_transaction_at, hive_exclusive_entry, installed_unix_mode,
-    inventory_digest, is_managed_ownership, json_line, pending_host,
+    inventory_digest, is_managed_ownership, json_line, lock_user_setup, pending_host,
     permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
     remove_regular_if_exists, selected_host, source_release_digest_from_entries,
     write_atomic_with_permissions, FilePermissions, InstallError, PlannedFile, UserHost,
@@ -77,6 +81,26 @@ struct Edit {
     waiting: bool,
     /// The installed file holds the user's version.
     in_place: bool,
+    /// Versions the user made in the host's own copy while the installed file was changed
+    /// differently. They wait to be merged too (OV170-315).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<String>,
+    /// Versions that a newer change or a merge replaced. A host's copy may still hold one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<String>,
+}
+
+impl Edit {
+    /// Puts another version in the place of the user's current one.
+    fn replace_version(&mut self, digest: String) {
+        if self.edited_digest == digest {
+            return;
+        }
+        self.earlier.retain(|known| *known != digest);
+        self.others.retain(|known| *known != digest);
+        self.earlier
+            .push(std::mem::replace(&mut self.edited_digest, digest));
+    }
 }
 
 /// How one changed file fits the file set Hive just built.
@@ -279,9 +303,10 @@ pub(super) fn record_installed(
             .as_deref()
             .map_or_else(|| DROPPED.to_owned(), sha256_digest);
         edit.in_place = seen.in_place;
-        edit.waiting = !seen.deselected && (!seen.in_place || shipped != edit.original_digest);
+        edit.waiting = !seen.deselected
+            && (!seen.in_place || shipped != edit.original_digest || !edit.others.is_empty());
         // Hive ships exactly the user's version now: nothing differs any more.
-        shipped != edit.edited_digest
+        shipped != edit.edited_digest || (edit.waiting && !edit.others.is_empty())
     });
     if ledger == before {
         return Ok(());
@@ -483,8 +508,8 @@ fn stage_path(root: &Dir, entry: &UserOwnershipEntry) -> Option<PathBuf> {
     Some(stage.join(relative))
 }
 
-/// Changes the user made in the copy Antigravity loads, for files whose source is unchanged.
-fn stage_edits(
+/// Files that only Antigravity's copy lost: the unchanged source file is put back there.
+fn lost_in_stage(
     root: &Dir,
     manifest: &UserOwnershipManifest,
     known: &[(UserOwnershipEntry, Drift)],
@@ -494,37 +519,19 @@ fn stage_edits(
     }
     let mut found = Vec::new();
     for entry in &manifest.entries {
-        if !is_managed_ownership(&entry.ownership) || !hive_exclusive_entry(manifest.host, entry) {
+        if !is_managed_ownership(&entry.ownership)
+            || !hive_exclusive_entry(manifest.host, entry)
+            || known.iter().any(|(seen, _)| seen.path == entry.path)
+        {
             continue;
         }
         let Some(stage) = stage_path(root, entry) else {
             continue;
         };
-        let bytes = read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)?;
-        if bytes
-            .as_ref()
-            .is_some_and(|bytes| sha256_digest(bytes) == entry.digest)
-        {
-            continue;
+        if read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)?.is_none() {
+            let source = read_optional_regular(root, Path::new(&entry.path), MAX_USER_FILE_BYTES)?;
+            found.push((entry.clone(), Drift::Mode(source.unwrap_or_default())));
         }
-        if known.iter().any(|(seen, _)| seen.path == entry.path) {
-            // Both were changed. The file Hive installs from wins; the other one is copied.
-            if let Some(bytes) = bytes {
-                keep_copy(root, &entry.path, &bytes)?;
-            }
-            continue;
-        }
-        found.push((
-            entry.clone(),
-            match bytes {
-                Some(bytes) => Drift::Edited(bytes),
-                // Only the copy lost it: the unchanged source file is put back there.
-                None => Drift::Mode(
-                    read_optional_regular(root, Path::new(&entry.path), MAX_USER_FILE_BYTES)?
-                        .unwrap_or_default(),
-                ),
-            },
-        ));
     }
     Ok(found)
 }
@@ -537,6 +544,7 @@ fn list_edit(
     host: UserHost,
     entry: &UserOwnershipEntry,
     bytes: &[u8],
+    waiting: bool,
 ) -> Result<(), InstallError> {
     let edited_digest = sha256_digest(bytes);
     // An old second copy of a Skill: the change moves to the plugin folder that replaced it.
@@ -560,7 +568,7 @@ fn list_edit(
         if ledger.files[index].original_digest == edited_digest {
             ledger.files.remove(index);
         } else {
-            ledger.files[index].edited_digest = edited_digest;
+            ledger.files[index].replace_version(edited_digest);
         }
         return Ok(());
     }
@@ -572,21 +580,47 @@ fn list_edit(
         path,
         original_digest: entry.digest.clone(),
         edited_digest,
-        waiting: true,
+        waiting,
         in_place: true,
+        others: Vec::new(),
+        earlier: Vec::new(),
     });
     Ok(())
 }
 
-pub(super) fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError> {
+/// Lists a second version of a file whose own change was listed just before.
+fn list_other(
+    root: &Dir,
+    ledger: &mut Ledger,
+    host: UserHost,
+    entry: &UserOwnershipEntry,
+    bytes: &[u8],
+) -> Result<(), InstallError> {
+    keep_copy(root, &entry.path, bytes)?;
+    let digest = sha256_digest(bytes);
+    if let Some(edit) = ledger
+        .files
+        .iter_mut()
+        .find(|edit| edit.host == host && edit.path == entry.path)
+        .filter(|edit| !host_copies::listed(edit, &digest))
+    {
+        edit.others.push(digest);
+        edit.waiting = true;
+    }
+    Ok(())
+}
+
+/// `updating`: Hive is about to install its own files, so a new change may wait to be merged.
+pub(super) fn settle_host(root: &Dir, host: UserHost, updating: bool) -> Result<(), InstallError> {
     let relative = manifest_relative(host);
     // A record that stayed unreadable is reported by the installer itself.
     let Ok(Some(mut manifest)) = read_installed_manifest(root, &relative, host) else {
         return Ok(());
     };
     let mut found = drifted(root, &manifest)?;
-    let staged = stage_edits(root, &manifest, &found)?;
-    found.extend(staged);
+    let second = host_copies::add_changes(root, &manifest, &load(root), &mut found)?;
+    let lost = lost_in_stage(root, &manifest, &found)?;
+    found.extend(lost);
     if found.is_empty() {
         return Ok(());
     }
@@ -598,7 +632,7 @@ pub(super) fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError
     for (entry, drift) in found {
         let bytes = match drift {
             Drift::Edited(bytes) => {
-                list_edit(root, &mut ledger, host, &entry, &bytes)?;
+                list_edit(root, &mut ledger, host, &entry, &bytes, updating)?;
                 Some(bytes)
             }
             Drift::Mode(bytes) => Some(bytes),
@@ -614,6 +648,9 @@ pub(super) fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError
             }
         };
         settled.push((entry, bytes));
+    }
+    for (entry, bytes) in second {
+        list_other(root, &mut ledger, host, &entry, &bytes)?;
     }
     store(root, &mut ledger)?;
     let mut digests = BTreeMap::new();
@@ -702,7 +739,7 @@ pub(super) fn settle_hosts(
         {
             recovered.extend(record_recovery::heal(user_root, host)?);
         }
-        settle_host(root, host)?;
+        settle_host(root, host, true)?;
     }
     Ok(recovered)
 }
@@ -757,7 +794,7 @@ pub(super) fn list_changes(
     }
     let mut ledger = load(root);
     for (entry, bytes) in changed {
-        list_edit(root, &mut ledger, host, entry, bytes)?;
+        list_edit(root, &mut ledger, host, entry, bytes, true)?;
     }
     store(root, &mut ledger)
 }
