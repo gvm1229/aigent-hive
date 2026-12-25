@@ -81,6 +81,7 @@ class IsolatedHome(unittest.TestCase):
         watch = self.watch()
         (self.real / ".hive/runtime/usage-monitor/state.json").write_text("new reading", encoding="utf-8")
         (self.real / ".claude/projects").mkdir()
+        (self.real / ".hive/install/pending-host-refresh.json").write_text("retry", encoding="utf-8")
         watch.verify()
 
     def test_guarded_restores_the_variables_and_fails_after_a_change(self) -> None:

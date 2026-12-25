@@ -43,6 +43,8 @@ WATCHED = (
     ".codex/AGENTS.md", ".codex/plugins/cache/aigent-hive",
     ".gemini/GEMINI.md", ".gemini/config/plugins/aigent-hive",
 )
+# The installed Hive renews its retry record on ordinary commands; Claude marks old plugin copies.
+ORDINARY = ("pending-host-refresh", "pending-host-refresh.json", ".orphaned_at")
 # Only the names directly inside: a new backup is the trace of an installation.
 LISTED = ("hive-backups",)
 # Only whether the folder exists: a test that creates one on a clean computer is caught.
@@ -113,16 +115,13 @@ def environment(home: Path) -> dict[str, str]:
         "CARGO_HOME": os.environ.get("CARGO_HOME") or str(real / ".cargo"),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or str(real / ".rustup"),
         "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE") or site.getuserbase(),
-        # Git reads its global settings from the home folder; the disposable home has none,
-        # so commits made by tests use a fixed fixture identity instead of the real one.
+        # `enter` writes a fixture identity there. A variable such as `GIT_AUTHOR_NAME` would
+        # also win over the identity that a test sets in its own repository.
         "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
         # The machine-wide Git settings (Git for Windows sets `core.autocrlf`) also stay out,
         # so line ends match the Linux CI runners.
         "GIT_CONFIG_NOSYSTEM": "1",
     })
-    for role in ("AUTHOR", "COMMITTER"):
-        values[f"GIT_{role}_NAME"] = os.environ.get(f"GIT_{role}_NAME", "Hive Fixture")
-        values[f"GIT_{role}_EMAIL"] = os.environ.get(f"GIT_{role}_EMAIL", "fixture@example.invalid")
     if os.name == "nt":
         drive, rest = os.path.splitdrive(str(home))
         values.update({"HOMEDRIVE": drive, "HOMEPATH": rest or "\\"})
@@ -164,7 +163,7 @@ def enter(home: Path, *, fence: Path | None = None,
         assert name in values
     config = home / ".gitconfig"
     if not config.exists():
-        config.write_text("", encoding="utf-8")
+        config.write_text("[user]\n\tname = Hive Fixture\n\temail = fixture@example.invalid\n", encoding="utf-8")
     for name in list(variables):
         if name.upper() in REMOVED or (name.upper() in FOLDERS and name not in FOLDERS):
             del variables[name]
@@ -190,8 +189,9 @@ class Watch:
             path = self.home / relative
             yield path
             if path.is_dir() and not path.is_symlink():
-                for folder, _, files in os.walk(path):
-                    yield from (Path(folder) / name for name in files)
+                for folder, folders, files in os.walk(path):
+                    folders[:] = [name for name in folders if name not in ORDINARY]
+                    yield from (Path(folder) / name for name in files if name not in ORDINARY)
         for relative in LISTED:
             path = self.home / relative
             if path.is_dir():
