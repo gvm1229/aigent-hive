@@ -57,8 +57,11 @@ What you may fix yourself (a few lines in one file) stays as section 2 says.
 - Reason: a start tool that ignored the model gave workers the commander's tier 1 model, and they
   used up much of the usage limit.
 - Start route: use only one that sets the model. Where it takes none and the new session inherits
-  yours, pass your model as `--session-model` and read `tier`: exit code 0 alone is not enough. On
-  tier 1, or when the inherited model is unknown, start nothing by that route.
+  yours, pass your model as `--session-model`. The command refuses tier 1 for every role but
+  `orchestrator` (`hive.model-inherit-top-tier`) and names what to use instead, and `claim --model`
+  refuses it too (`hive.slot-model-top-tier`). An answer without `tier` means the inherited model is
+  unknown: start nothing by that route. Only the pre-stable review adds `--pre-stable-review` to
+  `--role advisor`.
 - Check right after the start, before the worker goes far: read the real model from the host's
   session list or session details, never from what you asked for.
   - Tier 2 or lower: go on.

@@ -21,6 +21,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 include!(concat!(env!("OUT_DIR"), "/model_table_trust_root.rs"));
 
+/// Only for the one review right before a stable release (OV170-312).
+const PRE_STABLE_REVIEW: &str = "--pre-stable-review";
+
 pub(crate) const USAGE: &str = include_str!("roster_models/help.snap");
 
 const NO_ROOT: &str = "this Hive build carries no model table trust root yet (the maintainer has not created the keys); the built-in defaults answer and nothing is fetched";
@@ -133,9 +136,10 @@ pub(crate) fn execute(
     let force = arguments.iter().any(|a| a == "--refresh");
     let rest: Vec<String> = arguments
         .iter()
-        .filter(|a| *a != "--refresh")
+        .filter(|a| *a != "--refresh" && *a != PRE_STABLE_REVIEW)
         .cloned()
         .collect();
+    let pre_stable_review = arguments.iter().any(|a| a == PRE_STABLE_REVIEW);
     let options = parse_options(
         &rest,
         &[
@@ -156,6 +160,11 @@ pub(crate) fn execute(
     let session_model = optional(&options, "--session-model");
     if session_model.is_some() && role.is_none() {
         return Err("--session-model needs --role".to_owned());
+    }
+    if pre_stable_review && (role != Some("advisor") || session_model.is_none()) {
+        return Err(format!(
+            "{PRE_STABLE_REVIEW} needs --role advisor and --session-model"
+        ));
     }
     let roster = Roster::load(Path::new(user), Path::new(target))?;
     let mut notices: Vec<String> = roster.notices.clone();
@@ -202,6 +211,7 @@ pub(crate) fn execute(
             role,
             difficulty,
             session_model,
+            pre_stable_review,
         };
         match select::select(table, &roster, request) {
             Ok(answer) => answers.push(with_model_family(host, &answer)),
@@ -292,6 +302,62 @@ fn refresh_and_load(
         });
     }
     Ok((loaded, usage, refresh))
+}
+
+/// The refusal when a worker would run on a tier 1 model, judged by the last verified table
+/// without fetching. No verified table, or a model it does not list, means no tier is known.
+pub(crate) fn top_tier_worker(
+    user_root: &Path,
+    target: &Path,
+    host: &str,
+    model: &str,
+    difficulty: Option<&str>,
+    now: i64,
+) -> Result<Option<String>, String> {
+    let Some(table) = cached_table(user_root, now)? else {
+        return Ok(None);
+    };
+    let request = Request {
+        host,
+        role: "worker",
+        difficulty,
+        session_model: Some(model),
+        pre_stable_review: false,
+    };
+    Ok(
+        select::select(Some(&table), &Roster::load(user_root, target)?, request)
+            .err()
+            .filter(|refusal| refusal.code == "hive.model-inherit-top-tier")
+            .map(|refusal| refusal.message),
+    )
+}
+
+#[cfg(not(test))]
+fn cached_table(user_root: &Path, now: i64) -> Result<Option<ModelTable>, String> {
+    let Some((recovery, trust, sig)) = MODEL_TABLE_TRUST_ROOT else {
+        return Ok(None);
+    };
+    let root = TrustRoot::from_files(recovery, trust, sig).map_err(|error| error.0)?;
+    let loaded = Store {
+        user_root,
+        root: &root,
+    }
+    .load()?;
+    let usage = table_use(loaded.table.as_ref(), day(now));
+    Ok(describe_table(Some(&(loaded, usage))).0.cloned())
+}
+
+/// Tests give the table directly: the built-in keys sign no test table.
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)]
+fn cached_table(_user_root: &Path, _now: i64) -> Result<Option<ModelTable>, String> {
+    Ok(TEST_TABLE.with_borrow(Clone::clone))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_TABLE: std::cell::RefCell<Option<ModelTable>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The table to answer from and its description for the JSON answer.

@@ -1621,6 +1621,29 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         Err(refusal) => return Ok(refusal),
     };
     let task_id = arguments.task.as_deref().unwrap_or_default();
+    // OV170-312: a slot is a worker's, and no worker runs on tier 1. Checked before anything
+    // is reserved or spent.
+    if let (Some(model), Some(host), Some(user_root)) = (
+        arguments.model.as_deref(),
+        arguments.host.as_deref(),
+        arguments.user_root.as_deref(),
+    ) {
+        if let Some(message) = crate::roster_models::top_tier_worker(
+            user_root,
+            &arguments.target,
+            host,
+            model,
+            arguments.difficulty.as_deref(),
+            i64::try_from(record.now).unwrap_or(i64::MAX),
+        )? {
+            return Ok(refused(
+                Action::Claim,
+                "hive.slot-model-top-tier",
+                message,
+                "claim the task with a model below tier 1 and start the worker on it",
+            ));
+        }
+    }
     let attempt = match record.find_task(task_id)? {
         TaskRecord::Reserved(_) => {
             return Ok(refused(
