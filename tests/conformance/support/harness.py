@@ -37,6 +37,7 @@ BUILTIN_REFERENCE_PATHS = (
     "amend-directive/references/transplant.md",
     "knowledge-capture/references/ingest.md",
     "knowledge-capture/references/scan.md",
+    "knowledge-manage/references/cloud.md",
     "knowledge-manage/references/maintenance.md",
     "knowledge-manage/references/promote.md",
     "knowledge-manage/references/transfer.md",

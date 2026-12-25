@@ -12,7 +12,7 @@
 
 use crate::knowledge::lifetime::days_from_civil;
 use crate::user_setup::InterfaceLanguage;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -36,6 +36,11 @@ const READ_COMMANDS: &[(CloudProvider, &[&str])] = &[
     (
         CloudProvider::Neon,
         &["projects", "list", "--org-id", ID, "--output", "json"],
+    ),
+    // Prints the owner's connection string, which only Hive reads.
+    (
+        CloudProvider::Neon,
+        &["connection-string", "--project-id", ID],
     ),
     (
         CloudProvider::Mongodb,
@@ -72,6 +77,18 @@ const READ_COMMANDS: &[(CloudProvider, &[&str])] = &[
     (
         CloudProvider::Supabase,
         &["projects", "list", "--output-format", "json"],
+    ),
+    // Prints the project's keys, which only Hive reads.
+    (
+        CloudProvider::Supabase,
+        &[
+            "projects",
+            "api-keys",
+            "--remote=<id>",
+            "--reveal",
+            "--output-format",
+            "json",
+        ],
     ),
 ];
 
@@ -134,7 +151,7 @@ const ATLAS_PROJECT_ARGUMENTS: &[&str] = &[
 ];
 
 /// A supported cloud service.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum CloudProvider {
     Neon,
@@ -143,8 +160,30 @@ pub(crate) enum CloudProvider {
 }
 
 impl CloudProvider {
+    /// The order in which the user sees the services; the first is recommended.
+    pub(crate) const ALL: [Self; 3] = [Self::Neon, Self::Mongodb, Self::Supabase];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Neon => "neon",
+            Self::Mongodb => "mongodb",
+            Self::Supabase => "supabase",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|provider| provider.as_str() == value)
+    }
+
+    /// The name people know.
+    pub(crate) fn name(self) -> &'static str {
+        &info(self).name
+    }
+
     /// Program name of the official CLI.
-    const fn program(self) -> &'static str {
+    pub(crate) const fn program(self) -> &'static str {
         match self {
             Self::Neon => "neon",
             Self::Mongodb => "atlas",
@@ -431,7 +470,11 @@ pub(crate) fn read_command(
         *owner == provider
             && pattern.len() == arguments.len()
             && pattern.iter().zip(arguments).all(|(expected, actual)| {
-                expected == actual || (*expected == ID && plain_value(actual))
+                expected
+                    .strip_suffix(ID)
+                    .map_or(expected == actual, |start| {
+                        actual.strip_prefix(start).is_some_and(plain_value)
+                    })
             })
     });
     if !listed {
@@ -533,6 +576,57 @@ pub(crate) fn atlas_access_command(
     })
 }
 
+/// Build the command that installs the tables and functions of `file` in one Supabase project.
+/// It changes a project that exists already and costs nothing. The CLI wants `--yes` for every
+/// change, which stands for the confirmation the user gave to Hive.
+pub(crate) fn supabase_install_command(
+    project_ref: &str,
+    file: &str,
+    user_confirmed: bool,
+) -> Result<CloudCommand, CommandRefusal> {
+    if !user_confirmed {
+        return Err(CommandRefusal::NotConfirmed);
+    }
+    if !plain_value(project_ref) || file.starts_with('-') {
+        return Err(CommandRefusal::InvalidValue);
+    }
+    let remote = format!("--remote={project_ref}");
+    let arguments = ["db", "query", &remote, "--file", file, "--yes"];
+    Ok(CloudCommand {
+        program: CloudProvider::Supabase.program(),
+        arguments: arguments.into_iter().map(str::to_owned).collect(),
+    })
+}
+
+/// Build the command that gives one computer its own Atlas database user, or a new password
+/// when `exists`. The request with the password goes to standard input: `dbusers create` would
+/// take it as an argument, which other programs on the computer can read. It costs nothing.
+pub(crate) fn atlas_user_command(
+    project_id: &str,
+    username: &str,
+    exists: bool,
+    user_confirmed: bool,
+) -> Result<CloudCommand, CommandRefusal> {
+    if !user_confirmed {
+        return Err(CommandRefusal::NotConfirmed);
+    }
+    if !plain_value(project_id) || !plain_value(username) {
+        return Err(CommandRefusal::InvalidValue);
+    }
+    let mut arguments = vec!["api", "databaseUsers"];
+    if exists {
+        arguments.extend(["updateDatabaseUser", "--databaseName", "admin"]);
+        arguments.extend(["--username", username]);
+    } else {
+        arguments.push("createDatabaseUser");
+    }
+    arguments.extend(["--groupId", project_id]);
+    Ok(CloudCommand {
+        program: CloudProvider::Mongodb.program(),
+        arguments: arguments.into_iter().map(str::to_owned).collect(),
+    })
+}
+
 /// Why sync stops.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SyncStop {
@@ -618,6 +712,7 @@ pub(crate) struct Capacity {
 }
 
 impl Capacity {
+    #[cfg(test)]
     pub(crate) const fn level(&self) -> CapacityLevel {
         self.level
     }
