@@ -274,3 +274,82 @@ fn a_journal_that_outlived_its_trust_record_still_recovers() {
     store.ensure_index_ready().unwrap();
     assert_eq!(hits(&store, "filled buttons").unwrap(), 1);
 }
+
+fn link(target: &Path, at: &Path) -> bool {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, at).is_ok();
+    // Windows allows links only to some accounts; the folder case below always runs.
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_file(target, at).is_ok();
+}
+
+/// Every entry point that repairs or defers refuses the object and touches nothing.
+fn assert_refused(root: &Path, store: &RagStore, relative: &str) {
+    let refused = |error: WikiError| assert!(error.is_unsafe_index_path(), "{relative}: {error}");
+    let before = markdown(root);
+    refused(store.ensure_index_ready().unwrap_err());
+    refused(store.rebuild().unwrap_err());
+    refused(store.ensure_user_setup_index().unwrap_err());
+    refused(store.preview_setup_index_rebuild().unwrap_err());
+    let plan = plan_remember(&[], &request("second", "Corners are rounded."), 9).unwrap();
+    refused(store.apply_remember_plans_or_defer(&[plan]).unwrap_err());
+    assert_eq!(markdown(root), before, "{relative}");
+    assert!(!root.join(".hive/quarantine").exists(), "{relative}");
+}
+
+#[test]
+fn a_link_at_an_index_path_is_refused_and_never_moved_or_followed() {
+    for relative in INDEX_FILES {
+        for damaged in [false, true] {
+            let (root, store) = store();
+            let outside = tempfile::tempdir().unwrap();
+            let target = outside.path().join("outside");
+            let path = root.path().join(relative);
+            let bytes = if damaged || relative == RAG_DIRTY_RELATIVE {
+                DAMAGE[0].to_vec()
+            } else {
+                fs::read(&path).unwrap()
+            };
+            fs::write(&target, &bytes).unwrap();
+            let _ = fs::remove_file(&path);
+            if !link(&target, &path) {
+                return;
+            }
+            assert_refused(root.path(), &store, relative);
+            assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+            assert_eq!(fs::read(&target).unwrap(), bytes);
+            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_folder_at_an_index_path_is_refused_and_stays() {
+    for relative in INDEX_FILES {
+        let (root, store) = store();
+        let path = root.path().join(relative);
+        let _ = fs::remove_file(&path);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("kept"), b"user data").unwrap();
+        assert_refused(root.path(), &store, relative);
+        assert_eq!(fs::read(path.join("kept")).unwrap(), b"user data");
+    }
+}
+
+#[test]
+fn a_link_or_folder_at_the_lock_path_is_refused_and_stays() {
+    let (root, store) = store();
+    let lock = root.path().join(".hive/index/.knowledge.lock");
+    fs::create_dir(&lock).unwrap();
+    assert!(store.rebuild().unwrap_err().is_unsafe_index_path());
+    assert!(lock.is_dir());
+    fs::remove_dir(&lock).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("outside");
+    fs::write(&target, DAMAGE[0]).unwrap();
+    if link(&target, &lock) {
+        assert!(store.rebuild().unwrap_err().is_unsafe_index_path());
+        assert!(fs::symlink_metadata(&lock).unwrap().is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), DAMAGE[0]);
+    }
+}

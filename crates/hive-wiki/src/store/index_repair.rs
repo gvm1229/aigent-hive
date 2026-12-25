@@ -56,8 +56,10 @@ pub enum IndexReadiness {
 enum FileState {
     Missing,
     Bytes(Vec<u8>),
-    /// Not a regular file, too large, or this account may not read it.
+    /// A regular file that is too large or that this account may not read.
     Unreadable,
+    /// A link, a folder or a linked parent folder. Refused, never repaired.
+    Foreign(WikiError),
     /// Another program holds the file.
     Busy(String),
 }
@@ -90,6 +92,7 @@ impl RagStore {
     /// interrupted write reached only some of its canonical files.
     pub fn ensure_index_ready(&self) -> Result<IndexReadiness, WikiError> {
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.refuse_foreign_index()?;
         if self.load_registry_optional()?.is_none() {
             // First use: initialization builds the index. Only an unreadable journal blocks it.
             if matches!(self.journal(), Journal::Unreadable) {
@@ -111,6 +114,7 @@ impl RagStore {
     /// Build from Markdown first, move damaged files aside second, publish last, so a failure
     /// at any point leaves either the old files or their quarantined copies.
     pub(super) fn repair_locked(&self) -> Result<Repair, WikiError> {
+        self.refuse_foreign_index()?;
         let survey = self.survey();
         if let Some(reason) = survey.busy {
             return Ok(Repair::Blocked(reason));
@@ -148,6 +152,22 @@ impl RagStore {
         build(next_generation(base.generation)?)
     }
 
+    /// Refuse a link or another object that is not a plain file at any index path. Moving or
+    /// replacing one is outside self-repair: it is not a file Hive wrote.
+    pub(super) fn refuse_foreign_index(&self) -> Result<(), WikiError> {
+        for relative in [
+            RAG_DIRTY_RELATIVE,
+            RAG_TRUST_RELATIVE,
+            RAG_MANIFEST_RELATIVE,
+            SHARED_INDEX_RELATIVE,
+        ] {
+            if let Some(error) = foreign_object(&self.root, Path::new(relative)) {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     /// The generation the trust record names, or `None` when that record is unusable.
     fn trusted_manifest(&self) -> Option<GenerationManifest> {
         self.load_manifest_repairable().ok().flatten()
@@ -160,7 +180,9 @@ impl RagStore {
                 .ok()
                 .filter(|journal| validate_dirty_state(journal).is_ok())
                 .map_or(Journal::Unreadable, Journal::Valid),
-            FileState::Unreadable | FileState::Busy(_) => Journal::Unreadable,
+            FileState::Unreadable | FileState::Foreign(_) | FileState::Busy(_) => {
+                Journal::Unreadable
+            }
         }
     }
 
@@ -205,6 +227,11 @@ impl RagStore {
             }
             FileState::Busy(reason) => {
                 busy.get_or_insert(reason);
+                None
+            }
+            // The callers refuse these first; one that appears meanwhile blocks the repair.
+            FileState::Foreign(error) => {
+                busy.get_or_insert(error.to_string());
                 None
             }
         };
@@ -262,8 +289,8 @@ impl RagStore {
         }
     }
 
-    /// Rename each file into the quarantine folder. Nothing is copied or followed, so an
-    /// unreadable file and a link move as they are.
+    /// Rename each regular file into the quarantine folder. Nothing is copied or followed, so
+    /// an unreadable file moves as it is.
     fn set_aside(&self, relatives: &[&'static str]) -> Result<Vec<SetAsideIndexFile>, String> {
         relatives
             .iter()
@@ -308,6 +335,7 @@ impl RagStore {
     ) -> Result<(StoreCommit, Option<String>), WikiError> {
         const PENDING: &str = "an earlier fact is still waiting for the index";
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.refuse_foreign_index()?;
         let journal = self.journal();
         let writes = self.plan_remember_writes(plans)?;
         if !matches!(journal, Journal::None) {
@@ -440,7 +468,28 @@ fn readable_binding(bytes: &[u8]) -> Option<RagTrustBinding> {
         })
 }
 
+/// The refusal for a link, a folder or a linked parent folder at an index path.
+fn foreign_object(root: &Dir, relative: &Path) -> Option<WikiError> {
+    match crate::capability_parent(root, relative, false) {
+        Err(error @ WikiError::Conflict(_)) => Some(error),
+        Err(_) | Ok(None) => None,
+        Ok(Some((parent, name))) => parent
+            .symlink_metadata(&name)
+            .is_ok_and(|metadata| !metadata.is_file())
+            .then(|| {
+                WikiError::Conflict(format!(
+                    "{}: {}",
+                    crate::FOREIGN_INDEX_MESSAGE,
+                    relative.display()
+                ))
+            }),
+    }
+}
+
 fn read_state(root: &Dir, relative: &Path, maximum: usize) -> FileState {
+    if let Some(error) = foreign_object(root, relative) {
+        return FileState::Foreign(error);
+    }
     let (parent, name) = match crate::capability_parent(root, relative, false) {
         Ok(Some(found)) => found,
         Ok(None) => return FileState::Missing,
@@ -455,11 +504,8 @@ fn read_state(root: &Dir, relative: &Path, maximum: usize) -> FileState {
     }
 }
 
-/// The bytes of a regular file within the bound, or `None` for anything else.
+/// The bytes of a file within the bound, or `None` for a larger one. Links are not followed.
 fn read_regular(parent: &Dir, name: &OsStr, maximum: usize) -> io::Result<Option<Vec<u8>>> {
-    if !parent.symlink_metadata(name)?.is_file() {
-        return Ok(None);
-    }
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let mut bytes = Vec::new();
@@ -470,7 +516,7 @@ fn read_regular(parent: &Dir, name: &OsStr, maximum: usize) -> io::Result<Option
     Ok((bytes.len() <= maximum).then_some(bytes))
 }
 
-/// Move one derived file to `.hive/quarantine/<date>/`, the folder `hive storage` already cleans
+/// Move one regular derived file, never a link, to `.hive/quarantine/<date>/`, the folder `hive storage` already cleans
 /// after its retention time. `None` when the file is gone.
 pub(crate) fn quarantine(
     root: &Dir,
@@ -479,6 +525,9 @@ pub(crate) fn quarantine(
     let Some((parent, name)) = crate::capability_parent(root, relative, false)? else {
         return Ok(None);
     };
+    if let Some(error) = foreign_object(root, relative) {
+        return Err(error);
+    }
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
