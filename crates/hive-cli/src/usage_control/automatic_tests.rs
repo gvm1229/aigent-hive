@@ -6,6 +6,7 @@ use super::super::auto_mode::tests::{
 };
 use super::super::{check, relay};
 use super::*;
+use crate::usage_tools::reading;
 use std::fs;
 
 const HEALTHY: &[(&str, u32, f64, u64)] =
@@ -582,4 +583,84 @@ fn an_unusable_check_names_its_reason_and_next_step() {
     assert!(reason.contains("hive.usage-not-configured"), "{reason}");
     assert!(reason.contains("not a Hive project"), "{reason}");
     assert!(reason.contains("Next: "), "{reason}");
+}
+
+/// OV170-329: the project's own line refused, so the go-ahead lasts until that limit's reset and
+/// not only until the 5-hour one.
+#[test]
+fn a_go_ahead_covers_the_projects_own_line_until_its_reset() {
+    // The session's own value refuses, or the user-level one where it has none.
+    for own in [true, false] {
+        let fixture = fixture(Some(30));
+        let user = fixture.user.path();
+        let windows: &[(&str, u32, f64, u64)] =
+            &[("session", 300, 80.0, 60), ("weekly", 10_080, 25.0, 1_440)];
+        if own {
+            capture(fixture.project.path(), windows);
+        }
+        let stored = reading::ToolReading::new("claude", "claude-statusline", now())
+            .with_limit(Limit::FiveHour, 80.0, now() + 3_600)
+            .with_limit(Limit::Weekly, 25.0, now() + 86_400);
+        assert!(reading::write(user, &stored, now()).unwrap());
+        assert_eq!(
+            refusal_code(authorize(&fixture, AutomaticKind::Slot, "work-1")),
+            "hive.usage-auto-weekly-floor"
+        );
+        crate::usage_monitor::reminder::continue_for_test(user, SESSION, false, now());
+        let covers = |limit: Limit, after: u64| {
+            let at = now() + after;
+            session_choice::read(Some(user), SESSION, at)
+                .is_some_and(|choices| choices.lets_start(Some(limit), false, at))
+        };
+        assert!(covers(Limit::Weekly, 0) && covers(Limit::Weekly, 7_200));
+        assert!(!covers(Limit::FiveHour, 7_200), "only the refusing limit");
+        assert!(!covers(Limit::Weekly, 86_500), "the reset ends it");
+    }
+}
+
+/// OV170-329: a refill ends the go-ahead for that limit as its reset would. The next crossing asks
+/// again, and a new go-ahead counts.
+#[test]
+fn a_refill_ends_the_go_ahead_for_its_limit() {
+    let fixture = fixture(None);
+    let user = fixture.user.path();
+    let (start, reset) = (now(), now() + 4 * 3_600);
+    let relay = |used: (u8, u8), step: u64| {
+        let at = start - 60 + step;
+        let relayed = super::super::relay_answer_until_for_test(
+            fixture.project.path(),
+            user,
+            SESSION,
+            1,
+            used,
+            (at, reset),
+        );
+        assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+    };
+    let go = || crate::usage_monitor::reminder::continue_for_test(user, SESSION, false, now());
+    let ask = || authorize(&fixture, AutomaticKind::Slot, "work-1");
+    // Weekly, then the 5-hour limit: `(used before, used after the refill, refusal)`.
+    for (index, (low, code)) in [
+        ((10, 97), "hive.usage-auto-weekly-floor"),
+        ((90, 10), "hive.usage-auto-threshold"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let step = index as u64 * 10;
+        relay(low, step);
+        assert_eq!(refusal_code(ask()), code);
+        go();
+        assert!(ask().is_ok(), "{code}");
+        // A little more use keeps it; the refill and the next crossing do not.
+        relay((low.0 + 1, low.1 + 1), step + 1);
+        assert!(ask().is_ok(), "{code}");
+        relay((0, 0), step + 2);
+        assert!(ask().is_ok(), "{code}: full again");
+        relay(low, step + 3);
+        assert_eq!(refusal_code(ask()), code, "asked again");
+        go();
+        assert!(ask().is_ok(), "{code}: a new go-ahead");
+        relay((0, 0), step + 4);
+    }
 }

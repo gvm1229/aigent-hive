@@ -732,6 +732,41 @@ fn a_claim_finds_the_reading_its_session_sent_from_another_folder() {
     assert_eq!(code(&refused), "hive.usage-auto-weekly-floor", "{refused}");
 }
 
+/// OV170-329: a refill (reset ticket) keeps the reset time. Through `hive usage relay`: 3% left
+/// refuses the claim and the full limit relayed later lets it start, also when another session of the
+/// user relayed it and that was more than 15 minutes ago.
+#[test]
+fn a_refill_with_the_same_reset_lets_a_relaying_session_claim_again() {
+    for (other, low_age, full_age, expected) in [
+        (false, 60, 0, "hive.usage-allowed"),
+        (true, 3_600, 60, "hive.usage-allowed"),
+        (true, 3_600, 1_200, "hive.usage-observation-warning"),
+    ] {
+        let repo = repo();
+        repo.takeover(TEST_SESSION, 0, false);
+        fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
+        let now = super::now();
+        let relay = |session: &str, left: u8, age: u64| {
+            let relayed = crate::usage_control::relay_answer_until_for_test(
+                &repo.main,
+                &repo.home,
+                session,
+                1,
+                (10, 100 - left),
+                (now - age, now + 3 * 3_600),
+            );
+            assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+        };
+        relay(TEST_SESSION, 3, low_age);
+        let refused = repo.claim(1, "t-1");
+        assert_eq!(code(&refused), "hive.usage-auto-weekly-floor", "{refused}");
+        relay(if other { "another" } else { TEST_SESSION }, 100, full_age);
+        let claimed = repo.claim(1, "t-1");
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        assert_eq!(claimed["data"]["usage_code"], expected, "{claimed}");
+    }
+}
+
 /// OV170-329 defect D: without `--user-root` a claim reads the signed-in user's setup, so every
 /// host selected there works in a project whose primary host is another one.
 #[test]

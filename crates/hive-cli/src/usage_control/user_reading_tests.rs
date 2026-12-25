@@ -66,3 +66,79 @@ fn a_current_reading_of_each_tool_is_a_measurement() {
         assert_eq!(read(&fixture, host, &SensorError::NotApplicable), None);
     }
 }
+
+/// One limit for a time ahead of the clock: such a value is not used and holds back no newer one.
+#[test]
+fn a_time_ahead_of_the_clock_is_neither_used_nor_kept() {
+    let fixture = fixture(None);
+    let at = now();
+    let stored = |observed: u64, left: f64| {
+        ToolReading::new("claude", "test-source", observed)
+            .with_limit(Limit::FiveHour, left, at + 3_600)
+            .with_limit(Limit::Weekly, left, at + 86_400)
+    };
+    // Written while the clock was a minute ahead.
+    let ahead = at + 60;
+    assert!(reading::write(fixture.user.path(), &stored(ahead, 50.0), ahead).unwrap());
+    assert_eq!(read(&fixture, "claude", &SensorError::Unavailable), None);
+    assert!(reading::write(fixture.user.path(), &stored(at, 48.0), at).unwrap());
+    assert!(read(&fixture, "claude", &SensorError::Unavailable).is_some());
+}
+
+/// The later measurement judges an Antigravity session too; an earlier one changes nothing.
+#[test]
+fn an_antigravity_session_takes_the_later_user_level_value() {
+    let fixture = fixture(None);
+    let path = fixture.user.path().join(".hive/config/user-setup.yml");
+    let mut setup: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    setup["selected_hosts"] = json!(["claude", "antigravity"]);
+    fs::write(&path, serde_yaml::to_string(&setup).unwrap()).unwrap();
+    let at = now();
+    let stored = ToolReading::new("antigravity", "antigravity-statusline", at - 60).with_limit(
+        Limit::Weekly,
+        4.0,
+        at + 86_400,
+    );
+    assert!(reading::write(fixture.user.path(), &stored, at).unwrap());
+    let target = PinnedTarget::open_usage(fixture.project.path()).unwrap();
+    let config =
+        read_effective_config(&target, Some(fixture.user.path()), Some("antigravity")).unwrap();
+    let own = |measured_at: u64| {
+        let window = NormalizedWindow {
+            name: "provider",
+            quota_pool: Some("gemini-weekly"),
+            window_minutes: None,
+            remaining_percent: 60.0,
+            resets_at: at + 86_400,
+            recovery_signal: None,
+        };
+        let snapshot = NormalizedSnapshot {
+            sensor_id: "antigravity-statusline".to_owned(),
+            sensor_version: "1.1.18".to_owned(),
+            provider: "antigravity".to_owned(),
+            account_digest: "sha256:x".to_owned(),
+            measured_at,
+            expires_at: at + 120,
+            source_confidence: "local".to_owned(),
+            windows: vec![window],
+            recovery: None,
+            model_windows: Vec::new(),
+            model_windows_read: false,
+        };
+        let judged = newest(&config, snapshot, SystemTime::now());
+        let left: Vec<u8> = judged
+            .windows
+            .iter()
+            .map(|window| {
+                if window.remaining_percent < 5.0 {
+                    4
+                } else {
+                    60
+                }
+            })
+            .collect();
+        (left, judged.measured_at)
+    };
+    assert_eq!(own(at - 3_600), (vec![4], at - 60));
+    assert_eq!(own(at - 10), (vec![60], at - 10));
+}

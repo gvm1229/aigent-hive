@@ -3,7 +3,7 @@
 //! The monitor protects by default and the user decides last. Three choices are read here:
 //! - a go-ahead: the user said to proceed, so automatic work starts past the line. It covers a
 //!   crossed limit until its reset and every other limit until the 5-hour reset (5 hours when
-//!   that is unknown). A used-up limit needs `--paid-ok`, the user's answer after hearing that
+//!   that is unknown). A refill before the reset ends it for that limit too. A used-up limit needs `--paid-ok`, the user's answer after hearing that
 //!   paid usage may run;
 //! - advice off, and the automatic limit off, each saved for every session or for this one.
 //!
@@ -11,11 +11,11 @@
 //! folder. A record that cannot be read is no choice.
 
 use super::reminder;
-use crate::usage_tools::reading::{Limit, ToolReading};
+use crate::usage_tools::reading::{self, Limit, ToolReading};
 use crate::usage_tools::{judge_stored, load_config, parse_tool};
 use crate::user_setup::UserSetupConfig;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const FIVE_HOURS: u64 = 5 * 60 * 60;
@@ -34,6 +34,22 @@ pub(super) struct GoAhead {
     /// Limits of single models that had held work back, each until its reset (OV170-329).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     models: BTreeMap<String, ModelGoAhead>,
+    /// The tool and the refill numbers of its limits when the user said so (OV170-329).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    host: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    refills: BTreeMap<String, u64>,
+    /// Limits refilled since; `any_until` covers them no more.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    refilled: BTreeSet<String>,
+}
+
+/// An account limit that held automatic work of this session back.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct HeldLimit {
+    pub(super) until: u64,
+    /// The limit's refill number then; a later refill ends the note.
+    pub(super) refills: u64,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -102,6 +118,61 @@ impl GoAhead {
                 0
             },
             models: BTreeMap::new(),
+            host: host.to_owned(),
+            refills: BTreeMap::new(),
+            refilled: BTreeSet::new(),
+        }
+    }
+
+    /// Cover the account limits that refused work of this session until their resets, whichever
+    /// line refused it, and remember the refill numbers `refills` of now.
+    pub(super) fn with_limits(
+        mut self,
+        held: &BTreeMap<String, HeldLimit>,
+        refills: BTreeMap<String, u64>,
+    ) -> Self {
+        for limit in Limit::ALL {
+            let name = limit.as_str();
+            let count = refills.get(name).copied().unwrap_or(0);
+            if let Some(held) = held
+                .get(&held_key(&self.host, limit))
+                .filter(|held| held.refills == count)
+            {
+                let until = self.crossed.entry(name.to_owned()).or_insert(held.until);
+                *until = held.until.max(*until);
+            }
+        }
+        self.refills = refills;
+        self
+    }
+
+    pub(super) fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// End what a refill since then ended, as the reset would have: the go-ahead for that limit,
+    /// and with the 5-hour limit also the one for every limit.
+    pub(super) fn settle(&mut self, refills: &BTreeMap<String, u64>) {
+        for limit in Limit::ALL {
+            let name = limit.as_str();
+            let count = refills.get(name).copied().unwrap_or(0);
+            if self.refills.get(name).copied().unwrap_or(0) == count {
+                continue;
+            }
+            self.refills.insert(name.to_owned(), count);
+            let crossed = self.crossed.remove(name);
+            let general = self.any_until;
+            if limit == Limit::FiveHour {
+                self.any_until = 0;
+            } else {
+                self.refilled.insert(name.to_owned());
+            }
+            // The answer about paid usage was for the used-up limit that is full again.
+            if crossed == Some(self.paid_until)
+                || (limit == Limit::FiveHour && self.paid_until <= general)
+            {
+                self.paid_until = 0;
+            }
         }
     }
 
@@ -160,7 +231,8 @@ impl GoAhead {
     /// `limit` is `None` when the refusal names no limit, such as a missing measurement.
     fn covers(&self, limit: Option<Limit>, used_up: bool, now: u64) -> bool {
         (!used_up || self.paid_until > now)
-            && (self.any_until > now
+            && ((self.any_until > now
+                && limit.is_none_or(|limit| !self.refilled.contains(limit.as_str())))
                 || limit
                     .and_then(|limit| self.crossed.get(limit.as_str()))
                     .is_some_and(|until| *until > now))
@@ -282,6 +354,34 @@ pub(crate) fn model_may_start(
         let _ = reminder::note_model_limit(&root, session, limit, now);
     }
     false
+}
+
+pub(super) fn held_key(host: &str, limit: Limit) -> String {
+    format!("{host}:{}", limit.as_str())
+}
+
+/// Note the account limits that held automatic work of `host` back in this session, so that a
+/// later go-ahead covers each until its reset. Of two resets for one limit the earlier counts.
+pub(crate) fn note_limits(
+    user_root: &Path,
+    session: &str,
+    host: &str,
+    crossed: &[(Limit, u64)],
+    now: u64,
+) -> Result<(), crate::run::AdapterError> {
+    if crossed.is_empty() {
+        return Ok(());
+    }
+    let refills = reading::refills(user_root, host);
+    let mut held: BTreeMap<String, HeldLimit> = BTreeMap::new();
+    for (limit, until) in crossed {
+        let note = held.entry(held_key(host, *limit)).or_insert(HeldLimit {
+            until: *until,
+            refills: refills.get(limit.as_str()).copied().unwrap_or(0),
+        });
+        note.until = note.until.min(*until);
+    }
+    reminder::note_limits(user_root, session, &held, now)
 }
 
 /// The command that records the user's go-ahead; `None` when the session id needs quoting.

@@ -9,7 +9,7 @@
 //! One small record per session lives in `.hive/runtime/usage-reminders/`, named by the digest
 //! of the session id. It holds stage numbers and times only.
 
-use super::session_choice::{self, GoAhead, ModelLimit, Switches};
+use super::session_choice::{self, GoAhead, HeldLimit, ModelLimit, Switches};
 use super::AdapterError;
 use crate::usage_tools::reading::{self, Limit, ToolReading};
 use crate::usage_tools::{hook_limits, korean, load_config, now, tool_name};
@@ -244,6 +244,9 @@ struct Record {
     /// Own limits of models that held a claim back, with their resets; a go-ahead covers them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     held_models: BTreeMap<String, u64>,
+    /// Account limits that held automatic work back, for the same reason (OV170-329).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    held_limits: BTreeMap<String, HeldLimit>,
     /// What was said to the main agent and to each subagent.
     #[serde(default)]
     agents: BTreeMap<String, Vec<Said>>,
@@ -265,7 +268,7 @@ struct Said {
 }
 
 impl Record {
-    fn parse(bytes: Option<&[u8]>, now: u64) -> Self {
+    fn parse(bytes: Option<&[u8]>, user_root: &Path, now: u64) -> Self {
         let mut record = bytes
             .and_then(|bytes| serde_json::from_slice::<Self>(bytes).ok())
             .unwrap_or_default();
@@ -277,8 +280,15 @@ impl Record {
         record.continued = record
             .continued
             .filter(|continued| continued.until.is_none_or(|until| until > now));
-        record.go_ahead = record.go_ahead.filter(|go_ahead| go_ahead.live(now));
+        record.go_ahead = record
+            .go_ahead
+            .map(|mut go_ahead| {
+                go_ahead.settle(&reading::refills(user_root, go_ahead.host()));
+                go_ahead
+            })
+            .filter(|go_ahead| go_ahead.live(now));
         record.held_models.retain(|_, until| *until > now);
+        record.held_limits.retain(|_, held| held.until > now);
         record
     }
 
@@ -373,7 +383,7 @@ fn update<T>(
     let path = record_path(session);
     for attempt in 0.. {
         let snapshot = root.snapshot_bounded(&path, MAX_RECORD_BYTES)?;
-        let mut record = Record::parse(snapshot.bytes(), now);
+        let mut record = Record::parse(snapshot.bytes(), user_root, now);
         let (outcome, changed) = change(&mut record);
         if !changed {
             return Ok(outcome);
@@ -406,7 +416,7 @@ pub(super) fn session_choices(
     let snapshot = root
         .snapshot_bounded(&record_path(session), MAX_RECORD_BYTES)
         .ok()?;
-    let record = Record::parse(Some(snapshot.bytes()?), now);
+    let record = Record::parse(Some(snapshot.bytes()?), user_root, now);
     Some((record.switches, record.go_ahead))
 }
 
@@ -422,6 +432,22 @@ pub(super) fn note_model_limit(
             .held_models
             .insert(limit.key.clone(), limit.resets_at);
         ((), before != Some(limit.resets_at))
+    })
+}
+
+/// Note the account limits that held automatic work of this session back.
+pub(super) fn note_limits(
+    user_root: &Path,
+    session: &str,
+    held: &BTreeMap<String, HeldLimit>,
+    now: u64,
+) -> Result<(), AdapterError> {
+    update(user_root, session, now, |record| {
+        let mut changed = false;
+        for (key, note) in held {
+            changed |= record.held_limits.insert(key.clone(), *note) != Some(*note);
+        }
+        ((), changed)
     })
 }
 
@@ -809,6 +835,7 @@ fn continue_session(
         let paid_ok = paid_ok || record.asked_about_paid_usage();
         let go_ahead = GoAhead::new(config.as_ref(), host, stored.as_ref(), paid_ok, now)
             .with_models(host, &record.held_models, paid_ok)
+            .with_limits(&record.held_limits, reading::refills(root, host))
             .merge(record.go_ahead.take(), now);
         record.go_ahead = Some(go_ahead.clone());
         ((record.go_on(paid_ok), go_ahead), true)
