@@ -83,9 +83,21 @@ fn installed_release(root: &Dir, host: SelectedHost) -> Result<Option<String>, S
     let Some(bytes) = ownership_record(root, name(host))? else {
         return Ok(None);
     };
-    let manifest: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| format!("{} ownership record is not valid JSON", name(host)))?;
-    Ok(manifest["product_version"].as_str().map(str::to_owned))
+    let recorded = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|record| record["product_version"].as_str().map(str::to_owned));
+    // A damaged record names no version; the plugin copy still does (OV170-314).
+    Ok(recorded.or_else(|| copy_release(root, host)))
+}
+
+/// The product version in the installed plugin copy, without a test number.
+fn copy_release(root: &Dir, host: SelectedHost) -> Option<String> {
+    let version = plugin_copy_version(root, host)?;
+    version.split('-').next().map(str::to_owned)
+}
+
+pub(crate) fn plugin_copy_release(user_root: &Path, host: SelectedHost) -> Option<String> {
+    copy_release(&open(user_root).ok()?, host)
 }
 
 fn read_packages(root: &Dir) -> (Option<Vec<u8>>, Value) {
@@ -393,10 +405,14 @@ pub(crate) fn unfinished_line(behind: &[Behind], korean: bool) -> Option<String>
     })
 }
 
-/// The [`lines`] of every pending host, an unfinished update and the Hive files the user changed
+/// The [`lines`] of every pending host, a damaged install record, an unfinished update and the Hive files the user changed
 /// (OV170-309) as one text, for a session start.
 pub(crate) fn notice(user_root: &Path, korean: bool) -> Option<String> {
     let mut lines = lines(&Value::Object(report(user_root)), korean);
+    let damaged = super::record_recovery::damaged(user_root);
+    lines.extend(super::record_recovery::notice(
+        user_root, &damaged, korean, true,
+    ));
     lines.extend(unfinished_line(&behind(user_root), korean));
     lines.extend(super::user_edits::notice(
         user_root,
@@ -444,7 +460,7 @@ pub(crate) fn refreshed(user_root: &Path, host: SelectedHost) {
 
 /// Whether Hive was installed for this host before (its ownership record exists).
 pub(crate) fn was_installed(user_root: &Path, host: SelectedHost) -> bool {
-    open(user_root).is_ok_and(|root| matches!(installed_release(&root, host), Ok(Some(_))))
+    open(user_root).is_ok_and(|root| matches!(ownership_record(&root, name(host)), Ok(Some(_))))
 }
 
 /// Whether the host's executable can be found now.

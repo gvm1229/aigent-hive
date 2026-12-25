@@ -1116,8 +1116,6 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
 # Derived files whose damage still stops a command, each with its reason. They are open
 # decisions, not passes: docs/research/overhaul/OV170-088.md chapter 9 lists them.
 DAMAGE_STILL_STOPS = {
-    ".hive/install/codex.json": "ownership proof of the host files; without it Hive cannot tell its files from the user's",
-    ".hive/install/claude.json": "ownership proof of the host files",
     ".hive/install/user-projection.json": "ownership proof of the user projection",
     ".hive/marketplaces/": "a changed plugin copy counts as an edit of a managed file; that host is not updated",
 }
@@ -1161,6 +1159,7 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
         targets = self.derived_targets(root)
         for required in (".hive/config/user-active-skills.yml", ".hive/config/user-setup-progress.yml",
                          PROGRESS, ".hive/migrations/0.17.0.done", ".hive/install/host-packages.json",
+                         ".hive/install/codex.json", ".hive/install/claude.json",
                          ".hive/index/rag-dirty.json", ".hive/index/rag-generation.json",
                          ".hive/index/.knowledge.lock"):
             self.assertIn(required, targets)

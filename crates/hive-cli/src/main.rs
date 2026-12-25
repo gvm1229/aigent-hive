@@ -2577,6 +2577,19 @@ fn doctor() -> Result<(), String> {
         )
     });
     let edits = edits.and_then(|root| user_install::user_edits::report_at(&root));
+    // Read-only: install records that Hive cannot use any more (OV170-314).
+    let records = user_install::resolve_user_root_path().ok();
+    let damaged = records
+        .as_deref()
+        .map_or_else(Vec::new, user_install::record_recovery::damaged);
+    let record_line = records.as_deref().and_then(|root| {
+        user_install::record_recovery::notice(
+            root,
+            &damaged,
+            human_output::language() == user_setup::InterfaceLanguage::Ko,
+            human_output::machine(),
+        )
+    });
     // Read-only: projects whose Hive upgrade stopped and needs a repair (OV170-306).
     let stalled = project_upgrade::repair_notice::stalled_projects(
         &current_directory,
@@ -2584,6 +2597,7 @@ fn doctor() -> Result<(), String> {
     );
     let summary = doctor_message(&monitor, &skipped, &behind, &host_versions);
     let summary = with_kept_files(summary, kept);
+    let summary = with_damaged_records(summary, record_line);
     let (code, message, next_action) = with_stalled_projects(summary, &stalled);
     emit_json_result(&ActionResult {
         schema_version: 1,
@@ -2605,6 +2619,8 @@ fn doctor() -> Result<(), String> {
             "stalled_projects":stalled.iter().map(|project| serde_json::json!({
                 "path":project.root,"reason":project.stall.reason,
                 "files":project.stall.files})).collect::<Vec<_>>(),
+            "damaged_install_records":
+                user_install::record_recovery::damaged_report(&damaged),
             "user_edits":edits,"host_versions":host_versions}),
         ),
     });
@@ -2624,6 +2640,25 @@ fn with_kept_files(
         Some(next) => (code, message, Some(format!("{next}; {kept}"))),
         None => ("hive.doctor-user-edits-waiting", message, Some(kept)),
     }
+}
+
+/// A damaged install record comes before the other user-level findings: the update that solves
+/// them needs it, and rebuilding it asks nothing.
+fn with_damaged_records(
+    (code, message, next_action): (&'static str, String, Option<String>),
+    line: Option<String>,
+) -> (&'static str, String, Option<String>) {
+    let Some(line) = line else {
+        return (code, message, next_action);
+    };
+    (
+        "hive.doctor-install-record-damaged",
+        format!("{message}; a Hive install record is damaged"),
+        Some(match next_action {
+            Some(next) => format!("{line}; {next}"),
+            None => line,
+        }),
+    )
 }
 
 /// A stopped project comes before the rest of the summary. JSON is read by an agent, which
@@ -2848,6 +2883,16 @@ mod tests {
         let (code, _, next) = super::with_kept_files(other, kept);
         assert_eq!(code, "hive.doctor-host-version");
         assert_eq!(next.as_deref(), Some("old; changed: SKILL.md"));
+        let quiet = ("hive.doctor-complete", "ok".to_owned(), None);
+        assert_eq!(super::with_damaged_records(quiet.clone(), None), quiet);
+        let other = (
+            "hive.doctor-host-version",
+            String::new(),
+            Some("old".into()),
+        );
+        let (code, _, next) = super::with_damaged_records(other, Some("rebuild".to_owned()));
+        assert_eq!(code, "hive.doctor-install-record-damaged");
+        assert_eq!(next.as_deref(), Some("rebuild; old"));
         let (code, ..) = super::doctor_message(
             &monitor,
             &serde_json::json!({}),
