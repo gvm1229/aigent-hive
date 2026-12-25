@@ -7,13 +7,10 @@
 //! once; a changed policy, a passed minute, another session or a second use is refused.
 //!
 //! Rules on top of `hive usage check` (decision 32, design 7th round):
-//! - Without a measurement (`hive.usage-observation-warning`) a run resume and a loop warn and
-//!   go on, as in every stable release; every other kind is refused, and so is every kind when
-//!   the measurement is damaged.
-//! - A terminal Claude session that nothing can measure passes with one notice (OV170-246,
-//!   decision D6). The worker limit stays; the desktop app is asked for a relay instead.
-//! - A Claude session whose only measurement is a relay needs one from the last 120 seconds
-//!   (`hive.usage-relay-required`); another session's relay is refused.
+//! - A session without its own current measurement is judged by the user's newest reading of the
+//!   same tool, when that is at most 15 minutes old (OV170-329).
+//! - Without any usable measurement every kind goes on with the "usage unconfirmed" label
+//!   (`hive.usage-observation-warning`): the usage monitor never acts because usage is unknown.
 //! - `auto` with zero allowed slots, or a limit at or below the user's threshold, starts nothing.
 //! - `hive.usage-session-bypassed` and `hive.usage-disabled` stay passes because the user chose
 //!   them; the permit records the code so reports can show it.
@@ -27,9 +24,9 @@
 //!   (`hive.disk-unmeasured`, OV170-188). Usage choices never pass this floor.
 
 use super::{
-    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception,
-    read_effective_config, relay, unmeasured, verify_dispatch_preflight, ActionResult,
-    AdapterError, DispatchPreflight, ParsedBinding,
+    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception, held,
+    read_effective_config, unmeasured, verify_dispatch_preflight, ActionResult, AdapterError,
+    DispatchPreflight, ParsedBinding,
 };
 use crate::run::{FileSnapshot, PinnedTarget};
 use crate::usage;
@@ -54,7 +51,6 @@ const PRUNE_AFTER_SECONDS: u64 = 12 * 3_600;
 
 pub(crate) const AUTHORIZED: &str = "hive.usage-automatic-authorized";
 pub(crate) const CONSUMED: &str = "hive.usage-permit-consumed";
-pub(crate) const UNKNOWN_AUTOMATIC: &str = "hive.usage-unknown-automatic";
 /// The user told this session to go ahead, or switched the automatic limit off (OV170-298).
 pub(crate) const USER_GO_AHEAD: &str = "hive.usage-user-go-ahead";
 /// The check ran but its answer cannot start automatic work; the reason names that answer.
@@ -118,11 +114,6 @@ impl AutomaticKind {
     pub(crate) fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
-
-    /// Whether an absent or old measurement only warns for this kind (OV160-013 U1).
-    const fn goes_on_unmeasured(self) -> bool {
-        matches!(self, Self::RunResume | Self::LoopIteration)
-    }
 }
 
 /// One request for automatic work.
@@ -158,15 +149,15 @@ pub(crate) struct PermitRecord {
     pub(crate) usage_code: String,
     /// What `auto` allows; `None` when the user switched the usage monitor off.
     pub(crate) allowed_slots: Option<u8>,
-    /// `local`, `agent-relayed`, or `unmeasured` where nothing can measure (OV170-246).
+    /// `local`, `agent-relayed`, or `unmeasured` without a usable value (OV170-246).
     pub(crate) measurement_trust: Option<String>,
     pub(crate) issued_at_unix_millis: u64,
     pub(crate) expires_at_unix_seconds: u64,
     pub(crate) state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) consumed_at_unix_seconds: Option<u64>,
-    /// "사용량 미확인 상태" (or its English words) while the structural exception admits this
-    /// work; every report of the work shows it (OV170-173).
+    /// "사용량 미확인 상태" (or its English words) while the structural exception admits this work
+    /// (OV170-173) or no usable measurement exists (OV170-329); every report of the work shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) report_label: Option<String>,
 }
@@ -267,54 +258,6 @@ fn refusal(code: &str, reason: impl std::fmt::Display) -> AdapterError {
     AdapterError::Safety(format!("{code}: {reason}"))
 }
 
-/// The relay rule for a Claude session without a usable measurement (decision 35). A snapshot
-/// the policy accepted answers by itself, also one held past its age (OV170-240).
-fn relay_refusal(
-    request: &AutomaticRequest<'_>,
-    snapshot: Option<&usage::NormalizedSnapshot>,
-) -> Result<(), AdapterError> {
-    if request.host != "claude" || snapshot.is_some() {
-        return Ok(());
-    }
-    let parsed = ParsedBinding {
-        session_id: request.session_id.to_owned(),
-        process_id: request.process_id,
-    };
-    // The Hive source repository keeps its relay in the user root, keyed by the folder, where
-    // `hive usage relay` writes it (OV170-235).
-    let source = PinnedTarget::open_usage(request.target)?
-        .read_optional(Path::new("hive-source.json"), 4096)?
-        .is_some();
-    let (target, binding) = if source {
-        let mut scope = None;
-        let Some((inspected, runtime, global)) =
-            super::claude_runtime(request.target, request.user_root, &mut scope)?
-        else {
-            return Ok(());
-        };
-        let binding =
-            super::bind_runtime_session(&parsed, "claude", &inspected, global, Some(&runtime))?;
-        (runtime, binding)
-    } else {
-        (
-            PinnedTarget::open(request.target)?,
-            bind_session(&parsed, "claude"),
-        )
-    };
-    let relayed = super::session_relay(&target, request.user_root, &binding, SystemTime::now());
-    match relay::slot_admission(false, &relayed, u8::MAX) {
-        Ok(_) => Ok(()),
-        Err(relay::SlotRefusal::SessionMismatch) => Err(refusal(
-            relay::SESSION_MISMATCH,
-            "this session's relay is bound to another process; relayed values of other sessions or subagents are never reused",
-        )),
-        Err(relay::SlotRefusal::RelayRequired) => Err(refusal(
-            relay::RELAY_REQUIRED,
-            "this session has no current usage measurement, so automatic work starts nothing. The Hive plugin records one after a Claude response",
-        )),
-    }
-}
-
 /// A check that passed but cannot start automatic work, with its own words (OV170-318).
 fn unusable_refusal(result: &ActionResult) -> AdapterError {
     refusal(
@@ -331,28 +274,9 @@ fn unusable_refusal(result: &ActionResult) -> AdapterError {
     )
 }
 
-fn unknown_refusal(result: &ActionResult) -> AdapterError {
-    if let Some(reason) = auto_mode::automatic_refusal(result) {
-        return AdapterError::Safety(reason);
-    }
-    let data = result.data.as_ref().unwrap_or(&Value::Null);
-    refusal(
-        UNKNOWN_AUTOMATIC,
-        format!(
-            "usage is not measured (cause {}), so automatic work starts nothing. Fix: `{}`",
-            data["observation_cause"]
-                .as_str()
-                .unwrap_or("no-measurement"),
-            data["fix_command"]
-                .as_str()
-                .unwrap_or("hive setup --scope user --section usage"),
-        ),
-    )
-}
-
 /// The one check every automatic path calls before it spends usage.
 ///
-/// `Err(Safety)` names the refusal code first (`hive.usage-unknown-automatic: ...`). `Ok` with
+/// `Err(Safety)` names the refusal code first (`hive.usage-auto-threshold: ...`). `Ok` with
 /// no permit is a usage block (`exit_code != 0`) the caller reports as before.
 pub(crate) fn authorize_automatic_dispatch(
     request: &AutomaticRequest<'_>,
@@ -446,7 +370,7 @@ fn judge(
             verdict: Verdict::Blocked,
         });
     }
-    let waiver = match usage_refusal(request, &preflight) {
+    let waiver = match usage_refusal(&preflight.result) {
         Ok(()) => None,
         Err(refused) => {
             let waiver = go_ahead(request, result, &refused.error);
@@ -460,7 +384,7 @@ fn judge(
                         &preflight,
                     )?;
                 }
-                return Err(with_next_step(request, refused.error));
+                return Err(with_next_step(request, &preflight, refused.error));
             }
             waiver
         }
@@ -472,15 +396,12 @@ fn judge(
     })
 }
 
-/// Usage refusals the user's word overrides. A relay bound to another process and the disk floor
-/// are not usage choices.
-const USER_DECIDES: [&str; 6] = [
+/// Usage refusals the user's word overrides. The disk floor is no usage choice.
+const USER_DECIDES: [&str; 4] = [
     "hive.usage-auto-threshold",
     "hive.usage-auto-weekly-floor",
     "hive.usage-auto-wait-reset",
     EXHAUSTED,
-    UNKNOWN_AUTOMATIC,
-    relay::RELAY_REQUIRED,
 ];
 const EXHAUSTED: &str = "hive.usage-auto-exhausted";
 
@@ -493,10 +414,7 @@ fn go_ahead(
     let auto = result.data.as_ref().map(|data| &data["auto"]);
     let limit = auto
         .and_then(|auto| auto["block"]["window"].as_str())
-        .map(|window| match window {
-            "session" => Limit::FiveHour,
-            _ => Limit::Weekly,
-        });
+        .map(window_limit);
     let now = now_millis().ok()? / 1000;
     session_choice::read(request.user_root, request.session_id, now)
         .filter(|choices| choices.lets_start(limit, code == EXHAUSTED, now))
@@ -510,22 +428,76 @@ fn go_ahead(
         })
 }
 
+/// Note every limit past the line that refused `request`, so a later go-ahead covers it until its
+/// reset. That line can be the project's, which the go-ahead command does not see (OV170-329).
+fn note_crossed(request: &AutomaticRequest<'_>, preflight: &DispatchPreflight, now: u64) {
+    let Some(root) = request
+        .user_root
+        .map(Path::to_path_buf)
+        .or_else(super::default_user_root)
+    else {
+        return;
+    };
+    let Some(view) = preflight.trace.auto.as_ref().map(|auto| &auto.view) else {
+        return;
+    };
+    let mut crossed: Vec<(Limit, u64)> = Vec::new();
+    if let Some(snapshot) = preflight.observed() {
+        for window in &snapshot.windows {
+            // A spend limit has no name of its own in a go-ahead.
+            if window.quota_pool != Some(super::CLAUDE_SPEND_LIMIT_POOL)
+                && held::past_line(view, request.host, snapshot, window, now)
+            {
+                crossed.push((window_limit(window.name), window.resets_at));
+            }
+        }
+    }
+    // The user-level reading answered for a session without a usable value.
+    let unknown = preflight
+        .result
+        .data
+        .as_ref()
+        .is_some_and(|data| data["auto"]["unknown"].is_object());
+    if unknown {
+        crossed.extend(unmeasured::crossed_limits(&root, request.host, view, now));
+    }
+    // Without the note a go-ahead still covers every limit until the 5-hour reset.
+    let _ = session_choice::note_limits(&root, request.session_id, request.host, &crossed, now);
+}
+
+/// The limit a go-ahead names for a measured window.
+fn window_limit(name: &str) -> Limit {
+    match name {
+        "session" => Limit::FiveHour,
+        _ => Limit::Weekly,
+    }
+}
+
 /// Add how the user's go-ahead is recorded to a refusal it overrides.
-fn with_next_step(request: &AutomaticRequest<'_>, error: AdapterError) -> AdapterError {
+fn with_next_step(
+    request: &AutomaticRequest<'_>,
+    preflight: &DispatchPreflight,
+    error: AdapterError,
+) -> AdapterError {
     match refusal_parts(&error).filter(|(code, _)| USER_DECIDES.contains(code)) {
-        Some((code, reason)) => refusal(
-            code,
-            format!(
-                "{reason}. {}",
-                session_choice::next_step(
-                    request.host,
-                    request.session_id,
-                    code == EXHAUSTED,
-                    false
+        Some((code, reason)) => {
+            if let Ok(now) = now_millis() {
+                note_crossed(request, preflight, now / 1000);
+            }
+            refusal(
+                code,
+                format!(
+                    "{reason}. {}",
+                    session_choice::next_step(
+                        request.host,
+                        request.session_id,
+                        code == EXHAUSTED,
+                        false
+                    )
                 )
+                .trim_end_matches([' ', '.']),
             )
-            .trim_end_matches([' ', '.']),
-        ),
+        }
         None => error,
     }
 }
@@ -543,37 +515,7 @@ impl From<AdapterError> for Refused {
 }
 
 /// The usage rules alone: why a passed check still starts no automatic work.
-fn usage_refusal(
-    request: &AutomaticRequest<'_>,
-    preflight: &DispatchPreflight,
-) -> Result<(), Refused> {
-    let result = &preflight.result;
-    // Behind a missing measurement may be a missing, old or foreign relay; name that rule.
-    let unmeasured = result.code == "hive.usage-observation-warning";
-    let unmeasurable = unmeasured && unmeasured::unmeasurable(result);
-    if unmeasured
-        && result
-            .data
-            .as_ref()
-            .is_some_and(|data| data["auto"]["block"].is_object())
-    {
-        return Err(unknown_refusal(result).into());
-    }
-    let goes_on = result.data.as_ref().is_some_and(|data| {
-        // A damaged or foreign measurement is not a missing one.
-        data["threshold_enabled"] == false
-            || (request.kind.goes_on_unmeasured() && data["missing_measurement"] == true)
-    });
-    if result.code == "hive.usage-allowed" || (unmeasured && !goes_on) {
-        match relay_refusal(request, preflight.observed()) {
-            // No tool here could relay a value; a relay of another process still refuses.
-            Err(error)
-                if unmeasurable
-                    && refusal_parts(&error)
-                        .is_some_and(|(code, _)| code == relay::RELAY_REQUIRED) => {}
-            answer => answer?,
-        }
-    }
+fn usage_refusal(result: &ActionResult) -> Result<(), Refused> {
     if !matches!(
         result.code,
         "hive.usage-allowed"
@@ -584,17 +526,17 @@ fn usage_refusal(
     ) {
         return Err(unusable_refusal(result).into());
     }
-    if unmeasured && !goes_on && !unmeasurable {
-        return Err(unknown_refusal(result).into());
-    }
-    if let Some(reason) = auto_mode::automatic_refusal(result).filter(|_| !unmeasured) {
+    if let Some(reason) = auto_mode::automatic_refusal(result) {
         return Err(Refused {
             error: AdapterError::Safety(reason),
-            held: true,
+            held: result.code != "hive.usage-observation-warning",
         });
     }
     Ok(())
 }
+
+/// The `auto` state while usage is not known.
+pub(crate) const USAGE_UNKNOWN: &str = "unknown";
 
 /// What the usage monitor says for overclock (OV170-197): its automatic work limit, its slots and the
 /// measurement-trust limit that overclock keeps.
@@ -631,6 +573,7 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
             let auto = result.data.as_ref().map(|data| &data["auto"]);
             let state = auto
                 .and_then(|auto| auto["state"].as_str())
+                .or_else(|| unmeasured::unmeasurable(result).then_some(USAGE_UNKNOWN))
                 .map(str::to_owned);
             match judged.verdict {
                 Verdict::Blocked => UsageView {
@@ -659,6 +602,26 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
     }
 }
 
+/// The `auto` bundle that judges `request` now, without a permit and without the disk floor.
+/// `None` when there is none, such as with the monitor off; a failed check is unknown usage.
+pub(crate) fn automatic_bundle(request: &AutomaticRequest<'_>) -> Option<Value> {
+    let preflight = dispatch_preflight(
+        request.target,
+        request.host,
+        request.session_id,
+        request.process_id,
+        request.user_root,
+        request.account,
+        |_| Ok(()),
+    )
+    .ok()?;
+    preflight
+        .result
+        .data
+        .map(|mut data| data["auto"].take())
+        .filter(|auto| auto["state"].is_string())
+}
+
 impl AutomaticAuthorization {
     /// The measurement-trust limit of this check, which overclock keeps (OV170-197).
     pub(crate) fn measurement_cap(&self) -> Option<u8> {
@@ -671,11 +634,11 @@ impl AutomaticAuthorization {
     }
 }
 
-/// Overclock keeps these limits (design "사용량 모니터와의 관계"): the structural exception's
-/// cap, `unknown_pace_slots` when a limit's length is unknown, and the usual worker limit where
-/// nothing can measure (OV170-246). The smallest applies; `None`
-/// when none does. A relayed measurement adds none (OV170-244): the automatic check already
-/// refuses a relay older than 120 seconds, so every claim still rests on a fresh reading.
+/// Overclock keeps these limits (design "사용량 모니터와의 관계"): the structural exception's cap
+/// and `unknown_pace_slots` when a measured limit's length is unknown. The smallest applies;
+/// `None` when none does. A relayed measurement adds none (OV170-244), and neither does unknown
+/// usage: the user lifted the worker limit, and Hive never acts because usage is unknown
+/// (OV170-329).
 fn measurement_cap(preflight: &DispatchPreflight, exception: Option<u8>) -> Option<u8> {
     kept_cap(
         exception,
@@ -689,13 +652,6 @@ pub(super) fn kept_cap(exception: Option<u8>, auto: Option<&Value>) -> Option<u8
     let mut caps = Vec::new();
     caps.extend(exception);
     if let Some(auto) = auto {
-        if auto["unmeasurable"].is_string() {
-            caps.extend(
-                auto["allowed_slots"]
-                    .as_u64()
-                    .and_then(|slots| u8::try_from(slots).ok()),
-            );
-        }
         let unknown = auto["windows"].as_array().is_some_and(|windows| {
             windows
                 .iter()
@@ -772,6 +728,7 @@ fn issue(
 ) -> Result<PermitRecord, AdapterError> {
     let issued = now_millis()?;
     let observed = preflight.observed();
+    let unconfirmed = unmeasured::unmeasurable(&preflight.result);
     let measurement_digest = preflight.snapshot().map_or_else(
         || "absent".to_owned(),
         usage::NormalizedSnapshot::evidence_digest,
@@ -819,25 +776,27 @@ fn issue(
             .map_or(preflight.result.code, |waiver| waiver.code)
             .to_owned(),
         allowed_slots,
-        measurement_trust: observed.map_or_else(
-            || unmeasured::unmeasurable(&preflight.result).then(|| "unmeasured".to_owned()),
-            |snapshot| {
-                Some(
-                    if snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str() {
-                        MeasurementTrust::AgentRelayed
-                    } else {
-                        MeasurementTrust::Local
-                    }
-                    .as_str()
-                    .to_owned(),
-                )
-            },
-        ),
+        measurement_trust: if unconfirmed {
+            Some("unmeasured".to_owned())
+        } else {
+            observed.map(|snapshot| {
+                if snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str() {
+                    MeasurementTrust::AgentRelayed
+                } else {
+                    MeasurementTrust::Local
+                }
+                .as_str()
+                .to_owned()
+            })
+        },
         issued_at_unix_millis: issued,
         expires_at_unix_seconds: issued / 1000 + PERMIT_SECONDS,
         state: "issued".to_owned(),
         consumed_at_unix_seconds: None,
-        report_label: waiver.and_then(|waiver| waiver.label).map(str::to_owned),
+        report_label: waiver
+            .and_then(|waiver| waiver.label)
+            .or_else(|| unconfirmed.then(|| unmeasured::label(request.user_root)))
+            .map(str::to_owned),
     };
     let target = permit_runtime(request.target, request.user_root)?;
     prune(&target, issued / 1000);
@@ -1116,12 +1075,9 @@ pub(crate) fn refusal_parts(error: &AdapterError) -> Option<(&'static str, Strin
 
 fn known_code(code: &str) -> Option<&'static str> {
     [
-        UNKNOWN_AUTOMATIC,
         CHECK_NOT_USABLE,
         exception::STRUCTURALLY_UNAVAILABLE,
         exception::STRUCTURAL_EXCEPTION,
-        relay::RELAY_REQUIRED,
-        relay::SESSION_MISMATCH,
         "hive.usage-auto-wait-reset",
         "hive.usage-auto-weekly-floor",
         "hive.usage-auto-threshold",
@@ -1142,13 +1098,10 @@ fn known_code(code: &str) -> Option<&'static str> {
 fn next_step_for(code: &str) -> &'static str {
     match code {
         exception::STRUCTURALLY_UNAVAILABLE => exception::GRANT_STEPS,
-        relay::RELAY_REQUIRED => "check again with `hive usage authorize` after the next response; if the user says to go ahead, run the command in the message first",
-        relay::SESSION_MISMATCH => "check again with the session and process that relayed the value",
         "hive.usage-auto-wait-reset"
         | "hive.usage-auto-weekly-floor"
         | "hive.usage-auto-threshold"
-        | EXHAUSTED
-        | UNKNOWN_AUTOMATIC => "tell the user the reason and ask once; after their go-ahead run the command in the message, then check again",
+        | EXHAUSTED => "tell the user the reason and ask once; after their go-ahead run the command in the message, then check again",
         hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
             "free disk space or find why it cannot be measured (`hive storage`), then check again"
         }
