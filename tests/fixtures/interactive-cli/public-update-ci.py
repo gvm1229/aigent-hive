@@ -59,6 +59,15 @@ HIVE_BLOCK = (b"<!-- AIGENT-HIVE:START -->", b"<!-- AIGENT-HIVE:END -->")
 # conversion's own byte-for-byte backup. Knowledge, team roles, runs and the rest stay as they are.
 HIVE_CONVERSION_PATHS = (".hive/config/", ".hive/backups/project-upgrade/")
 HIVE_CONVERSION_FILES = (".hive/project.toml", ".hive/project.lock")
+# Hive's own pages inside `.hive/` (OV170-313, `project_upgrade/pages.rs`): the conversion replaces
+# one only while it still holds bytes a release shipped, and then with the current template. A page
+# the user edited keeps its bytes, so a changed page must equal the template and never disappear.
+HIVE_TEMPLATE_PAGES = (".hive/README.md", ".hive/team/roles/README.md", ".hive/.gitignore")
+
+
+def template_page(path):
+    """The current template bytes of one Hive page, with line endings normalized."""
+    return (ROOT / "harness/template" / path).read_bytes().replace(b"\r\n", b"\n")
 OLD_LEDGER = ".hive/config/project-base.json"
 
 
@@ -76,7 +85,8 @@ def assert_project_converted(before, after, done_marker):
     docs/architecture/upgrade-contract.md), and touches only what Hive manages there.
 
     `before` and `after` map project-relative paths to file bytes. Allowed: the `.hive/`
-    conversion paths above; Hive projections the old ledger (`.hive/config/project-base.json`)
+    conversion paths above; Hive's own pages there, only when the result is the current template;
+    Hive projections the old ledger (`.hive/config/project-base.json`)
     lists, rewritten or removed; new Hive projections under `.agents/`; and in the host entry
     files only the Hive-managed block. Every other file, user Skills and `.hive/` user data
     included, keeps its bytes."""
@@ -89,7 +99,12 @@ def assert_project_converted(before, after, done_marker):
     assert backups and all(path in after for path in backups), "conversion did not back up the old structure"
     wrong = []
     for path in sorted(changed):
-        if path.startswith(".hive/"):
+        if path in HIVE_TEMPLATE_PAGES:
+            if path not in after:
+                wrong.append(("removed a Hive page", path))
+            elif after[path].replace(b"\r\n", b"\n") != template_page(path):
+                wrong.append(("Hive page changed to something other than the current template", path))
+        elif path.startswith(".hive/"):
             if not (path.startswith(HIVE_CONVERSION_PATHS) or path in HIVE_CONVERSION_FILES):
                 wrong.append(("not a Hive conversion path", path))
         elif path in ENTRY_FILES:
@@ -300,6 +315,7 @@ runpy.run_path(STUB,run_name='__main__')
             runtime_note: b'{"synthetic_preservation_fixture":true}\n',
             history_note: b'{"synthetic_durable_history_fixture":true}\n',
             project / ".hive/team/roles/user-note.md": b"# Synthetic user role note\nPreserve this body.\n",
+            project / ".hive/team/roles/README.md": b"# Roles\n\nSynthetic user edit of a Hive page. Keep me.\n",
             project / ".agents/skills/my-own/SKILL.md": b"---\nname: my-own\ndescription: Synthetic user Skill.\n---\n\nKeep me.\n"}
         for path, data in sentinels.items():
             path.parent.mkdir(parents=True, exist_ok=True)

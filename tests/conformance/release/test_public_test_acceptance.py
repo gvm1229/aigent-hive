@@ -74,6 +74,17 @@ class PublicTestAcceptanceContract(unittest.TestCase):
             marker = Path(directory) / "0.17.0.done"
             marker.write_text(json.dumps({"schema_version": 1, "version": "0.17.0", "projects_migrated": 1}))
             check(before, after, marker)
+            # OV170-313: an untouched Hive page is replaced by the current template; nothing else.
+            page = ".hive/README.md"
+            current = module.template_page(page)
+            paged_before = {**before, page: b"old release text\n"}
+            check(paged_before, {**after, page: current.replace(b"\n", b"\r\n")}, marker)
+            for name, new in {
+                "Hive page removed": dict(after),
+                "Hive page changed to other text": {**after, page: b"something else\n"},
+            }.items():
+                with self.subTest(name), self.assertRaises(AssertionError):
+                    check(paged_before, new, marker)
             failures = {
                 "unchanged old structure": (before, dict(before)),
                 "user file changed": (before, {**after, "README.md": b"edited"}),
