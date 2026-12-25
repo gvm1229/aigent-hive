@@ -144,6 +144,34 @@ fn an_hour_old_lock_of_an_earlier_hive_is_moved_aside_and_reported() {
     assert!(result.message.contains("leftover knowledge lock"));
 }
 
+/// A folder stands in for a link, which Windows lets only some accounts create.
+#[test]
+fn an_index_path_that_is_not_a_file_is_refused_by_search_and_recording() {
+    let user = user();
+    let index = user.path().join(SHARED_INDEX_RELATIVE);
+    fs::remove_file(&index).unwrap();
+    fs::create_dir(&index).unwrap();
+    let root = user.path().to_str().unwrap();
+    let search = ["--user-root", root, "--target", root, "--query", "buttons"].map(str::to_owned);
+    let record = [
+        "--user-root",
+        root,
+        "--user-statement",
+        "Corners are rounded.",
+        "--claim-key",
+        "corners",
+    ]
+    .map(str::to_owned);
+    for result in [run_retrieve(&search), super::run_remember(&record)] {
+        let Err(error) = result else {
+            panic!("a foreign index object was accepted");
+        };
+        assert!(error.is_unsafe_index_path(), "{error}");
+    }
+    assert!(index.is_dir());
+    assert!(!user.path().join(".hive/quarantine").exists());
+}
+
 #[test]
 fn a_wiki_query_repairs_the_index_first() {
     let user = user();
