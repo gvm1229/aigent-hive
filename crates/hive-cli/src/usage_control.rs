@@ -8,14 +8,14 @@ pub(crate) use auto_mode::tests::{
 };
 pub(crate) use auto_mode::{wait_reset_guidance, AutoView};
 pub(crate) use automatic::{
-    authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
-    usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
-    UNKNOWN_AUTOMATIC,
+    authorize_automatic_dispatch, automatic_bundle, automatic_check_host, refusal_parts,
+    spend_hook_permit, usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest,
+    UsageView, USAGE_UNKNOWN,
 };
 pub(crate) use exception::STRUCTURALLY_UNAVAILABLE;
+pub(crate) use relay::relay_steps;
 #[cfg(test)]
 pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
-pub(crate) use relay::{relay_steps, RELAY_REQUIRED, SESSION_MISMATCH};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
@@ -31,7 +31,8 @@ mod relay;
 pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
 mod unmeasured;
-pub(crate) use unmeasured::after_setup as unmeasured_after_setup;
+mod user_reading;
+pub(crate) use unmeasured::{after_setup as unmeasured_after_setup, can_relay};
 #[cfg(test)]
 pub(crate) use unmeasured::{from_shell, ClaudeShell};
 
@@ -486,15 +487,17 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
         );
         // The thresholds and used-up limits already gave the permit 0 slots; this recheck asks
         // only whether the measurement is still current.
-        if !matches!(
-            check_observation(
-                &policy,
-                config.checked_windows.as_deref(),
-                &snapshot.core_snapshots(),
-                now,
-            ),
-            UsageDecision::Allow(_)
-        ) {
+        let snapshots = snapshot.core_snapshots();
+        let decision =
+            check_observation(&policy, config.checked_windows.as_deref(), &snapshots, now);
+        // A kept crossing has only the windows past a line, and the check already accepted it.
+        let decision = match decision {
+            UsageDecision::Unknown(UsageUnknownReason::MissingWindow { .. }) => {
+                check_observation(&policy, None, &snapshots, now)
+            }
+            decision => decision,
+        };
+        if !matches!(decision, UsageDecision::Allow(_)) {
             return Err(AdapterError::Safety(
                 "usage observation no longer permits dispatch".to_owned(),
             ));
@@ -1842,6 +1845,12 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
             .filter(|_| !observation.unknown),
         crate::usage_tools::now(),
     );
+    unmeasured::open_slots(
+        arguments.user_root.as_deref(),
+        &arguments.binding.session_id,
+        &context.view,
+        &mut result,
+    );
     Ok(result)
 }
 
@@ -2193,13 +2202,24 @@ fn observe_usage(
         .ok()
         .and_then(|duration| i64::try_from(duration.as_secs()).ok());
     let snapshot = read_usage_snapshot(target, config, binding, account_digest, sampled_at);
-    // A measured value past the user's line stays valid until its reset (OV170-240).
+    // A measured value past the user's line stays valid until its reset (OV170-240). The user's
+    // newest reading from any screen answers for a session without its own (OV170-329).
     let (snapshot, held) = match snapshot {
         Ok(snapshot) => (Ok(snapshot), false),
-        Err(error) => match held::crossing(target, config, binding, &error, sampled_at) {
-            Some(snapshot) => (Ok(snapshot), true),
-            None => (Err(error), false),
-        },
+        Err(error) => {
+            let shared = user_reading::current(config, binding, &error, sampled_at);
+            match (
+                shared,
+                held::crossing(target, config, binding, &error, sampled_at),
+            ) {
+                (Some(shared), Some(kept)) if kept.measured_at > shared.measured_at => {
+                    (Ok(kept), true)
+                }
+                (Some(shared), _) => (Ok(shared), false),
+                (None, Some(kept)) => (Ok(kept), true),
+                (None, None) => (Err(error), false),
+            }
+        }
     };
     let Ok(snapshot) = snapshot else {
         let error = snapshot.expect_err("the failed sensor result was matched");
@@ -2422,19 +2442,35 @@ fn read_claude_capture_snapshot(
     read_claude_capture(target, binding, sampled_at, false)
 }
 
-/// The signed-in user's root, for a command that named none. Unit tests never read it.
+#[cfg(test)]
+thread_local! {
+    /// The signed-in user's root on this test thread.
+    static TEST_USER_ROOT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_default_user_root(root: Option<PathBuf>) {
+    TEST_USER_ROOT.set(root);
+}
+
+/// The signed-in user's root, for a command that named none. Unit tests never read the real one.
 fn default_user_root() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
+    #[cfg(test)]
+    return TEST_USER_ROOT.with_borrow(Clone::clone);
+    #[cfg(not(test))]
     crate::user_install::resolve_user_root_path().ok()
 }
 
-/// The user root of a command: the named one, or the signed-in user's for a folder that is not
-/// a Hive project, because only the user-wide setup judges it (OV170-318).
-fn folder_user_root(target: &Path, named: Option<PathBuf>) -> Option<PathBuf> {
-    let project = target.join(CONFIG_PATH).is_file() || target.join("hive-source.json").is_file();
-    named.or_else(|| if project { None } else { default_user_root() })
+/// The user root of a command: the named one, or the signed-in user's. Only the user-wide setup
+/// judges a folder that is not a Hive project (OV170-318) and names every selected host of a
+/// project (OV170-329). A project on a computer without that setup keeps its own settings.
+pub(crate) fn folder_user_root(target: &Path, named: Option<PathBuf>) -> Option<PathBuf> {
+    named.or_else(|| {
+        let project = target.join(CONFIG_PATH).is_file();
+        default_user_root()
+            .filter(|root| !project || crate::usage_tools::load_config(root).is_some())
+    })
 }
 
 /// Where the user root keeps one Claude session's own readings, whatever folder sent them
@@ -3092,7 +3128,7 @@ pub(crate) fn read_effective_config(
         // OV170-053 fix 3: every selected host is checked, not only the project's primary one.
         if config.primary_host != host && !host_selected(user_root, host) {
             return Err(AdapterError::Safety(format!(
-                "requested host {host} does not match the installed project host {}",
+                "requested host {host} does not match the installed project host {}, and the user's Hive setup does not select it either; select it with `hive setup --scope user`",
                 config.primary_host
             )));
         }
@@ -5924,7 +5960,7 @@ usage_monitor:
     }
 
     /// OV170-245: a session in a linked worktree also measures for the main checkout, where
-    /// worker slots are claimed; another session's reading still does not count there.
+    /// worker slots are claimed; another session's own reading still does not count there.
     #[test]
     fn a_worktree_session_reading_also_serves_the_main_checkout() {
         let user = claude_user_root();
@@ -5966,6 +6002,9 @@ usage_monitor:
             let allowed = check(&source_check(folder, user.path(), "desktop-session")).unwrap();
             assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
         }
+        // Only the user's shared reading answers for another session (OV170-329).
+        let shared = ".hive/runtime/usage-readings/tools/claude.json";
+        fs::remove_file(user.path().join(shared)).unwrap();
         let other = check(&source_check(&main, user.path(), "other-session")).unwrap();
         assert_ne!(other.data.as_ref().unwrap()["selected_window"], "session");
     }
