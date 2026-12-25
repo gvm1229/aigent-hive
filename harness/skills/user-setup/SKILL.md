@@ -62,7 +62,9 @@ Global setup never authorizes project inspection or setup.
    cloud reference of `knowledge-manage`. `off` needs no command.
 9. Only in a first setup, and only while no answer is saved, ask `user-other-computer` right after
    the language: does the user have Hive on another computer? For "first" or "separate" run
-   `hive setup --join first|separate --user-root <home> --output json`, which saves the answer. For
+   `hive setup --join first|separate --user-root <home> --output json`, which saves the answer. After
+   "first", finish and apply this setup, then ask about a cloud copy as
+   [reconfiguration](references/reconfiguration.md) describes. For
    "join" also ask `user-cloud-service`, finish and apply this setup, then run
    `hive setup --join <service>` and follow the cloud reference of `knowledge-manage`. For a
    computer that is set up already, the user's wish to use the knowledge of another one starts with

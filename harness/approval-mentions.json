@@ -748,6 +748,10 @@
     },
     {
       "path": "harness/skills/product-update/SKILL.md",
+      "text": "Last, ask the one question about a cloud copy: `hive setup feature claim --id cloud-copy"
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
       "text": "4. Stop and ask the user at every approval point: the approval of the update itself,"
     },
     {
@@ -1077,6 +1081,10 @@
     {
       "path": "harness/skills/user-setup/SKILL.md",
       "text": "9. Only in a first setup, and only while no answer is saved, ask `user-other-computer` right after"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
+      "text": "\"first\", finish and apply this setup, then ask about a cloud copy as"
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",

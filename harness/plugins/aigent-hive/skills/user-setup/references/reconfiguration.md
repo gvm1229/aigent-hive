@@ -59,3 +59,14 @@ For an explicit yes, run `hive setup feature answer --id vector-search --answer 
 list and `setup_request_digest`; changed scope needs a new preview. Download and index preparation
 retain separate consent. For an explicit no, save `--answer no` and do not ask again unless requested.
 Silence, cancellation and an interrupted response are never a no answer or activation consent.
+
+## One question about a cloud copy
+
+After an upgrade or a first setup, Hive asks once whether to keep the knowledge in a cloud too. In a
+session where the user can answer, run `hive setup feature claim --id cloud-copy --output json`.
+Only when `data.question_required` is true, ask `data.question` once as a choice question: its
+`prompt`, its whole `help`, then every choice in the given order. Run only the `command` of the
+answer. "new" and "other-computer" return one more `data.question`, for the service; run the command
+of that answer and follow the cloud reference of `knowledge-manage`. The claim counts as asking: no
+answer keeps the knowledge on this computer, and nobody asks again. Hive itself decides when "decide
+later" comes back.

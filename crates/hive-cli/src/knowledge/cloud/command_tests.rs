@@ -1288,3 +1288,5 @@ fn setup_offers_the_services_without_connecting() {
 
 #[path = "computers_tests.rs"]
 mod computers_tests;
+#[path = "upgrade_tests.rs"]
+mod upgrade_tests;

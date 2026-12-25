@@ -48,6 +48,31 @@ pub(crate) fn run_update_completion(arguments: &[String]) -> ExitCode {
     setup_engine::run_update_completion(arguments)
 }
 
+/// OV170-284: the last step of `hive update` in a terminal, after every conversion.
+pub(crate) fn ask_cloud_copy_after_update(arguments: &[String]) {
+    setup_engine::ask_cloud_copy_after_update(arguments);
+}
+
+/// The question as it appears at the end of an update, with the screen it leaves.
+#[cfg(test)]
+pub(crate) fn cloud_copy_in_a_terminal(
+    root: &Path,
+    input: &str,
+    start: &mut dyn FnMut(bool, &str) -> (bool, String),
+) -> String {
+    setup_engine::cloud_question::in_a_terminal(root, input, start)
+}
+
+/// OV170-284: what a new session says while the question about a cloud copy is open.
+pub(crate) fn cloud_copy_line(user_root: &Path) -> Option<String> {
+    setup_engine::cloud_question::session_line(user_root)
+}
+
+/// OV170-284: whoever ends a connection knows the feature, so the next upgrade does not ask.
+pub(crate) fn cloud_copy_ended(user_root: &Path) {
+    setup_engine::cloud_question::ended(user_root);
+}
+
 /// OV170-089 U2: finish an older user installation on the first command of this Hive.
 pub(crate) fn first_run_update(root: &Path) -> ActionResult {
     setup_engine::first_run_update(root)
@@ -59,6 +84,19 @@ pub(crate) fn reads_feature_answers(bytes: &[u8]) -> Result<u32, String> {
     serde_yaml::from_slice::<UserFeatureAnswers>(bytes)
         .map(|answers| answers.schema_version)
         .map_err(|error| error.to_string())
+}
+
+/// U3: a v1 `user-feature-answers.yml` sample in the v2 form.
+#[cfg(test)]
+pub(crate) fn feature_answers_as_v2(text: &str) -> Result<Option<String>, String> {
+    let mut answers: UserFeatureAnswers =
+        serde_yaml::from_str(text).map_err(|error| error.to_string())?;
+    if !feature_answers_to_v2(&mut answers) {
+        return Ok(None);
+    }
+    render_feature_answers(&answers)
+        .map(Some)
+        .map_err(|error| error.message().to_owned())
 }
 
 /// U3: saved project answers after the v1 -> v2 conversion that project setup applies to them.
@@ -147,6 +185,8 @@ USAGE:
     hive setup --scope user (--answers|--quick-answers) <yml> (--dry-run|--apply|--validate) [--user-root <dir>] [--input-channel answers-file|agent] [--output json]
     hive setup feature status|claim|prompt --id vector-search [--user-root <dir>] [--output json]
     hive setup feature answer --id vector-search --answer yes|no [--user-root <dir>] [--output json]
+    hive setup feature status|claim --id cloud-copy [--user-root <dir>] [--output json]
+    hive setup feature answer --id cloud-copy --answer local|new|other-computer|later [--user-root <dir>] [--output json]
     hive setup --progress save --scope user --step <step> (--answers|--quick-answers) <yml> [--user-root <dir>] [--output json]
     hive setup --progress status|clear --scope user [--user-root <dir>] [--output json]
     hive setup --progress save|status|clear --scope project --target <dir> [--step <step> --answers <yml>] [--user-root <dir>] [--output json]
@@ -787,6 +827,37 @@ pub(crate) fn feature_question_pending(root: &Dir) -> Result<bool, SetupError> {
     Ok(answers.vector_search.is_none())
 }
 
+/// The answer to the one question about a cloud copy (OV170-284).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum CloudCopyAnswer {
+    /// Only on this computer; also what no answer means.
+    Local,
+    /// A new copy in a service the user picks.
+    New,
+    /// Another computer has a copy already.
+    OtherComputer,
+    /// Asked once more after the next upgrade.
+    Later,
+}
+
+/// How often the question was put to the user, and what came back.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CloudCopyQuestion {
+    times_asked: u32,
+    /// Package version that asked last.
+    asked_in: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer: Option<CloudCopyAnswer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answered_at_unix: Option<u64>,
+}
+
+/// Version of a file that holds the answer about a cloud copy. A file without it stays v1, so
+/// an older Hive goes on reading it.
+const FEATURE_ANSWERS_VERSION: u32 = 2;
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct UserFeatureAnswers {
@@ -803,6 +874,8 @@ struct UserFeatureAnswers {
     decision: Option<hive_core::preferences::PreferenceDecision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     setup_operation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cloud_copy: Option<CloudCopyQuestion>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1032,6 +1105,9 @@ struct FeatureArguments {
 }
 
 fn run_feature(arguments: &[String]) -> ExitCode {
+    if setup_engine::cloud_question::handles(arguments) {
+        return emit_action_result(&setup_engine::cloud_question::feature(arguments));
+    }
     let result = parse_feature(arguments)
         .and_then(|arguments| execute_feature(&arguments))
         .unwrap_or_else(|error| failure(&error));
@@ -1073,7 +1149,7 @@ fn parse_feature(arguments: &[String]) -> Result<FeatureArguments, SetupError> {
         || output.as_deref().is_some_and(|value| value != "json")
     {
         return Err(SetupError::Input(
-            "setup feature requires --id vector-search and --output json".to_owned(),
+            "setup feature requires --id vector-search or cloud-copy and --output json".to_owned(),
         ));
     }
     let action = match action.as_str() {
@@ -1124,9 +1200,10 @@ fn load_feature_answers(root: &Dir) -> Result<(Option<Vec<u8>>, UserFeatureAnswe
             question_claimed_at_unix: None,
             decision: None,
             setup_operation: None,
+            cloud_copy: None,
         },
     };
-    if answers.schema_version != 1 {
+    if !(1..=FEATURE_ANSWERS_VERSION).contains(&answers.schema_version) {
         return Err(SetupError::Verification(
             "unsupported user feature answers schema".to_owned(),
         ));
@@ -1152,6 +1229,25 @@ fn save_feature_answers(
     existing: Option<&[u8]>,
     answers: &UserFeatureAnswers,
 ) -> Result<(), SetupError> {
+    let desired = render_feature_answers(answers)?;
+    super::user_install::replace_user_setup_file(
+        root,
+        Path::new(USER_FEATURE_ANSWERS_RELATIVE),
+        existing,
+        Some(desired.as_bytes()),
+    )
+    .map_err(SetupError::Conflict)
+}
+
+/// U3 link v1 -> v2: the form that can hold the answer about a cloud copy. `false` when the
+/// answers have it already.
+fn feature_answers_to_v2(answers: &mut UserFeatureAnswers) -> bool {
+    let old = answers.schema_version < FEATURE_ANSWERS_VERSION;
+    answers.schema_version = answers.schema_version.max(FEATURE_ANSWERS_VERSION);
+    old
+}
+
+fn render_feature_answers(answers: &UserFeatureAnswers) -> Result<String, SetupError> {
     let mut desired = "schema_version: ".to_owned();
     desired.push_str(&answers.schema_version.to_string());
     desired.push('\n');
@@ -1191,13 +1287,13 @@ fn save_feature_answers(
                 .map_err(|error| SetupError::Internal(error.to_string()))?,
         );
     }
-    super::user_install::replace_user_setup_file(
-        root,
-        Path::new(USER_FEATURE_ANSWERS_RELATIVE),
-        existing,
-        Some(desired.as_bytes()),
-    )
-    .map_err(SetupError::Conflict)
+    if let Some(cloud) = &answers.cloud_copy {
+        desired.push_str(
+            &serde_yaml::to_string(&serde_json::json!({"cloud_copy":cloud}))
+                .map_err(|error| SetupError::Internal(error.to_string()))?,
+        );
+    }
+    Ok(desired)
 }
 
 fn approved_vector_scope(user_root: &Path) -> Vec<String> {
@@ -4826,8 +4922,8 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         InterfaceLanguage::Ko => crate::user_directives::UserDirectiveLanguage::Ko,
     };
     rendered.push_str(match config.interface_language {
-        InterfaceLanguage::En => "- Before the first ordinary Hive task after this instruction is installed, run `hive setup feature claim --id vector-search --user-root <home> --output json`. When `question_required` is true, ask once whether the user wants semantic search. Explain that exact search remains available, initial setup can take time, and Windows measured runtime needs about 376MB. When another session holds an unanswered claim, do not ask a duplicate question. For yes, save `--answer yes`, then run `hive setup feature prompt --id vector-search --user-root <home> --output json` and provide its `prompt` field for a new session. Preserve its fixed collection list and `setup_request_digest`; a changed scope requires a new preview. For no, save `--answer no` and do not ask again unless vector setup is explicitly requested. Never treat no answer or cancellation as no.\n",
-        InterfaceLanguage::Ko => "- 이 지침 설치 뒤 첫 일반 Hive 작업 전 `hive setup feature claim --id vector-search --user-root <home> --output json` 실행. `question_required`가 true이면 의미 검색 사용 의사를 한 번 질문. 기존 정확 검색은 유지되고 처음 준비에는 시간이 걸릴 수 있으며 Windows 실측 실행 환경은 약 376MB라고 설명. 다른 세션이 아직 답하지 않은 질문을 맡고 있으면 중복 질문 금지. 예면 `hive setup feature answer --id vector-search --answer yes --user-root <home> --output json` 뒤 `hive setup feature prompt --id vector-search --user-root <home> --output json`의 `prompt` 항목을 새 세션 안내문으로 제공. 고정 모음 목록과 `setup_request_digest` 보존, 대상이 달라지면 새 미리보기 필요. 아니요면 `--answer no`로 저장하고 사용자가 벡터 설정을 명시 요청하기 전 재질문 금지. 무응답·취소를 아니요로 기록 금지.\n",
+        InterfaceLanguage::En => "- Before the first ordinary Hive task after this instruction is installed, run `hive setup feature claim --id vector-search --user-root <home> --output json`. When `question_required` is true, ask once whether the user wants semantic search. Explain that exact search remains available, initial setup can take time, and Windows measured runtime needs about 376MB. When another session holds an unanswered claim, do not ask a duplicate question. For yes, save `--answer yes`, then run `hive setup feature prompt --id vector-search --user-root <home> --output json` and provide its `prompt` field for a new session. Preserve its fixed collection list and `setup_request_digest`; a changed scope requires a new preview. For no, save `--answer no` and do not ask again unless vector setup is explicitly requested. Never treat no answer or cancellation as no.\n- At the same time, only in a session where the user can answer, also run `hive setup feature claim --id cloud-copy --output json` once. When `question_required` is true, ask its `question` once as a choice question and run only the `command` of the chosen answer. No answer keeps knowledge on this computer; do not ask again.\n",
+        InterfaceLanguage::Ko => "- 이 지침 설치 뒤 첫 일반 Hive 작업 전 `hive setup feature claim --id vector-search --user-root <home> --output json` 실행. `question_required`가 true이면 의미 검색 사용 의사를 한 번 질문. 기존 정확 검색은 유지되고 처음 준비에는 시간이 걸릴 수 있으며 Windows 실측 실행 환경은 약 376MB라고 설명. 다른 세션이 아직 답하지 않은 질문을 맡고 있으면 중복 질문 금지. 예면 `hive setup feature answer --id vector-search --answer yes --user-root <home> --output json` 뒤 `hive setup feature prompt --id vector-search --user-root <home> --output json`의 `prompt` 항목을 새 세션 안내문으로 제공. 고정 모음 목록과 `setup_request_digest` 보존, 대상이 달라지면 새 미리보기 필요. 아니요면 `--answer no`로 저장하고 사용자가 벡터 설정을 명시 요청하기 전 재질문 금지. 무응답·취소를 아니요로 기록 금지.\n- 같은 때, 사용자가 답할 수 있는 세션에서만 `hive setup feature claim --id cloud-copy --output json`도 한 번 실행. `question_required`가 true이면 `question`을 선택형으로 한 번 묻고 고른 답의 `command`만 실행. 답이 없으면 이 컴퓨터에만 보관하며 재질문 금지.\n",
     });
     rendered.push_str(crate::user_directives::work_completion_block(
         directive_language,
@@ -6777,11 +6873,13 @@ usage_monitor:
             .collect::<Vec<_>>();
 
         assert_eq!(
-            &question_order[..4],
+            &question_order[..6],
             &[
                 "user-language",
                 "user-other-computer",
                 "user-cloud-service",
+                "user-cloud-copy",
+                "user-cloud-new-service",
                 "user-mode"
             ]
         );

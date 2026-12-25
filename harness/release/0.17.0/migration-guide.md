@@ -331,6 +331,22 @@ check in order.
 - Before a downgrade below 0.17.0: restore the backed-up settings file. Older releases refuse
   `schema_version: 3`.
 
+### 3.15 One question about a cloud copy (OV170-284)
+
+- What changed: Hive can keep a copy of the knowledge in a free cloud database of the user. It is
+  off until the user chooses it, and everything works without it.
+- Automatic: `hive update` in the user's terminal asks once at its very end. A run without a
+  terminal does not ask; the next session gets the question instead. While a project still waits
+  for its conversion, nobody asks and nothing is synced. A computer that is connected already stays
+  connected and gets no question.
+- Agent action, after every other step: run `hive setup feature claim --id cloud-copy --output json`.
+  Only when `data.question_required` is true, ask `data.question` once as a choice question, with its
+  `help`, and run only the `command` of the answer. Never answer for the user. No answer means that
+  the knowledge stays on this computer; do not ask again.
+- A cloud that cannot be reached is no failed update. Report it and go on.
+- Before a downgrade below 0.17.0: restore the backed-up `~/.hive/config/user-feature-answers.yml`.
+  Older releases refuse its `schema_version: 2`.
+
 ## Step 4. Project-level migrations
 
 Do these steps in each project that has a `.hive/` folder.
@@ -523,6 +539,7 @@ The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
 | `hive.update-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
 | `hive.update-repair-failed` | A host refused the merged files; its files are back | Correct what the message names, then run `hive update repair --output json` again. |
 | `hive.doctor-install-record-damaged` | The record of the Hive files installed in an app is damaged or gone | Run the `hive install` command from `next_action` yourself. It rebuilds the record and keeps the content of files that the user changed. |
+| `hive.cloud-update-unfinished` | A project still waits for its conversion, so the optional cloud copy pauses | Finish the update first: run `hive update` and follow what it names. The knowledge on this computer keeps working. |
 | `hive.update-invalid-input` | For example an invalid `project.toml`, a missing `schema_version`, or a `schema_version` from a newer Hive | Fix the named line (a missing `schema_version = 1` may be added). For a newer `schema_version`, update the global Hive. Then run `hive project sync --target .`. |
 | `hive.update-release-verification-failed` | `--check` found a difference, or a verification failed | See 4.7. |
 | `hive.update-migration-unsupported` | No route from the source version | Stop and tell the user. |

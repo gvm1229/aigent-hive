@@ -12,6 +12,7 @@ mod interactive;
 mod summary;
 pub(crate) use summary::{arguments as summary_arguments, compact as compact_result};
 mod application;
+pub(in crate::user_setup) mod cloud_question;
 mod file_apply;
 mod file_policy;
 mod index_rebuild;
@@ -20,6 +21,7 @@ pub(in crate::user_setup) mod monitor_start;
 mod monitor_stop;
 mod project;
 pub(in crate::user_setup) mod vector_choice;
+pub(in crate::user_setup) use cloud_question::after_update as ask_cloud_copy_after_update;
 #[cfg(test)]
 pub(in crate::user_setup) use file_input::FileOptions;
 pub(in crate::user_setup) use file_input::{execute as execute_file, file_options};

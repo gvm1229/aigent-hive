@@ -30,6 +30,27 @@ questions:
     help: {"ko":"설정을 마친 뒤 그 서비스에 로그인하면 Hive가 찾아서 연결합니다. 새 프로젝트는 만들지 않습니다.","en":"After setup you sign in there, and Hive finds it and connects. No new project is created."}
     options: [{"value":"neon","label":{"ko":"Neon","en":"Neon"}},{"value":"mongodb","label":{"ko":"MongoDB Atlas","en":"MongoDB Atlas"}},{"value":"supabase","label":{"ko":"Supabase","en":"Supabase"}},{"value":"unsure","label":{"ko":"기억나지 않음","en":"I do not remember"}}]
     when: [{"key":"/operation/other_computer","equals":"join"}]
+  - id: user-cloud-copy
+    revision: 1
+    scope: "user"
+    section: "setup"
+    key: "/operation/cloud_copy"
+    input: "choice"
+    prompt: {"ko":"Hive 지식을 클라우드에도 보관할까요?","en":"Keep a copy of your Hive knowledge in a cloud too?"}
+    help: {"ko":"고르지 않아도 모든 기능을 그대로 쓸 수 있습니다. 무료 요금제의 한도 안에서만 보관합니다. 기밀로 표시한 지식도 함께 올라가고 종단간 암호화는 없어서, 그 클라우드 계정에 들어갈 수 있는 사람은 내용을 볼 수 있습니다. 언제든 끊을 수 있습니다.","en":"Everything keeps working without it. Hive stays within the limits of a free plan. Knowledge marked confidential goes up too and there is no end-to-end encryption, so anyone who can open that cloud account can read it. You can disconnect at any time."}
+    default: "local"
+    options: [{"value":"local","label":{"ko":"이 컴퓨터에만 보관","en":"Keep it on this computer only"}},{"value":"new","label":{"ko":"클라우드에 새로 보관(고장이나 분실에 대비한 사본)","en":"Start a cloud copy (a spare if this computer breaks or gets lost)"}},{"value":"other-computer","label":{"ko":"다른 컴퓨터에 기존 연결 있음","en":"Another computer of mine has one already"}},{"value":"later","label":{"ko":"나중에 결정","en":"Decide later"}}]
+  - id: user-cloud-new-service
+    revision: 1
+    scope: "user"
+    section: "setup"
+    key: "/operation/cloud_new_service"
+    input: "choice"
+    prompt: {"ko":"어느 서비스에 보관할까요?","en":"Which service should keep the copy?"}
+    help: {"ko":"세 곳 모두 무료 요금제만 씁니다. 로그인한 뒤 Hive가 만들 것과 올릴 지식을 보여 주고 다시 확인합니다.","en":"Hive uses only the free plan of each. After you sign in, it shows what it would create and send, and asks again."}
+    default: "neon"
+    options: [{"value":"neon","label":{"ko":"Neon(권장)","en":"Neon (recommended)"}},{"value":"mongodb","label":{"ko":"MongoDB Atlas","en":"MongoDB Atlas"}},{"value":"supabase","label":{"ko":"Supabase","en":"Supabase"}}]
+    when: [{"key":"/operation/cloud_copy","equals":"new"}]
   - id: user-mode
     revision: 1
     scope: "user"

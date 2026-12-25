@@ -22,6 +22,9 @@ activation logic in shell or host instructions.
    authenticates the current npm or direct-install owner. Afterwards show the questions, skipped
    hosts and old host programs the result names; the user answers them with `hive update` in a
    terminal. When an update was interrupted, run the same agent command again to finish it.
+   Last, ask the one question about a cloud copy: `hive setup feature claim --id cloud-copy
+   --output json`, and only when `data.question_required` is true. A cloud that does not answer
+   never makes the update a failure.
 2. For a project harness update, run `hive update --help`. If unavailable, report the installed
    release as unsupported.
 3. Require a local extracted release bundle obtained through npm registry integrity or a verified

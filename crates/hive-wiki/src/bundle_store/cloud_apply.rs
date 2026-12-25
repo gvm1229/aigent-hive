@@ -26,7 +26,7 @@ use crate::collection::{
     CollectionRecord, CollectionRegistry, CollectionState, USER_ROOT_COLLECTION_ID,
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
-use crate::rag::{render_claim_markdown, AssertionStatus};
+use crate::rag::{claim_digest, render_claim_markdown, AssertionStatus, CanonicalClaim};
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
 use cap_std::fs::Dir;
@@ -950,7 +950,7 @@ fn merged_content(path: &str, mine: &[u8], theirs: &[u8]) -> Result<Option<Vec<u
         IncomingKind::Claim { file_name, .. } => {
             let (collection_id, _, _) = parse_portable_payload_path(path)?;
             let mut ours = checked_portable_claim(&collection_id, &file_name, mine)?;
-            let cloud = checked_portable_claim(&collection_id, &file_name, theirs)?;
+            let mut cloud = checked_portable_claim(&collection_id, &file_name, theirs)?;
             if ours.status == AssertionStatus::Superseded
                 && cloud.status == AssertionStatus::Superseded
             {
@@ -959,7 +959,10 @@ fn merged_content(path: &str, mine: &[u8], theirs: &[u8]) -> Result<Option<Vec<u
                 return Ok(Some(theirs.to_vec()));
             }
             let locator = format!("{CLAIMS_RELATIVE}/{collection_id}/{file_name}");
-            if ours.digest == cloud.digest && ours.revision != cloud.revision {
+            // An older Hive wrote claims without a subject. The same fact with one is the same
+            // knowledge in the newer format, so both sides get it (OV170-284).
+            let named = adopt_subject(&mut ours, &cloud) || adopt_subject(&mut cloud, &ours);
+            if ours.digest == cloud.digest && (named || ours.revision != cloud.revision) {
                 // The revision only counts writes on one computer and is outside the digest.
                 let mut theirs = cloud;
                 theirs.revision = theirs.revision.max(ours.revision);
@@ -976,6 +979,16 @@ fn merged_content(path: &str, mine: &[u8], theirs: &[u8]) -> Result<Option<Vec<u
         IncomingKind::Suppression => merge_suppression(Some(mine), theirs).map(Some),
         _ => Ok(None),
     }
+}
+
+/// Give `claim` the subject of `other` when only `other` has one. The digest follows.
+fn adopt_subject(claim: &mut CanonicalClaim, other: &CanonicalClaim) -> bool {
+    let missing = claim.subject.is_none() && other.subject.is_some();
+    if missing {
+        claim.subject.clone_from(&other.subject);
+        claim.digest = claim_digest(claim);
+    }
+    missing
 }
 
 /// One page with the text of both sides: this computer's page, then the cloud text below a
