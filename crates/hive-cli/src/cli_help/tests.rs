@@ -196,7 +196,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["run.rs", "run"], &["run"], &["--branch", "--format=%h %s", "--git-common-dir", "--no-merges",
        "--no-optional-locks", "--path-format=absolute", "--porcelain=v2", "--show-toplevel",
        "--untracked-files=normal"]),
-    (&["session.rs", "session"], &["session"], &[]),
+    // slot_branch.rs and its test pass these to git.
+    (&["session.rs", "session"], &["session"], &["--allow-empty", "--git-dir",
+       "--initial-branch=develop", "--is-ancestor", "--quiet", "--verify"]),
     // The overclock tests drive `hive session slot` commands too.
     (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),
     (&["storage.rs", "disk_space.rs"], &["storage", "prune"], &[]),
