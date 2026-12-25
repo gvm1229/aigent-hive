@@ -97,6 +97,8 @@ impl Source {
                 "1",
                 "--task",
                 task,
+                "--model",
+                super::tests::WORKER_MODEL,
             ],
             *START,
         )
