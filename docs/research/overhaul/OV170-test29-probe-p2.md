@@ -62,6 +62,14 @@
 
 - `usage-monitor/disable.json`은 갱신 때 측정을 껐다가 다시 켠 정상 순서의 기록
 
+### 같은 날의 재발(14:33, 14:51–14:54 KST)
+
+- 원인: 새 작업자 두 명의 격리 없는 관련 시험 실행. 지휘 세션이 시험을 강제 종료하고 OV170-323 병합 전의 시험 실행을 금지
+- 되돌리기: 15:06–15:07에 같은 순서로 Claude, Codex, 측정 프로그램 복원. 전역 지침 3개와 `settings.json`은 첫 사고 직전 백업과 바이트 동일, `monitoring_verified: true`
+- 백업: `F:\hive-backups\2026-12-25-1505-before-restore-2`, 2,602개 지문 일치
+- Antigravity: 앱 안의 사본은 29번으로 온전. Hive 쪽 원본은 파일 교체 도중 종료되어 `hive-logo-plugin.png`가 `.hive-user-claim-…` 폴더에 잔존
+- 제품 결함(OV170-314 관련): 이 상태에서 `hive install --dry-run`은 종료 3 "names a missing managed path", `--recover`는 종료 2 "no recoverable backup". 옮겨 둔 파일의 내용이 온전해도 스스로 복구 불가
+
 ### 확인 결과에 주는 영향
 
 - P1과 P2는 이 사고 뒤에 실행. 훅이 부른 `hive`는 29번이고 훅 정의도 29번과 동일
