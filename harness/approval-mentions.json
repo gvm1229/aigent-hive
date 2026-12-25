@@ -628,6 +628,10 @@
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",
+      "text": "start nothing in the cloud, tell the user why and ask whether the task should run locally."
+    },
+    {
+      "path": "harness/skills/orchestrator-cloud/SKILL.md",
       "text": "- Cloud scheduled task: only when the user asked for one. The brief names the schedule and its end."
     },
     {
@@ -693,6 +697,18 @@
     {
       "path": "harness/skills/product-update/SKILL.md",
       "text": "Never supply an approval yourself."
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
+      "text": "- Both sides changed the same place and the meaning differs: ask one choice question that shows"
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
+      "text": "both versions and what each choice does. Do not ask about anything else."
+    },
+    {
+      "path": "harness/skills/product-update/SKILL.md",
+      "text": "or `--approve-protected`, and it is no approval for an update."
     },
     {
       "path": "harness/skills/product-update/SKILL.md",

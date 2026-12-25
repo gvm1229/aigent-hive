@@ -120,6 +120,9 @@ The split into two session roles is permanent.
   app. Reason: the maintainer can follow each task apart from the others. By default it is a
   local session on this computer ([Where work runs](#where-work-runs)); only an
   `orchestrator-cloud` run uses cloud sessions and task issues ([Cloud rules](#cloud-rules)).
+  - A session never gets a second task, finished or idle; it is revived only for its own task
+    (maintainer, 2026-12-25). What counts as the same task, and the one exception:
+    [worker sessions](../../skills/orchestrator/references/worker-sessions.md).
   - The brief stands alone: goal, exact steps, files or area, done criteria, checks, branch name,
     and which shared document the worker may edit (normally none).
   - A worker, local or cloud, changes only its task's files, sends its questions to the
@@ -138,6 +141,9 @@ The split into two session roles is permanent.
     helpers or Cargo settings. Related tests cannot prove such a change.
   - Reason: only the product that ships to users must be stable, and test runs of many open pull
     requests blocked each other for over an hour.
+- Model tier (maintainer, 2026-12-25): no session but the commanding one starts on tier 1, local or
+  cloud. The only exception is the Fable review right before a stable release ([Review](#review));
+  every other subagent, worker and guide session uses tier 2 or lower. How to check: [models](../../skills/orchestrator/references/worker-sessions.md#models).
 - Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker
   session and subagent runs at medium effort; pass the effort explicitly on each launch, because a
   subagent otherwise inherits the coordinator's. Reason: workers do not need that much thinking,
@@ -151,12 +157,12 @@ The split into two session roles is permanent.
   rule above and actions that need approval elsewhere (stable release, `main`, npm `latest`)
   still stop a start. When the app refuses a start on a turn the user did not begin (a timer or
   another session's message), leave a proposal card and start it, without asking, on the next
-  turn the user begins.
+  turn the user begins; never give the task to another session instead.
 - A worker opens its PR, reports once and stops. All cleanup after the merge belongs to the
   orchestrator: it deletes the branch and the worktree registration, archives that worker session
   without asking (the app deletes the folder), removes any empty folder left under
   `.claude/worktrees/`, and confirms `git worktree list` holds no finished worktree. Then it fills
-  the freed slot with the next unblocked plan item (maintainer, 2026-12-15 and 2026-12-16).
+  the freed slot with the next unblocked plan item in a new session (maintainer, 2026-12-15 and 2026-12-16).
   Reason: a worker cannot delete the folder it runs in.
 - Archive a worker session only after all its work is committed and pushed, so no progress is
   lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit

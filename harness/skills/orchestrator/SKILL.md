@@ -40,13 +40,16 @@ count above zero goes first, bold, with reasons. If nothing needs the user, send
   a session, write the guide to one file and give its path.
 ## 3. Models
 - Your model is the user's; if it differs from role `orchestrator` in the model table, say so once.
+- Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier 2 or
+  lower, except a pre-stable review. Use no route that takes no model or may ignore it. Right after
+  a start [check the model](references/worker-sessions.md#models). Tier 1: stop it at once, move its
+  task to tier 2 or lower. Unreadable: tell the user, give it no new work.
 - Per task pick role `worker` (or `advisor` for read-only review) and difficulty `standard`, `light`
   or `trivial`. Run `hive roster models --host <host> --role <role> --difficulty <level> --target
   <project> --user-root <home> --output json`; pass its model and effort at launch. Never name a
   model in a brief or pick one missing from the answer or host list. A refusal launches nothing for
-  that role. If `claim` answers a lighter `difficulty` (usage monitor), rerun with it and `update
-  --model`. No command or model parameter: inherit the session model only if `--session-model`
-  passes; report "no model table". Another provider needs a user-declared, Hive-checked bridge.
+  that role. No command or model parameter: inherit the session model only if `--session-model`
+  passes with tier 2 or lower; report "no model table".
 ## 4. Brief
 Task ID, goal, file scope, size (files, check time), done criteria, check commands, slot ticket or
 ledger generation, "open the PR, report once, then stop", "you are a worker; launch no workers", and
@@ -93,10 +96,8 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   with neither (`hive.slot-ticket-required`): claim, add the ticket, start again. Then record the
   worktree and `confirm-launch`. `update` moves the state (`uncertain` when unconfirmed). Workers
   run `verify` before their first edit and before the PR; on failure they stop without edits.
-- Usage `auto` decides through `claim`: `hive.slot-usage-limit` (fewer slots now; running workers
-  keep theirs), `hive.slot-task-too-large` (split into small tasks that merge alone, else defer),
-  `hive.slot-task-deferred` (hard task while tiers are lowered: defer, never run it lower),
-  `hive.slot-model-limit` (other tier, or wait). Report each refusal or lowered tier and next reset.
+- `claim` applies usage `auto`; for a refusal or lighter `difficulty` see
+  [answers](references/worker-sessions.md#usage-answers). Report each, and the next reset.
 - Free a slot (`release`) only after merge or checked result, archived session, removed worktree and
   branch. First read its report and `hive run auto-handoff show --target <checkout> --all`; pass on
   what matters: a failed, skipped or unverified item keeps it unarchived until it passes or an open
@@ -105,13 +106,13 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   automated event (worker notice) cannot start a session, and Remote Control hides the fallback
   card. So in user-started turns start every ready task up to the cap; leave no slot for later.
 ## 6. Retries and documents
-A task stays with its session: revive that worker first, even stopped, archived or at a usage limit
-(after the reset): message or unarchive it; cloud: session message. It has the context, and fewer
-sessions are better. Start a new one only once you confirm it cannot be reached or revived; say why.
-Environment failure (start failure, timeout, stop): one retry at the same tier. Quality failure
-(failed check, unmet criteria): one retry a tier up with `--hard`. At most 2 extra runs per task
-(`claim --retry`), then record it blocked. You decide shared document edits (plans, state, facts);
-one documentation worker writes them, PR by PR. Feature PRs write only own record files.
+One worker session does one task. Another task always starts in a new session, never a finished or
+idle one: a mix breaks context, branch and slot record. Revive a session only for its same task
+(plan item ID, branch and PR), and then before a new one. No new session possible this turn: claim
+the slot, tell the user in one line, start next user turn. At most 2 extra runs per task (`claim
+--retry`), then record it blocked. [Details, retry rules](references/worker-sessions.md). You decide
+shared document edits (plans, state, facts); one documentation worker writes them, PR by PR. Feature
+PRs write only own record files.
 ## 7. Other Skills, loops and boundaries
 `hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers
 and steps: open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or

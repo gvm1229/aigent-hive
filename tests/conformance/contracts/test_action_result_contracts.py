@@ -111,6 +111,7 @@ EXPECTED_ACTIONS = {
     "ValidateProjectUpgrade",
     "RecoverProjectUpgrade",
     "RepairProjectUpgrade",
+    "RepairUserUpdate",
     "BeginSession",
     "CheckSession",
     "UpdateSession",

@@ -1,0 +1,77 @@
+# Worker sessions: one task each, never on tier 1
+
+Details of sections 3, 5 and 6 of the orchestrator Skill. They apply to local and cloud workers
+alike.
+
+## Same task or a different one
+
+- Same task: the same plan item (task ID) and the same branch and PR. Without a plan, the task the
+  session's first brief names. All three match, or it is a different task.
+- A new defect or follow-up item that a task brings up gets its own task ID, so it gets a new session,
+  even when it touches the same files or the same worker found it.
+- A different task never goes to a session that is finished, idle or waiting, however well it knows
+  the code. Put what it learned into the new brief instead.
+- Reason: in a session with mixed tasks the context, the branch and the slot record no longer match,
+  and the user cannot tell which session does what.
+- A documentation worker follows the same rule: one documentation task, branch and PR per session.
+
+## Reviving the session of the same task
+
+- Revive it to resume a stopped worker, to fix or extend the same task, to update its PR or to work
+  in review comments.
+- Revive it first, even stopped, archived or at a usage limit (after the reset): message or unarchive
+  it; for a cloud worker, send a session message. It has the context of that task.
+- Start a new session for the same task only once you confirm the old one cannot be reached or
+  revived; say why.
+
+## The only exception
+
+The guide session `> USER HERE <` (`hive-slot: read-only`) is reused for every step only the user can
+do. It does no task: it explains steps and passes results on.
+
+## No new session in this turn
+
+Some hosts open no session in a turn the user did not start, for example under Remote Control. Then:
+
+1. Do not hand the task to another session, whatever its state.
+2. Claim the slot and keep it reserved for this task.
+3. Tell the user in one line which task waits and why.
+4. Start the new session in the next turn the user starts.
+
+What you may fix yourself (a few lines in one file) stays as section 2 says.
+
+## Retries
+
+- Environment failure (start failure, timeout, stop): one retry at the same tier.
+- Quality failure (failed check, unmet criteria): one retry a tier up with `--hard`, but never on
+  tier 1. A task that already ran on tier 2 gets that retry on tier 2.
+
+## Models
+
+- Tier means the `tier` number in the model table; a smaller number is a higher model. Tier 1 is for
+  the commanding session only. Local workers, cloud workers, the guide session and read-only helpers
+  run on what `hive roster models` answers, at tier 2 or lower. If it answers tier 1, start nothing
+  for that role and tell the user.
+- The only exception: the one review round right before a stable release, when the project's own rules
+  ask for a tier 1 reviewer. Every other helper, worker and guide session stays at tier 2 or lower.
+- Reason: a start tool that ignored the model gave workers the commander's tier 1 model, and they
+  used up much of the usage limit.
+- Start route: use only one that sets the model. Where it takes none and the new session inherits
+  yours, pass your model as `--session-model` and read `tier`: exit code 0 alone is not enough. On
+  tier 1, or when the inherited model is unknown, start nothing by that route.
+- Check right after the start, before the worker goes far: read the real model from the host's
+  session list or session details, never from what you asked for.
+  - Tier 2 or lower: go on.
+  - Tier 1: stop the session at once, keep its pushed work, and move the task to a new session at
+    tier 2 or lower. This is a valid reason not to revive the old session.
+  - Not readable: tell the user "unconfirmed" with the session's name and give it no new work.
+- Another provider needs a bridge the user declared and Hive checked.
+
+## Usage answers
+
+- `claim` answers a lighter `difficulty` (usage monitor): run `hive roster models` again with it and
+  record the model with `update --model`.
+- `hive.slot-usage-limit`: fewer slots now; running workers keep theirs.
+- `hive.slot-task-too-large`: split into small tasks that merge alone, else defer.
+- `hive.slot-task-deferred`: a hard task while tiers are lowered. Defer it, never run it lower.
+- `hive.slot-model-limit`: take another tier (never tier 1), or wait.

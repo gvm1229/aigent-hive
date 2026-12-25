@@ -63,6 +63,47 @@ activation logic in shell or host instructions.
    settings, a session workspace folder answer, and a raised `[hive] range`.
    Never supply an approval yourself.
 
+## Merge the user's changed Hive files
+
+An update never overwrites an installed Hive file that the user changed. It keeps the file, updates
+everything else and names the file. `hive.update-repair-needed`, the update result
+(`data.user_edits`), `hive doctor` or the session-start notice shows that new Hive content waits for
+it. The agent session that sees this merges it at once: finding it is the request, and no separate
+go-ahead is needed.
+
+1. Run `hive update repair --output json`. It changes no installed file. `hive.update-repair-none`
+   means nothing is left to do.
+2. For each entry of `data.files`, read the files named by `before` (the Hive content the user
+   changed), `incoming` (this Hive's content) and `current` (the user's version). Their paths are
+   relative to `data.user_root`. Read and change nothing else for this repair.
+3. Decide each file:
+   - Keep every line the user changed and add the changes of this Hive. A line is the user's when it
+     is in `current` but in neither `before` nor `incoming`. A line the user deleted from `before`
+     stays deleted unless this Hive changed it.
+   - `before` is null (no copy exists): merge `current` with `incoming` alone. Keep whatever reads
+     like the user's own writing.
+   - `incoming` is null (this Hive dropped the file): take `current`, which keeps the user's version.
+   - `in_place` is false: the host needs Hive's own file, so the user's version is only in the
+     backup. In `plugin.json` and `marketplace.json` only descriptions can be merged; otherwise take
+     `incoming` and tell the user what could not be kept.
+   - Both sides changed the same place and the meaning differs: ask one choice question that shows
+     both versions and what each choice does. Do not ask about anything else.
+   - The same change in the files of several hosts gets the same decision.
+4. Write `{"repair_id": data.repair_id, "files": [{"path", "take", "content"}]}` to a temporary JSON
+   file. `take` is `current`, `incoming` or `merged`; `content` only with `merged`. Include every
+   listed path once and no other path.
+5. Run `hive update repair --finish --request <decisions.json> --output json`.
+   - `hive.update-repair-refused`: nothing changed. Correct each entry of `data.problems` as its
+     `fix` says and finish again. For `stale-repair-id`, start again at step 1.
+   - `hive.update-repair-failed`: the files of the named host are back as they were. Correct what the
+     message names, then start again at step 1.
+   - `hive.update-repaired`: run `hive doctor`, then delete the temporary file.
+6. Report once, also when no question was needed: which files were merged and how, what was kept, and
+   the path in `data.backup`.
+
+`repair_id` proves only that the decisions fit the current files. This repair never uses `--confirm`
+or `--approve-protected`, and it is no approval for an update.
+
 ## Boundaries
 
 - Preserve user-authored project files, docs, canonical Markdown/YAML/TOML, foreign host
