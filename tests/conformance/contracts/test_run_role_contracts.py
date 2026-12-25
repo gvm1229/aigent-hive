@@ -1769,10 +1769,16 @@ class Phase4Contracts(unittest.TestCase):
                 after = snapshot_tree(target)
                 for path, value in before.items():
                     self.assertEqual(after[path], value)
-                # New are only the shown warning, the one-use permit and the authorization.
+                # New are only the shown warning, the one-use permit, the authorization and
+                # the lock file their writes share.
                 allowed = tuple(
                     f".hive/runtime/{name}"
-                    for name in ("usage-notices", "usage-permits", "dispatch-authorizations")
+                    for name in (
+                        ".publish.lock",
+                        "usage-notices",
+                        "usage-permits",
+                        "dispatch-authorizations",
+                    )
                 )
                 added = after.keys() - before.keys()
                 self.assertEqual([p for p in sorted(added) if not p.startswith(allowed)], [])
