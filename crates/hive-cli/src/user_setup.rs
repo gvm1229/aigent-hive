@@ -6747,7 +6747,15 @@ usage_monitor:
             .filter_map(serde_json::Value::as_str)
             .collect::<Vec<_>>();
 
-        assert_eq!(&question_order[..2], &["user-language", "user-mode"]);
+        assert_eq!(
+            &question_order[..4],
+            &[
+                "user-language",
+                "user-other-computer",
+                "user-cloud-service",
+                "user-mode"
+            ]
+        );
         assert!(
             question_order.iter().position(|id| *id == "user-judge")
                 < question_order.iter().position(|id| *id == "user-skills")
