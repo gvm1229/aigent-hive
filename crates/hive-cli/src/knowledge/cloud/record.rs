@@ -385,6 +385,18 @@ impl Records {
         write_json(&self.folder.join(STATE), &saved, "cloud state")
     }
 
+    /// Forget what both sides agreed on, not what the user decided to keep only here. The next
+    /// sync then compares everything, deletes nothing and asks about differences.
+    pub(super) fn compare_again(&self) {
+        if let Some(mut saved) = self.read::<SavedState>(STATE) {
+            saved.state.compare_all();
+            saved.state.base.clear();
+            if write_json(&self.folder.join(STATE), &saved, "cloud state").is_err() {
+                let _ = self.remove(STATE);
+            }
+        }
+    }
+
     /// Whether a connection was ever finished here. Looks for one file.
     pub(super) fn connected(&self) -> bool {
         self.folder.join(CONNECTION).is_file()

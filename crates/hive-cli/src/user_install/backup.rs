@@ -868,6 +868,9 @@ fn restore(
         "hive.backup-restored",
         &format!("selected backup files were restored; no file was deleted. {RESTORE_WARNING_EN}"),
     );
+    let knowledge_changes = changes
+        .iter()
+        .any(|change| change.path.starts_with(".hive/knowledge"));
     for change in changes {
         let existing = change
             .current
@@ -898,6 +901,11 @@ fn restore(
             None => error,
         })?;
         result.changed_paths.push(portable(&change.path));
+    }
+    if knowledge_changes {
+        // Older knowledge beside the newer record of the last cloud sync would look like
+        // changes and deletions of the user (OV170-284).
+        crate::knowledge::cloud_compare_again(user_root);
     }
     let saved_text = saved.as_deref().map(portable);
     let mut data = restore_guidance(user_root, &backup, saved_text.as_deref(), &items);

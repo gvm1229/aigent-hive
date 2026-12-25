@@ -325,6 +325,8 @@ fn main() -> ExitCode {
         // need the old image, and waiting for it made a 0.14.0-0.16.1 parent stop with exit 2.
         if code == ExitCode::SUCCESS {
             defer_replacement_cleanup();
+            // OV170-284: last, so whatever happens to this question the update is finished.
+            user_setup::ask_cloud_copy_after_update(&arguments[1..]);
         }
         return code;
     }

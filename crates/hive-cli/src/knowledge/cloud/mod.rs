@@ -43,7 +43,8 @@ mod world;
 
 pub(crate) use auto::{after_write, session_start};
 pub(crate) use command::{
-    human, join_answer, pending_join, run, run_join, save_join_answer, setup_offer,
+    compare_again, copy_possible, human, join_answer, pending_join, run, run_join,
+    save_join_answer, setup_offer,
 };
 pub(crate) use cost::CloudProvider;
 pub(crate) use record::JoinAnswer;

@@ -22,6 +22,9 @@ way around it, and never pay, upgrade or add a payment method.
 3. `hive.cloud-connected` ends it. Running `connect` again after any interruption goes on where it
    stopped, so never start over or create a project by hand.
 
+`hive.cloud-update-unfinished` means that a Hive update still converts something: finish the update,
+then run the command again.
+
 The confirmation screen lists the place, price, how much knowledge goes up, confidential items
 included, and who can read it. Its answer belongs to the user, also in autonomous work: never pick
 it, and never pass `--confirm`, `--plan`, `--address` or `--key-file` without the user's answer to

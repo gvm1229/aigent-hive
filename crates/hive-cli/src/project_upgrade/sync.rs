@@ -2185,9 +2185,12 @@ fn usage_advice_line(hook: Hook, session: Option<&str>) -> Option<String> {
 }
 
 /// News of the optional cloud copy. Also starts its sync in the background (OV170-275); without
-/// a connection this only looks for one file.
+/// a connection this only looks for one file. Until the user was asked about a cloud copy, it
+/// says how to ask (OV170-284).
 fn cloud_line() -> Option<String> {
-    crate::knowledge::cloud_session_start(&crate::user_install::resolve_user_root_path().ok()?)
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    crate::knowledge::cloud_session_start(&user_root)
+        .or_else(|| crate::user_setup::cloud_copy_line(&user_root))
 }
 
 fn hook_line(

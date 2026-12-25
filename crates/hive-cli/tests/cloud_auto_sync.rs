@@ -32,6 +32,10 @@ fn home(connected: bool) -> tempfile::TempDir {
             "project": PROJECT, "confirmed": true,
         });
         fs::write(cloud.join("connection.json"), connection.to_string()).unwrap();
+    } else {
+        // Answered already, so no session has the question to pass on (OV170-284).
+        let answers = "schema_version: 2\ncloud_copy:\n  times_asked: 1\n  asked_in: 0.17.0\n  answer: local\n";
+        fs::write(config.join("user-feature-answers.yml"), answers).unwrap();
     }
     fs::write(config.join("user-setup.yml"), setup).unwrap();
     home

@@ -4,6 +4,7 @@ pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod cloud;
 pub(crate) use cloud::{
+    compare_again as cloud_compare_again, copy_possible as cloud_copy_possible,
     human as cloud_human, join_answer, pending_join, save_join_answer,
     session_start as cloud_session_start, setup_offer as cloud_offer, CloudProvider, JoinAnswer,
 };
@@ -283,6 +284,37 @@ pub(crate) fn run_cloud_join(arguments: &[String]) -> ExitCode {
     index_state::annotate(&mut result);
     emit(&result);
     ExitCode::from(result.exit_code)
+}
+
+/// The first steps of the connection a person chose at the question about a cloud copy
+/// (OV170-284): the screen to show, and whether it went on as planned. Prints nothing.
+pub(crate) fn start_cloud_copy(user_root: &Path, service: &str, join: bool) -> (bool, String) {
+    let mut arguments: Vec<String> = if join {
+        vec!["--join".into(), service.into()]
+    } else {
+        vec!["connect".into(), "--provider".into(), service.into()]
+    };
+    // Named only when needed: the suggested commands repeat it.
+    if crate::user_install::resolve_user_root_path()
+        .ok()
+        .as_deref()
+        != Some(user_root)
+    {
+        arguments.extend(["--user-root".into(), user_root.display().to_string()]);
+    }
+    let result = if join {
+        cloud::run_join(&arguments)
+    } else {
+        cloud::run(&arguments)
+    };
+    let korean = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    let screen = serde_json::to_value(&result)
+        .ok()
+        .and_then(|value| cloud_human(&value, korean));
+    (
+        matches!(result.exit_code, 0 | 2) && result.status != "error",
+        screen.unwrap_or(result.message),
+    )
 }
 
 pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {

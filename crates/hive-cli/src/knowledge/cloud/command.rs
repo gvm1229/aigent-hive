@@ -392,6 +392,7 @@ fn run_connect(
         key_file: yes(options, "--key-file")?,
         confirm: text("--confirm"),
     };
+    ensure_converted(job)?;
     locked(job, |job| {
         let Connected {
             mut connection,
@@ -466,6 +467,7 @@ fn run_sync(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult,
         let Some((cloud, mut connection)) = connected(job)? else {
             return Ok(off(job, SYNC));
         };
+        ensure_converted(job)?;
         let report = sync(job, &mut connection, &cloud, &wanted);
         auto::told(job);
         let mut report = report?;
@@ -490,6 +492,23 @@ fn run_sync(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult,
             return Err(local_only::ask(job, &with_items(&result), &entries));
         }
         Ok(result)
+    })
+}
+
+/// While an upgrade still converts something, nothing is created, sent or received
+/// (OV170-284). Every ordinary command goes on with the conversion first.
+fn ensure_converted(job: &Job<'_>) -> Result<(), Stop> {
+    if !crate::upgrade::first_run::unfinished(job.user_root) {
+        return Ok(());
+    }
+    Err(Stop::Failed {
+        code: "hive.cloud-update-unfinished",
+        text: job
+            .say(
+                "Hive 업데이트가 옛 자료를 새 형식으로 바꾸는 일을 아직 끝내지 못해 클라우드와 맞추지 않았습니다. 이 컴퓨터의 지식은 그대로 쓸 수 있습니다. `hive update`를 실행해 남은 일을 확인하세요.",
+                "The Hive update has not finished converting older data, so nothing was synced. The knowledge on this computer keeps working. Run `hive update` to see what is left.",
+            )
+            .to_owned(),
     })
 }
 
@@ -615,6 +634,15 @@ fn run_remove_computer(job: &mut Job<'_>, options: &Options<'_>) -> Result<Knowl
 }
 
 fn run_disconnect(job: &mut Job<'_>) -> Result<KnowledgeResult, Stop> {
+    let done = disconnect(job)?;
+    if done.code == "hive.cloud-disconnected" {
+        // Not under the lock of the cloud work: this one waits for the setup lock.
+        crate::user_setup::cloud_copy_ended(job.user_root);
+    }
+    Ok(done)
+}
+
+fn disconnect(job: &mut Job<'_>) -> Result<KnowledgeResult, Stop> {
     locked(job, |job| {
         // Works also while knowledge is turned off, so the setting is read without that check.
         let cloud = crate::user_setup::operational_wiki_preferences(job.user_root)
@@ -1267,6 +1295,26 @@ pub(crate) fn save_join_answer(user_root: &Path, answer: JoinAnswer) -> Result<(
     Records::new(user_root)
         .save_join_answer(answer)
         .map_err(|error| error.to_string())
+}
+
+/// The knowledge here was put back to an older state, so the last sync says nothing about it.
+pub(crate) fn compare_again(user_root: &Path) {
+    Records::new(user_root).compare_again();
+}
+
+/// Whether a cloud copy could be offered here (OV170-284): Hive keeps Markdown knowledge,
+/// nothing is connected or being connected, and the user did not already say what the first
+/// setup asks: a connection to another computer, or staying apart from it.
+pub(crate) fn copy_possible(user_root: &Path) -> bool {
+    let records = Records::new(user_root);
+    !records.connected()
+        && records.connecting().is_none()
+        && matches!(records.join_answer(), None | Some(JoinAnswer::First))
+        && crate::user_setup::operational_wiki_preferences(user_root).is_ok_and(|wiki| {
+            wiki.enabled
+                && wiki.backend == crate::user_setup::WikiBackend::Markdown
+                && wiki.cloud.is_none()
+        })
 }
 
 /// The answer that setup still has to act on: the user wants the knowledge of another computer

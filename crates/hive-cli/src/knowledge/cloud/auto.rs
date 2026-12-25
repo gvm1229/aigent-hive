@@ -11,6 +11,7 @@ use super::job::{Job, Stop};
 use super::record::{Auto, Connection, Problem, Records};
 use super::sync_run::{sync, unsent, SyncOptions, SyncReport};
 use crate::knowledge::lifetime::{days_from_civil, today};
+use crate::upgrade::first_run::unfinished;
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::{cloud_questions, cloud_shared_keys};
 use hive_wiki::WikiError;
@@ -43,7 +44,7 @@ pub(crate) fn after_write(user_root: &Path) -> Option<String> {
 /// Start the separate process. A failure is quiet: the next moment tries again.
 pub(super) fn start(user_root: &Path) {
     let records = Records::new(user_root);
-    if !records.connected() || records.auto_off() {
+    if !records.connected() || records.auto_off() || unfinished(user_root) {
         return;
     }
     // Written first, so a sync that runs right now goes round again for this change.
@@ -118,7 +119,8 @@ pub(super) fn work(job: &mut Job<'_>) {
             return;
         };
         job.records.take_request();
-        if job.records.auto_off() {
+        // An upgrade that still converts something syncs nothing yet (OV170-284).
+        if job.records.auto_off() || unfinished(job.user_root) {
             return;
         }
         let Ok(Some(cloud)) = job.saved() else {
