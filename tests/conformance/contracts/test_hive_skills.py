@@ -302,6 +302,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "**A serious blocker: ask now.** Only a blocker that stops all later work counts.",
             # OV170-327: self-check before a question, and one approval covers its repeats.
             "**Check yourself right before every question.**",
+            "The question tool halts the whole session until the user answers, so mid-stage call it for nothing else.",
             "it is a decision, not a question: decide and log it",
             "never makes money, security, irreversible steps or product direction yours to decide",
             "**An approval covers its repeats:**",

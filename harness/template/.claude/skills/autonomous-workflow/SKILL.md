@@ -33,13 +33,13 @@ never ask permission for an action that no instruction marks as needing approval
      security, an irreversible step or an approval-required action. Take a safe provisional path
      if one exists, and keep doing everything that does not depend on the answer.
    - **A serious blocker: ask now.** Only a blocker that stops all later work counts. One blocked
-     step, or one blocked branch of the work, does not.
+     step or branch does not. The question tool halts the whole session until the user answers, so
+     mid-stage call it for nothing else.
 
    **Check yourself right before every question.** If one option is clear enough to mark
    "(Recommended)", can be undone and is not approval-required, it is a decision, not a question:
-   decide and log it. A repeat of an approved action follows the first limit below. Having a
-   recommendation never makes money, security, irreversible steps or product direction yours to
-   decide.
+   decide and log it. A repeat of an approved action follows the first limit below. A recommendation
+   never makes money, security, irreversible steps or product direction yours to decide.
 3. **Keep a decision log.** For each obvious choice that you would otherwise have asked about, record
    four things: the question, the options, the option chosen and why. Add postponed questions to the
    same file. Write each entry when you decide. Use a file `decision-log.md` in the session's own

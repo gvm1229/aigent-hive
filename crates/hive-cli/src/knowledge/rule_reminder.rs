@@ -19,7 +19,7 @@ use std::process::ExitCode;
 
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
 /// Upper bound for the injected reminder so it cannot become another source of noise.
-pub(super) const MAX_REMINDER_BYTES: usize = 900;
+pub(super) const MAX_REMINDER_BYTES: usize = 1100;
 /// Host question tool whose call receives the reminder.
 pub(super) const QUESTION_TOOL: &str = "AskUserQuestion";
 pub(super) const ANTIGRAVITY_QUESTION_TOOL: &str = "ask_question";
@@ -31,8 +31,8 @@ pub(super) enum ReminderHost {
     Antigravity,
 }
 
-const QUESTION_EN: &str = "Hive rule reminder before this question: offer selectable options (fixed rule). Ask for approval only for an action an instruction marks as needing approval, and then always ask (such as a stable release); otherwise proceed without asking and report. In autonomous work, if the recommended option is clear, reversible and not approval-required, or this repeats an action the user already approved in this session (same purpose and target, no higher risk), do not ask: decide, then log it. Make the question self-contained: what is decided, why it matters and what each option does, never only a number, file or earlier message the user must look up.";
-const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동(예: 정식판 출시)은 반드시 질문. 그 밖에는 묻지 않고 진행한 뒤 보고. 자율 진행 중에는 권장안이 분명하고 되돌릴 수 있으며 승인이 필요 없거나 이 세션에서 이미 승인받은 일의 반복(같은 목적·대상, 위험 증가 없음)이면 묻지 말고 정한 뒤 기록. 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
+const QUESTION_EN: &str = "Hive rule reminder before this question: offer selectable options (fixed rule). Ask for approval only for an action an instruction marks as needing approval, and then always ask (such as a stable release); otherwise proceed without asking and report. Only while the `autonomous-workflow` Skill is active: a question halts the whole session, so mid-stage ask only about a blocker of all later work; if the recommended option is clear, reversible and not approval-required, or this repeats an action the user already approved in this session (same purpose and target, no higher risk), decide and log it; save the rest for the end of the stage. Make the question self-contained: what is decided, why it matters and what each option does, never only a number, file or earlier message the user must look up.";
+const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동(예: 정식판 출시)은 반드시 질문. 그 밖에는 묻지 않고 진행한 뒤 보고. `autonomous-workflow` Skill이 켜진 동안에만: 질문은 세션 전체를 멈추므로 단계 도중에는 모든 뒷일을 막는 걸림돌만 질문; 권장안이 분명하고 되돌릴 수 있으며 승인이 필요 없거나 이 세션에서 이미 승인받은 일의 반복(같은 목적·대상, 위험 증가 없음)이면 정한 뒤 기록, 나머지는 단계 끝에 질문. 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
 const COMPACT_EN: &str = " This session was compacted; reread the always-on rules before deciding, and when the current unit of work is done, suggest starting a new session.";
 const COMPACT_KO: &str = " 이 세션은 압축을 거침: 결정 전에 항상 지킬 규칙을 다시 확인하고, 지금 단락의 일이 끝나면 새 세션 시작을 권장.";
 /// The saved response language (OV170-242); shown first so a shortened context keeps it.
@@ -528,7 +528,8 @@ mod tests {
         assert_eq!(text.matches("Hive rule reminder").count(), 1);
         assert!(text.contains("always ask"));
         assert!(text.contains("self-contained"));
-        // OV170-327: autonomous work decides clear choices and repeats of an approved action.
+        // OV170-327: only while the Skill is active, autonomous work decides clear choices and repeats of an approved action.
+        assert!(text.contains("Only while the `autonomous-workflow` Skill is active:"));
         assert!(text.contains("clear, reversible and not approval-required"));
         assert!(text.contains("repeats an action the user already approved in this session"));
         assert!(!text.contains("compacted"));
@@ -540,6 +541,7 @@ mod tests {
         let input = json!({"hook_event_name": "SessionStart", "source": "compact"}).to_string();
         let text = context(&rule_reminder(&input, ReminderLanguage::Ko).expect("reminder"));
         assert!(text.contains("승인 필요로 적힌 행동만"));
+        assert!(text.contains("`autonomous-workflow` Skill이 켜진 동안에만:"));
         assert!(text.contains("이미 승인받은 일의 반복"));
         assert!(text.contains("새 세션 시작을 권장"));
     }
