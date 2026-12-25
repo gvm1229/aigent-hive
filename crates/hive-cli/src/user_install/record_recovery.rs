@@ -36,7 +36,7 @@ use crate::ActionResult;
 
 const FOLDER: &str = ".hive/backups/install-records";
 /// Original content nobody can name any more: such a change always waits to be merged.
-const UNKNOWN: &str = "unknown";
+pub(super) const UNKNOWN: &str = "unknown";
 /// The machine result has an 8 KiB budget, so it names this many files and counts the rest.
 const LISTED: usize = 5;
 const MAX_FILES: usize = 20_000;
@@ -270,7 +270,7 @@ impl Evidence {
             .unwrap_or_else(|| UNKNOWN.to_owned())
     }
 
-    fn entry(&self, path: &str, digest: String) -> UserOwnershipEntry {
+    pub(super) fn entry(&self, path: &str, digest: String) -> UserOwnershipEntry {
         if let Some(entry) = self.shipped.get(path) {
             return UserOwnershipEntry {
                 digest,

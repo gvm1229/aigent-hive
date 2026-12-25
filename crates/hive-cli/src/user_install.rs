@@ -1364,17 +1364,6 @@ pub(crate) fn apply_configured_host(
     config: &crate::user_setup::UserSetupConfig,
     resolved_skills: &[String],
 ) -> Result<ActionResult, String> {
-    // The host drops its own plugin copy below, with any change the user made there.
-    open_canonical_user_root(user_root)
-        .and_then(|(_, root)| {
-            let host = match selected_host {
-                crate::user_setup::SelectedHost::Codex => UserHost::Codex,
-                crate::user_setup::SelectedHost::Claude => UserHost::Claude,
-                crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
-            };
-            user_edits::host_copies::keep(&root, host)
-        })
-        .map_err(|error| error.message().to_owned())?;
     configured_host(
         user_root,
         selected_host,
@@ -3440,6 +3429,11 @@ fn execute(
             }
             UserMode::Validate | UserMode::Recover => {}
         }
+    }
+    if arguments.mode == UserMode::Apply {
+        // The host drops its own plugin copy below, with any change the user made there. Only
+        // now are the files and the record in step, also after an interrupted install.
+        user_edits::host_copies::keep(&arguments.root_cap, arguments.host)?;
     }
     let mut plan = match build_plan(arguments) {
         Ok(plan) => plan,
@@ -15453,6 +15447,93 @@ mod tests {
                 host_copies_plugin(home, UserHost::Claude, env!("CARGO_PKG_VERSION"));
             }
         }
+    }
+
+    /// OV170-315 with OV170-328: an update dies at any file operation on one Skill, with and
+    /// without its journal left. The old copy the host still loads is no change of the user; a
+    /// change the user makes in it before the next update stays and waits to be merged.
+    fn interrupted_update_with_a_host_copy(host: UserHost, journal_lost: bool) {
+        let installed = || {
+            let temporary = tempdir().expect("tempdir");
+            write_operational_setup(temporary.path(), &[host.as_str()]);
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let cache = host_copies_plugin(temporary.path(), host, "0.16.1");
+            (temporary, cache)
+        };
+        let update = |home: &Path| {
+            let root = open_user_root(home).expect("root");
+            user_edits::settle(home, &root).expect("settle");
+            execute(
+                UserOperation::Update,
+                &args(home, host, UserMode::Apply),
+                &StatefulHostRunner::new(home, HostSabotage::None),
+            )
+            .unwrap_or_else(|error| panic!("{host:?}: {}", error.message()));
+        };
+        let path = plugin_file(host, PRODUCT_UPDATE);
+        let (clean, _) = installed();
+        update(clean.path());
+        let shipped = fs::read(clean.path().join(&path)).expect("new Skill");
+        let mut stops = 0;
+        for stop in 1.. {
+            for edits in [false, true] {
+                let (temporary, cache) = installed();
+                let home = temporary.path();
+                claim_recovery::stop_at(Some((&path, stop)));
+                let killed = std::panic::catch_unwind(|| update(home)).is_err();
+                claim_recovery::stop_at(None);
+                if !killed {
+                    assert!(stops > 3, "{host:?}: {stops} stops");
+                    return;
+                }
+                stops = stop;
+                if journal_lost {
+                    let _ = fs::remove_dir_all(home.join(".hive/install-transactions"));
+                    let _ = fs::remove_dir_all(home.join(".hive/backups/user-install"));
+                }
+                let expected = if edits {
+                    append(&cache.join(PRODUCT_UPDATE), "my line")
+                } else {
+                    shipped.clone()
+                };
+                let root = open_user_root(home).expect("root");
+                // A session starts first and leaves the interrupted install to the update.
+                user_edits::host_copies::keep_at_session_start(home);
+                for round in ["next", "one more"] {
+                    update(home);
+                    assert!(
+                        fs::read(home.join(&path)).expect("Skill") == expected,
+                        "{host:?} stop {stop}, edits {edits}, {round}"
+                    );
+                    let count = user_edits::report(&root).map(|report| report["count"].clone());
+                    assert_eq!(
+                        count,
+                        edits.then(|| json!(1)),
+                        "{host:?} stop {stop}, edits {edits}, {round}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_claude_copy_survives_an_interrupted_update() {
+        interrupted_update_with_a_host_copy(UserHost::Claude, false);
+    }
+
+    #[test]
+    fn a_claude_copy_survives_an_interrupted_update_without_a_journal() {
+        interrupted_update_with_a_host_copy(UserHost::Claude, true);
+    }
+
+    #[test]
+    fn a_codex_copy_survives_an_interrupted_update() {
+        interrupted_update_with_a_host_copy(UserHost::Codex, false);
+    }
+
+    #[test]
+    fn a_codex_copy_survives_an_interrupted_update_without_a_journal() {
+        interrupted_update_with_a_host_copy(UserHost::Codex, true);
     }
 
     /// OV170-315: the plugin folder and the host's copy were changed differently. Neither is
