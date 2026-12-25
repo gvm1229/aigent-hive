@@ -1139,10 +1139,13 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "claude", "--target", str(self.consumer), "--session-id", "terminal-session",
             "--process-id", "77", "--user-root", str(user_root))
         shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "terminal-session"}
+        # OV170-329: the desktop app does not wait for a relay either.
         process, result = self.invoke(*arguments,
             extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
-        self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=3,
-            status="blocked", code="hive.usage-relay-required")
+        self.assert_result(process, result, action="AuthorizeAutomaticWork", exit_code=0,
+            status="success", code="hive.usage-automatic-authorized")
+        self.assertEqual(result["data"]["report_label"], "usage unconfirmed")
+        self.assertNotIn("unmeasured_notice", result["data"])
         for index in range(2):
             process, result = self.invoke(*arguments,
                 extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "cli"})
