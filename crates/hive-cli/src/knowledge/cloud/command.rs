@@ -1,6 +1,6 @@
 //! `hive knowledge cloud connect|status|sync|disconnect` (OV170-274), `add-computer`,
 //! `remove-computer` and `hive setup --join` (OV170-281), and `auto|conflicts|resolve`
-//! (OV170-275).
+//! (OV170-275), and `settings` (OV170-283).
 
 use super::auto;
 use super::computers::{self, Removal, Removed};
@@ -9,6 +9,7 @@ use super::cost::{CloudProvider, PROJECT_NAME};
 use super::job::{Job, Stop};
 use super::questions;
 use super::record::{AddressAnswer, Connection, JoinAnswer, MergeAnswer, PlanPage, Records};
+use super::settings::{self, Request};
 use super::sync_run::{sync, LocalOnly, SyncOptions, SyncReport};
 use super::world::{RealWorld, World};
 use super::{join, local_only};
@@ -31,6 +32,7 @@ const COMPUTERS: &str = "ManageCloudComputers";
 const CONFLICTS: &str = "ShowCloudConflicts";
 const RESOLVE: &str = "ResolveCloudConflict";
 const AUTO: &str = "SetCloudAutoSync";
+const SETTINGS: &str = "SyncCloudSettings";
 /// How long a command of the user waits for another one. A sync in the background mostly ends
 /// within seconds. Tests hold the lock on purpose and need not wait that long.
 const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -47,6 +49,7 @@ pub(super) enum Command {
     RemoveComputer,
     Conflicts,
     Resolve,
+    Settings,
     /// `on` or `off` follows.
     Auto,
     /// The separate process of the automatic sync.
@@ -64,6 +67,7 @@ impl Command {
             "remove-computer" => Self::RemoveComputer,
             "conflicts" => Self::Conflicts,
             "resolve" => Self::Resolve,
+            "settings" => Self::Settings,
             "auto" => Self::Auto,
             auto::WORKER => Self::Worker,
             _ => return None,
@@ -79,6 +83,7 @@ impl Command {
             Self::AddComputer | Self::RemoveComputer => COMPUTERS,
             Self::Conflicts => CONFLICTS,
             Self::Resolve => RESOLVE,
+            Self::Settings => SETTINGS,
             Self::Auto => AUTO,
             Self::Worker => auto::WORKER,
         }
@@ -115,6 +120,14 @@ impl Command {
             ],
             Self::RemoveComputer => &["--user-root", "--computer", "--confirm", "--key-replaced"],
             Self::Resolve => &["--user-root", "--id", "--answer"],
+            Self::Settings => &[
+                "--user-root",
+                "--apply",
+                "--except",
+                "--keep",
+                "--share",
+                "--undo",
+            ],
             Self::Status
             | Self::Disconnect
             | Self::AddComputer
@@ -130,7 +143,7 @@ pub(crate) fn run(arguments: &[String]) -> KnowledgeResult {
         return failure(
             STATUS,
             &WikiError::InvalidInput(
-                "knowledge cloud takes connect, status, sync, disconnect, add-computer, remove-computer, auto, conflicts or resolve"
+                "knowledge cloud takes connect, status, sync, disconnect, add-computer, remove-computer, settings, auto, conflicts or resolve"
                     .to_owned(),
             ),
         );
@@ -259,6 +272,7 @@ pub(super) fn run_in(
         Command::RemoveComputer => run_remove_computer(&mut job, &options),
         Command::Conflicts => run_conflicts(&job),
         Command::Resolve => run_resolve(&mut job, &options),
+        Command::Settings => run_settings(&mut job, &options),
         Command::Auto => run_auto(&job, switch),
         Command::Worker => {
             auto::work(&mut job);
@@ -417,6 +431,7 @@ fn run_connect(
                 if connection.local_only_open {
                     // One question at a time; the next sync leads to the others.
                     report.questions = 0;
+                    report.settings_waiting = 0;
                 }
                 let mut result = synced(
                     job,
@@ -471,6 +486,7 @@ fn run_sync(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult,
         let mut report = report?;
         if connection.local_only_open {
             report.questions = 0;
+            report.settings_waiting = 0;
         }
         let head = job
             .say("클라우드와 맞췄습니다.", "Synced with the cloud.")
@@ -699,8 +715,8 @@ fn run_conflicts(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
             CONFLICTS,
             "hive.cloud-no-conflicts",
             job.say(
-                "고를 것이 없습니다. 두 컴퓨터에서 서로 다르게 바뀐 지식이 없습니다.",
-                "Nothing to choose. No knowledge was changed differently on two computers.",
+                "고를 것이 없습니다. 두 컴퓨터에서 서로 다르게 바뀐 지식이나 설정이 없습니다.",
+                "Nothing to choose. No knowledge or setting was changed differently on two computers.",
             ),
             Vec::new(),
             json!({ "open": 0 }),
@@ -727,6 +743,9 @@ fn run_resolve(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResu
         let Some(cloud) = job.saved()? else {
             return Err(changed(job));
         };
+        if let Some(settled) = settings::settle(job, &cloud, id, answer)? {
+            return setting_settled(job, &cloud, settled);
+        }
         let open = questions::open(job, &cloud)?;
         let Some(asked) = open.iter().find(|question| question.id == id) else {
             return Err(changed(job));
@@ -784,6 +803,113 @@ fn run_resolve(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResu
             )
         })
     })
+}
+
+/// The result of a question about a setting; the other questions go on after it.
+fn setting_settled(
+    job: &Job<'_>,
+    cloud: &CloudWikiPreferences,
+    settled: settings::Done,
+) -> Result<KnowledgeResult, Stop> {
+    let left = settings::note_again(job, cloud)?;
+    let text = job.say(
+        "고른 대로 설정을 정리했습니다. 다음 동기화 때 다른 컴퓨터에도 알립니다.",
+        "The setting now follows your answer. The next sync tells the other computers.",
+    );
+    let mut result = settings_result(job, RESOLVE, "hive.cloud-conflict-settled", text, settled);
+    if let Some(data) = result.data.as_mut() {
+        data["open"] = json!(left);
+    }
+    result.next_action = (left > 0).then(|| {
+        format!(
+            "Run `{}` and ask the next question.",
+            job.command("conflicts", &[])
+        )
+    });
+    Ok(result)
+}
+
+fn settings_result(
+    job: &Job<'_>,
+    action: &'static str,
+    code: &'static str,
+    text: &str,
+    settled: settings::Done,
+) -> KnowledgeResult {
+    let mut lines = vec![text.to_owned()];
+    lines.extend(settled.notices.iter().cloned());
+    let items: Vec<_> = settled
+        .names
+        .iter()
+        .map(|name| {
+            let label = job.say("설정", "Setting");
+            json!({ "target": format!("{label}: {name}"), "outcome": "done" })
+        })
+        .collect();
+    let mut paths = settled.changed_paths;
+    paths.extend(settled.backup.iter().cloned());
+    let data = json!({
+        "backup": settled.backup,
+        "notices": settled.notices,
+        "items": items,
+    });
+    done(action, code, &lines.join("\n"), paths, data)
+}
+
+/// Settings of another computer: show the differences, or carry one answer out.
+fn run_settings(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult, Stop> {
+    let list = |name| {
+        optional(options, name).map(|names| {
+            let names = names.split(',').map(str::trim);
+            names.filter(|name| !name.is_empty()).collect::<Vec<_>>()
+        })
+    };
+    let except = list("--except");
+    let request = match (
+        optional(options, "--apply"),
+        list("--keep"),
+        list("--share"),
+        yes(options, "--undo")?,
+    ) {
+        (Some(id), None, None, false) => Request::Apply {
+            id,
+            except: except.unwrap_or_default(),
+        },
+        (None, Some(names), None, false) if except.is_none() => Request::Keep(names),
+        (None, None, Some(names), false) if except.is_none() => Request::Share(names),
+        (None, None, None, true) if except.is_none() => Request::Undo,
+        (None, None, None, false) if except.is_none() => Request::Show,
+        _ => return Err(WikiError::InvalidInput(
+            "settings takes one of --apply, --keep, --share and --undo; --except goes with --apply"
+                .to_owned(),
+        )
+        .into()),
+    };
+    locked(job, |job| {
+        let Some((cloud, _)) = connected(job)? else {
+            return Ok(off(job, SETTINGS));
+        };
+        let answer = settings::run(job, &cloud, request)?;
+        let left = settings::note_again(job, &cloud)?;
+        let mut result = settings_result(job, SETTINGS, answer.code, &answer.text, answer.done);
+        let news = job.records.auto().settings;
+        result.next_action = if news.is_some() {
+            Some(settings_next(job))
+        } else {
+            (left > 0).then(|| conflicts_next(job))
+        };
+        Ok(result)
+    })
+}
+
+fn settings_next(job: &Job<'_>) -> String {
+    let command = job.command("settings", &[]);
+    format!("Run `{command}`, ask the user its question, then run the command of the answer.")
+}
+
+fn conflicts_next(job: &Job<'_>) -> String {
+    let command = job.command("conflicts", &[]);
+    format!("Run `{command}`, ask the user its question, then run the command of the answer.")
 }
 
 fn run_auto(job: &Job<'_>, switch: &str) -> Result<KnowledgeResult, Stop> {
@@ -856,6 +982,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         .and_then(|cloud| job.records.connection().filter(|known| known.is_for(cloud)));
     let notes = job.records.auto();
     let conflicts = notes.questions.len();
+    let settings = notes.settings.as_ref().map_or(0, |news| news.count);
     let automatic = connection.is_some() && !job.records.auto_off();
     let mut lines = Vec::new();
     match (&cloud, &connection) {
@@ -886,6 +1013,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
                 let command = job.command("conflicts", &[]);
                 lines.push(if ko { format!("  고르기: `{command}`") } else { format!("  To choose: `{command}`") });
             }
+            lines.extend(settings_line(job, settings));
             lines.push(match (automatic, ko) {
                 (true, true) => "- 자동 동기화: 켜짐(끄기: `hive knowledge cloud auto off`)",
                 (true, false) => "- Automatic sync: on (turn off: `hive knowledge cloud auto off`)",
@@ -919,6 +1047,8 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "last_sync_on": connection.as_ref().and_then(|known| known.last_sync_on.as_ref()),
         "waiting": connection.as_ref().map_or(0, |known| known.waiting),
         "conflicts": conflicts,
+        "settings": settings,
+        "settings_kept": cloud.as_ref().map(|cloud| kept_settings(job, cloud)),
         "automatic": automatic,
         "problems": problems.map(|problem| &problem.text).collect::<Vec<_>>(),
         "plan_allowed_on": connection.as_ref().and_then(|known| known.plan_allowed_on.as_ref()),
@@ -934,6 +1064,27 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         Vec::new(),
         data,
     ))
+}
+
+/// For `status`: the settings that follow only this computer.
+fn kept_settings(
+    job: &Job<'_>,
+    cloud: &CloudWikiPreferences,
+) -> std::collections::BTreeSet<String> {
+    let known = job.records.settings(cloud);
+    known.unwrap_or_default().kept
+}
+
+/// For `status`: settings of another computer that wait for the user.
+fn settings_line(job: &Job<'_>, count: usize) -> Option<String> {
+    let command = job.command("settings", &[]);
+    (count > 0).then(|| {
+        if job.language == InterfaceLanguage::Ko {
+            format!("- 이 컴퓨터에 적용할 수 있는 다른 컴퓨터의 설정: {count}개. 보기: `{command}`")
+        } else {
+            format!("- Settings of another computer you can use here: {count}. To see them: `{command}`")
+        }
+    })
 }
 
 fn from_now_on(job: &Job<'_>) -> &'static str {
@@ -1038,6 +1189,12 @@ fn synced(
         "Files only this computer has, not sent",
         "skipped",
     );
+    count(
+        report.settings_sent,
+        "클라우드에 올린 설정",
+        "Settings sent to the cloud",
+        "done",
+    );
     if items.is_empty() {
         lines.push(
             job.say("바뀐 지식이 없습니다.", "Nothing had changed.")
@@ -1061,7 +1218,19 @@ fn synced(
         } else {
             format!("{count} to choose. Go through them with `{command}`. Both versions stay until then.")
         });
-        format!("Run `{command}`, ask the user its question, then run the command of the answer.")
+        conflicts_next(job)
+    });
+    let next = next.or_else(|| {
+        let count = report.settings_waiting;
+        (count > 0).then(|| {
+            let command = job.command("settings", &[]);
+            lines.push(if ko {
+                format!("다른 컴퓨터의 설정 {count}개를 이 컴퓨터에도 적용할 수 있습니다. `{command}`로 보고 고르세요. 아직 바뀐 것은 없습니다.")
+            } else {
+                format!("{count} settings of your other computer can be used here too. See and choose with `{command}`. Nothing changed yet.")
+            });
+            settings_next(job)
+        })
     });
     if action == CONNECT {
         lines.push(from_now_on(job).to_owned());
@@ -1081,6 +1250,8 @@ fn synced(
         "without_folder": report.without_folder,
         "held": report.held,
         "questions": report.questions,
+        "settings_sent": report.settings_sent,
+        "settings_waiting": report.settings_waiting,
         "notices": report.notices,
         "items": items,
     });
@@ -1159,7 +1330,17 @@ fn stopped(action: &'static str, stop: Stop) -> KnowledgeResult {
 pub(crate) fn human(value: &Value, korean: bool) -> Option<String> {
     if !matches!(
         value["action"].as_str(),
-        Some(CONNECT | STATUS | SYNC | DISCONNECT | COMPUTERS | CONFLICTS | RESOLVE | AUTO)
+        Some(
+            CONNECT
+                | STATUS
+                | SYNC
+                | DISCONNECT
+                | COMPUTERS
+                | CONFLICTS
+                | RESOLVE
+                | AUTO
+                | SETTINGS
+        )
     ) {
         return None;
     }

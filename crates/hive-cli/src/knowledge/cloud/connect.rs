@@ -739,6 +739,13 @@ fn confirmation_text(
     } else {
         format!("- Knowledge to send: {global} global, {projects} from projects. This includes {confidential} marked confidential")
     });
+    lines.push(
+        job.say(
+            "- 함께 맞추는 설정: 언어, 사용자 소개, 말투, Skill, 사용량 기준, Discord 채널 번호처럼 사람을 따라다니는 설정. 다른 컴퓨터의 값은 물어본 뒤에만 적용. 비밀번호와 이 컴퓨터의 폴더 위치는 올리지 않음",
+            "- Shared settings: the ones that follow you, such as language, about you, persona, Skills, usage thresholds and Discord channel numbers. Values of another computer apply only after you agree. Passwords and folders of this computer stay here",
+        )
+        .to_owned(),
+    );
     if withheld > 0 {
         lines.push(if ko {
             format!("- 올리지 않는 파일: {withheld}개. 비밀번호처럼 보이는 글이나 이 컴퓨터의 폴더 위치가 들어 있음")

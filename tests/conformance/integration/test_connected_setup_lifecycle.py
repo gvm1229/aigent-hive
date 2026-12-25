@@ -240,6 +240,83 @@ else:
         self.assertEqual(process.returncode, expected_exit, (process.stdout, process.stderr))
         return process, result
 
+    def test_settings_of_another_computer_reach_the_app_and_can_be_taken_back(self) -> None:
+        """OV170-283, SB-37 and SB-38 with the real program. The connection is made up, and the
+        `settings` command only reads what the last sync stored, so nothing goes online."""
+        target = "abcdefghijklmnopqrst"
+        setup_path = self.user_root / ".hive/config/user-setup.yml"
+        setup = read_yaml(setup_path)
+        setup["wiki"]["cloud"] = {"provider": "supabase", "target": target}
+        write_yaml(setup_path, setup)
+        cloud = self.user_root / ".hive/runtime/cloud"
+        cloud.mkdir(parents=True)
+        (cloud / "auto-off").touch()
+        connection = {
+            "schema_version": 1,
+            "provider": "supabase",
+            "computer_id": "0123456789abcdef",
+            "project": target,
+            "confirmed": True,
+        }
+        (cloud / "connection.json").write_text(json.dumps(connection), encoding="utf-8")
+        content = {
+            "schema_version": 1,
+            "settings": {
+                "interface_language": {"values": {"/interface_language": "en"}},
+                "persona": {"values": {"/persona/id": "strict"}},
+                "skills": {"values": {"/skills/mode": "all"}},
+            },
+        }
+        state = {"version": 1, "content": json.dumps(content)}
+        record = {"provider": "supabase", "target": target, "state": state}
+        (cloud / "settings.json").write_text(json.dumps(record), encoding="utf-8")
+        original = setup_path.read_bytes()
+        guidance = self.user_root / {
+            "codex": ".codex/AGENTS.md",
+            "antigravity": ".gemini/GEMINI.md",
+        }[self.host]
+
+        def settings(*arguments: str, expected_exit: int = 0) -> dict:
+            _, result = self.invoke(
+                "knowledge",
+                "cloud",
+                "settings",
+                *arguments,
+                "--user-root",
+                str(self.user_root),
+                expected_exit=expected_exit,
+            )
+            return result
+
+        question = settings(expected_exit=2)
+        self.assertEqual(question["code"], "hive.cloud-settings-question")
+        self.assertEqual(setup_path.read_bytes(), original)
+        command = question["data"]["choices"][0]["command"]
+        approval = command.split("--apply ")[1].split(" ")[0]
+
+        applied = settings("--apply", approval)
+        self.assertEqual(applied["code"], "hive.cloud-settings-applied")
+        self.assertEqual(applied["data"]["notices"], [])
+        saved = read_yaml(setup_path)
+        self.assertEqual(saved["interface_language"], "en")
+        self.assertEqual(saved["skills"], {"mode": "all"})
+        self.assertEqual(saved["selected_hosts"], [self.host])
+        self.assertEqual(saved["wiki"]["cloud"]["target"], target)
+        self.assertIn("operational", guidance.read_text(encoding="utf-8"))
+        self.assertNotIn("상태: `operational`", guidance.read_text(encoding="utf-8"))
+        backup = self.user_root / applied["data"]["backup"]
+        copy = backup / "files/.hive/config/user-setup.yml"
+        self.assertEqual(copy.read_bytes(), original)
+
+        undone = settings("--undo", "yes")
+        self.assertEqual(undone["code"], "hive.cloud-settings-undone")
+        saved = read_yaml(setup_path)
+        self.assertEqual(saved["interface_language"], "ko")
+        self.assertEqual(saved["persona"], {"id": "friendly"})
+        self.assertEqual(saved["skills"]["mode"], "individual")
+        self.assertIn("상태: `operational`", guidance.read_text(encoding="utf-8"))
+        self.assertEqual(settings()["code"], "hive.cloud-settings-same")
+
     def test_product_owned_expedited_defaults_cover_clean_and_preserving_reinstall(self) -> None:
         if self.host != "codex":
             self.skipTest(
