@@ -5,7 +5,7 @@
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
-> 공개 시험: `0.17.0-test.30`(PC와 맥에 설치하지 않음)
+> 공개 시험: `0.17.0-test.30`(PC와 맥 미설치)
 > 다음 공개 시험: `0.17.0-test.31`
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
