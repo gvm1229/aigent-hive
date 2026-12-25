@@ -475,6 +475,54 @@ fn oc_11_every_usage_monitor_stop_ends_it() {
     }
 }
 
+/// OC-25 (OV170-311): a missing usage reading refuses the claim but is no limit reached, so
+/// overclock stays on, and the next claim with a reading passes the setting limit again.
+#[test]
+fn oc_25_a_missing_measurement_refuses_the_claim_and_keeps_overclock_on() {
+    let repo = ready();
+    turn_on(&repo, &[]);
+    forget_local_measurement(&repo);
+    let refused = owner_claim(&repo, "w-1");
+    assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
+    assert_eq!(refused["data"]["overclock"]["state"], "on", "{refused}");
+    assert!(switch_path(&repo).exists());
+    assert_eq!(ended(&repo), None);
+    assert_eq!(repo.slot_count(), 0);
+    relay(&repo, *START);
+    for task in ["w-1", "w-2", "w-3", "w-4"] {
+        let claimed = owner_claim(&repo, task);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    }
+}
+
+/// OC-26 (OV170-311): only a refusal that says usage is unknown keeps overclock on.
+#[test]
+fn oc_26_each_refusal_code_ends_overclock_or_not() {
+    for (code, reason) in [
+        ("hive.usage-relay-required", None),
+        ("hive.usage-unknown-automatic", None),
+        ("hive.usage-auto-wait-reset", Some(EndReason::UsageStop)),
+        ("hive.usage-auto-weekly-floor", Some(EndReason::UsageStop)),
+        ("hive.usage-auto-threshold", Some(EndReason::UsageStop)),
+        ("hive.usage-auto-exhausted", Some(EndReason::UsageStop)),
+        ("hive.disk-floor", Some(EndReason::DiskFloor)),
+        ("hive.disk-unmeasured", Some(EndReason::DiskFloor)),
+        // Not decided yet, so they end it as before (OV170-311 record).
+        (
+            "hive.usage-structurally-unavailable",
+            Some(EndReason::UsageStop),
+        ),
+        (
+            "hive.usage-relay-session-mismatch",
+            Some(EndReason::UsageStop),
+        ),
+        ("hive.usage-policy-changed", Some(EndReason::UsageStop)),
+        ("hive.slot-usage-check-failed", Some(EndReason::UsageStop)),
+    ] {
+        assert_eq!(refusal_end(code), reason, "{code}");
+    }
+}
+
 #[test]
 fn oc_12_running_workers_keep_going_after_the_end() {
     let repo = ready();
@@ -605,6 +653,19 @@ fn oc_17_a_clock_moved_back_ends_it() {
         status["data"]["overclock"]["end_reason"], "clock-changed",
         "{status}"
     );
+}
+
+/// OC-27 (OV170-311): a time sync that sets the clock back a few seconds ends nothing, and a
+/// renewal then never moves the recorded time back.
+#[test]
+fn oc_27_a_clock_set_back_a_few_seconds_keeps_overclock_on() {
+    let repo = ready();
+    turn_on(&repo, &[]);
+    overclock(&repo, &["renew"], *START + 10 * MINUTE);
+    let before = fs::read(switch_path(&repo)).unwrap();
+    let renewed = overclock(&repo, &["renew"], *START + 10 * MINUTE - 2);
+    assert_eq!(code(&renewed), "hive.overclock-on", "{renewed}");
+    assert_eq!(fs::read(switch_path(&repo)).unwrap(), before);
 }
 
 #[test]

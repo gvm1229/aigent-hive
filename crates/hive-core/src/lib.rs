@@ -402,7 +402,10 @@ fn is_hive_skill_projection_portable(path: &str) -> bool {
                 )
                 | ("knowledge-recall", "confidential.md")
                 | ("knowledge-capture", "ingest.md" | "scan.md")
-                | ("knowledge-manage", "maintenance.md" | "promote.md" | "transfer.md")
+                | (
+                    "knowledge-manage",
+                    "cloud.md" | "maintenance.md" | "promote.md" | "transfer.md"
+                )
                 | (
                     // `run` and `team-execution` retired in 0.17.0; kept so authenticated
                     // upgrades can remove them.

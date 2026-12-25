@@ -17,9 +17,10 @@ Overclock lifts the orchestrator's worker limit for a limited time. It never lif
 6. On `hive.usage-relay-required`, this session has no current usage measurement: reserve the next slot first (`hive session slot claim`), follow its answer, then run `on` once more. If `on` is refused otherwise, report the exact code and `next_action`. Never retry with other options to get around a refusal.
 7. Off: `hive overclock off`. Status: `hive overclock status`. Report the end reason when it has ended.
 8. While orchestrating with overclock on, run `hive overclock renew` at least every 10 minutes, including each wake-up while waiting for CI. If it returns `hive.overclock-off`, go back to the setting limit and tell the user why it ended.
+9. A claim refused with `hive.usage-relay-required` or `hive.usage-unknown-automatic` means only that usage is not known. Overclock stays on: follow the answer to get a measurement, then claim again. There is nothing to turn on again.
 
 ## Boundaries
 
-- Overclock lifts only count limits: the setting limit, the usage monitor's pacing slot count, and the limit (3 by default) of usage relayed in a desktop session. Each claim still needs a current usage measurement. The automatic work limit of the usage monitor, the limits for a window of unknown length or no measurement, the disk floor, model limits, and the one-orchestrator rule still apply.
+- Overclock lifts only count limits: the setting limit, the usage monitor's pacing slot count, and the limit (3 by default) of usage relayed in a desktop session. Each claim still needs a current usage measurement; a missing one refuses the claim but does not end overclock. A usage limit that is reached and the disk floor end it. The automatic work limit of the usage monitor, the limits for a window of unknown length or no measurement, the disk floor, model limits, and the one-orchestrator rule still apply.
 - Antigravity does not start automatic workers yet, so overclock has no effect there.
 - Discord and reports carry only the state, times, counts, and end reason.

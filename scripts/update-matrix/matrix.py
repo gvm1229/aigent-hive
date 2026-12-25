@@ -143,8 +143,11 @@ def old_updater_refused_own_leftovers(state: str, exit_code: int, old_program_ke
     0.16.1 host transition recovery). Released code cannot change, so this is treated like a
     design block: the old bytes must stay and the rescue must pass every check. It applies only
     while the old program is still the installed one; once the candidate was installed, any
-    failure belongs to the new release and still fails the cell."""
-    if state == "crash-leftovers" and exit_code != 0 and old_program_kept:
+    failure belongs to the new release and still fails the cell. The exit number does not
+    decide: the 0.13.1 Windows direct updater prints its refusal and exits 0 (run 51522050474,
+    maintainer decision 2026-12-24)."""
+    del exit_code
+    if state == "crash-leftovers" and old_program_kept:
         return ("old updater refused its own interrupted setup before installing the candidate "
                 "(released code cannot change); rescue required")
     return None

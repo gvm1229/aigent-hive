@@ -14,7 +14,9 @@ use super::slot::{
     WorkerLimit, MAX_RECORD_BYTES,
 };
 use super::{emit, open_or_create_directory, SessionResult};
-use crate::usage_control::{usage_view, AutomaticKind, AutomaticRequest, UsageView};
+use crate::usage_control::{
+    usage_view, AutomaticKind, AutomaticRequest, UsageView, RELAY_REQUIRED, UNKNOWN_AUTOMATIC,
+};
 use cap_std::fs::Dir;
 use hive_core::overclock::{
     end_condition, format_utc, history_file_name, new_id, parse_duration, EndReason, History,
@@ -415,20 +417,29 @@ pub(super) fn evaluate(record: &Record<'_>, checks: &Checks<'_>) -> Result<Evalu
     })
 }
 
-/// End a switch that is on because the usage monitor or the disk floor refused a claim.
+/// Which end a refused claim means, or `None` when the refusal says only that usage is unknown
+/// (OV170-311): the usage monitor never acts because usage is unknown, so the claim is refused
+/// and overclock stays on. Any other code ends overclock, a new one included.
+fn refusal_end(code: &str) -> Option<EndReason> {
+    match code {
+        RELAY_REQUIRED | UNKNOWN_AUTOMATIC => None,
+        hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
+            Some(EndReason::DiskFloor)
+        }
+        _ => Some(EndReason::UsageStop),
+    }
+}
+
+/// End a switch that is on because the usage monitor or the disk floor refused a claim; `None`
+/// when the refusal leaves it on.
 pub(super) fn end_for_refusal(
     record: &Record<'_>,
     switch: &Switch,
     code: &str,
     reason: &str,
-) -> Result<Ended, String> {
-    let why = if matches!(
-        code,
-        hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE
-    ) {
-        EndReason::DiskFloor
-    } else {
-        EndReason::UsageStop
+) -> Result<Option<Ended>, String> {
+    let Some(why) = refusal_end(code) else {
+        return Ok(None);
     };
     end(
         record,
@@ -437,6 +448,7 @@ pub(super) fn end_for_refusal(
         format!("{code}: {reason}"),
         running(record)?,
     )
+    .map(Some)
 }
 
 /// Record the overclock state on a slot result (`data.overclock`) and renew the lease after a

@@ -197,6 +197,17 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
             if matches!(options.section.as_deref(), None | Some("wiki")) && result.exit_code == 0 {
                 crate::knowledge::optimization_offer(&options.root, &mut result.data);
             }
+            // OV170-274: the wiki section offers a cloud copy; nothing connects from setup itself.
+            if options.section.as_deref() == Some("wiki") && result.exit_code == 0 {
+                let line = crate::knowledge::cloud_offer(
+                    &options.root,
+                    terminal.language,
+                    &mut result.data,
+                );
+                if let (Some(line), InteractionMode::Terminal) = (line, mode) {
+                    result.message = format!("{} {line}", result.message);
+                }
+            }
             Ok(result)
         })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));

@@ -10,6 +10,7 @@ pub(crate) use auto_mode::{wait_reset_guidance, AutoView};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
     usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
+    UNKNOWN_AUTOMATIC,
 };
 #[cfg(test)]
 pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};

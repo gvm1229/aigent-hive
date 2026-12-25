@@ -113,6 +113,28 @@
         "backend": {
           "const": "markdown",
           "default": "markdown"
+        },
+        "cloud": {
+          "description": "Cloud copy of the knowledge; written only by hive knowledge cloud",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "target"
+          ],
+          "properties": {
+            "provider": {
+              "enum": [
+                "neon",
+                "mongodb",
+                "supabase"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            }
+          }
         }
       }
     },
