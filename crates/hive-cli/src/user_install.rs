@@ -1681,8 +1681,9 @@ pub(crate) fn settle_restored_host(
         .map_err(|error| error.message().to_owned())
 }
 
-/// How long a direct install waits for another command that installs or sets up.
-const SETUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a direct install waits for another command that installs or sets up. One install of
+/// every host takes tens of seconds on a slow computer.
+const SETUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_mins(2);
 
 /// Keeps two commands from writing one host at the same time (OV170-328). `child`: an older
 /// updater may have started this install and holds the lock itself, so it is not waited for.
@@ -1700,11 +1701,24 @@ fn lock_direct_install(
         return Ok(None);
     }
     let started = std::time::Instant::now();
+    let mut told = false;
     loop {
         match lock_user_setup(&root) {
             Ok(lease) => return Ok(Some(lease)),
             Err(_) if child => return Ok(None),
             Err(_) if started.elapsed() < wait => {
+                if !std::mem::replace(&mut told, true) {
+                    eprintln!(
+                        "{}",
+                        if crate::human_output::language()
+                            == crate::user_setup::InterfaceLanguage::Ko
+                        {
+                            "Aigent Hive: 다른 Hive 명령이 설치 중이라 끝나기를 기다리는 중"
+                        } else {
+                            "Aigent Hive: waiting for another Hive command that is installing"
+                        }
+                    );
+                }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             Err(error) => {
