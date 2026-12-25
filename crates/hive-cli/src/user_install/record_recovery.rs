@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
@@ -20,7 +21,8 @@ use serde_json::{json, Value};
 
 use super::{
     antigravity_builtin_skill_entry, build_desired_user_files, capability_parent, claim_name,
-    current_release, file_permissions, historical_user_artifact_matches, installed_unix_mode,
+    current_release, file_permissions, historical_user_artifact_digest,
+    historical_user_artifact_matches, host_uninstall_root, installed_unix_mode,
     is_managed_ownership, json_line, new_backup_relative, open_canonical_user_root, open_user_root,
     parse_recovery_backup, parse_three_part_version, pending_host, permissions_match_managed_mode,
     published_claude_marketplace_digest, read_installed_manifest, read_optional_regular,
@@ -58,7 +60,7 @@ pub(crate) enum Damage {
 }
 
 impl Damage {
-    const fn as_str(self) -> &'static str {
+    pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::Missing => "missing",
             Self::Unreadable => "unreadable",
@@ -114,7 +116,7 @@ fn plugin_relative(host: UserHost) -> String {
     }
 }
 
-fn exists(root: &Dir, relative: &Path) -> bool {
+pub(super) fn exists(root: &Dir, relative: &Path) -> bool {
     capability_parent(root, relative, false)
         .ok()
         .flatten()
@@ -349,11 +351,7 @@ impl Evidence {
         self.shipped
             .get(path)
             .is_some_and(|entry| entry.digest == digest)
-            || HISTORICAL_USER_PLUGIN_RELEASES.iter().any(|(version, _)| {
-                historical_user_artifact_matches(version, self.host, path, digest)
-                    || (path == ".hive/marketplaces/claude/.claude-plugin/marketplace.json"
-                        && published_claude_marketplace_digest(version) == digest)
-            })
+            || released(self.host, path, digest)
             || (path == ".hive/marketplaces/codex/.agents/plugins/marketplace.json"
                 && USER_070_CODEX_MARKETPLACE_DIGEST == digest)
     }
@@ -390,6 +388,33 @@ impl Evidence {
             .to_owned(),
         }
     }
+}
+
+/// Whether a published release shipped these bytes. The answer never changes within a program,
+/// and rendering every release's translated Skills for a comparison is slow, so that comes last
+/// and each question is answered once.
+fn released(host: UserHost, path: &str, digest: &str) -> bool {
+    static KNOWN: Mutex<BTreeMap<(String, String), bool>> = Mutex::new(BTreeMap::new());
+    let key = (format!("{}:{path}", host.as_str()), digest.to_owned());
+    let known = |answers: &BTreeMap<_, bool>| answers.get(&key).copied();
+    if let Some(answer) = KNOWN.lock().ok().and_then(|answers| known(&answers)) {
+        return answer;
+    }
+    let releases = || {
+        HISTORICAL_USER_PLUGIN_RELEASES
+            .iter()
+            .map(|(version, _)| *version)
+    };
+    let answer = releases().any(|version| {
+        historical_user_artifact_digest(version, host, path).is_some_and(|known| known == digest)
+            || (path == ".hive/marketplaces/claude/.claude-plugin/marketplace.json"
+                && published_claude_marketplace_digest(version) == digest)
+    }) || releases()
+        .any(|version| historical_user_artifact_matches(version, host, path, digest));
+    if let Ok(mut answers) = KNOWN.lock() {
+        answers.insert(key, answer);
+    }
+    answer
 }
 
 /// Every regular file under `relative`, and every link or other object beside them.
@@ -593,8 +618,20 @@ fn classify(root: &Dir, evidence: &Evidence, entries: &mut Vec<UserOwnershipEntr
                 .filter(|path| antigravity_builtin_skill_entry(path)),
         );
     }
-    for path in paths {
-        let Ok(Some(bytes)) = read_optional_regular(root, Path::new(&path), MAX_USER_FILE_BYTES)
+    let mut places = paths
+        .into_iter()
+        .map(|path| (path.clone(), path))
+        .collect::<Vec<_>>();
+    // Only a removal's preview sees a copy that is still set aside; every repair puts it back.
+    if let Some((source, parked)) = pending_host::away(root, selected_host(host)) {
+        let mut other = Vec::new();
+        let files = files_under(root, &parked, &mut other);
+        let home = |path: String| (path.replacen(&parked, &source, 1), path);
+        left.extend(other.into_iter().map(|path| home(path).0));
+        places.extend(files.into_iter().map(home));
+    }
+    for (path, place) in places {
+        let Ok(Some(bytes)) = read_optional_regular(root, Path::new(&place), MAX_USER_FILE_BYTES)
         else {
             left.push(path);
             continue;
@@ -689,7 +726,7 @@ pub(super) fn evidence(user_root: &Path, host: UserHost) -> Result<Option<Eviden
 pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>, InstallError> {
     let root = open_user_root(user_root)?;
     match damage(&root, host) {
-        Some(damage) => rebuild(user_root, host, damage),
+        Some(damage) => rebuild(user_root, host, damage, false),
         None => Ok(None),
     }
 }
@@ -702,14 +739,105 @@ pub(super) fn heal_interrupted(
 ) -> Result<Option<Recovered>, InstallError> {
     let root = open_user_root(user_root)?;
     if let Some(damage) = record_damage(&root, host) {
-        return rebuild(user_root, host, damage);
+        return rebuild(user_root, host, damage, false);
     }
     match read_installed_manifest(&root, &record_relative(host), host)? {
         Some(manifest) if !matches_files(&root, &manifest) => {
-            rebuild(user_root, host, Damage::Interrupted)
+            rebuild(user_root, host, Damage::Interrupted, false)
         }
         _ => Ok(None),
     }
+}
+
+/// Before a removal (OV170-324): the same, and a record is written even when no file of Hive is
+/// left, because the host's registration is undone from it.
+pub(super) fn heal_for_removal(
+    user_root: &Path,
+    host: UserHost,
+    interrupted: bool,
+) -> Result<(), InstallError> {
+    let root = open_user_root(user_root)?;
+    let damage = match damage(&root, host) {
+        Some(damage) => damage,
+        None => match read_installed_manifest(&root, &record_relative(host), host)? {
+            Some(manifest) if interrupted && !matches_files(&root, &manifest) => {
+                Damage::Interrupted
+            }
+            None if exists(&root, host_uninstall_root(host)) => Damage::Missing,
+            _ => return Ok(()),
+        },
+    };
+    match rebuild(user_root, host, damage, true)? {
+        Some(_) => Ok(()),
+        None => Err(cannot_compare(host)),
+    }
+}
+
+/// Without readable settings Hive cannot tell which files it installed.
+fn cannot_compare(host: UserHost) -> InstallError {
+    InstallError::Conflict(format!(
+        "the {} install record is damaged, and Hive's settings or guidance block cannot be read to rebuild it; nothing was removed",
+        host.as_str()
+    ))
+}
+
+/// The files in one host's folders, told apart by their bytes.
+pub(super) struct Foreseen {
+    /// Exactly what Hive shipped.
+    pub(super) proven: Vec<String>,
+    /// The user's version of a file Hive ships.
+    pub(super) changed: Vec<String>,
+    /// Files and links Hive never shipped.
+    pub(super) unknown: Vec<String>,
+}
+
+/// Tells the files of a damaged host apart without changing anything.
+pub(super) fn foresee(
+    user_root: &Path,
+    root: &Dir,
+    host: UserHost,
+) -> Result<Foreseen, InstallError> {
+    let mut evidence = evidence(user_root, host)?.ok_or_else(|| cannot_compare(host))?;
+    evidence.add_record(root);
+    let mut entries = Vec::new();
+    let files = classify(root, &evidence, &mut entries);
+    let mut changed = files
+        .changed
+        .into_iter()
+        .map(|(entry, _)| entry.path)
+        .collect::<Vec<_>>();
+    let proven = entries
+        .into_iter()
+        .map(|entry| entry.path)
+        .filter(|path| !changed.contains(path))
+        .collect();
+    let mut unknown = files.left;
+    if host == UserHost::Antigravity {
+        // The copy Antigravity loads goes with its registration.
+        let stage = files_under(root, ANTIGRAVITY_STAGE_RELATIVE, &mut unknown);
+        for path in stage {
+            let source = path.replacen(ANTIGRAVITY_STAGE_RELATIVE, ANTIGRAVITY_SOURCE_RELATIVE, 1);
+            let digest = read_optional_regular(root, Path::new(&path), MAX_USER_FILE_BYTES)
+                .ok()
+                .flatten()
+                .map(|bytes| sha256_digest(&bytes));
+            if digest.is_some_and(|digest| evidence.proves(&source, &digest)) {
+                continue;
+            }
+            if !evidence.knows_path(&source) {
+                unknown.push(path);
+            } else if !changed.contains(&source) {
+                changed.push(source);
+            }
+        }
+    }
+    unknown.retain(|path| !super::claim_recovery::in_claim(path));
+    unknown.sort();
+    Ok(Foreseen {
+        proven,
+        changed,
+        unknown,
+    })
 }
 
 /// Whether the plugin folder, and the copy Antigravity loads, hold exactly the recorded files.
@@ -746,10 +874,34 @@ fn matches_files(root: &Dir, manifest: &UserOwnershipManifest) -> bool {
         || loaded == recorded(ANTIGRAVITY_SOURCE_RELATIVE)
 }
 
+/// A host that registered Hive's folder fails every plugin command once its catalog file is
+/// gone, also the one that removes the registration. Hive's own file is put back for that.
+fn refill_catalog(
+    root: &Dir,
+    host: UserHost,
+    desired: &super::DesiredUserFiles,
+) -> Result<(), InstallError> {
+    let folder = format!(".hive/marketplaces/{}", host.as_str());
+    let missing = super::ownership_entries(&desired.files)
+        .into_iter()
+        .filter(|entry| {
+            let path = Path::new(&entry.path);
+            path.starts_with(&folder)
+                && (path.ends_with("marketplace.json") || path.ends_with("plugin.json"))
+                && !exists(root, path)
+        });
+    for entry in missing {
+        let path = Path::new(&entry.path);
+        user_edits::write_managed(root, path, &entry, &desired.files[path].bytes)?;
+    }
+    Ok(())
+}
+
 fn rebuild(
     user_root: &Path,
     host: UserHost,
     damage: Damage,
+    always: bool,
 ) -> Result<Option<Recovered>, InstallError> {
     let (user_root, root_cap) = open_canonical_user_root(user_root)?;
     let arguments = UserArguments {
@@ -771,6 +923,9 @@ fn rebuild(
         .files
         .get(&Path::new(ANTIGRAVITY_SOURCE_RELATIVE).join("plugin.json"))
         .map(|file| file.bytes.clone());
+    if always {
+        refill_catalog(root, host, &desired)?;
+    }
     let (shipped, mut entries) = shipped_entries(&desired);
     let mut evidence = Evidence::collect(root, host, shipped);
     if damage == Damage::Interrupted {
@@ -821,7 +976,7 @@ fn rebuild(
         .into_iter()
         .map(|(entry, _)| entry.path)
         .collect::<Vec<_>>();
-    if recorded + kept.len() > 0 {
+    if always || recorded + kept.len() > 0 {
         write_record(&arguments, &relative, guidance_path, entries)?;
     }
     left.sort();
@@ -839,7 +994,7 @@ fn listed(paths: &[String]) -> Value {
     json!({"count": paths.len(), "files": paths.iter().take(LISTED).collect::<Vec<_>>()})
 }
 
-fn names(paths: &[&String], korean: bool) -> String {
+pub(super) fn names(paths: &[&String], korean: bool) -> String {
     let shown = paths
         .iter()
         .take(3)

@@ -32,7 +32,7 @@ use super::{
 use crate::user_setup::InterfaceLanguage;
 
 const PREFIX: &str = ".hive-user-claim-";
-const QUARANTINE: &str = ".hive/quarantine";
+pub(super) const QUARANTINE: &str = ".hive/quarantine";
 const OBJECTS: [&str; 3] = ["claimed.bin", "published.bin", "replacement.bin"];
 /// Folders nest no deeper than this in a plugin copy.
 const MAX_DEPTH: usize = 12;
@@ -382,27 +382,41 @@ fn settle_claim(
     Ok(())
 }
 
-/// Moves what nobody can name to the quarantine, unchanged.
-pub(super) fn set_aside(root: &Dir, locator: &Path) -> Result<String, InstallError> {
+/// Whether this path lies in the folder of a replacement that was cut off.
+pub(super) fn in_claim(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with(PREFIX))
+}
+
+/// A new quarantine folder for one run; it is created with its first file.
+pub(super) fn quarantine_folder(kind: &str) -> Result<PathBuf, InstallError> {
     let date = hive_core::workspace::civil_date(
         i64::try_from(unix_seconds()? / 86_400).unwrap_or(i64::MAX),
     );
     let stamp = new_backup_relative(UserHost::Codex)?;
     let stamp = stamp.file_name().unwrap_or(OsStr::new("interrupted"));
-    let target = Path::new(QUARANTINE)
-        .join(date)
-        .join("interrupted-install")
-        .join(stamp)
-        .join(locator.parent().unwrap_or(Path::new("")));
+    Ok(Path::new(QUARANTINE).join(date).join(kind).join(stamp))
+}
+
+/// Moves what nobody can name to the quarantine, unchanged.
+pub(super) fn set_aside(root: &Dir, locator: &Path) -> Result<String, InstallError> {
+    let target =
+        quarantine_folder("interrupted-install")?.join(locator.parent().unwrap_or(Path::new("")));
+    // Without the leading dot, so a person who looks there sees it.
+    move_aside(root, locator, &target.join("interrupted-replacement"))
+}
+
+pub(super) fn move_aside(
+    root: &Dir,
+    locator: &Path,
+    target: &Path,
+) -> Result<String, InstallError> {
     let (from, name) = capability_parent(root, locator, false)?
         .ok_or_else(|| InstallError::Conflict(format!("{} disappeared", locator.display())))?;
-    // Without the leading dot, so a person who looks there sees it.
-    let target = target.join("interrupted-replacement");
-    let (to, new_name) = capability_parent(root, &target, true)?
+    let (to, new_name) = capability_parent(root, target, true)?
         .ok_or_else(|| InstallError::Internal("the quarantine folder disappeared".to_owned()))?;
     from.rename(name, &to, new_name)
         .map_err(|error| retained_claim_error(locator, "set aside interrupted copy", error))?;
-    Ok(portable(&target))
+    Ok(portable(target))
 }
 
 fn report(host: UserHost, outcome: &Outcome) {

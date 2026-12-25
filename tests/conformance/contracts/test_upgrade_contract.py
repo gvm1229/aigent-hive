@@ -1308,6 +1308,45 @@ class InterruptedInstallFinishes(HistoricalHandoffRuns):
                 self.assertFalse((root / ".hive/install-transactions").exists())
 
 
+class UninstallFinishesOverDamagedRecords(HistoricalHandoffRuns):
+    """OV170-324: `hive uninstall` finishes when a host's install record is damaged or gone, also
+    after an install that was cut off. A dry run changes nothing and names what is kept."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    def test_one_uninstall_finishes_and_keeps_the_files_of_the_user(self) -> None:
+        for kind, data in {**DAMAGE_KINDS, "missing": None}.items():
+            with self.subTest(damage=kind):
+                root = self.installed_root(f"uninstall-{kind}")
+                for host in ("codex", "claude"):
+                    record = root / f".hive/install/{host}.json"
+                    record.unlink() if data is None else record.write_bytes(data)
+                logo = ".hive/marketplaces/codex/plugins/aigent-hive/assets/hive-logo-plugin.png"
+                claim = root / claim_folder(logo)
+                claim.mkdir()
+                (root / logo).rename(claim / "claimed.bin")
+                skill = root / ".hive/marketplaces/claude/plugins/aigent-hive/skills/user-setup/SKILL.md"
+                skill.write_bytes(edited := skill.read_bytes() + b"my line\n")
+                (root / ".hive/marketplaces/claude/mine.txt").write_bytes(b"my notes")
+                before = snapshot_tree(root)
+                command = ["uninstall", "--user-root", "{user_root}", "--output", "json"]
+                code, preview = self.run_form([*command, "--dry-run"], root, terminal=False)
+                self.assertEqual(code, 0, preview)
+                self.assertEqual(snapshot_tree(root), before)
+                self.assertEqual([repair["host"] for repair in preview["data"]["preview"]["repairs"]],
+                                 ["codex", "claude"])
+                code, result = self.run_form([*command, "--confirm"], root, terminal=False)
+                # The test program has no known owner, so only the program itself stays.
+                self.assertEqual((code, result["code"]), (2, "hive.user-uninstall-pending"), result)
+                self.assertEqual(result["data"]["steps"]["files"], "removed", result)
+                for folder in (".hive/install", ".hive/marketplaces"):
+                    self.assertFalse((root / folder).exists(), folder)
+                kept = [path.read_bytes() for folder in (".hive/backups/user-edits", ".hive/quarantine")
+                        for path in (root / folder).rglob("*") if path.is_file()]
+                self.assertIn(edited, kept)
+                self.assertIn(b"my notes", kept)
+
+
 class UncheckedHostIsNoSuccess(HistoricalHandoffRuns):
     """OV170-330: `install --validate` ends with 5 while a selected host was not checked. Only the
     older updater that runs it after its own update still gets the success it needs (U7)."""

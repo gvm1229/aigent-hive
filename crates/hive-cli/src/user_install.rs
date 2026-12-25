@@ -10402,6 +10402,8 @@ fn unix_seconds() -> Result<u64, InstallError> {
 mod tests {
     use super::*;
 
+    mod uninstall_repair;
+
     #[test]
     fn relative_dot_user_root_is_accepted() {
         open_user_root(Path::new(".")).expect("relative user root resolves");

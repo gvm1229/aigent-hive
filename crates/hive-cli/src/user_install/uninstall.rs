@@ -2,9 +2,10 @@
 use super::{
     capability_parent, deactivation, emit_action_result, failure, file_permissions,
     host_uninstall_root, io_internal, open_canonical_user_root, owned_path_exists, parse_uninstall,
-    portable, read_installed_manifest, read_optional_regular, FilePermissions, InstallError,
-    UserHost, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
+    portable, read_installed_manifest, read_optional_regular, selected_host, FilePermissions,
+    InstallError, UserHost, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
+use crate::usage::{CommandRunner, SystemCommandRunner};
 use crate::ActionResult;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
@@ -14,12 +15,13 @@ use serde_json::json;
 use serde_json::Value;
 use std::io::{BufRead, IsTerminal, Write};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, io,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 mod removal;
+mod repair;
 pub(super) use removal::complete_helper;
 
 const PRESERVED: &[&str] = &[
@@ -77,6 +79,10 @@ struct Preview {
     core: Value,
     native: Vec<deactivation::Plan>,
     preserved: Vec<String>,
+    /// Hosts whose damaged record or interrupted install is repaired first (OV170-324): what
+    /// will happen in a plan that waits for consent, what happened in a plan being applied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repairs: Vec<repair::Repair>,
 }
 
 fn parse(arguments: &[String]) -> Result<Request, InstallError> {
@@ -141,7 +147,15 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     let mut writer = io::stderr().lock();
     let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
     let result = parse(arguments)
-        .and_then(|request| execute(&request, interactive, &mut reader, &mut writer))
+        .and_then(|request| {
+            execute(
+                &request,
+                interactive,
+                &mut reader,
+                &mut writer,
+                &SystemCommandRunner,
+            )
+        })
         .unwrap_or_else(|error| failure("UninstallHiveUser", &error));
     emit_action_result(&result)
 }
@@ -235,7 +249,11 @@ fn tree(
     root: &Dir,
     path: &Path,
     entries: &mut BTreeMap<String, Entry>,
+    skip: &BTreeSet<String>,
 ) -> Result<(), InstallError> {
+    if skip.contains(&portable(path)) {
+        return Ok(());
+    }
     let Some((parent, name)) = capability_parent(root, path, false)? else {
         return Ok(());
     };
@@ -276,7 +294,7 @@ fn tree(
         let child = child.map_err(|e| io_internal("read removal entry", path, e))?;
         let relative = path.join(child.file_name());
         // Any Hive command may make this empty lock at any moment, removal itself included.
-        if relative == Path::new(crate::run::RUNTIME_LOCK) {
+        if skip.contains(&portable(&relative)) || relative == Path::new(crate::run::RUNTIME_LOCK) {
             continue;
         }
         // A running usage monitor may replace or remove its own runtime files
@@ -293,7 +311,7 @@ fn tree(
             )));
         }
         if metadata.is_dir() {
-            tree(root, &relative, entries)?;
+            tree(root, &relative, entries, skip)?;
         } else if metadata.is_file() {
             entry(root, &relative, "file", entries)?;
         } else {
@@ -305,13 +323,35 @@ fn tree(
     Ok(())
 }
 
-fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Preview, InstallError> {
+/// `repaired` names the hosts [`repair::apply`] just put in order; their files are proven.
+fn preview(
+    arguments: &UserUninstallArguments,
+    executable: &Path,
+    repaired: &[UserHost],
+    runner: &impl CommandRunner,
+) -> Result<Preview, InstallError> {
     #[cfg(test)]
     tests::PREVIEWS.set(tests::PREVIEWS.get() + 1);
     let root = &arguments.root_cap;
     let mut entries = BTreeMap::new();
     let mut hosts = Vec::new();
+    let mut repairs = Vec::new();
+    // Kept in its place, or moved to the backups and the quarantine before the removal.
+    let mut skip = BTreeSet::new();
     for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
+        if let Some(planned) = repair::plan(arguments, host, runner)? {
+            hosts.push(host);
+            skip.extend(planned.skipped());
+            for path in planned.removed() {
+                entry(root, Path::new(path), "file", &mut entries)?;
+            }
+            repair::guidance(root, host, &mut entries)?;
+            repairs.push(planned);
+            continue;
+        }
+        if repaired.contains(&host) {
+            repair::guidance(root, host, &mut entries)?;
+        }
         let path = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
         let manifest = read_installed_manifest(root, &path, host)?;
         if let Some(manifest) = manifest {
@@ -341,7 +381,7 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
         entry(root, &path, "file", &mut entries)?;
     }
     for path in UNINSTALL_TREES {
-        tree(root, Path::new(path), &mut entries)?;
+        tree(root, Path::new(path), &mut entries, &skip)?;
     }
     for path in UNINSTALL_FILES
         .iter()
@@ -357,14 +397,11 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
         .unwrap_or_else(|reason| json!({"owner":"unverified","preserved":true,"reason":reason}));
     let selected = hosts
         .iter()
-        .map(|host| match host {
-            UserHost::Codex => crate::user_setup::SelectedHost::Codex,
-            UserHost::Claude => crate::user_setup::SelectedHost::Claude,
-            UserHost::Antigravity => crate::user_setup::SelectedHost::Antigravity,
-        })
+        .filter(|host| !repairs.iter().any(|repair| repair.host == **host))
+        .map(|host| selected_host(*host))
         .collect::<Vec<_>>();
-    let native =
-        deactivation::preview(&arguments.user_root, &selected).map_err(InstallError::Conflict)?;
+    let native = deactivation::preview_repaired(&arguments.user_root, &selected, repaired, runner)
+        .map_err(|error| InstallError::Conflict(error.message().to_owned()))?;
     Ok(Preview {
         root: arguments.user_root.clone(),
         legacy_root_identity: None,
@@ -375,6 +412,7 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
         core,
         native,
         preserved: preserved(&arguments.user_root),
+        repairs,
     })
 }
 
@@ -400,6 +438,7 @@ fn verify(
     arguments: &UserUninstallArguments,
     executable: &Path,
     expected: &Preview,
+    runner: &impl CommandRunner,
 ) -> Result<(), InstallError> {
     let (user_root, root_cap) = open_canonical_user_root(&arguments.user_root)?;
     let current = preview(
@@ -408,6 +447,8 @@ fn verify(
             root_cap,
         },
         executable,
+        &[],
+        runner,
     )?;
     if digest(&current)? != digest(expected)? {
         return Err(InstallError::Conflict(
@@ -455,6 +496,10 @@ fn describe(plan: &Preview, ko: bool, writer: &mut impl Write) -> Result<(), Ins
         .filter(|(_, entry)| entry.kind != "preserved")
     {
         writeln!(writer, "  {path} ({})", entry.kind)
+            .map_err(|e| InstallError::Internal(e.to_string()))?;
+    }
+    for repair in &plan.repairs {
+        writeln!(writer, "{}", repair.line(ko))
             .map_err(|e| InstallError::Internal(e.to_string()))?;
     }
     for owner in crate::user_setup::host_settings_ledger::previewed_owners(&plan.host_settings) {
@@ -510,12 +555,13 @@ fn execute(
     interactive: bool,
     reader: &mut impl BufRead,
     writer: &mut impl Write,
+    runner: &impl CommandRunner,
 ) -> Result<ActionResult, InstallError> {
     if let Some(id) = &request.resume {
-        return removal::resume(&request.target, id);
+        return removal::resume(&request.target, id, runner);
     }
     let executable = env::current_exe().map_err(|e| InstallError::Internal(e.to_string()))?;
-    let plan = preview(&request.target, &executable)?;
+    let plan = preview(&request.target, &executable, &[], runner)?;
     let language = crate::user_setup::load_operational_config(&request.target.root_cap)
         .map_err(|e| InstallError::Conflict(e.message().into()))?
         .map(|config| config.interface_language);
@@ -569,7 +615,31 @@ fn execute(
     }
     // `start` compares the confirmed plan with a fresh inventory under the setup lock, before
     // its first write. A second comparison here only doubled that work (OV170-291).
-    removal::start(&request.target, plan, ko)
+    removal::start(&request.target, plan, ko, runner)
+}
+
+/// Runs the command like a script would, with the host programs of a test.
+#[cfg(test)]
+pub(super) fn run_for_test(
+    root: &Path,
+    flag: &str,
+    runner: &impl CommandRunner,
+) -> Result<ActionResult, InstallError> {
+    let arguments = [
+        "--user-root",
+        &root.to_string_lossy(),
+        flag,
+        "--output",
+        "json",
+    ]
+    .map(str::to_owned);
+    execute(
+        &parse(&arguments)?,
+        false,
+        &mut io::empty(),
+        &mut io::sink(),
+        runner,
+    )
 }
 
 #[cfg(test)]
@@ -619,6 +689,7 @@ mod tests {
                 interactive,
                 &mut Cursor::new(input),
                 &mut Vec::new(),
+                &SystemCommandRunner,
             )
             .unwrap();
             assert_eq!(result.code, code);
@@ -637,15 +708,21 @@ mod tests {
         fs::write(&file, b"before").unwrap();
         let req = request(root.path(), &["--dry-run"]);
         let absent = root.path().join("no-program");
-        let plan = preview(&req.target, &absent).unwrap();
-        verify(&req.target, &absent, &plan).unwrap();
+        let plan = preview(&req.target, &absent, &[], &SystemCommandRunner).unwrap();
+        verify(&req.target, &absent, &plan, &SystemCommandRunner).unwrap();
         fs::write(&file, b"after").unwrap();
-        assert!(verify(&req.target, &absent, &plan).is_err());
+        assert!(verify(&req.target, &absent, &plan, &SystemCommandRunner).is_err());
         fs::write(&file, b"before").unwrap();
         fs::write(config.join("new.db"), b"new").unwrap();
-        assert!(verify(&req.target, &absent, &plan).is_err());
+        assert!(verify(&req.target, &absent, &plan, &SystemCommandRunner).is_err());
         let other = tempfile::tempdir().unwrap();
-        assert!(verify(&request(other.path(), &[]).target, &absent, &plan).is_err());
+        assert!(verify(
+            &request(other.path(), &[]).target,
+            &absent,
+            &plan,
+            &SystemCommandRunner
+        )
+        .is_err());
         assert_eq!(fs::read(file).unwrap(), b"before");
     }
 
@@ -657,9 +734,17 @@ mod tests {
         let file = index.join("derived.db");
         fs::write(&file, b"before").unwrap();
         let req = request(root.path(), &["--confirm"]);
-        let plan = preview(&req.target, &env::current_exe().unwrap()).unwrap();
+        let plan = preview(
+            &req.target,
+            &env::current_exe().unwrap(),
+            &[],
+            &SystemCommandRunner,
+        )
+        .unwrap();
         fs::write(&file, b"after").unwrap();
-        let refused = removal::start(&req.target, plan, false).err().unwrap();
+        let refused = removal::start(&req.target, plan, false, &SystemCommandRunner)
+            .err()
+            .unwrap();
         assert!(refused.message().contains("nothing was removed"));
         assert_eq!(fs::read(&file).unwrap(), b"after");
         assert!(!root.path().join(".hive/history").exists());
@@ -671,7 +756,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let req = request(root.path(), &["--dry-run"]);
         let absent = root.path().join("no-program");
-        let plan = preview(&req.target, &absent).unwrap();
+        let plan = preview(&req.target, &absent, &[], &SystemCommandRunner).unwrap();
         let fresh = serde_json::to_vec(&plan).unwrap();
         assert!(!String::from_utf8_lossy(&fresh).contains("root_identity"));
         // A 0.16 receipt stored device and inode numbers. It still parses, and writing it
@@ -683,7 +768,7 @@ mod tests {
         assert_eq!(serde_json::to_vec(&parsed).unwrap(), stored);
         assert_eq!(digest(&parsed).unwrap(), sha256_digest(&stored));
         // A same-path check never compares the old identity.
-        verify(&req.target, &absent, &plan).unwrap();
+        verify(&req.target, &absent, &plan, &SystemCommandRunner).unwrap();
     }
 
     #[test]
@@ -698,6 +783,7 @@ mod tests {
             false,
             &mut Cursor::new(""),
             &mut Vec::new(),
+            &SystemCommandRunner,
         )
         .unwrap();
         let owners = &preview.data.as_ref().unwrap()["preview"]["host_settings"]["owners"];
@@ -711,6 +797,7 @@ mod tests {
             false,
             &mut Cursor::new(""),
             &mut Vec::new(),
+            &SystemCommandRunner,
         )
         .unwrap();
         // Once to show and once under the lock: each inventory reads every owned file and asks
@@ -770,14 +857,14 @@ mod tests {
         assert!(fs::read(monitor.join("state.lock")).is_err());
         let req = request(root.path(), &["--dry-run"]);
         let absent = root.path().join("no-program");
-        let plan = preview(&req.target, &absent).unwrap();
+        let plan = preview(&req.target, &absent, &[], &SystemCommandRunner).unwrap();
         assert!(plan
             .entries
             .contains_key(".hive/runtime/usage-monitor/program.bin"));
         for lock in MONITOR_LOCKS {
             assert!(!plan.entries.contains_key(lock), "{lock}");
         }
-        verify(&req.target, &absent, &plan).unwrap();
+        verify(&req.target, &absent, &plan, &SystemCommandRunner).unwrap();
         drop(held);
     }
 
@@ -809,7 +896,13 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, b"invalid owned ledger").unwrap();
         let req = request(root.path(), &["--dry-run"]);
-        assert!(preview(&req.target, &root.path().join("none")).is_err());
+        assert!(preview(
+            &req.target,
+            &root.path().join("none"),
+            &[],
+            &SystemCommandRunner
+        )
+        .is_err());
         assert_eq!(fs::read(path).unwrap(), b"invalid owned ledger");
     }
 }
