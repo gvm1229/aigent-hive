@@ -25,6 +25,7 @@ pub(crate) use upgrade::prune_unused;
 pub(crate) use upgrade::upgrade_existing;
 pub(crate) use upgrade::{
     last_restore as last_setup_restore, restore_after_failed_setup, resume_after_setup,
+    wait_until_free,
 };
 pub(crate) use upgrade::{refresh_stale, version_report};
 
@@ -134,6 +135,8 @@ fn keep_record_mode(root: &PinnedTarget, relative: &Path) -> Result<(), AdapterE
 fn keep_record_mode(_: &PinnedTarget, _: &Path) -> Result<(), AdapterError> {
     Ok(())
 }
+/// Order: a command may wait for the monitor's locks while it holds the setup lock
+/// (`user_install::setup_lock`), never the other way round.
 fn lock(root: &PinnedTarget, name: &str) -> Result<File, AdapterError> {
     let path = Path::new(BASE).join(name);
     root.ensure_owned_parent(&path, Path::new(".hive"))?;
@@ -328,11 +331,20 @@ pub(crate) fn quiesce_for_setup(
     choice: &SavedMonitorChoice,
     operation_id: &str,
 ) -> Result<transition::StoppedReader, AdapterError> {
+    quiesce_for_setup_with(user_root, choice, operation_id, platform::call)
+}
+
+fn quiesce_for_setup_with(
+    user_root: &Path,
+    choice: &SavedMonitorChoice,
+    operation_id: &str,
+    call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
+) -> Result<transition::StoppedReader, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
     upgrade::past_races(|| {
         transition::quiesce_operation(
             &root,
-            platform::call,
+            &call,
             Duration::from_secs(15),
             Some(&choice.config_digest),
             Some(operation_id),

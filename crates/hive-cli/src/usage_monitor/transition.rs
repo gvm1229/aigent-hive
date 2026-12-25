@@ -127,7 +127,7 @@ pub(super) fn selection(root: &PinnedTarget) -> Result<Option<bool>, AdapterErro
     };
     if config.enabled {
         let binary = upgrade::owned_binary_relative(root, &config.executable)?;
-        let bytes = root.read_required(&binary, 128 * 1024 * 1024)?;
+        let bytes = root.read_required(&binary, upgrade::EXECUTABLE_LIMIT)?;
         if sha256_digest(&bytes) != config.executable_digest {
             return Err(error("monitor executable does not match its saved choice"));
         }
