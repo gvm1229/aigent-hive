@@ -508,8 +508,20 @@ fn classify(root: &Dir, evidence: &Evidence, entries: &mut Vec<UserOwnershipEntr
                 .filter(|path| antigravity_builtin_skill_entry(path)),
         );
     }
-    for path in paths {
-        let Ok(Some(bytes)) = read_optional_regular(root, Path::new(&path), MAX_USER_FILE_BYTES)
+    let mut places = paths
+        .into_iter()
+        .map(|path| (path.clone(), path))
+        .collect::<Vec<_>>();
+    // Only a removal's preview sees a copy that is still set aside; every repair puts it back.
+    if let Some((source, parked)) = pending_host::away(root, selected_host(host)) {
+        let mut other = Vec::new();
+        let files = files_under(root, &parked, &mut other);
+        let home = |path: String| (path.replacen(&parked, &source, 1), path);
+        left.extend(other.into_iter().map(|path| home(path).0));
+        places.extend(files.into_iter().map(home));
+    }
+    for (path, place) in places {
+        let Ok(Some(bytes)) = read_optional_regular(root, Path::new(&place), MAX_USER_FILE_BYTES)
         else {
             left.push(path);
             continue;

@@ -29,6 +29,10 @@ use crate::ActionResult;
 
 const UNFINISHED: &str = "unfinished-install";
 const INTERRUPTED: &str = "interrupted-install";
+/// The record is fine, but a file it names is gone or was changed.
+const CHANGED: &str = "changed-files";
+/// An update could not refresh the host and moved its older copy out of the way.
+const SET_ASIDE: &str = "set-aside-copy";
 /// A result names this many files and counts the rest.
 const LISTED: usize = 5;
 
@@ -48,6 +52,9 @@ pub(super) struct Repair {
     untouched: Vec<String>,
     /// Where the moved files are.
     quarantine: Option<String>,
+    /// The folder a set-aside copy belongs to, and the one it is in until the repair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    away: Option<(String, String)>,
 }
 
 /// Folders that a removal empties completely.
@@ -68,12 +75,20 @@ impl Repair {
             moved,
             untouched,
             quarantine: None,
+            away: None,
         }
     }
 
     /// Paths the plan does not list as removed. A damaged record moves to the backups first.
     pub(super) fn skipped(&self) -> Vec<String> {
         let mut paths = self.moved.clone();
+        if let Some((source, parked)) = &self.away {
+            paths.extend(
+                self.moved
+                    .iter()
+                    .map(|path| path.replacen(source, parked, 1)),
+            );
+        }
         paths.push(format!(".hive/install/{}.json", self.host.as_str()));
         paths
     }
@@ -86,11 +101,11 @@ impl Repair {
     pub(super) fn line(&self, ko: bool) -> String {
         let host = self.host.as_str();
         let mut line = if ko {
-            format!(
-                "{host}: 설치 기록이 망가졌거나 설치가 도중에 끊겨, 먼저 바로잡은 뒤 제거합니다."
-            )
+            format!("{host}: 설치 기록과 실제 파일이 서로 달라, 먼저 바로잡은 뒤 제거합니다.")
         } else {
-            format!("{host}: its install record is damaged or an install was cut off; that is repaired first.")
+            format!(
+                "{host}: its install record and its files do not agree; that is repaired first."
+            )
         };
         line.push_str(&kept(std::slice::from_ref(self), ko));
         line
@@ -158,9 +173,9 @@ pub(super) fn attach(repairs: &[Repair], ko: bool, result: &mut ActionResult) {
         result.message.push('.');
     }
     let line = if ko {
-        format!(" 제거 전에 망가졌거나 끊긴 설치를 바로잡음: {hosts}.")
+        format!(" 제거 전에 설치 기록과 다른 파일을 바로잡음: {hosts}.")
     } else {
-        format!(" A damaged or interrupted install was repaired before the removal: {hosts}.")
+        format!(" An install record that did not match its files was repaired before the removal: {hosts}.")
     };
     result.message.push_str(&line);
     result.message.push_str(&kept(repairs, ko));
@@ -190,6 +205,9 @@ fn reason(root: &Dir, host: UserHost) -> Result<Option<&'static str>, InstallErr
     }
     let record = user_edits::manifest_relative(host);
     let source = owned_path_exists(root, host_uninstall_root(host))?;
+    if pending_host::copy_is_away(root, selected_host(host)) {
+        return Ok(Some(SET_ASIDE));
+    }
     // Only then, because every host shares some of the files an interrupted write can leave.
     if (source || record_recovery::exists(root, &record)) && claim_recovery::waiting(root, host) {
         return Ok(Some(INTERRUPTED));
@@ -199,7 +217,10 @@ fn reason(root: &Dir, host: UserHost) -> Result<Option<&'static str>, InstallErr
     }
     // Leftovers that hold no plugin any more.
     let missing = source && read_installed_manifest(root, &record, host)?.is_none();
-    Ok(missing.then_some("missing"))
+    if missing {
+        return Ok(Some("missing"));
+    }
+    Ok(user_edits::differs(root, host)?.then_some(CHANGED))
 }
 
 fn arguments(
@@ -231,7 +252,9 @@ pub(super) fn plan(
     // The registration cannot be undone without the host's program, so nothing starts.
     deactivation::require_program(&arguments(target, host)?, runner)?;
     let found = record_recovery::foresee(&target.user_root, root, host)?;
-    Ok(Some(Repair::new(host, reason, found)))
+    let mut repair = Repair::new(host, reason, found);
+    repair.away = pending_host::away(root, selected_host(host));
+    Ok(Some(repair))
 }
 
 /// Lists Hive's block in every guidance file the host may read. A lost record no longer says
@@ -285,8 +308,8 @@ pub(super) fn apply(
             }
         }
         pending_host::restore(user_root, selected_host(host)).map_err(InstallError::Conflict)?;
-        let interrupted =
-            claim_recovery::settle(user_root, root, host)? || reason.as_str() == UNFINISHED;
+        let interrupted = claim_recovery::settle(user_root, root, host)?
+            || matches!(reason.as_str(), UNFINISHED | SET_ASIDE);
         record_recovery::heal_for_removal(user_root, host, interrupted)?;
         user_edits::settle_host(root, host, true)?;
         user_edits::host_copies::keep(root, host)?;

@@ -346,6 +346,61 @@ fn uninstall_finishes_after_an_update_killed_while_replacing_a_file_with_a_damag
     uninstalls_after_a_killed_update(0, "damaged");
 }
 
+/// The record is fine, but the user changed one file and deleted another; or an update set the
+/// older copy aside, as on a PC whose host did not answer, and one of its files is missing.
+#[test]
+fn uninstall_finishes_when_files_differ_from_a_good_record() {
+    for host in EVERY_HOST {
+        for away in [false, true] {
+            let (temporary, runner) = installed(&[host]);
+            let home = temporary.path();
+            let edited = append(&home.join(plugin_file(host, PRODUCT_UPDATE)), "my line");
+            let notes = plugin_file(host, "my-notes.txt");
+            fs::write(home.join(&notes), NOTES).expect("user file");
+            fs::remove_file(home.join(plugin_file(host, "skills/user-setup/SKILL.md")))
+                .expect("deleted file");
+            if away {
+                let parked = home.join(".hive/install/pending-host-refresh");
+                fs::create_dir_all(&parked).expect("parked");
+                let source = home.join(format!(
+                    ".hive/marketplaces/{}/plugins/aigent-hive",
+                    host.as_str()
+                ));
+                fs::rename(source, parked.join(host.as_str())).expect("set aside");
+            }
+            let context = format!("{} away {away}", host.as_str());
+            let before = everything(home);
+            let preview = uninstall::run_for_test(home, "--dry-run", &runner)
+                .unwrap_or_else(|error| panic!("{context}: {}", error.message()));
+            assert_eq!(everything(home), before, "{context}");
+            let plan = &preview.data.expect("data")["preview"];
+            let repair = &plan["repairs"][0];
+            let reason = if away {
+                "set-aside-copy"
+            } else {
+                "changed-files"
+            };
+            assert_eq!(repair["reason"], reason, "{context}");
+            assert_eq!(
+                repair["changed"],
+                json!([plugin_file(host, PRODUCT_UPDATE)]),
+                "{context}"
+            );
+            assert_eq!(repair["moved"], json!([notes]), "{context}");
+            let entries = plan["entries"].as_object().expect("entries");
+            assert!(
+                !entries.keys().any(|path| path.ends_with("my-notes.txt")),
+                "{context}"
+            );
+            let result = uninstall(home, &runner);
+            assert_removed(home, &[host], &result, &context);
+            let files = everything(home);
+            assert!(holds(&files, user_edits::FOLDER, &edited), "{context}");
+            assert!(holds(&files, ".hive/quarantine/", NOTES), "{context}");
+        }
+    }
+}
+
 /// Without damage nothing about the removal changed: no repair, no quarantine, no new field in
 /// the plan, so its digest is computed as before.
 #[test]
