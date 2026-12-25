@@ -2,6 +2,7 @@ pub(crate) mod backup;
 pub(crate) mod deactivation;
 mod host_state;
 pub(crate) use host_state::file_locked_or_busy;
+mod claim_recovery;
 mod index_removal;
 mod monitor_claim_retirement;
 pub(crate) mod pending_host;
@@ -16,6 +17,7 @@ use cap_primitives::fs::FollowSymlinks;
 use cap_primitives::fs::PermissionsExt as CapPermissionsExt;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
+use claim_recovery::step;
 use hive_core::file_ops::publish_exclusive;
 use hive_core::host_requirements::{ceiling, install_range, minimum, Host, HostFeature, Surface};
 use hive_core::sha256_digest;
@@ -1663,6 +1665,57 @@ pub(crate) fn recover_configured_host(
         .map_err(|error| error.message().to_owned())
 }
 
+/// A host whose set-aside plugin copy is back in place gets what every other host got before the
+/// update: an interrupted install is ended, a damaged record rebuilt and changed files listed.
+pub(crate) fn settle_restored_host(
+    user_root: &Path,
+    selected: crate::user_setup::SelectedHost,
+) -> Result<(), String> {
+    let root = open_user_root_for_setup(user_root)?;
+    let hosts = user_edits::HOSTS
+        .into_iter()
+        .filter(|host| host.as_str() == selected.as_str())
+        .collect::<Vec<_>>();
+    user_edits::settle_hosts(user_root, &root, &hosts)
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+}
+
+/// How long a direct install waits for another command that installs or sets up.
+const SETUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Keeps two commands from writing one host at the same time (OV170-328). `child`: an older
+/// updater may have started this install and holds the lock itself, so it is not waited for.
+/// Nothing was interrupted in a folder without `.hive`, and nothing is created there.
+fn lock_direct_install(
+    user_root: &Path,
+    child: bool,
+    wait: std::time::Duration,
+) -> Result<Option<std::fs::File>, InstallError> {
+    let root = open_user_root(user_root)?;
+    if !root
+        .symlink_metadata(".hive")
+        .is_ok_and(|kind| kind.is_dir())
+    {
+        return Ok(None);
+    }
+    let started = std::time::Instant::now();
+    loop {
+        match lock_user_setup(&root) {
+            Ok(lease) => return Ok(Some(lease)),
+            Err(_) if child => return Ok(None),
+            Err(_) if started.elapsed() < wait => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(error) => {
+                return Err(InstallError::Conflict(format!(
+                    "{error}; nothing was changed, run this command again when it has finished"
+                )))
+            }
+        }
+    }
+}
+
 fn run(operation: UserOperation, arguments: &[String]) -> ExitCode {
     let action = action_name(operation, UserMode::Apply);
     let result = match parse(arguments) {
@@ -1684,12 +1737,15 @@ fn execute_command(
             .map(|host| host.as_str().to_owned())
             .collect();
         let bridge = crate::update_bridge::maybe_setup(&command.user_root, &hosts);
-        let mut result = match bridge.result {
-            Some(mut result) => {
-                result.action = action_name(operation, command.mode);
-                result
+        let mut result = if let Some(mut result) = bridge.result {
+            result.action = action_name(operation, command.mode);
+            result
+        } else {
+            let child = bridge.parent_check.is_some();
+            match lock_direct_install(&command.user_root, child, SETUP_LOCK_WAIT) {
+                Ok(_lease) => finish_settled(operation, command, runner),
+                Err(error) => failure(action_name(operation, command.mode), &error),
             }
-            None => finish_settled(operation, command, runner),
         };
         report_parent_check(&mut result, bridge.parent_check);
         if operation == UserOperation::Update || bridge.parent_check.is_some() {
@@ -1702,6 +1758,14 @@ fn execute_command(
             return result;
         }
     }
+    let _lease = if command.mode == UserMode::Recover {
+        match lock_direct_install(&command.user_root, false, SETUP_LOCK_WAIT) {
+            Ok(lease) => lease,
+            Err(error) => return failure(action_name(operation, command.mode), &error),
+        }
+    } else {
+        None
+    };
     finish_command(operation, command, runner)
 }
 
@@ -3325,9 +3389,24 @@ fn execute(
         ));
     }
     let mut recovered = None;
+    // OV170-328: an apply first ends whatever an earlier run left half done.
+    if arguments.mode == UserMode::Apply {
+        if has_open_transaction(arguments)? {
+            recover(arguments, runner)?;
+        }
+        recovered = end_interrupted_replacement(arguments)?.1;
+    }
+    if arguments.mode == UserMode::DryRun
+        && !has_open_transaction(arguments)?
+        && claim_recovery::waiting(&arguments.root_cap, arguments.host)
+    {
+        return recovery_dry_run(operation, arguments, runner, &INTERRUPTED_INSTALL);
+    }
     if record_recovery::damage(&arguments.root_cap, arguments.host).is_some() {
         match arguments.mode {
-            UserMode::DryRun => return record_recovery_dry_run(operation, arguments, runner),
+            UserMode::DryRun => {
+                return recovery_dry_run(operation, arguments, runner, &DAMAGED_RECORD)
+            }
             UserMode::Apply => {
                 // An older copy set aside for a skipped host belongs to the rebuilt record too.
                 pending_host::restore(&arguments.user_root, selected_host(arguments.host))
@@ -3375,11 +3454,34 @@ fn execute(
     Ok(result)
 }
 
-/// A dry run changes nothing, so it only says that the damaged record will be rebuilt.
-fn record_recovery_dry_run(
+/// A repair that an apply makes before it plans the install.
+struct PlannedRecovery {
+    code: &'static str,
+    name: &'static str,
+    does: &'static str,
+    detail: &'static str,
+}
+
+const DAMAGED_RECORD: PlannedRecovery = PlannedRecovery {
+    code: "hive.user-install-dry-run-record-recovery-planned",
+    name: "install-record",
+    does: "rebuilds the damaged install record",
+    detail: "Hive keeps the damaged record in a backup, records only files that hold exactly what it shipped and keeps the content of every other file",
+};
+
+const INTERRUPTED_INSTALL: PlannedRecovery = PlannedRecovery {
+    code: "hive.user-install-dry-run-interrupted-recovery-planned",
+    name: "interrupted-install",
+    does: "first finishes an install that was cut off",
+    detail: "Hive puts back the files the interrupted install moved aside, keeps every file you changed and then installs",
+};
+
+/// A dry run changes nothing, so it only says what an apply will repair first.
+fn recovery_dry_run(
     operation: UserOperation,
     arguments: &UserArguments,
     runner: &impl CommandRunner,
+    planned: &PlannedRecovery,
 ) -> Result<ActionResult, InstallError> {
     let program = host_program(arguments.host);
     let executable = runner.qualify(program).map_err(|_| {
@@ -3393,19 +3495,22 @@ fn record_recovery_dry_run(
         action: action_name(operation, arguments.mode),
         status: "success",
         exit_code: 0,
-        code: "hive.user-install-dry-run-record-recovery-planned",
-        message: "user installation dry run completed; apply rebuilds the damaged install record"
-            .to_owned(),
+        code: planned.code,
+        message: format!(
+            "user installation dry run completed; apply {}",
+            planned.does
+        ),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(format!(
-            "run with --host {} --apply; Hive keeps the damaged record in a backup, records only files that hold exactly what it shipped and keeps the content of every other file",
-            arguments.host.as_str()
+            "run with --host {} --apply; {}",
+            arguments.host.as_str(),
+            planned.detail
         )),
         data: Some(json!({
             "host": arguments.host.as_str(),
             "scope": "user",
-            "recovery": "install-record",
+            "recovery": planned.name,
         })),
     })
 }
@@ -7065,6 +7170,9 @@ fn recover(
     let backup_relative = if let Some(journal) = journal.as_ref() {
         PathBuf::from(&journal.backup)
     } else {
+        if end_interrupted_replacement(arguments)?.0 {
+            return Ok(interrupted_install_settled(arguments));
+        }
         let manifest =
             read_installed_manifest(&arguments.root_cap, &manifest_relative, arguments.host)?
                 .ok_or_else(|| {
@@ -7095,6 +7203,7 @@ fn recover(
             if runner.qualify(host_program(arguments.host)).is_err() {
                 return Err(InstallError::Verification(reason));
             }
+            settle_interrupted_files(arguments)?;
             return archive_unrecoverable_journal(arguments, &journal_relative, &reason);
         }
         Err(error) => return Err(error),
@@ -7171,7 +7280,25 @@ fn recover(
         }
         Err(error) => return Err(error),
     }
-    let changed = restore_backup_files(arguments, &backup_relative, &backup)?;
+    let changed = match restore_backup_files(arguments, &backup_relative, &backup) {
+        Ok(changed) => changed,
+        // OV170-328: a file changed after the interruption, or a backup copy is unusable. The
+        // strict restore would stop at the same place forever, so what is on disk is settled
+        // as it is, changes of the user included, and the caller's install continues from it.
+        Err(InstallError::Conflict(reason) | InstallError::Verification(reason))
+            if journal.is_some() =>
+        {
+            settle_interrupted_files(arguments)?;
+            return archive_unrestorable_transaction(
+                arguments,
+                &journal_relative,
+                &backup_relative,
+                &backup,
+                &reason,
+            );
+        }
+        Err(error) => return Err(error),
+    };
     restore_root_index_after_rollback(arguments, &backup_relative, &backup)?;
     realign_claude_plugin_version(arguments, &backup, executable.as_ref(), runner)?;
     let recovered_backup_bytes = read_optional_regular(
@@ -7253,6 +7380,71 @@ pub(crate) fn reads_user_backup_manifest(bytes: &[u8]) -> Result<u32, String> {
     parse_recovery_backup(bytes, host, None)
         .map(|backup| backup.schema_version)
         .map_err(|error| error.message().to_owned())
+}
+
+/// OV170-328: ends replacements that were cut off after their journal was gone and brings the
+/// install record in line with the files. Returns whether there was one, and the rebuilt record.
+fn end_interrupted_replacement(
+    arguments: &UserArguments,
+) -> Result<(bool, Option<record_recovery::Recovered>), InstallError> {
+    let (user_root, root) = (&arguments.user_root, &arguments.root_cap);
+    if pending_host::copy_is_away(root, selected_host(arguments.host))
+        || !claim_recovery::settle(user_root, root, arguments.host)?
+    {
+        return Ok((false, None));
+    }
+    let recovered = record_recovery::heal_interrupted(user_root, arguments.host)?;
+    user_edits::settle_host(root, arguments.host)?;
+    Ok((true, recovered))
+}
+
+/// The same before a journal that cannot be followed is set aside: files of the old and the new
+/// release may lie side by side even where no replacement was cut off.
+fn settle_interrupted_files(arguments: &UserArguments) -> Result<(), InstallError> {
+    let (user_root, root) = (&arguments.user_root, &arguments.root_cap);
+    claim_recovery::settle(user_root, root, arguments.host)?;
+    record_recovery::heal_interrupted(user_root, arguments.host)?;
+    user_edits::settle_host(root, arguments.host)
+}
+
+fn interrupted_install_settled(arguments: &UserArguments) -> ActionResult {
+    let host = arguments.host.as_str();
+    ActionResult {
+        schema_version: 1,
+        action: "RecoverHiveUser",
+        status: "success",
+        exit_code: 0,
+        code: "hive.user-install-interruption-settled",
+        message: format!("the interrupted {host} install was cleaned up"),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some("run hive update to finish the installation".to_owned()),
+        data: Some(json!({"host": host})),
+    }
+}
+
+/// Keeps the backup of a transaction whose files cannot be restored, sets its journal aside and
+/// lets the install go on from the settled files.
+fn archive_unrestorable_transaction(
+    arguments: &UserArguments,
+    journal_relative: &Path,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    reason: &str,
+) -> Result<ActionResult, InstallError> {
+    let message = archive_conflicted_transaction_inner(
+        arguments,
+        journal_relative,
+        backup_relative,
+        backup,
+        true,
+        reason,
+    )?;
+    Ok(ActionResult {
+        code: "hive.user-install-transaction-archived",
+        message,
+        ..interrupted_install_settled(arguments)
+    })
 }
 
 /// Back up the journal, move it to `.hive/quarantine/`, and report that this host's open
@@ -7780,6 +7972,21 @@ fn reconcile_retained_claim_bounded(
     }
     let prior_permissions = prior_backup_permissions(entry)?;
     let installed_permissions = installed_backup_permissions(entry)?;
+    if finish_interrupted_restore(
+        root,
+        relative,
+        entry,
+        &parent,
+        &claim,
+        &names,
+        (prior_permissions, installed_permissions),
+        maximum,
+    )? {
+        drop(claim);
+        return parent.remove_dir(&claim_name).map_err(|error| {
+            retained_claim_error(relative, "clean retained claim directory", error)
+        });
+    }
     if names
         .iter()
         .any(|name| name == OsStr::new("replacement.bin"))
@@ -7869,12 +8076,14 @@ fn reconcile_retained_claim_bounded(
             claim
                 .hard_link("claimed.bin", &parent, &destination)
                 .map_err(|error| retained_claim_error(relative, "restore prior bytes", error))?;
+            step(relative);
         } else if current_digest == entry.installed_digest
             && current_permissions == installed_permissions
         {
             parent
                 .rename(&destination, &claim, OsStr::new("published.bin"))
                 .map_err(|error| retained_claim_error(relative, "claim published bytes", error))?;
+            step(relative);
             let published = read_optional_regular(&claim, Path::new("published.bin"), maximum)?
                 .ok_or_else(|| {
                     retained_claim_error(relative, "verify published bytes", "missing")
@@ -7892,9 +8101,11 @@ fn reconcile_retained_claim_bounded(
             claim
                 .hard_link("claimed.bin", &parent, &destination)
                 .map_err(|error| retained_claim_error(relative, "restore prior bytes", error))?;
+            step(relative);
             claim
                 .remove_file("published.bin")
                 .map_err(|error| retained_claim_error(relative, "clean published bytes", error))?;
+            step(relative);
         } else if current_digest != entry.digest || current_permissions != prior_permissions {
             return Err(InstallError::Conflict(format!(
                 "recovery preserved a foreign destination beside retained claim: {}",
@@ -7904,6 +8115,7 @@ fn reconcile_retained_claim_bounded(
         claim
             .remove_file("claimed.bin")
             .map_err(|error| retained_claim_error(relative, "clean retained prior bytes", error))?;
+        step(relative);
     } else {
         if names.iter().any(|name| name == OsStr::new("claimed.bin")) {
             return Err(InstallError::Verification(format!(
@@ -7916,6 +8128,7 @@ fn reconcile_retained_claim_bounded(
             parent
                 .rename(&destination, &claim, OsStr::new("published.bin"))
                 .map_err(|error| retained_claim_error(relative, "claim created bytes", error))?;
+            step(relative);
             let published = read_optional_regular(&claim, Path::new("published.bin"), maximum)?
                 .ok_or_else(|| retained_claim_error(relative, "verify created bytes", "missing"))?;
             let published_permissions = file_permissions(&claim, Path::new("published.bin"))?;
@@ -7964,6 +8177,96 @@ fn reconcile_retained_claim_bounded(
     parent
         .remove_dir(&claim_name)
         .map_err(|error| retained_claim_error(relative, "clean retained claim directory", error))
+}
+
+/// OV170-328: the claim of a restore that was itself cut off. A rollback or recovery replaces
+/// the installed bytes with the prior ones, so the roles are the other way round
+/// (`claimed.bin` holds the installed bytes), and it can stop after it moved the installed file
+/// to `published.bin`, or with only `replacement.bin` left. All of these bytes are named by the
+/// backup, so the destination gets one of the two known versions and the claim is emptied; the
+/// caller then restores the prior bytes. Returns whether this was such a claim. Anything else,
+/// bytes the backup does not name included, is left to the caller's checks.
+#[allow(clippy::too_many_arguments)]
+fn finish_interrupted_restore(
+    root: &Dir,
+    relative: &Path,
+    entry: &UserBackupEntry,
+    parent: &Dir,
+    claim: &Dir,
+    names: &[OsString],
+    (prior_permissions, installed_permissions): (Option<FilePermissions>, Option<FilePermissions>),
+    maximum: u64,
+) -> Result<bool, InstallError> {
+    let has = |object: &str| names.iter().any(|name| name == OsStr::new(object));
+    let prior = |object: &str| {
+        retained_object_matches(
+            claim,
+            Path::new(object),
+            entry.digest.as_deref(),
+            prior_permissions,
+            maximum,
+        )
+    };
+    let installed = |object: &str| {
+        retained_object_matches(
+            claim,
+            Path::new(object),
+            entry.installed_digest.as_deref(),
+            installed_permissions,
+            maximum,
+        )
+    };
+    let source = if has("published.bin") {
+        if !installed("published.bin")?
+            || has("claimed.bin") != entry.existed
+            || (entry.existed && !prior("claimed.bin")?)
+        {
+            return Ok(false);
+        }
+        "claimed.bin"
+    } else if has("claimed.bin") {
+        if prior("claimed.bin")? || !installed("claimed.bin")? {
+            return Ok(false);
+        }
+        if prior("replacement.bin")? {
+            "replacement.bin"
+        } else {
+            "claimed.bin"
+        }
+    } else if entry.existed && installed("replacement.bin")? {
+        "replacement.bin"
+    } else {
+        return Ok(false);
+    };
+    let (_, destination) = capability_parent(root, relative, false)?
+        .ok_or_else(|| InstallError::Conflict(format!("{} disappeared", relative.display())))?;
+    if let Some(bytes) = read_optional_regular(root, relative, maximum)? {
+        let digest = Some(sha256_digest(&bytes));
+        let permissions = Some(file_permissions(root, relative)?);
+        let is_prior = digest == entry.digest && permissions == prior_permissions;
+        let is_installed = digest == entry.installed_digest && permissions == installed_permissions;
+        if !is_prior && !is_installed {
+            return Err(InstallError::Conflict(format!(
+                "recovery preserved a foreign destination beside retained claim: {}",
+                relative.display()
+            )));
+        }
+    } else if entry.existed {
+        claim
+            .hard_link(source, parent, &destination)
+            .map_err(|error| retained_claim_error(relative, "restore known bytes", error))?;
+        step(relative);
+    }
+    // `claimed.bin` goes last, so a run that stops in between is recognized again.
+    for object in ["replacement.bin", "published.bin", "claimed.bin"] {
+        if has(object) {
+            claim
+                .remove_file(object)
+                .map_err(|error| retained_claim_error(relative, "clean retained claim", error))?;
+            step(relative);
+        }
+    }
+    Ok(true)
 }
 
 /// OV170-089: an interrupted claim of an existing file can leave its claim directory empty.
@@ -9397,6 +9700,7 @@ struct ExpectedFile<'a> {
 
 type CasBarrier<'a> = Option<&'a dyn Fn(&Dir, &OsStr, &Dir)>;
 
+#[allow(clippy::too_many_lines)]
 fn cas_activate_with_barrier(
     root: &Dir,
     relative: &Path,
@@ -9431,6 +9735,7 @@ fn cas_activate_with_barrier(
             recovery_locator(relative).display()
         ))
     })?;
+    step(relative);
     let quarantine = parent
         .open_dir_nofollow(&quarantine_name)
         .map_err(|error| {
@@ -9444,6 +9749,7 @@ fn cas_activate_with_barrier(
             relative.display()
         )));
     }
+    step(relative);
     if let Some(barrier) = after_claim {
         barrier(&parent, &name, &quarantine);
     }
@@ -9476,11 +9782,14 @@ fn cas_activate_with_barrier(
                     ))
                 },
             )?;
+            step(relative);
             publish_exclusive(&quarantine, OsStr::new("replacement.bin"), &parent, &name)
                 .map_err(|error| retained_claim_error(relative, "publish replacement", error))?;
+            step(relative);
             quarantine.remove_file("replacement.bin").map_err(|error| {
                 retained_claim_error(relative, "clean staged replacement", error)
             })?;
+            step(relative);
         }
         None => match parent.symlink_metadata(&name) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -9497,6 +9806,7 @@ fn cas_activate_with_barrier(
     quarantine
         .remove_file("claimed.bin")
         .map_err(|error| retained_claim_error(relative, "clean prior bytes", error))?;
+    step(relative);
     drop(quarantine);
     parent
         .remove_dir(&quarantine_name)
@@ -9519,6 +9829,7 @@ fn create_new_exclusive(
             recovery_locator(relative).display()
         ))
     })?;
+    step(relative);
     let quarantine = parent
         .open_dir_nofollow(&quarantine_name)
         .map_err(|error| {
@@ -9536,6 +9847,7 @@ fn create_new_exclusive(
         }
         return Err(error);
     }
+    step(relative);
     if let Err(error) =
         publish_exclusive(&quarantine, OsStr::new("replacement.bin"), &parent, &name)
     {
@@ -9547,9 +9859,11 @@ fn create_new_exclusive(
             relative.display()
         )));
     }
+    step(relative);
     quarantine
         .remove_file("replacement.bin")
         .map_err(|error| retained_claim_error(relative, "clean staged creation", error))?;
+    step(relative);
     drop(quarantine);
     parent
         .remove_dir(&quarantine_name)
@@ -19556,6 +19870,431 @@ mod tests {
         );
     }
     // #407 결함 2 재현 끝
+
+    fn files_below(root: &Path, folder: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                files_below(root, &path, files);
+            } else {
+                let name = portable(path.strip_prefix(root).expect("below the root"));
+                files.insert(name, fs::read(&path).expect("installed file"));
+            }
+        }
+    }
+
+    /// Every file under Hive's folders of one host, with the install record's own backup name
+    /// left out: two finished installs of one release are equal here.
+    fn host_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        for folder in [
+            ".hive/marketplaces",
+            ".hive/install",
+            ".hive/install-transactions",
+            ".gemini",
+        ] {
+            files_below(root, &root.join(folder), &mut files);
+        }
+        // Names the record's digest, which differs with the backup name.
+        files.remove(pending_host::PACKAGES);
+        let record = files
+            .get_mut(".hive/install/antigravity.json")
+            .expect("install record");
+        let mut value: serde_json::Value = serde_json::from_slice(record).expect("record");
+        value["last_backup"] = serde_json::Value::Null;
+        *record = serde_json::to_vec(&value).expect("record");
+        files
+    }
+
+    fn installed_0_16_1_antigravity() -> tempfile::TempDir {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["antigravity"]);
+        seed_historical_09x_user_install(temporary.path(), "0.16.1", UserHost::Antigravity);
+        temporary
+    }
+
+    fn update_antigravity(root: &Path, runner: &AntigravityRunner) -> Result<(), String> {
+        let cap = open_user_root(root).expect("root");
+        user_edits::settle(root, &cap)?;
+        execute(
+            UserOperation::Update,
+            &args(root, UserHost::Antigravity, UserMode::Apply),
+            runner,
+        )
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+    }
+
+    /// Runs the update and stops it like a killed process at the `stop`-th file operation on
+    /// `path`. Returns false when the update has fewer of them.
+    fn killed_update(root: &Path, runner: &AntigravityRunner, path: &str, stop: usize) -> bool {
+        claim_recovery::stop_at(Some((path, stop)));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = update_antigravity(root, runner);
+        }));
+        claim_recovery::stop_at(None);
+        run.is_err()
+    }
+
+    /// One replaced, created and retired plugin file of the update from 0.16.1, and the record.
+    fn swapped_paths(clean: &Path) -> [String; 4] {
+        let before = installed_0_16_1_antigravity();
+        let (old, new) = (host_files(before.path()), host_files(clean));
+        let plugin = |path: &&String| path.starts_with(ANTIGRAVITY_SOURCE_RELATIVE);
+        let replaced = old
+            .iter()
+            .filter(|(path, bytes)| new.get(*path).is_some_and(|now| now != *bytes))
+            .map(|(path, _)| path)
+            .find(plugin);
+        let created = new
+            .keys()
+            .filter(|path| !old.contains_key(*path))
+            .find(plugin);
+        let retired = old
+            .keys()
+            .filter(|path| !new.contains_key(*path))
+            .find(plugin);
+        [
+            replaced.expect("replaced file").clone(),
+            created.expect("created file").clone(),
+            retired.expect("retired file").clone(),
+            ".hive/install/antigravity.json".to_owned(),
+        ]
+    }
+
+    fn cleanly_updated() -> tempfile::TempDir {
+        let clean = installed_0_16_1_antigravity();
+        update_antigravity(clean.path(), &AntigravityRunner::new(clean.path())).expect("update");
+        clean
+    }
+
+    /// OV170-328: whichever file operation an update dies at, the next one finishes it: the
+    /// files equal an update nobody interrupted, nothing counts as the user's change, and one
+    /// more run changes nothing.
+    fn next_update_finishes(kind: usize, rolled_back: bool, journal_lost: bool) {
+        let clean = cleanly_updated();
+        let expected = host_files(clean.path());
+        let path = &swapped_paths(clean.path())[kind];
+        let mut stops = 0;
+        for stop in 1.. {
+            let temporary = installed_0_16_1_antigravity();
+            let root = temporary.path();
+            let dying = AntigravityRunner::new(root);
+            *dying.stray_stage_file_on_install.lock().unwrap() = rolled_back;
+            if !killed_update(root, &dying, path, stop) {
+                break;
+            }
+            stops = stop;
+            if journal_lost {
+                let _ = fs::remove_dir_all(root.join(".hive/install-transactions"));
+                let _ = fs::remove_dir_all(root.join(".hive/backups/user-install"));
+            }
+            // One more run after the first stop is enough to show that nothing is left to do.
+            for round in ["next", "one more"]
+                .iter()
+                .take(if stop == 1 { 2 } else { 1 })
+            {
+                update_antigravity(root, &AntigravityRunner::new(root))
+                    .unwrap_or_else(|error| panic!("{path} stop {stop}, {round}: {error}"));
+                let files = host_files(root);
+                let other = files
+                    .iter()
+                    .filter(|(path, bytes)| expected.get(*path) != Some(bytes))
+                    .map(|(path, _)| path)
+                    .chain(expected.keys().filter(|path| !files.contains_key(*path)))
+                    .collect::<Vec<_>>();
+                assert!(other.is_empty(), "{path} stop {stop}, {round}: {other:?}");
+                let cap = open_user_root(root).expect("root");
+                assert_eq!(
+                    user_edits::report(&cap),
+                    None,
+                    "{path} stop {stop}, {round}"
+                );
+            }
+        }
+        let forward = [6, 4, 3, 6][kind];
+        assert!(
+            if rolled_back {
+                stops > forward
+            } else {
+                stops == forward
+            },
+            "{path}: {stops} stops"
+        );
+    }
+
+    #[test]
+    fn an_update_killed_while_replacing_a_file_finishes_next_time() {
+        next_update_finishes(0, false, false);
+    }
+
+    #[test]
+    fn an_update_killed_while_creating_a_file_finishes_next_time() {
+        next_update_finishes(1, false, false);
+    }
+
+    #[test]
+    fn an_update_killed_while_deleting_a_file_finishes_next_time() {
+        next_update_finishes(2, false, false);
+    }
+
+    #[test]
+    fn an_update_killed_while_replacing_its_record_finishes_next_time() {
+        next_update_finishes(3, false, false);
+    }
+
+    #[test]
+    fn a_rollback_killed_while_putting_a_replaced_file_back_finishes_next_time() {
+        next_update_finishes(0, true, false);
+    }
+
+    #[test]
+    fn a_rollback_killed_while_removing_a_created_file_finishes_next_time() {
+        next_update_finishes(1, true, false);
+    }
+
+    #[test]
+    fn a_rollback_killed_while_putting_a_deleted_file_back_finishes_next_time() {
+        next_update_finishes(2, true, false);
+    }
+
+    #[test]
+    fn a_replaced_file_left_without_a_journal_finishes_next_time() {
+        next_update_finishes(0, true, true);
+    }
+
+    #[test]
+    fn a_created_file_left_without_a_journal_finishes_next_time() {
+        next_update_finishes(1, true, true);
+    }
+
+    #[test]
+    fn a_deleted_file_left_without_a_journal_finishes_next_time() {
+        next_update_finishes(2, true, true);
+    }
+
+    /// The recovery of an interrupted update dies as well, at each of its file operations.
+    #[test]
+    fn a_recovery_that_is_killed_too_finishes_next_time() {
+        let clean = cleanly_updated();
+        let expected = host_files(clean.path());
+        for path in &swapped_paths(clean.path())[..3] {
+            // After the new file is in place, or the old one is moved away.
+            let first = if path == &swapped_paths(clean.path())[2] {
+                2
+            } else {
+                3
+            };
+            for stop in 1.. {
+                let temporary = installed_0_16_1_antigravity();
+                let root = temporary.path();
+                assert!(killed_update(
+                    root,
+                    &AntigravityRunner::new(root),
+                    path,
+                    first
+                ));
+                if !killed_update(root, &AntigravityRunner::new(root), path, stop) {
+                    assert!(stop > 3, "{path}: {stop}");
+                    break;
+                }
+                update_antigravity(root, &AntigravityRunner::new(root))
+                    .unwrap_or_else(|error| panic!("{path} stop {stop}: {error}"));
+                assert!(host_files(root) == expected, "{path} stop {stop}");
+            }
+        }
+    }
+
+    /// The state of the maintainer's PC on 2026-12-25: the host is noted as skipped with its
+    /// copy set aside although it is in place, the journal and every backup are gone, and one
+    /// file exists only in its claim folder.
+    fn interrupted_like_the_real_case(claimed: &[u8]) -> (tempfile::TempDir, String) {
+        let temporary = cleanly_updated();
+        let root = temporary.path();
+        let logo = format!("{ANTIGRAVITY_SOURCE_RELATIVE}/assets/hive-logo-plugin.png");
+        let bytes = fs::read(root.join(&logo)).expect("logo");
+        let claim = root
+            .join(&logo)
+            .with_file_name(claim_name(Path::new(&logo)));
+        fs::create_dir(&claim).expect("claim folder");
+        fs::write(claim.join("claimed.bin"), claimed).expect("claimed file");
+        fs::write(claim.join("replacement.bin"), &bytes).expect("staged file");
+        fs::remove_file(root.join(&logo)).expect("file is away");
+        fs::remove_dir_all(root.join(".hive/backups/user-install")).expect("no backups");
+        fs::write(
+            root.join(pending_host::MARKER),
+            serde_json::to_vec(&json!({"schema_version": 1, "hosts": {"antigravity": {
+                "reason": "its read-only state check gave no readable answer in time",
+                "next": "", "attempted_at": 1, "set_aside": true,
+                "set_aside_at": ".hive/install/pending-host-refresh/antigravity"}}}))
+            .unwrap(),
+        )
+        .expect("marker");
+        (temporary, logo)
+    }
+
+    #[test]
+    fn a_missing_file_without_journal_or_backup_comes_back_from_its_claim() {
+        let clean = cleanly_updated();
+        let logo_bytes = fs::read(
+            clean
+                .path()
+                .join(ANTIGRAVITY_SOURCE_RELATIVE)
+                .join("assets/hive-logo-plugin.png"),
+        )
+        .expect("logo");
+        // Through the update, the direct install, the explicit recovery, and after a dry run.
+        for way in ["update", "install", "recover"] {
+            let (temporary, logo) = interrupted_like_the_real_case(&logo_bytes);
+            let root = temporary.path();
+            let runner = AntigravityRunner::new(root);
+            let before = host_files(root);
+            let planned = execute(
+                UserOperation::Install,
+                &args(root, UserHost::Antigravity, UserMode::DryRun),
+                &runner,
+            )
+            .expect("dry run");
+            assert_eq!(
+                planned.code,
+                "hive.user-install-dry-run-interrupted-recovery-planned"
+            );
+            assert!(host_files(root) == before, "a dry run changes nothing");
+            match way {
+                "update" => update_antigravity(root, &runner).expect("update"),
+                mode => {
+                    let mode = if mode == "install" {
+                        UserMode::Apply
+                    } else {
+                        UserMode::Recover
+                    };
+                    execute(
+                        UserOperation::Install,
+                        &args(root, UserHost::Antigravity, mode),
+                        &runner,
+                    )
+                    .unwrap_or_else(|error| panic!("{way}: {}", error.message()));
+                }
+            }
+            assert_eq!(
+                fs::read(root.join(&logo)).expect("logo is back"),
+                logo_bytes
+            );
+            assert!(!host_files(root).keys().any(|path| path.contains("claim-")));
+            assert!(!root.join(".hive/quarantine").exists(), "{way}");
+            if way == "recover" {
+                assert!(host_files(root)
+                    .iter()
+                    .all(|(path, bytes)| path == pending_host::MARKER
+                        || before.get(path).is_none_or(|earlier| earlier == bytes)));
+                update_antigravity(root, &runner).expect("the update after the recovery");
+            }
+            execute(
+                UserOperation::Install,
+                &args(root, UserHost::Antigravity, UserMode::Validate),
+                &runner,
+            )
+            .unwrap_or_else(|error| panic!("{way}: {}", error.message()));
+        }
+    }
+
+    #[test]
+    fn bytes_hive_never_shipped_are_kept_when_an_interrupted_file_is_settled() {
+        // The claim holds the user's own version of the missing file: it goes back in place.
+        let (temporary, logo) = interrupted_like_the_real_case(b"my own picture");
+        let root = temporary.path();
+        update_antigravity(root, &AntigravityRunner::new(root)).expect("update");
+        assert_eq!(fs::read(root.join(&logo)).unwrap(), b"my own picture");
+
+        // A file that is in place stays, and unknown bytes beside it move to the quarantine.
+        let (temporary, logo) = interrupted_like_the_real_case(b"unknown bytes");
+        let root = temporary.path();
+        fs::write(root.join(&logo), b"written later").expect("a file in place");
+        update_antigravity(root, &AntigravityRunner::new(root)).expect("update");
+        assert_eq!(fs::read(root.join(&logo)).unwrap(), b"written later");
+        let mut kept = BTreeMap::new();
+        files_below(root, &root.join(".hive/quarantine"), &mut kept);
+        assert_eq!(
+            kept.into_values().collect::<Vec<_>>(),
+            [b"unknown bytes".to_vec()]
+        );
+        assert!(!host_files(root).keys().any(|path| path.contains("claim-")));
+    }
+
+    #[test]
+    fn a_file_changed_after_an_interrupted_update_is_kept_and_the_update_finishes() {
+        let clean = cleanly_updated();
+        let path = &swapped_paths(clean.path())[0];
+        let temporary = installed_0_16_1_antigravity();
+        let root = temporary.path();
+        assert!(killed_update(root, &AntigravityRunner::new(root), path, 2));
+        fs::write(root.join(path), b"written by the user\n").expect("user file");
+        update_antigravity(root, &AntigravityRunner::new(root)).expect("next update");
+        assert!(!root.join(".hive/install-transactions").exists());
+        let kept = fs::read_dir(root.join(".hive/backups/user-edits"))
+            .expect("kept changes")
+            .flatten()
+            .any(|entry| fs::read(entry.path()).unwrap() == b"written by the user\n");
+        assert!(kept || fs::read(root.join(path)).unwrap() == b"written by the user\n");
+        assert!(!host_files(root).keys().any(|path| path.contains("claim-")));
+    }
+
+    #[test]
+    fn a_copy_set_aside_by_a_killed_run_comes_back() {
+        // Killed after the copy moved, before the marker named the host.
+        let temporary = cleanly_updated();
+        let root = temporary.path();
+        let expected = host_files(root);
+        let away = root.join(".hive/install/pending-host-refresh");
+        fs::create_dir_all(&away).unwrap();
+        fs::rename(
+            root.join(ANTIGRAVITY_SOURCE_RELATIVE),
+            away.join("antigravity"),
+        )
+        .unwrap();
+        update_antigravity(root, &AntigravityRunner::new(root)).expect("update");
+        let _ = fs::remove_dir(&away);
+        assert_eq!(host_files(root), expected);
+
+        // Killed while it rewrote the marker: the older marker counts again.
+        let marker = Path::new(pending_host::MARKER);
+        let claim = root.join(marker.with_file_name(claim_name(marker)));
+        fs::create_dir(&claim).unwrap();
+        let note = br#"{"schema_version":1,"hosts":{"antigravity":{"reason":"r"}}}"#;
+        fs::write(claim.join("claimed.bin"), note).unwrap();
+        assert_eq!(pending_host::pending(root).len(), 0);
+        assert!(pending_host::marker_write_was_cut_off(root));
+        pending_host::restore_marker(root).expect("marker");
+        assert_eq!(fs::read(root.join(marker)).unwrap(), note);
+        assert_eq!(pending_host::pending(root).len(), 1);
+        assert!(!claim.exists());
+    }
+
+    #[test]
+    fn a_second_command_never_writes_while_another_one_installs() {
+        let (temporary, _) = interrupted_like_the_real_case(b"any");
+        let root = temporary.path();
+        let before = host_files(root);
+        let wait = std::time::Duration::from_millis(150);
+        let cap = open_user_root(root).expect("root");
+        let lease = lock_user_setup(&cap).expect("first command");
+        crate::user_setup::retry_pending_hosts(root);
+        assert!(
+            host_files(root) == before,
+            "the automatic retry left it alone"
+        );
+        let error = lock_direct_install(root, false, wait).expect_err("a second install waits");
+        assert!(error.message().contains("another setup apply"));
+        // An older updater holds the lock itself while it runs this install.
+        assert!(lock_direct_install(root, true, wait).unwrap().is_none());
+        drop(lease);
+        assert!(lock_direct_install(root, false, wait).unwrap().is_some());
+        let fresh = tempdir().expect("tempdir");
+        assert!(lock_direct_install(fresh.path(), false, wait)
+            .unwrap()
+            .is_none());
+        assert_eq!(fs::read_dir(fresh.path()).unwrap().count(), 0);
+    }
 }
 
 #[cfg(test)]

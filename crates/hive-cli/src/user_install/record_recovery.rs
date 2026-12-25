@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use super::{
     antigravity_builtin_skill_entry, build_desired_user_files, capability_parent, claim_name,
     current_release, file_permissions, historical_user_artifact_matches, installed_unix_mode,
-    is_managed_ownership, json_line, new_backup_relative, open_canonical_user_root,
+    is_managed_ownership, json_line, new_backup_relative, open_canonical_user_root, open_user_root,
     parse_recovery_backup, parse_three_part_version, pending_host, permissions_match_managed_mode,
     published_claude_marketplace_digest, read_installed_manifest, read_optional_regular,
     selected_host, source_release_digest_from_entries, transaction_journal_relative, user_edits,
@@ -52,6 +52,9 @@ pub(crate) enum Damage {
     Inconsistent,
     /// Hive's own write of the record was cut off, which also blocks every later write.
     UnfinishedWrite,
+    /// An install stopped halfway and its journal is gone, so files of two Hive releases lie
+    /// side by side (OV170-328).
+    Interrupted,
 }
 
 impl Damage {
@@ -61,6 +64,7 @@ impl Damage {
             Self::Unreadable => "unreadable",
             Self::Inconsistent => "inconsistent",
             Self::UnfinishedWrite => "unfinished-write",
+            Self::Interrupted => "interrupted-install",
         }
     }
 }
@@ -141,7 +145,7 @@ pub(super) fn damage(root: &Dir, host: UserHost) -> Option<Damage> {
 /// The content Hive is known to have shipped, per path. Nothing here is a guess: a digest comes
 /// from this program, from the tables of published releases, or from Hive's own install backups,
 /// which name every file an install wrote.
-struct Evidence {
+pub(super) struct Evidence {
     host: UserHost,
     /// What this Hive installs: digest and entry of every managed file.
     shipped: BTreeMap<String, UserOwnershipEntry>,
@@ -184,6 +188,29 @@ impl Evidence {
         }
     }
 
+    /// A record that still agrees with itself names what Hive installed, also for a numbered
+    /// test whose content no table lists. A saved change of the user stays the user's.
+    fn add_record(&mut self, root: &Dir) {
+        let Ok(Some(manifest)) =
+            read_installed_manifest(root, &record_relative(self.host), self.host)
+        else {
+            return;
+        };
+        if manifest.plan_digest != user_edits::plan_digest(&manifest) {
+            return;
+        }
+        let saved = user_edits::SavedVersions::read(root);
+        for entry in manifest.entries {
+            if is_managed_ownership(&entry.ownership) && !saved.contain(&entry.path, &entry.digest)
+            {
+                self.installed
+                    .entry(entry.path)
+                    .or_default()
+                    .push(entry.digest);
+            }
+        }
+    }
+
     fn knows_path(&self, path: &str) -> bool {
         self.shipped.contains_key(path)
             || self.installed.contains_key(path)
@@ -196,7 +223,23 @@ impl Evidence {
                 })
     }
 
-    fn proves(&self, path: &str, digest: &str) -> bool {
+    /// Every path Hive is known to have shipped for this host.
+    pub(super) fn paths(&self) -> Vec<String> {
+        let plugin = plugin_relative(self.host);
+        self.shipped
+            .keys()
+            .chain(self.installed.keys())
+            .cloned()
+            .chain(
+                HISTORICAL_USER_PLUGIN_RELEASES
+                    .iter()
+                    .flat_map(|(_, files)| files.iter())
+                    .map(|(relative, _)| format!("{plugin}/{relative}")),
+            )
+            .collect()
+    }
+
+    pub(super) fn proves(&self, path: &str, digest: &str) -> bool {
         self.shipped
             .get(path)
             .is_some_and(|entry| entry.digest == digest)
@@ -315,9 +358,11 @@ fn refill_antigravity_source(
 }
 
 /// The copy Antigravity loads follows the rebuilt record. A change made only in that copy stays
-/// for [`user_edits::settle`], which lists it.
+/// for [`user_edits::settle`], which lists it. `complete` also adds the files an interrupted
+/// install had not copied yet.
 fn refill_antigravity_stage(
     root: &Dir,
+    complete: bool,
     evidence: &Evidence,
     entries: &[UserOwnershipEntry],
     changed: &[(UserOwnershipEntry, Vec<u8>)],
@@ -328,6 +373,12 @@ fn refill_antigravity_stage(
         };
         let stage = PathBuf::from(format!("{ANTIGRAVITY_STAGE_RELATIVE}{rest}"));
         let Some(loaded) = read_optional_regular(root, &stage, MAX_USER_FILE_BYTES)? else {
+            if let (true, Some(bytes)) = (
+                complete && exists(root, Path::new(ANTIGRAVITY_STAGE_RELATIVE)),
+                read_optional_regular(root, Path::new(&entry.path), MAX_USER_FILE_BYTES)?,
+            ) {
+                user_edits::write_managed(root, &stage, entry, &bytes)?;
+            }
             continue;
         };
         let digest = sha256_digest(&loaded);
@@ -498,13 +549,94 @@ fn write_record(
     Ok(())
 }
 
+/// What Hive is known to have shipped for `host`. `None`: this Hive cannot tell what it would
+/// install, which the installer reports itself.
+pub(super) fn evidence(user_root: &Path, host: UserHost) -> Result<Option<Evidence>, InstallError> {
+    let (user_root, root_cap) = open_canonical_user_root(user_root)?;
+    let arguments = UserArguments {
+        host,
+        mode: UserMode::Validate,
+        user_root,
+        root_cap,
+        setup_override: None,
+    };
+    let root = &arguments.root_cap;
+    let Ok(operational) = crate::user_setup::resolved_operational_skills(root) else {
+        return Ok(None);
+    };
+    Ok(build_desired_user_files(&arguments, operational.as_ref())
+        .ok()
+        .map(|desired| Evidence::collect(root, host, shipped_entries(&desired).0)))
+}
+
 /// Rebuilds a damaged record. `None`: nothing was damaged, or this Hive cannot tell what it
 /// would install, which the installer reports itself.
 pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>, InstallError> {
-    let (user_root, root_cap) = open_canonical_user_root(user_root)?;
-    let Some(damage) = damage(&root_cap, host) else {
-        return Ok(None);
+    let root = open_user_root(user_root)?;
+    match damage(&root, host) {
+        Some(damage) => rebuild(user_root, host, damage),
+        None => Ok(None),
+    }
+}
+
+/// After an interrupted install without a usable journal: rebuilds the record from the files
+/// when they do not match it. The caller already ended every half-done replacement.
+pub(super) fn heal_interrupted(
+    user_root: &Path,
+    host: UserHost,
+) -> Result<Option<Recovered>, InstallError> {
+    let root = open_user_root(user_root)?;
+    if let Some(damage) = damage(&root, host) {
+        return rebuild(user_root, host, damage);
+    }
+    match read_installed_manifest(&root, &record_relative(host), host)? {
+        Some(manifest) if !matches_files(&root, &manifest) => {
+            rebuild(user_root, host, Damage::Interrupted)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Whether the plugin folder, and the copy Antigravity loads, hold exactly the recorded files.
+fn matches_files(root: &Dir, manifest: &UserOwnershipManifest) -> bool {
+    let host = manifest.host;
+    let recorded = |folder: &str| {
+        manifest
+            .entries
+            .iter()
+            .filter(|entry| is_managed_ownership(&entry.ownership))
+            .filter_map(|entry| {
+                let rest = entry.path.strip_prefix(folder)?;
+                Some((rest.to_owned(), entry.digest.clone()))
+            })
+            .collect::<BTreeMap<_, _>>()
     };
+    let found = |folder: &str| {
+        files_under(root, folder, &mut Vec::new())
+            .into_iter()
+            .filter_map(|path| {
+                let bytes = read_optional_regular(root, Path::new(&path), MAX_USER_FILE_BYTES);
+                let digest = sha256_digest(&bytes.ok()??);
+                Some((path.strip_prefix(folder)?.to_owned(), digest))
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let marketplace = format!(".hive/marketplaces/{}", host.as_str());
+    if recorded(&marketplace) != found(&marketplace) {
+        return false;
+    }
+    let loaded = found(ANTIGRAVITY_STAGE_RELATIVE);
+    host != UserHost::Antigravity
+        || loaded.is_empty()
+        || loaded == recorded(ANTIGRAVITY_SOURCE_RELATIVE)
+}
+
+fn rebuild(
+    user_root: &Path,
+    host: UserHost,
+    damage: Damage,
+) -> Result<Option<Recovered>, InstallError> {
+    let (user_root, root_cap) = open_canonical_user_root(user_root)?;
     let arguments = UserArguments {
         host,
         mode: UserMode::Validate,
@@ -525,7 +657,10 @@ pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>
         .get(&Path::new(ANTIGRAVITY_SOURCE_RELATIVE).join("plugin.json"))
         .map(|file| file.bytes.clone());
     let (shipped, mut entries) = shipped_entries(&desired);
-    let evidence = Evidence::collect(root, host, shipped);
+    let mut evidence = Evidence::collect(root, host, shipped);
+    if damage == Damage::Interrupted {
+        evidence.add_record(root);
+    }
     if host == UserHost::Antigravity {
         refill_antigravity_source(root, &evidence, own_manifest.as_deref())?;
     }
@@ -537,7 +672,13 @@ pub(super) fn heal(user_root: &Path, host: UserHost) -> Result<Option<Recovered>
     } = classify(root, &evidence, &mut entries);
     entries.sort_by(|left, right| left.path.cmp(&right.path));
     if host == UserHost::Antigravity {
-        refill_antigravity_stage(root, &evidence, &entries, &changed)?;
+        refill_antigravity_stage(
+            root,
+            damage == Damage::Interrupted,
+            &evidence,
+            &entries,
+            &changed,
+        )?;
     }
 
     // The user's bytes are saved and listed before the old record moves. A run that stops in

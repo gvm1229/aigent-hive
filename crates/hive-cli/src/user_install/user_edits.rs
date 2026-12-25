@@ -32,19 +32,20 @@ pub(crate) mod repair;
 use crate::user_setup::InterfaceLanguage;
 use crate::ActionResult;
 
+use super::claim_recovery;
 use super::record_recovery::{self, Recovered};
 use super::{
     file_permissions, has_open_transaction_at, hive_exclusive_entry, installed_unix_mode,
     inventory_digest, is_managed_ownership, json_line, pending_host,
     permissions_match_managed_mode, read_installed_manifest, read_optional_regular,
-    remove_regular_if_exists, source_release_digest_from_entries, write_atomic_with_permissions,
-    FilePermissions, InstallError, PlannedFile, UserHost, UserOwnershipEntry,
-    UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE,
-    MAX_USER_FILE_BYTES,
+    remove_regular_if_exists, selected_host, source_release_digest_from_entries,
+    write_atomic_with_permissions, FilePermissions, InstallError, PlannedFile, UserHost,
+    UserOwnershipEntry, UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE,
+    ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
 };
 
-const FOLDER: &str = ".hive/backups/user-edits";
-const RECORD: &str = ".hive/backups/user-edits/record.json";
+pub(super) const FOLDER: &str = ".hive/backups/user-edits";
+pub(super) const RECORD: &str = ".hive/backups/user-edits/record.json";
 /// The help code whose page section explains changed files.
 pub(crate) const HELP_CODE: &str = "hive.update-user-edits-kept";
 pub(super) const HOSTS: [UserHost; 3] = [UserHost::Codex, UserHost::Claude, UserHost::Antigravity];
@@ -577,7 +578,7 @@ fn list_edit(
     Ok(())
 }
 
-fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError> {
+pub(super) fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError> {
     let relative = manifest_relative(host);
     // A record that stayed unreadable is reported by the installer itself.
     let Ok(Some(mut manifest)) = read_installed_manifest(root, &relative, host) else {
@@ -661,8 +662,9 @@ fn settle_host(root: &Dir, host: UserHost) -> Result<(), InstallError> {
 
 /// Lists every change the user made to Hive's installed files and makes the install records
 /// name the bytes on disk. A host whose earlier transaction is still open is left to its
-/// recovery, and a host an earlier update set aside is left to its own restore. A damaged
-/// install record is rebuilt first (OV170-314); returns what was rebuilt.
+/// recovery, and a host whose plugin copy is set aside is left to its own restore. A replacement
+/// that was cut off after its journal was gone is ended first (OV170-328), then a damaged
+/// install record is rebuilt (OV170-314); returns what was rebuilt.
 pub(crate) fn settle(user_root: &Path, root: &Dir) -> Result<Vec<Recovered>, String> {
     settle_hosts(user_root, root, &HOSTS).map_err(|error| error.message().to_owned())
 }
@@ -672,6 +674,7 @@ pub(super) fn settle_hosts(
     root: &Dir,
     hosts: &[UserHost],
 ) -> Result<Vec<Recovered>, InstallError> {
+    claim_recovery::settle_shared(root)?;
     let parked = pending_host::pending(user_root)
         .into_iter()
         .map(|(host, _)| host.as_str())
@@ -679,8 +682,19 @@ pub(super) fn settle_hosts(
     let damaged = record_recovery::damaged(user_root);
     let mut recovered = Vec::new();
     for host in hosts.iter().copied() {
-        if parked.contains(host.as_str()) || has_open_transaction_at(root, host)? {
+        if has_open_transaction_at(root, host)? {
             continue;
+        }
+        let selected = selected_host(host);
+        if pending_host::copy_is_away(root, selected) {
+            if parked.contains(host.as_str()) {
+                continue;
+            }
+            // The run that set the copy aside was killed before it noted that.
+            pending_host::restore(user_root, selected).map_err(InstallError::Conflict)?;
+        }
+        if claim_recovery::settle(user_root, root, host)? {
+            recovered.extend(record_recovery::heal_interrupted(user_root, host)?);
         }
         // Files without a record are taken over only for a host the user selected.
         if damaged.iter().any(|(name, _)| *name == host.as_str())
