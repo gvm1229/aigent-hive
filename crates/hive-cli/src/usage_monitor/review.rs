@@ -149,7 +149,8 @@ fn stop_using(
     timeout: Duration,
 ) -> Result<transition::StoppedReader, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
-    let stopped = transition::quiesce_review(&root, call, timeout, consent)?;
+    let stopped =
+        super::upgrade::past_races(|| transition::quiesce_review(&root, &call, timeout, consent))?;
     activation::retire_disabled(&root)?;
     Ok(stopped)
 }

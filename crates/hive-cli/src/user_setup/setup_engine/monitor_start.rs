@@ -386,16 +386,23 @@ pub(super) fn finish(
 
 /// A Windows scheduled-task check that ran out of time proves nothing either way. The
 /// activation journal keeps its place, so the exact `enable` command resumes it later.
-fn unverified_report(root: &Path, digest: &str) -> Value {
+fn unverified_report(root: &Path, digest: &str, reason: &str) -> Value {
     let path = root.to_string_lossy();
     let quoted = if cfg!(windows) {
         path.replace('\'', "''")
     } else {
         path.replace('\'', "'\"'\"'")
     };
-    json!({"runtime_verification":"unverified","reason":"inspect-task-timeout",
+    json!({"runtime_verification":"unverified","reason":reason,
         "other_steps":"completed","retry_command":format!(
             "hive usage monitor enable --user-root '{quoted}' --confirm {digest} --output json")})
+}
+
+/// OV170-345: everything else finished, but a monitor that ran before is not confirmed running.
+/// The next `hive update` starts it again unless the user turned it off.
+pub(super) fn not_resumed(failure: &crate::run::AdapterError) -> Value {
+    json!({"runtime_verification":"unverified","reason":"monitor-not-resumed",
+        "detail":failure.message(),"other_steps":"completed","retry_command":"hive update"})
 }
 
 /// Copies an unverified monitor report into the finished setup result.
@@ -429,7 +436,19 @@ fn finish_using(
     let result = match activate(&approved.native_preview) {
         Ok(result) => result,
         Err(failure) if crate::usage_monitor::is_inspect_task_timeout(&failure) => {
-            return Ok(Some(unverified_report(root, &approved.native_preview)));
+            return Ok(Some(unverified_report(
+                root,
+                &approved.native_preview,
+                "inspect-task-timeout",
+            )));
+        }
+        // OV170-345: other commands kept the monitor records busy for the whole wait.
+        Err(crate::run::AdapterError::Conflict(_)) => {
+            return Ok(Some(unverified_report(
+                root,
+                &approved.native_preview,
+                "monitor-busy",
+            )));
         }
         Err(failure) => return Err(SetupError::Verification(failure.message().into())),
     };

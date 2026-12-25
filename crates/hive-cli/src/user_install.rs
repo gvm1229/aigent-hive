@@ -2005,14 +2005,17 @@ fn finish_command(
             }
             Ok(None) => {}
             Err(error) => {
-                result.status = error.status();
-                result.exit_code = error.exit_code();
-                result.code = "hive.user-update-monitor-incomplete";
+                // OV170-345: the files are in place, so the monitor is a notice, not a failure.
                 result.message = format!(
-                    "user files updated; monitor transition incomplete: {}",
+                    "{}; the usage monitor is not confirmed ({}). Check: `hive usage monitor status`; retry: `hive update`",
+                    result.message,
                     error.message()
                 );
-                result.next_action = Some("inspect hive usage monitor status; repair the owned task with this same version, without reinstalling or deleting user data".into());
+                result.data.get_or_insert_with(|| json!({}))["monitor_upgrade"] =
+                    json!({"runtime_verification":"unverified","reason":error.message()});
+                result
+                    .next_action
+                    .get_or_insert_with(|| "hive update".into());
             }
         }
     }

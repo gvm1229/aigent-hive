@@ -1052,6 +1052,18 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Option<Ou
             },
             Err(_) => None,
         };
+        // OV170-345: a command that turns the monitor on or off, or an older Hive's refresh, is
+        // the same kind of overlap: nothing failed, and the next command goes on.
+        if !crate::usage_monitor::wait_until_free(root, INSTALL_WAIT) {
+            let language = crate::human_output::language();
+            let reason = if language == InterfaceLanguage::Ko {
+                "사용량 모니터를 바꾸는 중"
+            } else {
+                "it is changing the usage monitor"
+            };
+            eprintln!("{}", postponed_line(reason, language));
+            return None;
+        }
         outcome.hosts_before = pending_host::behind(root).iter().map(host_label).collect();
         let result = crate::user_setup::first_run_update(root);
         if result.exit_code == 0 {
@@ -2231,6 +2243,15 @@ mod tests {
         assert!(!marker(root, "done").exists());
         assert!(!marker(root, "lock").exists());
         drop(lease);
+        // OV170-345: the monitor's own lock, held by a command that does not hold the first one.
+        let monitor = root.join(".hive/runtime/usage-monitor/control.lock");
+        std::fs::create_dir_all(monitor.parent().unwrap()).unwrap();
+        let other = std::fs::File::create(&monitor).unwrap();
+        other.try_lock().unwrap();
+        run(root, true, true, None);
+        assert_eq!(std::fs::read(marker(root, "pending")).unwrap(), before);
+        assert!(!recently_failed(&marker(root, "pending")));
+        drop(other);
         run(root, true, true, None);
         assert_ne!(std::fs::read(marker(root, "pending")).unwrap(), before);
     }
