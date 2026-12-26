@@ -57,7 +57,8 @@ fn shapes() -> Vec<(&'static str, Option<Vec<u8>>, LeftOutReason)> {
         ),
         (
             "secret",
-            text("password = hunter2-Zx9QwLmN83vbTyRe\n"),
+            // The first line of a key file, joined here so that no scanner takes it for a real one.
+            text(&["-----BEGIN", "PRIVATE", "KEY-----\n"].join(" ")),
             LeftOutReason::LikelySecret,
         ),
         ("folder", None, LeftOutReason::WrongKind),
