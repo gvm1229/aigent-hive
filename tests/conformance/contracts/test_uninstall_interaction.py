@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import tomllib
 
@@ -78,6 +79,8 @@ class UninstallInteractionConformance(Phase1CliTestCase):
                 program = root / "prefix/bin" / ("hive.exe" if windows else "hive")
                 program.parent.mkdir(parents=True)
                 shutil.copy2(self.hive_binary, program)
+                if sys.platform == "linux":  # A debug program exceeds the size limit of an installed one.
+                    subprocess.run(["/usr/bin/strip", "--strip-debug", str(program)], check=True)
                 version = tomllib.loads((REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
                 receipt = root / "prefix/share/aigent-hive/install-receipt.json"
                 receipt.parent.mkdir(parents=True)
