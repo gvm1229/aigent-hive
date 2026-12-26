@@ -10,7 +10,7 @@ use super::cost::{
     PlanJudgement, SupabasePage, SyncDecision, PROJECT_NAME,
 };
 use super::job::{question, AddressFor, Choice, Job, Stop};
-use super::local_only::replaced_by_cloud;
+use super::local_only::{kept, replaced_by_cloud};
 use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
 use super::settings;
 use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
@@ -161,9 +161,15 @@ fn sync_once(
     };
     let mut decisions = BTreeMap::new();
     if let Some(decision) = decision {
-        let topics = replaced_by_cloud(job.user_root, &state)?;
-        let answered = state.held.iter().filter(|path| !topics.contains(path));
-        decisions.extend(answered.map(|path| (path.clone(), decision)));
+        let answered: Vec<_> = if decision == CloudDecision::UseCloud {
+            // Deleting is the answer only for what the question showed.
+            kept(job.user_root, &state)?
+        } else {
+            let topics = replaced_by_cloud(job.user_root, &state)?;
+            let held = state.held.iter().filter(|path| !topics.contains(path));
+            held.cloned().collect()
+        };
+        decisions.extend(answered.into_iter().map(|path| (path, decision)));
     }
     // A connection from before the settings were shared, or a lost record: look at everything once.
     let known = job.records.settings(cloud);
@@ -247,10 +253,7 @@ fn note_local_only(
     options: &SyncOptions,
     report: &mut SyncReport,
 ) -> Result<(), WikiError> {
-    // Two facts under one key are a question of their own (`questions`).
-    let topics = replaced_by_cloud(job.user_root, state)?;
-    report.held = state.held.iter().cloned().collect();
-    report.held.retain(|path| !topics.contains(path));
+    report.held = kept(job.user_root, state)?;
     if options.local_only.is_some() {
         connection.local_only_open = false;
     } else if connection.merge.is_some() {
@@ -435,7 +438,10 @@ pub(super) fn open(
                 registered = true;
             }
             Err(CloudError::AddressNotAllowed) => {}
-            Err(error) => return Err(job.cloud_problem(provider, error)),
+            Err(error) => {
+                let error = job.named(connection, &cloud.target, error);
+                return Err(job.cloud_problem(provider, error));
+            }
         }
     }
     Err(job.cloud_problem(provider, CloudError::AddressNotAllowed))
