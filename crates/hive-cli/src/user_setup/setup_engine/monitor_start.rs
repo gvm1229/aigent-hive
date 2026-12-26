@@ -4,6 +4,7 @@ use super::{
     interactive::{persist, Conversation},
     terminal::Terminal,
 };
+use crate::usage_monitor::refusal;
 use crate::user_setup::{
     self,
     progress_store::{ProgressStore, SetupProgress},
@@ -124,23 +125,15 @@ fn supported(preview: &Value, answers: &Value) -> bool {
 
 /// Why a new registration is not possible here, for the refusal and the setup question:
 /// `(Korean, English)`.
-fn unsupported_reason(preview: &Value) -> (String, String) {
-    if preview["supports_current_os"] == true {
-        return (
-            "고른 호스트 없음".to_owned(),
-            "no host is selected".to_owned(),
-        );
-    }
-    let text = |key: &str, fallback: &str| {
-        preview["autostart"][key]
+fn unsupported_reason(preview: &Value) -> (&str, &str) {
+    let reason = if preview["supports_current_os"] == true {
+        refusal::NO_HOST
+    } else {
+        preview["autostart"]["reason"]
             .as_str()
-            .unwrap_or(fallback)
-            .to_owned()
+            .unwrap_or(refusal::NO_ADAPTER)
     };
-    (
-        text("reason_ko", "이 운영체제용 모니터 연결 없음"),
-        text("reason", "this operating system has no monitor adapter"),
-    )
+    (refusal::reason_in_korean(reason), reason)
 }
 
 pub(in crate::user_setup) fn validate(
@@ -262,21 +255,48 @@ fn collect_using<R: BufRead, W: Write>(
     }
 }
 
+/// What an answers-file preview says about the monitor. Where it cannot be turned on, the
+/// preview names the refusal and its reason with the text of the real run; it still succeeds,
+/// because every other setting can be applied (OV170-359).
 pub(super) fn describe(
     arguments: &Arguments,
+    before: Option<&[u8]>,
     config: &user_setup::UserSetupConfig,
     result: &mut crate::ActionResult,
+) -> Result<(), SetupError> {
+    describe_using(before, config, result, || native(&arguments.user_root))
+}
+
+fn describe_using(
+    before: Option<&[u8]>,
+    config: &user_setup::UserSetupConfig,
+    result: &mut crate::ActionResult,
+    preview: impl FnOnce() -> Result<Value, SetupError>,
 ) -> Result<(), SetupError> {
     let answers = serde_json::to_value(config).map_err(|e| SetupError::Internal(e.to_string()))?;
     if !wanted(&answers) {
         return Ok(());
     }
-    let preview = native(&arguments.user_root)?;
+    let preview = preview()?;
     if !enabled(&preview) {
         let approved = approval(&preview, &answers, PreferenceInput::AnswersFile)?;
-        result.data.get_or_insert_with(|| json!({}))["monitor_activation"] = json!({
-            "confirmation_digest":approved.confirmation_digest,"platform_eligible":supported(&preview,&answers),"runtime_verification":"not-performed",
+        let eligible = supported(&preview, &answers);
+        let mut activation = json!({
+            "confirmation_digest":approved.confirmation_digest,"platform_eligible":eligible,"runtime_verification":"not-performed",
             "scope":preview["scope"],"login_registration":true,"requires_separate_confirmation":true});
+        if !eligible {
+            let (_, reason) = unsupported_reason(&preview);
+            // An apply that only keeps an earlier choice goes on; a new choice is refused.
+            let kept = previously_wanted(before)?;
+            let (ko, en) = if kept {
+                refusal::setup_left_off(reason)
+            } else {
+                refusal::setup_refusal(reason)
+            };
+            activation["refusal"] = json!({"apply":if kept {"continues-with-monitor-off"} else {"refused"},
+                "reason":reason,"ko":ko,"en":en});
+        }
+        result.data.get_or_insert_with(|| json!({}))["monitor_activation"] = activation;
     }
     Ok(())
 }
@@ -323,7 +343,8 @@ fn bind_file_using(
     }
     if !supported(&preview, &progress.answers) {
         return Err(SetupError::Input(format!(
-            "monitor activation is unavailable here: {}",
+            "{}{}",
+            refusal::SETUP_UNAVAILABLE,
             unsupported_reason(&preview).1
         )));
     }
@@ -402,7 +423,7 @@ fn unverified_report(root: &Path, digest: &str, reason: &str) -> Value {
 /// The next `hive update` starts it again unless the user turned it off.
 pub(super) fn not_resumed(failure: &crate::run::AdapterError) -> Value {
     json!({"runtime_verification":"unverified","reason":"monitor-not-resumed",
-        "detail":failure.message(),"other_steps":"completed","retry_command":"hive update"})
+        "detail":refusal::shown(failure.message()),"other_steps":"completed","retry_command":"hive update"})
 }
 
 /// Copies an unverified monitor report into the finished setup result.
@@ -724,6 +745,60 @@ mod tests {
             unsupported_reason(&preview(false)).1,
             "this operating system has no monitor adapter"
         );
+    }
+
+    /// OV170-359: the preview, the refused apply and the question name one reason, in both languages.
+    #[test]
+    fn a_preview_names_the_refusal_of_the_real_run_and_still_succeeds() {
+        let mut blocked = preview(false);
+        blocked["autostart"] = json!({"reason":
+            "systemctl could not be run (no systemd on this computer)"});
+        for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+            let (_root, _store, mut progress) = fixture();
+            progress.answers["interface_language"] = json!(language);
+            let bytes = serde_json::to_vec(&progress.answers).unwrap();
+            let config = user_setup::parse_and_validate_config(&bytes).unwrap();
+            let shown = |before: Option<&[u8]>| {
+                let mut result = user_setup::failure(&SetupError::Input(String::new()));
+                (result.status, result.exit_code) = ("success", 0);
+                describe_using(before, &config, &mut result, || Ok(blocked.clone())).unwrap();
+                assert_eq!((result.status, result.exit_code), ("success", 0));
+                serde_json::to_value(&result).unwrap()
+            };
+            let previewed = shown(None);
+            let activation = &previewed["data"]["monitor_activation"];
+            assert_eq!(activation["platform_eligible"], false);
+            assert_eq!(activation["refusal"]["apply"], "refused");
+            let refused =
+                bind_file_using(None, &mut progress, None, PreferenceInput::Agent, || {
+                    Ok(blocked.clone())
+                })
+                .unwrap_err();
+            let real = super::super::messages::failure(&refused, language);
+            let key = if language == InterfaceLanguage::Ko {
+                "ko"
+            } else {
+                "en"
+            };
+            assert_eq!(activation["refusal"][key], real.message.as_str());
+            assert!(
+                crate::human_output::render(&previewed, language, "setup").contains(&real.message)
+            );
+            // Before, the same settings already asked for the monitor: the apply goes on.
+            let kept = shown(Some(&bytes));
+            assert_eq!(
+                kept["data"]["monitor_activation"]["refusal"]["apply"],
+                "continues-with-monitor-off"
+            );
+            bind_file_using(
+                Some(&bytes),
+                &mut progress,
+                None,
+                PreferenceInput::Agent,
+                || Ok(blocked.clone()),
+            )
+            .unwrap();
+        }
     }
 
     #[test]

@@ -296,6 +296,54 @@ def enable():
     return preview["preview_digest"], result
 
 
+def refusals_speak_the_stored_language(defaults):
+    """OV170-359: without a known home folder no service manager can be used, on macOS and Linux
+    alike. The preview, the refused apply and `enable` name one reason in Korean."""
+    reason = "이 세션의 홈 폴더 또는 사용자 확인 불가"
+    refused_root = work / "refused"
+    (refused_root / ".hive/config").mkdir(parents=True)
+    (refused_root / ".hive/install").mkdir(parents=True)
+    answers = json.loads(json.dumps(defaults))
+    answers["interface_language"] = "ko"
+    document = work / "refused-answers.json"
+    document.write_text(json.dumps(answers), encoding="utf-8")
+    setup = ("setup", "--scope", "user", "--answers", str(document), "--user-root", str(refused_root))
+    # Setup asks the selected host for its state first; the runner has no Claude Code. Only this
+    # check sees the stand-in: an installed app without any plugin.
+    host_bin = work / "refused-bin"
+    host_bin.mkdir()
+    executable(host_bin / "claude", """#!/bin/sh
+case "$*" in
+    --version) echo "2.1.0 (Claude Code)" ;;
+    *" list --json") echo "[]" ;;
+    *) exit 2 ;;
+esac
+""")
+    kept = dict(environment)
+    del environment["HOME"]
+    environment["PATH"] = os.pathsep.join([str(host_bin), environment["PATH"]])
+    try:
+        previewed = invoke(*setup, "--dry-run")["data"]["monitor_activation"]
+        assert previewed["platform_eligible"] is False and previewed["refusal"]["apply"] == "refused", previewed
+        assert reason in previewed["refusal"]["ko"], previewed
+        text = subprocess.run([str(binary), *setup, "--dry-run"], env=environment, cwd=user,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+        assert text.returncode == 0 and previewed["refusal"]["ko"] in text.stdout.decode(), text
+        applied = invoke(*setup, "--apply", expected=2)
+        assert applied["message"] == previewed["refusal"]["ko"], applied
+        assert applied["data"]["diagnostic"]["original_message"] == applied["message"], applied
+        saved = refused_root / ".hive/config/user-setup.yml"
+        assert not saved.exists(), "a refused setup wrote its settings"
+        saved.write_text(json.dumps(answers), encoding="utf-8")
+        blocked = invoke("usage", "monitor", "enable", "--confirm", "sha256:" + "0" * 64,
+                         "--user-root", str(refused_root), expected=4)
+        assert reason in blocked["message"], blocked
+        assert "monitor autostart unavailable" in blocked["data"]["diagnostic"]["message_en"], blocked
+    finally:
+        environment.update(kept)
+    events.append({"refused_in_korean": blocked["message"]})
+
+
 def prepare_linux_user_session():
     """A hosted runner's steps run outside a login session: without lingering the runner user
     has no systemd user session. First prove the refusal, then start that session."""
@@ -329,6 +377,7 @@ try:
     (user / ".hive/config/user-setup.yml").write_text(json.dumps(defaults), encoding="utf-8")
     (user / ".hive/install/claude.json").write_text(json.dumps({"product_version": PRODUCT_VERSION}), encoding="utf-8")
     assert not (user / ".hive/install/codex.json").exists()
+    refusals_speak_the_stored_language(defaults)
     if real and not mac:
         prepare_linux_user_session()
 

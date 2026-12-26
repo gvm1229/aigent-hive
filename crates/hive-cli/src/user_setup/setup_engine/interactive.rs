@@ -1392,16 +1392,20 @@ fn choose_section<R: BufRead, W: Write>(
     Ok(true)
 }
 
-/// Mark `question` as the current step and create its answer's parent object.
+/// Mark `question` as the current step and create its answer's parent object. The parent is
+/// created after the save: a run killed at this question must not leave an empty tool entry,
+/// which the next setup would read as an answer (OV170-359).
 pub(super) fn begin(
     store: &ProgressStore,
     progress: &mut Conversation,
     question: &Question,
 ) -> Result<(), SetupError> {
     progress.step.clone_from(&question.id);
+    super::host_windows::drop_empty(&mut progress.answers);
+    persist(store, progress)?;
     super::host_windows::prepare(&mut progress.answers, question);
     super::discord_channels::prepare(&mut progress.answers, question);
-    persist(store, progress)
+    Ok(())
 }
 
 /// Questions whose unanswered state already means the shown default: no other provider
@@ -1724,6 +1728,7 @@ fn preview_apply<R: BufRead, W: Write>(
     }
     drop_unused_backup_location(&mut progress.answers);
     drop_unused_worker_count(&mut progress.answers);
+    super::host_windows::drop_unfinished(&mut progress.answers);
     let bytes = serde_json::to_vec(&progress.answers)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
     let mut input =
@@ -3205,6 +3210,121 @@ mod tests {
                 "explicit"
             );
         }
+    }
+
+    /// OV170-359: a run killed at any question leaves only what `persist` wrote. An answers file
+    /// applied afterwards must never read that draft as a complete, broken answer.
+    #[test]
+    fn a_run_killed_at_any_question_never_makes_the_next_answers_file_a_schema_error() {
+        let mut stopped_at = BTreeSet::new();
+        for answers in 0.. {
+            let root = crate::test_tempdir();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = conversation(&store);
+            progress.answers = super::super::default_answers(Some(InterfaceLanguage::Ko));
+            progress.answers["selected_hosts"] = json!(["codex", "claude", "antigravity"]);
+            progress.setup_mode = Some("custom".into());
+            progress.selected_section = Some("usage".into());
+            let mut terminal = Terminal {
+                reader: Cursor::new(format!("yes\n{}", "\n".repeat(answers)).into_bytes()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::Ko,
+            };
+            let done = collect(
+                &store,
+                &mut progress,
+                &catalog().unwrap().questions,
+                &options(root.path()),
+                &mut terminal,
+            )
+            .unwrap();
+            if done {
+                break;
+            }
+            let draft = store.load().unwrap().progress.unwrap();
+            stopped_at.insert(draft.step.clone());
+            let mut wanted = super::super::default_answers(Some(InterfaceLanguage::Ko));
+            wanted["selected_hosts"] = json!(["codex", "claude", "antigravity"]);
+            wanted["usage_monitor"]["tools"] = json!({"antigravity":
+                {"five_hour_remaining_percent":41,"weekly_remaining_percent":42}});
+            let refused = refused_apply(root.path(), &wanted);
+            assert!(
+                matches!(&refused, SetupError::Conflict(reason)
+                    if reason.contains("resume the saved operation first")),
+                "{}: {}",
+                draft.step,
+                refused.message()
+            );
+            // The answers given so far stay for `--resume`.
+            assert_eq!(store.load().unwrap().progress.unwrap(), draft);
+        }
+        for id in [
+            "usage-host-five-hour-threshold-antigravity",
+            "usage-host-weekly-threshold-antigravity",
+            "usage-host-five-hour-threshold-codex",
+        ] {
+            assert!(stopped_at.contains(id), "{id}: {stopped_at:?}");
+        }
+    }
+
+    /// Drafts Hive 0.17.0-test.33 and earlier left on disk have an empty tool entry.
+    #[test]
+    fn partial_draft_shapes_already_on_disk_get_the_resume_guidance() {
+        for tools in [
+            json!({"antigravity":{}}),
+            json!({"antigravity":{"five_hour_remaining_percent":20}}),
+            json!({"codex":{"five_hour_remaining_percent":20,"weekly_remaining_percent":20},
+                "antigravity":{}}),
+        ] {
+            let root = crate::test_tempdir();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = conversation(&store);
+            progress.answers = super::super::default_answers(Some(InterfaceLanguage::Ko));
+            progress.answers["usage_monitor"]["tools"] = tools.clone();
+            persist(&store, &mut progress).unwrap();
+            let mut wanted = super::super::default_answers(Some(InterfaceLanguage::Ko));
+            wanted["usage_monitor"]["threshold_remaining_percent"] = json!(33);
+            let refused = refused_apply(root.path(), &wanted);
+            assert!(
+                matches!(refused, SetupError::Conflict(_)),
+                "{tools}: {}",
+                refused.message()
+            );
+        }
+    }
+
+    /// A run killed at the very first question holds no answer: it is kept aside, not in the way.
+    #[test]
+    fn a_draft_without_any_answer_never_blocks_an_answers_file() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store);
+        progress.answers = fresh_answers();
+        persist(&store, &mut progress).unwrap();
+        let (snapshot, retired) = super::super::file_apply::retire_incompatible(&store).unwrap();
+        assert!(snapshot.progress.is_none());
+        assert!(retired.unwrap()["archived_draft"].is_string());
+    }
+
+    fn refused_apply(root: &Path, answers: &Value) -> SetupError {
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(answers).unwrap()).unwrap();
+        let arguments = user_setup::Arguments {
+            answers: root.join("answers.json"),
+            mode: user_setup::SetupMode::Apply,
+            user_root: root.to_owned(),
+            root_cap: crate::user_install::open_user_root_for_setup(root).unwrap(),
+        };
+        super::super::file_apply::apply(
+            &arguments,
+            &config,
+            None,
+            None,
+            None,
+            &super::super::file_input::FileOptions::default(),
+        )
+        .err()
+        .expect("the unfinished draft is in the way")
     }
 
     #[test]

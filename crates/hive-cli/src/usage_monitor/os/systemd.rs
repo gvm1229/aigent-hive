@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 const SYSTEMCTL: &str = "systemctl";
-pub(super) const NO_SESSION: &str =
+pub(in crate::usage_monitor) const NO_SESSION: &str =
     "this user has no systemd user session (systemctl --user cannot reach it)";
-pub(super) const NO_SYSTEMCTL: &str = "systemctl could not be run (no systemd on this computer)";
+pub(in crate::usage_monitor) const NO_SYSTEMCTL: &str =
+    "systemctl could not be run (no systemd on this computer)";
 const PATH_OPEN: &str = "Environment=\"PATH=";
 const PATH_CLOSE: &str = "\"\nRestart=on-failure\n";
 
