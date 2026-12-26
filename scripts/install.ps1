@@ -33,6 +33,9 @@ if (
 }
 
 function Test-HiveVersionOutput {
+    # The sentence `hive --version` prints. Programs older than 0.17.0-test.34 have nothing
+    # else to read, and 0.16.1 and later print it in the user's language (OV170-362). So only the
+    # name, version, revision, and date decide; the words around them may be in any language.
     param(
         [AllowEmptyString()]
         [string]$Output,
@@ -42,25 +45,58 @@ function Test-HiveVersionOutput {
         [string]$ExpectedPackageVersion
     )
 
-    if ($ExpectedPackageVersion -eq $ExpectedVersion) {
-        $expected = "^AIgent Hive v" + [regex]::Escape($ExpectedVersion) +
-            " \(released [0-9]{4}-[0-9]{2}-[0-9]{2}\)$"
-    }
-    elseif ($ExpectedPackageVersion -eq "${ExpectedVersion}-test") {
-        $expected = "^AIgent Hive v" + [regex]::Escape($ExpectedVersion) +
-            "-test " + [regex]::Escape([char]0x00B7) +
-            " developer test build \(released [0-9]{4}-[0-9]{2}-[0-9]{2}\)$"
-    }
-    else {
-        $revision = $ExpectedPackageVersion.Substring(("${ExpectedVersion}-test.").Length)
-        $expected = "^AIgent Hive v" + [regex]::Escape($ExpectedVersion) +
-            "-test #" + [regex]::Escape($revision) +
-            " " + [regex]::Escape([char]0x00B7) +
-            " developer test build \(released [0-9]{4}-[0-9]{2}-[0-9]{2}\)$"
+    $label = [regex]::Escape($ExpectedVersion)
+    if ($ExpectedPackageVersion -ne $ExpectedVersion) {
+        $label += "-test"
+        if ($ExpectedPackageVersion -ne "${ExpectedVersion}-test") {
+            $revision = $ExpectedPackageVersion.Substring(("${ExpectedVersion}-test.").Length)
+            $label += " #" + [regex]::Escape($revision)
+        }
+        $label += " " + [regex]::Escape([char]0x00B7) + " [^()\r\n]+"
     }
     return $Output -cmatch (
-        $expected
+        "^AIgent Hive v" + $label + " \([^()\r\n]+ [0-9]{4}-[0-9]{2}-[0-9]{2}\)$"
     )
+}
+
+function Test-HiveBinaryVersion {
+    # `hive --version --output json` is the same in every language (OV170-362). An older
+    # program refuses it with an error result, so its version sentence is read instead.
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [Parameter(Mandatory = $true)]
+        [string]$ExpectedVersion,
+        [Parameter(Mandatory = $true)]
+        [string]$ExpectedPackageVersion
+    )
+
+    # Windows PowerShell 5.1 turns redirected native stderr into a terminating error under Stop.
+    $ErrorActionPreference = "Continue"
+    # Hive prints UTF-8; decode it exactly, then restore the caller's console encoding.
+    $previousOutputEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $machineOutput = (& $Path --version --output json 2>$null) -join "`n"
+        $result = $null
+        if ($LASTEXITCODE -eq 0) {
+            try { $result = $machineOutput | ConvertFrom-Json -ErrorAction Stop } catch { $result = $null }
+        }
+        if ($null -ne $result -and $result.code -ceq "hive.version") {
+            return (
+                $result.data.product_version -ceq $ExpectedVersion -and
+                $result.data.package_version -ceq $ExpectedPackageVersion
+            )
+        }
+        $sentence = (& $Path --version 2>$null) -join "`n"
+        return $LASTEXITCODE -eq 0 -and (Test-HiveVersionOutput `
+            -Output $sentence `
+            -ExpectedVersion $ExpectedVersion `
+            -ExpectedPackageVersion $ExpectedPackageVersion
+        )
+    } finally {
+        [Console]::OutputEncoding = $previousOutputEncoding
+    }
 }
 
 function Get-FileSha256 {
@@ -200,18 +236,8 @@ function Assert-ExistingDirectInstall {
     ) {
         throw "existing hive binary is not owned by the direct installer"
     }
-    # Test builds print U+00B7; decode the native UTF-8 output exactly as the
-    # candidate check does, then restore the caller's console encoding.
-    $previousOutputEncoding = [Console]::OutputEncoding
-    try {
-        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        $priorVersionOutput = & $Destination --version
-        $priorVersionExit = $LASTEXITCODE
-    } finally {
-        [Console]::OutputEncoding = $previousOutputEncoding
-    }
-    if ($priorVersionExit -ne 0 -or -not (Test-HiveVersionOutput `
-        -Output $priorVersionOutput `
+    if (-not (Test-HiveBinaryVersion `
+        -Path $Destination `
         -ExpectedVersion $priorReceipt.version `
         -ExpectedPackageVersion $priorReceipt.package_version
     )) {
@@ -544,19 +570,12 @@ try {
             -Signature $signature `
             -AuthorizedThumbprint $AuthorizedSignerThumbprint
     }
-    $previousOutputEncoding = [Console]::OutputEncoding
-    try {
-        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        $binaryVersion = & $binary --version
-        if ($LASTEXITCODE -ne 0 -or -not (Test-HiveVersionOutput `
-            -Output $binaryVersion `
-            -ExpectedVersion $Version `
-            -ExpectedPackageVersion $PackageVersion
-        )) {
-            throw "signed binary version differs from requested release"
-        }
-    } finally {
-        [Console]::OutputEncoding = $previousOutputEncoding
+    if (-not (Test-HiveBinaryVersion `
+        -Path $binary `
+        -ExpectedVersion $Version `
+        -ExpectedPackageVersion $PackageVersion
+    )) {
+        throw "signed binary version differs from requested release"
     }
 
     Publish-DirectInstall -Binary $binary -Prefix $Prefix -Version $Version `

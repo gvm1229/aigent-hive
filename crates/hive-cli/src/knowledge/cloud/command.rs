@@ -10,7 +10,7 @@ use super::job::{Job, Stop};
 use super::questions;
 use super::record::{AddressAnswer, Connection, JoinAnswer, MergeAnswer, PlanPage, Records};
 use super::settings::{self, Request};
-use super::sync_run::{sync, LocalOnly, SyncOptions, SyncReport};
+use super::sync_run::{sync, unsent, LocalOnly, SyncOptions, SyncReport};
 use super::world::{RealWorld, World};
 use super::{join, local_only};
 use crate::knowledge::{
@@ -425,6 +425,7 @@ fn run_connect(
         } else {
             format!("Connected to {name}.")
         };
+        let password_was_visible = connection.password_was_visible;
         let first = sync(job, &mut connection, &cloud, &SyncOptions::default());
         auto::told(job);
         match first {
@@ -447,6 +448,9 @@ fn run_connect(
                     let entries = local_only::entries(job, &report.held)?;
                     return Err(local_only::ask(job, &with_items(&result), &entries));
                 }
+                if password_was_visible {
+                    result.message = format!("{}\n{}", result.message, visible_password(job));
+                }
                 if new && !job.join {
                     let (guide, commands) = computers::guide(job, cloud.provider);
                     result.message = format!("{}\n\n{guide}", result.message);
@@ -456,6 +460,15 @@ fn run_connect(
                 }
                 Ok(result)
             }
+            // An older connection that does not answer now is no new success.
+            Err(Stop::Failed { code, text }) if !new => Err(Stop::Failed {
+                code,
+                text: if ko {
+                    format!("{name} 연결 설정은 이 컴퓨터에 있지만 지금은 맞추지 못했습니다.\n{text}")
+                } else {
+                    format!("This computer is set up for {name}, but it could not sync now.\n{text}")
+                },
+            }),
             // The connection itself is finished; only the first sync has to run again.
             Err(Stop::Failed { code, text }) => Err(Stop::Failed {
                 code,
@@ -1015,6 +1028,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
     let conflicts = notes.questions.len();
     let settings = notes.settings.as_ref().map_or(0, |news| news.count);
     let automatic = connection.is_some() && !job.records.auto_off();
+    let waiting = waiting(job, cloud.as_ref(), connection.as_ref());
     let mut lines = Vec::new();
     match (&cloud, &connection) {
         (None, _) => lines.push(
@@ -1035,7 +1049,6 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
             let last = known.last_sync_on.as_deref().unwrap_or(never);
             let plan = known.plan_allowed_on.as_deref().unwrap_or(never);
             let used = known.used_bytes.unwrap_or(0) / 1_000_000;
-            let waiting = known.waiting;
             lines.push(if ko { format!("{name}에 연결됨. 프로젝트: {}", cloud.target) } else { format!("Connected to {name}. Project: {}", cloud.target) });
             lines.push(if ko { format!("- 마지막 동기화: {last}") } else { format!("- Last sync: {last}") });
             lines.push(if ko { format!("- 올리지 못하고 기다리는 변경: {waiting}개") } else { format!("- Changes waiting to be sent: {waiting}") });
@@ -1060,9 +1073,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         .as_ref()
         .filter(|_| own.is_some())
         .map_or_else(Vec::new, |cloud| job.records.computers(cloud));
-    let held = cloud
-        .as_ref()
-        .map_or(0, |cloud| job.records.state(cloud).held.len());
+    let held = cloud.as_ref().map_or(0, |cloud| held(job, cloud));
     lines.extend(sharing(job, &list, own.unwrap_or_default(), held));
     let problems = notes.problems.values().filter(|problem| !problem.over);
     lines.extend(problems.clone().map(|problem| {
@@ -1076,7 +1087,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "target": cloud.as_ref().map(|cloud| &cloud.target),
         "connecting": connecting.as_ref().map(|draft| draft.provider.as_str()),
         "last_sync_on": connection.as_ref().and_then(|known| known.last_sync_on.as_ref()),
-        "waiting": connection.as_ref().map_or(0, |known| known.waiting),
+        "waiting": waiting,
         "conflicts": conflicts,
         "settings": settings,
         "settings_kept": cloud.as_ref().map(|cloud| kept_settings(job, cloud)),
@@ -1095,6 +1106,36 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         Vec::new(),
         data,
     ))
+}
+
+/// For `status`: the changes to send, counted now. The last sync does not know what was written
+/// after it, which matters while the automatic sync is off (OV170-358).
+fn waiting(
+    job: &Job<'_>,
+    cloud: Option<&CloudWikiPreferences>,
+    known: Option<&Connection>,
+) -> usize {
+    let (Some(cloud), Some(known)) = (cloud, known) else {
+        return 0;
+    };
+    if crate::upgrade::first_run::unfinished(job.user_root) {
+        return known.waiting;
+    }
+    unsent(job, cloud).unwrap_or(known.waiting)
+}
+
+/// For `status`: the knowledge that stays only here.
+fn held(job: &Job<'_>, cloud: &CloudWikiPreferences) -> usize {
+    let state = job.records.state(cloud);
+    local_only::kept(job.user_root, &state).map_or(state.held.len(), |kept| kept.len())
+}
+
+/// Said when Hive could not replace the password of a new project.
+fn visible_password(job: &Job<'_>) -> &'static str {
+    job.say(
+        "주의: 새 프로젝트의 데이터베이스 비밀번호를 아직 바꾸지 못했습니다. 프로젝트를 만드는 동안 이 컴퓨터의 다른 프로그램이 볼 수 있던 값입니다. `hive knowledge cloud connect --provider supabase`를 다시 실행하면 Hive가 다시 바꿉니다. Supabase 웹 화면의 데이터베이스 설정에서 직접 바꿔도 됩니다.",
+        "Note: Hive has not replaced the database password of the new project yet. Other programs on this computer could see it while the project was created. Run `hive knowledge cloud connect --provider supabase` again to let Hive replace it, or reset it yourself in the database settings on the Supabase website.",
+    )
 }
 
 /// For `status`: the settings that follow only this computer.
@@ -1119,6 +1160,12 @@ fn settings_line(job: &Job<'_>, count: usize) -> Option<String> {
 }
 
 fn from_now_on(job: &Job<'_>) -> &'static str {
+    if job.records.auto_off() {
+        return job.say(
+            "자동 동기화는 꺼져 있어 `hive knowledge cloud sync`를 실행할 때만 맞춥니다. 켜기: `hive knowledge cloud auto on`",
+            "Automatic sync is off, so only `hive knowledge cloud sync` syncs. Turn it on with `hive knowledge cloud auto on`.",
+        );
+    }
     job.say(
         "앞으로는 세션을 시작할 때와 지식을 기록한 뒤에 Hive가 뒤에서 알아서 맞춥니다. 끄기: `hive knowledge cloud auto off`",
         "From now on Hive syncs by itself in the background when a session starts and after knowledge is recorded. Turn it off with `hive knowledge cloud auto off`.",

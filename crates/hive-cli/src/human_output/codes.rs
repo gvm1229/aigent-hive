@@ -8,7 +8,8 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.update-check-disabled", "매일 새 버전 확인이 꺼져 있어 확인하지 않았습니다.", "Daily update checking is turned off, so no check ran."),
     ("hive.update-check-throttled", "마지막 확인 후 24시간이 지나지 않아 다시 확인하지 않았습니다.", "The last check was less than 24 hours ago, so no new check ran."),
     ("hive.update-check-deferred", "새 버전 확인을 다음 앱 세션으로 미뤘습니다.", ""),
-    ("hive.update-complete", "업데이트를 적용했습니다.", "The update is installed."),
+    // `hive.update-complete` has no sentence here: its message names what was kept, repaired or
+    // left undone, and a fixed sentence hid that from people (OV170-357).
     ("hive.update-dry-run-complete", "업데이트 미리보기를 마쳤습니다. 파일은 바꾸지 않았습니다.", "Update preview finished. No files were changed."),
     ("hive.update-recovered", "중단된 업데이트를 복구했습니다.", "The interrupted update was recovered."),
     ("hive.update-recovery-required", "이전 업데이트가 중간에 멈춰 먼저 복구가 필요합니다.", "An earlier update stopped part-way and must be recovered first."),

@@ -944,7 +944,17 @@ pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
 
 /// `sync` as the given running package; tests use it to act as another package of this product.
 pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, UpdateError> {
-    sync_with(target, to_package, None, false)
+    sync_with(target, to_package, None, false, Found::AsLeft)
+}
+
+/// What a sync finds in the project.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Found {
+    /// The project as somebody left it; a stopped upgrade in it goes to the repair.
+    AsLeft,
+    /// Files this command itself just recovered, repaired or rebuilt, settings still in their old
+    /// files. `copies`: the shared Skill copies of a compact project were on their way back.
+    JustSettled { copies: bool },
 }
 
 /// What the first-run migration did with one registered project (OV170-089 U2).
@@ -1036,6 +1046,24 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
     if current {
         return FirstRun::Current;
     }
+    // Files a stopped upgrade left are not the user's edits: the repair takes this project.
+    if let Some(ledger) = &ledger {
+        let checked = open_target_capability(target).and_then(|dir| {
+            if matches!(
+                super::repair::journal(&dir),
+                super::repair::JournalState::None
+            ) {
+                super::ensure_not_left_unfolded(&dir, ledger)
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = checked {
+            return FirstRun::Failed {
+                reason: error.to_string(),
+            };
+        }
+    }
     let managed: Vec<String> = ledger.as_ref().map_or_else(Vec::new, |ledger| {
         ledger.files.iter().map(|file| file.path.clone()).collect()
     });
@@ -1099,6 +1127,7 @@ fn convert(
         env!("HIVE_PACKAGE_VERSION"),
         Some(Range::of(global)),
         true,
+        Found::AsLeft,
     );
     if matches!(outcome, Err(UpdateError::RecoveryRequired(_))) {
         // A journal left by an interrupted project upgrade: finish it, then convert.
@@ -1113,6 +1142,7 @@ fn convert(
             env!("HIVE_PACKAGE_VERSION"),
             Some(Range::of(global)),
             true,
+            Found::JustSettled { copies: false },
         );
     }
     match outcome {
@@ -1244,14 +1274,16 @@ fn rebuild(
         }
         merge_fresh(target, &stage)
     });
-    if let Err(reason) = merged {
-        return FirstRun::Failed { reason };
-    }
+    let copies = match merged {
+        Ok(copies) => copies,
+        Err(reason) => return FirstRun::Failed { reason },
+    };
     match sync_with(
         target,
         env!("HIVE_PACKAGE_VERSION"),
         Some(Range::of(global)),
         true,
+        Found::JustSettled { copies },
     ) {
         // The fresh render is already merged in: a sync that does not finish the conversion
         // leaves the project as it was before (U2, all or nothing; #407 defect 8).
@@ -1470,7 +1502,8 @@ fn old_ledger_digests(target: &Path) -> std::collections::BTreeMap<String, Strin
         .unwrap_or_default()
 }
 
-fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
+/// Returns whether shared Skill copies were on their way back.
+fn merge_fresh(target: &Path, stage: &Path) -> Result<bool, String> {
     let old = old_ledger_digests(target);
     // The old base records LF digests; a `core.autocrlf=true` checkout of an unchanged Hive file
     // holds the same text with CRLF line ends (#407 defect 10).
@@ -1482,16 +1515,18 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
             })
         })
     };
-    let fresh: Vec<PathBuf> = relative_files(stage);
-    let fresh_set: std::collections::BTreeSet<String> = fresh
-        .iter()
-        .map(|path| path.to_string_lossy().replace('\\', "/"))
+    let mut fresh: std::collections::BTreeMap<String, PathBuf> = relative_files(stage)
+        .into_iter()
+        .map(|path| (path.to_string_lossy().replace('\\', "/"), path))
         .collect();
-    for relative in &fresh {
-        let portable = relative.to_string_lossy().replace('\\', "/");
+    let fresh_set: std::collections::BTreeSet<String> = fresh.keys().cloned().collect();
+    let copies = open_target_capability(target)
+        .and_then(|dir| super::RecordedDelivery::strip_fresh(&dir, &mut fresh))
+        .map_err(|error| error.to_string())?;
+    for (portable, relative) in &fresh {
         let destination = target.join(relative);
         let exists = std::fs::symlink_metadata(&destination).is_ok();
-        let take_fresh = portable == BASE_PATH || !exists || untouched_hive_file(&portable);
+        let take_fresh = portable == BASE_PATH || !exists || untouched_hive_file(portable);
         if take_fresh {
             if let Some(parent) = destination.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -1518,7 +1553,7 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
                 .map_err(|error| format!("{portable}: {error}"))?;
         }
     }
-    Ok(())
+    Ok(copies)
 }
 
 /// A base ledger without its package binding, with its digest recomputed.
@@ -1771,6 +1806,7 @@ pub(super) fn sync_with(
     to_package: &str,
     range_when_missing: Option<Range>,
     convert_anyway: bool,
+    found: Found,
 ) -> Result<ProjectResult, UpdateError> {
     // OV170-089 (reviewer decision a): the first-run migration converts after its backup even
     // with uncommitted Hive edits or changed protected files. Only a merge, rebase or
@@ -1924,6 +1960,9 @@ pub(super) fn sync_with(
         }
         Gate::Current | Gate::Upgrade => {}
     }
+    if found == Found::AsLeft {
+        super::ensure_not_left_unfolded(&dir, &ledger)?;
+    }
     // OV170-045: a committed local edit that `--check` reports as unrecorded is recorded as a
     // local override by the same plan and gate as an update; a protected path needs review.
     let unrecorded: Vec<String> = file_states(&dir, &ledger)?
@@ -1952,9 +1991,12 @@ pub(super) fn sync_with(
     let mut changed = Vec::new();
     if gate(range, recorded, global_version) == Gate::Upgrade
         || package_changed
+        || super::left_unfolded(&dir)
         || !unrecorded.is_empty()
     {
-        let mut plan = prepare_with_reviewed_skills(&dir, None, None)?;
+        let restored = (found == Found::JustSettled { copies: true })
+            .then(hive_render::skill_delivery::VerifiedPlugins::default);
+        let mut plan = prepare_with_reviewed_skills(&dir, restored.as_ref(), None)?;
         if convert_anyway {
             keep_user_bytes(&dir, &mut plan)?;
         } else if let Some(review) = gate_review(&plan, target, data) {

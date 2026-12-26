@@ -51,7 +51,9 @@ def steps() -> list[tuple[str, list[str]]]:
         ("contracts", [PY, "scripts/test-lanes.py", "--jobs", "4", "--modules",
                        "tests.conformance.contracts.test_upgrade_contract",
                        "tests.conformance.contracts.test_static_contracts",
-                       "tests.conformance.release.test_skill_delivery_acceptance"]),
+                       "tests.conformance.release.test_skill_delivery_acceptance",
+                       # The shell installer differs on macOS (OV170-362).
+                       "tests.conformance.release.test_update_migration"]),
         # Without --no-fail-fast, the first failing test program hides the ones after it.
         ("unit-tests", ["cargo", "test", *CRATES, "--locked", "--no-fail-fast"]),
         ("transfer-produce", [PY, transfer, "produce", "--multi", "--hive", HIVE,

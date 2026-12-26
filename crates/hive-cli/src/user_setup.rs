@@ -1459,9 +1459,18 @@ fn resume_user_projection_after_feature_answer(
             continue;
         }
         super::user_install::apply_configured_host(user_root, *host, &config, &resolved_skills)
-            .map_err(SetupError::Verification)?;
+            .map_err(host_setup_error)?;
     }
     Ok(())
+}
+
+/// A host the installer refused as a conflict stays one, so its help link explains conflicts.
+fn host_setup_error(failure: super::user_install::HostFailure) -> SetupError {
+    if failure.conflict {
+        SetupError::Conflict(failure.into())
+    } else {
+        SetupError::Verification(failure.into())
+    }
 }
 
 fn vector_setup_prompt(
@@ -2221,6 +2230,7 @@ fn execute_answers(
             let mut activated_hosts = Vec::new();
             let mut unverified_hosts = Vec::new();
             let mut apply_failed = false;
+            let mut conflicts = Vec::new();
             let mut skipped = Vec::new();
             let was_pending: Vec<SelectedHost> =
                 super::user_install::pending_host::pending(&arguments.user_root)
@@ -2321,6 +2331,9 @@ fn execute_answers(
                         // app holding its own folder open only needs closing: the update
                         // finishes without it (its files as they were) and says so.
                         Ok(()) => {
+                            if primary.conflict {
+                                conflicts.push(*host);
+                            }
                             if held_by_app(&arguments.user_root, *host, &primary) {
                                 skipped.push(*host);
                             } else {
@@ -2357,7 +2370,7 @@ fn execute_answers(
                                 *host,
                                 host_failure_reason(
                                     &arguments.user_root,
-                                    &format!("{primary}; {risk}"),
+                                    &format!("{}; {risk}", &*primary),
                                 ),
                             ));
                         }
@@ -2384,10 +2397,15 @@ fn execute_answers(
                     }
                 }
                 let (host, reason) = &unverified_hosts[0];
-                return Err(SetupError::Verification(format!(
+                let message = format!(
                     "no selected host could be updated; {} host activation failed after user setup validation: {reason}",
                     host.as_str()
-                )));
+                );
+                return Err(if conflicts.contains(host) {
+                    SetupError::Conflict(message)
+                } else {
+                    SetupError::Verification(message)
+                });
             }
             let projection = apply_setup_projection(
                 arguments,

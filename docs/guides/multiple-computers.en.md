@@ -74,12 +74,12 @@ From now on Hive syncs by itself in the background when a session starts and aft
 
 If anything stopped on the way, run the command of step 1 again. It goes on where it stopped.
 
-### When creating the Supabase project fails
+### The database password of the Supabase project
 
-`0.17.0-test.33` cannot create a new Supabase project and stops at `Hive could not create the free resource in Supabase`. What to do:
+Supabase wants a database password for every new project. Hive makes a random one and does not show, log or save it. You have nothing to type or remember.
 
-1. On the Supabase website, create a project named `hive-knowledge` in your free organization. Hive never asks for its database password, so do not paste it into a chat
-2. Run the command of step 1 again. Hive finds the project and goes on from there
+- Note: the official Supabase program takes this password only as a part of its command. For the few seconds in which the project is created, other programs on the same computer can see it. Security software that records every command may keep it
+- What Hive does: once the project runs, Hive replaces the password with a new one inside the database. If that fails, the result of connecting says so, and running the connect command again retries. If you need a password yourself, reset it in the database settings on the Supabase website
 
 ## The choice when you update
 
@@ -408,6 +408,6 @@ Neon keeps a deleted project for a while so that it can be recovered.
 ## What was checked
 
 - Checked: the commands and screens of this guide. On 2026-12-26 we ran connecting, syncing both ways, conflicts, shared settings and disconnecting on real Neon, MongoDB Atlas and Supabase accounts, with separate user folders on one Windows 11 computer
-- Exception: creating a new Supabase project failed. Follow the steps above
+- Not checked: creating a new project and replacing its password on the real Supabase with the corrected Hive. It failed in `0.17.0-test.33`
 - Not checked yet: two physically different computers, macOS and Linux, running inside the AI apps, and the screens after a free limit is exceeded
 - If your screen differs from this guide, follow the screen

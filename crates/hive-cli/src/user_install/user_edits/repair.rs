@@ -571,6 +571,7 @@ fn apply_host(inspection: &Inspection, host: UserHost) -> Result<(), String> {
         &inspection.skills,
     )
     .map(|_| ())
+    .map_err(String::from)
 }
 
 /// Lists the decided content for one host, installs it and proves the bytes on disk. A failure

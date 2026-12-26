@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use cap_std::fs::Dir;
 use hive_wiki::left_out::{self, LeftOutReason};
 
-use super::{InstallError, MAX_USER_FILE_BYTES, ROOT_KNOWLEDGE_SEEDS};
+use super::{InstallError, UserArguments, MAX_USER_FILE_BYTES, ROOT_KNOWLEDGE_SEEDS};
 use crate::user_setup::{markdown_wiki_on, UserSetupConfig, WikiPreferences};
 use crate::{knowledge, ActionResult};
 
@@ -31,8 +31,13 @@ pub(crate) fn clear(root: &Dir, wiki: Option<&WikiPreferences>) -> Result<(), St
 }
 
 /// Whether an apply would move something: a dry run only says so.
-pub(super) fn waiting(root: &Dir, wiki: Option<&WikiPreferences>) -> bool {
-    wiki.is_some_and(markdown_wiki_on)
+pub(super) fn waiting(arguments: &UserArguments) -> bool {
+    let root = &arguments.root_cap;
+    let installed = crate::user_setup::load_operational_config(root).unwrap_or_default();
+    let config = arguments.setup_override.as_ref().map(|(config, _)| config);
+    config
+        .or(installed.as_ref())
+        .is_some_and(|config| markdown_wiki_on(&config.wiki))
         && needed_places().any(|relative| matches!(blocked(root, relative), Ok(Some(_))))
 }
 
