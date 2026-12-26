@@ -10,6 +10,7 @@ pub(crate) use cloud::{
 };
 mod host_memory;
 pub(crate) mod index_state;
+pub(crate) mod left_out;
 mod lifetime;
 mod named_project;
 mod optimize;
@@ -4136,6 +4137,7 @@ fn run_page_promote(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         }
     };
     let prepared = if mode == PromotionMode::Apply {
+        hive_wiki::require_readable_page(&target, page_id)?;
         prepare_shared_mutation(&shared)?
     } else {
         Vec::new()
@@ -4292,6 +4294,11 @@ fn run_lint(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     };
     // OV170-106: a global fact that names a registered project is a project rule stored globally.
     if let Some(shared) = &shared {
+        for issue in hive_wiki::left_out_issues(&left_out::found(&shared.user_root)) {
+            if !issues.contains(&issue) {
+                issues.push(issue);
+            }
+        }
         issues.extend(project_mentions::lint_warnings(&shared.user_root));
     }
     issues.sort_by(|left, right| {

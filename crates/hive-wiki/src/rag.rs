@@ -1783,6 +1783,7 @@ pub fn render_claim_markdown(claim: &CanonicalClaim) -> Result<String, RagError>
 /// or invalid claim metadata, body, or digest.
 pub fn parse_claim_markdown(locator: &str, markdown: &str) -> Result<CanonicalClaim, RagError> {
     validate_locator(locator)?;
+    let markdown = crate::left_out::plain_text(markdown);
     let rest = markdown.strip_prefix("---\n").ok_or_else(|| {
         RagError::InvalidInput("claim Markdown requires YAML frontmatter".to_owned())
     })?;
@@ -5558,7 +5559,7 @@ fn load_item_values(
         .map_err(sqlite_error)
 }
 
-fn validate_document(
+pub(crate) fn validate_document(
     document: &CanonicalDocument,
     collection_ids: &BTreeSet<&str>,
 ) -> Result<(), RagError> {

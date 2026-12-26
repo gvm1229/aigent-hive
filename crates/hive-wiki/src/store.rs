@@ -7,11 +7,12 @@ use crate::collection::{
     CollectionResolution, CollectionState, CollectionVisibility, COLLECTION_SCHEMA_VERSION,
     USER_ROOT_COLLECTION_ID,
 };
+use crate::left_out::{self, LeftOutNote, LeftOutReason};
 use crate::rag::{
     build_rag_index, claim_digest, document_digest, parse_claim_markdown, plan_remember,
-    render_claim_markdown, retrieve_serialized, AssertionStatus, CanonicalClaim, CanonicalDocument,
-    ClaimKind, ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact, RagLanguage,
-    RagSnapshot, RagVisibility, RememberDisposition, RememberPlan, RememberRequest,
+    render_claim_markdown, retrieve_serialized, validate_document, AssertionStatus, CanonicalClaim,
+    CanonicalDocument, ClaimKind, ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact,
+    RagLanguage, RagSnapshot, RagVisibility, RememberDisposition, RememberPlan, RememberRequest,
     RememberSourceKind, RetrievalRequest, RetrievalResult, RetrievalScope,
     MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
 };
@@ -20,7 +21,7 @@ use crate::scan::{
     ScanReviewStatus, ValidatedClaims, SCAN_SCHEMA_VERSION,
 };
 use crate::shared::SHARED_INDEX_RELATIVE;
-use crate::{parse_page_bytes, WikiError};
+use crate::WikiError;
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt as CapMetadataExt, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions as CapOpenOptions};
@@ -50,7 +51,7 @@ pub const STALE_PROJECT_REGISTRY: &str =
 
 const WIKI_RELATIVE: &str = ".hive/knowledge/Wiki";
 const MAX_REGISTRY_BYTES: usize = 1024 * 1024;
-const MAX_CLAIM_BYTES: usize = 128 * 1024;
+pub(crate) const MAX_CLAIM_BYTES: usize = 128 * 1024;
 const MAX_WIKI_BYTES: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 pub(crate) const MAX_RAG_TRUST_BYTES: usize = 16 * 1024;
@@ -936,6 +937,26 @@ impl RagStore {
     ) -> Result<Vec<CanonicalClaim>, WikiError> {
         let registry = self.load_registry()?;
         self.load_claims_for_collection(&registry, &BTreeSet::new(), Some(collection))
+    }
+
+    /// Every item in the user root's claims and in the pages of each attached folder that is not
+    /// knowledge. Reads only.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid registry or a folder that cannot be opened.
+    pub fn left_out_notes(&self) -> Result<Vec<LeftOutNote>, WikiError> {
+        let registry = match self.load_registry_optional()? {
+            Some(registry) => registry,
+            None => self.default_registry()?,
+        };
+        let earlier = left_out::take_left_out_notes();
+        let read = self
+            .load_claims(&registry)
+            .and_then(|_| self.load_documents(&registry));
+        let found = left_out::take_left_out_notes();
+        left_out::restore(earlier);
+        read.map(|_| found)
     }
 
     fn load_canonical_collection_snapshot(
@@ -2446,7 +2467,12 @@ impl RagStore {
                 let wiki = parent
                     .open_dir_nofollow(&name)
                     .map_err(|error| WikiError::Io(error.to_string()))?;
-                let document = load_wiki_document_file(&wiki, collection, relative.as_os_str())?;
+                let locator = path_to_locator(&Path::new(WIKI_RELATIVE).join(relative));
+                let bytes =
+                    read_named_file(&wiki, relative.as_os_str(), MAX_WIKI_BYTES, "Wiki page")?;
+                let document = wiki_document(&bytes, collection, &locator).map_err(|reason| {
+                    WikiError::Verification(format!("{locator}: {}", reason.text(false)))
+                })?;
                 if document.document_id != hit.item_id
                     || document.digest != hit.digest
                     || document.visibility != hit.visibility
@@ -3101,14 +3127,8 @@ impl RagStore {
         else {
             return Ok(Vec::new());
         };
-        let claims_root = match parent.open_dir_nofollow(&name) {
-            Ok(directory) => directory,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => {
-                return Err(WikiError::Conflict(format!(
-                    "cannot open Claims directory no-follow: {error}"
-                )));
-            }
+        let Some(claims_root) = open_note_folder(&parent, &name, None, CLAIMS_RELATIVE)? else {
+            return Ok(Vec::new());
         };
         let known = registry
             .collections
@@ -3133,13 +3153,15 @@ impl RagStore {
                 // under Claims are never read or followed and must not block every operation.
                 continue;
             }
-            let collection_id = collection_name.to_str().ok_or_else(|| {
-                WikiError::Verification("claim collection directory is not UTF-8".to_owned())
-            })?;
+            let collection_id = collection_name.to_string_lossy();
+            let collection_id = collection_id.as_ref();
             if !known.contains(collection_id) {
-                return Err(WikiError::Verification(format!(
-                    "canonical claims reference unknown collection `{collection_id}`"
-                )));
+                left_out::note(
+                    None,
+                    format!("{CLAIMS_RELATIVE}/{collection_id}"),
+                    LeftOutReason::UnknownCollection,
+                );
+                continue;
             }
             let collection_dir =
                 claims_root
@@ -3160,46 +3182,35 @@ impl RagStore {
                     // `desktop.ini`) are never read and must not block every operation.
                     continue;
                 }
-                let bytes = read_named_file(&collection_dir, &file_name, MAX_CLAIM_BYTES, "claim")?;
-                crate::reject_likely_credentials(&bytes).map_err(|error| {
-                    WikiError::Verification(format!(
-                        "canonical claim contains likely sensitive material: {error}"
-                    ))
-                })?;
-                let locator = format!(
-                    "{CLAIMS_RELATIVE}/{collection_id}/{}",
-                    path.to_string_lossy()
-                );
-                let claim = parse_claim_markdown(
-                    &locator,
-                    std::str::from_utf8(&bytes).map_err(|error| {
-                        WikiError::InvalidInput(format!("claim is not UTF-8: {error}"))
-                    })?,
-                )
-                .map_err(rag_error)?;
-                let stem = path
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or("");
-                if claim.collection_id != collection_id || claim.claim_id != stem {
-                    return Err(WikiError::Verification(format!(
-                        "claim path does not match canonical IDs: {locator}"
-                    )));
+                let name = path.to_string_lossy();
+                let found = match left_out::read(&collection_dir, &file_name, MAX_CLAIM_BYTES) {
+                    Ok(None) => continue,
+                    Ok(Some(bytes)) => left_out::claim(&bytes, collection_id, &name),
+                    // Hive wrote this fact and it may be back in a moment. Going on without it
+                    // could record a contradiction.
+                    Err(LeftOutReason::Unreadable) if is_claim_file(&name) => {
+                        return Err(WikiError::Conflict(format!(
+                            "cannot read claim {}; another program may hold it",
+                            path_to_locator(&locator_path)
+                        )));
+                    }
+                    Err(reason) => Err(reason),
+                };
+                match found {
+                    Ok(claim) => claims.push(claim),
+                    Err(reason) => left_out::note(None, path_to_locator(&locator_path), reason),
                 }
-                claims.push(claim);
             }
         }
         claims.sort_by(|left, right| left.claim_id.cmp(&right.claim_id));
         let mut ids = BTreeSet::new();
-        if let Some(duplicate) = claims
-            .iter()
-            .find(|claim| !ids.insert(claim.claim_id.clone()))
-        {
-            return Err(WikiError::Verification(format!(
-                "duplicate canonical claim ID `{}`",
-                duplicate.claim_id
-            )));
-        }
+        claims.retain(|claim| {
+            let first = ids.insert(claim.claim_id.clone());
+            if !first {
+                left_out::note(None, claim.locator.clone(), LeftOutReason::DuplicateId);
+            }
+            first
+        });
         Ok(claims)
     }
 
@@ -3282,6 +3293,7 @@ impl RagStore {
                 "canonical store transaction contains duplicate paths".to_owned(),
             ));
         }
+        left_out::clear_claim_places(&self.root, writes.iter().map(|(path, _)| path.as_path()))?;
         let generation = self.next_generation()?;
         let dirty = self.dirty_state(generation, &writes)?;
         let dirty_bytes = json_bytes(&dirty, "RAG dirty journal")?;
@@ -3874,25 +3886,12 @@ fn load_wiki_documents(
     else {
         return Ok(Vec::new());
     };
-    let wiki = match parent.open_dir_nofollow(&name) {
-        Ok(directory) => directory,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(WikiError::Conflict(format!(
-                "cannot open collection Wiki no-follow: {error}"
-            )));
-        }
+    let folder = note_folder(collection);
+    let Some(wiki) = open_note_folder(&parent, &name, folder, WIKI_RELATIVE)? else {
+        return Ok(Vec::new());
     };
     let mut documents = Vec::new();
     for file_name in directory_names(&wiki, "collection Wiki")? {
-        let metadata = wiki.symlink_metadata(&file_name).map_err(|error| {
-            WikiError::Io(format!("cannot inspect collection Wiki entry: {error}"))
-        })?;
-        // Subfolders, symlinks, and special files are never followed or read; skipping them
-        // keeps one stray entry from blocking knowledge work for every source.
-        if !metadata.is_file() {
-            continue;
-        }
         let path = Path::new(&file_name);
         if path.extension().and_then(|extension| extension.to_str()) != Some("md")
             || matches!(
@@ -3902,34 +3901,63 @@ fn load_wiki_documents(
         {
             continue;
         }
-        documents.push(load_wiki_document_file(&wiki, collection, &file_name)?);
+        // Subfolders, links and special files are never followed or read.
+        let locator = format!("{WIKI_RELATIVE}/{}", path.to_string_lossy());
+        let found = match left_out::read(&wiki, &file_name, MAX_WIKI_BYTES) {
+            Ok(None) => continue,
+            Ok(Some(bytes)) => wiki_document(&bytes, collection, &locator),
+            Err(reason) => Err(reason),
+        };
+        match found {
+            Ok(document) => documents.push(document),
+            Err(reason) => left_out::note(folder, locator, reason),
+        }
     }
     Ok(documents)
 }
 
-fn load_wiki_document_file(
-    wiki: &Dir,
-    collection: &CollectionRecord,
-    file_name: &OsStr,
-) -> Result<CanonicalDocument, WikiError> {
-    let path = Path::new(file_name);
-    let bytes = read_named_file(wiki, file_name, MAX_WIKI_BYTES, "Wiki page")?;
-    crate::reject_likely_credentials(&bytes).map_err(|error| {
-        WikiError::Verification(format!(
-            "canonical Wiki page contains likely sensitive material: {error}"
-        ))
-    })?;
-    let locator = format!("{WIKI_RELATIVE}/{}", path.to_string_lossy());
-    let page = parse_page_bytes(&bytes, &locator)?;
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    if page.frontmatter.id != stem {
-        return Err(WikiError::Verification(format!(
-            "Wiki filename must match page ID: {locator}"
-        )));
+/// The folder that a notice names for `collection`; none for the user root.
+pub(crate) fn note_folder(collection: &CollectionRecord) -> Option<&str> {
+    (collection.collection_id != USER_ROOT_COLLECTION_ID)
+        .then_some(collection.local_locator.as_deref())
+        .flatten()
+}
+
+/// Open a knowledge folder without following a link. `None` when it is absent, or when
+/// something of the user is in its place.
+fn open_note_folder(
+    parent: &Dir,
+    name: &OsStr,
+    folder: Option<&str>,
+    relative: &str,
+) -> Result<Option<Dir>, WikiError> {
+    match parent.symlink_metadata(name) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(metadata) if !metadata.is_dir() => {
+            left_out::note(folder, relative.to_owned(), LeftOutReason::WrongKind);
+            return Ok(None);
+        }
+        _ => {}
     }
+    parent
+        .open_dir_nofollow(name)
+        .map(Some)
+        .map_err(|error| WikiError::Conflict(format!("cannot open {relative} no-follow: {error}")))
+}
+
+/// The name Hive gives to a claim file.
+fn is_claim_file(name: &str) -> bool {
+    name.strip_prefix("claim-")
+        .and_then(|rest| rest.strip_suffix(".md"))
+        .is_some_and(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+fn wiki_document(
+    bytes: &[u8],
+    collection: &CollectionRecord,
+    locator: &str,
+) -> Result<CanonicalDocument, LeftOutReason> {
+    let page = left_out::page(bytes, locator)?;
     let id_material = format!(
         "document-id-v1\0{}\0{}",
         collection.collection_id, page.frontmatter.id
@@ -3942,7 +3970,7 @@ fn load_wiki_document_file(
     let mut document = CanonicalDocument {
         document_id,
         collection_id: collection.collection_id.clone(),
-        locator,
+        locator: locator.to_owned(),
         title: page.frontmatter.summary,
         category: crate::canonical_category(&kind).to_owned(),
         kind,
@@ -3958,6 +3986,12 @@ fn load_wiki_document_file(
         replacement: None,
     };
     document.digest = document_digest(&document);
+    // The index refuses a few more values than the page format, such as a very long summary.
+    validate_document(
+        &document,
+        &BTreeSet::from([collection.collection_id.as_str()]),
+    )
+    .map_err(|_| LeftOutReason::BrokenHeader)?;
     Ok(document)
 }
 
@@ -5198,7 +5232,7 @@ fn locator_key(locator: &str) -> String {
     }
 }
 
-fn path_to_locator(path: &Path) -> String {
+pub(crate) fn path_to_locator(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
@@ -7194,7 +7228,17 @@ mod tests {
             })
             .expect("retrieval does not scan Markdown");
         assert_eq!(still_fast.hits[0].item_id, claim.claim_id);
-        assert!(store.rebuild().is_err());
+        store
+            .rebuild()
+            .expect("a rebuild leaves the ruined file out");
+        assert_eq!(
+            store.load_canonical_snapshot(1).expect("snapshot").claims,
+            []
+        );
+        assert_eq!(
+            std::fs::read(&claim_path).expect("kept file"),
+            b"not canonical Markdown"
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@ mod host_state;
 pub(crate) use host_state::file_locked_or_busy;
 mod claim_recovery;
 mod index_removal;
+pub(crate) mod knowledge_files;
 mod monitor_claim_retirement;
 pub(crate) mod pending_host;
 mod plugin_shape;
@@ -1863,6 +1864,10 @@ fn finish_settled(
     }
     let language = crate::human_output::language();
     record_recovery::attach(&settled.recovered, language, &mut result);
+    knowledge_files::attach(
+        language == crate::user_setup::InterfaceLanguage::Ko,
+        &mut result,
+    );
     user_edits::attach(&command.user_root, language, &mut result);
     result
 }
@@ -3569,6 +3574,9 @@ fn execute(
     {
         return recovery_dry_run(operation, arguments, runner, &INTERRUPTED_INSTALL);
     }
+    if arguments.mode == UserMode::DryRun && knowledge_files::waiting(arguments) {
+        return recovery_dry_run(operation, arguments, runner, &BLOCKED_KNOWLEDGE);
+    }
     if record_recovery::damage(&arguments.root_cap, arguments.host).is_some() {
         match arguments.mode {
             UserMode::DryRun => {
@@ -3668,6 +3676,13 @@ const INTERRUPTED_INSTALL: PlannedRecovery = PlannedRecovery {
     name: "interrupted-install",
     does: "first finishes an install that was cut off",
     detail: "Hive puts back the files the interrupted install moved aside, keeps every file you changed and then installs",
+};
+
+const BLOCKED_KNOWLEDGE: PlannedRecovery = PlannedRecovery {
+    code: "hive.user-install-dry-run-knowledge-place-planned",
+    name: "knowledge-place",
+    does: "first moves an item of yours out of the place of a Hive knowledge file",
+    detail: "the item goes unchanged to .hive/backups/knowledge-notes/, and the result names it",
 };
 
 const OWN_FILES: PlannedRecovery = PlannedRecovery {
@@ -4164,7 +4179,7 @@ fn execute_apply(
     Ok(result)
 }
 
-/// Returns `true` when the disposable index was left for an explicit `hive index rebuild`.
+/// Returns `true` when the disposable index was left for a later `hive index rebuild`.
 fn rebuild_root_index(
     arguments: &UserArguments,
     transaction: &mut UserTransaction,
@@ -4185,18 +4200,14 @@ fn rebuild_root_index(
     }
     match prepare_user_root_index(arguments) {
         Ok(_) => Ok(false),
-        Err(error) if index_rebuild_needs_explicit_consent(&error) => Ok(true),
-        Err(error) => Err(InstallError::Verification(format!(
+        // A link in the index path is not Hive's file: refused, never repaired.
+        Err(error) if error.is_unsafe_index_path() => Err(InstallError::Verification(format!(
             "user-scope knowledge index preparation failed after installation: {error}"
         ))),
+        // The index is only a copy of the Markdown. The next knowledge command builds it or
+        // names the reason, so no other failure undoes a finished installation (OV170-361).
+        Err(_) => Ok(true),
     }
-}
-
-/// The store refuses to repair an index whose scope includes other collections without an
-/// explicit `hive index rebuild`; the disposable index then stays untouched.
-fn index_rebuild_needs_explicit_consent(error: &hive_wiki::WikiError) -> bool {
-    matches!(error, hive_wiki::WikiError::Conflict(message)
-        if message.starts_with("index recovery needs an explicit hive index rebuild"))
 }
 
 fn prepare_user_root_index(
@@ -5461,24 +5472,26 @@ fn find_all(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
         .collect()
 }
 
+/// The knowledge files are the user's once written. The guide is Hive's page: its published
+/// editions are replaced, and only an edited copy is the user's.
+const ROOT_KNOWLEDGE_SEEDS: [(&str, &[u8], &[&str]); 6] = [
+    (".hive/knowledge/Raw/README.md", ROOT_RAW_README, &[]),
+    (".hive/knowledge/Schema/schema.md", ROOT_SCHEMA, &[]),
+    (".hive/knowledge/Wiki/index.md", ROOT_WIKI_INDEX, &[]),
+    (".hive/knowledge/Wiki/log.md", ROOT_WIKI_LOG, &[]),
+    (".hive/knowledge/suppression.yml", ROOT_SUPPRESSION, &[]),
+    (
+        ".hive/guides/discord-usage-notifications.html",
+        ROOT_DISCORD_USAGE_GUIDE,
+        PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS,
+    ),
+];
+
 fn seed_root_knowledge(
     root: &Dir,
     files: &mut BTreeMap<PathBuf, PlannedFile>,
 ) -> Result<(), InstallError> {
-    // The knowledge files are the user's once written. The guide is Hive's page: its published
-    // editions are replaced, and only an edited copy is the user's.
-    for (relative, seed, replaceable) in [
-        (".hive/knowledge/Raw/README.md", ROOT_RAW_README, &[][..]),
-        (".hive/knowledge/Schema/schema.md", ROOT_SCHEMA, &[]),
-        (".hive/knowledge/Wiki/index.md", ROOT_WIKI_INDEX, &[]),
-        (".hive/knowledge/Wiki/log.md", ROOT_WIKI_LOG, &[]),
-        (".hive/knowledge/suppression.yml", ROOT_SUPPRESSION, &[]),
-        (
-            ".hive/guides/discord-usage-notifications.html",
-            ROOT_DISCORD_USAGE_GUIDE,
-            PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS,
-        ),
-    ] {
+    for (relative, seed, replaceable) in ROOT_KNOWLEDGE_SEEDS {
         let relative = PathBuf::from(relative);
         let bytes = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?
             .filter(|bytes| !replaceable.contains(&sha256_digest(bytes).as_str()))
@@ -8920,6 +8933,13 @@ fn remove_disposable_root_index(root: &Dir) -> Result<(), InstallError> {
     Ok(())
 }
 
+/// The store refuses to repair an index whose scope includes other collections without an
+/// explicit `hive index rebuild`; the disposable index then stays untouched.
+fn index_rebuild_needs_explicit_consent(error: &hive_wiki::WikiError) -> bool {
+    matches!(error, hive_wiki::WikiError::Conflict(message)
+        if message.starts_with("index recovery needs an explicit hive index rebuild"))
+}
+
 fn reconcile_root_index_after_rollback(
     arguments: &UserArguments,
     index_existed: bool,
@@ -10439,6 +10459,7 @@ fn unix_seconds() -> Result<u64, InstallError> {
 mod tests {
     use super::*;
 
+    mod knowledge_notes;
     mod own_files;
     mod plugin_damage;
     mod uninstall_repair;

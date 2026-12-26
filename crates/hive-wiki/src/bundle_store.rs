@@ -14,6 +14,7 @@ use crate::collection::{
     folded_alias, CollectionKind, CollectionRecord, CollectionRegistry, CollectionResolution,
     CollectionState, CollectionVisibility, COLLECTION_SCHEMA_VERSION, USER_ROOT_COLLECTION_ID,
 };
+use crate::left_out::{self, LeftOutReason};
 use crate::portable::{
     encode_bundle, BundleEntryInput, BundleLimits, BundleRequest, BundleScope,
     BundleSourceIdentity, BundleSourceKind, PortableEntryClassification, ValidatedBundlePlan,
@@ -675,6 +676,21 @@ struct ExportExclusions {
     confidential: usize,
     candidate_entries: usize,
     candidate_bytes: usize,
+    /// Portable paths whose file here is not knowledge.
+    left_out: BTreeSet<String>,
+}
+
+impl ExportExclusions {
+    fn leave_out(
+        &mut self,
+        folder: Option<&str>,
+        locator: String,
+        portable_path: String,
+        reason: LeftOutReason,
+    ) {
+        left_out::note(folder, locator, reason);
+        self.left_out.insert(portable_path);
+    }
 }
 
 struct LoadedRegistry {
@@ -1473,26 +1489,24 @@ fn collect_export_wiki(
         return Ok(());
     };
     for name in directory_names(&wiki, "collection Wiki")? {
-        let metadata = wiki
-            .symlink_metadata(&name)
-            .map_err(|error| WikiError::Io(format!("cannot inspect Wiki entry: {error}")))?;
-        if metadata.is_dir() {
-            continue;
-        }
-        if !metadata.is_file() {
-            return Err(WikiError::Verification(
-                "collection Wiki contains a symlink or special file".to_owned(),
-            ));
-        }
-        let file_name = utf8_name(&name, "Wiki filename")?;
+        let file_name = name.to_string_lossy().into_owned();
         let path = Path::new(&file_name);
         if path.extension().and_then(|extension| extension.to_str()) != Some("md")
             || matches!(file_name.as_str(), "index.md" | "log.md")
         {
             continue;
         }
-        let bytes = read_named_file(&wiki, &name, MAX_WIKI_BYTES, "Wiki page")?;
         let portable_path = portable_wiki_path(&collection.collection_id, &file_name);
+        let locator = format!("{WIKI_RELATIVE}/{file_name}");
+        let folder = crate::store::note_folder(collection);
+        let bytes = match left_out::read(&wiki, &name, MAX_WIKI_BYTES) {
+            Ok(None) => continue,
+            Ok(Some(bytes)) => bytes,
+            Err(reason) => {
+                exclusions.leave_out(folder, locator, portable_path, reason);
+                continue;
+            }
+        };
         if crate::reject_likely_credentials(&bytes).is_err() {
             exclusions.credential += 1;
             push_export_entry(
@@ -1506,18 +1520,13 @@ fn collect_export_wiki(
             )?;
             continue;
         }
-        let locator = format!("{WIKI_RELATIVE}/{file_name}");
-        let page = parse_page_bytes(&bytes, &locator)?;
-        if page.frontmatter.id
-            != path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or("")
-        {
-            return Err(WikiError::Verification(format!(
-                "Wiki filename does not match page ID: {locator}"
-            )));
-        }
+        let page = match left_out::page(&bytes, &locator) {
+            Ok(page) => page,
+            Err(reason) => {
+                exclusions.leave_out(folder, locator, portable_path, reason);
+                continue;
+            }
+        };
         if page
             .frontmatter
             .sources
@@ -1575,23 +1584,25 @@ fn collect_export_claims(
         return Ok(());
     };
     for name in directory_names(&claims, "claim collection")? {
-        let metadata = claims
-            .symlink_metadata(&name)
-            .map_err(|error| WikiError::Io(format!("cannot inspect claim entry: {error}")))?;
-        if !metadata.is_file() {
-            return Err(WikiError::Verification(
-                "claim collection entries must be no-follow regular files".to_owned(),
-            ));
-        }
-        let file_name = utf8_name(&name, "claim filename")?;
+        let file_name = name.to_string_lossy().into_owned();
         let path = Path::new(&file_name);
         if path.extension().and_then(|extension| extension.to_str()) != Some("md") {
-            return Err(WikiError::Verification(
-                "claim collection contains a non-Markdown entry".to_owned(),
-            ));
+            // Operating systems leave files such as `Thumbs.db` in any folder.
+            continue;
         }
-        let bytes = read_named_file(&claims, &name, MAX_CLAIM_BYTES, "claim")?;
         let portable_path = portable_claim_path(&collection.collection_id, &file_name);
+        let locator = format!(
+            "{CLAIMS_RELATIVE}/{}/{}",
+            collection.collection_id, file_name
+        );
+        let bytes = match left_out::read(&claims, &name, MAX_CLAIM_BYTES) {
+            Ok(None) => continue,
+            Ok(Some(bytes)) => bytes,
+            Err(reason) => {
+                exclusions.leave_out(None, locator, portable_path, reason);
+                continue;
+            }
+        };
         if crate::reject_likely_credentials(&bytes).is_err() {
             exclusions.credential += 1;
             push_export_entry(
@@ -1605,25 +1616,13 @@ fn collect_export_claims(
             )?;
             continue;
         }
-        let locator = format!(
-            "{CLAIMS_RELATIVE}/{}/{}",
-            collection.collection_id, file_name
-        );
-        let claim = parse_claim_markdown(
-            &locator,
-            std::str::from_utf8(&bytes)
-                .map_err(|error| WikiError::InvalidInput(format!("claim is not UTF-8: {error}")))?,
-        )
-        .map_err(rag_error)?;
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("");
-        if claim.collection_id != collection.collection_id || claim.claim_id != stem {
-            return Err(WikiError::Verification(format!(
-                "claim path does not match canonical IDs: {locator}"
-            )));
-        }
+        let claim = match left_out::claim(&bytes, &collection.collection_id, &file_name) {
+            Ok(claim) => claim,
+            Err(reason) => {
+                exclusions.leave_out(None, locator, portable_path, reason);
+                continue;
+            }
+        };
         if claim_has_absolute_locator(&claim) {
             exclusions.absolute_path += 1;
             push_export_entry(
@@ -2349,7 +2348,10 @@ fn merge_claim_lifetime(
             .map_err(|error| WikiError::Verification(format!("claim is not UTF-8: {error}")))?;
         parse_claim_markdown(locator, markdown).map_err(rag_error)
     };
-    let existing = parse(existing_bytes)?;
+    // A file here that is no claim is the user's: a conflict, never an error (OV170-361).
+    let Ok(existing) = parse(existing_bytes) else {
+        return Ok(None);
+    };
     match merge_lifetime(&existing, &parse(incoming_bytes)?) {
         None => Ok(None),
         Some(merged) if merged == existing => Ok(Some(existing_bytes.to_vec())),
@@ -3020,18 +3022,7 @@ fn wiki_inventory(root: &Dir, wiki_relative: &Path) -> Result<BTreeMap<String, S
     };
     let mut inventory = BTreeMap::new();
     for name in directory_names(&wiki, "Wiki inventory")? {
-        let metadata = wiki
-            .symlink_metadata(&name)
-            .map_err(|error| WikiError::Io(format!("cannot inspect Wiki inventory: {error}")))?;
-        if metadata.is_dir() {
-            continue;
-        }
-        if !metadata.is_file() {
-            return Err(WikiError::Verification(
-                "Wiki inventory contains a symlink or special file".to_owned(),
-            ));
-        }
-        let file_name = utf8_name(&name, "Wiki filename")?;
+        let file_name = name.to_string_lossy().into_owned();
         if Path::new(&file_name)
             .extension()
             .and_then(|extension| extension.to_str())
@@ -3040,10 +3031,13 @@ fn wiki_inventory(root: &Dir, wiki_relative: &Path) -> Result<BTreeMap<String, S
         {
             continue;
         }
-        let bytes = read_named_file(&wiki, &name, MAX_WIKI_BYTES, "Wiki page")?;
-        let locator = path_locator(&wiki_relative.join(&file_name))?;
-        let page = parse_page_bytes(&bytes, &locator)?;
-        inventory.insert(page.frontmatter.id, page.content_digest);
+        // A file that is no page cannot bring a forgotten page back into use.
+        let locator = format!("{WIKI_RELATIVE}/{file_name}");
+        if let Ok(Some(bytes)) = left_out::read(&wiki, &name, MAX_WIKI_BYTES) {
+            if let Ok(page) = left_out::page(&bytes, &locator) {
+                inventory.insert(page.frontmatter.id, page.content_digest);
+            }
+        }
     }
     Ok(inventory)
 }
@@ -3076,15 +3070,13 @@ fn existing_claim_locations(root: &Dir) -> Result<BTreeMap<String, String>, Wiki
     let mut locations = BTreeMap::new();
     let mut count = 0_usize;
     for collection_name in directory_names(&claims, "Claims directory")? {
-        let metadata = claims
+        if !claims
             .symlink_metadata(&collection_name)
-            .map_err(|error| WikiError::Io(format!("cannot inspect Claims entry: {error}")))?;
-        if !metadata.is_dir() {
-            return Err(WikiError::Verification(
-                "Claims entries must be no-follow directories".to_owned(),
-            ));
+            .is_ok_and(|metadata| metadata.is_dir())
+        {
+            continue;
         }
-        let collection_id = utf8_name(&collection_name, "claim collection ID")?;
+        let collection_id = collection_name.to_string_lossy().into_owned();
         let collection = claims
             .open_dir_nofollow(&collection_name)
             .map_err(|error| {
@@ -3099,51 +3091,15 @@ fn existing_claim_locations(root: &Dir) -> Result<BTreeMap<String, String>, Wiki
                     "claim inventory exceeds the 10,000 entry import bound".to_owned(),
                 ));
             }
-            let metadata = collection.symlink_metadata(&file_name).map_err(|error| {
-                WikiError::Io(format!("cannot inspect canonical claim: {error}"))
-            })?;
-            if !metadata.is_file() {
-                return Err(WikiError::Verification(
-                    "canonical Claims inventory contains a symlink or special file".to_owned(),
-                ));
-            }
-            let bytes = read_named_file(&collection, &file_name, MAX_CLAIM_BYTES, "claim")?;
-            crate::reject_likely_credentials(&bytes).map_err(|error| {
-                WikiError::Verification(format!(
-                    "canonical claim contains likely sensitive material: {error}"
-                ))
-            })?;
-            let file_name = utf8_name(&file_name, "claim filename")?;
-            if Path::new(&file_name)
-                .extension()
-                .and_then(|extension| extension.to_str())
-                != Some("md")
-            {
-                return Err(WikiError::Verification(
-                    "claim collection contains a non-Markdown entry".to_owned(),
-                ));
-            }
-            let stem = Path::new(&file_name)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .ok_or_else(|| WikiError::Verification("invalid claim filename".to_owned()))?;
-            let locator = format!("{CLAIMS_RELATIVE}/{collection_id}/{file_name}");
-            let claim = parse_claim_markdown(
-                &locator,
-                std::str::from_utf8(&bytes).map_err(|error| {
-                    WikiError::Verification(format!("canonical claim is not UTF-8: {error}"))
-                })?,
-            )
-            .map_err(rag_error)?;
-            if claim.collection_id != collection_id || claim.claim_id != stem {
-                return Err(WikiError::Verification(format!(
-                    "canonical claim path does not match its IDs: {locator}"
-                )));
-            }
-            if locations.insert(stem.to_owned(), locator).is_some() {
-                return Err(WikiError::Verification(format!(
-                    "duplicate canonical claim ID `{stem}`"
-                )));
+            // Items that are not claims are named when the index is built.
+            let file_name = file_name.to_string_lossy();
+            let Ok(Some(bytes)) =
+                left_out::read(&collection, OsStr::new(file_name.as_ref()), MAX_CLAIM_BYTES)
+            else {
+                continue;
+            };
+            if let Ok(claim) = left_out::claim(&bytes, &collection_id, &file_name) {
+                locations.entry(claim.claim_id).or_insert(claim.locator);
             }
         }
     }

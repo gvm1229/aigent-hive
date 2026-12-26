@@ -155,6 +155,11 @@ pub(crate) fn human_line(data: &Value, korean: bool) -> Option<&'static str> {
 
 /// Add the notice to a finished result: one sentence, `data.index` and the next command.
 pub(super) fn annotate(result: &mut KnowledgeResult) {
+    annotate_index(result);
+    super::left_out::attach(false, &mut result.message, &mut result.data);
+}
+
+fn annotate_index(result: &mut KnowledgeResult) {
     let Some(notice) = take() else {
         return;
     };

@@ -681,3 +681,36 @@ fn a_computer_without_any_registry_receives_everything() {
     assert_eq!(new.files(), main.files());
     assert_eq!(new.sync(&mut cloud).uploads, Vec::new());
 }
+
+/// OV170-361: a file that broke here exists, so it is never read as deleted by the user.
+#[test]
+fn a_broken_file_here_is_neither_deleted_in_the_cloud_nor_overwritten() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let fact = claim("user-root", 'a', "가짜 사실 하나.");
+    first.write_claim(&fact);
+    first.write_page("guide", "First text.");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let before = cloud.live();
+
+    let broken: [(PathBuf, &[u8]); 3] = [
+        (first.root.path().join(&fact.locator), b"half a cla"),
+        (first.page_path("guide"), b"# My own words"),
+        (first.page_path("my-note"), b"never knowledge"),
+    ];
+    for (path, bytes) in &broken {
+        fs::write(path, bytes).expect("break the file");
+    }
+    first.rebuild();
+    let outcome = first.sync(&mut cloud);
+    assert_eq!((outcome.uploads, outcome.deleted), (Vec::new(), Vec::new()));
+    assert_eq!(cloud.live(), before);
+
+    second.write_page("guide", "Second text.");
+    second.sync(&mut cloud);
+    first.sync(&mut cloud);
+    for (path, bytes) in &broken {
+        assert_eq!(&fs::read(path).expect("still there"), bytes);
+    }
+}
