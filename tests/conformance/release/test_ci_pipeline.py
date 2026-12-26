@@ -638,6 +638,15 @@ class WorkflowShape(unittest.TestCase):
         command = next(step["run"] for step in job["steps"] if "test-lanes.py" in str(step.get("run")))
         self.assertIn("test-lanes.py ${{ matrix.select }} --shard ${{ matrix.shard }}", command)
 
+    def test_no_step_waits_for_a_shard_number_that_never_comes(self) -> None:
+        """Shards are named "1/2": a step comparing with a bare number is skipped without notice."""
+        for name, job in self.workflow["jobs"].items():
+            for step in job.get("steps", []):
+                self.assertNotRegex(str(step.get("if", "")), r"matrix\.shard == \d", name)
+        monitor = [step for step in self.workflow["jobs"]["conformance"]["steps"]
+                   if "unix-monitor-ci.py" in step.get("run", "")]
+        self.assertEqual([step["if"] for step in monitor], ["matrix.terminals"])
+
     def test_rust_shards_cover_every_slice_once(self) -> None:
         plan = CLASSIFY.full_plan()
         self.assertEqual(plan["rust_packages"], "--workspace")
