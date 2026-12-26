@@ -716,6 +716,30 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         self.assertEqual(workflow.count(anchor), 2)
         self.assertNotIn("proposal card", workflow)
 
+    def test_the_worker_sessions_reference_carries_the_progress_report(self) -> None:
+        """OV170-366 (maintainer, 2026-12-26): the report stays findable after a context compaction."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            details = " ".join(
+                (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+            )
+            report = details.split("## Progress report", 1)[1].split("## Same task or a different one", 1)[0]
+            for rule in (
+                "At the end of every turn, wake-up turns and turns without a merge included, report to the user the "
+                "closed items over all items of the current plan or version, as a whole percent with the counts: "
+                '"63% (24/38)".',
+                "Name the largest thing left in plain words, and say when items were added since the last report.",
+                "Take the numbers from the plan files, never from session memory, and re-read this section after a "
+                "context compaction.",
+                "If the project has its own rule for this report, that rule's details win.",
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, report)
+            self.assertNotIn(".agents/directives", report)
+            self.assertIn("[Details, retry rules](references/worker-sessions.md), progress report too.",
+                          flat_skill(root, "orchestrator"))
+        workflow = (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8")
+        self.assertIn("skills/orchestrator/references/worker-sessions.md#progress-report", workflow)
+
     def test_only_the_commanding_session_may_run_on_a_tier_1_model(self) -> None:
         """OV170-310 (maintainer, 2026-12-25): every other session, local or cloud, runs on tier 2 or lower."""
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):

@@ -216,6 +216,8 @@ release to the user.
   session memory.
 - Approval-gated release steps, such as the stable go, the `main` merge, the tag and the
   `latest` publish, count as items.
+- The product form of this rule is in the orchestrator Skill's
+  [worker-sessions reference](../../skills/orchestrator/references/worker-sessions.md#progress-report).
 
 ## Documents in parallel work
 
