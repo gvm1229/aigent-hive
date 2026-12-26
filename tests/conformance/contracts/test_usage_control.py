@@ -1154,6 +1154,70 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             self.assertEqual(result["data"]["permit"]["measurement_trust"], "unmeasured")
             self.assertEqual("unmeasured_notice" in result["data"], index == 0, result)
 
+    def test_a_ticketed_start_without_isolation_runs_on_the_model_of_its_slot(self) -> None:
+        # OV170-370: a haiku slot got a sonnet worker, because an Agent call without isolation
+        # was judged as a helper even with the slot's ticket in its brief.
+        subprocess.run(["git", "init", "--quiet"], cwd=self.consumer, check=True)
+        config = self.consumer / ".hive/config/harness.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                'primary_host = "codex"', 'primary_host = "claude"'
+            ),
+            encoding="utf-8",
+        )
+        session = "commanding-session"
+        shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": session,
+                 "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        owner = ("--target", str(self.consumer), "--user-root", str(self.setup_user_root),
+                 "--host", "claude", "--session-id", session, "--process-id", str(os.getpid()))
+
+        def slot(action: str, *more: str) -> dict[str, object]:
+            process = subprocess.run(
+                [str(self.hive_binary), "session", "slot", action, *owner, *more,
+                 "--output", "json"],
+                cwd=self.consumer, check=False, text=True, encoding="utf-8",
+                capture_output=True, timeout=5, env={**os.environ, **shell},
+            )
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            return json.loads(process.stdout)
+
+        slot("takeover", "--generation", "0")
+        result = slot("claim", "--generation", "1", "--task", "t-1", "--size", "small",
+                      "--model", "haiku")
+        self.assertEqual(result["code"], "hive.slot-claimed", result)
+        ticketed = f"Write the parser.\nhive-slot: {result['data']['ticket']}"
+        for brief, model, refused in (
+            (ticketed, "sonnet", "hive.slot-model-mismatch"),
+            (ticketed, None, "hive.slot-model-required"),
+            (ticketed, "haiku", None),
+            ("Look at the parser.", "sonnet", None),
+            ("Look at the parser.", None, "hive.slot-model-required"),
+        ):
+            with self.subTest(brief=brief, model=model):
+                call = {"description": "Parser", "prompt": brief,
+                        "subagent_type": "general-purpose"}
+                if model is not None:
+                    call["model"] = model
+                hook = subprocess.run(
+                    [str(self.hive_binary), "usage", "monitor", "hook", "--host", "claude",
+                     "--event", "PreToolUse", "--stdin-json", "--user-root",
+                     str(self.setup_user_root)],
+                    input=json.dumps({"hook_event_name": "PreToolUse", "session_id": session,
+                        "cwd": str(self.consumer), "model": "claude-opus-4-8",
+                        "tool_name": "Agent", "tool_input": call}),
+                    cwd=self.consumer, check=False, text=True, encoding="utf-8",
+                    capture_output=True, timeout=5,
+                )
+                self.assertEqual(hook.returncode, 0, hook.stderr)
+                output = json.loads(hook.stdout).get("hookSpecificOutput", {})
+                if refused is None:
+                    self.assertNotEqual(output.get("permissionDecision"), "deny", output)
+                    continue
+                self.assertEqual(output["permissionDecision"], "deny")
+                self.assertIn(refused, output["permissionDecisionReason"])
+                if brief == ticketed:
+                    self.assertIn("haiku", output["permissionDecisionReason"])
+
     def test_antigravity_native_unsupported_never_uses_codexbar(self) -> None:
         # Google's Antigravity terms prohibit third-party tools such as CodexBar from
         # accessing Antigravity, so only its own statusLine callback counts.

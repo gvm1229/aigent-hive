@@ -410,3 +410,71 @@ fn a_start_on_another_model_than_the_slots_is_refused() {
     assert_code(&gate, "hive.slot-model-required");
     assert_code(&gate, "update --ticket");
 }
+
+/// OV170-370: a ticket in the brief makes the start a worker's, whatever its isolation. The
+/// reported case: a slot claimed with one model, started with another and without isolation.
+#[test]
+fn a_start_with_a_ticket_is_a_workers_whatever_its_isolation() {
+    let (repo, ticket) = commanded();
+    let line = format!("Write the parser.\nhive-slot: {ticket}\nReport.");
+    let judge = |tool: &str, input: &Value| {
+        let input = call(TEST_SESSION, &repo.main, tool, input);
+        judged(&repo, &input)
+    };
+    let agent = |brief: &str, isolation: Option<&str>, model: Option<&str>| {
+        let mut input = json!({"prompt": brief});
+        if let Some(isolation) = isolation {
+            input["isolation"] = json!(isolation);
+        }
+        if let Some(model) = model {
+            input["model"] = json!(model);
+        }
+        input
+    };
+    let isolations = [None, Some("none"), Some("worktree"), Some("remote")];
+    for tool in ["Agent", "Task"] {
+        for isolation in isolations {
+            let other = judge(tool, &agent(&line, isolation, Some("another-model")));
+            assert_code(&other, "hive.slot-model-mismatch");
+            let unnamed = judge(tool, &agent(&line, isolation, None));
+            assert_code(&unnamed, "hive.slot-model-required");
+            assert_code(&unnamed, WORKER_MODEL);
+            let right = judge(tool, &agent(&line, isolation, Some(WORKER_MODEL)));
+            assert_eq!(right, StartGate::Pass, "{tool} {isolation:?}");
+        }
+    }
+    // A proposal keeps the model it is made with.
+    let mut proposal = json!({
+        "initiation": "own_initiative", "prompt": line, "model": "another-model",
+    });
+    assert_code(&judge(SESSION, &proposal), "hive.slot-model-mismatch");
+    proposal["model"] = json!(WORKER_MODEL);
+    assert_eq!(judge(SESSION, &proposal), StartGate::Pass);
+    // An unknown, cut or used ticket is refused.
+    let unknown = format!("hive-slot: hive-slot.v1.1.1.{}", "0".repeat(32));
+    for brief in [unknown.as_str(), "hive-slot: hive-slot.v1.1.1.0a"] {
+        let gate = judge("Agent", &agent(brief, None, Some(WORKER_MODEL)));
+        assert_refused(&gate, "older generation or a released slot");
+    }
+    repo.with_ticket("confirm-launch", &json!(ticket), &["--worker", "w-1"]);
+    let again = judge("Agent", &agent(&line, None, Some(WORKER_MODEL)));
+    assert_refused(&again, "already has its worker");
+}
+
+/// OV170-370: a helper stays a helper without a ticket or with the read-only line.
+#[test]
+fn a_helper_without_a_ticket_needs_none() {
+    let (repo, ticket) = commanded();
+    let judge = |input: &Value| judged(&repo, &call(TEST_SESSION, &repo.main, "Agent", input));
+    let read_only = format!("Look at {ticket}.\nhive-slot: read-only");
+    for brief in [
+        "Write the parser",
+        "Explain the line `hive-slot: hive-slot.v1...`",
+        &read_only,
+    ] {
+        let named = judge(&json!({"prompt": brief, "model": "another-model"}));
+        assert_eq!(named, StartGate::Pass, "{brief}");
+        let unnamed = judge(&json!({"prompt": brief}));
+        assert_code(&unnamed, "hive.slot-model-required");
+    }
+}

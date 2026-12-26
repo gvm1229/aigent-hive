@@ -9,6 +9,10 @@
 //! names a tier 1 model, names none (the agent would inherit the orchestrator's) or names another
 //! model than its slot records is refused.
 //!
+//! A ticket in the brief makes a local start a worker's, with or without isolation (OV170-370), so
+//! its model is compared with the slot's. A subagent with neither a ticket nor isolation passes as
+//! a helper: the hook cannot tell whether it will write.
+//!
 //! The one exception is the review right before a stable release: one start that shows the open
 //! permit of the commanding session (OV170-343, `slot_permit.rs`).
 //!
@@ -85,8 +89,8 @@ enum Kind<'a> {
     Worker(&'a str),
     /// The user picks an earlier proposal by its ID, so the brief is not in the call.
     Proposal,
-    /// Needs no slot: a read-only helper, a cloud session, a proposal the user has not accepted,
-    /// or a model change. Only its model is judged.
+    /// Needs no slot: a read-only helper, a cloud session, a proposal without a ticket that the
+    /// user has not accepted, or a model change. Only its model is judged.
     Helper,
 }
 
@@ -175,7 +179,7 @@ fn classify(input: &Value) -> Option<Start<'_>> {
             let model = named(model.filter(|_| call["context"] != "fork"));
             match call["initiation"].as_str() {
                 // Its model is fixed now: the user later starts it exactly as proposed.
-                Some("own_initiative") => (Kind::Helper, model),
+                Some("own_initiative") => (by_ticket(prompt.unwrap_or_default()), model),
                 Some("offer") if prompt.is_none() => return None,
                 _ => (Kind::Worker(prompt.unwrap_or_default()), model),
             }
@@ -185,10 +189,11 @@ fn classify(input: &Value) -> Option<Start<'_>> {
             Named::Inherited,
         ),
         "Agent" | "Task" => {
+            let brief = text(call, "prompt").unwrap_or_default();
             let kind = if matches!(call["isolation"].as_str(), Some("worktree" | "remote")) {
-                Kind::Worker(text(call, "prompt").unwrap_or_default())
+                Kind::Worker(brief)
             } else {
-                Kind::Helper
+                by_ticket(brief)
             };
             let model = text(call, "model").filter(|_| call["subagent_type"] != "fork");
             (kind, named(model))
@@ -216,6 +221,21 @@ fn classify(input: &Value) -> Option<Start<'_>> {
         review,
         subagent,
     })
+}
+
+/// A start that needs no slot by itself is a worker's once its brief carries a ticket
+/// (OV170-370). A digit follows the start of every ticket, even of a cut one, but not of the
+/// placeholder `hive-slot.v1...` in a text about tickets.
+fn by_ticket(brief: &str) -> Kind<'_> {
+    let ticketed = brief
+        .split(TICKET_START)
+        .skip(1)
+        .any(|rest| rest.starts_with(|letter: char| letter.is_ascii_digit()));
+    if ticketed && !read_only(brief) {
+        Kind::Worker(brief)
+    } else {
+        Kind::Helper
+    }
 }
 
 /// Every ticket-shaped word in the brief. Text that touches the ticket, such as a full stop,
@@ -315,7 +335,8 @@ enum Judged {
 #[derive(Debug, Eq, PartialEq)]
 enum ModelProblem {
     TopTier(String),
-    Inherited,
+    /// No model named; the slot's model, when the start has a slot that records one.
+    Inherited(Option<String>),
     /// The slot was claimed without a model, by an older Hive.
     NoRecord,
     /// The slot's model and the call's.
@@ -329,12 +350,14 @@ fn model_problem(
     model: &Named<'_>,
     slot: Option<&SlotTask>,
 ) -> Option<ModelProblem> {
+    let slot_model = slot.and_then(|task| task.model.as_deref());
     let models = match model {
         Named::Models(models) => models.as_slice(),
-        Named::Inherited => return Some(ModelProblem::Inherited),
+        // The hook input names this session's model but neither the subagent definition's nor
+        // `CLAUDE_CODE_SUBAGENT_MODEL`, which come first, so the real one stays unknown.
+        Named::Inherited => return Some(ModelProblem::Inherited(slot_model.map(str::to_owned))),
         Named::Unseen => &[],
     };
-    let slot_model = slot.and_then(|task| task.model.as_deref());
     if let Some(top) = models
         .iter()
         .copied()
@@ -632,13 +655,19 @@ fn model_refusal(problem: &ModelProblem, host: &str, korean: bool) -> String {
             "hive.slot-model-top-tier",
             format!("{model} is a tier 1 model, and only the commanding session runs on tier 1"),
         ),
-        (ModelProblem::Inherited, true) => (
+        (ModelProblem::Inherited(slot), true) => (
             "hive.slot-model-required",
-            "모델이 지정되지 않아 지휘 세션의 모델을 그대로 물려받음. 이어받은 대화(fork)와 인계 도구는 모델을 지정할 수 없으므로 새 세션(context: fresh)으로 시작할 것".to_owned(),
+            format!(
+                "모델이 지정되지 않아 지휘 세션의 모델을 그대로 물려받음. 이어받은 대화(fork)와 인계 도구는 모델을 지정할 수 없으므로 새 세션(context: fresh)으로 시작할 것{}",
+                slot.as_ref().map_or_else(String::new, |slot| format!(". 자리에 기록된 모델은 {slot}"))
+            ),
         ),
-        (ModelProblem::Inherited, false) => (
+        (ModelProblem::Inherited(slot), false) => (
             "hive.slot-model-required",
-            "it names no model, so it would inherit the commanding session's. A fork and the handoff tool cannot set a model: start a new session (context: fresh) instead".to_owned(),
+            format!(
+                "it names no model, so it would inherit the commanding session's. A fork and the handoff tool cannot set a model: start a new session (context: fresh) instead{}",
+                slot.as_ref().map_or_else(String::new, |slot| format!(". The slot records the model {slot}: name that one"))
+            ),
         ),
         (ModelProblem::NoRecord, true) => (
             "hive.slot-model-required",
