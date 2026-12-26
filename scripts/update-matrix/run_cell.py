@@ -328,13 +328,13 @@ class Cell:
             if matrix.supports_channel(self.args.version):
                 # 0.9.5+ accept --confirm and --user-root; bundle A rejects both (HOME is isolated).
                 command += ["--confirm", "--user-root", str(user)]
-            code, *_ = self.invoke(record, command, env, work)
+            code, out, err = self.invoke(record, command, env, work)
             if run.state == "crash-leftovers" and (code != 0 or not self.candidate_installed(run, ctx)):
                 # Interrupted setup writes can leave the first update on the old version. A user
                 # runs `hive update` once more; that second attempt must succeed and leave a clean
                 # state (probe run 48505825458: the second attempt passes). Exactly one retry.
                 record["update_attempts"] = 2
-                code, *_ = self.invoke(record, command, env, work)
+                code, out, err = self.invoke(record, command, env, work)
             blocked = matrix.expected_old_update_block(self.args.version, run.state)
             stopped = code != 0
             if blocked is None:
@@ -347,6 +347,10 @@ class Cell:
                 if damaged:
                     record["violations"].append(f"blocked old updater changed user bytes: {damaged}")
                 code, *_ = self.invoke(record, self.rescue_command(), env, work)
+            elif matrix.old_updater_saw_no_host(run.state, code, out + err):
+                record["finished_by_next_command"] = True
+                code, *_ = self.invoke(record, [*entry, *RECOVERY_COMMAND, "--user-root", str(user),
+                                                "--output", "json"], env, work)
             return code
         if run.path == "rescue-npx":
             return self.invoke(record, self.rescue_command(), env, work)[0]
