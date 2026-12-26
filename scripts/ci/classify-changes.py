@@ -47,6 +47,7 @@ PRODUCT_MARKDOWN_ROOTS = ("harness/", "crates/", "vendor/", "tests/fixtures/", "
 
 # Python conformance modules and helpers that the Windows and macOS jobs run.
 PLATFORM_TEST_MODULES = frozenset({
+    "tests/conformance/release/test_update_migration.py",
     "tests/conformance/integration/test_project_sync.py",
     "tests/conformance/integration/test_project_lifecycle.py",
     "tests/conformance/release/test_historical_project_bases.py",
@@ -154,6 +155,8 @@ WINDOWS_MODULES = (
     "tests.conformance.contracts.test_windows_update_console",
     "tests.conformance.contracts.test_legacy_bridge_transport",
     "tests.conformance.contracts.test_update_interaction",
+    # Linux skips the checks of the PowerShell installer (OV170-362).
+    "tests.conformance.release.test_update_migration",
 )
 # The steps of scripts/mac-local-checks.py that each macOS job runs. `shard` divides only the Rust
 # unit tests. The steps `update-bridge` and `workspace-folders` repeat a part of `unit-tests`.
