@@ -367,7 +367,8 @@ fn a_claim_spends_the_permit_and_its_ticket_starts_one_reviewer() {
 fn a_start_the_usage_limit_holds_back_keeps_its_permit() {
     let repo = commanded();
     let input = reviewer(&repo, &line(&granted(&repo)));
-    let answer = || crate::usage_tools::hook_answer(&input, &repo.home, *START);
+    // The readings carry the real time, which a long test run moves past the fixed start.
+    let answer = || crate::usage_tools::hook_answer(&input, &repo.home, super::super::now());
     let decision = |answer: &Value| answer["hookSpecificOutput"]["permissionDecision"].clone();
     store_user_reading(&repo, 0, 80.0, 1.0);
     let held = answer();
