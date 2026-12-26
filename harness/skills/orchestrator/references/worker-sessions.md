@@ -1,7 +1,16 @@
 # Worker sessions: one task each, never on tier 1
 
-Details of sections 3, 5 and 6 of the orchestrator Skill. They apply to local and cloud workers
+Details of sections 2, 3, 5 and 6 of the orchestrator Skill. They apply to local and cloud workers
 alike.
+
+## Progress report
+
+At the end of every turn, wake-up turns and turns without a merge included, report to the user the
+closed items over all items of the current plan or version, as a whole percent with the counts:
+"63% (24/38)". Name the largest thing left in plain words, and say when items were added since the
+last report. Take the numbers from the plan files, never from session memory, and re-read this section
+after a context compaction. Reason: the user follows a long run by this line, and it was dropped once
+after a compaction. If the project has its own rule for this report, that rule's details win.
 
 ## Same task or a different one
 

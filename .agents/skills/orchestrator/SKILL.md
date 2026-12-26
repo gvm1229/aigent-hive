@@ -110,9 +110,9 @@ One worker session does one task. Another task always starts in a new session, n
 mix breaks context, branch and slot record. Revive a session only for its same task (plan item ID, branch and
 PR), and then before a new one. No new session possible this turn: claim the slot, tell the user in one line,
 start next user turn. [Exception](references/worker-sessions.md#no-new-session-in-this-turn). At most 2 extra
-runs per task (`claim --retry`), then record it blocked. [Details, retry rules](references/worker-sessions.md).
-You decide shared document edits (plans, state, facts); one documentation worker writes them, PR by PR. Feature
-PRs write only own record files.
+runs per task (`claim --retry`), then record it blocked. [Details, retry rules](references/worker-sessions.md),
+progress report too. You decide shared document edits (plans, state, facts); one documentation worker writes
+them, PR by PR. Feature PRs write only own record files.
 ## 7. Other Skills, loops and boundaries
 `hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers and steps:
 open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
