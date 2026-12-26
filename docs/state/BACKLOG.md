@@ -33,7 +33,7 @@
 | 큰 `hive-cli` crate를 여러 crate로 분리 | 정리 | 시작 가능 | 0.17.0 정식판 게시. 0.17.1 계획의 후보 | 2026-12-25 |
 | 여러 PR이 함께 고치는 출시 노트 파일 대신 PR마다 변경 기록 조각 파일 사용 | 정리 | 시작 가능 | 0.17.0 정식판 게시. 0.17.1 계획의 후보 | 2026-12-25 |
 | 가끔 실패하는 시험 `test_checkpoint_resume_reuses_vectors_and_rejects_corrupt_cache` 수정. 실제 시간 1초 한도 때문에 Linux CI에서 1회 실패 | 결함 | 시작 가능 | 0.17.0 정식판 게시. 0.17.1 계획의 후보 | 2026-12-25 |
-| Hive Discord 서버 템플릿과 채널 자동 연결([0.17.1 계획](../plans/backlog/0.17.1-discord-server-template.md), [설계](../plans/discord-server-template-design.md)) | 기능 | 결정 대기 | 유지관리자의 설계 승인과 0.17.0 정식판 게시. 대상 버전 0.17.1(유지관리자 지정) | 2026-12-26 |
+| Hive Discord 서버 템플릿과 채널 자동 연결([0.17.1 계획](../plans/backlog/0.17.1-discord-server-template.md), [설계](../plans/discord-server-template-design.md)) | 기능 | 결정 대기 | 0.17.0 정식판 게시와 유지관리자의 0.17.1 시작 승인. 설계 결정 6건은 완료, 대상 버전 0.17.1 | 2026-12-26 |
 | 제품 사용자용 시작 가능 항목 계산(`hive plan ready`)과 제품 계획 형식([필요한 것](../research/overhaul/OV170-295.md#제품용에-필요한-것후속)) | 기능 | 결정 대기 | 유지관리자의 제품 계획 형식 결정 | 2026-12-24 |
 | Hive 지속 모드([계획](../plans/persistent-mode.md)) | 기능 | 결정 대기 | 0.17.0 정식판 뒤 버전 번호와 시작 승인 | 2026-12-23 |
 | 코드베이스 재작성. 옛 판 자료를 제품 코드에서 분리하는 일 포함([계획](../plans/active/solid-rewrite.md), [분리 근거](../research/overhaul/stage-7-review.md)) | 정리 | 결정 대기 | 유지관리자의 시작 순서 답 | 2026-12-23 |
