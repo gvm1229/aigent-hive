@@ -9,7 +9,7 @@ summary: "The overhaul subscriber-notice pre-approval ended; the stable go cover
 tags: [overhaul, release, subscriber]
 aliases: [overhaul-subscriber-approval]
 sources:
-  - "repo:docs/plans/overhaul/README.md#sha256:b8c81885c7dc68ae39aac3574230f45cfd26ab37e83f5488bf4608cd9676b89a"
+  - "repo:docs/plans/overhaul/README.md#sha256:aba9ec4cfc1305078209e22cd01200eecc55076e1c3b7f9755cfb4ad6e490d1a"
 links: [stable-release-discord-subscriber-notification]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
