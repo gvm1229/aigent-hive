@@ -38,6 +38,7 @@ Consumer runtime의 Python·Copier·Node.js·PowerShell 7 dependency 없음.
 | `rusqlite` `0.40.1` + bundled | Portable FTS5·serialized disposable index |
 | `jsonschema` `0.48.5` | Setup·capability·hook contract |
 | `serde` family | Typed config·projection |
+| `encoding_rs` `0.8.35` | 다른 인코딩으로 저장된 전역 지침 읽기 |
 | `serde_json_canonicalizer` `0.3.2` | RFC 8785 evidence bytes |
 | `sha2` `0.11.0` | Content·identity digest |
 | `ed25519-dalek` `3.0.0` | Strict detached signature verification only |

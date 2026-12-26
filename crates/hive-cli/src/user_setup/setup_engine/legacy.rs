@@ -270,6 +270,7 @@ fn checkpoint_inner(
                 &arguments.user_root,
                 choice,
                 &progress.operation_id,
+                brings_back(progress, &user_setup::parse_and_validate_config(answers)?),
             )
             .map(Some)
             .map_err(|failure| SetupError::Verification(failure.message().into()))
@@ -361,6 +362,24 @@ fn checkpoint_using<T>(
     Ok(Some(desired))
 }
 
+/// Whether this setup starts the monitor again that it stops.
+fn brings_back(progress: &SetupProgress, config: &UserSetupConfig) -> bool {
+    progress
+        .legacy_migration
+        .as_ref()
+        .is_some_and(|binding| binding.monitor_choice.enabled)
+        && wants_monitor(config)
+}
+
+/// Whether the confirmed settings keep the background measurement.
+fn wants_monitor(config: &UserSetupConfig) -> bool {
+    config
+        .usage_monitor
+        .policy
+        .as_ref()
+        .is_some_and(|policy| policy.monitor_enabled && policy.midway.enabled)
+}
+
 pub(super) fn finish_monitor(
     root: &Path,
     answers: &[u8],
@@ -384,18 +403,12 @@ fn finish_monitor_using(
     resume: impl FnOnce(&Path, &str) -> Result<serde_json::Value, crate::run::AdapterError>,
 ) -> Result<Option<serde_json::Value>, SetupError> {
     super::monitor_stop::verify_finished(root, progress)?;
-    let Some(binding) = &progress.legacy_migration else {
+    if progress.legacy_migration.is_none() {
         return super::monitor_start::finish(root, answers, progress);
-    };
+    }
     let config = user_setup::parse_and_validate_config(answers)?;
     let mut report = None;
-    if binding.monitor_choice.enabled
-        && config
-            .usage_monitor
-            .policy
-            .as_ref()
-            .is_some_and(|policy| policy.monitor_enabled && policy.midway.enabled)
-    {
+    if brings_back(progress, &config) {
         if let Err(failure) = resume(root, &progress.operation_id) {
             // The prior monitor, if it can run, is replaced by the next command's refresh.
             restore_monitor(root, answers, progress, false);
@@ -438,13 +451,8 @@ pub(super) fn restore_monitor(
     if !binding.monitor_choice.configured || !binding.monitor_choice.enabled {
         return;
     }
-    let wanted = user_setup::parse_and_validate_config(answers).is_ok_and(|config| {
-        config
-            .usage_monitor
-            .policy
-            .as_ref()
-            .is_some_and(|policy| policy.monitor_enabled && policy.midway.enabled)
-    });
+    let wanted =
+        user_setup::parse_and_validate_config(answers).is_ok_and(|config| wants_monitor(&config));
     let _ = crate::usage_monitor::restore_after_failed_setup(
         root,
         &progress.operation_id,
@@ -656,6 +664,27 @@ mod tests {
         .unwrap();
         assert_eq!(report, None, "the monitor is on, nothing to report");
         assert!(crate::usage_monitor::monitor_is_on(monitor.path()));
+    }
+
+    /// OV170-349: only a monitor the user had on and keeps is noted as one to bring back.
+    #[test]
+    fn a_setup_notes_the_monitor_it_brings_back_and_no_other() {
+        let (_root, _store, mut progress, _raw) = fixture(7);
+        let noted = |progress: &Conversation| {
+            let answers = serde_json::to_vec(&progress.answers).unwrap();
+            let config = user_setup::parse_and_validate_config(&answers).unwrap();
+            brings_back(&progress.record, &config)
+        };
+        keep_the_running_monitor(&mut progress);
+        assert!(noted(&progress));
+        progress.answers["usage_monitor"]["monitor_enabled"] = json!(false);
+        assert!(!noted(&progress), "the answers turn it off");
+        progress.answers["usage_monitor"]["monitor_enabled"] = json!(true);
+        let binding = progress.record.legacy_migration.as_mut().unwrap();
+        binding.monitor_choice.enabled = false;
+        assert!(!noted(&progress), "it was off before");
+        progress.record.legacy_migration = None;
+        assert!(!noted(&progress), "a setup that only stops it");
     }
 
     /// OV170-345: every monitor failure after the files are in place is a notice.

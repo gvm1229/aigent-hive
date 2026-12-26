@@ -6,6 +6,7 @@ mod claim_recovery;
 mod index_removal;
 mod monitor_claim_retirement;
 pub(crate) mod pending_host;
+mod plugin_shape;
 pub(crate) mod record_recovery;
 pub(crate) mod setup_lock;
 mod uninstall;
@@ -10392,6 +10393,7 @@ fn unix_seconds() -> Result<u64, InstallError> {
 mod tests {
     use super::*;
 
+    mod plugin_damage;
     mod uninstall_repair;
 
     #[test]

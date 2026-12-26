@@ -260,7 +260,33 @@ pub(super) fn quiesce_operation(
     expected_digest: Option<&str>,
     operation_id: Option<&str>,
 ) -> Result<StoppedReader, AdapterError> {
-    quiesce_inner(root, call, timeout, expected_digest, operation_id, None)
+    quiesce_inner(
+        root,
+        call,
+        timeout,
+        expected_digest,
+        operation_id,
+        StopReason::Other,
+    )
+}
+
+/// A setup stops a monitor that it starts again later. The record says so before anything is
+/// switched off, for the case that the setup is interrupted (OV170-349).
+pub(super) fn quiesce_to_bring_back(
+    root: &PinnedTarget,
+    call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
+    timeout: Duration,
+    expected_digest: &str,
+    operation_id: &str,
+) -> Result<StoppedReader, AdapterError> {
+    quiesce_inner(
+        root,
+        call,
+        timeout,
+        Some(expected_digest),
+        Some(operation_id),
+        StopReason::BringBack,
+    )
 }
 
 pub(super) fn quiesce_review(
@@ -275,8 +301,46 @@ pub(super) fn quiesce_review(
         timeout,
         None,
         Some(&consent.operation_id),
-        Some(consent),
+        StopReason::Withdrawn(consent),
     )
+}
+
+#[derive(Clone, Copy)]
+enum StopReason<'a> {
+    /// The user, or a setup that does not start the monitor again.
+    Other,
+    BringBack,
+    Withdrawn(&'a super::review::Withdrawal),
+}
+
+/// The saved configuration differs from the previewed one: accept only what this setup operation
+/// or an automatic refresh changed.
+fn verify_previewed(
+    root: &PinnedTarget,
+    before: Option<&[u8]>,
+    digest: &str,
+    expected: &str,
+    operation_id: Option<&str>,
+) -> Result<(), AdapterError> {
+    let prior: Option<Value> = load(root, JOURNAL)?;
+    let refreshed = operation_id.is_some()
+        && match before {
+            Some(bytes) => refreshed_since_preview(root, expected, bytes)?,
+            None => false,
+        };
+    if !refreshed
+        && !prior.is_some_and(|journal| {
+            operation_id.is_some_and(|id| journal["operation_id"] == id)
+                && journal["before_digest"] == expected
+                && (journal["after_digest"] == digest
+                    || before.is_some_and(|bytes| {
+                        matches!(pause_of(root, &journal, bytes), Ok(Some(Pause::Moved)))
+                    }))
+        })
+    {
+        return Err(error("monitor choice changed since setup preview"));
+    }
+    Ok(())
 }
 
 fn quiesce_inner(
@@ -285,8 +349,12 @@ fn quiesce_inner(
     timeout: Duration,
     expected_digest: Option<&str>,
     operation_id: Option<&str>,
-    review: Option<&super::review::Withdrawal>,
+    reason: StopReason<'_>,
 ) -> Result<StoppedReader, AdapterError> {
+    let review = match reason {
+        StopReason::Withdrawn(consent) => Some(consent),
+        StopReason::Other | StopReason::BringBack => None,
+    };
     let control = lock(root, "control.lock")?;
     if let Some(consent) = review {
         super::review::check(root, consent)?;
@@ -296,25 +364,8 @@ fn quiesce_inner(
     let digest = before
         .as_deref()
         .map_or_else(|| "absent".into(), sha256_digest);
-    if expected_digest.is_some_and(|expected| expected != digest) {
-        let prior: Option<Value> = load(root, JOURNAL)?;
-        let refreshed = operation_id.is_some()
-            && match (expected_digest, before.as_deref()) {
-                (Some(previewed), Some(bytes)) => refreshed_since_preview(root, previewed, bytes)?,
-                _ => false,
-            };
-        if !refreshed
-            && !prior.is_some_and(|journal| {
-                operation_id.is_some_and(|id| journal["operation_id"] == id)
-                    && journal["before_digest"] == expected_digest.unwrap_or_default()
-                    && (journal["after_digest"] == digest
-                        || before.as_deref().is_some_and(|bytes| {
-                            matches!(pause_of(root, &journal, bytes), Ok(Some(Pause::Moved)))
-                        }))
-            })
-        {
-            return Err(error("monitor choice changed since setup preview"));
-        }
+    if let Some(expected) = expected_digest.filter(|expected| *expected != digest) {
+        verify_previewed(root, before.as_deref(), &digest, expected, operation_id)?;
     }
     let set_aside = super::activation::set_aside_unreadable(root);
     let candidate = if before.is_none()
@@ -359,6 +410,9 @@ fn quiesce_inner(
     if let Some(consent) = review {
         journal["setup_review"] = json!(consent);
     }
+    if matches!(reason, StopReason::BringBack) {
+        journal["bring_back"] = json!(true);
+    }
     write(root, JOURNAL, &journal)?;
     write(root, CONFIG, &config)?;
     let result = (|| {
@@ -401,6 +455,12 @@ fn await_controller(
             Ok(lease) => return Ok(lease),
             Err(AdapterError::Conflict(_)) if began.elapsed() < timeout => {
                 thread::sleep(Duration::from_millis(25));
+            }
+            // Not another command: the stop is saved and the measurement ends itself later.
+            Err(AdapterError::Conflict(_)) => {
+                return Err(AdapterError::Conflict(
+                    "the monitor is turned off, but its running process has not ended yet".into(),
+                ))
             }
             Err(failure) => return Err(failure),
         }

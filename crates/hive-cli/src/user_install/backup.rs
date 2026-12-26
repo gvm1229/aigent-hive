@@ -354,6 +354,13 @@ fn publish(
     )
 }
 
+/// Keeps a verified copy of one user file before its bytes are replaced. Returns the backup.
+pub(crate) fn keep_user_file(root: &Dir, relative: &Path) -> Result<Option<String>, String> {
+    create(root, "update", [relative.to_path_buf()])
+        .map(|saved| saved.map(|folder| portable(&folder)))
+        .map_err(|error| error.message().to_owned())
+}
+
 /// Derived state that Hive set aside instead of stopping (OV170-088, upgrade contract U4).
 /// Paths are relative to the user root and contain no private path.
 #[derive(Clone, Debug, Serialize)]
@@ -469,9 +476,13 @@ fn non_regular(root: &Dir, relative: &Path) -> Result<bool, InstallError> {
 
 /// Move a folder or link at a derived path to `.hive/quarantine/<date>/` without reading or
 /// following it, so the escape hatch still works on damaged state (upgrade contract U8).
-fn set_aside_unread(root: &Dir, relative: &Path) -> Result<(), InstallError> {
+/// Returns where it is now.
+pub(super) fn set_aside_unread(
+    root: &Dir,
+    relative: &Path,
+) -> Result<Option<PathBuf>, InstallError> {
     let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
-        return Ok(());
+        return Ok(None);
     };
     let inner = relative.strip_prefix(".hive").unwrap_or(relative);
     let mut target = Path::new(".hive/quarantine")
@@ -490,13 +501,14 @@ fn set_aside_unread(root: &Dir, relative: &Path) -> Result<(), InstallError> {
         })?;
     parent
         .rename(&name, &target_parent, &target_name)
-        .map_err(|error| io_internal("set aside", relative, error))
+        .map_err(|error| io_internal("set aside", relative, error))?;
+    Ok(Some(target))
 }
 
 /// [`set_aside_unread`] for a derived file outside this module.
 pub(crate) fn set_aside(root: &Dir, relative: &Path) -> Result<(), String> {
     registered_derived(relative)
-        .and_then(|_| set_aside_unread(root, relative))
+        .and_then(|_| set_aside_unread(root, relative).map(|_| ()))
         .map_err(|error| error.message().to_owned())
 }
 

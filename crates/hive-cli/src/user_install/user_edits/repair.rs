@@ -460,7 +460,7 @@ fn content_problem(
     if incoming.is_some_and(|incoming| !fits(&item.edit.path, bytes, incoming)) {
         return Some((
             "host-cannot-load",
-            "keep this JSON valid; in plugin.json and marketplace.json change only descriptions, or use take incoming and tell the user",
+            "keep a JSON file valid and a text file readable, not empty; in plugin.json and marketplace.json change only descriptions, or use take incoming and tell the user",
         ));
     }
     if take == Take::Current {

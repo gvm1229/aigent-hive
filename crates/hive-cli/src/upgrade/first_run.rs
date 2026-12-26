@@ -320,6 +320,30 @@ fn refresh_monitor(arguments: &[String]) {
     }
 }
 
+/// The hidden command that finishes an interrupted monitor replacement in its own process.
+pub(crate) const MONITOR_WORKER: &str = "__refresh-usage-monitor";
+
+/// OV170-349: a session start neither waits for the monitor nor reports it.
+pub(crate) fn refresh_monitor_in_background(root: &Path) {
+    // An unfinished update brings the monitor back itself.
+    if !AUTOMATIC_MONITOR_REFRESH || disabled() || unfinished(root) {
+        return;
+    }
+    if let Ok(program) = std::env::current_exe() {
+        let _ = crate::background::spawn(&program, &[MONITOR_WORKER], root);
+    }
+}
+
+/// The work of that process. Nobody reads its output; a failure is kept in the monitor's record.
+pub(crate) fn run_monitor_worker(arguments: &[String]) -> std::process::ExitCode {
+    if AUTOMATIC_MONITOR_REFRESH {
+        if let Some(root) = user_root(arguments) {
+            let _ = crate::usage_monitor::refresh_stale(&root);
+        }
+    }
+    std::process::ExitCode::SUCCESS
+}
+
 /// The stderr line for one automatic monitor replacement, or nothing when nothing changed.
 fn monitor_line(
     outcome: &Result<Option<serde_json::Value>, crate::run::AdapterError>,

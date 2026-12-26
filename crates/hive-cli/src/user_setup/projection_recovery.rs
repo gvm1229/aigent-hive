@@ -6,10 +6,11 @@
 //! every file on disk is found again, and the ordinary three-way merge does the rest. A file
 //! that nothing proves to be Hive's keeps its content.
 use super::{
-    parse_projection_manifest, portable, render_user_directive, resolved_operational_skills,
-    user_projection_files_with_local_skills, valid_user_projection_path, AppliedProjection,
-    SetupError, UserProjectionBaseEntry, UserProjectionEntry, UserProjectionManifest,
-    UserSetupConfig, DAMAGED_DERIVED, MAX_USER_SETUP_BYTES, USER_PROJECTION_MANIFEST_RELATIVE,
+    directive_text, parse_projection_manifest, portable, render_user_directive,
+    resolved_operational_skills, user_projection_files_with_local_skills,
+    valid_user_projection_path, AppliedProjection, SetupError, UserProjectionBaseEntry,
+    UserProjectionEntry, UserProjectionManifest, UserSetupConfig, DAMAGED_DERIVED,
+    MAX_USER_SETUP_BYTES, USER_PROJECTION_MANIFEST_RELATIVE,
 };
 use crate::user_install::{self, backup};
 use cap_std::fs::Dir;
@@ -20,6 +21,8 @@ use std::path::{Path, PathBuf};
 const DIRECTIVE: &str = ".agents/directives/00-hive-user.md";
 /// Report reason for a record that is gone although its files are there.
 pub(super) const MISSING: &str = "missing-record-rebuilt";
+/// Report reason for a record of 0.7.0, or of an early 0.9.0 test, which names digests only.
+pub(super) const OLDER: &str = "older-record-converted";
 
 /// The record as this run uses it.
 #[derive(Default)]
@@ -43,6 +46,18 @@ pub(super) fn read(
     let (bytes, damage) =
         match user_install::read_user_setup_file(root, relative, MAX_USER_SETUP_BYTES) {
             Ok(Some(bytes)) => match parse_projection_manifest(&bytes) {
+                Ok(manifest) if manifest.schema_version == 1 => {
+                    if user_install::record_recovery::from_newer_hive(&bytes) {
+                        return Err(SetupError::Conflict(
+                            "a newer Hive wrote the user projection record".to_owned(),
+                        ));
+                    }
+                    return Ok(Prior {
+                        manifest: rebuild(root, config, skills, files, Some(&manifest))?,
+                        bytes: Some(bytes),
+                        damage: Some(OLDER),
+                    });
+                }
                 Ok(manifest) => {
                     return Ok(Prior {
                         bytes: Some(bytes),
@@ -59,7 +74,7 @@ pub(super) fn read(
             // A folder, a link, an oversized or a locked file: applying sets it aside.
             Err(_) => (None, DAMAGED_DERIVED),
         };
-    let manifest = rebuild(root, config, skills, files)?;
+    let manifest = rebuild(root, config, skills, files, None)?;
     if manifest.is_none() && damage == MISSING {
         return Ok(Prior::default());
     }
@@ -71,16 +86,26 @@ pub(super) fn read(
 }
 
 /// The record that names the Hive original of every file on disk, or nothing without files.
+/// `older` is a readable record that names what Hive wrote by digest only. The settings it was
+/// made from are not needed, so it does not matter that they changed since (OV170-344): a file
+/// that still has its digest is Hive's, and a Skill that is gone was deleted by the user.
 fn rebuild(
     root: &Dir,
     config: &UserSetupConfig,
     skills: &[String],
     files: &BTreeMap<PathBuf, Vec<u8>>,
+    older: Option<&UserProjectionManifest>,
 ) -> Result<Option<UserProjectionManifest>, SetupError> {
+    let recorded = older
+        .into_iter()
+        .flat_map(|record| &record.entries)
+        .map(|entry| (PathBuf::from(&entry.path), entry.digest.as_str()))
+        .collect::<BTreeMap<_, _>>();
     // Skills that an earlier release wrote here count too: this Hive may no longer ship them.
     let mut paths = files.keys().cloned().collect::<BTreeSet<_>>();
     paths.extend(user_projection_files_with_local_skills(config, skills, true)?.into_keys());
     paths.extend(user_install::historical_user_skill_paths());
+    paths.extend(recorded.keys().cloned());
     paths.retain(|path| valid_user_projection_path(path));
 
     let mut originals = BTreeMap::new();
@@ -88,10 +113,19 @@ fn rebuild(
         let Some(local) = user_install::read_user_setup_file(root, &path, MAX_USER_SETUP_BYTES)
             .map_err(SetupError::Conflict)?
         else {
+            if recorded.contains_key(&path) && path.starts_with(".agents/skills/") {
+                if let Some(content) = files
+                    .get(&path)
+                    .and_then(|bytes| String::from_utf8(bytes.clone()).ok())
+                {
+                    originals.insert(portable(&path), content);
+                }
+            }
             continue;
         };
         let desired = files.get(&path);
         let proven = desired == Some(&local)
+            || recorded.get(&path) == Some(&sha256_digest(&local).as_str())
             || user_install::authentic_historical_user_skill(
                 env!("CARGO_PKG_VERSION"),
                 &path,
@@ -176,6 +210,14 @@ fn directive_original(root: &Dir, local: Vec<u8>, desired: Option<&Vec<u8>>) -> 
 pub(super) fn keep_damaged(root: &Dir, planned: &mut AppliedProjection) -> Result<(), SetupError> {
     set_aside_unreadable(root).map_err(SetupError::Conflict)?;
     for report in &mut planned.reports {
+        if report.reason.as_deref() == Some(directive_text::REWRITTEN) {
+            let kept = backup::keep_user_file(root, Path::new(&report.path))
+                .map_err(SetupError::Conflict)?;
+            if let Some(kept) = kept {
+                report.reason = Some(format!("{}: backup {kept}", directive_text::REWRITTEN));
+            }
+            continue;
+        }
         if report.reason.as_deref() != Some(DAMAGED_DERIVED)
             || !planned
                 .changes

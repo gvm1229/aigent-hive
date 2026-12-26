@@ -2,6 +2,7 @@
 //! hand over, on Windows, macOS and Linux.
 //! It informs and records; it never stops a session, starts model work or keeps transcripts.
 mod activation;
+mod interrupted;
 mod os;
 mod platform;
 mod preferences;
@@ -134,6 +135,9 @@ fn keep_record_mode(root: &PinnedTarget, relative: &Path) -> Result<(), AdapterE
 fn keep_record_mode(_: &PinnedTarget, _: &Path) -> Result<(), AdapterError> {
     Ok(())
 }
+/// Another command holds a monitor lock.
+const BUSY: &str = "monitor operation already running";
+
 /// Order: a command may wait for the monitor's locks while it holds the setup lock
 /// (`user_install::setup_lock`), never the other way round.
 fn lock(root: &PinnedTarget, name: &str) -> Result<HeldLock, AdapterError> {
@@ -172,8 +176,7 @@ fn lock(root: &PinnedTarget, name: &str) -> Result<HeldLock, AdapterError> {
         .open_with(name, &options)
         .map_err(|_| error("cannot pin monitor lock"))?
         .into_std();
-    HeldLock::try_exclusive(file)
-        .map_err(|_| AdapterError::Conflict("monitor operation already running".into()))
+    HeldLock::try_exclusive(file).map_err(|_| AdapterError::Conflict(BUSY.into()))
 }
 
 fn existing_lock(root: &PinnedTarget, name: &str) -> Result<HeldLock, AdapterError> {
@@ -198,8 +201,7 @@ fn existing_lock(root: &PinnedTarget, name: &str) -> Result<HeldLock, AdapterErr
         .open_with(name, &options)
         .map_err(|_| error("cannot pin monitor lock"))?
         .into_std();
-    HeldLock::try_exclusive(file)
-        .map_err(|_| AdapterError::Conflict("monitor operation already running".into()))
+    HeldLock::try_exclusive(file).map_err(|_| AdapterError::Conflict(BUSY.into()))
 }
 
 fn with_state<T>(
@@ -270,6 +272,12 @@ pub(crate) fn inspect_saved_choice_or_reset(
     // OV170-345: a refresh halfway through its swap saves the monitor as off for a moment. Wait
     // for it, so that moment is never read as the user's choice.
     let settled = upgrade::past_races(|| existing_lock(&root, "control.lock")).ok();
+    if settled.is_some() && interrupted::find(&root).unwrap_or(false) {
+        // OV170-349: neither is a monitor that an interrupted update left off.
+        let setup = crate::user_install::open_user_root_for_setup(user_root)
+            .and_then(|cap| crate::user_install::setup_lock::try_lock(&cap));
+        let _ = interrupted::restore_choice(&root, setup.is_ok());
+    }
     let failure = match inspect_setup_choice(user_root) {
         Ok(choice) => return Ok((choice, Vec::new())),
         Err(failure) => failure,
@@ -323,26 +331,34 @@ pub(crate) fn setup_stop_recorded(
     }))
 }
 
+/// `bring_back`: this setup starts the monitor again after it changed the files.
 pub(crate) fn quiesce_for_setup(
     user_root: &Path,
     choice: &SavedMonitorChoice,
     operation_id: &str,
+    bring_back: bool,
 ) -> Result<transition::StoppedReader, AdapterError> {
-    quiesce_for_setup_with(user_root, choice, operation_id, platform::call)
+    quiesce_for_setup_with(user_root, choice, operation_id, bring_back, platform::call)
 }
 
 fn quiesce_for_setup_with(
     user_root: &Path,
     choice: &SavedMonitorChoice,
     operation_id: &str,
+    bring_back: bool,
     call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
 ) -> Result<transition::StoppedReader, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
+    let limit = Duration::from_secs(15);
     upgrade::past_races(|| {
+        if bring_back {
+            let digest = &choice.config_digest;
+            return transition::quiesce_to_bring_back(&root, &call, limit, digest, operation_id);
+        }
         transition::quiesce_operation(
             &root,
             &call,
-            Duration::from_secs(15),
+            limit,
             Some(&choice.config_digest),
             Some(operation_id),
         )
@@ -445,9 +461,19 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
     }
     root.read_required(Path::new(".hive/config/user-setup.yml"), 65536)?;
     match action {
-        "preview" => preview(root.requested_path()),
-        "enable" => enable(&root, confirm.as_deref().unwrap_or_default()),
-        "disable" => disable(&root),
+        "preview" => upgrade::when_free(|| {
+            // Halfway through a replacement the saved choice is not the user's.
+            let _control = root
+                .requested_path()
+                .join(BASE)
+                .join("control.lock")
+                .is_file()
+                .then(|| existing_lock(&root, "control.lock"))
+                .transpose()?;
+            preview(root.requested_path())
+        }),
+        "enable" => upgrade::when_free(|| enable(&root, confirm.as_deref().unwrap_or_default())),
+        "disable" => upgrade::when_free(|| disable(&root)),
         "run" => controller(&root),
         _ => unreachable!(),
     }
@@ -970,13 +996,22 @@ fn startup_recovered(root: &PinnedTarget, failures: u32) {
     }
 }
 
+/// The monitor's line at a session start. A monitor that an update left off is started again in
+/// the background instead of being reported (OV170-349).
+pub(crate) fn session_start_line(user_root: &Path, korean: bool) -> Option<String> {
+    if interrupted::restart_at_session_start(user_root) {
+        return None;
+    }
+    stopped_monitor_line(user_root, korean)
+}
+
 /// One session-start line when the monitor is enabled but not running (#484, OV170-230).
 ///
 /// Read-only and fast: no PowerShell call. The heartbeat is written every second while the
 /// controller loop runs, so a heartbeat older than two minutes means no monitor is measuring.
 /// A monitor started in the last two minutes without an error is still starting and is not
 /// reported.
-pub(crate) fn stopped_monitor_line(user_root: &Path, korean: bool) -> Option<String> {
+fn stopped_monitor_line(user_root: &Path, korean: bool) -> Option<String> {
     let root = PinnedTarget::open_usage(user_root).ok()?;
     let config = load::<Configuration>(&root, CONFIG).ok().flatten()?;
     if !config.enabled || usage_policy_disabled(&root).unwrap_or(true) {

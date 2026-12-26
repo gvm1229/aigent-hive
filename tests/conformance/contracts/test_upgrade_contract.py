@@ -1114,11 +1114,6 @@ class HistoricalHandoffRuns(Phase1CliTestCase):
         self.assertEqual(ran, 10)
 
 
-# Derived files whose damage still stops a command, each with its reason. They are open
-# decisions, not passes: docs/research/overhaul/OV170-088.md chapter 9 lists them.
-DAMAGE_STILL_STOPS = {
-    ".hive/marketplaces/": "a changed plugin copy counts as an edit of a managed file; that host is not updated",
-}
 USER_PROJECTION = ".hive/install/user-projection.json"
 DAMAGE_KINDS = {
     "broken-bytes": b"{{{ damaged \x00\xff",
@@ -1131,8 +1126,7 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
     """U4 (OV170-088): damage to derived state never stops the update or an ordinary command.
 
     The targets come from the state registry: every derived file a real install and user setup
-    wrote, plus every derived file path the product code names. `DAMAGE_STILL_STOPS` is the
-    only exclusion."""
+    wrote, plus every derived file path the product code names. Nothing is excluded."""
 
     # The parent's own test runs once, in the parent.
     test_every_historical_handoff_form_runs_to_its_expected_result = None
@@ -1152,8 +1146,7 @@ class DamagedDerivedStateNeverStopsTheUpdate(HistoricalHandoffRuns):
         named = sorted({item["path"] for item in check.constants(ROOT)
                         if "." in item["path"].rsplit("/", 1)[-1][1:]})
         return [path for path in dict.fromkeys(written + named)
-                if derived(path) and not any(path == stop or (stop.endswith("/") and path.startswith(stop))
-                                             for stop in DAMAGE_STILL_STOPS)]
+                if derived(path)]
 
     def test_an_update_finishes_over_damaged_derived_state(self) -> None:
         root = self.installed_root("damaged-derived")
@@ -1274,6 +1267,109 @@ class DamagedUserProjectionRecordHeals(HistoricalHandoffRuns):
         with ThreadPoolExecutor(max_workers=3) as pool:
             for run in [pool.submit(self.check, *cases[at:at + 2]) for at in range(0, len(cases), 2)]:
                 run.result()
+
+
+class DamagedPluginFolderHeals(HistoricalHandoffRuns):
+    """OV170-344: whatever blocks a file of `.hive/marketplaces/`, the next update or install
+    moves it to `.hive/quarantine/` and puts Hive's files back."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    PLUGIN = ".hive/marketplaces/claude/plugins/aigent-hive"
+    SKILL = f"{PLUGIN}/skills/product-update/SKILL.md"
+    UPDATE = DamagedUserProjectionRecordHeals.UPDATE
+    INSTALL = DamagedUserProjectionRecordHeals.INSTALL
+
+    def test_every_blocked_place_is_cleared(self) -> None:
+        cases = [
+            ("folder", self.SKILL, self.UPDATE),
+            ("folder", f"{self.PLUGIN}/.claude-plugin/plugin.json", self.INSTALL),
+            ("folder", ".hive/marketplaces/claude/.claude-plugin/marketplace.json", self.UPDATE),
+            ("file", f"{self.PLUGIN}/skills", self.UPDATE),
+            ("file", ".hive/marketplaces/claude", self.INSTALL),
+            ("file", ".hive/marketplaces", self.UPDATE),
+        ]
+        root = self.installed_root("plugin-folder")
+        marketplaces = root / ".hive/marketplaces"
+        for number, (kind, relative, command) in enumerate(cases, start=1):
+            with self.subTest(kind=kind, path=relative, command=command[0]):
+                healthy = snapshot_tree(marketplaces)
+                note = f"mine {number}".encode()
+                path = root / relative
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+                if kind == "folder":
+                    path.mkdir()
+                    (path / "note.txt").write_bytes(note)
+                else:
+                    path.write_bytes(note)
+                code, result = self.run_form(command, root, terminal=False)
+                self.assertEqual((code, result["status"]), (0, "success"), result)
+                self.assertEqual(result["data"]["plugin_folder_recovery"][0]["moved"][0]["path"], relative)
+                self.assertEqual(snapshot_tree(marketplaces), healthy)
+                kept = [file.read_bytes() for file in (root / ".hive/quarantine").rglob("*") if file.is_file()]
+                self.assertIn(note, kept)
+                code, result = self.run_form(command, root, terminal=False)
+                self.assertEqual((code, result["status"]), (0, "success"), result)
+                self.assertNotIn("plugin_folder_recovery", result.get("data") or {})
+
+
+class UnusualUserDirectiveNeverStopsTheUpdate(HistoricalHandoffRuns):
+    """OV170-344: a global directive that is not UTF-8 text, and a record of 0.7.0 or 0.9.0 that
+    no longer fits the saved settings, never stop the update."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    DIRECTIVE = DamagedUserProjectionRecordHeals.DIRECTIVE
+    UPDATE = DamagedUserProjectionRecordHeals.UPDATE
+
+    def update(self, root: Path) -> None:
+        for _ in range(2):
+            code, result = self.run_form(self.UPDATE, root, terminal=False)
+            self.assertEqual((code, result["status"]), (0, "success"), result)
+
+    def test_text_in_another_encoding(self) -> None:
+        root = self.installed_root("directive-encoding")
+        path = root / self.DIRECTIVE
+        original = path.read_bytes()
+        mine = original + b"- my own rule\n"
+        cases = {
+            "a line in another encoding": (original + b"- \xb3\xbb\xb0\xa1\n",) * 2,
+            "UTF-16": (b"\xff\xfe" + mine.decode("utf-8").encode("utf-16-le"), mine),
+            "binary": (b"{{{ damaged \x00\xff", original),
+        }
+        for name, (stored, expected) in cases.items():
+            with self.subTest(name):
+                path.write_bytes(stored)
+                self.update(root)
+                self.assertEqual(path.read_bytes(), expected)
+                if stored != expected:
+                    copies = [copy.read_bytes() for copy in
+                              (root / "hive-backups").glob(f"*/files/{self.DIRECTIVE}")]
+                    self.assertIn(stored, copies)
+
+    def test_a_record_of_an_old_release_that_does_not_fit_the_settings(self) -> None:
+        root = self.installed_root("older-record")
+        path, record = root / self.DIRECTIVE, root / USER_PROJECTION
+        current = path.read_bytes()
+        older = current + b"- An earlier Hive rule that this release replaced.\n"
+        for version in ("0.7.0", "0.9.0"):
+            for note in (b"", b"\nMy own note stays.\n"):
+                with self.subTest(version=version, edited=bool(note)):
+                    entries = json.loads(record.read_bytes())["entries"]
+                    for entry in entries:
+                        if entry["path"] == self.DIRECTIVE:
+                            entry["digest"] = "sha256:" + hashlib.sha256(older).hexdigest()
+                    record.write_text(json.dumps({
+                        "schema_version": 1, "product_version": version,
+                        "setup_digest": "sha256:" + "0" * 64, "entries": entries}), encoding="utf-8")
+                    path.write_bytes(older + note)
+                    self.update(root)
+                    self.assertEqual(json.loads(record.read_bytes())["schema_version"], 2)
+                    # An unchanged file is Hive's and gets the new text; an edited one stays.
+                    self.assertEqual(path.read_bytes(), older + note if note else current)
 
 
 class InterruptedInstallFinishes(HistoricalHandoffRuns):
