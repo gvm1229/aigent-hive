@@ -10,6 +10,7 @@
 | [Test lanes](test-lanes.md) | Python test 대장·lane·fixture 경계 |
 | [CI 구성과 속도](ci-pipeline.md) | 변경 분류·병합 관문·캐시·실행기 미할당 재실행 |
 | [여러 컴퓨터에서 쓰기](multiple-computers.md) · [English](multiple-computers.en.md) | 클라우드 연결, 컴퓨터 추가·차단, 설정 맞추기, 무료 한도 |
+| [0.17.0에서 사람이 직접 할 확인](0.17.0-person-checks.md) | 정식판 전 실제 앱·맥·Discord 확인 순서(유지관리자용) |
 | [선택형 의미 검색](vector-search.md) | FTS·벡터 선택, 동의·생성·조회·복구 |
 | [프로젝트 목록과 카드](project-catalog.md) | `hive project register`·`list`, 카드, 되돌리기 주의 |
 | [Branching](branching-rules.md) | `develop`·`main` integration |

@@ -12,7 +12,7 @@ outputs and decides nothing itself:
 - selection: "all" or "quick".
 - quick: "true" when the fast checks replace the complete run. compile: "true" when they
   also compile the Rust workspace.
-- conformance, windows, rust, unit: the job matrix of each test job, [] when it is left out.
+- conformance, windows, macos, rust, unit: the job matrix of each test job, [] when it is left out.
 - rust_packages, unit_packages: the Cargo package arguments of the two Rust jobs.
 - copier, smoke, transfer: "true" or "false".
 
@@ -59,15 +59,19 @@ PLATFORM_TEST_MODULES = frozenset({
     "tests/conformance/contracts/test_update_interaction.py",
     "tests/conformance/contracts/test_upgrade_contract.py",
     "tests/conformance/contracts/test_static_contracts.py",
+    # Only the macOS job runs it.
+    "tests/conformance/release/test_skill_delivery_acceptance.py",
     # Imported by test_upgrade_contract for its fake Codex host.
     "tests/conformance/integration/test_real_old_install.py",
 })
 
 # Scripts that the Windows or macOS jobs run or import.
 PLATFORM_SCRIPTS = frozenset({
+    "scripts/mac-local-checks.py",
     "scripts/qualify-interactive-cli.py",
     "scripts/qualify-knowledge-transfer.py",
     "scripts/qualify-project-predecessors.py",
+    "scripts/qualify-skill-delivery-public-test.py",
     "scripts/sync-upstream.py",
     "scripts/test-artifacts.py",
     "scripts/test-lanes.py",
@@ -97,7 +101,6 @@ LINUX_ONLY_SCRIPT_PATTERNS = (
     "scripts/evaluate-*.py",
     "scripts/extract-release-bundle.py",
     "scripts/generate-*.py",
-    "scripts/mac-local-checks.py",
     "scripts/human-documentation-style-allowlist.json",
     "scripts/make-*.py",
     "scripts/measure-*.py",
@@ -119,7 +122,7 @@ LINUX_ONLY_FILES = frozenset({"REUSE.toml", "LICENSE", ".gitignore", "tests/vali
 
 # These paths decide how every test runs, so related tests alone do not prove a change to one of them.
 RUN_EVERYTHING = (
-    ".github/*", "scripts/ci/*", "scripts/test-lanes.py", "scripts/test-artifacts.py",
+    ".github/*", "scripts/ci/*", "scripts/mac-local-checks.py", "scripts/test-lanes.py", "scripts/test-artifacts.py",
     "scripts/test_artifacts.py", "scripts/test_artifacts_checks.py", "scripts/__init__.py",
     "tests/__init__.py", "tests/conformance/__init__.py", "tests/conformance/*/__init__.py",
     "tests/conformance/support/*", "requirements-conformance.txt",
@@ -128,7 +131,7 @@ RUN_EVERYTHING = (
 )
 
 # The complete job matrices. test_ci_pipeline.py proves that they hold every test exactly once.
-# A complete run starts 20 jobs at once, the limit of a free GitHub account.
+# A free GitHub account runs 20 jobs at once, 5 of them on macOS.
 FULL_CONFORMANCE = [
     {"name": f"{lane} · {shard}/{total}", "select": f"--lane {lane}", "shard": f"{shard}/{total}",
      "jobs": jobs, "build": True, "terminals": lane == "integration" and shard == 1}
@@ -152,6 +155,14 @@ WINDOWS_MODULES = (
     "tests.conformance.contracts.test_legacy_bridge_transport",
     "tests.conformance.contracts.test_update_interaction",
 )
+# The steps of scripts/mac-local-checks.py that each macOS job runs. `shard` divides only the Rust
+# unit tests. The steps `update-bridge` and `workspace-folders` repeat a part of `unit-tests`.
+MACOS_CHECKS = [
+    {"checks": "clippy build-cli contracts", "shard": "1/1"},
+    {"checks": "unit-tests", "shard": "1/3"},
+    {"checks": "unit-tests", "shard": "2/3"},
+    {"checks": "unit-tests", "shard": "3/3"},
+]
 # The packages of the Windows unit test job.
 UNIT_PACKAGES = ("hive-core", "hive-render", "hive-update", "hive-cli")
 # A link to every file or to one of these whole folders selects its test, but it does not prove
@@ -233,6 +244,7 @@ def full_plan() -> dict:
         "selection": "all", "quick": False, "compile": False,
         "conformance": FULL_CONFORMANCE,
         "windows": [{"shard": shard, "modules": " ".join(WINDOWS_MODULES)} for shard in shards(WINDOWS_SHARDS)],
+        "macos": MACOS_CHECKS,
         "rust": shards(2), "rust_packages": "--workspace",
         "unit": shards(3), "unit_packages": cargo_packages(UNIT_PACKAGES),
         "copier": True, "smoke": True, "transfer": True,
@@ -244,7 +256,7 @@ def quick_plan(paths: list[str], compiled: frozenset[str]) -> dict:
     return {
         "selection": "quick", "quick": True,
         "compile": any(matches(path, COMPILE_INPUTS) or path in compiled for path in paths),
-        "conformance": [], "windows": [], "rust": [], "rust_packages": "", "unit": [], "unit_packages": "",
+        "conformance": [], "windows": [], "macos": [], "rust": [], "rust_packages": "", "unit": [], "unit_packages": "",
         "copier": False, "smoke": False, "transfer": False,
     }
 
@@ -343,7 +355,8 @@ def changed_paths(base: str, head: str) -> list[str]:
     return [line for line in output.splitlines() if line]
 
 
-OUTPUTS = ("scope", "platform", "selection", "quick", "compile", "conformance", "windows", "rust", "rust_packages",
+OUTPUTS = ("scope", "platform", "selection", "quick", "compile", "conformance", "windows", "macos", "rust",
+           "rust_packages",
            "unit", "unit_packages", "copier", "smoke", "transfer")
 
 
