@@ -155,6 +155,7 @@ current catalog.
 | [한국어 언어 core 공개 시험 수용](research/korean-language-core-0.10-acceptance-2026-08-24.md) | 공개 npm 3개 운영체제·blind A/B·pack rollback 근거 |
 | [v0.9 capability inventory](research/v0.9-omx-omc-capability-inventory.md) | OMX·OMC·Hive `adopt|merge|exclude` 근거표 |
 | [Discord·Notion host integration](research/discord-notion-host-integrations.md) | Host plugin·MCP·outbound 알림 경계 |
+| [Discord 서버 템플릿](research/discord-server-template-2026-12-26.md) | 템플릿의 복사 범위·봇 권한·재사용할 코드. [설계](plans/discord-server-template-design.md)·[0.17.1 계획](plans/backlog/0.17.1-discord-server-template.md) |
 
 ## Facts
 
