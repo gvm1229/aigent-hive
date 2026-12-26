@@ -24,6 +24,7 @@ use cap_primitives::fs::FollowSymlinks;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use hive_core::held_lock::open_shared_file;
+use hive_core::review_permit::{PermitUse, PERMIT_FOLDER};
 use hive_core::slot_ledger::{
     auto_admission, check_field, classify_slot, classify_unowned, done_file_name,
     generation_folder, parse_generation_folder, parse_slot_folder, records_to_trim, slot_folder,
@@ -50,6 +51,9 @@ mod branch;
 
 #[path = "slot_dashboard.rs"]
 mod dashboard;
+
+#[path = "slot_permit.rs"]
+pub(crate) mod permit;
 
 #[path = "slot_start.rs"]
 pub(crate) mod start;
@@ -87,6 +91,7 @@ enum Action {
     Update,
     Release,
     Watch,
+    Permit,
 }
 
 impl Action {
@@ -100,6 +105,7 @@ impl Action {
             Self::Update => "SlotUpdate",
             Self::Release => "SlotRelease",
             Self::Watch => "SlotWatch",
+            Self::Permit => "SlotPermit",
         }
     }
 }
@@ -125,6 +131,10 @@ struct Arguments {
     slot: Option<u8>,
     size: Option<TaskSize>,
     difficulty: Option<String>,
+    purpose: Option<String>,
+    product_version: Option<String>,
+    approval: Option<String>,
+    review_permit: Option<String>,
     retry: bool,
     hard: bool,
     previous_owner_ended: bool,
@@ -177,9 +187,10 @@ fn parse_action(value: Option<&str>) -> Result<Action, String> {
         Some("update") => Action::Update,
         Some("release") => Action::Release,
         Some("watch") => Action::Watch,
+        Some("permit") => Action::Permit,
         _ => {
             return Err(
-                "session slot requires status, takeover, claim, confirm-launch, verify, update, release, or watch"
+                "session slot requires status, takeover, claim, confirm-launch, verify, update, release, watch, or permit"
                     .to_owned(),
             )
         }
@@ -214,6 +225,8 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--size",
             "--difficulty",
             "--hard",
+            "--review-permit",
+            "--product-version",
             "--output",
         ],
         Action::ConfirmLaunch => &["--target", "--ticket", "--worker", "--output"],
@@ -253,6 +266,18 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--generation",
             "--user-root",
             "--once",
+            "--output",
+        ],
+        Action::Permit => &[
+            "--target",
+            "--host",
+            "--session-id",
+            "--process-id",
+            "--generation",
+            "--purpose",
+            "--product-version",
+            "--approval",
+            "--user-root",
             "--output",
         ],
     }
@@ -358,6 +383,14 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
                     .then(|| value.clone())
                     .ok_or_else(|| "--difficulty must be standard, light or trivial".to_owned())?,
             )?,
+            "--purpose" => set(&mut parsed.purpose, option, field("--purpose", value)?)?,
+            "--product-version" => set(
+                &mut parsed.product_version,
+                option,
+                permit::stable_version(value)?,
+            )?,
+            "--approval" => set(&mut parsed.approval, option, field("--approval", value)?)?,
+            "--review-permit" => set(&mut parsed.review_permit, option, value.clone())?,
             "--pull-request" => set(
                 &mut parsed.pull_request,
                 option,
@@ -424,8 +457,9 @@ fn require(action: Action, parsed: &Arguments) -> Result<(), String> {
             if parsed.model.is_none() {
                 return missing("--model");
             }
-            Ok(())
+            permit::claim_options(parsed)
         }
+        Action::Permit => identity(true).and_then(|()| permit::required(parsed)),
         Action::ConfirmLaunch | Action::Verify | Action::Update => {
             if parsed.ticket.is_none() {
                 return missing("--ticket");
@@ -521,6 +555,7 @@ fn branch_name(value: &str) -> Result<String, String> {
 // ---- Where the record lives ----
 
 /// The checkout that holds the shared record and, in a Git repository, its common Git folder.
+#[derive(Debug, Eq, PartialEq)]
 pub(super) struct Checkout {
     /// The target folder as an absolute path.
     pub(super) target: PathBuf,
@@ -1291,7 +1326,9 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
 fn command_generation(action: Action, arguments: &Arguments) -> Option<u32> {
     match action {
         Action::Status | Action::Takeover | Action::Watch => None,
-        Action::Claim | Action::Release if arguments.ticket.is_none() => arguments.generation,
+        Action::Claim | Action::Release | Action::Permit if arguments.ticket.is_none() => {
+            arguments.generation
+        }
         _ => arguments
             .ticket
             .as_deref()
@@ -1315,6 +1352,7 @@ fn act(
         Action::Release if arguments.task.is_some() => release_as_owner(record, arguments),
         Action::Release if arguments.slot.is_some() => release_orphan(record, arguments),
         Action::Release => with_ticket(record, action, arguments),
+        Action::Permit => permit::grant(record, arguments),
         Action::Watch => Err("the watch runs without the record lock".to_owned()),
     }
 }
@@ -1411,6 +1449,14 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         "generation {generation} ({generation_state}); {} of {capacity} slots held",
         data["occupied"]
     );
+    // Only a record that ever held a permit shows them (OV170-343).
+    let permits = permit::listed(record.root, generation, record.now);
+    if !permits.is_empty() {
+        if permits.iter().any(|permit| permit["state"] == "open") {
+            message.push_str("; one tier 1 review permit is open");
+        }
+        data["review_permits"] = json!(permits);
+    }
     if let Some(task_id) = &arguments.task {
         let (state, late, outcome) = match record.find_task(task_id)? {
             TaskRecord::Reserved(task) => ("reserved", false, Some(task.state.as_str())),
@@ -1604,20 +1650,24 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
     ))
 }
 
-fn new_ticket(generation: u32, slot: u8) -> Result<String, String> {
+/// 32 random hex digits.
+fn nonce() -> Result<String, String> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|error| format!("cannot draw a ticket: {error}"))?;
-    let nonce = nonce
+    Ok(nonce
         .iter()
         .fold(String::with_capacity(32), |mut text, byte| {
             use std::fmt::Write as _;
             let _ = write!(text, "{byte:02x}");
             text
-        });
+        }))
+}
+
+fn new_ticket(generation: u32, slot: u8) -> Result<String, String> {
     Ok(Ticket {
         generation,
         slot,
-        nonce,
+        nonce: nonce()?,
     }
     .render())
 }
@@ -1681,9 +1731,17 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         difficulty: arguments.difficulty.as_deref(),
         now: record.now,
     };
-    // Checked before anything is reserved or spent.
+    // Checked before anything is reserved or spent. Only a review permit lets a tier 1 model
+    // through, and the claim spends it together with the reservation (OV170-343).
+    let mut review = None;
     if let Some(refusal) = choice.top_tier() {
-        return Ok(refusal);
+        let Some(presented) = permit::presented(arguments) else {
+            return Ok(refusal);
+        };
+        match permit::check(record.root, &presented, generation, record.now) {
+            Ok(permit) => review = Some(permit),
+            Err(problem) => return Ok(permit::refused_answer(Action::Claim, &problem)),
+        }
     }
     let attempt = match record.find_task(task_id)? {
         TaskRecord::Reserved(_) => {
@@ -1948,6 +2006,30 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         .create_dir(&folder)
         .map_err(|error| format!("cannot reserve {folder}: {error}"))?;
     let ticket = new_ticket(generation, slot)?;
+    let mut spent_review = None;
+    if let Some(review) = &review {
+        let used = PermitUse {
+            schema_version: 1,
+            id: review.id.clone(),
+            gate: permit::CLAIM.to_owned(),
+            host: host.to_owned(),
+            session_id: session_id.to_owned(),
+            model: arguments.model.clone().unwrap_or_default(),
+            used_at_unix_seconds: record.now,
+            task_id: Some(task_id.to_owned()),
+            ticket_digest: Some(ticket_digest(&ticket)),
+        };
+        match permit::spend_on_claim(record.root, &used) {
+            Ok(name) => spent_review = Some(name),
+            Err(problem) => {
+                let _ = record.slots.remove_dir(&folder);
+                return Ok(with_end(
+                    permit::refused_answer(Action::Claim, &problem),
+                    ended.as_ref(),
+                ));
+            }
+        }
+    }
     let task = SlotTask {
         schema_version: 1,
         task_id: task_id.to_owned(),
@@ -1979,6 +2061,11 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     }
     let path = format!("{}/{SLOTS}/{folder}/{TASK_FILE}", record.checkout.ledger());
     let mut changed = vec![path.clone()];
+    changed.extend(
+        spent_review
+            .iter()
+            .map(|name| format!("{}/{PERMIT_FOLDER}/{name}", record.checkout.ledger())),
+    );
     if let Some((switch, _)) = &switch {
         changed.extend(super::overclock::note_peak(
             record,
@@ -2023,6 +2110,11 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         locator: path,
         digest: sha256_digest(&render(&task)?),
     });
+    if let Some(review) = &review {
+        answer.data.get_or_insert_with(|| json!({}))["review_permit"] = json!({
+            "id": review.id, "product_version": review.product_version, "state": "used",
+        });
+    }
     if let Some(label) = &spent.report_label {
         answer.message = format!(
             "{label}: {}; every report of this work shows \"{label}\"",

@@ -34,7 +34,9 @@ pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
 mod unmeasured;
 mod user_reading;
-pub(crate) use unmeasured::{after_setup as unmeasured_after_setup, can_relay};
+pub(crate) use unmeasured::{
+    after_setup as unmeasured_after_setup, calling_claude_session, can_relay,
+};
 #[cfg(test)]
 pub(crate) use unmeasured::{from_shell, ClaudeShell};
 

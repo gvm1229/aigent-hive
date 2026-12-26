@@ -654,7 +654,7 @@ fn an_unmeasured_claim_goes_on_with_the_label() {
     }
 }
 
-fn store_user_reading(repo: &Repo, age: u64, five_hour: f64, weekly: f64) {
+pub(in crate::session) fn store_user_reading(repo: &Repo, age: u64, five_hour: f64, weekly: f64) {
     use crate::usage_tools::reading::{write, Limit, ToolReading};
     let now = super::now();
     let stored = ToolReading::new("claude", "claude-statusline", now - age)
@@ -1094,6 +1094,7 @@ fn help_fits_eighty_columns_and_names_every_option() {
         Action::Verify,
         Action::Update,
         Action::Release,
+        Action::Permit,
     ] {
         for option in allowed(action) {
             assert!(USAGE.contains(option), "{option}");
@@ -1107,6 +1108,7 @@ fn help_fits_eighty_columns_and_names_every_option() {
         "verify",
         "update",
         "release",
+        "permit",
     ] {
         assert!(
             USAGE.contains(&format!("hive session slot {word}")),
