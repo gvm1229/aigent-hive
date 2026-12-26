@@ -80,7 +80,7 @@ function Test-HiveBinaryVersion {
         $machineOutput = (& $Path --version --output json 2>$null) -join "`n"
         $result = $null
         if ($LASTEXITCODE -eq 0) {
-            try { $result = $machineOutput | ConvertFrom-Json -ErrorAction Stop } catch { }
+            try { $result = $machineOutput | ConvertFrom-Json -ErrorAction Stop } catch { $result = $null }
         }
         if ($null -ne $result -and $result.code -ceq "hive.version") {
             return (
