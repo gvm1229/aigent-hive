@@ -23,7 +23,7 @@ ROUTER_TARGETS = (
     ".agents/directives/04-documentation-state.md",
     ".agents/directives/05-security-safety.md",
     ".agents/directives/06-session-coordination.md",
-    ".agents/directives/07-installed-usage-guard.md",
+    ".agents/directives/07-installed-usage-monitor.md",
     ".agents/directives/08-human-documentation-style.md",
 )
 
