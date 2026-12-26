@@ -352,7 +352,12 @@ fn rule_one_names_the_chosen_backup_folder_and_keeps_the_default_words() {
         default.ends_with("dot-prefixed tool settings and `~/hive-backups/` stay allowed."),
         "{default}"
     );
-    let chosen = f.home.parent().unwrap().join("Backups");
+    // A path over 64 bytes is not printed, and the temporary folder of macOS alone is longer.
+    let chosen = std::path::PathBuf::from(if cfg!(windows) {
+        r"C:\Backups"
+    } else {
+        "/Backups"
+    });
     fs::write(
         f.home.join(".hive/config/user-setup.yml"),
         format!(

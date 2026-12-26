@@ -3,13 +3,14 @@
 - Every task that needs a real computer is `local-windows` or `local-mac`, never plain "local"
   (maintainer, 2026-12-23). Track each as one GitHub issue with that label, exact steps and what it
   blocks; a task that needs both computers is two issues.
-- Everyday CI has no macOS job: GitHub is short of Apple silicon runners and jobs waited for hours.
-  Merges to `develop` need the fast checks and never wait for a Mac.
+- Never add an Apple silicon job to everyday CI: GitHub is short of those runners and jobs waited
+  for hours. The full run has one macOS job on Intel runners (`macos` in `ci.yml`, OV170-342): lint,
+  contracts and unit tests. Merges to `develop` need the fast checks and never wait for a Mac.
 - Nothing starts work on the maintainer's Mac: no self-hosted runner, schedule or trigger. The
   maintainer opens a Claude session there; that request approves the listed `local-mac` checks.
   Changing the Mac's real settings or installing there still follows [05](../05-security-safety.md).
 - Mac session: in a clean worktree at the latest `develop`, run `python3 scripts/mac-local-checks.py`
-  once; it covers every change up to that commit. Post its result table on the open `local-mac`
+  once; it covers every change up to that commit, and only it proves Apple silicon. Post its result table on the open `local-mac`
   check issue, then do the other `local-mac` issues. On a failure find the change that caused it and
   open its fix; keep the check open.
 - Checks that alter an installation refuse a personal computer. `macos-hosted-checks.yml` runs them
