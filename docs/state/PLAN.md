@@ -1,6 +1,6 @@
 # Aigent Hive 활성 계획
 
-> Revision: 530
+> Revision: 531
 > 기준일: 2026-12-26
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
@@ -25,6 +25,7 @@
 - [자율 루프 자동 재개와 이름 변경](../plans/active/0.17.0-loop-resume-rename.md): 사용량 하한 정지 뒤 초기화되면 공식 경로로 자동 재개·Discord 알림, 옛 루프 이름을 자율 루프로 바꾸고 옛 이름 호환(OV170-161에서 호환 제거)
 - [orchestrator](../plans/active/0.17.0-orchestrator-skill.md): 지휘 세션이 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](../plans/active/0.17.0-orchestrator-source.md), [서명된 모델 표](../plans/active/0.17.0-model-table.md), [사용량 모니터 auto 방식](../plans/active/0.17.0-usage-auto.md).
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
+- 정식판 조건에서 제외(유지관리자 2026-12-26): `OV170-243`, `OV170-270`, `OV170-351`만. 이유: `main` 병합 뒤에만 확인 가능. 0.17.0 정식판 뒤에 완료, 대상 버전 `0.17.1`
 - [실행 장소 규칙](../plans/overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
 ## Completion index
@@ -49,7 +50,7 @@
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152,182,233,237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153,157–164,174,183–184,187–188,191–194,197,244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
-| [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293,311,317,327,333,339,343,365` | orchestrator 규칙 보완, 정식판 직전 검토의 1회용 허가 |
+| [0.17.0-orchestrator-rules.md](../plans/active/0.17.0-orchestrator-rules.md) | `OV170-292–293,311,317,327,333,339,343,365–366` | orchestrator 규칙 보완, 정식판 직전 검토의 1회용 허가 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156,243` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173,175–181,185–186,240,245–246,249–251` | 사용량 모니터 auto 방식 |
 | [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258,329,332,334,335,368` | 사용량 모니터 전환 |
