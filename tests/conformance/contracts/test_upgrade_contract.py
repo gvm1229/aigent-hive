@@ -1323,6 +1323,99 @@ class DamagedPluginFolderHeals(HistoricalHandoffRuns):
                 self.assertNotIn("plugin_folder_recovery", result.get("data") or {})
 
 
+class UserFileWhereANewHiveFileBelongs(HistoricalHandoffRuns):
+    """OV170-357: a file, folder or parent file that the user made where this version ships a new
+    file never stops the update. The user's content is saved and Hive's file is installed."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    NEW = "skills/wrap-up/SKILL.md"
+    UPDATE = DamagedUserProjectionRecordHeals.UPDATE
+    INSTALL = ["update", "--scope", "user", "--hosts", "codex,claude", "--user-root", "{user_root}", "--apply"]
+
+    def forget(self, root: Path, host: str) -> bytes:
+        """Makes `host`'s install look like a release that did not ship the Skill yet."""
+        record = root / f".hive/install/{host}.json"
+        manifest = json.loads(record.read_bytes())
+        folder = f".hive/marketplaces/{host}/plugins/aigent-hive/skills/wrap-up/"
+        shipped = (root / folder / "SKILL.md").read_bytes()
+        entries = [entry for entry in manifest["entries"] if not entry["path"].startswith(folder)]
+        self.assertLess(len(entries), len(manifest["entries"]))
+        packaged = "".join(
+            f"{entry['path']}\0{entry['digest']}\n" for entry in entries
+            if entry["ownership"] in ("immutable-plugin-package", "host-skill-projection", "host-adapter-metadata"))
+        source = "sha256:" + hashlib.sha256(packaged.encode()).hexdigest()
+        head = "\0".join([host, manifest["product_version"], manifest["host_version_range"],
+                          manifest["guidance_path"], source]) + "\n"
+        rows = "".join("\0".join([
+            entry["path"], entry["digest"], "1" if entry["executable"] else "0",
+            "-" if entry["unix_mode"] is None else f"{entry['unix_mode']:o}", entry["ownership"]]) + "\n"
+            for entry in entries)
+        manifest.update(entries=entries, source_release_digest=source,
+                        plan_digest="sha256:" + hashlib.sha256((head + rows).encode()).hexdigest())
+        record.write_text(json.dumps(manifest), encoding="utf-8")
+        shutil.rmtree(root / folder)
+        return shipped
+
+    def test_the_update_finishes_for_one_host_and_for_every_host(self) -> None:
+        root = self.installed_root("new-file")
+        for number, hosts in enumerate((("claude",), ("codex", "claude")), start=1):
+            with self.subTest(hosts=hosts):
+                shipped, mine = {}, {}
+                for host in hosts:
+                    shipped[host] = self.forget(root, host)
+                    path = root / f".hive/marketplaces/{host}/plugins/aigent-hive/{self.NEW}"
+                    path.parent.mkdir()
+                    mine[host] = f"my own {host} notes {number}\n".encode()
+                    path.write_bytes(mine[host])
+                for _ in range(2):
+                    code, result = self.run_form(self.UPDATE, root, terminal=False)
+                    self.assertEqual((code, result["status"]), (0, "success"), result)
+                    self.assertNotIn("unverified_hosts", result["data"], result)
+                    self.assertTrue(result["data"]["help_url"].endswith("#conflict"), result)
+                    named = [file["path"] for file in result["data"]["user_edits"]["files"]]
+                    for host in hosts:
+                        relative = f".hive/marketplaces/{host}/plugins/aigent-hive/{self.NEW}"
+                        self.assertEqual((root / relative).read_bytes(), shipped[host])
+                        self.assertIn(relative, named)
+                        copies = [copy.read_bytes() for copy in (root / ".hive/backups/user-edits").iterdir()]
+                        self.assertIn(mine[host], copies)
+
+    def test_a_direct_update_says_the_same_in_text_and_json(self) -> None:
+        root = self.installed_root("new-file-direct")
+        for host in ("codex", "claude"):
+            self.forget(root, host)
+            folder = root / f".hive/marketplaces/{host}/plugins/aigent-hive/skills/wrap-up"
+            folder.mkdir()
+            (folder / "SKILL.md").write_bytes(b"mine\n")
+        command = [argument.replace("{user_root}", str(root)) for argument in self.INSTALL]
+        text = subprocess.run([str(self.hive_binary), *command], check=False, text=True, encoding="utf-8",
+                              capture_output=True, stdin=subprocess.DEVNULL, env=self.environment(root), timeout=300)
+        self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+        code, result = self.run_form([*self.INSTALL, "--output", "json"], root, terminal=False)
+        self.assertEqual(code, 0, result)
+        self.assertIn(result["data"]["help_url"], text.stdout)
+        self.assertEqual(len(result["data"]["user_edits"]["files"]), 2)
+        for file in result["data"]["user_edits"]["files"]:
+            self.assertIn(file["path"], text.stdout)
+
+    def test_a_blocked_place_of_a_new_file_is_cleared(self) -> None:
+        root = self.installed_root("new-file-blocked")
+        for kind in ("folder", "file"):
+            with self.subTest(kind=kind):
+                shipped = self.forget(root, "claude")
+                skill = root / ".hive/marketplaces/claude/plugins/aigent-hive/skills/wrap-up"
+                if kind == "folder":
+                    (skill / "SKILL.md").mkdir(parents=True)
+                    (skill / "SKILL.md/note.txt").write_bytes(b"mine")
+                else:
+                    skill.write_bytes(b"mine")
+                code, result = self.run_form(self.UPDATE, root, terminal=False)
+                self.assertEqual((code, result["status"]), (0, "success"), result)
+                self.assertNotIn("unverified_hosts", result["data"], result)
+                self.assertEqual((skill / "SKILL.md").read_bytes(), shipped)
+
+
 class UnusualUserDirectiveNeverStopsTheUpdate(HistoricalHandoffRuns):
     """OV170-344: a global directive that is not UTF-8 text, and a record of 0.7.0 or 0.9.0 that
     no longer fits the saved settings, never stop the update."""
