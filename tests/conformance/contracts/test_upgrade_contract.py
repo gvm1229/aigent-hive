@@ -1570,6 +1570,7 @@ class OverlappingProgramUpdates(HistoricalHandoffRuns):
         self.prefix = self.work_root / "prefix"
         self.prefix.mkdir()
         self.modules = self.prefix / ("node_modules" if os.name == "nt" else "lib/node_modules")
+        self.program = self.program_to_pack()
         archives = [archive for version in (self.OLD, self.NEW) for archive in self.pack(version)]
         registry = LocalRegistry(archives)
         self.addCleanup(registry.server_close)
@@ -1587,6 +1588,20 @@ class OverlappingProgramUpdates(HistoricalHandoffRuns):
         self.command = commands / ("hive.cmd" if os.name == "nt" else "hive")
         self.install_old()
 
+    def program_to_pack(self) -> Path:
+        """The program under test. Hive refuses an installed program over 128 MiB, and on Linux the
+        debugging information alone makes a source build larger."""
+        if self.hive_binary.stat().st_size <= 128 * 1024 * 1024:
+            return self.hive_binary
+        strip = shutil.which("strip")
+        if not strip:
+            self.skipTest("no strip program to make the source build small enough")
+        program = self.work_root / "stripped" / self.hive_binary.name
+        program.parent.mkdir()
+        shutil.copy2(self.hive_binary, program)
+        subprocess.run([strip, "-S", str(program)], check=True, capture_output=True)
+        return program
+
     def pack(self, version: str) -> list[Path]:
         """The two packages of one version, made from the program under test."""
         system = {"win32": "win32", "darwin": "darwin"}.get(sys.platform, "linux")
@@ -1595,7 +1610,7 @@ class OverlappingProgramUpdates(HistoricalHandoffRuns):
         common = {"version": version, "aigentHive": {"productVersion": version.split("-")[0]}}
         archives = []
         for name, extra, files in (
-            (native, {"os": [system], "cpu": [machine]}, {f"bin/{self.hive_binary.name}": self.hive_binary}),
+            (native, {"os": [system], "cpu": [machine]}, {f"bin/{self.program.name}": self.program}),
             ("aigent-hive", {"bin": {"hive": "bin/hive.cjs"}, "optionalDependencies": {native: version}},
              {"bin/hive.cjs": ROOT / "packaging/npm/bin/hive.cjs"}),
         ):
