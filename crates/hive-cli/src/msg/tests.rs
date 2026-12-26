@@ -406,7 +406,7 @@ fn msg_completion_notice_names_the_task_result_roles_and_duration() {
         &detail,
     );
     assert!(notice.contains("작업: Review the login page"));
-    assert!(notice.contains("걸린 시간: 3분 12초"));
+    assert!(notice.contains("⏱️ 걸린 시간  3분 12초"));
     assert!(notice.contains(&format!(
         "hive msg status --id {id} --target . --user-root ~"
     )));

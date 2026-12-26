@@ -143,6 +143,12 @@ pub(super) fn damage(root: &Dir, host: UserHost) -> Option<Damage> {
     record_damage(root, host)
 }
 
+/// Whether `host` was installed but has no readable record to say so: a killed install left its
+/// transaction open or its record half written (OV170-374). Reads only.
+pub(super) fn lost(root: &Dir, host: UserHost) -> bool {
+    exists(root, &transaction_journal_relative(host)) || record_damage(root, host).is_some()
+}
+
 /// The same while a journal that cannot be followed is still there.
 fn record_damage(root: &Dir, host: UserHost) -> Option<Damage> {
     let relative = record_relative(host);

@@ -664,3 +664,301 @@ fn a_refill_ends_the_go_ahead_for_its_limit() {
         relay((0, 0), step + 4);
     }
 }
+
+/// A folder that refuses what the Codex app's sandbox may refuse, until it is dropped (OV170-368).
+pub(crate) struct Refused(PathBuf);
+
+/// No new file in the folder.
+pub(crate) const NO_NEW_FILE: &[&str] = &["(WD)"];
+/// Neither a new file, nor a removed or a changed one.
+const NOTHING: &[&str] = &["(WD,DC)", "(OI)(IO)(DE,WD)"];
+
+impl Refused {
+    /// `None` where the test runs as a user no rule stops, such as root in a container.
+    pub(crate) fn new(folder: PathBuf, rights: &[&str]) -> Option<Self> {
+        fs::create_dir_all(&folder).unwrap();
+        let refused = Self(folder);
+        #[cfg(windows)]
+        for right in rights {
+            refused.icacls(&["/deny", &format!("*S-1-1-0:{right}")]);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = rights;
+            fs::set_permissions(&refused.0, fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        let probe = refused.0.join("probe");
+        if fs::write(&probe, b"").is_ok() {
+            fs::remove_file(&probe).unwrap();
+            let always_holds = cfg!(windows);
+            assert!(!always_holds, "the deny rule did not hold");
+            return None;
+        }
+        Some(refused)
+    }
+
+    #[cfg(windows)]
+    fn icacls(&self, arguments: &[&str]) {
+        let output = std::process::Command::new("icacls")
+            .arg(&self.0)
+            .args(arguments)
+            .args(["/T", "/C", "/Q"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+impl Drop for Refused {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        {
+            // The rule on the folder first, then what its files took from it.
+            let _ = std::process::Command::new("icacls")
+                .arg(&self.0)
+                .args(["/remove:d", "*S-1-1-0", "/T", "/C", "/Q"])
+                .output();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+}
+
+fn change_setup(fixture: &Fixture, change: impl FnOnce(&mut Value)) {
+    let path = fixture.user.path().join(".hive/config/user-setup.yml");
+    let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    change(&mut config);
+    fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
+}
+
+/// `hive usage authorize` or, with `permit`, `hive usage authorize consume` for `target`.
+fn command(
+    fixture: &Fixture,
+    target: &Path,
+    host: &str,
+    kind: AutomaticKind,
+    permit: Option<&str>,
+) -> ActionResult {
+    let mut words = Vec::new();
+    if let Some(permit) = permit {
+        words.extend(["consume", "--permit", permit]);
+    }
+    words.extend([
+        "--kind",
+        kind.as_str(),
+        "--task-id",
+        "work-1",
+        "--host",
+        host,
+    ]);
+    words.extend(["--session-id", SESSION, "--process-id", "1", "--target"]);
+    words.push(target.to_str().unwrap());
+    words.extend(["--user-root", fixture.user.path().to_str().unwrap()]);
+    let words: Vec<String> = words.into_iter().map(str::to_owned).collect();
+    run(&words)
+        .unwrap_or_else(|error| super::super::failure_result("AuthorizeAutomaticWork", &error))
+}
+
+/// OV170-368: on every host and for every kind, a permit that cannot be written leaves the answer
+/// as it was. In a folder that is not a Hive project the permit belongs to the user root, and the
+/// folder gets no `.hive`. The Codex value needs the Codex program, so its monitor is off here.
+#[test]
+fn an_unwritable_permit_never_stops_the_work_on_any_host() {
+    for (host, monitor) in [("claude", true), ("codex", false), ("antigravity", true)] {
+        for language in ["ko", "en"] {
+            let fixture = fixture(None);
+            change_setup(&fixture, |config| {
+                config["selected_hosts"] = json!([host]);
+                config["interface_language"] = json!(language);
+                config["usage_monitor"]["enabled"] = json!(monitor);
+            });
+            let folder = tempfile::tempdir().unwrap();
+            let permits = fixture.user.path().join(PERMITS);
+            let Some(refused) = Refused::new(permits.clone(), NO_NEW_FILE) else {
+                return;
+            };
+            let kinds: &[_] = if language == "ko" {
+                &AutomaticKind::ALL
+            } else {
+                &[AutomaticKind::Subagent]
+            };
+            for kind in kinds {
+                let answer = command(&fixture, folder.path(), host, *kind, None);
+                let context = format!("{host} {kind:?}: {}", answer.message);
+                assert_eq!(
+                    (answer.exit_code, answer.code),
+                    (0, AUTHORIZED),
+                    "{context}"
+                );
+                let data = answer.data.as_ref().unwrap();
+                assert_eq!(data["warning_code"], PERMIT_UNSAVED, "{context}");
+                assert!(data["permit"].is_null(), "{context}");
+                assert!(answer.changed_paths.is_empty(), "{context}");
+                assert!(answer
+                    .message
+                    .contains("without `hive usage authorize consume`"));
+                let line = data["warning"].as_str().unwrap();
+                assert!(answer.message.contains(line), "{context}");
+                assert!(line.contains("usage-permits"), "{context}");
+                let words = if language == "ko" {
+                    "작업은 시작할 수 있음"
+                } else {
+                    "the work may start"
+                };
+                assert!(line.contains(words), "{context}");
+            }
+            drop(refused);
+            assert_eq!(
+                permits.read_dir().unwrap().count(),
+                0,
+                "nothing left behind"
+            );
+            assert!(!folder.path().join(".hive").exists());
+        }
+    }
+}
+
+/// OV170-368: without a user setup a plain folder gets no permit, and so no `.hive` either.
+#[test]
+fn a_plain_folder_without_a_user_setup_gets_no_hive_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let user = tempfile::tempdir().unwrap();
+    let asked = AutomaticRequest {
+        target: folder.path(),
+        host: "claude",
+        session_id: SESSION,
+        process_id: 1,
+        user_root: Some(user.path()),
+        kind: AutomaticKind::Subagent,
+        task_id: "work-1",
+        run_id: None,
+        account: None,
+    };
+    let answer = authorize_automatic_dispatch(&asked, |_| Ok(()));
+    assert!(!answer.is_ok_and(|answer| answer.permit.is_some()));
+    assert!(!folder.path().join(".hive").exists());
+}
+
+/// OV170-368: a measured limit past the user's line still refuses when nothing can be written.
+#[test]
+fn an_unwritable_permit_never_turns_a_refusal_into_a_start() {
+    let fixture = fixture(None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 80.0, 120), ("weekly", 10_080, 20.0, 120)],
+    );
+    let Some(_refused) = Refused::new(fixture.project.path().join(PERMITS), NO_NEW_FILE) else {
+        return;
+    };
+    for kind in AutomaticKind::ALL {
+        let answer = command(&fixture, fixture.project.path(), "claude", kind, None);
+        assert_eq!(answer.exit_code, 3, "{kind:?}: {}", answer.message);
+        assert_eq!(answer.code, "hive.usage-auto-weekly-floor", "{kind:?}");
+    }
+}
+
+/// OV170-368: a permit that is only in memory keeps its rules: one start, and not after a changed
+/// policy.
+#[test]
+fn an_unsaved_permit_starts_one_piece_of_work() {
+    let fixture = fixture(None);
+    capture(fixture.project.path(), HEALTHY);
+    let Some(_refused) = Refused::new(fixture.project.path().join(PERMITS), NO_NEW_FILE) else {
+        return;
+    };
+    let answer = authorize(&fixture, AutomaticKind::Slot, "work-1").unwrap();
+    assert!(answer.permit.as_ref().unwrap().unsaved.is_some());
+    assert_eq!(answer.spend().unwrap().state, "consumed");
+    assert!(answer.unsaved_warning().is_some());
+    let again = answer.spend().err().unwrap();
+    assert_eq!(refusal_parts(&again).unwrap().0, PERMIT_USED);
+
+    let mut old = authorize(&fixture, AutomaticKind::Slot, "work-1").unwrap();
+    old.permit.as_mut().unwrap().expires_at_unix_seconds = now() - 1;
+    let expired = old.spend().err().unwrap();
+    assert_eq!(refusal_parts(&expired).unwrap().0, PERMIT_EXPIRED);
+
+    let changed = authorize(&fixture, AutomaticKind::Slot, "work-1").unwrap();
+    set_stop_percent(&fixture, 25);
+    assert!(changed.spend().is_err());
+}
+
+/// OV170-368: a permit that was written but cannot be marked as spent. Where it can be removed it
+/// is gone; where nothing can change, the work starts with a warning and the same answer still
+/// starts one piece of work only.
+#[test]
+fn a_permit_that_cannot_be_marked_as_spent_still_starts_its_work() {
+    let fixture = fixture(None);
+    capture(fixture.project.path(), HEALTHY);
+    let folder = fixture.project.path().join(PERMITS);
+    let answer = authorize(&fixture, AutomaticKind::Slot, "work-1").unwrap();
+    let id = answer.permit.as_ref().unwrap().permit_id.clone();
+    let consume = || {
+        command(
+            &fixture,
+            fixture.project.path(),
+            "claude",
+            AutomaticKind::Slot,
+            Some(&id),
+        )
+    };
+    {
+        let Some(_refused) = Refused::new(folder.clone(), NOTHING) else {
+            return;
+        };
+        let spent = consume();
+        assert_eq!(
+            (spent.exit_code, spent.code),
+            (0, CONSUMED),
+            "{}",
+            spent.message
+        );
+        let data = spent.data.as_ref().unwrap();
+        assert_eq!(data["warning_code"], PERMIT_UNSAVED, "{}", spent.message);
+        assert_eq!(spent.changed_paths.len(), 0);
+        assert!(answer.spend().unwrap().unsaved.is_some());
+        assert!(answer.unsaved_warning().is_some());
+        let again = answer.spend().err().unwrap();
+        assert_eq!(refusal_parts(&again).unwrap().0, PERMIT_USED);
+    }
+    #[cfg(windows)]
+    {
+        let _refused = Refused::new(folder, NO_NEW_FILE).unwrap();
+        let spent = consume();
+        assert_eq!(spent.code, CONSUMED, "{}", spent.message);
+        assert!(spent.data.as_ref().unwrap()["warning_code"].is_null());
+        assert_eq!(permits(&fixture), 0, "the permit is gone");
+        assert_eq!(consume().code, PERMIT_UNKNOWN);
+    }
+}
+
+/// OV170-368: a folder that refuses hard links but allows a rename keeps every permit rule. The
+/// error of the old way is the one the Codex app showed.
+#[cfg(windows)]
+#[test]
+fn a_folder_without_hard_links_still_keeps_the_permit() {
+    let fixture = fixture(None);
+    capture(fixture.project.path(), HEALTHY);
+    let folder = fixture.project.path().join(PERMITS);
+    fs::create_dir_all(&folder).unwrap();
+    let refused = Refused(folder.clone());
+    refused.icacls(&["/deny", "*S-1-1-0:(OI)(IO)(WA)"]);
+    fs::write(folder.join("probe"), b"").unwrap();
+    let linked = fs::hard_link(folder.join("probe"), folder.join("link"));
+    assert_eq!(linked.unwrap_err().raw_os_error(), Some(5));
+    fs::remove_file(folder.join("probe")).unwrap();
+
+    let answer = authorize(&fixture, AutomaticKind::Slot, "work-1").unwrap();
+    assert_eq!(answer.permit.as_ref().unwrap().unsaved, None);
+    assert_eq!(permits(&fixture), 1, "one record and no temporary copy");
+    assert_eq!(answer.spend().unwrap().unsaved, None);
+    let id = &answer.permit.as_ref().unwrap().permit_id;
+    let user = fixture.user.path().to_path_buf();
+    let own = owner(&fixture, &user, AutomaticKind::Slot, "work-1", SESSION, 1);
+    let again = consume_automatic_permit(&own, id).unwrap_err();
+    assert_eq!(refusal_parts(&again).unwrap().0, PERMIT_USED);
+}

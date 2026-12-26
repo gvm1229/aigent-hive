@@ -22,6 +22,8 @@
 //! - A drive under the work folder or the user root with less free space than 10% of its size
 //!   refuses new automatic work (`hive.disk-floor`), and so does a failed measurement
 //!   (`hive.disk-unmeasured`, OV170-188). Usage choices never pass this floor.
+//! - A permit that cannot be written changes no answer (OV170-368): work the check lets start
+//!   starts, and the result says so ([`PERMIT_UNSAVED`]).
 
 use super::{
     auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception, held,
@@ -36,6 +38,7 @@ use hive_core::sha256_digest;
 use hive_core::usage_policy::relay::MeasurementTrust;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -60,6 +63,8 @@ pub(crate) const PERMIT_USED: &str = "hive.usage-permit-used";
 pub(crate) const PERMIT_EXPIRED: &str = "hive.usage-permit-expired";
 pub(crate) const PERMIT_MISMATCH: &str = "hive.usage-permit-mismatch";
 pub(crate) const PERMIT_POLICY_CHANGED: &str = "hive.usage-permit-policy-changed";
+/// A warning, never a refusal: the permit, or the note that it is spent, could not be written.
+pub(crate) const PERMIT_UNSAVED: &str = "hive.usage-permit-unsaved";
 
 /// The kind of automatic work, named by the command that starts it, never by a model's label.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,6 +165,9 @@ pub(crate) struct PermitRecord {
     /// (OV170-173) or no usable measurement exists (OV170-329); every report of the work shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) report_label: Option<String>,
+    /// Why this state of the permit is not on disk, in the user's words; never stored.
+    #[serde(skip)]
+    pub(crate) unsaved: Option<String>,
 }
 
 /// The answer of [`authorize_automatic_dispatch`]: the usage check and, when it passed, the
@@ -168,6 +176,9 @@ pub(crate) struct AutomaticAuthorization {
     pub(crate) preflight: DispatchPreflight,
     pub(crate) permit: Option<PermitRecord>,
     owner: PermitOwner,
+    /// Spent through this answer: the only guard for a permit that is not on disk.
+    spent: Cell<bool>,
+    unsaved: RefCell<Option<String>>,
 }
 
 impl AutomaticAuthorization {
@@ -177,12 +188,89 @@ impl AutomaticAuthorization {
             AdapterError::Safety("blocked preflight cannot authorize dispatch".to_owned())
         })?;
         verify_dispatch_preflight(&self.preflight)?;
-        consume_at(&self.owner.as_use(), &permit.permit_id, now_millis()?)
+        if self.spent.get() {
+            return Err(already_used());
+        }
+        let now = now_millis()?;
+        let spent = if permit.unsaved.is_some() {
+            still_valid(permit, now / 1000)?;
+            permit.clone().consumed(now / 1000)
+        } else {
+            consume_at(&self.owner.as_use(), &permit.permit_id, now)?
+        };
+        self.spent.set(true);
+        self.unsaved.replace(spent.unsaved.clone());
+        Ok(spent)
+    }
+
+    /// The warning of a spent permit that could not be written, for [`warn_unsaved`]; `None` once
+    /// taken.
+    pub(crate) fn unsaved_warning(&self) -> Option<String> {
+        self.unsaved.take()
     }
 
     /// The one notice for work that starts where nothing can measure; `None` once shown.
     pub(crate) fn unmeasured_notice(&self) -> Option<String> {
         unmeasured::start_notice(self.owner.user_root.as_deref(), &self.preflight.result)
+    }
+}
+
+/// Add the warning that a permit could not be written to the result of the work it let start.
+pub(crate) fn warn_unsaved(message: &mut String, data: &mut Value, line: &str) {
+    message.push('\n');
+    message.push_str(line);
+    data["warning_code"] = json!(PERMIT_UNSAVED);
+    data["warning"] = json!(line);
+}
+
+impl PermitRecord {
+    fn consumed(mut self, now: u64) -> Self {
+        "consumed".clone_into(&mut self.state);
+        self.consumed_at_unix_seconds = Some(now);
+        self
+    }
+}
+
+fn already_used() -> AdapterError {
+    refusal(
+        PERMIT_USED,
+        "this permit was already used; a permit starts one piece of work only",
+    )
+}
+
+fn still_valid(record: &PermitRecord, now: u64) -> Result<(), AdapterError> {
+    if now > record.expires_at_unix_seconds {
+        return Err(refusal(
+            PERMIT_EXPIRED,
+            format!("the permit expired {PERMIT_SECONDS} seconds after it was issued; check again"),
+        ));
+    }
+    Ok(())
+}
+
+/// What the user reads when `path` could not be written, and what is lost by it.
+fn unsaved_line(
+    user_root: Option<&Path>,
+    target: &PinnedTarget,
+    path: &Path,
+    error: &AdapterError,
+    spending: bool,
+) -> String {
+    let path = target.requested_path().join(path);
+    let (path, error) = (path.display(), error.message());
+    match (unmeasured::speaks_korean(user_root), spending) {
+        (true, false) => format!(
+            "사용량 허가 표를 저장하지 못했지만 작업은 시작할 수 있음. 나중 검사와 훅은 이 표를 볼 수 없음. 파일: {path} (원인: {error})"
+        ),
+        (true, true) => format!(
+            "허가 표를 썼다는 기록을 저장하지 못했지만 작업은 시작할 수 있음. 표가 만료될 때까지 최대 {PERMIT_SECONDS}초 동안 나중 검사에는 쓰지 않은 표로 보임. 파일: {path} (원인: {error})"
+        ),
+        (false, false) => format!(
+            "The usage permit could not be saved, but the work may start. Later checks and hooks cannot see this permit. File: {path} (cause: {error})"
+        ),
+        (false, true) => format!(
+            "The note that this permit is spent could not be saved, but the work may start. For up to {PERMIT_SECONDS} seconds, until it expires, later checks see the permit as unused. File: {path} (cause: {error})"
+        ),
     }
 }
 
@@ -291,6 +379,8 @@ pub(crate) fn authorize_automatic_dispatch(
         preflight: judged.preflight,
         permit,
         owner: judged.owner,
+        spent: Cell::new(false),
+        unsaved: RefCell::new(None),
     })
 }
 
@@ -720,7 +810,8 @@ fn permit_path(permit_id: &str) -> Result<PathBuf, AdapterError> {
     Ok(Path::new(PERMITS).join(format!("{hex}.json")))
 }
 
-/// Issue the permit. `waiver` is what let it pass a refusal.
+/// Issue the permit. `waiver` is what let it pass a refusal. The check has already answered, so a
+/// permit that cannot be written is still given, with the reason in `unsaved` (OV170-368).
 fn issue(
     request: &AutomaticRequest<'_>,
     preflight: &DispatchPreflight,
@@ -761,7 +852,7 @@ fn issue(
         .to_string()
         .as_bytes(),
     );
-    let record = PermitRecord {
+    let mut record = PermitRecord {
         schema_version: 1,
         permit_id,
         kind: request.kind.as_str().to_owned(),
@@ -797,21 +888,34 @@ fn issue(
             .and_then(|waiver| waiver.label)
             .or_else(|| unconfirmed.then(|| unmeasured::label(request.user_root)))
             .map(str::to_owned),
+        unsaved: None,
     };
     let target = permit_runtime(request.target, request.user_root)?;
-    prune(&target, issued / 1000);
     let path = permit_path(&record.permit_id)?;
     let bytes =
         serde_json::to_vec(&record).map_err(|error| AdapterError::Internal(error.to_string()))?;
-    if !target.publish_runtime(&path, &FileSnapshot::Missing, &bytes)? {
-        return Err(AdapterError::Conflict(
-            "a permit with the same ID already exists".to_owned(),
-        ));
+    match target.publish_runtime(&path, &FileSnapshot::Missing, &bytes) {
+        Ok(true) => prune(&target, issued / 1000),
+        Ok(false) => {
+            return Err(AdapterError::Conflict(
+                "a permit with the same ID already exists".to_owned(),
+            ))
+        }
+        Err(error) => {
+            record.unsaved = Some(unsaved_line(
+                request.user_root,
+                &target,
+                &path,
+                &error,
+                false,
+            ));
+        }
     }
     Ok(record)
 }
 
-/// Remove permits that expired more than an hour ago. Best effort: a failure keeps the files.
+/// Remove permits that expired long ago. Best effort: the first failure ends it, because a folder
+/// that refuses one removal makes every other one wait too.
 fn prune(target: &PinnedTarget, now: u64) {
     let Ok(entries) = target.requested_path().join(PERMITS).read_dir() else {
         return;
@@ -826,12 +930,16 @@ fn prune(target: &PinnedTarget, now: u64) {
         let Ok(record) = serde_json::from_slice::<PermitRecord>(&bytes) else {
             continue;
         };
-        if record
+        let expired = record
             .expires_at_unix_seconds
             .saturating_add(PRUNE_AFTER_SECONDS)
-            < now
+            < now;
+        if expired
+            && target
+                .remove_runtime(&relative, &FileSnapshot::File(bytes))
+                .is_err()
         {
-            let _ = target.remove_runtime(&relative, &FileSnapshot::File(bytes));
+            return;
         }
     }
 }
@@ -855,16 +963,13 @@ pub(super) fn consume_at(
     let bytes = target
         .read_optional(&path, MAX_PERMIT_BYTES)?
         .ok_or_else(|| refusal(PERMIT_UNKNOWN, "no permit with this ID was issued here"))?;
-    let mut record: PermitRecord = serde_json::from_slice(&bytes)
+    let record: PermitRecord = serde_json::from_slice(&bytes)
         .map_err(|_| refusal(PERMIT_UNKNOWN, "the permit record is damaged"))?;
     if record.schema_version != 1 || record.permit_id != permit_id {
         return Err(refusal(PERMIT_UNKNOWN, "the permit record is damaged"));
     }
     if record.state != "issued" {
-        return Err(refusal(
-            PERMIT_USED,
-            "this permit was already used; a permit starts one piece of work only",
-        ));
+        return Err(already_used());
     }
     if record.kind != owner.kind.as_str()
         || record.task_id_digest != sha256_digest(owner.task_id.as_bytes())
@@ -879,12 +984,7 @@ pub(super) fn consume_at(
         ));
     }
     let now = now_millis / 1000;
-    if now > record.expires_at_unix_seconds {
-        return Err(refusal(
-            PERMIT_EXPIRED,
-            format!("the permit expired {PERMIT_SECONDS} seconds after it was issued; check again"),
-        ));
-    }
+    still_valid(&record, now)?;
     // The policy is the target's own, wherever its permits are kept (OV170-235).
     let config = read_effective_config(
         &PinnedTarget::open_usage(owner.target)?,
@@ -896,17 +996,33 @@ pub(super) fn consume_at(
             "{PERMIT_POLICY_CHANGED}: the usage policy changed after the permit was issued; check again"
         )));
     }
-    "consumed".clone_into(&mut record.state);
-    record.consumed_at_unix_seconds = Some(now);
+    let mut record = record.consumed(now);
     let updated =
         serde_json::to_vec(&record).map_err(|error| AdapterError::Internal(error.to_string()))?;
-    match target.publish_runtime(&path, &FileSnapshot::File(bytes), &updated) {
-        Ok(true) => Ok(record),
-        Ok(false) | Err(AdapterError::Conflict(_)) => Err(refusal(
+    let issued = FileSnapshot::File(bytes);
+    let used = || {
+        refusal(
             PERMIT_USED,
             "this permit was used by another process at the same moment",
-        )),
-        Err(other) => Err(other),
+        )
+    };
+    match target.publish_runtime(&path, &issued, &updated) {
+        Ok(true) => Ok(record),
+        Ok(false) => Err(used()),
+        Err(error) => {
+            // A removed permit cannot be spent again either.
+            if matches!(target.remove_runtime(&path, &issued), Ok(true)) {
+                return Ok(record);
+            }
+            // Changed or gone: another process spent it. Unchanged: only the note failed, and that
+            // never holds the work back (OV170-368).
+            let live = target.read_optional(&path, MAX_PERMIT_BYTES);
+            if !matches!(&live, Ok(Some(live)) if Some(live.as_slice()) == issued.bytes()) {
+                return Err(used());
+            }
+            record.unsaved = Some(unsaved_line(owner.user_root, &target, &path, &error, true));
+            Ok(record)
+        }
     }
 }
 
@@ -949,7 +1065,7 @@ pub(crate) fn spend_hook_permit(
         let Ok(Some(bytes)) = target.read_optional(&relative, MAX_PERMIT_BYTES) else {
             continue;
         };
-        let Ok(mut record) = serde_json::from_slice::<PermitRecord>(&bytes) else {
+        let Ok(record) = serde_json::from_slice::<PermitRecord>(&bytes) else {
             continue;
         };
         if record.state != "issued"
@@ -961,9 +1077,7 @@ pub(crate) fn spend_hook_permit(
         {
             continue;
         }
-        "consumed".clone_into(&mut record.state);
-        record.consumed_at_unix_seconds = Some(now);
-        let Ok(updated) = serde_json::to_vec(&record) else {
+        let Ok(updated) = serde_json::to_vec(&record.consumed(now)) else {
             continue;
         };
         if matches!(
@@ -1126,34 +1240,48 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
     })
 }
 
-pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
-    if arguments.first().map(String::as_str) == Some("consume") {
-        let parsed = parse(&arguments[1..], true)?;
-        let permit = parsed.permit.as_deref().unwrap_or_default();
-        let owner = PermitUse {
-            target: &parsed.target,
-            host: &parsed.host,
-            session_id: &parsed.binding.session_id,
-            process_id: parsed.binding.process_id,
-            user_root: parsed.user_root.as_deref(),
-            kind: parsed.kind,
-            task_id: &parsed.task_id,
-        };
-        return match consume_automatic_permit(&owner, permit) {
-            Ok(record) => Ok(ActionResult {
+fn run_consume(arguments: &[String]) -> Result<ActionResult, AdapterError> {
+    let parsed = parse(arguments, true)?;
+    let permit = parsed.permit.as_deref().unwrap_or_default();
+    let owner = PermitUse {
+        target: &parsed.target,
+        host: &parsed.host,
+        session_id: &parsed.binding.session_id,
+        process_id: parsed.binding.process_id,
+        user_root: parsed.user_root.as_deref(),
+        kind: parsed.kind,
+        task_id: &parsed.task_id,
+    };
+    match consume_automatic_permit(&owner, permit) {
+        Ok(record) => {
+            let mut message = format!("the permit is spent; this {} may start now", record.kind);
+            let mut data = json!({"permit": record, "started": true});
+            let mut changed_paths = Vec::new();
+            if let Some(line) = &record.unsaved {
+                warn_unsaved(&mut message, &mut data, line);
+            } else {
+                changed_paths.push(super::portable_relative_path(&permit_path(permit)?));
+            }
+            Ok(ActionResult {
                 schema_version: 1,
                 action: "ConsumeUsagePermit",
                 status: "success",
                 exit_code: 0,
                 code: CONSUMED,
-                message: format!("the permit is spent; this {} may start now", record.kind),
-                changed_paths: vec![super::portable_relative_path(&permit_path(permit)?)],
+                message,
+                changed_paths,
                 evidence: Vec::new(),
                 next_action: None,
-                data: Some(json!({"permit": record, "started": true})),
-            }),
-            Err(error) => refused("ConsumeUsagePermit", &error).ok_or(error),
-        };
+                data: Some(data),
+            })
+        }
+        Err(error) => refused("ConsumeUsagePermit", &error).ok_or(error),
+    }
+}
+
+pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
+    if arguments.first().map(String::as_str) == Some("consume") {
+        return run_consume(&arguments[1..]);
     }
     let parsed = parse(arguments, false)?;
     let request = AutomaticRequest {
@@ -1184,29 +1312,44 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
             };
             let usage_code = permit.usage_code.clone();
             result.code = AUTHORIZED;
-            result.message = format!(
-                "this {} may start once within {PERMIT_SECONDS} seconds; spend the permit with `hive usage authorize consume --permit {}` right before it starts",
-                permit.kind, permit.permit_id
-            );
+            result.message = if permit.unsaved.is_some() {
+                // Nothing on disk to spend: `consume` would refuse work that may start.
+                format!(
+                    "this {} may start once within {PERMIT_SECONDS} seconds; start it without `hive usage authorize consume`",
+                    permit.kind
+                )
+            } else {
+                format!(
+                    "this {} may start once within {PERMIT_SECONDS} seconds; spend the permit with `hive usage authorize consume --permit {}` right before it starts",
+                    permit.kind, permit.permit_id
+                )
+            };
             if let Some(label) = &permit.report_label {
                 result.message = format!(
                     "{label}: {}; every report of this work shows \"{label}\"",
                     result.message
                 );
             }
-            result
-                .changed_paths
-                .push(super::portable_relative_path(&permit_path(
-                    &permit.permit_id,
-                )?));
+            if permit.unsaved.is_none() {
+                result
+                    .changed_paths
+                    .push(super::portable_relative_path(&permit_path(
+                        &permit.permit_id,
+                    )?));
+            }
             let data = result.data.get_or_insert_with(|| json!({}));
             data["usage_code"] = json!(usage_code);
             if let Some(label) = &permit.report_label {
                 data["report_label"] = json!(label);
                 data["allowed_slots"] = json!(permit.allowed_slots);
             }
-            data["permit"] = serde_json::to_value(&permit)
-                .map_err(|error| AdapterError::Internal(error.to_string()))?;
+            if let Some(line) = &permit.unsaved {
+                data["permit"] = Value::Null;
+                warn_unsaved(&mut result.message, data, line);
+            } else {
+                data["permit"] = serde_json::to_value(&permit)
+                    .map_err(|error| AdapterError::Internal(error.to_string()))?;
+            }
             if let Some(line) = notice {
                 unmeasured::add(&mut result, &line);
             }
@@ -1218,4 +1361,4 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
 
 #[cfg(test)]
 #[path = "automatic_tests.rs"]
-mod tests;
+pub(super) mod tests;

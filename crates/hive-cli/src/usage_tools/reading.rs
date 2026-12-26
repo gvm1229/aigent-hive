@@ -113,6 +113,10 @@ pub(crate) struct ToolReading {
     /// Whether paid usage beyond the plan is on, only when this source said so (OV170-258).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) paid_usage_on: Option<bool>,
+    /// The model pool each limit's value belongs to, when the source reports several and the
+    /// lowest is kept (Antigravity: `gemini` or `3p`), so a notice can name it (OV170-373).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) pools: BTreeMap<String, String>,
 }
 
 impl ToolReading {
@@ -124,6 +128,7 @@ impl ToolReading {
             observed_at_unix_seconds: observed_at,
             limits: BTreeMap::new(),
             paid_usage_on: None,
+            pools: BTreeMap::new(),
         }
     }
 
@@ -389,10 +394,10 @@ pub(crate) fn from_antigravity_quota(
 ) -> Option<ToolReading> {
     let mut reading = ToolReading::new("antigravity", "antigravity-statusline", observed_at);
     for (id, bucket) in quota {
-        let limit = if id.ends_with("-weekly") {
-            Limit::Weekly
-        } else if id.ends_with("-5h") {
-            Limit::FiveHour
+        let (pool, limit) = if let Some(pool) = id.strip_suffix("-weekly") {
+            (pool, Limit::Weekly)
+        } else if let Some(pool) = id.strip_suffix("-5h") {
+            (pool, Limit::FiveHour)
         } else {
             continue;
         };
@@ -411,7 +416,13 @@ pub(crate) fn from_antigravity_quota(
         if resets_at != 0 && resets_at <= observed_at && fraction == 1.0 {
             continue;
         }
+        let before = reading.limit(limit).copied();
         reading = reading.with_limit(limit, fraction * 100.0, resets_at);
+        if reading.limit(limit).copied() != before {
+            reading
+                .pools
+                .insert(limit.as_str().to_owned(), pool.to_owned());
+        }
     }
     (!reading.limits.is_empty()).then_some(reading)
 }

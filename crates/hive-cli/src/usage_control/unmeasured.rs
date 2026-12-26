@@ -329,12 +329,16 @@ pub(super) fn unmeasurable(result: &ActionResult) -> bool {
     cause_of(result).is_some()
 }
 
+/// Whether the user's setup asks for Korean.
+pub(super) fn speaks_korean(user_root: Option<&Path>) -> bool {
+    root_or_default(user_root)
+        .and_then(|root| load_config(&root))
+        .is_some_and(|config| korean(&config))
+}
+
 /// The words every report of such work shows.
 pub(super) fn label(user_root: Option<&Path>) -> &'static str {
-    let korean = root_or_default(user_root)
-        .and_then(|root| load_config(&root))
-        .is_some_and(|config| korean(&config));
-    super::exception::report_label(if korean { "ko" } else { "en" })
+    super::exception::report_label(if speaks_korean(user_root) { "ko" } else { "en" })
 }
 
 /// The one notice for automatic work that starts without a measurement; `None` once shown.

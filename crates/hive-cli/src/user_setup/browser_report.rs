@@ -1,7 +1,7 @@
 //! Tools-section report of the preview-browser choice (OV170-022).
 //!
 //! Shows which browser the guidance names, where that answer came from, the program location
-//! of the default browser, and, for Codex, that only the guidance layer applies: Codex has no
+//! of the default browser, and, for Codex, that only guidance and a reminder apply: Codex has no
 //! per-tool switch that blocks just new tabs, and Hive does not change Codex settings. The
 //! program path stays in this result and is never written into host instructions.
 use crate::user_setup::{BrowserPreferences, BrowserTarget};
@@ -9,7 +9,7 @@ use crate::ActionResult;
 use serde_json::{json, Value};
 use std::path::Path;
 
-const CODEX_LIMIT: &str = "Codex follows the browser choice through the guidance only: it has no per-tool switch that blocks just new tabs, and Hive does not change Codex settings";
+const CODEX_LIMIT: &str = "Codex follows the browser choice through the guidance and a session-start reminder only: it has no per-tool switch that blocks just new tabs, and Hive does not change Codex settings";
 
 /// Add the `browser` report to a successful tools-section result.
 pub(crate) fn report(root: &Path, result: &mut ActionResult) {

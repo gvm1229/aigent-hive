@@ -696,6 +696,11 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 (subagent, "Only in a turn where the host refused the session start"),
                 (subagent, "You pass the model and the effort explicitly: tier 2 or lower, medium effort. If the tool "
                            "cannot take a model, do not start; wait as above."),
+                # OV170-369 (maintainer, 2026-12-26): the real model is checked after the start.
+                (subagent, "It never runs on tier 1, and a subagent that is given no model inherits yours. So right "
+                           "after the start, confirm the model it really runs on, as [Models](#models) says (the "
+                           "subagent's own record counts too); if that is tier 1 or cannot be confirmed, stop it at "
+                           "once and wait as above."),
                 (subagent, "the same `claim` and `confirm-launch`, its own worktree and branch, one task per worker, "
                            "revived only for its own task."),
                 (subagent, "You log each such start in the decision log, and your first reply after the user returns "
@@ -715,6 +720,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                       "and the user invoked `autonomous-workflow`", workflow)
         self.assertEqual(workflow.count(anchor), 2)
         self.assertNotIn("proposal card", workflow)
+        self.assertIn("How to check, after every subagent start too (2026-12-26): "
+                      "[models](../../skills/orchestrator/references/worker-sessions.md#models)", workflow)
 
     def test_the_worker_sessions_reference_carries_the_progress_report(self) -> None:
         """OV170-366 (maintainer, 2026-12-26): the report stays findable after a context compaction."""

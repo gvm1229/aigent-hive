@@ -14,8 +14,8 @@ use super::{
     process_liveness, Evidence, Liveness, Lock, SessionResult,
 };
 use crate::usage_control::{
-    authorize_automatic_dispatch, automatic_bundle, refusal_parts, AutomaticKind, AutomaticRequest,
-    STRUCTURAL_EXCEPTION,
+    authorize_automatic_dispatch, automatic_bundle, refusal_parts, warn_unsaved, AutomaticKind,
+    AutomaticRequest, STRUCTURAL_EXCEPTION,
 };
 use crate::usage_monitor::session_choice::{self, ModelLimit, PacedLimit};
 use crate::usage_tools::reading::Limit;
@@ -2130,6 +2130,10 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 arguments.user_root.as_deref(),
             ));
         }
+    }
+    if let Some(line) = authorization.unsaved_warning() {
+        let data = answer.data.get_or_insert_with(|| json!({}));
+        warn_unsaved(&mut answer.message, data, &line);
     }
     if let Some(line) = authorization.unmeasured_notice() {
         answer.message = format!("{}\n{line}", answer.message);

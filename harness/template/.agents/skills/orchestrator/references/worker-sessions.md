@@ -61,6 +61,9 @@ you may start the task as a host subagent (Claude Code Agent tool) instead, when
 
 - You pass the model and the effort explicitly: tier 2 or lower, medium effort. If the tool cannot
   take a model, do not start; wait as above.
+- It never runs on tier 1, and a subagent that is given no model inherits yours. So right after the
+  start, confirm the model it really runs on, as [Models](#models) says (the subagent's own record
+  counts too); if that is tier 1 or cannot be confirmed, stop it at once and wait as above.
 - Everything else stays as for a session: the same `claim` and `confirm-launch`, its own worktree and
   branch, one task per worker, revived only for its own task.
 - You log each such start in the decision log, and your first reply after the user returns lists the

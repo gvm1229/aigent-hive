@@ -82,16 +82,17 @@ given in the AI agent session. See hive loop --help.
 
 /// The line that starts every Hive Discord message, so consecutive messages are easy to tell
 /// apart. Discord Markdown has no horizontal rule, so it is a run of heavy box-drawing lines.
-pub(crate) const MESSAGE_SEPARATOR: &str = "━━━━━━━━━━━━━━━━━━━━━━━━";
+pub(crate) const MESSAGE_SEPARATOR: &str = hive_core::decision::NOTICE_SEPARATOR;
 /// Discord's message length limit in characters.
 pub(crate) const MAX_MESSAGE_CHARS: usize = 2000;
 
 /// `content` with exactly one [`MESSAGE_SEPARATOR`] line in front, within Discord's limit. A
-/// separator already in front is not repeated, so editing a sent message never doubles it; a
-/// long body is cut, never the separator.
+/// separator of any length already in front is not repeated, so editing a sent message or sending
+/// a mediation notice never doubles it; a long body is cut, never the separator.
 pub(crate) fn separated(content: &str) -> String {
     let mut body = content;
-    while let Some(rest) = body.strip_prefix(MESSAGE_SEPARATOR) {
+    while body.starts_with('━') {
+        let rest = body.trim_start_matches('━');
         body = rest.strip_prefix('\n').unwrap_or(rest);
     }
     let room = MAX_MESSAGE_CHARS - MESSAGE_SEPARATOR.chars().count() - 1;
@@ -252,15 +253,20 @@ pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_
     let slots = notice.max_slots;
     let at = notice.expires_at;
     let time = utc_time(at);
+    let work = if korean {
+        format!("📁 프로젝트  {project}\n💻 호스트  {host}")
+    } else {
+        format!("📁 Project  {project}\n💻 Host  {host}")
+    };
     match (notice.event, korean) {
         (StructuralExceptionEvent::Granted, true) => format!(
-            "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n사용량을 잴 대상이 없는 계정이라 이번 세션에 한해 자동 작업을 자리 {slots}개까지 허용했습니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}\n끝나는 때: <t:{at}:F> ({time})\n\n🔧 **취소**\n`hive usage exception revoke`"
+            "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n\n🔍 사용량을 잴 대상이 없는 계정\n🤖 이번 세션만 자동 작업 허용\n👷 자리 {slots}개까지\n\n⏰ 끝나는 때\n# <t:{at}:F>\n({time})\n\n{work}\n\n🔧 취소  `hive usage exception revoke`"
         ),
         (StructuralExceptionEvent::Granted, false) => format!(
-            "🟡 **Aigent Hive usage unconfirmed: exception granted**\nThis account has no usage limit to measure, so automatic work may use up to {slots} slot(s) in this session only.\n\n📋 **Task details**\nproject: {project}\nhost: {host}\nends: <t:{at}:F> ({time})\n\n🔧 **To cancel**\n`hive usage exception revoke`"
+            "🟡 **Aigent Hive usage unconfirmed: exception granted**\n\n🔍 This account has no usage limit to measure\n🤖 Automatic work allowed in this session only\n👷 Up to {slots} slot(s)\n\n⏰ Ends\n# <t:{at}:F>\n({time})\n\n{work}\n\n🔧 To cancel  `hive usage exception revoke`"
         ),
         (StructuralExceptionEvent::Ended, true) => format!(
-            "⏹️ **Aigent Hive 사용량 미확인 예외 종료**\n자동 작업 허용이 끝났습니다(이유: {}). 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}",
+            "⏹️ **Aigent Hive 사용량 미확인 예외 종료**\n\n💬 이유  {}\n🤖 이제 자동 작업은 일반 규칙을 따름\n\n{work}",
             match notice.reason {
                 "expired" => "허용 시간 만료",
                 "policy-changed" => "사용량 모니터 설정 변경",
@@ -269,14 +275,14 @@ pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_
             }
         ),
         (StructuralExceptionEvent::Ended, false) => format!(
-            "⏹️ **Aigent Hive usage-unconfirmed exception ended**\nAutomatic work is no longer allowed by the exception (reason: {}). Automatic work follows the usual rules again.\n\n📋 **Task details**\nproject: {project}\nhost: {host}",
+            "⏹️ **Aigent Hive usage-unconfirmed exception ended**\n\n💬 Reason  {}\n🤖 Automatic work follows the usual rules again\n\n{work}",
             notice.reason
         ),
         (StructuralExceptionEvent::Revoked, true) => format!(
-            "⏹️ **Aigent Hive 사용량 미확인 예외 취소**\n사용자가 자동 작업 허용을 취소했습니다. 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}"
+            "⏹️ **Aigent Hive 사용량 미확인 예외 취소**\n\n🙋 사용자가 자동 작업 허용을 취소함\n🤖 이제 자동 작업은 일반 규칙을 따름\n\n{work}"
         ),
         (StructuralExceptionEvent::Revoked, false) => format!(
-            "⏹️ **Aigent Hive usage-unconfirmed exception revoked**\nThe user revoked the exception. Automatic work follows the usual rules again.\n\n📋 **Task details**\nproject: {project}\nhost: {host}"
+            "⏹️ **Aigent Hive usage-unconfirmed exception revoked**\n\n🙋 The user revoked the exception\n🤖 Automatic work follows the usual rules again\n\n{work}"
         ),
     }
 }
@@ -1167,55 +1173,58 @@ fn payload_for(held: &HeldRunNotification<'_>, test: bool) -> DiscordPayload {
     let request_summary = matches!(held.request_privacy, "summary" | "raw-prompt")
         .then_some(held.request_summary)
         .flatten();
-    let mut lines = Vec::<String>::new();
+    let mut groups = Vec::new();
     if test {
-        lines.push(
-            if korean {
-                "🧪 **시험 알림**"
-            } else {
-                "🧪 **Test notification**"
-            }
-            .to_owned(),
-        );
-        lines.push(
-            if korean {
-                "이 형식은 자유롭게 변경을 요청할 수 있습니다."
-            } else {
-                "You can freely ask to change this format."
-            }
-            .to_owned(),
-        );
-        lines.push(String::new());
+        let (title, note) = if korean {
+            ("🧪 **시험 알림**", "✏️ 이 형식은 자유롭게 변경 요청 가능")
+        } else {
+            (
+                "🧪 **Test notification**",
+                "✏️ You can freely ask to change this format",
+            )
+        };
+        groups.extend([vec![title.to_owned()], vec![note.to_owned()]]);
     }
-    lines.extend(held_lines(held, request_summary, korean));
+    groups.extend(held_groups(held, request_summary, korean));
     DiscordPayload {
-        content: lines.join("\n"),
+        content: crate::usage_notice::groups(&groups),
         allowed_mentions: AllowedMentions { parse: Vec::new() },
     }
 }
 
-/// Which run Hive did not resume, why, and what helps, in at most five lines. The user's
-/// `message_fields` choose the optional facts; a fact Hive does not have leaves no trace.
-fn held_lines(
+/// Which run Hive did not resume, why, and what helps. The user's `message_fields` choose the
+/// optional facts; a fact Hive does not have leaves no trace.
+fn held_groups(
     held: &HeldRunNotification<'_>,
     request_summary: Option<&str>,
     korean: bool,
-) -> Vec<String> {
+) -> Vec<Vec<String>> {
+    use crate::usage_notice as text;
     let chosen = |field: &str| held.message_fields.iter().any(|item| item == field);
     let left = held
         .remaining_percent
         .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
         .filter(|_| chosen("remaining-usage"));
-    let (host, window) = (held.host_scope, held.selected_window);
-    let mut lines = vec![left.map_or_else(
-        || crate::usage_notice::low_title_without_amount(host, window, korean),
-        |left| crate::usage_notice::low_title(host, window, left, korean),
-    )];
-    lines.push(
+    let window = held.selected_window;
+    let mut why = Vec::new();
+    if let Some(left) = left {
+        why.push(text::usage_line(window, left, korean));
+        why.push(
+            if korean {
+                "🎯 설정한 기준에 닿음"
+            } else {
+                "🎯 The floor you set was reached"
+            }
+            .to_owned(),
+        );
+    } else {
+        why.push(text::reached_line(window, korean));
+    }
+    why.push(
         if korean {
-            "설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다."
+            "⏸️ Hive가 작업을 자동으로 이어가지 않음"
         } else {
-            "The floor you set was reached, so Hive did not resume the work automatically."
+            "⏸️ Hive did not resume the work automatically"
         }
         .to_owned(),
     );
@@ -1223,19 +1232,18 @@ fn held_lines(
         .message_fields
         .iter()
         .filter_map(|field| held_fact(held, request_summary, field, korean))
-        .collect::<Vec<_>>();
-    if !facts.is_empty() {
-        lines.push(facts.join(" · "));
-    }
-    if chosen("resume") {
+        .collect();
+    let next = if chosen("resume") {
         let run_id = held.run_id;
-        lines.push(if korean {
-            format!("사용량이 초기화된 뒤 Hive 대화에서 run `{run_id}` 이어 하기를 요청하세요.")
+        vec![if korean {
+            format!("👉 사용량 초기화 뒤 Hive 대화에서 run `{run_id}` 이어 하기 요청")
         } else {
-            format!("After usage resets, ask the Hive conversation to continue run `{run_id}`.")
-        });
-    }
-    lines
+            format!("👉 After the reset, ask the Hive conversation to continue run `{run_id}`")
+        }]
+    } else {
+        Vec::new()
+    };
+    vec![vec![text::title(held.host_scope, korean)], why, facts, next]
 }
 
 fn held_fact(
@@ -1244,30 +1252,34 @@ fn held_fact(
     field: &str,
     korean: bool,
 ) -> Option<String> {
-    let (label, value) = match field {
+    use hive_core::decision::discord_excerpt;
+    let (icon, label, value) = match field {
         "project" => (
-            if korean { "프로젝트" } else { "project" },
+            "📁",
+            if korean { "프로젝트" } else { "Project" },
             display_project_name(held.project_name),
         ),
         "request" => (
-            if korean { "요청" } else { "request" },
-            request_summary?.to_owned(),
+            "📝",
+            if korean { "요청" } else { "Request" },
+            discord_excerpt(request_summary?, 120),
         ),
         "progress" => (
-            if korean { "진행" } else { "progress" },
-            held.progress?.to_owned(),
+            "📈",
+            if korean { "진행" } else { "Progress" },
+            discord_excerpt(held.progress?, 120),
         ),
-        "measured-at" if held.measured_at > 0 => (
-            if korean { "측정" } else { "measured" },
-            format!("<t:{}:R>", held.measured_at),
-        ),
+        "measured-at" if held.measured_at > 0 => {
+            return Some(crate::usage_notice::measured_line(held.measured_at, korean));
+        }
         "evidence" => (
-            if korean { "검증 참조" } else { "evidence" },
+            "🔎",
+            if korean { "검증 참조" } else { "Evidence" },
             held.evidence_digest.to_owned(),
         ),
         _ => return None,
     };
-    Some(format!("{label}: {value}"))
+    Some(format!("{icon} {label}  {value}"))
 }
 
 fn display_project_name(value: &str) -> String {
@@ -1382,14 +1394,14 @@ mod tests {
         assert!(!payload.contains("prompt"));
         assert!(!payload.contains("token"));
         assert!(!payload.contains("webhook"));
-        assert!(payload.contains("project: aigent-hive"));
-        assert!(payload.contains("Codex weekly usage: 18.5% left"));
-        assert!(!payload.contains("progress"));
-        assert!(!payload.contains("request:"));
+        assert!(payload.contains("Project  aigent-hive"));
+        assert!(payload.contains("📅 Weekly  🟥⬜⬜⬜⬜⬜⬜⬜⬜⬜ 18.5%"));
+        assert!(!payload.contains("Progress"));
+        assert!(!payload.contains("Request"));
         assert!(!payload.contains("continue the task"));
     }
 
-    /// OV170-251: exact text, at most five lines, and no line for a fact Hive does not have.
+    /// OV170-251, OV170-373: exact text and no line for a fact Hive does not have.
     #[test]
     fn held_run_notices_say_only_known_facts_in_both_languages() {
         let fields = default_message_fields();
@@ -1400,12 +1412,12 @@ mod tests {
         held.interface_language = "ko";
         assert_eq!(
             payload_for(&held, false).content,
-            "⚠️ **Claude 5시간 사용량이 3% 남았습니다**\n설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다.\n프로젝트: aigent-hive\n사용량이 초기화된 뒤 Hive 대화에서 run `example-run` 이어 하기를 요청하세요."
+            "⚠️ **Claude 사용량 알림**\n\n⏱️ 5시간  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 3%\n🎯 설정한 기준에 닿음\n⏸️ Hive가 작업을 자동으로 이어가지 않음\n\n📁 프로젝트  aigent-hive\n\n👉 사용량 초기화 뒤 Hive 대화에서 run `example-run` 이어 하기 요청"
         );
         held.interface_language = "en";
         assert_eq!(
             payload_for(&held, false).content,
-            "⚠️ **Claude 5-hour usage: 3% left**\nThe floor you set was reached, so Hive did not resume the work automatically.\nproject: aigent-hive\nAfter usage resets, ask the Hive conversation to continue run `example-run`."
+            "⚠️ **Claude usage notice**\n\n⏱️ 5-hour  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 3%\n🎯 The floor you set was reached\n⏸️ Hive did not resume the work automatically\n\n📁 Project  aigent-hive\n\n👉 After the reset, ask the Hive conversation to continue run `example-run`"
         );
         // The user's field choice decides what is shared.
         let only_project = vec!["project".to_owned()];
@@ -1413,7 +1425,7 @@ mod tests {
         held.interface_language = "ko";
         assert_eq!(
             payload_for(&held, false).content,
-            "⚠️ **Codex 주간 사용량이 설정한 기준에 닿았습니다**\n설정한 기준에 닿아 Hive가 작업을 자동으로 이어가지 않았습니다.\n프로젝트: aigent-hive"
+            "⚠️ **Codex 사용량 알림**\n\n📅 주간  설정한 기준에 닿음\n⏸️ Hive가 작업을 자동으로 이어가지 않음\n\n📁 프로젝트  aigent-hive"
         );
     }
 
@@ -1423,14 +1435,14 @@ mod tests {
         let actual = payload_for(&notification(&fields), false).content;
         let test = payload_for(&notification(&fields), true).content;
 
-        assert!(actual.starts_with("⚠️ **Codex weekly usage: 18.5% left**\n"));
+        assert!(actual.starts_with("⚠️ **Codex usage notice**\n\n"));
         assert!(!actual.contains("__"));
         assert!(test.starts_with(
-            "🧪 **Test notification**\nYou can freely ask to change this format.\n\n"
+            "🧪 **Test notification**\n\n✏️ You can freely ask to change this format\n\n"
         ));
         assert_eq!(
             test.strip_prefix(
-                "🧪 **Test notification**\nYou can freely ask to change this format.\n\n"
+                "🧪 **Test notification**\n\n✏️ You can freely ask to change this format\n\n"
             ),
             Some(actual.as_str())
         );
@@ -1443,12 +1455,11 @@ mod tests {
         notification.interface_language = "ko";
         let payload = payload_for(&notification, true).content;
 
-        assert!(payload
-            .starts_with("🧪 **시험 알림**\n이 형식은 자유롭게 변경을 요청할 수 있습니다.\n\n"));
-        assert!(payload.contains("Codex 주간 사용량이 18.5% 남았습니다"));
-        assert!(payload.contains("프로젝트: aigent-hive"));
-        assert!(!payload.contains("remaining usage:"));
-        assert!(!payload.contains("project:"));
+        assert!(payload.starts_with("🧪 **시험 알림**\n\n✏️ 이 형식은 자유롭게 변경 요청 가능\n\n"));
+        assert!(payload.contains("📅 주간  🟥⬜⬜⬜⬜⬜⬜⬜⬜⬜ 18.5%"));
+        assert!(payload.contains("프로젝트  aigent-hive"));
+        assert!(!payload.contains("Weekly"));
+        assert!(!payload.contains("Project"));
     }
 
     #[test]
@@ -1464,9 +1475,60 @@ mod tests {
         notification.progress = Some("2/3");
         let payload = payload_for(&notification, false).content;
 
-        assert!(payload.contains("request: Verify the release package"));
-        assert!(payload.contains("progress: 2/3"));
+        assert!(payload.contains("📝 Request  Verify the release package"));
+        assert!(payload.contains("📈 Progress  2/3"));
         assert!(payload.contains("ask the Hive conversation to continue run `release-verify`"));
+    }
+
+    /// Maintainer rule (2026-12-23): held-run, test, mediation and decision messages, with every
+    /// field chosen and no measured value, never speak of a failed measurement.
+    #[test]
+    fn no_message_speaks_of_a_failed_measurement() {
+        use hive_core::decision::{completion_notice_ko, CompletionDetail, CompletionKind};
+        let fields = ["remaining-usage", "project", "measured-at", "resume"].map(str::to_owned);
+        for language in ["ko", "en"] {
+            for left in [None, Some(3.0)] {
+                for test in [true, false] {
+                    let mut held = notification(&fields);
+                    held.interface_language = language;
+                    held.remaining_percent = left;
+                    held.measured_at = 0;
+                    crate::usage_notice::no_measurement_failure(&payload_for(&held, test).content);
+                }
+            }
+        }
+        for kind in [
+            CompletionKind::DecisionAnswered,
+            CompletionKind::DecisionWithdrawn,
+            CompletionKind::MessageAcknowledged,
+            CompletionKind::FlowCompleted,
+        ] {
+            let detail = CompletionDetail::default();
+            crate::usage_notice::no_measurement_failure(&completion_notice_ko(
+                kind, "id", "x", "consumer", &detail,
+            ));
+        }
+    }
+
+    /// OV170-373: a run summary pings nobody, styles nothing and adds no line.
+    #[test]
+    fn hostile_run_text_stays_plain_in_the_notice() {
+        let fields = vec!["request".to_owned(), "progress".to_owned()];
+        let mut held = notification(&fields);
+        held.request_summary = Some("x");
+        held.progress = Some("x");
+        let calm = payload_for(&held, false).content.lines().count();
+        let hostile = "@everyone <@123> **bold** `code` [a](https://e.example)\n# head ".repeat(40);
+        held.request_summary = Some(&hostile);
+        held.progress = Some(&hostile);
+        let payload = payload_for(&held, false);
+        assert_eq!(payload.allowed_mentions.parse, Vec::<String>::new());
+        let text = payload.content;
+        for live in ["@everyone", " <@", "**bold**", "`code`", "[a]", "https://"] {
+            assert!(!text.contains(live), "{live}: {text}");
+        }
+        assert_eq!(text.lines().count(), calm);
+        assert!(text.chars().count() < 700, "{text}");
     }
 
     #[test]
@@ -1733,7 +1795,9 @@ mod tests {
             separated(&format!("{MESSAGE_SEPARATOR}{MESSAGE_SEPARATOR}\nx")),
             once
         );
-        assert_eq!(MESSAGE_SEPARATOR.chars().count(), 24);
+        assert_eq!(MESSAGE_SEPARATOR.chars().count(), 16);
+        // Edits of a message sent by an older version drop its longer line.
+        assert_eq!(separated(&format!("{}\nx", "━".repeat(24))), once);
     }
 
     fn register_arguments(channel: Option<&str>) -> RegisterArguments {

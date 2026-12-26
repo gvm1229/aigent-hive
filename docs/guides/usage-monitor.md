@@ -121,7 +121,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 | `wait-reset` | 급하지 않은 작업은 초기화 뒤에 |
 
 - 정한 기준이나 하한에 닿은 한도: 속도 판정과 관계없이 큰 작업 추천 제외. 주간 한도는 `defer-large`, 5시간 한도는 `small-only`, 다 쓴 한도는 `wait-reset`의 추천 사용
-- 보이는 곳: `hive usage monitor status`(`tools[].recommendation`), `hive usage status`·`hive usage check`(`data.auto_notice`), 세션 시작 안내, Discord 하한 알림의 마지막 줄
+- 보이는 곳: `hive usage monitor status`(`tools[].recommendation`), `hive usage status`·`hive usage check`(`data.auto_notice`), 세션 시작 안내, Discord 하한 알림의 `💡` 줄(짧은 문구)
 - 세션 시작 안내의 반복: 도구마다 판정이 바뀐 때만 다시 표시. 기록 `.hive/runtime/usage-readings/tools/recommendations.json`
 - 추천 없음: 측정값 없음, 15분이 지난 값, 초기화 시각 미상 또는 경과, 있어야 할 한도의 값 누락
 
@@ -171,6 +171,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 
 - 쉬운 설명: 놀이기구 표와 비슷. 표(허가)는 한 사람(세션·프로세스), 한 놀이기구(작업 종류·작업 ID)에 한 번만 쓸 수 있고 60초가 지나거나 규칙(정책)이 바뀌면 못 씀. 직접 시킨 일의 통과와 그 일에서 넘겨주는 다음 일(위임)의 표는 별개
 - 명령: `hive usage authorize --kind <종류> --task-id <ID> --target <폴더> --session-id <ID> --process-id <PID>`가 표를 주고(`hive.usage-automatic-authorized`, `data.permit`), 시작 직전에 `hive usage authorize consume --permit <ID> ...`가 표를 씀(`hive.usage-permit-consumed`). 표는 `.hive/runtime/usage-permits/`에 저장, 쓴 표·만료 뒤 12시간 지난 표는 새 표를 줄 때 정리
+- 표를 저장하지 못할 때(OV170-368): 검사의 답은 그대로. 통과한 작업은 종료 0으로 시작 가능하고 `data.warning_code`는 `hive.usage-permit-unsaved`, `data.warning`에 파일 위치와 원인. `data.permit`이 비어 있으면 `consume` 없이 한 번 시작. 잃는 것: 나중 검사와 훅이 그 표를 못 봄. 썼다는 기록만 실패하면 표가 만료될 때까지(최대 60초) 쓰지 않은 표로 보임. 측정된 한도의 거부는 그대로 거부
 - 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`hive msg` 중개 작업자, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
 - 거부 코드: `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 기준 도달 `hive.usage-auto-threshold`, 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`
 - 측정 없음(OV170-329): 모든 종류 통과. 표의 `usage_code`는 `hive.usage-observation-warning`, `measurement_trust`는 `unmeasured`, `report_label`은 "사용량 미확인 상태". 손상된 값과 오래된 값도 측정 없음으로 처리
@@ -435,7 +436,22 @@ hive usage monitor disable --user-root <사용자 폴더>
 - 초기화권: 초기화 시각이 그대로여도 남은 양이 한 번에 10점 이상 늘어 하한보다 높아지면 초기화로 처리. 그 뒤 다시 하한에 닿으면 새 알림
 - 초기화 알림: 주간 한도는 새 값으로 확인될 때마다 1회. 5시간 한도는 하루에도 여러 번 초기화되므로 그 한도가 하한에 닿았던 때만 1회. 하한에 닿은 한도의 초기화 시각이 지났는데 새 값이 없으면 시각 경과 알림 1회, 그 뒤 도착한 새 값은 알림 제외
 - 보내지 않는 것(유지관리자 결정 2026-12-23): 측정 실패, 측정 불가, 백그라운드 측정 상태 확인 불가, 백그라운드 측정 멈춤과 시작 실패. 세 도구 모두. 이런 오류로 작업 중단 0건. 볼 수 있는 곳은 `hive usage monitor status`와 새 세션 시작 안내 한 줄뿐
-- 문구: 구분선을 빼고 5줄 이하. 첫 줄에 도구, 한도, 남은 양. 모르는 값은 줄 자체를 생략, 5분 넘은 값은 측정 시각 표시. 사건 번호와 내부 용어 없음(사건 번호는 상태 명령에서 확인). 기준 때문에 이어가지 않은 실행의 알림도 같은 모양이며 사용자가 고른 `message_fields`만 추가
+- 문구(OV170-373): 짧은 제목, 묶음 사이 빈 줄, 한 줄에 사실 하나, 추천은 한 줄. 막대는 10칸이며 내림. 남은 양 50% 이상 🟩, 20% 이상 🟨, 20% 미만 🟥. 숫자는 항상 글자로도 표시. 비율은 모두 **남은** 비율(Claude 화면은 사용한 비율). 모르는 값은 줄 자체를 생략, 5분 넘은 값은 `🕒 측정` 줄 추가. Antigravity는 한도마다 가장 적게 남은 모델 묶음의 이름을 숫자 뒤에 표시. 두 한도가 모두 기준 이하이면 초기화 줄에 한도 이름 표시. 사건 번호와 내부 용어 없음(사건 번호는 상태 명령에서 확인). 기준 때문에 이어가지 않은 실행의 알림은 사용자가 고른 `message_fields`만 추가
+
+  ```text
+  ━━━━━━━━━━━━━━━━
+  ⚠️ Antigravity 사용량 알림
+
+  ⏱️ 5시간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 95.4% · Gemini 모델
+  📅 주간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 98.4% · 타사 모델
+  🎯 기준  99%
+
+  🔄 5시간 초기화  2026년 12월 27일 일요일 오전 1:57 (5시간 후)
+  🔄 주간 초기화  2027년 1월 2일 토요일 오후 9:00 (7일 후)
+
+  💡 작은 작업부터 추천
+  ▶️ 시키신 일은 계속 진행
+  ```
 - 전송은 별도 스레드의 제한 시간 있는 요청. 백그라운드 측정의 지연 없음
 - Discord 미설정·전송 실패: 도구별 알림 기록 `.hive/runtime/usage-readings/tools/notices.json`의 `outcome`에 결과 저장
 - 저장된 알림 선택 `usage_monitor.popup_enabled`는 Discord 알림 요청으로 해석. Discord 사용량 알림을 켜 두면 이 선택 없이도 전송
@@ -443,7 +459,7 @@ hive usage monitor disable --user-root <사용자 폴더>
 - 옛 백그라운드 측정 사본 교체: 성공한 모든 갱신(`hive update`, 설정 갱신 완료)과 `npm install -g` 뒤 첫 일반 명령이 저장된 백그라운드 측정 버전이 지금 프로그램보다 낮으면 같은 절차(소유 확인·실행 파일 배치·예약 작업 교체·정상 관측 확인)로 교체. 고른 호스트와 무관, 같은 버전의 호스트 설치 기록 하나 필요. 읽기 전용 명령(`--check`·`--help`·`--version`, `doctor`, `check-target`, `knowledge prompt-context`)과 훅은 제외, 더 낮은 프로그램으로의 교체 없음, 실패 뒤 10분 재시도 대기. `hive doctor`의 `data.usage_monitor`와 `hive usage monitor status`의 `program_version`·`monitor_version_matches`로 버전 확인
 - 결정 질문에 답할 사람: `usage_monitor.discord.allowed_user_ids`(Discord 사용자 ID 0–8개). `hive discord register` 또는 설정의 "결정 질문에 답할 사람" 단계에서 봇 메시지의 ✅를 처음 누른 사람을 저장. 찾은 ID를 항상 표시. 반복 작업 scorecard의 `decision_channel.allowed_user_ids`가 있으면 그 목록 우선, 어디에도 없으면 `hive.loop-decision-users-not-configured`와 Discord 호출 0건([OV170-074](../research/overhaul/OV170-074.md))
 - 채널 고르기: 봇이 가져온 목록에서 이름으로 선택. 다른 메시지 종류에 이미 고른 채널도 목록에 남기고 다른 글자 색으로 표시
-- 메시지 구분: 모든 Hive Discord 메시지 맨 앞에 굵은 구분선(`━━━━━━━━━━━━━━━━━━━━━━━━`) 한 줄
+- 메시지 구분: 모든 Hive Discord 메시지 맨 앞에 굵은 구분선(`━━━━━━━━━━━━━━━━`) 한 줄
 - 답이 없을 때: `usage_monitor.discord.no_reply_mode`(`auto`·`manual`·`independent`, 없으면 `auto`)와 기다리는 시간 `usage_monitor.discord.decision_wait_seconds`(60–86400초, 없으면 1800초). 설정의 "답이 없을 때"·"기다리는 시간" 단계(30분·1시간·4시간·24시간·분 단위 직접 입력)에서 선택, Discord 알림을 끄면 함께 제거([OV170-075](../research/overhaul/OV170-075.md))
   - 자동: 루프를 시작하는 AI 에이전트가 루프마다 `decision_channel.on_timeout`을 정함. 중요하거나 되돌릴 수 없는 결정은 `pause`, 나머지는 `independent-work`
   - 직접 승인: 모든 질문에 `pause`. 질문부터 답까지 모든 작업 정지, 백그라운드 에이전트 실행 금지, `hive loop wait`(모델 호출 없는 감시, 기본 30초·10–300초 간격)로 대기. 대기 중 `hive loop record`의 `continued`·`planned`·`critiqued`는 `hive.loop-decision-holding`으로 거부. 자동에서 루프가 `pause`를 고른 질문도 같은 대기
@@ -451,10 +467,27 @@ hive usage monitor disable --user-root <사용자 폴더>
   - 시간: 점수표의 `timeout_seconds`가 있으면 그 값, 없으면 저장 값, 둘 다 없으면 30분. 저장 값이 상한이라 더 긴 점수표 값은 저장 값으로 줄임
   - 시간 초과로 멈춘 루프: 이후 Discord 반응 무시. AI 에이전트 세션에서 받은 답을 `hive loop resume --choice <선택지>`로 기록하고 재개
 - 작업자 자리 현황판([OV170-169](../plans/active/0.17.0-usage-auto.md)): orchestrator가 작업자를 나눠 쓸 때 자리 상태를 메시지 1개로 보여 줌
-  - 켜기: 설정의 "자리 현황판" 단계에서 켜기(`usage_monitor.discord.dashboard: on`, 기본은 끄기). 채널은 `orchestrator` 종류 채널, 없으면 기본 채널. 둘 다 없으면 한 번만 알리고 현황판 없이 계속
-  - 내용: 저장소 이름과 지휘 세대, `auto` 상태 한 줄, 한도별 남은 양 막대와 초기화 시각, 자리마다 작업 ID·상태·모델·크기·경과 시간, 작업자 세션의 문맥 사용량(출처 표시), 하위 에이전트는 "측정 없음". 파일 내용·절대 경로·계정 이름·지시서 본문 제외
+  - 켜기: 설정의 "자리 현황판" 단계에서 켜기(`usage_monitor.discord.dashboard: on`, 기본은 끄기). 채널 순서(OV170-373): `orchestrator` → `loop` → `decision` → `mediation` 채널 → 기본 채널. 채널을 종류별로 나눈 설정(`layout: split`)에서 정해 둔 첫 채널 사용. 모두 없으면 한 번만 알리고 현황판 없이 계속
+  - 켜기 전 확인: 켜기 질문, 적용 전 화면, `--dry-run`·`--apply` 결과의 `data.discord_dashboard`가 현황판이 갈 채널 ID를 표시
+  - 채널 바꾸기: 대화형 설정의 "Discord 자리 현황판 채널" 질문, 또는 `--answers` 파일의 `usage_monitor.discord.layout: split`과 `category_channels.orchestrator`
+  - 내용(OV170-373): 저장소 이름, 자리를 쓰는 작업자 수와 기본 수, overclock 여부, 자리마다 번호·작업 이름·상태·경과 시간·모델. 기본 수를 넘은 자리도 모두 표시. 값이 있을 때만 자동 작업 상태, 한도별 남은 양 막대와 초기화 시각, 작업자 세션의 문맥 사용량(출처 표시) 추가. 파일 내용·절대 경로·계정 이름·지시서 본문 제외
+  - 모양: 11번 자리부터는 `#️⃣ 11`. 글이 2000자를 넘으면 문맥 줄, 긴 작업 이름, 뒤쪽 자리 순으로 줄이고 `➕ 외 N명` 표시
+
+  ```text
+  ━━━━━━━━━━━━━━━━
+  👷 작업자 현황 · aigent-hive
+  ⚡ 2명 일하는 중 (기본 3명, overclock 켜짐)
+
+  1️⃣ OV170-370
+  🏃 일하는 중 · ⏱️ 42분 · 🤖 Opus 5.6
+
+  2️⃣ OV170-373
+  📬 PR 열림 · ⏱️ 2분 · 🤖 Opus 5.6
+
+  🔄 마지막 수정 오후 9:31
+  ```
   - 수정: 자리 명령(`claim`·`update`·`release`·`takeover`) 때만 같은 메시지를 고침. 감시 프로그램 없음. 두 수정 사이 최소 60초(`dashboard_min_interval_seconds`, 10–3600초). 간격 때문에 건너뛴 수정은 다음 자리 명령에서 보내고, 마지막 자리 반환·넘겨받기·정지는 바로 보냄. 메시지를 지우면 다음 수정 때 새로 1개 만듦
-  - 새 알림: `auto` 상태가 나빠질 때만 1개(`small-only` < `defer-large` < `wait-reset` < 측정 불명). 좋아지면 수정만. 주간 하한·소진은 기존 사용량 모니터 알림 1건만 보내고 현황판은 수정만
+  - 새 알림: `auto` 상태가 나빠질 때만 1개(`small-only` < `defer-large` < `wait-reset`). 좋아지면 수정만. 사용량을 읽지 못한 때는 새 알림과 현황판의 자동 작업 줄 모두 생략하고 로컬 명령에만 표시(유지관리자 결정 2026-12-23). 주간 하한·소진은 기존 사용량 모니터 알림 1건만 보내고 현황판은 수정만
   - 실패: 수정이 실패해도 자리 명령은 성공. 실패는 결과의 `data.warnings`와 `.hive/runtime/orchestrator/discord-dashboard.json`에 남고, 3번 연속 실패하면 orchestrator가 사용자에게 한 번 알림
   - 언급 막기: 모든 전송과 수정에서 언급 허용 목록이 비어 있고, 작업 ID의 `@`·백틱·링크 문법은 글자 그대로 보임
 - 실제 PC 확인 절차: [OV170-053 PC 확인](../research/overhaul/OV170-053-local.md)

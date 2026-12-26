@@ -233,28 +233,30 @@ fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
     );
     assert_eq!(sent.len(), 4);
     assert!(
-        sent[0].starts_with("⚠️ **Claude weekly usage: 15% left**\nThat is below the 20% floor"),
+        sent[0].starts_with("⚠️ **Claude usage notice**\n\n📅 Weekly  🟥⬜⬜⬜⬜⬜⬜⬜⬜⬜ 15%\n🎯 Floor  20%\n\n🔄 Resets  <t:"),
         "{}",
         sent[0]
     );
     assert!(
-        sent[0].ends_with("\nThe weekly limit has only 15% left, so put off large work and do only small work. Work you asked for goes on as it is."),
+        sent[0].ends_with(
+            "\n\n💡 Put off large work, do only small work\n▶️ Work you asked for goes on"
+        ),
         "{}",
         sent[0]
     );
     assert!(
-        sent[1].starts_with("⚠️ **Codex 5-hour usage: 3% left**"),
+        sent[1].starts_with("⚠️ **Codex usage notice**\n\n⏱️ 5-hour  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 3%\n"),
         "{}",
         sent[1]
     );
     assert!(
-        sent[1].ends_with("\nThe 5-hour limit has only 3% left, so start with small work. Work you asked for goes on as it is."),
+        sent[1].ends_with("\n\n💡 Start with small work\n▶️ Work you asked for goes on"),
         "{}",
         sent[1]
     );
     assert_eq!(
         sent[2],
-        "✅ **Claude weekly usage was reset**\n100% is left now."
+        "🎉 **Claude weekly usage was reset**\n\n📅 Weekly  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100%"
     );
     let state: Value = serde_json::from_slice(
         &fs::read(
@@ -293,15 +295,17 @@ fn a_five_hour_reset_is_said_only_after_its_floor_and_limits_are_independent() {
     let weekly = observe(90.0, NOW + 21_600, 20.0, NOW + 3_800);
     assert_eq!(weekly.len(), 1);
     assert!(
-        weekly[0].contains("Antigravity weekly usage: 20% left"),
+        weekly[0].contains("📅 Weekly  🟨🟨⬜⬜⬜⬜⬜⬜⬜⬜ 20%"),
         "{weekly:?}"
     );
+    // The other measured limit is shown too, and only the low one names its reset.
     assert!(
-        weekly[0].contains("model pool with the least left"),
+        weekly[0].contains("⏱️ 5-hour  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 90%"),
         "{weekly:?}"
     );
+    assert_eq!(weekly[0].matches("🔄").count(), 1, "{weekly:?}");
     assert!(
-        weekly[0].ends_with("Work you asked for goes on as it is."),
+        weekly[0].ends_with("▶️ Work you asked for goes on"),
         "{weekly:?}"
     );
     let five = observe(10.0, NOW + 21_600, 19.0, NOW + 3_900);
@@ -310,11 +314,14 @@ fn a_five_hour_reset_is_said_only_after_its_floor_and_limits_are_independent() {
         1,
         "the other limit is still announced: {five:?}"
     );
-    assert!(five[0].contains("5-hour usage: 10% left"), "{five:?}");
+    assert!(
+        five[0].contains("⏱️ 5-hour  🟥⬜⬜⬜⬜⬜⬜⬜⬜⬜ 10%"),
+        "{five:?}"
+    );
     let reset = observe(100.0, NOW + 40_000, 19.0, NOW + 21_700);
     assert_eq!(
         reset,
-        ["✅ **Antigravity 5-hour usage was reset**\n100% is left now."]
+        ["🎉 **Antigravity 5-hour usage was reset**\n\n⏱️ 5-hour  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100%"]
     );
 }
 
@@ -343,7 +350,7 @@ fn a_passed_reset_time_is_said_once_and_the_later_value_is_not_news() {
     }
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert!(
-        sent[1].contains("The next Claude session shows the new value."),
+        sent[1].contains("👀 The next Claude session shows the new value"),
         "{sent:?}"
     );
     let at = NOW + 300;
@@ -625,6 +632,28 @@ fn antigravity_quota_pools_become_the_two_limits() {
     let stored = reading::from_antigravity_quota(&quota, NOW).unwrap();
     let left = |limit| stored.limit(limit).unwrap().remaining_percent.round();
     assert_eq!((left(Limit::Weekly), left(Limit::FiveHour)), (10.0, 90.0));
+    assert_eq!(
+        serde_json::to_value(&stored.pools).unwrap(),
+        json!({"weekly": "gemini", "five-hour": "3p"})
+    );
+    // The name follows the pool with the least left, whatever the order of the buckets.
+    let both: std::collections::BTreeMap<String, Value> = serde_json::from_value(json!({
+        "3p-weekly": {"remaining_fraction": 0.5, "reset_time": "2033-05-20T03:33:20Z"},
+        "gemini-weekly": {"remaining_fraction": 0.7, "reset_time": "2033-05-20T03:33:20Z"},
+        "3p-5h": {"remaining_fraction": 0.8, "reset_time": "2033-05-20T03:33:20Z"},
+        "gemini-5h": {"remaining_fraction": 0.2, "reset_time": "2033-05-20T03:33:20Z"},
+    }))
+    .unwrap();
+    let stored = reading::from_antigravity_quota(&both, NOW).unwrap();
+    assert_eq!(
+        serde_json::to_value(&stored.pools).unwrap(),
+        json!({"weekly": "3p", "five-hour": "gemini"})
+    );
+    // A stored value without pool names, from an earlier version, still reads.
+    let mut old = serde_json::to_value(&stored).unwrap();
+    old.as_object_mut().unwrap().remove("pools");
+    let old: ToolReading = serde_json::from_value(old).unwrap();
+    assert!(old.pools.is_empty());
 }
 
 /// OV170-234 (maintainer decision D2): usage unknown never stops automatic work. No reading,
@@ -890,7 +919,7 @@ fn rate_limits_in_the_hook_input_are_used_and_their_absence_is_ignored() {
         .is_some_and(|reason| reason.contains("hive.usage-auto-exhausted")));
 }
 
-/// UM-10: the status, the session start and the last line of the Discord notice give the same
+/// UM-10: the status, the session start and the Discord notice (in its short form) give the same
 /// advice in the user's language; a session start repeats it only when the judgment changed.
 #[test]
 fn um_10_every_surface_shows_the_advice_and_a_session_start_only_a_change() {
@@ -954,11 +983,11 @@ fn um_10_every_surface_shows_the_advice_and_a_session_start_only_a_change() {
         },
     );
     assert_eq!(sent.len(), 1);
-    assert_eq!(
-        sent[0].lines().last(),
-        Some("5시간 한도가 15%만 남았으니 작은 작업부터 하시는 것이 좋습니다. 시키신 일은 그대로 진행합니다.")
+    assert!(
+        sent[0].ends_with("\n\n💡 작은 작업부터 추천\n▶️ 시키신 일은 계속 진행"),
+        "{}",
+        sent[0]
     );
-    assert!(sent[0].lines().count() <= 5, "{}", sent[0]);
 }
 
 /// UM-11: whatever the advice is, a direct request and a direct tool call are never blocked.
@@ -1064,7 +1093,7 @@ fn um_12_without_a_current_value_there_is_no_recommendation() {
     );
     assert_eq!(
         sent[0].lines().last(),
-        Some("Notice only. Running work was not stopped.")
+        Some("▶️ Notice only, running work goes on")
     );
 }
 
@@ -1390,7 +1419,7 @@ fn ov170_332_repeated_crossings_and_monitor_restarts_send_one_notice() {
         sent.extend(monitor_pass(root.path(), now + 1));
     }
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert!(sent[0].contains("weekly usage: 20% left"), "{sent:?}");
+    assert!(sent[0].contains("⬜ 20%\n"), "{sent:?}");
 }
 
 /// The record of 0.17.0-test.29 is taken over, and an unknown field of a later build stays
@@ -1434,13 +1463,13 @@ fn ov170_332_a_refill_with_the_same_reset_time_is_said_once_and_rearms() {
     assert_eq!(next(13.0).len(), 1);
     assert_eq!(
         next(100.0),
-        ["✅ **Claude weekly usage was reset**\n100% is left now."]
+        ["🎉 **Claude weekly usage was reset**\n\n📅 Weekly  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100%"]
     );
     assert_eq!(next(99.0), quiet);
     assert_eq!(next(25.0), quiet);
     let low = next(19.0);
     assert_eq!(low.len(), 1, "{low:?}");
-    assert!(low[0].contains("19% left"), "{low:?}");
+    assert!(low[0].contains("⬜ 19%\n"), "{low:?}");
     // Small rises are rounding: neither a reset nor a new notice.
     assert_eq!(next(23.0), quiet);
     assert_eq!(next(18.0), quiet);
@@ -1494,7 +1523,7 @@ fn ov170_332_two_periods_side_by_side_do_not_repeat_their_notices() {
         );
         low += arrives(root.path(), &value, now)
             .iter()
-            .filter(|text| text.contains("% left**"))
+            .filter(|text| text.contains("usage notice**"))
             .count();
     }
     assert_eq!(low, 2);
@@ -1588,10 +1617,10 @@ fn ov170_332_the_reported_day_sends_one_notice_and_one_reset() {
     sent.extend(sessions.draws("old", Some(13.0), 500, 30_000, at(16, 42)));
     sent.extend(monitor_pass(root.path(), at(16, 42) + 1));
     assert_eq!(sent.len(), 2, "{sent:?}");
-    assert!(sent[0].contains("20% left"), "{sent:?}");
+    assert!(sent[0].contains("🟨🟨⬜⬜⬜⬜⬜⬜⬜⬜ 20%"), "{sent:?}");
     assert_eq!(
         sent[1],
-        "✅ **Claude weekly usage was reset**\n100% is left now."
+        "🎉 **Claude weekly usage was reset**\n\n📅 Weekly  🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100%"
     );
     assert_eq!(weekly_left(root.path()), 100.0);
     // B's next answer is new, and a session started now counts at once.
@@ -1649,5 +1678,34 @@ fn ov170_332_a_dropped_limit_does_not_make_the_rest_new() {
     assert!(
         text.contains("sha256:") && !text.contains("\"one\""),
         "{text}"
+    );
+}
+
+/// OV170-373: the real Antigravity alert of 2026-12-26 in the shape the maintainer picked, end to
+/// end: both limits at a 99% floor, the tighter one decides the advice.
+#[test]
+fn the_picked_alert_shape_is_sent_with_both_limits() {
+    let root = all_hosts();
+    let path = root.path().join(".hive/config/user-setup.yml");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        text.replace("interface_language: en", "interface_language: ko")
+            .replace(
+                "threshold_remaining_percent: 20",
+                "threshold_remaining_percent: 99",
+            ),
+    )
+    .unwrap();
+    let (five, week) = (NOW + 5 * 3_600 - 60, NOW + 7 * 86_400);
+    let mut value = ToolReading::new("antigravity", "antigravity-statusline", NOW)
+        .with_limit(Limit::FiveHour, 95.4, five)
+        .with_limit(Limit::Weekly, 98.4, week);
+    value.pools = [("five-hour", "gemini"), ("weekly", "3p")]
+        .map(|(limit, pool)| (limit.to_owned(), pool.to_owned()))
+        .into();
+    assert_eq!(
+        arrives(root.path(), &value, NOW),
+        [format!("⚠️ **Antigravity 사용량 알림**\n\n⏱️ 5시간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 95.4% · Gemini 모델\n📅 주간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 98.4% · 타사 모델\n🎯 기준  99%\n\n🔄 5시간 초기화  <t:{five}:F> (<t:{five}:R>)\n🔄 주간 초기화  <t:{week}:F> (<t:{week}:R>)\n\n💡 작은 작업부터 추천\n▶️ 시키신 일은 계속 진행")]
     );
 }

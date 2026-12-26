@@ -5125,7 +5125,7 @@ fn render_user_guidance(
         "- For every passed, failed, skipped, deferred, unverified, or unsupported item, state the affected scope, exact reason, current host or platform relationship, whether it ran, and what the result does and does not prove. / 통과·실패·건너뜀·연기·미검증·미지원 항목마다 대상 범위, 정확한 이유, 현재 호스트·운영체제와의 관계, 실제 실행 여부, 증명 범위와 미증명 범위를 모두 명시.\n",
         |_| "",
     );
-    let scope_rules = setup.map_or_else(String::new, scope_rules);
+    let scope_rules = setup.map_or_else(String::new, |config| scope_rules(config, host));
     let migration_rules = setup.map_or("", |config| {
         crate::user_directives::migration_block(match config.interface_language {
             crate::user_setup::InterfaceLanguage::En => {
@@ -5179,7 +5179,7 @@ fn render_user_guidance(
 /// Rules that hold in every folder, Hive project or not. The multi-host Skill rule is rendered
 /// only when two or more hosts are selected, so a single-host install keeps making a Skill for
 /// that host alone.
-fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
+fn scope_rules(config: &crate::user_setup::UserSetupConfig, host: UserHost) -> String {
     use std::fmt::Write as _;
     let ko = matches!(
         config.interface_language,
@@ -5213,7 +5213,7 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
             writeln!(rules, "- Make every new or changed project Skill usable by each selected host: {folders}. Keep a same-body `SKILL.md` in each folder; add only host-specific front matter and host files there. Update all copies in one task; if the user names one host, write only that copy. User-global Skill folders are out of scope.\n- In a shared repository, ask once before creating a missing host Skill folder.")
         };
     }
-    rules.push_str(&browser_rules(&config.browser, ko));
+    rules.push_str(&browser_rules(&config.browser, host, ko));
     // Visual deliverables default to Aphrodite's design-curate with an HTML page first; the
     // Aphrodite entry itself stays name-gated like every sub-function entry (OV170-064).
     rules.push_str(if ko {
@@ -5253,7 +5253,12 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
 
 /// Preview-browser and session-tab rules rendered into the global Hive user block. A host browser
 /// tool sees only the tabs its own session opened, never the tab the user is viewing (OV170-022).
-fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> String {
+/// Codex gets the shell command instead of the `navigate` tool it does not have (OV170-367).
+fn browser_rules(
+    browser: &crate::user_setup::BrowserPreferences,
+    host: UserHost,
+    ko: bool,
+) -> String {
     use std::fmt::Write as _;
     let mut rules = String::new();
     match browser.target {
@@ -5270,10 +5275,24 @@ fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> S
                 .or_else(crate::browser::detect_default);
             let browser_name = crate::browser::preview_browser(detected.as_deref()).name;
             let _ = if ko {
-                writeln!(rules, "- 웹·localhost 미리 보기는 항상 {browser_name}에서 열기(기본 브라우저가 비Chromium·미확인이면 Chrome). 앱 내장 브라우저 기본값보다 우선.")
+                writeln!(rules, "- 웹·localhost 미리 보기는 항상 {browser_name}에서 열기(기본 브라우저가 비Chromium·미확인이면 Chrome). 요청 없이는 앱 내장 브라우저 금지.")
             } else {
-                writeln!(rules, "- Always open web and localhost previews in {browser_name} (Chrome if the default is non-Chromium or unknown); this outranks the app's built-in browser default.")
+                writeln!(rules, "- Always open web and localhost previews in {browser_name} (Chrome if the default is non-Chromium or unknown). Never open them in the app's built-in browser unless the user names it.")
             };
+            if host == UserHost::Codex {
+                let steps = crate::browser::codex_steps(
+                    detected.as_deref(),
+                    browser.reuse_active_tab,
+                    ko,
+                    std::env::consts::OS,
+                );
+                let change = if ko { "변경" } else { "Change with" };
+                let _ = writeln!(
+                    rules,
+                    "- {steps} {change}: `hive setup --scope user --section tools`."
+                );
+                return rules;
+            }
             if browser_name == "Whale" {
                 rules.push_str(if ko {
                     "- Whale에서 Claude in Chrome이 연결되지 않으면 Chrome으로 안내.\n"
@@ -7628,8 +7647,12 @@ fn recover(
         // compensation cannot run and keeping the record would stop every later update here.
         // An apply goes on from the files as they are (OV170-337); only an explicit recovery
         // reports that it could not undo the transaction.
-        Err(InstallError::Conflict(reason))
-            if journal.is_some() && arguments.mode == UserMode::Apply =>
+        // The same holds for a check that fails the same way each time, such as an earlier plugin
+        // source that is gone (OV170-374). A host that does not answer keeps its transaction.
+        Err(InstallError::Conflict(reason) | InstallError::Verification(reason))
+            if journal.is_some()
+                && arguments.mode == UserMode::Apply
+                && !is_unresponsive_host_probe(&reason) =>
         {
             settle_interrupted_files(arguments)?;
             return archive_unrestorable_transaction(
@@ -13474,10 +13497,6 @@ mod tests {
         assert_eq!(legacy, crate::user_setup::AiCoauthor::default());
         // Preview browser: default Chromium browser (Chrome fallback) and the session's own tab.
         assert!(english.contains("Always open web and localhost previews in Chrome"));
-        assert!(english.contains("reuse a tab this session already opened"));
-        assert!(english.contains(
-            "If none, open a first tab there with the `navigate` tool (else an OS command)"
-        ));
         assert!(!english.contains("tab the user is viewing"));
         assert!(!english.contains("design bundle is off"));
         // Visual requests default to Aphrodite's design-curate with the HTML page first.
@@ -13496,6 +13515,43 @@ mod tests {
             "연 탭이 없을 때만 `navigate` 도구(없으면 OS 명령)로 그 브라우저에 첫 탭 열기"
         ));
         assert!(!whale.contains("보고 있는 탭"));
+        // OV170-367: every host forbids the built-in browser; only Codex, which has no
+        // `navigate` tool, gets the shell command, the same words as its session-start line.
+        for (language, forbids) in [
+            (InterfaceLanguage::Ko, "요청 없이는 앱 내장 브라우저 금지."),
+            (
+                InterfaceLanguage::En,
+                "Never open them in the app's built-in browser unless the user names it.",
+            ),
+        ] {
+            let mut setup = config(language);
+            setup.browser.detected_default = Some("WhaleHTM".to_owned());
+            let steps = crate::browser::codex_steps(
+                Some("WhaleHTM"),
+                true,
+                language == InterfaceLanguage::Ko,
+                std::env::consts::OS,
+            );
+            let first_tab = if language == InterfaceLanguage::Ko {
+                "연 탭이 없을 때만 `navigate` 도구(없으면 OS 명령)로 그 브라우저에 첫 탭 열기"
+            } else {
+                "If none, open a first tab there with the `navigate` tool (else an OS command)"
+            };
+            for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
+                let text = String::from_utf8(render_user_guidance(host, Some(&setup), false))
+                    .expect("preview guidance");
+                assert_eq!(
+                    text.contains(first_tab),
+                    host != UserHost::Codex,
+                    "{host:?}"
+                );
+                let codex = host == UserHost::Codex;
+                assert!(text.contains(forbids), "{host:?}");
+                assert_eq!(text.contains(&steps), codex, "{host:?}");
+                assert_eq!(text.contains("`navigate`"), !codex, "{host:?}");
+                assert_eq!(text.contains("Claude in Chrome"), !codex, "{host:?}");
+            }
+        }
         assert!(!whale.contains("지원 미검증"));
         assert!(whale.contains("`design.bundle: blank`"));
         assert!(whale.contains("Aphrodite의 `design-curate` Skill을 기본 사용"));
@@ -21847,6 +21903,52 @@ mod tests {
                 assert!(again.data.expect("data")["interrupted_transaction"].is_null());
             }
         }
+    }
+
+    /// OV170-374: a transaction whose undo fails the same check every time is set aside by the
+    /// next apply too, so `hive update` never ends at the same error again.
+    #[test]
+    fn an_apply_goes_on_when_the_undo_can_never_be_verified() {
+        fn check(host: UserHost, home: &Path, runner: &impl CommandRunner) {
+            let arguments = args(home, host, UserMode::Apply);
+            let installed = execute(UserOperation::Install, &arguments, runner).expect("install");
+            let backup = installed.data.expect("data")["backup"]
+                .as_str()
+                .expect("backup")
+                .to_owned();
+            let path = home.join(&backup).join("manifest.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_ne!(manifest["host_mutations"], json!([]), "{host:?}");
+            manifest["host_owned_state"] = serde_json::Value::Null;
+            fs::write(&path, manifest.to_string()).unwrap();
+            let journal = UserTransactionJournal {
+                schema_version: 1,
+                host,
+                plan_digest: manifest["plan_digest"].as_str().unwrap().to_owned(),
+                backup,
+            };
+            let journal_path = home.join(transaction_journal_relative(host));
+            fs::create_dir_all(journal_path.parent().unwrap()).unwrap();
+            fs::write(&journal_path, json_line(&journal).unwrap()).unwrap();
+            let (archived, _) = archived_transaction(home, host);
+
+            let result = execute(UserOperation::Update, &arguments, runner)
+                .unwrap_or_else(|error| panic!("{host:?}: {}", error.message()));
+            let data = result.data.expect("data");
+            let message = data["interrupted_transaction"].as_str().expect("message");
+            assert_archived_with_prompt(home, host, &archived, message);
+            let again = execute(UserOperation::Update, &arguments, runner).expect("again");
+            assert!(again.data.expect("data")["interrupted_transaction"].is_null());
+        }
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let home = tempdir().expect("tempdir");
+            let runner = StatefulHostRunner::new(home.path(), HostSabotage::None);
+            check(host, home.path(), &runner);
+        }
+        let home = tempdir().expect("tempdir");
+        let runner = AntigravityRunner::new(home.path());
+        check(UserHost::Antigravity, home.path(), &runner);
     }
 
     #[test]

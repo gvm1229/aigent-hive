@@ -41,8 +41,9 @@ pub(super) fn validate_scope(
     relative: &Path,
     bytes: &[u8],
 ) -> Result<(), SetupError> {
-    let progress: SetupProgress = serde_yaml::from_slice(bytes)
+    let mut progress: SetupProgress = serde_yaml::from_slice(bytes)
         .map_err(|_| SetupError::Verification("invalid retired setup draft".into()))?;
+    super::use_current_names(store.binding.scope, &mut progress);
     if path(&progress.operation_id)?.as_path() != relative || !unconfirmed(&progress) {
         return Err(SetupError::Conflict("retired setup draft changed".into()));
     }

@@ -434,11 +434,16 @@ pub(crate) enum DiscordDashboardSwitch {
 }
 
 impl DiscordNoticePreferences {
-    /// The saved channel for one category: its own channel with the `split` layout, else the
-    /// default channel. `None` means `channel-not-configured`. Ignores the enabled switch.
+    /// The saved channel for one category. With the `split` layout: its own channel, else the first
+    /// own channel of the kinds it [follows](DiscordCategory::follows). Then the default channel. `None` means `channel-not-configured`. Ignores the enabled switch.
     pub(crate) fn channel_for(&self, category: DiscordCategory) -> Option<&str> {
         (self.layout == DiscordLayout::Split)
-            .then(|| self.category_channels.get(&category).map(String::as_str))
+            .then(|| {
+                std::iter::once(&category)
+                    .chain(category.follows())
+                    .find_map(|kind| self.category_channels.get(kind))
+                    .map(String::as_str)
+            })
             .flatten()
             .or(self.default_channel_id.as_deref())
     }
@@ -513,6 +518,16 @@ impl DiscordCategory {
         Self::ALL
             .into_iter()
             .find(|category| category.as_str() == value)
+    }
+
+    /// The kinds whose own channel this one uses, in order, when it has none itself. The slot
+    /// dashboard belongs with the other messages about running work, not in the server's default
+    /// channel (OV170-373). The default channel always stays the last fallback.
+    pub(crate) const fn follows(self) -> &'static [Self] {
+        match self {
+            Self::Orchestrator => &[Self::Loop, Self::Decision, Self::Mediation],
+            _ => &[],
+        }
     }
 
     /// Plain name shown in setup questions and the channel summary.
@@ -6429,6 +6444,41 @@ usage_monitor:
         let bytes = canonical_config(&full).unwrap();
         let parsed = parse_and_validate_config(&bytes).unwrap();
         assert_eq!(parsed.usage_monitor.discord, full.usage_monitor.discord);
+    }
+
+    /// OV170-373: orchestrator, then loop, decision, mediation, then the default channel.
+    #[test]
+    fn the_slot_dashboard_follows_the_other_work_messages_before_the_default_channel() {
+        use DiscordCategory::{Decision, Loop, Mediation, Orchestrator, UsageMonitor};
+        let order = [
+            (Orchestrator, "200000000000000001"),
+            (Loop, "200000000000000002"),
+            (Decision, "200000000000000003"),
+            (Mediation, "200000000000000004"),
+        ];
+        for skip in 0..order.len() {
+            let config = discord_with(DiscordLayout::Split, &order[skip..]);
+            validate_config_semantics(&config).unwrap();
+            assert_eq!(
+                config.usage_monitor.discord.channel_for(Orchestrator),
+                Some(order[skip].1)
+            );
+        }
+        // Usage notices have their own audience: their channel is never borrowed.
+        let usage = discord_with(
+            DiscordLayout::Split,
+            &[(UsageMonitor, "200000000000000005")],
+        );
+        assert_eq!(
+            usage.usage_monitor.discord.channel_for(Orchestrator),
+            Some("100000000000000001")
+        );
+        // Only the dashboard follows another kind.
+        let only_loop = discord_with(DiscordLayout::Split, &order[1..2]);
+        assert_eq!(
+            only_loop.usage_monitor.discord.channel_for(Mediation),
+            Some("100000000000000001")
+        );
     }
 
     #[test]

@@ -7,10 +7,12 @@ pub(crate) use auto_mode::tests::{
     SESSION as TEST_SESSION,
 };
 pub(crate) use auto_mode::{wait_reset_guidance, AutoView};
+#[cfg(test)]
+pub(crate) use automatic::tests::{Refused, NO_NEW_FILE};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_bundle, automatic_check_host, refusal_parts,
-    spend_hook_permit, usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest,
-    UsageView, USAGE_UNKNOWN,
+    spend_hook_permit, usage_view, warn_unsaved, AutomaticAuthorization, AutomaticKind,
+    AutomaticRequest, UsageView, USAGE_UNKNOWN,
 };
 pub(crate) use exception::{STRUCTURALLY_UNAVAILABLE, STRUCTURAL_EXCEPTION};
 pub(crate) use relay::relay_steps;
@@ -6114,7 +6116,10 @@ usage_monitor:
             interface_language: "ko",
             message_fields: &crate::discord::default_message_fields(),
         });
-        assert!(notice.contains("사용량이 3% 남았습니다"), "{notice}");
+        assert!(
+            notice.contains("📅 주간  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 3%"),
+            "{notice}"
+        );
     }
 
     /// OV170-180 (design test 78): the status line's `context_window` is kept for its session

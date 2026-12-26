@@ -1,6 +1,6 @@
 //! The orchestrator's Discord slot dashboard (OV170-169).
 //!
-//! One message shows the three worker slots and is edited from then on; a new message, which
+//! One message shows every held worker slot and is edited from then on; a new message, which
 //! rings, is posted only when the `auto` state gets worse. Edits go through the existing bot
 //! path ([`super::bot::DiscordBot`]), so every post and edit starts with the one separator line
 //! and allows no mention. No webhook, new credential or resident process: the slot commands call
@@ -20,7 +20,8 @@ pub(crate) const STATE_FILE: &str = "discord-dashboard.json";
 pub(crate) const DEFAULT_MIN_INTERVAL_SECONDS: u64 = 60;
 /// Failures in a row before the orchestrator reports to the user once.
 pub(crate) const FAILURES_BEFORE_REPORT: u32 = 3;
-const BAR_CELLS: usize = 10;
+/// Longest task name shown.
+const TASK_NAME_CHARS: usize = 60;
 
 /// How bad the `auto` state is, mildest first (design "새 메시지(알림 울림)").
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -62,9 +63,30 @@ pub(crate) struct AutoSnapshot {
     pub(crate) resets_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) windows: Vec<WindowBar>,
+    /// The state before an unreadable value. Discord says nothing about a failed measurement, so
+    /// the next real value is compared with this one (OV170-373).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_known_state: Option<String>,
 }
 
 impl AutoSnapshot {
+    /// Usage could not be read. Discord never says so (maintainer rule 2026-12-23); the slot
+    /// command, the status command and the session start do.
+    fn unreadable(&self) -> bool {
+        self.severity() == Severity::Stopped && !self.halted
+    }
+
+    /// The severity the reader of the channel knows about.
+    fn known_severity(&self) -> Severity {
+        if self.unreadable() {
+            self.last_known_state
+                .as_deref()
+                .map_or(Severity::Calm, Severity::of_state)
+        } else {
+            self.severity()
+        }
+    }
+
     pub(crate) fn severity(&self) -> Severity {
         if self.halted {
             Severity::Stopped
@@ -92,10 +114,9 @@ pub(crate) struct SlotRow {
     pub(crate) task_id: String,
     pub(crate) state: String,
     pub(crate) model: Option<String>,
-    pub(crate) size: Option<String>,
     pub(crate) elapsed_seconds: u64,
-    /// The worker session's context line (with its source) and the subagent line, from the
-    /// OV170-180 records only.
+    /// The worker session's measured context line with its source, from the OV170-180 records
+    /// only. Empty without a measurement: "not measured" tells the reader nothing.
     pub(crate) context: Vec<String>,
 }
 
@@ -104,8 +125,9 @@ pub(crate) struct SlotRow {
 pub(crate) struct View {
     /// The repository folder's name only.
     pub(crate) repository: String,
-    pub(crate) generation: u32,
+    /// The base worker limit; overclock lifts it, so more slots than this can be held.
     pub(crate) capacity: u8,
+    pub(crate) overclock: bool,
     pub(crate) slots: Vec<SlotRow>,
     pub(crate) korean: bool,
 }
@@ -150,7 +172,8 @@ pub(crate) struct Settings {
     pub(crate) discord_enabled: bool,
     /// `discord.dashboard: on`.
     pub(crate) dashboard_on: bool,
-    /// The `orchestrator` route: its own channel, else the default channel.
+    /// The `orchestrator` route: its own channel, else the loop, decision or mediation channel,
+    /// else the default channel.
     pub(crate) channel_id: Option<String>,
     pub(crate) min_interval_seconds: u64,
 }
@@ -182,37 +205,9 @@ pub(crate) struct Report {
     pub(crate) changed: bool,
 }
 
-/// Show `text` as plain characters in Discord: Markdown, mention and link syntax are escaped,
-/// and an `@` can never become a mention even if the allow-list were ignored.
-pub(crate) fn plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '\\' | '*' | '_' | '~' | '|' | '`' | '>' | '<' | '[' | ']' | '(' | ')' | '#' | ':' => {
-                out.push('\\');
-                out.push(character);
-            }
-            '@' => out.push_str("@\u{200B}"),
-            '\n' | '\r' => out.push(' '),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-fn bar(percent: f64) -> String {
-    let clamped = percent.clamp(0.0, 100.0);
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
-    let filled = ((clamped / 100.0) * BAR_CELLS as f64).round() as usize;
-    format!(
-        "{}{}",
-        "▰".repeat(filled),
-        "▱".repeat(BAR_CELLS.saturating_sub(filled))
-    )
+/// Show untrusted `text` as plain characters in Discord, cut to `max` characters.
+fn plain(text: &str, max: usize) -> String {
+    hive_core::decision::discord_excerpt(text, max)
 }
 
 fn elapsed(seconds: u64, korean: bool) -> String {
@@ -225,127 +220,272 @@ fn elapsed(seconds: u64, korean: bool) -> String {
     }
 }
 
-fn state_line(auto: Option<&AutoSnapshot>, korean: bool) -> String {
-    let Some(auto) = auto else {
-        return if korean {
-            "auto: 아직 읽지 않음".to_owned()
-        } else {
-            "auto: not read yet".to_owned()
-        };
-    };
-    let meaning = match (auto.severity(), auto.halted, korean) {
-        (Severity::Stopped, true, true) => "자동 작업 정지(하한 또는 소진)",
-        (Severity::Stopped, true, false) => "automatic work stopped (floor or exhausted)",
-        (Severity::Stopped, false, true) => "사용량을 읽지 못해 새 자동 작업 없음",
-        (Severity::Stopped, false, false) => "usage unreadable; no new automatic work",
-        (Severity::WaitReset, _, true) => "5시간 한도 초기화 대기",
-        (Severity::WaitReset, _, false) => "waiting for the 5-hour reset",
-        (Severity::DeferLarge, _, true) => "큰 작업 미룸, 작은 작업만 1개씩",
-        (Severity::DeferLarge, _, false) => "large tasks deferred, one small task at a time",
-        (Severity::SmallOnly, _, true) => "작은 작업만",
-        (Severity::SmallOnly, _, false) => "small tasks only",
-        (Severity::Calm, _, true) => "평소대로 진행",
-        (Severity::Calm, _, false) => "working as usual",
-    };
-    format!("auto: {} · {meaning}", plain(&auto.state))
+/// What the `auto` reading means for automatic work.
+fn auto_meaning(auto: &AutoSnapshot, korean: bool) -> &'static str {
+    match (auto.severity(), korean) {
+        (Severity::Stopped, true) => "정지(하한 또는 소진)",
+        (Severity::Stopped, false) => "stopped (floor or exhausted)",
+        (Severity::WaitReset, true) => "5시간 한도 초기화 대기",
+        (Severity::WaitReset, false) => "waiting for the 5-hour reset",
+        (Severity::DeferLarge, true) => "큰 작업 미룸, 작은 작업만 1개씩",
+        (Severity::DeferLarge, false) => "large tasks deferred, one small task at a time",
+        (Severity::SmallOnly, true) => "작은 작업만",
+        (Severity::SmallOnly, false) => "small tasks only",
+        (Severity::Calm, true) => "평소대로 진행",
+        (Severity::Calm, false) => "working as usual",
+    }
 }
 
-/// The dashboard text without the separator line, which the bot path adds.
-pub(crate) fn content(view: &View, state: &DashboardState, now: u64) -> String {
-    let korean = view.korean;
-    let mut lines = Vec::new();
-    lines.push(if korean {
-        format!(
-            "**작업자 자리 현황판** · {} · 지휘 세대 {}",
-            plain(&view.repository),
-            view.generation
-        )
-    } else {
-        format!(
-            "**Worker slot dashboard** · {} · generation {}",
-            plain(&view.repository),
-            view.generation
-        )
-    });
-    lines.push(state_line(state.auto.as_ref(), korean));
-    for window in state.auto.iter().flat_map(|auto| auto.windows.iter()) {
+/// The usage group, or nothing before the first reading and while usage cannot be read.
+fn usage_lines(auto: Option<&AutoSnapshot>, korean: bool) -> Vec<String> {
+    let Some(auto) = auto.filter(|auto| !auto.unreadable()) else {
+        return Vec::new();
+    };
+    let mut lines = vec![format!(
+        "🚦 {}  {}",
+        if korean {
+            "자동 작업"
+        } else {
+            "Automatic work"
+        },
+        auto_meaning(auto, korean)
+    )];
+    for window in &auto.windows {
+        let name = crate::usage_notice::known_window(&window.label, korean)
+            .map_or_else(|| plain(&window.label, 24), str::to_owned);
         lines.push(format!(
-            "{} {} {:.0}% · {} <t:{}:R>",
-            plain(&window.label),
-            bar(window.remaining_percent),
-            window.remaining_percent.clamp(0.0, 100.0),
-            if korean { "초기화" } else { "resets" },
+            "{} {name}  {} {}%",
+            crate::usage_notice::window_icon(&window.label),
+            crate::usage_notice::bar(window.remaining_percent),
+            crate::usage_notice::percent(window.remaining_percent.clamp(0.0, 100.0))
+        ));
+        lines.push(format!(
+            "🔄 {name} {}  <t:{}:R>",
+            if korean { "초기화" } else { "reset" },
             window.resets_at
         ));
     }
-    for slot in 1..=view.capacity.max(1) {
-        match view.slots.iter().find(|row| row.slot == slot) {
-            Some(row) => {
-                let mut parts = vec![format!("`{slot}`"), plain(&row.task_id), plain(&row.state)];
-                if let Some(model) = &row.model {
-                    parts.push(plain(model));
-                }
-                if let Some(size) = &row.size {
-                    parts.push(plain(size));
-                }
-                parts.push(elapsed(row.elapsed_seconds, korean));
-                lines.push(parts.join(" · "));
-                for context in &row.context {
-                    lines.push(format!("  {}", plain(context)));
-                }
-            }
-            None => lines.push(format!(
-                "`{slot}` {}",
-                if korean { "비어 있음" } else { "free" }
-            )),
-        }
+    lines
+}
+
+/// `1️⃣` to `🔟`; keycaps end there, so a higher slot is `#️⃣ 11`.
+fn slot_number(slot: u8) -> String {
+    match slot {
+        1..=9 => format!("{slot}\u{fe0f}\u{20e3}"),
+        10 => "\u{1f51f}".to_owned(),
+        other => format!("#\u{fe0f}\u{20e3} {other}"),
     }
-    lines.push(if korean {
-        format!("마지막 수정: <t:{now}:T>")
+}
+
+/// The icon and words of a slot state ([`hive_core::slot_ledger::SlotState`]).
+fn state_words(state: &str, korean: bool) -> String {
+    let (icon, ko, en) = match state {
+        "launching" => ("🚀", "시작하는 중", "Starting"),
+        "running" => ("🏃", "일하는 중", "Working"),
+        "pr-open" => ("📬", "PR 열림", "PR open"),
+        "merging" => ("🔀", "병합하는 중", "Merging"),
+        "cleanup" => ("🧹", "정리하는 중", "Cleaning up"),
+        "uncertain" => ("❓", "결과 확인 필요", "Needs a check"),
+        other => return format!("▫️ {}", plain(other, 24)),
+    };
+    format!("{icon} {}", if korean { ko } else { en })
+}
+
+/// `claude-opus-5-6` as `Opus 5.6`; any other model name as it was recorded.
+fn model_name(model: &str) -> String {
+    let mut parts = model.strip_prefix("claude-").unwrap_or_default().split('-');
+    let family = parts.next().unwrap_or_default();
+    let version = parts.collect::<Vec<_>>();
+    let versioned = !version.is_empty()
+        && version
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    let mut letters = family.chars();
+    match letters.next() {
+        Some(first) if versioned && family.bytes().all(|byte| byte.is_ascii_lowercase()) => {
+            format!(
+                "{}{} {}",
+                first.to_ascii_uppercase(),
+                letters.as_str(),
+                version.join(".")
+            )
+        }
+        _ => plain(model, 40),
+    }
+}
+
+/// How many workers hold a slot against the base limit.
+fn count_line(view: &View) -> String {
+    let (held, base) = (view.slots.len(), view.capacity.max(1));
+    let over = held > usize::from(base);
+    let note = match (view.overclock, over, view.korean) {
+        (true, _, true) => ", overclock 켜짐",
+        (true, _, false) => ", overclock on",
+        (false, true, true) => ", 기본보다 많음",
+        (false, true, false) => ", more than the limit",
+        (false, false, _) => "",
+    };
+    match (held, view.korean) {
+        (0, true) => format!("💤 일하는 작업자 없음 (기본 {base}명{note})"),
+        (0, false) => format!("💤 No workers right now (limit {base}{note})"),
+        (_, true) => format!("⚡ {held}명 일하는 중 (기본 {base}명{note})"),
+        (1, false) => format!("⚡ 1 worker busy (limit {base}{note})"),
+        (_, false) => format!("⚡ {held} workers busy (limit {base}{note})"),
+    }
+}
+
+/// How much one rendering shows, so a crowded dashboard still fits one message.
+#[derive(Clone, Copy)]
+struct Detail {
+    name_chars: usize,
+    context: bool,
+    slots: usize,
+}
+
+fn render(view: &View, state: &DashboardState, now: u64, detail: Detail) -> String {
+    let korean = view.korean;
+    let mut groups = vec![vec![
+        format!(
+            "👷 **{} · {}**",
+            if korean {
+                "작업자 현황"
+            } else {
+                "Workers"
+            },
+            plain(&view.repository, 60)
+        ),
+        count_line(view),
+    ]];
+    let mut rows = view.slots.iter().collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.slot);
+    for row in rows.iter().take(detail.slots) {
+        let mut facts = vec![
+            state_words(&row.state, korean),
+            format!("⏱️ {}", elapsed(row.elapsed_seconds, korean)),
+        ];
+        facts.extend(
+            row.model
+                .as_deref()
+                .map(|model| format!("🤖 {}", model_name(model))),
+        );
+        let mut lines = vec![
+            format!(
+                "{} {}",
+                slot_number(row.slot),
+                plain(&row.task_id, detail.name_chars)
+            ),
+            facts.join(" · "),
+        ];
+        if detail.context {
+            lines.extend(
+                row.context
+                    .iter()
+                    .map(|line| format!("🧠 {}", plain(line, 120))),
+            );
+        }
+        groups.push(lines);
+    }
+    let hidden = rows.len().saturating_sub(detail.slots);
+    if hidden > 0 {
+        groups.push(vec![if korean {
+            format!("➕ 외 {hidden}명")
+        } else {
+            format!("➕ {hidden} more")
+        }]);
+    }
+    groups.push(usage_lines(state.auto.as_ref(), korean));
+    groups.push(vec![if korean {
+        format!("🔄 마지막 수정 <t:{now}:t>")
     } else {
-        format!("Last edit: <t:{now}:T>")
-    });
-    lines.join("\n")
+        format!("🔄 Last edit <t:{now}:t>")
+    }]);
+    crate::usage_notice::groups(&groups)
+}
+
+/// The dashboard text without the separator line, which the bot path adds. Every held slot is
+/// shown, above the base limit too. When Discord's length limit would cut the text, context
+/// lines go first, then long names, then the last slots, which are counted instead.
+pub(crate) fn content(view: &View, state: &DashboardState, now: u64) -> String {
+    let room = super::MAX_MESSAGE_CHARS - super::MESSAGE_SEPARATOR.chars().count() - 1;
+    let all = view.slots.len();
+    let full = Detail {
+        name_chars: TASK_NAME_CHARS,
+        context: true,
+        slots: all,
+    };
+    let short = Detail {
+        name_chars: 24,
+        context: false,
+        slots: all,
+    };
+    [
+        full,
+        Detail {
+            context: false,
+            ..full
+        },
+    ]
+    .into_iter()
+    .chain((0..=all).rev().map(|slots| Detail { slots, ..short }))
+    .map(|detail| render(view, state, now, detail))
+    .find(|text| text.chars().count() <= room)
+    .unwrap_or_default()
 }
 
 /// The ringing notice for a worse `auto` state (design "알림 문구"). Halts are OV170-111's.
-pub(crate) fn notice(auto: &AutoSnapshot, korean: bool) -> String {
-    let reset = auto.resets_at;
-    let at = |style: char| reset.map_or_else(String::new, |at| format!("<t:{at}:{style}>"));
-    match (auto.severity(), korean) {
-        (Severity::DeferLarge, true) => format!(
-            "주간 한도가 빠듯한 상태. 큰 작업은 미루고 작은 작업만 1개씩 진행. 주간 초기화: {}",
-            at('F')
+/// A known reset is the large heading, in the reader's own time zone. `None` for a state this
+/// channel says nothing about: calm, a halt, or usage that could not be read.
+pub(crate) fn notice(auto: &AutoSnapshot, korean: bool) -> Option<String> {
+    let (title, facts, reset) = match (auto.severity(), korean) {
+        (Severity::DeferLarge, true) => (
+            "🟠 **주간 한도가 빠듯함**",
+            vec!["🐢 큰 작업은 미루고 작은 작업만 1개씩 진행"],
+            "주간 초기화",
         ),
-        (Severity::DeferLarge, false) => format!(
-            "The weekly limit is tight. Large tasks wait; one small task at a time. Weekly reset: {}",
-            at('F')
+        (Severity::DeferLarge, false) => (
+            "🟠 **The weekly limit is tight**",
+            vec!["🐢 Large tasks wait, one small task at a time"],
+            "Weekly reset",
         ),
-        (Severity::WaitReset, true) => format!(
-            "5시간 한도 부족, {} 초기화 예정. 새 작업은 초기화 뒤 자동으로 이어감(실행 중 작업은 계속)",
-            at('R')
+        (Severity::WaitReset, true) => (
+            "⏳ **5시간 한도 부족**",
+            vec![
+                "▶️ 실행 중인 작업은 계속 진행",
+                "🔁 새 작업은 초기화 뒤 자동으로 이어감",
+            ],
+            "초기화",
         ),
-        (Severity::WaitReset, false) => format!(
-            "The 5-hour limit is low and resets {}. New work continues after the reset (running work goes on)",
-            at('R')
+        (Severity::WaitReset, false) => (
+            "⏳ **The 5-hour limit is low**",
+            vec![
+                "▶️ Running work goes on",
+                "🔁 New work continues after the reset",
+            ],
+            "Reset",
         ),
-        (Severity::SmallOnly, true) => format!(
-            "5시간 한도 부족, 초기화까지 멀어 작은 작업만 진행. 초기화: {}",
-            at('F')
+        (Severity::SmallOnly, true) => (
+            "🟡 **5시간 한도 부족**",
+            vec!["🐢 초기화까지 멀어 작은 작업만 진행"],
+            "초기화",
         ),
-        (Severity::SmallOnly, false) => format!(
-            "The 5-hour limit is low and its reset is far off, so only small tasks run. Reset: {}",
-            at('F')
+        (Severity::SmallOnly, false) => (
+            "🟡 **The 5-hour limit is low**",
+            vec!["🐢 The reset is far off, so only small tasks run"],
+            "Reset",
         ),
-        (_, true) => format!(
-            "사용량을 읽지 못해 자동 작업을 새로 시작하지 않는 상태(원인: {}). 직접 시키는 일은 계속 가능",
-            plain(&auto.reason_code)
-        ),
-        (_, false) => format!(
-            "Usage could not be read, so no new automatic work starts (cause: {}). Work you ask for directly continues",
-            plain(&auto.reason_code)
-        ),
-    }
+        (Severity::Calm | Severity::Stopped, _) => return None,
+    };
+    let reset = auto.resets_at.map_or_else(Vec::new, |at| {
+        vec![
+            format!("🔄 {reset}  <t:{at}:R>"),
+            format!("# ⏰ <t:{at}:F>"),
+        ]
+    });
+    Some(crate::usage_notice::groups(&[
+        vec![title.to_owned()],
+        facts.into_iter().map(str::to_owned).collect(),
+        reset,
+    ]))
 }
 
 fn bot_failure(error: BotError) -> String {
@@ -423,8 +563,8 @@ where
             return report;
         }
     };
-    if let Some(auto) = &ring {
-        match bot.create_message(channel, &notice(auto, view.korean)) {
+    if let Some(text) = ring.and_then(|auto| notice(&auto, view.korean)) {
+        match bot.create_message(channel, &text) {
             Ok(_) => report.notified = true,
             Err(error) => report.warnings.push(format!(
                 "dashboard worsening notice failed: {}",
@@ -472,10 +612,22 @@ fn take_auto(state: &mut DashboardState, trigger: &Trigger) -> (bool, Option<Aut
     let before = state
         .auto
         .as_ref()
-        .map_or(Severity::Calm, AutoSnapshot::severity);
-    state.auto = Some(auto.clone());
+        .map_or(Severity::Calm, AutoSnapshot::known_severity);
+    let last_known_state = state.auto.as_ref().and_then(|old| {
+        if old.unreadable() {
+            old.last_known_state.clone()
+        } else {
+            Some(old.state.clone())
+        }
+    });
+    state.auto = Some(AutoSnapshot {
+        last_known_state: last_known_state.filter(|_| auto.unreadable()),
+        ..auto.clone()
+    });
     if auto.halted {
         (true, None)
+    } else if auto.unreadable() {
+        (trigger.immediate, None)
     } else if auto.severity() > before {
         (trigger.immediate, Some(auto.clone()))
     } else {
