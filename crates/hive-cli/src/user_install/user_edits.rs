@@ -39,6 +39,7 @@ use crate::user_setup::{InterfaceLanguage, SelectedHost};
 use crate::ActionResult;
 
 use super::claim_recovery;
+use super::knowledge_files;
 use super::plugin_shape;
 use super::record_recovery::{self, Evidence, Recovered};
 use super::{
@@ -825,6 +826,7 @@ pub(super) fn settle_hosts(
     hosts: &[UserHost],
 ) -> Result<Settled, InstallError> {
     let mut settled = Settled::default();
+    knowledge_files::clear_installed(root)?;
     settled
         .recovered
         .extend(list_repair::heal(user_root, root)?.map(Recovered::EditList));

@@ -10,16 +10,15 @@
 //! of them stays. The install then writes whatever is still missing.
 
 use std::collections::BTreeSet;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use cap_std::fs::Dir;
 use serde_json::{json, Value};
 
 use super::{
-    backup, capability_parent, hive_exclusive_entry, io_internal, is_managed_ownership,
-    pending_host, portable, read_installed_manifest, record_recovery, selected_host, user_edits,
-    InstallError, UserHost, UserOwnershipEntry, MAX_USER_FILE_BYTES,
+    backup, hive_exclusive_entry, is_managed_ownership, pending_host, portable,
+    read_installed_manifest, record_recovery, selected_host, user_edits, InstallError, UserHost,
+    UserOwnershipEntry, MAX_USER_FILE_BYTES,
 };
 
 /// The machine result has an 8 KiB budget, so it names this many paths and counts the rest.
@@ -100,27 +99,9 @@ fn in_plugin_folder(path: &str) -> bool {
 
 /// The first part of `file` below `.hive` that cannot be what Hive needs there.
 fn blocked_at(root: &Dir, file: &Path) -> Result<Option<PathBuf>, InstallError> {
-    let mut path = PathBuf::from(".hive");
-    for part in file.components().skip(1) {
-        path.push(part);
-        let Some((parent, name)) = capability_parent(root, &path, false)? else {
-            return Ok(None);
-        };
-        let found = match parent.symlink_metadata(&name) {
-            Ok(found) => found,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_internal("inspect", &path, error)),
-        };
-        let fits = if path == file {
-            found.is_file() && found.len() <= MAX_USER_FILE_BYTES
-        } else {
-            found.is_dir()
-        };
-        if found.file_type().is_symlink() || !fits {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
+    hive_wiki::left_out::first_blocked(root, file, MAX_USER_FILE_BYTES)
+        .map(|blocked| blocked.map(|blocked| blocked.path))
+        .map_err(|error| InstallError::Internal(error.to_string()))
 }
 
 /// What was moved, in plain words.

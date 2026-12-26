@@ -41,7 +41,7 @@
 | [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033,036,052` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087,091–102,195,303–304,306` | 정식판 전 수정 |
-| [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090,299–300,313–314,323–325,328,330,336–338,340–341,344–346,349–350,352–353,360,363–364` | 업그레이드 계약 닫기 |
+| [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090,299–300,313–314,323–325,328,330,336–338,340–341,344–346,349–350,352–353,360–361,363–364` | 업그레이드 계약 닫기 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204,229–236,238–239,359` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228,241,305,307,362` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105,110,113–117,248,252,260,351,354,357–358` | 갱신 실패 안내·계획 밖 작업 등록 |

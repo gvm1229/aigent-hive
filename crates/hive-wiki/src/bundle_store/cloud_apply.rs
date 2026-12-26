@@ -208,6 +208,7 @@ pub fn sync_cloud_local(
         portable_parts(path).is_none_or(|(collection, leaf)| {
             records.divergent.contains(collection)
                 || local.withheld.contains(path)
+                || local.left_out.contains(path)
                 || refused.contains(path)
                 || !records.knows(collection)
                 || (leaf != "Claims" && !roots.iter().any(|root| root.collection_id == collection))
@@ -371,6 +372,9 @@ fn visible_roots(
 struct LocalFiles {
     files: BTreeMap<String, Vec<u8>>,
     withheld: BTreeSet<String>,
+    /// Paths whose file here is not readable knowledge. It exists, so its absence from `files`
+    /// never means that the user deleted it.
+    left_out: BTreeSet<String>,
 }
 
 impl LocalFiles {
@@ -403,6 +407,7 @@ impl LocalFiles {
         let mut local = Self {
             files: BTreeMap::new(),
             withheld: BTreeSet::new(),
+            left_out: exclusions.left_out,
         };
         for BundleEntryInput {
             relative_path,
