@@ -582,6 +582,7 @@ fn um_2_the_hook_holds_back_only_new_subagents_and_sessions() {
             let reason = output["permissionDecisionReason"].as_str().unwrap();
             assert!(reason.contains(code), "{reason}");
             assert!(reason.contains("Work you ask for directly continues"));
+            assert!(reason.contains("Reset time: 2"), "{reason}");
             assert!(held.get("continue").is_none(), "{held}");
         }
     }

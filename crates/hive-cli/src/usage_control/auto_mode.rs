@@ -5,7 +5,7 @@
 //! `hive run resume`, lanes) goes through [`automatic_refusal`], which refuses when a measurement
 //! allows no slot. A missing measurement holds nothing back (OV170-329).
 
-use super::recommend::recommend;
+use super::recommend::{label, recommend};
 use super::{ActionResult, InstalledUsageConfig};
 use crate::usage;
 use crate::usage_tools::reading::STALE_AFTER_SECONDS;
@@ -14,6 +14,7 @@ use hive_core::usage_policy::auto::{
     FloorSource, ModelPace, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
 use hive_core::usage_policy::relay::{cap_slots, MeasurementTrust, DEFAULT_RELAYED_MAX_SLOTS};
+use hive_core::usage_policy::UNKNOWN_RESET_UNIX_SECONDS;
 use serde_json::{json, Value};
 
 /// One host's `auto` settings and thresholds, resolved once with the rest of the policy.
@@ -442,9 +443,18 @@ pub(super) fn attach(
     }
 }
 
-/// Why automatic work may not start, or `None`. Named by the command that runs, never by a
-/// label a model passes (design "자동 소비와 직접 요청의 구분").
-pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
+/// A reset time for a message; "unknown" when the provider reported none.
+pub(crate) fn reset_time(at: Option<u64>, korean: bool) -> String {
+    at.filter(|at| *at < UNKNOWN_RESET_UNIX_SECONDS.unsigned_abs())
+        .map_or_else(
+            || if korean { "알 수 없음" } else { "unknown" }.to_owned(),
+            crate::discord::utc_time,
+        )
+}
+
+/// Why automatic work may not start, or `None`, in the user's language. Named by the command that
+/// runs, never by a label a model passes (design "자동 소비와 직접 요청의 구분").
+pub(crate) fn automatic_refusal(result: &ActionResult, korean: bool) -> Option<String> {
     let data = result.data.as_ref()?;
     // A session without its own measurement can still know a crossed line from another screen.
     let past_line = data["auto"]["block"].is_object();
@@ -462,11 +472,17 @@ pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
                     .collect::<Vec<_>>()
                     .join(", ")
             });
-        return Some(format!(
-            "hive.usage-unknown-automatic: usage is not measured ({missing}; cause {}), so automatic work starts nothing. Fix: `{}`",
-            data["observation_cause"].as_str().unwrap_or("no-measurement"),
-            data["fix_command"].as_str().unwrap_or("hive setup --scope user --section usage"),
-        ));
+        let cause = data["observation_cause"]
+            .as_str()
+            .unwrap_or("no-measurement");
+        let fix = data["fix_command"]
+            .as_str()
+            .unwrap_or("hive setup --scope user --section usage");
+        return Some(if korean {
+            format!("hive.usage-unknown-automatic: 사용량을 재지 못해({missing}; 원인 {cause}) 새 자동 작업을 시작하지 않음. 해결: `{fix}`")
+        } else {
+            format!("hive.usage-unknown-automatic: usage is not measured ({missing}; cause {cause}), so automatic work starts nothing. Fix: `{fix}`")
+        });
     }
     if result.code != "hive.usage-allowed" && !past_line {
         return None;
@@ -478,36 +494,70 @@ pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
     let code = auto["reason_code"]
         .as_str()
         .unwrap_or("hive.usage-unknown-automatic");
-    Some(match code {
-        "hive.usage-auto-wait-reset" => format!(
-            "{code}: the 5-hour limit is low and resets at {}; automatic work waits for the reset. {}",
-            auto["wait"]["until_unix_seconds"]
-                .as_u64()
-                .map_or_else(|| "an unknown time".to_owned(), crate::discord::utc_time),
-            data["auto_resume"].as_str().unwrap_or("Resume after the reset")
+    Some(format!(
+        "{code}: {}",
+        held_reason(code, auto, data["auto_resume"].as_str(), korean)
+    ))
+}
+
+/// Which limit holds automatic work back, what is left, the line and the reset (OV170-372).
+fn held_reason(code: &str, auto: &Value, resume: Option<&str>, korean: bool) -> String {
+    let block = &auto["block"];
+    let name = block["window"].as_str().unwrap_or_default();
+    let resets_at = block["resets_at_unix_seconds"].as_u64();
+    // Only the judged windows tell a 30-day limit from a weekly one.
+    let minutes = auto["windows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|window| {
+            window["name"] == name && window["resets_at_unix_seconds"].as_u64() == resets_at
+        })
+        .and_then(|window| window["window_minutes"].as_u64())
+        .and_then(|minutes| u32::try_from(minutes).ok());
+    let limit = label(name, minutes, korean);
+    let left = crate::usage_notice::percent(block["remaining_percent"].as_f64().unwrap_or(0.0));
+    let line = &block["floor_percent"];
+    let reset = reset_time(resets_at, korean);
+    match (code, korean) {
+        ("hive.usage-auto-wait-reset", _) => {
+            let until = reset_time(auto["wait"]["until_unix_seconds"].as_u64(), korean);
+            if korean {
+                format!(
+                    "5시간 한도가 적게 남아 새 자동 작업은 초기화를 기다림. 초기화 시각: {until}. {}",
+                    resume.unwrap_or("초기화 뒤 재개")
+                )
+            } else {
+                format!(
+                    "the 5-hour limit is low, so new automatic work waits for the reset. Reset time: {until}. {}",
+                    resume.unwrap_or("Resume after the reset")
+                )
+            }
+        }
+        ("hive.usage-auto-weekly-floor" | "hive.usage-auto-threshold", true) => format!(
+            "{limit}가 {left}% 남아 정한 기준 {line}% 이하이므로 새 자동 작업을 시작하지 않음. 초기화 시각: {reset}"
         ),
-        "hive.usage-auto-weekly-floor" => format!(
-            "{code}: {} has {}% left, at or below the {}% floor; automatic work starts nothing",
-            auto["block"]["window"].as_str().unwrap_or("weekly"),
-            auto["block"]["remaining_percent"],
-            auto["block"]["floor_percent"]
+        ("hive.usage-auto-weekly-floor", false) => format!(
+            "the {limit} has {left}% left, at or below the {line}% floor, so new automatic work starts nothing. Reset time: {reset}"
         ),
-        "hive.usage-auto-threshold" => format!(
-            "{code}: {} has {}% left, at or below your {}% threshold; automatic work starts nothing",
-            auto["block"]["window"].as_str().unwrap_or("session"),
-            auto["block"]["remaining_percent"],
-            auto["block"]["floor_percent"]
+        ("hive.usage-auto-threshold", false) => format!(
+            "the {limit} has {left}% left, at or below your {line}% threshold, so new automatic work starts nothing. Reset time: {reset}"
         ),
-        "hive.usage-auto-exhausted" => format!(
-            "{code}: the {} limit is used up until unix {}; automatic work starts nothing",
-            auto["block"]["window"].as_str().unwrap_or("provider"),
-            auto["block"]["resets_at_unix_seconds"]
+        ("hive.usage-auto-exhausted", true) => format!(
+            "{limit}를 다 써서(0% 남음) 새 자동 작업을 시작하지 않음. 초기화 시각: {reset}"
         ),
-        _ => format!(
-            "{code}: usage cannot be judged ({}); automatic work starts nothing",
-            auto["unknown"]["cause"].as_str().unwrap_or("unknown")
+        ("hive.usage-auto-exhausted", false) => format!(
+            "the {limit} is used up (0% left), so new automatic work starts nothing. Reset time: {reset}"
         ),
-    })
+        _ => {
+            let cause = auto["unknown"]["cause"].as_str().unwrap_or("unknown");
+            if korean {
+                format!("사용량을 판단할 수 없어({cause}) 새 자동 작업을 시작하지 않음")
+            } else {
+                format!("usage cannot be judged ({cause}); automatic work starts nothing")
+            }
+        }
+    }
 }
 
 /// How a measurement result is classified, with the evidence that decided it (plan test 80).
