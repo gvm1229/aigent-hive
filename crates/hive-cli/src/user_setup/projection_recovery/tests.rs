@@ -220,3 +220,63 @@ fn a_record_of_a_newer_hive_is_refused() {
     assert!(plan_user_projection(&home.root, &home.config, &home.skills, &home.answers).is_err());
     assert_eq!(home.read(RECORD), newer);
 }
+
+/// OV170-344: a directive that is not UTF-8 text never stops the projection, with a good record
+/// or a damaged one. The bytes it replaces are in a backup.
+#[test]
+fn a_directive_that_is_not_utf8_is_settled_for_every_host() {
+    for host in [
+        SelectedHost::Claude,
+        SelectedHost::Codex,
+        SelectedHost::Antigravity,
+    ] {
+        for damage in ["none", "cut"] {
+            for state in ["added line", "UTF-16", "binary"] {
+                let home = Home::new(host);
+                let label = format!("{host:?} {damage} {state}");
+                let directive = home.read(DIRECTIVE);
+                let text = String::from_utf8(directive.clone()).expect("text");
+                let (stored, expected) = match state {
+                    "added line" => {
+                        let mine = [&directive, b"- \xb3\xbb mine\n".as_slice()].concat();
+                        (mine.clone(), mine)
+                    }
+                    "UTF-16" => {
+                        let mine = format!("{text}- mine\n");
+                        let mut wide = b"\xff\xfe".to_vec();
+                        wide.extend(mine.encode_utf16().flat_map(u16::to_le_bytes));
+                        (wide, mine.into_bytes())
+                    }
+                    _ => (b"{{{ damaged \x00\xff".to_vec(), directive.clone()),
+                };
+                home.write(DIRECTIVE, &stored);
+                if damage != "none" {
+                    home.damage(damage);
+                }
+
+                let applied = home.apply();
+
+                assert_eq!(home.read(DIRECTIVE), expected, "{label}");
+                let reason = applied
+                    .reports
+                    .iter()
+                    .find(|report| report.path == DIRECTIVE)
+                    .and_then(|report| report.reason.clone());
+                if stored == expected {
+                    assert_eq!(reason, None, "{label}");
+                } else {
+                    let reason = reason.expect("the report names the copy");
+                    let backup = reason.rsplit("backup ").next().expect("backup");
+                    let copy = home
+                        .folder
+                        .path()
+                        .join(backup)
+                        .join("files")
+                        .join(DIRECTIVE);
+                    assert_eq!(fs::read(copy).expect("copy"), stored, "{label}");
+                }
+                home.assert_settled();
+            }
+        }
+    }
+}

@@ -9,9 +9,7 @@ use hive_projection::{
     Host as ProjectionHost,
 };
 use hive_render::GlobalProjectPreferences;
-use hive_update::{
-    three_way_merge, three_way_merge_hive_directive, MergeDisposition, MergeOutcome,
-};
+use hive_update::{three_way_merge, MergeDisposition, MergeOutcome};
 use hive_wiki::collection::{CollectionState, CollectionVisibility, USER_ROOT_COLLECTION_ID};
 use hive_wiki::store::RagStore;
 use serde::{Deserialize, Serialize};
@@ -31,6 +29,7 @@ pub(crate) mod claude_browser_deny;
 pub(crate) mod claude_memory;
 pub(crate) mod claude_statusline;
 mod cloud_join;
+mod directive_text;
 pub(crate) mod host_settings_ledger;
 mod migration;
 mod progress_store;
@@ -169,8 +168,6 @@ const EXPEDITED_DEFAULT_USAGE_THRESHOLD: u8 = 20;
 /// Historical 0.8.x preferences omitted this setting. This compatibility value is never offered
 /// as a new-setup default: every new setup answer selects its own threshold.
 const LEGACY_080_USAGE_THRESHOLD: u8 = 20;
-const USER_PROJECTION_090_TEST3_SETUP_HIVE: &[u8] =
-    include_bytes!("../../../harness/user-bases/0.9.0-test.3/skills/setup-hive/SKILL.md");
 const HISTORICAL_SKILL_RELEASES: [&str; 15] = [
     "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.9.1",
     "0.9.2", "0.9.3", "0.9.4", "0.9.5", "0.10.0",
@@ -4038,7 +4035,7 @@ fn plan_user_projection(
         manifest: prior,
         damage,
     } = projection_recovery::read(root, config, resolved_skills, &files)?;
-    let mut base_files = projection_base_files(root, prior.as_ref())?;
+    let mut base_files = projection_base_files(prior.as_ref());
     // A changed resource keeps the entire local Skill usable. Its original
     // bytes remain in the ownership ledger; it is never adopted as Hive input.
     let mut retained = BTreeMap::new();
@@ -4207,6 +4204,7 @@ fn plan_user_projection(
             && before.is_some()
             && before.as_ref() != base
             && before.as_ref() != incoming;
+        let mut reason = damaged.then(|| DAMAGED_DERIVED.to_owned());
         let merged = if damaged {
             MergeOutcome {
                 bytes: incoming.cloned(),
@@ -4215,13 +4213,15 @@ fn plan_user_projection(
                 local_priority: false,
             }
         } else if path.starts_with(".agents/directives/") {
-            three_way_merge_hive_directive(
+            let (merged, rewritten) = directive_text::merge(
                 &path,
                 base.map(Vec::as_slice),
                 before.as_deref(),
                 incoming.map(Vec::as_slice),
             )
-            .map_err(|error| SetupError::Conflict(error.to_string()))?
+            .map_err(|error| SetupError::Conflict(error.to_string()))?;
+            reason = rewritten.then(|| directive_text::REWRITTEN.to_owned());
+            merged
         } else {
             three_way_merge(
                 &path,
@@ -4233,7 +4233,7 @@ fn plan_user_projection(
         };
         let after = merged.bytes;
         planned.reports.push(UserProjectionPathReport {
-            reason: damaged.then(|| DAMAGED_DERIVED.to_owned()),
+            reason,
             path: portable(&path),
             base_digest: base.map(|bytes| sha256_digest(bytes)),
             local_digest: before.as_deref().map(sha256_digest),
@@ -4358,18 +4358,6 @@ fn user_projection_files_with_local_skills(
     Ok(files)
 }
 
-fn legacy_070_projection_files(
-    config: &UserSetupConfig,
-    resolved_skills: &[String],
-) -> Result<BTreeMap<PathBuf, Vec<u8>>, SetupError> {
-    Ok(
-        user_projection_files_with_local_skills(config, resolved_skills, true)?
-            .into_iter()
-            .filter(|(path, _)| !path.ends_with("agents/openai.yaml"))
-            .collect(),
-    )
-}
-
 fn render_projection_manifest(
     setup_bytes: &[u8],
     files: &BTreeMap<PathBuf, Vec<u8>>,
@@ -4415,157 +4403,19 @@ fn render_projection_manifest(
     Ok(manifest_bytes)
 }
 
-fn projection_base_files(
-    root: &Dir,
-    prior: Option<&UserProjectionManifest>,
-) -> Result<BTreeMap<PathBuf, Vec<u8>>, SetupError> {
-    let Some(prior) = prior else {
-        return Ok(BTreeMap::new());
-    };
-    if prior.schema_version == 2 {
-        return prior
-            .base_entries
-            .iter()
-            .map(|entry| {
-                Ok((
-                    PathBuf::from(&entry.path),
-                    entry.content.as_bytes().to_vec(),
-                ))
-            })
-            .collect();
-    }
-    if prior.product_version == "0.7.0" {
-        return legacy_070_projection_base(root, prior);
-    }
-    legacy_test3_projection_base(root, prior)
-}
-
-fn legacy_070_projection_base(
-    root: &Dir,
-    prior: &UserProjectionManifest,
-) -> Result<BTreeMap<PathBuf, Vec<u8>>, SetupError> {
-    let installed = super::user_install::read_user_setup_file(
-        root,
-        Path::new(USER_SETUP_RELATIVE),
-        MAX_USER_SETUP_BYTES,
-    )
-    .map_err(SetupError::Conflict)?
-    .ok_or_else(|| {
-        SetupError::Conflict(
-            "Hive cannot identify the release original because the saved global preferences are missing. No files were changed."
-                .to_owned(),
-        )
-    })?;
-    if sha256_digest(&installed) != prior.setup_digest {
-        return Err(SetupError::Conflict(
-            "Hive cannot identify the release original because the saved global preferences changed outside Hive. No files were changed."
-                .to_owned(),
-        ));
-    }
-    let config = parse_and_validate_installed_config(&installed).map_err(|_| {
-        SetupError::Conflict(
-            "Hive cannot read the saved global preferences needed for a safe refresh. No files were changed."
-                .to_owned(),
-        )
-    })?;
-    let catalog = parse_and_validate_catalog()
-        .map_err(|error| SetupError::Internal(error.message().to_owned()))?;
-    let skills = resolve_skills(&config, &catalog)?;
-    let expected_paths = legacy_070_projection_files(&config, &skills)?
-        .keys()
-        .map(|path| portable(path))
-        .collect::<Vec<_>>();
-    let recorded_paths = prior
-        .entries
-        .iter()
-        .map(|entry| entry.path.clone())
-        .collect::<Vec<_>>();
-    if expected_paths != recorded_paths {
-        return Err(SetupError::Conflict(
-            "Hive cannot safely refresh this older setup because its recorded Hive file list does not match the supported 0.7.0 installation. No files were changed."
-                .to_owned(),
-        ));
-    }
-    let mut base = BTreeMap::new();
-    for entry in &prior.entries {
-        let path = PathBuf::from(&entry.path);
-        let bytes = super::user_install::read_user_setup_file(root, &path, MAX_USER_SETUP_BYTES)
-            .map_err(SetupError::Conflict)?
-            .ok_or_else(|| {
-                SetupError::Conflict(
-                    "Hive cannot safely refresh this older setup because a recorded Hive file is missing. No files were changed."
-                        .to_owned(),
-                )
-            })?;
-        if sha256_digest(&bytes) != entry.digest {
-            return Err(SetupError::Conflict(
-                "Hive cannot safely refresh this older setup because some Hive files changed after that installation. No files were changed."
-                    .to_owned(),
-            ));
-        }
-        base.insert(path, bytes);
-    }
-    Ok(base)
-}
-
-fn legacy_test3_projection_base(
-    root: &Dir,
-    prior: &UserProjectionManifest,
-) -> Result<BTreeMap<PathBuf, Vec<u8>>, SetupError> {
-    if prior.product_version != "0.9.0" {
-        return Err(SetupError::Conflict(
-            "Hive cannot identify the release original for this setup. No files were changed."
-                .to_owned(),
-        ));
-    }
-    let installed = super::user_install::read_user_setup_file(
-        root,
-        Path::new(USER_SETUP_RELATIVE),
-        MAX_USER_SETUP_BYTES,
-    )
-    .map_err(SetupError::Conflict)?
-    .ok_or_else(|| {
-        SetupError::Conflict(
-            "Hive cannot identify the release original because the saved global preferences are missing. No files were changed."
-                .to_owned(),
-        )
-    })?;
-    if sha256_digest(&installed) != prior.setup_digest {
-        return Err(SetupError::Conflict(
-            "Hive cannot identify the release original because the saved global preferences changed outside Hive. No files were changed."
-                .to_owned(),
-        ));
-    }
-    let config = parse_and_validate_installed_config(&installed).map_err(|_| {
-        SetupError::Conflict(
-            "Hive cannot read the saved global preferences needed for a safe refresh. No files were changed."
-                .to_owned(),
-        )
-    })?;
-    let catalog = parse_and_validate_catalog()
-        .map_err(|error| SetupError::Internal(error.message().to_owned()))?;
-    let skills = resolve_skills(&config, &catalog)?;
-    let mut base = user_projection_files_with_local_skills(&config, &skills, true)?;
-    base.insert(
-        PathBuf::from(".agents/skills/user-setup/SKILL.md"),
-        USER_PROJECTION_090_TEST3_SETUP_HIVE.to_vec(),
-    );
-    let expected = base
-        .iter()
-        .map(|(path, bytes)| (portable(path), sha256_digest(bytes)))
-        .collect::<Vec<_>>();
-    let recorded = prior
-        .entries
-        .iter()
-        .map(|entry| (entry.path.clone(), entry.digest.clone()))
-        .collect::<Vec<_>>();
-    if expected != recorded {
-        return Err(SetupError::Conflict(
-            "Hive cannot authenticate the release original for this older setup. No files were changed."
-                .to_owned(),
-        ));
-    }
-    Ok(base)
+/// The Hive originals that the record names. [`projection_recovery::read`] gives every record
+/// this form, also one of 0.7.0 that names digests only.
+fn projection_base_files(prior: Option<&UserProjectionManifest>) -> BTreeMap<PathBuf, Vec<u8>> {
+    prior
+        .into_iter()
+        .flat_map(|record| &record.base_entries)
+        .map(|entry| {
+            (
+                PathBuf::from(&entry.path),
+                entry.content.as_bytes().to_vec(),
+            )
+        })
+        .collect()
 }
 
 fn apply_user_projection(
@@ -7003,7 +6853,11 @@ usage_monitor:
     ) -> (Vec<String>, Vec<u8>, usize) {
         let catalog = parse_and_validate_catalog().expect("catalog");
         let skills = resolve_skills(config, &catalog).expect("skill closure");
-        let old_files = legacy_070_projection_files(config, &skills).expect("legacy files");
+        let old_files = user_projection_files_with_local_skills(config, &skills, true)
+            .expect("legacy files")
+            .into_iter()
+            .filter(|(path, _)| !path.ends_with("agents/openai.yaml"))
+            .collect::<BTreeMap<_, _>>();
         for (relative, bytes) in &old_files {
             let full = root.join(relative);
             fs::create_dir_all(full.parent().expect("projection parent"))
@@ -7554,17 +7408,15 @@ usage_monitor:
         let catalog = parse_and_validate_catalog().expect("catalog");
         let skills = resolve_skills(&config, &catalog).expect("skill closure");
 
-        let Err(error) = plan_user_projection(
+        let applied = apply_user_projection(
             &root,
             &config,
             &skills,
             &canonical_config(&config).expect("answers"),
-        ) else {
-            panic!("unknown base must stop before writes");
-        };
+        )
+        .expect("an unknown original never stops the refresh");
 
-        assert_eq!(error.status(), "conflict");
-        assert!(error.message().contains("No files were changed"));
+        assert!(!applied.changes.iter().any(|change| change.path == path));
         assert_eq!(fs::read(full).expect("unchanged local Skill"), local);
     }
 
@@ -7577,7 +7429,11 @@ usage_monitor:
         let skills = resolve_skills(&config, &catalog).expect("skill closure");
         let mut old_files = user_projection_files(&config, &skills).expect("old files");
         let path = PathBuf::from(".agents/skills/user-setup/SKILL.md");
-        old_files.insert(path.clone(), USER_PROJECTION_090_TEST3_SETUP_HIVE.to_vec());
+        old_files.insert(
+            path.clone(),
+            include_bytes!("../../../harness/user-bases/0.9.0-test.3/skills/setup-hive/SKILL.md")
+                .to_vec(),
+        );
         for (relative, bytes) in &old_files {
             let full = temporary.path().join(relative);
             fs::create_dir_all(full.parent().expect("projection parent"))
@@ -7696,48 +7552,90 @@ usage_monitor:
         }));
     }
 
+    /// OV170-344: a record of 0.7.0 or an early 0.9.0 test names digests only. It never stops an
+    /// update, whatever changed since: the settings, the file list, or a file.
     #[test]
-    fn legacy_070_global_projection_rejects_a_local_edit_before_schema_two_upgrade() {
-        let temporary = tempfile::tempdir().expect("temporary user root");
-        let config = valid_config();
-        let (skills, answers, _) = seed_legacy_070_projection(temporary.path(), &config);
-        let path = PathBuf::from(".agents/skills/user-setup/SKILL.md");
-        let full = temporary.path().join(&path);
-        let mut local = fs::read(&full).expect("legacy user-setup");
-        local.extend_from_slice(b"\n<!-- local note -->\n");
-        fs::write(&full, &local).expect("local edit");
-        let root =
-            super::super::user_install::open_user_root_for_setup(temporary.path()).expect("root");
+    fn an_older_record_that_no_longer_matches_never_stops_and_keeps_user_changes() {
+        let note = b"\n<!-- local note -->\n";
+        let old_rule = b"- An earlier Hive rule that this release replaced.\n";
+        for host in [
+            SelectedHost::Claude,
+            SelectedHost::Codex,
+            SelectedHost::Antigravity,
+        ] {
+            for version in ["0.7.0", "0.9.0"] {
+                for change in ["settings", "no settings", "file list", "gone", "edited"] {
+                    let label = format!("{host:?} {version} {change}");
+                    let temporary = tempfile::tempdir().expect("temporary user root");
+                    let home = temporary.path();
+                    let mut config = valid_config();
+                    config.selected_hosts = vec![host];
+                    let (skills, answers, _) = seed_legacy_070_projection(home, &config);
+                    let desired = user_projection_files(&config, &skills).expect("files");
+                    let directive = PathBuf::from(".agents/directives/00-hive-user.md");
+                    let skill = PathBuf::from(".agents/skills/user-setup/SKILL.md");
+                    // The directive as that release wrote it, and its digest in the record.
+                    let older = [desired[&directive].as_slice(), old_rule].concat();
+                    fs::write(home.join(&directive), &older).expect("old directive");
+                    let record = home.join(USER_PROJECTION_MANIFEST_RELATIVE);
+                    let mut manifest: UserProjectionManifest =
+                        serde_json::from_slice(&fs::read(&record).expect("record")).expect("JSON");
+                    version.clone_into(&mut manifest.product_version);
+                    for entry in &mut manifest.entries {
+                        if entry.path == portable(&directive) {
+                            entry.digest = sha256_digest(&older);
+                        }
+                    }
+                    let mut edited = fs::read(home.join(&skill)).expect("Skill");
+                    match change {
+                        "settings" => manifest.setup_digest = sha256_digest(b"other settings"),
+                        "no settings" => {
+                            fs::remove_file(home.join(USER_SETUP_RELATIVE)).expect("settings");
+                        }
+                        "file list" => {
+                            manifest.entries.pop();
+                        }
+                        "gone" => fs::remove_file(home.join(&skill)).expect("Skill"),
+                        _ => {
+                            edited.extend_from_slice(note);
+                            fs::write(home.join(&skill), &edited).expect("edited Skill");
+                            fs::write(home.join(&directive), [older.as_slice(), note].concat())
+                                .expect("edited directive");
+                        }
+                    }
+                    write_projection_manifest(home, &manifest);
+                    let root =
+                        super::super::user_install::open_user_root_for_setup(home).expect("root");
 
-        let Err(error) = plan_user_projection(&root, &config, &skills, &answers) else {
-            panic!("legacy local edit must stop before schema-2 upgrade");
-        };
+                    apply_user_projection(&root, &config, &skills, &answers).expect(&label);
 
-        assert_eq!(error.status(), "conflict");
-        assert!(error.message().contains("No files were changed"));
-        assert_eq!(fs::read(full).expect("local edit retained"), local);
-    }
-
-    #[test]
-    fn legacy_070_global_projection_rejects_an_unknown_inventory() {
-        let temporary = tempfile::tempdir().expect("temporary user root");
-        let config = valid_config();
-        let (skills, answers, _) = seed_legacy_070_projection(temporary.path(), &config);
-        let manifest_path = temporary.path().join(USER_PROJECTION_MANIFEST_RELATIVE);
-        let mut manifest: UserProjectionManifest =
-            serde_json::from_slice(&fs::read(&manifest_path).expect("legacy manifest"))
-                .expect("legacy manifest JSON");
-        manifest.entries.pop();
-        write_projection_manifest(temporary.path(), &manifest);
-        let root =
-            super::super::user_install::open_user_root_for_setup(temporary.path()).expect("root");
-
-        let Err(error) = plan_user_projection(&root, &config, &skills, &answers) else {
-            panic!("unknown 0.7.0 inventory must stop");
-        };
-
-        assert_eq!(error.status(), "conflict");
-        assert!(error.message().contains("No files were changed"));
+                    let text = fs::read(home.join(&directive)).expect("directive");
+                    if change == "edited" {
+                        assert!(text.ends_with(note), "{label}");
+                        assert_eq!(
+                            fs::read(home.join(&skill)).expect("Skill"),
+                            edited,
+                            "{label}"
+                        );
+                    } else {
+                        // Unchanged since that release: Hive's, so the new text replaces it.
+                        assert_eq!(text, desired[&directive], "{label}");
+                    }
+                    if change == "gone" {
+                        assert!(!home.join(&skill).exists(), "{label}");
+                    }
+                    let written: UserProjectionManifest =
+                        serde_json::from_slice(&fs::read(&record).expect("record")).expect("JSON");
+                    assert_eq!(written.schema_version, 2, "{label}");
+                    let again = plan_user_projection(&root, &config, &skills, &answers)
+                        .expect("second plan");
+                    assert!(
+                        again.changes.is_empty(),
+                        "{label}: a second run changes nothing"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
