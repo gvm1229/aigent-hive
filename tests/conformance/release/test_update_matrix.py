@@ -127,10 +127,12 @@ class VersionPlan(unittest.TestCase):
         # A full job: 7 clean runs, 7 stale states for each install kind, 4 Codex/Claude cells.
         full = 7 + 2 * 7 + 4
         self.assertEqual(plan("pr"), (4, 4 + 7 + 4, {"linux"}))
-        self.assertEqual(plan("nightly"), (12, 12 * full, {"linux", "windows", "macos"}))
+        # OV170-362: 0.16.1 adds two Korean direct installs per system, a numbered test adds one.
+        korean = 3 * 2
+        self.assertEqual(plan("nightly"), (12, 12 * full + korean, {"linux", "windows", "macos"}))
         jobs, runs, _ = plan("test-release", "0.17.0-test.13")
-        self.assertEqual((jobs, runs), (15, 12 * full + 3 * (5 + 2)))
-        self.assertEqual(plan("stable-full"), (12, 12 * full, {"linux", "windows", "macos"}))
+        self.assertEqual((jobs, runs), (15, 12 * full + korean + 3 * (5 + 2 + 1)))
+        self.assertEqual(plan("stable-full"), (12, 12 * full + korean, {"linux", "windows", "macos"}))
         with self.assertRaises(SystemExit):
             matrix.jobs("test-release", "public-test", versions)
 
@@ -157,6 +159,22 @@ class VersionPlan(unittest.TestCase):
         self.assertTrue(all(r.path == "old-update" for r in stale_runs))
         self.assertTrue(all(r.path == "rescue-npx" for r in matrix.full_runs("verdaccio", "0.15.2") if r.state != "clean"))
         self.assertEqual(len({r.id for r in runs}), len(runs))
+
+    def test_a_direct_install_with_korean_settings_is_updated_on_every_system(self):
+        """OV170-362: the whole matrix ran in English, so no cell saw that the installer accepted
+        only the English `hive --version` sentence."""
+        def korean(version, registry="public-test"):
+            return [r.id for r in matrix.full_runs(registry, version) if r.language != matrix.DEFAULT_LANGUAGE]
+
+        self.assertEqual(korean("0.16.1"), ["old-update.direct.clean.ko", "rescue-npx.direct.clean.ko"])
+        self.assertEqual(korean("0.17.0-test.33"), ["old-update.direct.clean.ko"])
+        # 0.13.1 always answers in English; a local registry never serves the direct installer.
+        self.assertEqual(korean("0.13.1") + korean("0.16.1", "verdaccio"), [])
+        planned = matrix.jobs("test-release", "public-test", matrix.load_fallback(), "0.17.0-test.33")
+        for system in matrix.RUNNERS:
+            self.assertTrue({("0.16.1"), ("0.17.0-test.33")} <= {j["version"] for j in planned if j["os"] == system})
+        self.assertEqual(run_cell.user_answers("0.16.1", language="ko")["interface_language"], "ko")
+        self.assertEqual(run_cell.user_answers("0.16.1")["interface_language"], "en")
 
     def test_codex_and_claude_run_the_representative_host_cells(self):
         self.assertEqual(matrix.HOSTS, ("antigravity", "codex", "claude"))
@@ -187,8 +205,8 @@ class VersionPlan(unittest.TestCase):
                                   "public-test", "--os", "windows", "--version", "0.16.1"],
                                  capture_output=True, text=True, check=True)
         listed = json.loads(printed.stdout)
-        self.assertEqual(len(listed), 25)
-        self.assertIn({"path": "old-update", "install": "npm", "state": "host-removed", "host": "claude",
+        self.assertEqual(len(listed), 27)
+        self.assertIn({"path": "old-update", "install": "npm", "state": "host-removed", "host": "claude", "language": "en",
                        "id": "old-update.npm.host-removed.claude"}, listed)
 
 

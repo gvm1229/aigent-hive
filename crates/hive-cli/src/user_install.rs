@@ -885,6 +885,10 @@ pub(crate) fn run_uninstall(arguments: &[String]) -> ExitCode {
     uninstall::run(arguments)
 }
 
+pub(crate) use uninstall::{
+    remaining_lines as removal_leftovers, unfinished_notice as unfinished_removal_notice,
+};
+
 pub(crate) fn run_uninstall_completion(arguments: &[String]) -> ExitCode {
     uninstall::complete_helper(arguments)
 }
@@ -1385,12 +1389,43 @@ fn remove_owned_empty_dir(root: &Dir, relative: &Path) -> Result<(), InstallErro
     Ok(())
 }
 
+/// Why one host could not be installed. It reads as its message and keeps whether the installer
+/// called it a conflict, so the setup result names the same kind (OV170-357).
+#[derive(Debug)]
+pub(crate) struct HostFailure {
+    message: String,
+    pub(crate) conflict: bool,
+}
+
+impl std::ops::Deref for HostFailure {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.message
+    }
+}
+
+impl From<InstallError> for HostFailure {
+    fn from(error: InstallError) -> Self {
+        Self {
+            message: error.message().to_owned(),
+            conflict: matches!(error, InstallError::Conflict(_)),
+        }
+    }
+}
+
+impl From<HostFailure> for String {
+    fn from(failure: HostFailure) -> Self {
+        failure.message
+    }
+}
+
 pub(crate) fn apply_configured_host(
     user_root: &Path,
     selected_host: crate::user_setup::SelectedHost,
     config: &crate::user_setup::UserSetupConfig,
     resolved_skills: &[String],
-) -> Result<ActionResult, String> {
+) -> Result<ActionResult, HostFailure> {
     configured_host(
         user_root,
         selected_host,
@@ -1413,6 +1448,7 @@ pub(crate) fn preview_configured_host(
         resolved_skills,
         UserMode::DryRun,
     )
+    .map_err(String::from)
 }
 
 pub(crate) fn validate_configured_host(
@@ -1428,6 +1464,7 @@ pub(crate) fn validate_configured_host(
         resolved_skills,
         UserMode::Validate,
     )
+    .map_err(String::from)
 }
 
 /// True when a host CLI never answered one of Hive's read-only probes.
@@ -1616,14 +1653,13 @@ fn configured_host(
     config: &crate::user_setup::UserSetupConfig,
     resolved_skills: &[String],
     mode: UserMode,
-) -> Result<ActionResult, String> {
+) -> Result<ActionResult, HostFailure> {
     let host = match selected_host {
         crate::user_setup::SelectedHost::Codex => UserHost::Codex,
         crate::user_setup::SelectedHost::Claude => UserHost::Claude,
         crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
     };
-    let (user_root, root_cap) =
-        open_canonical_user_root(user_root).map_err(|error| error.message().to_owned())?;
+    let (user_root, root_cap) = open_canonical_user_root(user_root)?;
     let arguments = UserArguments {
         host,
         mode,
@@ -1631,11 +1667,8 @@ fn configured_host(
         root_cap,
         setup_override: Some((config.clone(), resolved_skills.to_vec())),
     };
-    if mode == UserMode::DryRun
-        && has_recoverable_dangling_codex_marketplace(&arguments)
-            .map_err(|error| error.message().to_owned())?
-    {
-        let plan = build_plan(&arguments).map_err(|error| error.message().to_owned())?;
+    if mode == UserMode::DryRun && has_recoverable_dangling_codex_marketplace(&arguments)? {
+        let plan = build_plan(&arguments)?;
         let mut result = success_result(
             UserOperation::Install,
             &arguments,
@@ -1651,8 +1684,7 @@ fn configured_host(
         return Ok(result);
     }
     // An apply ends an open transaction itself and then goes on (OV170-337).
-    let result = execute(UserOperation::Install, &arguments, &SystemCommandRunner)
-        .map_err(|error| error.message().to_owned())?;
+    let result = execute(UserOperation::Install, &arguments, &SystemCommandRunner)?;
     // The setup result keeps only the changed paths of a host, so a repair is told here.
     if result.data.as_ref().is_some_and(|data| {
         [
@@ -3556,7 +3588,20 @@ fn execute(
         // now are the files and the record in step, also after an interrupted install.
         user_edits::host_copies::keep(&arguments.root_cap, arguments.host)?;
     }
-    let mut plan = match build_plan(arguments) {
+    let mut planned = build_plan(arguments);
+    // OV170-357: the user's own file where this Hive ships a new one never stops the install.
+    if matches!(&planned, Err(InstallError::Conflict(reason)) if reason.starts_with(OCCUPIED)) {
+        match arguments.mode {
+            UserMode::DryRun if user_edits::new_files::waiting(arguments)? => {
+                return recovery_dry_run(operation, arguments, runner, &OWN_FILES)
+            }
+            UserMode::Apply if user_edits::new_files::make_room(arguments)? => {
+                planned = build_plan(arguments);
+            }
+            _ => {}
+        }
+    }
+    let mut plan = match planned {
         Ok(plan) => plan,
         Err(error)
             if operation == UserOperation::Install && requires_preserving_reinstall(&error) =>
@@ -3623,6 +3668,13 @@ const INTERRUPTED_INSTALL: PlannedRecovery = PlannedRecovery {
     name: "interrupted-install",
     does: "first finishes an install that was cut off",
     detail: "Hive puts back the files the interrupted install moved aside, keeps every file you changed and then installs",
+};
+
+const OWN_FILES: PlannedRecovery = PlannedRecovery {
+    code: "hive.user-install-dry-run-own-files-planned",
+    name: "own-files",
+    does: "saves files you made where new Hive files belong",
+    detail: "Hive copies those files to its backup folder, installs its own files there and lists yours as waiting to be merged",
 };
 
 /// A dry run changes nothing, so it only says what an apply will repair first.
@@ -4607,6 +4659,9 @@ fn guidance_path(host: UserHost, root: &Dir) -> Result<PathBuf, InstallError> {
     }
 }
 
+/// Refusal of a file at a place Hive fills that no install record names.
+const OCCUPIED: &str = "occupied user installation path lacks exact prior Hive ownership";
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn validate_prior_ownership(
     root: &Dir,
@@ -4696,7 +4751,7 @@ fn validate_prior_ownership(
                 String::new()
             };
             return Err(InstallError::Conflict(format!(
-                "{prefix}occupied user installation path lacks exact prior Hive ownership: {path}"
+                "{prefix}{OCCUPIED}: {path}"
             )));
         };
         if entry.ownership != planned.ownership {
@@ -10384,6 +10439,7 @@ fn unix_seconds() -> Result<u64, InstallError> {
 mod tests {
     use super::*;
 
+    mod own_files;
     mod plugin_damage;
     mod uninstall_repair;
 

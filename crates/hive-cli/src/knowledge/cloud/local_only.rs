@@ -42,6 +42,20 @@ fn claim_parts(path: &str) -> Option<(&str, &str)> {
     Some((folder.rsplit('/').next()?, file))
 }
 
+/// The held paths the user has to decide about, or decided to keep only here. Two facts under one
+/// key are a question of their own (`questions`), and a fact that something else replaced, such
+/// as the side dropped in a conflict, is only history (OV170-358).
+pub(super) fn kept(user_root: &Path, state: &CloudState) -> Result<Vec<String>, WikiError> {
+    let mut held: Vec<_> = state.held.iter().cloned().collect();
+    let topics = replaced_by_cloud(user_root, state)?;
+    let files = cloud_local_files(user_root, &held)?;
+    held.retain(|path| {
+        let claim = files.get(path).and_then(|bytes| parse(path, bytes));
+        !topics.contains(path) && !claim.is_some_and(|claim| is_retired(&claim))
+    });
+    Ok(held)
+}
+
 /// The held facts that say something else about what an agreed fact already tells: the same
 /// key in the same collection. Every wording is a file of its own, so without this both would
 /// stay active here.

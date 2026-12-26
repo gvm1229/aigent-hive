@@ -144,8 +144,8 @@ The split into two session roles is permanent.
   - Reason: only the product that ships to users must be stable, and test runs of many open pull
     requests blocked each other for over an hour.
 - Model tier (maintainer, 2026-12-25): no session but the commanding one starts on tier 1, local or
-  cloud. The only exception is the Fable review right before a stable release ([Review](#review));
-  every other subagent, worker and guide session uses tier 2 or lower. How to check: [models](../../skills/orchestrator/references/worker-sessions.md#models).
+  cloud. The only exception is the Fable review right before a stable release ([Review](#review)),
+  each reviewer started with a [permit](../../skills/orchestrator/references/worker-sessions.md#pre-stable-review); every other subagent, worker and guide session uses tier 2 or lower. How to check: [models](../../skills/orchestrator/references/worker-sessions.md#models).
 - Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker
   session and subagent runs at medium effort; pass the effort explicitly on each launch, because a
   subagent otherwise inherits the coordinator's. Reason: workers do not need that much thinking,

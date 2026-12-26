@@ -41,6 +41,7 @@ each task that can run in the cloud to a cloud worker.
 - A cloud session, too, holds a single task: follow "6. Retries and documents".
 - The top model tier is barred here as well. If the cloud start tool takes no model or ignores it,
   start nothing in the cloud, tell the user why and ask whether the task should run locally.
+  The permit for a pre-stable review opens no cloud session; that reviewer runs locally.
 - Task issue that a cloud agent picks up: only when the project gives that route. The issue body
   is the whole brief.
 - Cloud scheduled task: only when the user asked for one. The brief names the schedule and its end.

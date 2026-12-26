@@ -359,10 +359,15 @@ class DevelopFullRun(unittest.TestCase):
     def test_only_the_newest_develop_commit_keeps_a_full_run(self) -> None:
         ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         main = "github.ref == 'refs/heads/main'"
+        # A cancelled run leaves failed checks on its commit. So only a new commit cancels a run: the
+        # run of the label full-ci has its own group, and `labeled` and `reopened` wait (OV170-347).
+        full = ci["jobs"]["changes"]["steps"][1]["env"]["FULL"].removeprefix("${{ ").removesuffix(" }}")
         self.assertEqual(ci["concurrency"], {
             "group": "ci-${{ github.workflow }}-${{ github.event_name }}-${{ " + main
-                     + " && github.sha || github.head_ref || github.ref }}",
-            "cancel-in-progress": "${{ " + main.replace("==", "!=") + " }}"})
+                     + " && github.sha || github.head_ref || github.ref }}-${{ " + full
+                     + " && 'full-ci' || 'default' }}",
+            "cancel-in-progress": "${{ " + main.replace("==", "!=")
+                                  + " && github.event.action != 'labeled' && github.event.action != 'reopened' }}"})
 
     def test_workflows_report_the_develop_run_and_require_it_before_a_test_build(self) -> None:
         ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
@@ -610,7 +615,9 @@ class WorkflowShape(unittest.TestCase):
     def test_a_pull_request_runs_the_fast_checks_on_one_linux_runner(self) -> None:
         self.assertEqual(self.workflow[True]["pull_request"]["types"], ["opened", "synchronize", "reopened", "labeled"])
         classify = self.workflow["jobs"]["changes"]["steps"][1]
-        self.assertEqual(classify["env"]["FULL"], "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}")
+        # `opened` leaves the full run to the `labeled` event of the same pull request (OV170-347).
+        self.assertEqual(classify["env"]["FULL"], "${{ github.event.action != 'opened' && "
+                         "contains(github.event.pull_request.labels.*.name, 'full-ci') }}")
         self.assertIn('--full "$FULL"', classify["run"])
         quick = self.workflow["jobs"]["quick"]
         self.assertEqual((quick["runs-on"], "strategy" in quick), ("ubuntu-latest", False))
@@ -705,6 +712,9 @@ class WorkflowShape(unittest.TestCase):
 
     def test_the_gate_waits_for_every_other_job(self) -> None:
         jobs = self.workflow["jobs"]
+        # GitHub accepts a skipped required check, so the gate must also run, and fail, when the run
+        # was cancelled. Never relax this condition to hide a cancelled run (OV170-347).
+        self.assertEqual(jobs["protected-merge-gate"]["if"], "always()")
         # transfer-consume needs transfer-produce, so its result covers both. The report runs after the gate.
         self.assertEqual(set(jobs["protected-merge-gate"]["needs"]),
                          set(jobs) - {"protected-merge-gate", "transfer-produce", "develop-full-run"})

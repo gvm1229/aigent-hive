@@ -24,9 +24,14 @@ env:
 # cancel the develop push run that feeds the Develop push gate. A new push cancels the
 # superseded run of the same pull request or of `develop`, so only the newest `develop` commit
 # gets a full run (OV170-301). Each `main` commit has its own group and is never cancelled.
+# Only a new commit cancels a run: GitHub keeps the jobs of a cancelled run as failed checks of
+# their commit, so a cancelled run of the newest commit stays red on the pull request (OV170-347).
+# Therefore the full run that the label full-ci starts has a group of its own beside the fast
+# checks of the opened pull request, and another run of the same commit waits instead of
+# cancelling. The gate stays strict: a cancelled run never passes.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}-${{ github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full-ci' || 'default' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event.action != 'labeled' && github.event.action != 'reopened' }}
 
 jobs:
   changes:
@@ -57,7 +62,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}
-          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          # A pull request opened with the label also gets a `labeled` event, which starts the full run.
+          FULL: ${{ github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           if [[ -n "$BASE_SHA" ]]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"

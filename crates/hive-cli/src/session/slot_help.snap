@@ -10,6 +10,7 @@ USAGE:
         --process-id <pid> --generation <n> --task <id> --model <id>
         [--retry] [--size large|small] [--difficulty standard|light|trivial]
         [--hard] [--branch <name>] [--worktree <path>] [--user-root <home>]
+        [--review-permit <permit> --product-version <x.y.z>]
     hive session slot confirm-launch --target <dir> --ticket <ticket>
         --worker <id>
     hive session slot verify --target <dir> --ticket <ticket>
@@ -27,6 +28,10 @@ USAGE:
         --worker-ended [--worker <id>] [--pull-request <ref>]
     hive session slot watch --target <dir> --host <host>
         --session-id <id> --generation <n> [--once] [--user-root <home>]
+    hive session slot permit --target <dir> --host <host>
+        --session-id <id> --process-id <pid> --generation <n>
+        --purpose pre-stable-review --product-version <x.y.z>
+        --approval <the user's words> [--user-root <home>]
 
 Every release form also accepts --user-root <home>. Without it every
 form uses the signed-in user's home folder.
@@ -79,6 +84,16 @@ start again. A session that writes nothing carries the line
 "hive-slot: read-only" instead. The hook also refuses a session or subagent
 the orchestrator starts on a tier 1 model, without naming a model (it would
 inherit the orchestrator's), or on another model than the slot records.
+permit is the one exception to the tier 1 rule: the review right before a
+stable release. After the user approved it, the commanding session records
+it with the user's own words, and gets a permit once. It holds for one
+version, one start and one hour; status lists it under review_permits. A
+worker or subagent cannot record one. In Claude Code the reviewer's brief
+carries the answer's brief_line on its own line and the start names the
+tier 1 model; the hook uses the permit up and refuses the next start. On
+Codex and Antigravity no hook sees a start, so claim uses it up instead:
+claim the reviewer's slot with --review-permit and --product-version.
+Hive cannot check the user's words; it keeps them for the user to read.
 A session that took no command is never
 refused; from its fourth start on it gets a one-line notice. status shows as
 unticketed_starts how many workers the orchestrator started from a proposal,

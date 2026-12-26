@@ -175,7 +175,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
      // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
      // `--join` belongs to `hive setup`, which calls into knowledge/cloud/command.rs.
      &["--join", "--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
-       "--comment", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
+       "--comment", "--db-password", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
     // Removed options that are parsed only to refuse them with the fixed token name.
@@ -199,8 +199,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["run.rs", "run"], &["run"], &["--branch", "--format=%h %s", "--git-common-dir", "--no-merges",
        "--no-optional-locks", "--path-format=absolute", "--porcelain=v2", "--show-toplevel",
        "--untracked-files=normal"]),
-    // slot_branch.rs and its test pass these to git.
-    (&["session.rs", "session"], &["session"], &["--allow-empty", "--git-dir",
+    // slot_branch.rs and its test pass these to git. The review permit test asks `hive roster`.
+    (&["session.rs", "session"], &["session", "roster"], &["--allow-empty", "--git-dir",
        "--initial-branch=develop", "--is-ancestor", "--quiet", "--verify"]),
     // The overclock tests drive `hive session slot` commands too.
     (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),

@@ -2247,6 +2247,7 @@
    "tests/*"
   ],
   "tests.conformance.contracts.test_uninstall_interaction": [
+   "Cargo.toml",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
    "crates/hive-cli/src/display_options[./]*",
@@ -2432,6 +2433,7 @@
    "harness/template/*",
    "harness/user-bases/*",
    "harness/user-setup/catalog.yml",
+   "packaging/npm/bin/hive.cjs",
    "schemas/action-result.schema.json",
    "schemas/capability-matrix.schema.json",
    "schemas/dispatch-brief.schema.json",

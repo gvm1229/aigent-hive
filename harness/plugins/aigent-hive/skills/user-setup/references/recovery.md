@@ -33,9 +33,13 @@ Never replace this verification with manual directory deletion.
   host registrations, removal paths and preserved data. After authority for that exact scope,
   run `hive uninstall --confirm --user-root <home> --output json`. JSON alone is no consent.
   Changed ownership or files must stop removal; never substitute manual deletion.
-- Check `completion_verified` and the exit code. A pending result is incomplete, including a
-  Windows helper handoff or an unknown program owner. Use the returned `resume_command` and
-  retained lifecycle receipt. Never infer completion from a child process starting.
+- Check the exit code, `code` and `completion_verified`. `hive.user-uninstall-complete-pending-program`
+  (exit 0, Windows) is a success: only the running program file is left, and it is deleted
+  automatically after the command ends. Do not resume it at once; to confirm, run `resume_command`
+  a minute later. `hive.user-uninstall-pending` (exit 2) is incomplete, including an unknown
+  program owner: use `resume_command` and the retained lifecycle receipt.
+- Tell the user every entry of `remaining`: what is left, where, why and how it goes away. Never
+  delete a host's own plugin copy.
 - Preserve saved choices, knowledge, project files and lifecycle history. Disabled monitor stop
   receipts and lock files remain to prevent stale consent reuse. A retained removal helper stays
   outside deletion targets for result inspection and recovery.

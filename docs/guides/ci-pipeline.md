@@ -31,7 +31,9 @@ gh pr edit <번호> --add-label full-ci
 ```
 
 - 요청 대상: 작업 파일(`.github/`), 실행기(`scripts/ci/`, `scripts/test-lanes.py` 등), 시험 도우미(`tests/conformance/support/`), Cargo 설정, 도구 버전을 바꾼 PR. 자동 전체 실행 없음
-- 다른 표시를 추가해도 CI 재시작. 전체 실행 중에는 표시 변경 자제
+- 표시를 붙이면 전체 실행이 빠른 검사와 나란히 시작. 먼저 시작한 빠른 검사는 취소 없이 완료(OV170-347)
+- 다른 표시를 추가해도 CI 한 번 더 실행. 같은 종류의 실행이 끝난 뒤 시작하므로 전체 실행 중에는 표시 변경 자제
+- 실행 취소는 새 커밋이 올라올 때만 발생. 취소된 실행의 실패 표시는 이전 커밋에만 남고 PR 화면에는 미표시. 근거: [기록](../research/overhaul/OV170-347.md)
 
 ## 작업자의 관련 시험
 
@@ -81,7 +83,7 @@ python scripts/test-lanes.py --related --base origin/develop </dev/null
 
 ## 병합 관문
 
-필수 검사 `Protected merge gate`(main 규칙) 하나. 분류기가 고른 작업은 성공, 고르지 않은 작업은 `skipped`여야 통과. 고른 작업의 실패·취소·생략, 고르지 않은 작업의 실행, 분류 작업의 실패는 모두 관문 실패.
+필수 검사 `Protected merge gate`(main 규칙) 하나. 분류기가 고른 작업은 성공, 고르지 않은 작업은 `skipped`여야 통과. 고른 작업의 실패·취소·생략, 고르지 않은 작업의 실행, 분류 작업의 실패는 모두 관문 실패. 취소된 실행의 관문도 실패. GitHub는 건너뛴 필수 검사를 통과로 취급하므로 관문의 `always()` 조건 변경 금지.
 
 ## `develop` 전체 실행의 실패 알림
 

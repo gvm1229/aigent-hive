@@ -12,13 +12,15 @@ use super::{
     canonical_json, capability_parent, claim_directory_path, claim_quarantine_name, extract_marker,
     io_error, is_development_base, is_prior_package, is_shared, keep_local_line_ends, lf_line_ends,
     open_target_capability, package_relation, partly_written_files, protection, read_base_ledger,
-    read_bounded_optional, read_full_optional, replace_marker, sync, validate_journal, BaseLedger,
-    PackageRelation, ProjectEvidence, ProjectResult, UpgradeJournal, BASE_PATH, JOURNAL_PATH,
-    MAX_LEDGER_BYTES,
+    read_bounded_optional, read_full_optional, replace_marker, sync, unexplained_files,
+    validate_journal, BaseLedger, PackageRelation, ProjectEvidence, ProjectResult, UpgradeJournal,
+    BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES,
 };
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
-use hive_core::project_store::{Home, ANSWERS_PATH, LOCK_PATH, SETTINGS_PATH, STORED};
+use hive_core::project_store::{
+    lock_contents, Home, ANSWERS_PATH, LOCK_PATH, SETTINGS_PATH, STORED,
+};
 use hive_core::{ensure_consumer_target, sha256_digest};
 use hive_update::UpdateError;
 use serde::{Deserialize, Serialize};
@@ -51,8 +53,9 @@ pub(crate) struct ProjectStall {
 }
 
 /// The stall of one project, or `None` when Hive finishes or has nothing to finish. Reads the
-/// journal first; without one, only files an upgrade itself wrote prove it stopped part-way
-/// (OV170-346). A local edit, a Skill a host plugin provides and the record of a development
+/// journal first; without one, only what an upgrade itself wrote proves it stopped part-way: a
+/// file with this Hive's text (OV170-346), or settings still in their old files (OV170-350),
+/// which stays true when every file changed since. A local edit, a Skill a host plugin provides and the record of a development
 /// build are no stall: the ordinary sync handles them.
 pub(crate) fn project_stall(target: &Path) -> Option<ProjectStall> {
     let dir = open_target_capability(target).ok()?;
@@ -64,6 +67,13 @@ pub(crate) fn project_stall(target: &Path) -> Option<ProjectStall> {
         JournalState::Valid(journal) => journal_stall(&dir, &journal),
         JournalState::None => {
             let ledger = read_base_ledger(&dir, None).ok()??;
+            let files = unexplained_files(&dir, &ledger).ok()?;
+            if !files.is_empty() {
+                return Some(ProjectStall {
+                    reason: StallReason::HalfApplied,
+                    files,
+                });
+            }
             if !is_prior_package(&ledger) || is_development_base(&ledger) {
                 return None;
             }
@@ -316,7 +326,7 @@ fn ledger_in(bytes: &[u8]) -> Option<BaseLedger> {
 }
 
 /// Installed records found in the project, the one from before the upgrade first: the backup of
-/// the newest stopped upgrade, then the record in place.
+/// the newest stopped upgrade, the last one Git holds, then the record in place.
 fn ledgers(target: &Path, dir: &Dir) -> Vec<BaseLedger> {
     let mut found = Vec::new();
     let mut backups: Vec<PathBuf> = std::fs::read_dir(target.join(BACKUPS))
@@ -349,6 +359,7 @@ fn ledgers(target: &Path, dir: &Dir) -> Vec<BaseLedger> {
             }
         }
     }
+    found.extend(last_complete_record(target));
     let relative = Path::new(BASE_PATH);
     for bytes in [
         read_bounded_optional(dir, relative, MAX_LEDGER_BYTES),
@@ -362,6 +373,17 @@ fn ledgers(target: &Path, dir: &Dir) -> Vec<BaseLedger> {
         );
     }
     found
+}
+
+/// The record of the last finished upgrade in the Git history (OV170-350). Only a finished one
+/// stores its record inside `project.lock`, so a committed half-applied state is passed over.
+fn last_complete_record(target: &Path) -> Option<BaseLedger> {
+    let commits = sync::git(target, &["log", "-n", "20", "--format=%H", "--", LOCK_PATH])?;
+    commits.lines().find_map(|commit| {
+        let lock = sync::git(target, &["show", &format!("{commit}:./{LOCK_PATH}")])?;
+        let stored = lock_contents(&lock.replace("\r\n", "\n")).ok()?;
+        ledger_in(stored.get(BASE_PATH)?.as_bytes())
+    })
 }
 
 fn marker_of(path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
@@ -646,8 +668,9 @@ fn remove_materials(target: &Path) -> Result<(), UpdateError> {
 /// Uncommitted changes of a person in Hive files, which the repair leaves alone until they are
 /// committed or undone, as the sync does (OV170-346). What the stopped upgrade itself wrote is
 /// uncommitted too and never counts: files equal to a Hive text, files its record names, files it
-/// removed because this Hive no longer has them, and the old settings files it writes. Outside Git nothing can be told apart; the repair then goes on,
-/// because it keeps every byte in its backup.
+/// removed because this Hive no longer has them, the old settings files it writes, and
+/// `project.toml` and `project.lock` without the settings it moved there (OV170-350). Outside Git
+/// nothing can be told apart; the repair then goes on, because it keeps every byte in its backup.
 fn uncommitted_by_a_person(target: &Path, inspection: &Inspection) -> Vec<String> {
     let managed: Vec<String> = inspection.managed.iter().cloned().collect();
     if sync::skip_reason(target, &managed) != Some("uncommitted-hive-changes") {
@@ -657,7 +680,8 @@ fn uncommitted_by_a_person(target: &Path, inspection: &Inspection) -> Vec<String
         inspection.hive.contains(path)
             || (!inspection.fresh.contains_key(path)
                 && std::fs::symlink_metadata(target.join(path)).is_err())
-            || (path.starts_with(".hive/") && !matches!(path, SETTINGS_PATH | LOCK_PATH))
+            || (path.starts_with(".hive/") && path != SETTINGS_PATH)
+            || (path == SETTINGS_PATH && only_moved_out(target))
             || inspection
                 .journal
                 .as_ref()
@@ -667,6 +691,18 @@ fn uncommitted_by_a_person(target: &Path, inspection: &Inspection) -> Vec<String
         .into_iter()
         .filter(|path| !by_upgrade(path))
         .collect()
+}
+
+/// Whether `project.toml` is the committed one with its stored settings moved out, which a
+/// journaled upgrade does before it writes, and nothing else.
+fn only_moved_out(target: &Path) -> bool {
+    let committed = sync::git(target, &["show", &format!("HEAD:./{SETTINGS_PATH}")]);
+    let current = std::fs::read_to_string(target.join(SETTINGS_PATH));
+    let (Some(committed), Ok(current)) = (committed, current) else {
+        return false;
+    };
+    super::store::moved_out(&committed.replace("\r\n", "\n"))
+        .is_some_and(|left| left.trim() == current.replace("\r\n", "\n").trim())
 }
 
 fn waits(files: &[String]) -> ProjectResult {
@@ -990,16 +1026,24 @@ fn write_decided(target: &Path, decided: &BTreeMap<String, Decided>) -> Result<(
 }
 
 /// Bring Hive's own files to this version, keep every other file, and leave a base the sync
-/// treats as unproven, so it never overwrites a file that differs from it.
+/// treats as unproven, so it never overwrites a file that differs from it. Returns whether shared
+/// Skill copies were on their way back.
 fn rebuild(
     target: &Path,
     dir: &Dir,
     inspection: &Inspection,
     decided: &BTreeMap<String, Decided>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     write(target, JOURNAL_PATH, None)?;
     settle_claims(target, inspection)?;
     super::store::unfold(dir).map_err(|error| error.to_string())?;
+    let mut added: BTreeMap<String, &Vec<u8>> = inspection
+        .fresh
+        .iter()
+        .map(|(path, bytes)| (path.clone(), bytes))
+        .collect();
+    let copies =
+        super::RecordedDelivery::strip_fresh(dir, &mut added).map_err(|error| error.to_string())?;
     for path in &inspection.hive {
         let current = std::fs::read(target.join(path)).ok();
         let fresh = inspection.fresh.get(path);
@@ -1016,7 +1060,7 @@ fn rebuild(
         write(target, path, bytes.as_deref())?;
     }
     write_decided(target, decided)?;
-    for (path, bytes) in &inspection.fresh {
+    for (path, bytes) in &added {
         if path == BASE_PATH {
             let base = sync::untrusted_base(bytes)?;
             write(target, path, Some(&base))?;
@@ -1027,16 +1071,18 @@ fn rebuild(
         }
     }
     // The lock is derived; the sync writes it again from the base above.
-    write(target, LOCK_PATH, None)
+    write(target, LOCK_PATH, None)?;
+    Ok(copies)
 }
 
-fn convert(target: &Path) -> Result<(), String> {
+fn convert(target: &Path, copies: bool) -> Result<(), String> {
     let version = sync::version(env!("CARGO_PKG_VERSION")).ok_or("product version is invalid")?;
     let synced = sync::sync_with(
         target,
         env!("HIVE_PACKAGE_VERSION"),
         Some(sync::Range::of(version)),
         true,
+        sync::Found::JustSettled { copies },
     )
     .map_err(|error| error.to_string())?;
     if matches!(
@@ -1050,8 +1096,12 @@ fn convert(target: &Path) -> Result<(), String> {
 }
 
 /// Convert, and prove that each merged or kept file holds exactly the decided text.
-fn convert_and_check(target: &Path, decided: &BTreeMap<String, Decided>) -> Result<(), String> {
-    convert(target)?;
+fn convert_and_check(
+    target: &Path,
+    decided: &BTreeMap<String, Decided>,
+    copies: bool,
+) -> Result<(), String> {
+    convert(target, copies)?;
     let differs = |(path, decided): &(&String, &Decided)| {
         let Some(wanted) = decided
             .bytes
@@ -1072,7 +1122,7 @@ fn convert_and_check(target: &Path, decided: &BTreeMap<String, Decided>) -> Resu
         for (path, decided) in changed {
             write(target, path, decided.bytes.as_deref())?;
         }
-        convert(target)?;
+        convert(target, copies)?;
         if let Some((path, _)) = decided.iter().find(differs) {
             return Err(format!("{path} did not keep the decided text"));
         }
@@ -1119,12 +1169,13 @@ fn finish(
         }
     }
     let rebuilt = || {
-        rebuild(target, dir, inspection, decided).and_then(|()| convert_and_check(target, decided))
+        rebuild(target, dir, inspection, decided)
+            .and_then(|copies| convert_and_check(target, decided, copies))
     };
     let outcome = if inspection.stall.reason == StallReason::UserEdited {
         // The record is intact: undo the stopped upgrade and run it again with the decisions.
         undo_upgrade(target, dir, inspection, decided)
-            .and_then(|()| convert_and_check(target, decided))
+            .and_then(|()| convert_and_check(target, decided, false))
             .or_else(|first| {
                 // An earlier test package is no merge base once a file differs from it.
                 rollback.restore().map_err(|error| {

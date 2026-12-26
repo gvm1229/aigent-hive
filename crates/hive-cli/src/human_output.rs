@@ -160,6 +160,8 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
             Some(notice) => format!("{notice}\n\n{failure}"),
             None => failure,
         };
+        // A removal that could not finish says what is left as well (OV170-360).
+        let failure = failure + &crate::user_install::removal_leftovers(data, korean);
         return with_roster_notices(failure, value, language, family);
     }
     if action == "SetUsageThreshold" {
@@ -208,6 +210,10 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         };
         write!(output, "\n{line}").expect("formatting a String");
     }
+    // The list of changed files does not say how a removal ended (OV170-360).
+    if notice.is_some() && action == "UninstallHiveUser" && !output.contains(message.as_str()) {
+        write!(output, "\n{message}").expect("formatting a String");
+    }
     // What to do now with the usage that is left (OV170-257).
     if let Some(advice) = data["auto_notice"].as_str().filter(|_| family == "usage") {
         if !output.contains(advice) {
@@ -215,7 +221,10 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         }
     }
     output = with_roster_notices(output, value, language, family);
-    if notice.is_none() && !value["changed_paths"].as_array().is_none_or(Vec::is_empty) {
+    // A removal changes hundreds of files; its details give the count and the full list's place.
+    let counted = action == "UninstallHiveUser" && data["remaining"].is_array();
+    if notice.is_none() && !counted && !value["changed_paths"].as_array().is_none_or(Vec::is_empty)
+    {
         output.push_str(&if planned_only(value, data) {
             choose(language, "\n변경 예정 파일:", "\nPlanned file changes:")
         } else {
