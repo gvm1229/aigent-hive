@@ -1063,7 +1063,7 @@
   },
   {
     "path": "docs/guides/usage-monitor.md",
-    "line": 478,
+    "line": 479,
     "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
     "text_sha256": "b21be5f843f603628bc4b9d3a7013bf5a3ae43c43ad1d4f27419bf7f76c5b44b"
   },
