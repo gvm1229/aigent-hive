@@ -685,7 +685,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             )
             for text, rule in (
                 (models, "Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier "
-                         "2 or lower, except a pre-stable review."),
+                         "2 or lower, except a pre-stable review [with a permit]"
+                         "(references/worker-sessions.md#pre-stable-review)."),
                 (details, "The only exception: the one review round right before a stable release, when the project's "
                           "own rules ask for a tier 1 reviewer. Every other helper, worker and guide session stays at "
                           "tier 2 or lower."),
@@ -701,7 +702,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                           "(`hive.model-inherit-top-tier`) and names what to use instead, and `claim --model` refuses "
                           "it too (`hive.slot-model-top-tier`). An answer without `tier` means the inherited model is "
                           "unknown: start nothing by that route. Only the pre-stable review adds "
-                          "`--pre-stable-review` to `--role advisor`."),
+                          "`--pre-stable-review` to `--role advisor`, with the permit's `--review-permit` and "
+                          "`--product-version`."),
+                (details, "It starts only with a [permit](#pre-stable-review)."),
+                (details, "the user approved this version's review in their own message or answer. Never approve it "
+                          "yourself"),
+                (details, "A worker or subagent never records one."),
+                (details, "A permit covers one start, one version and one hour, and one is open at a time."),
+                (details, "Codex and Antigravity: no hook sees the start, so `claim` spends the permit."),
                 (details, "## Usage answers"),
             ):
                 with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
