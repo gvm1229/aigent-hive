@@ -233,3 +233,28 @@ fn a_claims_human_output_starts_with_its_ticket() {
     let ticket = claimed["data"]["ticket"].as_str().unwrap();
     assert!(text.starts_with(&format!("Ticket: {ticket}\n")), "{text}");
 }
+
+/// OV170-356: the first lines of a missing record, added at the same moment, are all kept.
+#[test]
+fn first_lines_added_to_the_finished_records_at_once_are_all_kept() {
+    const WRITERS: usize = 8;
+    for round in 0..100 {
+        let folder = tempfile::tempdir().unwrap();
+        let done = Dir::open_ambient_dir(folder.path(), ambient_authority()).unwrap();
+        let barrier = std::sync::Barrier::new(WRITERS);
+        std::thread::scope(|scope| {
+            for writer in 0..WRITERS {
+                let (barrier, done) = (&barrier, &done);
+                scope.spawn(move || {
+                    barrier.wait();
+                    append_done(done, INDEX_FILE, &format!("{writer}\n"))
+                        .unwrap_or_else(|error| panic!("round {round}: {error}"));
+                });
+            }
+        });
+        let text = done.read_to_string(INDEX_FILE).unwrap();
+        let mut lines: Vec<usize> = text.lines().map(|line| line.parse().unwrap()).collect();
+        lines.sort_unstable();
+        assert_eq!(lines, (0..WRITERS).collect::<Vec<_>>(), "round {round}");
+    }
+}

@@ -59,6 +59,7 @@ mod sub_functions;
 mod summon;
 mod update;
 mod update_activation;
+mod update_advice;
 mod update_bridge;
 mod update_discovery;
 mod update_help;
@@ -503,6 +504,12 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => human_output::error(&message),
         },
+        Some("-v" | "-V" | "--version")
+            if arguments.len() == 3 && arguments[1] == "--output" && arguments[2] == "json" =>
+        {
+            emit_json_result(&version_result());
+            ExitCode::SUCCESS
+        }
         _ if wants_json(&arguments) => {
             let command = arguments.first().map_or("<missing>", String::as_str);
             let result = ActionResult {
@@ -2513,6 +2520,27 @@ fn version_output() -> String {
     )
 }
 
+/// OV170-362: the version for programs. `--version` alone is a sentence in the user's language;
+/// `scripts/install.ps1` and `scripts/install.sh` read this result instead.
+fn version_result() -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "Version",
+        status: "success",
+        exit_code: 0,
+        code: "hive.version",
+        message: version_output(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(serde_json::json!({
+            "product_version": env!("CARGO_PKG_VERSION"),
+            "package_version": env!("HIVE_PACKAGE_VERSION"),
+            "release_date": env!("HIVE_PACKAGE_RELEASE_DATE"),
+        })),
+    }
+}
+
 fn version_output_for(product: &str, package: &str, release_date: &str) -> String {
     if package == product {
         format!("AIgent Hive v{product} (released {release_date})")
@@ -2640,6 +2668,7 @@ fn doctor() -> Result<(), String> {
             "stalled_projects":stalled.iter().map(|project| serde_json::json!({
                 "path":project.root,"reason":project.stall.reason,
                 "files":project.stall.files})).collect::<Vec<_>>(),
+            "deleted_project_files":project_upgrade::deleted_files(&current_directory),
             "damaged_install_records":
                 user_install::record_recovery::damaged_report(&damaged),
             "user_edits":edits,"host_versions":host_versions}),

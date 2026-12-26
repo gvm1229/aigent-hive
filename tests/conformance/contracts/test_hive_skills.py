@@ -676,6 +676,46 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         self.assertIn("A session never gets a second task, finished or idle; it is revived only for its own task", workflow)
         self.assertIn("never give the task to another session instead", workflow)
 
+    def test_a_refused_session_start_waits_unless_the_user_invoked_autonomous_workflow(self) -> None:
+        """OV170-365 (maintainer, 2026-12-26): one owner section with two cases; other files only point to it."""
+        anchor = "references/worker-sessions.md#no-new-session-in-this-turn"
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            details = " ".join(
+                (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8").split()
+            )
+            section = details.split("## No new session in this turn", 1)[1].split("## Retries", 1)[0]
+            waits, subagent = section.split("**Invoked: a subagent may do that one task.**", 1)
+            for text, rule in (
+                (waits, "It changes nothing where workers already are subagents (Codex) or where you work alone "
+                        "(Antigravity)."),
+                (waits, "they called the Skill or asked for it in a message. A project instruction that makes it the "
+                        "default does not count."),
+                (waits, "**Not invoked: wait.** This wins over rules 1 and 6 of `autonomous-workflow`"),
+                (waits, "Claim the slot and keep it reserved for this task."),
+                (waits, "Start the new session in the next turn the user starts."),
+                (subagent, "Only in a turn where the host refused the session start"),
+                (subagent, "You pass the model and the effort explicitly: tier 2 or lower, medium effort. If the tool "
+                           "cannot take a model, do not start; wait as above."),
+                (subagent, "the same `claim` and `confirm-launch`, its own worktree and branch, one task per worker, "
+                           "revived only for its own task."),
+                (subagent, "You log each such start in the decision log, and your first reply after the user returns "
+                           "lists the tasks started as subagents."),
+                (subagent, "In a turn the user started, always use a session. A running subagent stays one; do not "
+                           "move it."),
+                (subagent, "Reason: a subagent is missing from the app's session list and stops when the commanding "
+                           "session stops"),
+            ):
+                with self.subTest(root=root.relative_to(ROOT).as_posix(), rule=rule):
+                    self.assertIn(rule, text)
+            self.assertIn(f"[Exception]({anchor})", flat_skill(root, "orchestrator"))
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("Agent tool subagents serve only small helper work, except when the host refuses a session start "
+                      "and the user invoked `autonomous-workflow`", workflow)
+        self.assertEqual(workflow.count(anchor), 2)
+        self.assertNotIn("proposal card", workflow)
+
     def test_only_the_commanding_session_may_run_on_a_tier_1_model(self) -> None:
         """OV170-310 (maintainer, 2026-12-25): every other session, local or cloud, runs on tier 2 or lower."""
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
