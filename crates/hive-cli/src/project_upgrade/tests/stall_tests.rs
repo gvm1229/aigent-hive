@@ -3,13 +3,13 @@
 use super::*;
 use repair::{project_stall, StallReason};
 
-const HOSTS: [&str; 3] = ["codex", "claude", "antigravity"];
+pub(super) const HOSTS: [&str; 3] = ["codex", "claude", "antigravity"];
 const OLDER: &str = "\nOlder sentence.\n";
 
 /// The package that wrote the installed record; `None` is a development build.
-type Package = Option<u32>;
+pub(super) type Package = Option<u32>;
 
-fn settled(host: &str) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn settled(host: &str) -> (tempfile::TempDir, PathBuf) {
     let temporary = tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap().join("project");
     fs::create_dir_all(&root).unwrap();
@@ -27,7 +27,7 @@ fn settled(host: &str) -> (tempfile::TempDir, PathBuf) {
     (temporary, root)
 }
 
-fn managed(root: &Path, kind: &str) -> Vec<String> {
+pub(super) fn managed(root: &Path, kind: &str) -> Vec<String> {
     let ledger = read_base_ledger(&target_dir(root), None).unwrap().unwrap();
     ledger
         .files
@@ -44,7 +44,7 @@ fn text(root: &Path, path: &str) -> String {
 /// Put the project back to what an earlier package left: that package wrote another text into
 /// every directive and into the header of every Skill, and nobody touched those files unless they
 /// already differed.
-fn written_by(root: &Path, package: Package) {
+pub(super) fn written_by(root: &Path, package: Package) {
     unfold_project_settings(root).unwrap();
     let base = root.join(BASE_PATH);
     let mut ledger: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
@@ -98,7 +98,7 @@ fn add_retired_skill(root: &Path) -> &'static str {
 }
 
 /// Nothing names the project as stopped: the judgement, `hive doctor` and the session start.
-fn assert_not_stalled(root: &Path, case: &str) {
+pub(super) fn assert_not_stalled(root: &Path, case: &str) {
     assert_eq!(project_stall(root), None, "{case}");
     assert_eq!(repair_notice::stalled_projects(root, None), [], "{case}");
     assert_eq!(repair_notice::session_text(root), None, "{case}");

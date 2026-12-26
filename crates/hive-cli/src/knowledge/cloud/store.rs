@@ -21,6 +21,8 @@ pub(crate) enum CloudError {
     RateLimited(Option<u64>),
     /// The project is asleep and its owner must wake it.
     Paused,
+    /// The signed-in account has no such project any more (OV170-358).
+    ProjectGone,
     /// The service restricted the project, for example after a free limit.
     Restricted,
     /// The service answered with another error status.
@@ -60,6 +62,7 @@ impl CloudError {
             Self::Unauthorized => "hive.cloud-unauthorized",
             Self::RateLimited(_) => "hive.cloud-rate-limited",
             Self::Paused => "hive.cloud-paused",
+            Self::ProjectGone => "hive.cloud-project-gone",
             Self::Restricted => "hive.cloud-restricted",
             Self::Service(_) => "hive.cloud-service-error",
             Self::Database => "hive.cloud-database-error",

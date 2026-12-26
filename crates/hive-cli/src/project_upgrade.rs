@@ -329,6 +329,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 Ok(applied)
             } else {
                 let mut result = plan_result(&plan, mode);
+                if let Some(data) = result.data.as_mut() {
+                    data["deleted_files"] = json!(sync::deleted_files(&target_dir)?);
+                }
                 if let (Some(digest), Some(data)) = (review_digest, result.data.as_mut()) {
                     data["skill_merge_approval_digest"] = json!(digest);
                 }
@@ -347,6 +350,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         if result.status == "success" && pages::mediation_tracked(Path::new(target)) {
             result.message.push_str(pages::TRACKED_NOTICE);
         }
+        name_target(Path::new(target), &mut result);
         repair::point_to_repair(Path::new(target), &mut result);
     }
     emit(&result);
@@ -1633,6 +1637,10 @@ fn materialize_final(
         return Ok(mergeable.map(<[u8]>::to_vec));
     }
     let Some(marker) = mergeable else {
+        // The user deleted the file or took Hive's block out: what is there stays (OV170-364).
+        if read_mergeable(target, path)?.is_none() {
+            return read_full_optional(target, Path::new(path));
+        }
         return Err(UpdateError::Conflict(format!(
             "shared guidance marker cannot be deleted: {path}"
         )));
@@ -1707,14 +1715,13 @@ fn read_mergeable(target: &Dir, path: &str) -> Result<Option<Vec<u8>>, UpdateErr
     };
     let bytes = lf_line_ends(bytes);
     if is_shared(path) {
-        if path == FORMATTER_IGNORE_PATH
-            && !bytes
-                .windows(FORMATTER_MARKER_START.len())
-                .any(|window| window == FORMATTER_MARKER_START.as_bytes())
-            && !bytes
-                .windows(FORMATTER_MARKER_END.len())
-                .any(|window| window == FORMATTER_MARKER_END.as_bytes())
-        {
+        let (start, end) = marker_bounds(path)?;
+        let holds = |marker: &str| {
+            bytes
+                .windows(marker.len())
+                .any(|window| window == marker.as_bytes())
+        };
+        if !holds(start) && !holds(end) {
             return Ok(None);
         }
         extract_marker(path, &bytes).map(Some)
@@ -1731,7 +1738,7 @@ fn extract_marker(path: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateError> {
     let ends = text.match_indices(end_marker).collect::<Vec<_>>();
     if starts.len() != 1 || ends.len() != 1 || starts[0].0 >= ends[0].0 {
         return Err(UpdateError::Conflict(
-            "shared guidance has missing, duplicate, nested, or malformed Hive markers".to_owned(),
+            format!("{path} has missing, duplicate, nested, or malformed Hive markers; restore its AIGENT-HIVE start and end lines, or restore the file from Git"),
         ));
     }
     let end = ends[0].0 + ends[0].1.len();
@@ -3812,6 +3819,28 @@ fn protected_review_result(
     }
 }
 
+/// The recovery command needs `--target`: name this project, so the advice runs as printed.
+fn name_target(target: &Path, result: &mut ProjectResult) {
+    if let Some(next) = result.next_action.as_mut() {
+        *next = next.replace(
+            "hive project upgrade --recover",
+            &format!(
+                "hive project upgrade --target \"{}\" --recover",
+                target.display()
+            ),
+        );
+    }
+}
+
+/// The Hive files the user deleted from the project that holds `folder`, for `hive doctor`.
+/// Read-only; a project Hive cannot read has none to name.
+pub(crate) fn deleted_files(folder: &Path) -> Vec<String> {
+    sync::project_root(folder)
+        .and_then(|root| open_target_capability(&root).ok())
+        .and_then(|dir| sync::deleted_files(&dir).ok())
+        .unwrap_or_default()
+}
+
 fn failure(error: &UpdateError) -> ProjectResult {
     let message = error.to_string();
     let next_action = if matches!(error, UpdateError::RecoveryRequired(_)) {
@@ -3874,6 +3903,7 @@ fn io_error(error: impl std::fmt::Display) -> UpdateError {
 
 #[cfg(test)]
 mod tests {
+    mod deleted_file_tests;
     mod stall_tests;
     use super::*;
     use tempfile::tempdir;
@@ -7199,10 +7229,8 @@ mod tests {
         let error = sync::check(&root).unwrap_err().to_string();
         assert!(error.contains(&skill), "{error}");
         fs::remove_file(&path).unwrap();
-        assert!(sync::check(&root)
-            .unwrap_err()
-            .to_string()
-            .contains("missing"));
+        let checked = sync::check(&root).unwrap().data.unwrap();
+        assert_eq!(checked["deleted_files"], json!([skill]));
         fs::write(&path, &original).unwrap();
         assert!(sync::check(&root).is_ok());
     }
@@ -7234,12 +7262,14 @@ mod tests {
         fs::write(&path, &edited).unwrap();
         commit_all(&root);
         let error = sync::check(&root).unwrap_err().to_string();
-        assert!(error.contains("run hive project sync"), "{error}");
+        assert!(error.contains("run `hive project sync --target"), "{error}");
 
         let recorded = sync::sync(&root).unwrap();
         assert_ne!(recorded.code, "hive.project-sync-current");
         assert!(
-            recorded.changed_paths.contains(&OVERRIDES_PATH.to_owned()),
+            recorded
+                .changed_paths
+                .contains(&sync::PROJECT_LOCK.to_owned()),
             "{:?}",
             recorded.changed_paths
         );

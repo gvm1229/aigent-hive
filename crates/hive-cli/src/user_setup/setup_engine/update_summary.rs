@@ -79,7 +79,11 @@ pub(super) fn complete(
     }));
     let pending = user_setup::migration::pending_questions(saved);
     if !pending.is_empty() {
-        result.next_action = Some(crate::update_bridge::resume_command(root));
+        // An update asks no preference question (OV170-089 3.3), so another one ends nothing.
+        result.next_action = Some(crate::update_advice::answer_questions(
+            root,
+            saved.interface_language == user_setup::InterfaceLanguage::Ko,
+        ));
     }
     let data = result.data.get_or_insert_with(|| json!({}));
     // Projection inventories already have changed_paths/evidence. Keep the compact update

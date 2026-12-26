@@ -2,8 +2,9 @@
 
 use std::ffi::OsStr;
 use std::fs::{File, TryLockError};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write as _};
 use std::ops::Deref;
+use std::path::Path;
 
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
@@ -29,14 +30,42 @@ enum Open {
 ///
 /// The system's own error, `NotFound` only when the folder itself is gone.
 pub fn open_lock_file(parent: &Dir, name: &OsStr) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).follow(FollowSymlinks::No);
+    open_shared_file(parent, Path::new(name), &options).map(cap_std::fs::File::into_std)
+}
+
+/// Open the file `path` below `parent` with `options`, creating it when missing, the way
+/// [`open_lock_file`] does. For any file that several processes may create at the same moment.
+///
+/// `options` say how to use the file (append, truncate, follow links); leave `create` and
+/// `create_new` out, they are set here.
+///
+/// # Errors
+///
+/// The system's own error, `NotFound` only when the folder itself is gone.
+pub fn open_shared_file(
+    parent: &Dir,
+    path: &Path,
+    options: &OpenOptions,
+) -> io::Result<cap_std::fs::File> {
     open_or_create(|how| {
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create_new(how == Open::New);
-        options.follow(FollowSymlinks::No);
-        parent
-            .open_with(name, &options)
-            .map(cap_std::fs::File::into_std)
+        let mut options = options.clone();
+        options.create(false).create_new(how == Open::New);
+        parent.open_with(path, &options)
     })
+}
+
+/// `Dir::write` for a file that several processes may create at the same moment: replaces the
+/// content and follows links inside `parent`, but opens the file with [`open_shared_file`].
+///
+/// # Errors
+///
+/// The system's own error from opening or writing the file.
+pub fn write_shared_file(parent: &Dir, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).truncate(true);
+    open_shared_file(parent, path, &options)?.write_all(bytes)
 }
 
 fn open_or_create<T>(mut open: impl FnMut(Open) -> io::Result<T>) -> io::Result<T> {
@@ -131,6 +160,58 @@ mod tests {
                 ));
             }
         }
+    }
+
+    /// Runs `work` for each of 8 threads at the same moment, in a new folder, 200 times.
+    fn at_once(work: impl Fn(&Dir, usize) -> io::Result<()> + Sync, check: impl Fn(&Dir)) {
+        const THREADS: usize = 8;
+        for round in 0..200 {
+            let folder = tempfile::tempdir().unwrap();
+            let parent = Dir::open_ambient_dir(folder.path(), ambient_authority()).unwrap();
+            let barrier = std::sync::Barrier::new(THREADS);
+            std::thread::scope(|scope| {
+                for thread in 0..THREADS {
+                    let (barrier, parent, work) = (&barrier, &parent, &work);
+                    scope.spawn(move || {
+                        barrier.wait();
+                        work(parent, thread)
+                            .unwrap_or_else(|error| panic!("round {round}: {error}"));
+                    });
+                }
+            });
+            check(&parent);
+        }
+    }
+
+    #[test]
+    fn lines_appended_to_a_missing_file_at_once_are_all_kept() {
+        at_once(
+            |parent, thread| {
+                let mut options = OpenOptions::new();
+                options.append(true).follow(FollowSymlinks::No);
+                open_shared_file(parent, Path::new("log"), &options)?
+                    .write_all(format!("line {thread}\n").as_bytes())
+            },
+            |parent| {
+                let text = parent.read_to_string("log").unwrap();
+                let mut lines: Vec<_> = text.lines().collect();
+                lines.sort_unstable();
+                let expected: Vec<_> = (0..8).map(|thread| format!("line {thread}")).collect();
+                assert_eq!(lines, expected);
+            },
+        );
+    }
+
+    #[test]
+    fn a_missing_file_can_be_written_at_once_and_a_longer_one_is_replaced() {
+        at_once(
+            |parent, _| write_shared_file(parent, Path::new("state"), b"longer first content"),
+            |parent| {
+                assert_eq!(parent.read("state").unwrap(), b"longer first content");
+                write_shared_file(parent, Path::new("state"), b"short").unwrap();
+                assert_eq!(parent.read("state").unwrap(), b"short");
+            },
+        );
     }
 
     #[test]

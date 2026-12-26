@@ -110,8 +110,8 @@ pub(super) fn cleanup(
             result.exit_code = 2;
             result.code = "hive.update-cleanup-pending";
             result.message = match language {
-                Language::Ko => "프로그램과 설정 검증은 끝났지만 옛 실행 파일 정리가 남았습니다. 같은 명령으로 재개할 수 있습니다.",
-                Language::En => "Program and setup validation finished, but old-image cleanup is pending. Resume with the same command.",
+                Language::Ko => "프로그램과 설정 검증은 끝났지만 옛 실행 파일 정리가 남았습니다. 새 버전은 지금 바로 쓸 수 있습니다.",
+                Language::En => "Program and setup validation finished, but old-image cleanup is pending. The new version is ready to use.",
             }.into();
         }
     }
@@ -222,12 +222,12 @@ fn cleanup_guidance(data: &Value, ko: bool) -> Option<String> {
         match (ko, state) {
             (true, "complete") => "옛 실행 파일 정리: 완료",
             (true, "after-process-exit") => "옛 실행 파일 정리: 이 명령이 종료된 뒤 자동 정리 대기",
-            (true, _) => "옛 실행 파일 정리: 미완료, 같은 갱신 명령으로 재개",
+            (true, _) => "옛 실행 파일 정리: 미완료, 다른 Hive 프로그램을 닫은 뒤의 갱신에서 정리",
             (false, "complete") => "Old program image: cleanup verified",
             (false, "after-process-exit") => {
                 "Old program image: cleanup is queued for this command's exit"
             }
-            (false, _) => "Old program image: cleanup is incomplete; resume the same update",
+            (false, _) => "Old program image: cleanup is incomplete; an update after every other Hive program is closed removes it",
         }
         .into(),
     )
