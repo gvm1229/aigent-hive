@@ -258,6 +258,46 @@ class ProjectSyncConformance(Phase1CliTestCase):
                          ("hive.project-sync-skipped", "uncommitted-hive-changes"))
         self.assertEqual(snapshot_tree(target), before)
 
+    def test_a_deleted_hive_file_stays_deleted_and_every_command_agrees(self) -> None:
+        """OV170-364: `--check` accepts what the sync accepted, and a real failure names its remedy."""
+        target = self.predecessor("deleted")
+        self.accept_range(target, "0.17")
+        directive = ".agents/directives/02-project-upgrade.md"
+        (target / directive).unlink()
+        self.commit(target, "directive removed")
+        code, synced = self.sync(target)
+        self.assertEqual((code, synced["code"]), (0, "hive.project-synced"), synced)
+        self.assertEqual(synced["data"]["deleted_files"], [directive])
+        self.commit(target, "sync")
+        code, current = self.sync(target)
+        self.assertEqual((code, current["code"]), (0, "hive.project-sync-current"), current)
+        code, checked = self.sync(target, "--check")
+        self.assertEqual((code, checked["code"]), (0, "hive.project-sync-checked"), checked)
+        self.assertEqual(checked["data"]["deleted_files"], [directive])
+        self.assertIn(directive, checked["message"])
+        validated = self.run_hive("project", "upgrade", "--target", str(target), "--validate")
+        self.assertEqual(validated.returncode, 0, validated.stdout)
+        self.assertEqual(json.loads(validated.stdout)["data"]["deleted_files"], [directive])
+        doctor = subprocess.run([str(self.hive_binary), "doctor", "--output", "json"], cwd=target,
+                                check=True, text=True, capture_output=True)
+        report = json.loads(doctor.stdout)
+        self.assertEqual(report["data"]["deleted_project_files"], [directive])
+        self.assertEqual(report["data"]["stalled_projects"], [])
+        self.assertFalse((target / directive).exists())
+
+        edited = target / ".agents/directives/03-session-coordination.md"
+        edited.write_text(edited.read_text(encoding="utf-8") + "\nOur rule.\n", encoding="utf-8")
+        self.commit(target, "local rule")
+        code, failed = self.sync(target, "--check")
+        self.assertEqual(code, 5)
+        self.assertIn("03-session-coordination.md", failed["message"])
+        self.assertIn("hive project sync --target", failed["next_action"])
+        code, recorded = self.sync(target)
+        self.assertEqual(code, 0, recorded)
+        self.assertNotIn("project-overrides.json", recorded["message"])
+        self.assertTrue(all((target / path).exists() for path in recorded["changed_paths"]))
+        self.assertEqual(self.sync(target, "--check")[0], 0)
+
     def test_overlapping_user_edit_is_left_for_review(self) -> None:
         target = self.predecessor("overlap")
         self.accept_range(target, "0.17")

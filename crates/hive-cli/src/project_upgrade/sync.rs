@@ -263,8 +263,6 @@ pub(crate) enum LockIssue {
     },
     /// A Hive-managed file differs from the lock and from any recorded local override.
     UnrecordedChange(String),
-    /// A Hive-managed file is missing.
-    MissingFile(String),
 }
 
 impl LockIssue {
@@ -279,16 +277,15 @@ impl LockIssue {
                 "Hive files and {PROJECT_LOCK} changed in different commits; commit them together"
             ),
             Self::Stale => format!("{PROJECT_LOCK} does not match the Hive files"),
-            Self::PackageMismatch { recorded, current } => format!(
-                "project Hive files were written by {recorded}; this Hive is {current}; run hive project sync"
-            ),
+            Self::PackageMismatch { recorded, current } => {
+                format!("project Hive files were written by {recorded}; this Hive is {current}")
+            }
             Self::NewerPackage { recorded, current } => format!(
-                "project Hive files were written by {recorded}, newer than this Hive {current}; update Hive"
+                "project Hive files were written by {recorded}, newer than this Hive {current}"
             ),
-            Self::UnrecordedChange(path) => format!(
-                "{path} changed outside Hive and is not recorded in {PROJECT_LOCK}; run hive project sync"
-            ),
-            Self::MissingFile(path) => format!("Hive-managed file {path} is missing"),
+            Self::UnrecordedChange(path) => {
+                format!("{path} changed outside Hive and is not recorded in {PROJECT_LOCK}")
+            }
         }
     }
 }
@@ -327,7 +324,9 @@ pub(crate) enum FileState {
     UnrecordedChange,
     /// Not present: the recorded host plugin provides this Skill (OV170-346).
     PluginProvided,
-    /// Not present.
+    /// Not present: the user deleted it, and Hive leaves it deleted (OV170-364). The lock names
+    /// the file and the project does not hold it; that pair is the whole record.
+    #[serde(rename = "user-deleted")]
     Missing,
 }
 
@@ -391,6 +390,37 @@ pub(crate) fn file_states(
             Ok((entry.path.clone(), state))
         })
         .collect()
+}
+
+/// The Hive files the user deleted, by the same judgement for `sync`, `sync --check`,
+/// `project upgrade` and `hive doctor` (OV170-364).
+pub(crate) fn deleted_files(dir: &Dir) -> Result<Vec<String>, UpdateError> {
+    let Some(ledger) = read_base_ledger(dir, None)? else {
+        return Ok(Vec::new());
+    };
+    Ok(file_states(dir, &ledger)?
+        .into_iter()
+        .filter(|(_, state)| *state == FileState::Missing)
+        .map(|(path, _)| path)
+        .collect())
+}
+
+/// The part of a result message about deleted files; empty without any.
+fn deleted_text(deleted: &[String]) -> String {
+    const SHOWN: usize = 5;
+    if deleted.is_empty() {
+        return String::new();
+    }
+    let more = deleted.len().saturating_sub(SHOWN);
+    format!(
+        "; Hive files you deleted stay deleted: {}{}. To get one back, restore it from Git",
+        deleted[..deleted.len().min(SHOWN)].join(", "),
+        if more == 0 {
+            String::new()
+        } else {
+            format!(" and {more} more")
+        }
+    )
 }
 
 /// U3 corpus: what [`recorded_overrides`] reads from the ledger, with its `schema_version`.
@@ -712,16 +742,100 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
 
 use std::io::Read as _;
 
+/// The outcome of `--check`: a result, or what is wrong and the next step that settles it.
+enum Checked {
+    Fine(ProjectResult),
+    Wrong { message: String, next: String },
+}
+
+/// The command line as a person can run it, quoted for a path with spaces.
+fn command(target: &Path, words: &str, mode: &str) -> String {
+    let path = target.display().to_string();
+    let quote = if path.contains(char::is_whitespace) {
+        "\""
+    } else {
+        ""
+    };
+    format!("`hive project {words} --target {quote}{path}{quote}{mode}`")
+}
+
+/// What settles the issues. A sync that would only wait or refuse is never the whole advice.
+fn next_step(
+    target: &Path,
+    dir: &Dir,
+    ledger: &BaseLedger,
+    settings: Option<&str>,
+    issues: &[LockIssue],
+) -> Result<String, UpdateError> {
+    let sync = command(target, "sync", "");
+    let any = |wanted: fn(&LockIssue) -> bool| issues.iter().any(wanted);
+    if any(|issue| matches!(issue, LockIssue::NewerPackage { .. })) {
+        return Ok("update Hive with `hive update`".to_owned());
+    }
+    if any(|issue| matches!(issue, LockIssue::InvalidSettings(_))) {
+        return Ok(format!(
+            "correct {PROJECT_TOML} and commit it, then run {sync}"
+        ));
+    }
+    // Once the settings moved into it, a deleted project.toml is refused, not refilled.
+    if any(|issue| matches!(issue, LockIssue::MissingSettings))
+        && super::read_physical_bounded(dir, Path::new(BASE_PATH), MAX_LEDGER_BYTES)?.is_none()
+    {
+        return Ok(format!("restore {PROJECT_TOML} from Git, then run {sync}"));
+    }
+    let global = version(env!("CARGO_PKG_VERSION"));
+    let range = settings.and_then(|text| parse_settings(text).ok());
+    if let (Some(range), Some(recorded), Some(global)) =
+        (range, version(&ledger.product_version), global)
+    {
+        if gate(range, recorded, global) == Gate::OutOfRange {
+            return Ok(format!(
+                "to accept this Hive, set [hive] range = \"{}\" in {PROJECT_TOML} and commit it, then run {sync}",
+                Range::of(global).render()
+            ));
+        }
+    }
+    let managed: Vec<String> = ledger.files.iter().map(|file| file.path.clone()).collect();
+    Ok(match skip_reason(target, &managed) {
+        None => format!("run {sync}"),
+        Some("rebase-or-merge") => {
+            format!("finish the merge or rebase in progress, then run {sync}")
+        }
+        Some("git-unavailable") => {
+            format!("run {}", command(target, "upgrade", " --apply"))
+        }
+        Some(_) => {
+            let paths = uncommitted_paths(target, &managed);
+            let paths = if paths.is_empty() {
+                "the Hive files".to_owned()
+            } else {
+                paths.join(", ")
+            };
+            format!("commit or undo the changes in {paths}, then run {sync}")
+        }
+    })
+}
+
+#[cfg(test)]
 pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
+    match inspect(target)? {
+        Checked::Fine(result) => Ok(result),
+        Checked::Wrong { message, next } => {
+            Err(UpdateError::Verification(format!("{message} | {next}")))
+        }
+    }
+}
+
+fn inspect(target: &Path) -> Result<Checked, UpdateError> {
     let dir = open_target_capability(target)?;
     ensure_pinned_consumer_target(&dir)?;
     let Some(ledger) = read_base_ledger(&dir, None)? else {
-        return Ok(result(
+        return Ok(Checked::Fine(result(
             "hive.project-sync-no-base",
             "project has no Hive base ledger; nothing to check".to_owned(),
             Vec::new(),
             json!({"mode": "check"}),
-        ));
+        )));
     };
     let settings = read_text(&dir, PROJECT_TOML)?;
     let lock = read_text(&dir, PROJECT_LOCK)?;
@@ -741,10 +855,11 @@ pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
         PackageRelation::Same => {}
     }
     let states = file_states(&dir, &ledger)?;
+    let mut deleted = Vec::new();
     for (path, state) in &states {
         match state {
             FileState::UnrecordedChange => issues.push(LockIssue::UnrecordedChange(path.clone())),
-            FileState::Missing => issues.push(LockIssue::MissingFile(path.clone())),
+            FileState::Missing => deleted.push(path.clone()),
             FileState::Base | FileState::UserModified | FileState::PluginProvided => {}
         }
     }
@@ -753,16 +868,23 @@ pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
         .map(|(path, state)| json!({"path": path, "state": state}))
         .collect();
     if issues.is_empty() {
-        return Ok(result(
+        return Ok(Checked::Fine(result(
             "hive.project-sync-checked",
-            "project Hive files match project.lock".to_owned(),
+            format!(
+                "project Hive files match project.lock{}",
+                deleted_text(&deleted)
+            ),
             Vec::new(),
             json!({"mode": "check", "hive_version": ledger.product_version,
-                "package_version": ledger_package(&ledger), "files": files}),
-        ));
+                "package_version": ledger_package(&ledger), "files": files,
+                "deleted_files": deleted}),
+        )));
     }
     let messages: Vec<String> = issues.iter().map(LockIssue::message).collect();
-    Err(UpdateError::Verification(messages.join("; ")))
+    Ok(Checked::Wrong {
+        message: messages.join("; "),
+        next: next_step(target, &dir, &ledger, settings.as_deref(), &issues)?,
+    })
 }
 
 /// OV170-037: the one gate shared with `project upgrade --apply`. `None` means the plan may
@@ -1660,6 +1782,12 @@ pub(super) fn sync_with(
             "project upgrade journal requires explicit hive project upgrade --recover".to_owned(),
         ));
     }
+    // Old settings files that are already gone: a plan still names them by their old path.
+    let gone: Vec<&str> = STORED
+        .iter()
+        .map(|entry| entry.path)
+        .filter(|path| std::fs::symlink_metadata(target.join(path)).is_err())
+        .collect();
     // A conflicted lock that stores the base ledger is settled before anything reads it.
     let conflicted = read_bounded_optional(&dir, Path::new(PROJECT_LOCK), MAX_LOCK_BYTES)?
         .is_some_and(|bytes| has_conflict_markers(&String::from_utf8_lossy(&bytes)));
@@ -1852,6 +1980,7 @@ pub(super) fn sync_with(
         .changed
         .iter()
         .filter(|path| path.as_str() != PROJECT_TOML && path.as_str() != PROJECT_LOCK)
+        .filter(|path| !gone.contains(&path.as_str()))
         .cloned()
         .collect();
     for path in recorded.changed {
@@ -1859,6 +1988,8 @@ pub(super) fn sync_with(
             changed.push(path);
         }
     }
+    // The change is in project.toml or project.lock; the old files did not come back (OV170-364).
+    changed.retain(|path| !gone.contains(&path.as_str()));
     // OV170-072: the project roster's old `[gods]` table becomes `[sub_functions]`. It is a
     // people-written file outside the lock, renamed only inside the range like every write here.
     let entries = |names: &[(&str, &str)], status: &str, reason: Option<&str>| {
@@ -1916,10 +2047,10 @@ pub(super) fn sync_with(
         "hive.project-sync-recorded"
     };
     let mut message = format!("project Hive matches global Hive {to_package}");
-    if changed.iter().any(|path| path == OVERRIDES_PATH) && !unrecorded.is_empty() {
+    if applied_any && !unrecorded.is_empty() {
         write!(
             message,
-            "; recorded local edits to {} in {OVERRIDES_PATH}: commit it with the project",
+            "; recorded local edits to {} in {PROJECT_LOCK}: commit it with the project",
             unrecorded.join(", ")
         )
         .expect("formatting a String");
@@ -1960,6 +2091,8 @@ pub(super) fn sync_with(
         )
         .expect("formatting a String");
     }
+    let deleted = deleted_files(&dir)?;
+    message.push_str(&deleted_text(&deleted));
     if code != "hive.project-sync-current" && super::pages::mediation_tracked(target) {
         message.push_str(super::pages::TRACKED_NOTICE);
     }
@@ -1967,7 +2100,8 @@ pub(super) fn sync_with(
         message.push_str("; set HIVE_PROJECT_SYNC=off to turn automatic project sync off");
     }
     let mut extra = json!({"lock_recomputed": recomputed, "created": created,
-        "moved_settings": moved, "renamed_settings": renamed_settings});
+        "moved_settings": moved, "renamed_settings": renamed_settings,
+        "deleted_files": deleted});
     if !moved.is_empty() {
         extra["migration_guide"] = crate::migration::project_pointer("4.5");
     } else if !renamed_settings.is_empty() {
@@ -2330,7 +2464,14 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let outcome = match parsed.mode {
-        Mode::Check => check(&parsed.target),
+        Mode::Check => inspect(&parsed.target).map(|checked| match checked {
+            Checked::Fine(result) => result,
+            Checked::Wrong { message, next } => {
+                let mut failed = failure(&UpdateError::Verification(message));
+                failed.next_action = Some(next);
+                failed
+            }
+        }),
         Mode::Apply => sync(&parsed.target),
     };
     let result = outcome.unwrap_or_else(|error| {
@@ -2339,6 +2480,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         failed
     });
     let mut result = result;
+    super::name_target(&parsed.target, &mut result);
     super::repair::point_to_repair(&parsed.target, &mut result);
     match parsed.hook {
         Hook::None => {

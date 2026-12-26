@@ -470,14 +470,13 @@ Other notes:
 ### 4.7 Verify a project (OV170-041, OV170-045)
 
 1. `hive project sync --target . --check --output json`. It writes nothing.
-   - `hive.project-sync-checked`: every managed file is `base` or `user-modified`.
-   - Exit code 5 (`hive.update-release-verification-failed`): read the message.
-     `unrecorded-change` means a committed local edit that the lock does not know. Run
-     `hive project sync --target .`: it records the edit as a local override (in
-     `.hive/config/project-overrides.json`, stored in the lock), then `--check` passes. A
-     protected path returns `hive.project-sync-needs-review` instead (4.6). `missing` means a
-     managed file was deleted: restore it from Git. A package mismatch or stale lock is fixed by
-     `hive project sync --target .`.
+   - `hive.project-sync-checked`: every managed file is `base`, `user-modified`,
+     `plugin-provided` or `user-deleted`. A file the user deleted stays deleted; it is listed in
+     `data.deleted_files`. Restore it from Git only when the user wants it back.
+   - Exit code 5 (`hive.update-release-verification-failed`): the message names each file and
+     `next_action` the step that settles it. For a committed local edit that the lock does not
+     know, `hive project sync --target .` records it in `.hive/project.lock`, then `--check`
+     passes. A protected path returns `hive.project-sync-needs-review` instead (4.6).
 2. `hive project upgrade --target . --validate --output json`.
 3. `hive doctor`.
 
