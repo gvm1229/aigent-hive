@@ -1,12 +1,12 @@
 # Aigent Hive 활성 계획
 
-> Revision: 531
-> 기준일: 2026-12-26
+> Revision: 532
+> 기준일: 2026-12-27
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
-> 공개 시험: `0.17.0-test.33`(Windows PC 설치, 맥 미설치)
-> 다음 공개 시험: `0.17.0-test.34`
+> 공개 시험: `0.17.0-test.34`(Windows PC 설치, 맥 미설치)
+> 다음 공개 시험: `0.17.0-test.35`
 > 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정

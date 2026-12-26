@@ -9,7 +9,7 @@ summary: "Exact monitor cleanup compares full streams after a no-follow quaranti
 tags: [monitor, safety, storage]
 aliases: [monitor-executable-retention]
 sources:
-  - "repo:crates/hive-cli/src/run.rs#sha256:8919b3440f293dfbc6b87a256908966a894479c079a1092544c8fe7949a07453"
+  - "repo:crates/hive-cli/src/run.rs#sha256:eb324c98ed6d62ef7f1fe191ccf16032eeb5dc24da404ecc3c8e320e403ca11d"
   - "repo:crates/hive-cli/src/usage_monitor/upgrade.rs#sha256:751b3d2dba7d64c5429a9c9051bf11d1e414ac30c132394e81c44fc4a0dce656"
   - "repo:docs/research/overhaul/OV142-003.md#sha256:cca4bacca35c316ade0533af924d4c581663be8b62dd20c52eed3198755fe09e"
   - "repo:docs/research/overhaul/OV142-008.md#sha256:3ecf719a27c420dc624a9195c8053b057de12c616a4f334ad7c45a65cd4d07f2"
