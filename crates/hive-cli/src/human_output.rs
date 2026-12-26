@@ -83,7 +83,14 @@ pub(crate) fn emit_if_human(result: &impl Serialize) -> bool {
         };
         let mut value = value;
         crate::notice::decorate(&mut value, &options.family);
-        println!("{}", render(&value, options.language, &options.family));
+        let korean = options.language == InterfaceLanguage::Ko;
+        let text = render(&value, options.language, &options.family);
+        println!("{text}");
+        if let Some(line) = crate::knowledge::left_out::human_line(&value["data"], korean)
+            .filter(|line| !text.contains(line.as_str()))
+        {
+            println!("\n{line}");
+        }
         if let Some(line) = crate::knowledge::index_state::human_line(
             &value["data"],
             options.language == InterfaceLanguage::Ko,

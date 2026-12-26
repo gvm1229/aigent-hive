@@ -2209,6 +2209,8 @@ fn execute_answers(
             Ok(result)
         }
         SetupMode::Apply => {
+            super::user_install::knowledge_files::clear(&arguments.root_cap, Some(&config.wiki))
+                .map_err(SetupError::Conflict)?;
             let mut host_changed_paths = Vec::new();
             let mut activated_hosts = Vec::new();
             let mut unverified_hosts = Vec::new();
@@ -2473,6 +2475,10 @@ fn execute_answers(
             // #407 defect 16: the user level of this version is now set up, so a recorded
             // unfinished update of this version (or an older one) is over.
             crate::update_help::clear(&arguments.user_root);
+            super::user_install::knowledge_files::attach_step(
+                config.interface_language == InterfaceLanguage::Ko,
+                &mut result,
+            );
             Ok(result)
         }
     }
@@ -2523,7 +2529,7 @@ fn park_skipped_hosts(user_root: &Path, result: &mut ActionResult, skipped: &[Se
     data["pending_host_refresh"] = JsonValue::Object(pending);
 }
 
-fn markdown_wiki_on(wiki: &WikiPreferences) -> bool {
+pub(crate) fn markdown_wiki_on(wiki: &WikiPreferences) -> bool {
     wiki.enabled && wiki.backend == WikiBackend::Markdown
 }
 

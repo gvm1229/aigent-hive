@@ -2618,6 +2618,10 @@ fn doctor() -> Result<(), String> {
     let summary = doctor_message(&monitor, &skipped, &behind, &host_versions);
     let summary = with_kept_files(summary, kept);
     let summary = with_damaged_records(summary, record_line);
+    // Read-only: files in the knowledge folders that are not Hive knowledge (OV170-361).
+    let notes = user_install::resolve_user_root_path()
+        .map_or_else(|_| Vec::new(), |root| knowledge::left_out::found(&root));
+    let summary = with_left_out_notes(summary, &notes);
     let (code, message, next_action) = with_stalled_projects(summary, &stalled);
     emit_json_result(&ActionResult {
         schema_version: 1,
@@ -2642,6 +2646,7 @@ fn doctor() -> Result<(), String> {
                 "files":project.stall.files})).collect::<Vec<_>>(),
             "damaged_install_records":
                 user_install::record_recovery::damaged_report(&damaged),
+            "left_out_notes":knowledge::left_out::report(&notes),
             "user_edits":edits,"host_versions":host_versions}),
         ),
     });
@@ -2661,6 +2666,23 @@ fn with_kept_files(
         Some(next) => (code, message, Some(format!("{next}; {kept}"))),
         None => ("hive.doctor-user-edits-waiting", message, Some(kept)),
     }
+}
+
+/// Names files that are not Hive knowledge. They stop nothing, so any other finding keeps its
+/// code and its next action.
+fn with_left_out_notes(
+    (code, mut message, next_action): (&'static str, String, Option<String>),
+    notes: &[hive_wiki::left_out::LeftOutNote],
+) -> (&'static str, String, Option<String>) {
+    if !notes.is_empty() {
+        let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
+        message = format!(
+            "{}. {}",
+            message.trim_end_matches('.'),
+            knowledge::left_out::sentence(notes, korean)
+        );
+    }
+    (code, message, next_action)
 }
 
 /// A damaged install record comes before the other user-level findings: the update that solves

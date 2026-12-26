@@ -189,16 +189,34 @@ fn setup_continues_over_every_damaged_index_file() {
 }
 
 #[test]
-fn malformed_markdown_stops_the_repair_before_any_file_moves() {
+fn a_malformed_collection_list_stops_the_repair_before_any_file_moves() {
     let (root, store) = store();
     fs::write(root.path().join(SHARED_INDEX_RELATIVE), DAMAGE[0]).unwrap();
-    let claim = markdown(root.path()).into_keys().next().unwrap();
-    fs::write(&claim, b"not a claim").unwrap();
+    let list = root.path().join(crate::store::COLLECTION_REGISTRY_RELATIVE);
+    fs::write(&list, b"not a list").unwrap();
     assert!(store.ensure_index_ready().is_err());
     assert_eq!(
         fs::read(root.path().join(SHARED_INDEX_RELATIVE)).unwrap(),
         DAMAGE[0]
     );
+    assert_eq!(fs::read(list).unwrap(), b"not a list");
+}
+
+/// OV170-361: one ruined claim no longer keeps the damaged index and every other fact away.
+#[test]
+fn a_ruined_claim_is_left_out_of_the_repair_and_keeps_its_bytes() {
+    let (root, store) = store();
+    let claim = markdown(root.path()).into_keys().next().unwrap();
+    assert_eq!(remember(&store, "second", "Cards have borders."), None);
+    fs::write(root.path().join(SHARED_INDEX_RELATIVE), DAMAGE[0]).unwrap();
+    fs::write(&claim, b"not a claim").unwrap();
+    assert!(matches!(
+        store.ensure_index_ready().unwrap(),
+        IndexReadiness::Rebuilt { .. }
+    ));
+    assert_eq!(hits(&store, "filled buttons").unwrap(), 0);
+    assert_eq!(hits(&store, "card borders").unwrap(), 1);
+    assert_eq!(crate::left_out::take_left_out_notes().len(), 1);
     assert_eq!(fs::read(claim).unwrap(), b"not a claim");
 }
 

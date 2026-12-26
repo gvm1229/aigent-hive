@@ -1372,6 +1372,100 @@ class UnusualUserDirectiveNeverStopsTheUpdate(HistoricalHandoffRuns):
                     self.assertEqual(path.read_bytes(), older + note if note else current)
 
 
+class UserNotesNeverStopHive(HistoricalHandoffRuns):
+    """OV170-361: any file a user leaves in the knowledge folders keeps its bytes, and install,
+    setup, update and the knowledge commands finish without it. Rust tests cover every shape."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    WIKI = ".hive/knowledge/Wiki"
+    CLAIMS = ".hive/knowledge/Claims"
+    NOTES = {
+        f"{WIKI}/plain.md": (b"# My note\n", "no-header"),
+        f"{WIKI}/empty.md": (b"", "empty"),
+        f"{WIKI}/broken.md": (b"---\nid: [a\n---\nbody\n", "broken-header"),
+        f"{WIKI}/binary.md": (bytes(range(256)), "not-text"),
+        f"{CLAIMS}/user-root/plain.md": (b"# My note\n", "no-header"),
+        f"{CLAIMS}/my-folder/a.md": (b"mine\n", "unknown-collection"),
+    }
+
+    def commands(self, root: Path, answers: Path) -> dict[str, list[str]]:
+        user, target = ["--user-root", "{user_root}"], ["--target", "{user_root}"]
+        return {
+            "install": DamagedUserProjectionRecordHeals.INSTALL,
+            "update": DamagedUserProjectionRecordHeals.UPDATE,
+            "setup": ["setup", "--scope", "user", "--answers", str(answers), *user, "--apply", "--output", "json"],
+            "remember": ["knowledge", "remember", "--scope", "global", "--user-statement", "Buttons are filled.",
+                         "--claim-key", "buttons", "--kind", "preference", "--subject", "design/buttons", *user,
+                         "--output", "json"],
+            "retrieve": ["knowledge", "retrieve", *target, "--scope", "auto", "--query", "filled buttons",
+                         "--output", "json"],
+            "rebuild": ["index", "rebuild", *user, "--output", "json"],
+            "list": ["knowledge", "list", *target, *user, "--output", "json"],
+            "lint": ["knowledge", "lint", *target, *user, "--output", "json"],
+            "doctor": ["doctor", "--output", "json"],
+        }
+
+    def run_all(self, root: Path, name: str) -> dict[str, dict]:
+        answers = self.lifecycle.write_user_setup_answers(self, f"again-{name}", hosts=["codex", "claude"])
+        results = {}
+        for label, command in self.commands(root, answers).items():
+            if label in ("install", "update", "setup"):
+                # Without its index each of them looks at the Markdown again.
+                shutil.rmtree(root / ".hive/index", ignore_errors=True)
+            code, results[label] = self.run_form(command, root, terminal=False)
+            self.assertEqual((code, results[label]["status"]), (0, "success"), f"{label}: {results[label]}")
+        return results
+
+    def test_notes_stay_and_are_named(self) -> None:
+        root = self.installed_root("notes")
+        for relative, (content, _) in self.NOTES.items():
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_bytes(content)
+        results = self.run_all(root, "notes")
+        for relative, (content, _) in self.NOTES.items():
+            self.assertEqual((root / relative).read_bytes(), content, relative)
+        self.assertEqual(len(results["retrieve"]["data"]["hits"]), 1, results["retrieve"])
+        named = {relative.removesuffix("/a.md"): reason for relative, (_, reason) in self.NOTES.items()}
+        for label in ("install", "rebuild", "doctor"):
+            notes = results[label]["data"]["left_out_notes"]
+            self.assertEqual(notes["count"], len(named), label)
+            for note in notes["files"]:
+                self.assertEqual(note["reason"], named[note["path"]], label)
+        found = {issue["locator"] for issue in results["lint"]["data"]["issues"] if issue["code"] == "left-out-note"}
+        self.assertEqual(found, set(named))
+        self.assertFalse((root / ".hive/backups/knowledge-notes").exists(), "nothing had to move")
+
+    def test_an_item_in_the_place_of_a_hive_file_moves_unchanged(self) -> None:
+        places = ("setup", f"{self.WIKI}/index.md"), ("update", self.WIKI), ("install", self.CLAIMS)
+        root = self.installed_root("places")
+        answers = self.lifecycle.write_user_setup_answers(self, "again-places", hosts=["codex", "claude"])
+        for label, relative in places:
+            with self.subTest(command=label, path=relative):
+                path, content = root / relative, f"mine {label}".encode()
+                if path.suffix:
+                    path.unlink()
+                    path.mkdir()
+                    (path / "inside.txt").write_bytes(content)
+                else:
+                    shutil.rmtree(path, ignore_errors=True)
+                    path.write_bytes(content)
+                command = self.commands(root, answers)[label]
+                if label != "update":
+                    # An agent looks first; a preview succeeds and changes nothing.
+                    preview = ["--dry-run" if word == "--apply" else word for word in command]
+                    code, result = self.run_form(preview, root, terminal=False)
+                    self.assertEqual((code, result["status"]), (0, "success"), result)
+                    self.assertTrue(path.exists())
+                code, result = self.run_form(command, root, terminal=False)
+                self.assertEqual((code, result["status"]), (0, "success"), result)
+                self.assertEqual([note["path"] for note in result["data"]["left_out_notes"]["files"]], [relative])
+                kept = [file.read_bytes() for file in (root / ".hive/backups/knowledge-notes").rglob("*")
+                        if file.is_file()]
+                self.assertIn(content, kept)
+                self.assertTrue((root / self.WIKI / "index.md").is_file())
+
+
 class InterruptedInstallFinishes(HistoricalHandoffRuns):
     """OV170-328: an install that was killed after its journal was gone leaves a file only in its
     claim folder. The next command puts it back, also when two commands start together."""

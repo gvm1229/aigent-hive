@@ -1,5 +1,6 @@
 //! The newly activated executable completes settings and harness work on the selected input channel.
 use super::{interactive, legacy, recovery, terminal::Terminal};
+use crate::user_install::knowledge_files;
 use crate::user_install::record_recovery::{self, Recovered};
 use crate::user_install::setup_lock::{self, SetupHold};
 use crate::user_install::user_edits;
@@ -414,6 +415,7 @@ fn complete_bound<R: BufRead, W: Write>(
     )?;
     drop(hold);
     record_recovery::attach(&recovered, terminal.language, &mut result);
+    knowledge_files::attach(terminal.language == InterfaceLanguage::Ko, &mut result);
     Ok(result)
 }
 

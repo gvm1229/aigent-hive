@@ -7,6 +7,7 @@ pub mod cloud_sync;
 pub mod collection;
 pub mod graph;
 mod knowledge_lock;
+pub mod left_out;
 pub use knowledge_lock::take_set_aside_locks;
 use knowledge_lock::CapabilityKnowledgeLock;
 pub mod graphify;
@@ -1175,6 +1176,24 @@ fn reject_private_locator_text(bytes: &[u8]) -> Result<(), WikiError> {
     Ok(())
 }
 
+/// Refuse to promote a page that is not knowledge, before the caller changes anything. The index
+/// only leaves such a page out, but here the user asked for exactly this one. A missing page is
+/// reported by the promotion itself.
+///
+/// # Errors
+///
+/// Returns an error when the page exists and is not readable knowledge.
+pub fn require_readable_page(target: &Path, page_id: &str) -> Result<(), WikiError> {
+    validate_id(page_id)?;
+    let locator = format!("{WIKI_RELATIVE}/{page_id}.md");
+    let Some(bytes) = read_capability_optional(&open_target(target)?, Path::new(&locator))? else {
+        return Ok(());
+    };
+    left_out::page(&bytes, &locator)
+        .map(|_| ())
+        .map_err(|reason| WikiError::Verification(format!("{locator}: {}", reason.text(false))))
+}
+
 fn reject_promoted_credentials(bytes: &[u8]) -> Result<(), WikiError> {
     reject_likely_credentials(bytes).map_err(|error| match error {
         WikiError::InvalidInput(message) => WikiError::Conflict(message),
@@ -1747,6 +1766,7 @@ pub fn lint(target: &Path) -> Result<Vec<LintIssue>, WikiError> {
         }
     };
     let raw = scan_raw(target)?;
+    issues.extend(left_out_issues(&left_out::take_left_out_notes()));
     let mut inbound: BTreeMap<String, usize> = pages.keys().map(|id| (id.clone(), 0)).collect();
     let mut names = BTreeMap::<String, String>::new();
     for page in pages.values() {
@@ -1840,6 +1860,8 @@ pub fn lint(target: &Path) -> Result<Vec<LintIssue>, WikiError> {
             &error.to_string(),
         ));
     }
+    // The freshness check above read the same folders again.
+    let _ = left_out::take_left_out_notes();
     issues.sort_by(|left, right| {
         (&left.code, &left.locator, &left.message).cmp(&(
             &right.code,
@@ -1848,6 +1870,29 @@ pub fn lint(target: &Path) -> Result<Vec<LintIssue>, WikiError> {
         ))
     });
     Ok(issues)
+}
+
+/// One warning for each file that is not knowledge: it is the user's, so it is no error.
+#[must_use]
+pub fn left_out_issues(notes: &[left_out::LeftOutNote]) -> Vec<LintIssue> {
+    notes
+        .iter()
+        .map(|note| {
+            let locator = match &note.folder {
+                Some(folder) => format!("{folder}/{}", note.path),
+                None => note.path.clone(),
+            };
+            issue(
+                "left-out-note",
+                LintSeverity::Warning,
+                &locator,
+                &format!(
+                    "not Hive knowledge and not searchable: {}; the file stays as it is",
+                    note.reason.text(false)
+                ),
+            )
+        })
+        .collect()
 }
 
 /// Parse and validate one Wiki page without filesystem effects.
@@ -1859,7 +1904,7 @@ pub fn lint(target: &Path) -> Result<Vec<LintIssue>, WikiError> {
 pub fn parse_page_bytes(bytes: &[u8], locator: &str) -> Result<WikiPage, WikiError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|error| WikiError::InvalidInput(format!("{locator} is not UTF-8: {error}")))?;
-    let normalized = text.replace("\r\n", "\n");
+    let normalized = left_out::plain_text(text);
     let rest = normalized
         .strip_prefix("---\n")
         .ok_or_else(|| WikiError::InvalidInput(format!("{locator} is missing YAML frontmatter")))?;
@@ -2171,158 +2216,16 @@ fn nofollow_sqlite_path(path: &Path) -> Result<PathBuf, WikiError> {
 }
 
 fn scan_pages(target: &Path) -> Result<BTreeMap<String, WikiPage>, WikiError> {
-    let wiki = target.join(WIKI_RELATIVE);
-    let mut pages = BTreeMap::new();
-    if !wiki.is_dir() {
-        return Err(WikiError::Verification(format!(
-            "canonical Wiki directory is missing: {WIKI_RELATIVE}"
-        )));
-    }
-    let mut entries = fs::read_dir(&wiki)
-        .map_err(|error| WikiError::Io(format!("cannot scan Wiki directory: {error}")))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| WikiError::Io(format!("cannot scan Wiki directory: {error}")))?;
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    for entry in entries {
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| {
-            WikiError::Io(format!("cannot inspect {}: {error}", path.display()))
-        })?;
-        if file_type.is_symlink() {
-            return Err(WikiError::Verification(format!(
-                "Wiki symlink is forbidden: {}",
-                path.display()
-            )));
-        }
-        if !file_type.is_file() || path.extension().and_then(|value| value.to_str()) != Some("md") {
-            continue;
-        }
-        let name = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("");
-        if matches!(name, "index.md" | "log.md") {
-            continue;
-        }
-        let relative = path
-            .strip_prefix(target)
-            .map_err(|error| WikiError::Io(error.to_string()))?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let bytes = fs::read(&path)
-            .map_err(|error| WikiError::Io(format!("cannot read {}: {error}", path.display())))?;
-        reject_likely_credentials(&bytes).map_err(|error| {
-            WikiError::Verification(format!(
-                "canonical Wiki page contains likely sensitive material at {relative}: {error}"
-            ))
-        })?;
-        let mut page = parse_page_bytes(&bytes, &relative)?;
-        if page
-            .frontmatter
-            .sources
-            .iter()
-            .any(|source| source == "raw:self")
-        {
-            return Err(WikiError::Verification(format!(
-                "raw:self is allowed only in prepared drafts: {relative}"
-            )));
-        }
-        let stem = path
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or("");
-        if stem != page.frontmatter.id {
-            return Err(WikiError::Verification(format!(
-                "Wiki filename must match page id: {relative}"
-            )));
-        }
-        page.relative_path = relative;
-        page.content_digest = sha256_digest(&bytes);
-        if pages.insert(page.frontmatter.id.clone(), page).is_some() {
-            return Err(WikiError::Verification("duplicate Wiki page id".to_owned()));
-        }
-    }
-    Ok(pages)
+    scan_pages_capability(&open_target(target)?)
+}
+
+fn open_target(target: &Path) -> Result<Dir, WikiError> {
+    Dir::open_ambient_dir(target, ambient_authority())
+        .map_err(|error| WikiError::Io(format!("cannot open {}: {error}", target.display())))
 }
 
 fn scan_raw(target: &Path) -> Result<BTreeMap<String, String>, WikiError> {
-    let root = target.join(RAW_RELATIVE);
-    let mut output = BTreeMap::new();
-    if !root.is_dir() {
-        return Err(WikiError::Verification(format!(
-            "canonical Raw directory is missing: {RAW_RELATIVE}"
-        )));
-    }
-    scan_raw_directory(target, &root, &mut output)?;
-    Ok(output)
-}
-
-fn scan_raw_directory(
-    target: &Path,
-    directory: &Path,
-    output: &mut BTreeMap<String, String>,
-) -> Result<(), WikiError> {
-    let mut entries = fs::read_dir(directory)
-        .map_err(|error| WikiError::Io(format!("cannot scan {}: {error}", directory.display())))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| WikiError::Io(format!("cannot scan {}: {error}", directory.display())))?;
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    for entry in entries {
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| {
-            WikiError::Io(format!("cannot inspect {}: {error}", path.display()))
-        })?;
-        if file_type.is_symlink() {
-            return Err(WikiError::Verification(format!(
-                "Raw symlink is forbidden: {}",
-                path.display()
-            )));
-        }
-        if file_type.is_dir() {
-            scan_raw_directory(target, &path, output)?;
-        } else if file_type.is_file() {
-            let relative = path
-                .strip_prefix(target)
-                .map_err(|error| WikiError::Io(error.to_string()))?
-                .to_string_lossy()
-                .replace('\\', "/");
-            if relative == ".hive/knowledge/Raw/README.md" {
-                continue;
-            }
-            let bytes = read_raw_source(&path).map_err(|error| {
-                WikiError::Verification(format!(
-                    "canonical Raw revision violates the bounded source contract at {relative}: {error}"
-                ))
-            })?;
-            if bytes.is_empty() {
-                return Err(WikiError::Verification(format!(
-                    "canonical Raw revision must not be empty: {relative}"
-                )));
-            }
-            let content_digest = sha256_digest(&bytes);
-            let expected_digest = path
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .map(|value| format!("sha256:{value}"))
-                .ok_or_else(|| {
-                    WikiError::Verification(format!(
-                        "Raw revision filename is not UTF-8: {relative}"
-                    ))
-                })?;
-            if expected_digest != content_digest {
-                return Err(WikiError::Verification(format!(
-                    "Raw revision content digest does not match its immutable path: {relative}"
-                )));
-            }
-            reject_likely_credentials(&bytes).map_err(|error| {
-                WikiError::Verification(format!(
-                    "canonical Raw revision contains likely sensitive material at {relative}: {error}"
-                ))
-            })?;
-            output.insert(relative, content_digest);
-        }
-    }
-    Ok(())
+    scan_raw_capability(&open_target(target)?)
 }
 
 fn active_suppression_locator(
@@ -3765,17 +3668,6 @@ fn scan_pages_capability(root: &Dir) -> Result<BTreeMap<String, WikiPage>, WikiE
     names.sort();
     let mut pages = BTreeMap::new();
     for name in names {
-        let metadata = wiki
-            .symlink_metadata(&name)
-            .map_err(|error| WikiError::Io(format!("cannot inspect Wiki entry: {error}")))?;
-        if !metadata.is_file() {
-            if metadata.is_dir() {
-                continue;
-            }
-            return Err(WikiError::Verification(
-                "Wiki symlink or special file is forbidden".to_owned(),
-            ));
-        }
         let path = Path::new(&name);
         if path.extension().and_then(|value| value.to_str()) != Some("md")
             || matches!(
@@ -3786,36 +3678,32 @@ fn scan_pages_capability(root: &Dir) -> Result<BTreeMap<String, WikiPage>, WikiE
             continue;
         }
         let relative = format!("{WIKI_RELATIVE}/{}", path.to_string_lossy());
-        let (bytes, _) = read_capability_file_bounded(
-            &wiki,
-            &name,
-            Path::new(&relative),
-            &metadata,
-            MAX_WIKI_PAGE_BYTES,
-        )?;
-        reject_likely_credentials(&bytes).map_err(|error| {
-            WikiError::Verification(format!(
-                "canonical Wiki page contains likely sensitive material at {relative}: {error}"
-            ))
-        })?;
-        let mut page = parse_page_bytes(&bytes, &relative)?;
-        if page
-            .frontmatter
-            .sources
-            .iter()
-            .any(|source| source == "raw:self")
-        {
-            return Err(WikiError::Verification(format!(
-                "raw:self is allowed only in prepared drafts: {relative}"
-            )));
+        let maximum = usize::try_from(MAX_WIKI_PAGE_BYTES).expect("page limit fits usize");
+        let found = match left_out::read(&wiki, &name, maximum) {
+            Ok(None) => continue,
+            Ok(Some(bytes)) => left_out::page(&bytes, &relative),
+            Err(reason) => Err(reason),
         }
-        if path.file_stem().and_then(|value| value.to_str()) != Some(page.frontmatter.id.as_str()) {
-            return Err(WikiError::Verification(format!(
-                "Wiki filename must match page id: {relative}"
-            )));
-        }
-        page.relative_path = relative;
-        page.content_digest = sha256_digest(&bytes);
+        .and_then(|page| {
+            // `raw:self` is allowed only in prepared drafts.
+            if page
+                .frontmatter
+                .sources
+                .iter()
+                .any(|item| item == "raw:self")
+            {
+                Err(left_out::LeftOutReason::BrokenHeader)
+            } else {
+                Ok(page)
+            }
+        });
+        let page = match found {
+            Ok(page) => page,
+            Err(reason) => {
+                left_out::note(None, relative, reason);
+                continue;
+            }
+        };
         if pages.insert(page.frontmatter.id.clone(), page).is_some() {
             return Err(WikiError::Verification("duplicate Wiki page id".to_owned()));
         }
@@ -3866,49 +3754,51 @@ fn scan_raw_capability_directory(
             scan_raw_capability_directory(&child, &child_relative, output)?;
         } else if metadata.is_file() {
             let relative_text = child_relative.to_string_lossy().replace('\\', "/");
-            if relative_text == ".hive/knowledge/Raw/README.md" {
+            // Operating systems leave files such as `.DS_Store` in any folder.
+            if relative_text == ".hive/knowledge/Raw/README.md"
+                || name.to_string_lossy().starts_with('.')
+                || name == "Thumbs.db"
+                || name == "desktop.ini"
+            {
                 continue;
             }
-            let file = open_capability_file_nofollow(directory, &name)
-                .map_err(|error| WikiError::Io(format!("cannot open Raw revision: {error}")))?;
-            let mut bytes = Vec::new();
-            file.take(u64::try_from(MAX_RAW_BYTES + 1).expect("Raw byte limit fits u64"))
-                .read_to_end(&mut bytes)
-                .map_err(|error| WikiError::Io(format!("cannot read Raw revision: {error}")))?;
-            if bytes.is_empty() || bytes.len() > MAX_RAW_BYTES {
-                return Err(WikiError::Verification(format!(
-                    "canonical Raw revision violates the bounded source contract at {relative_text}"
-                )));
+            let found = match left_out::read(directory, &name, MAX_RAW_BYTES) {
+                Ok(None) => continue,
+                Ok(Some(bytes)) => raw_revision(&bytes, &child_relative),
+                Err(reason) => Err(reason),
+            };
+            match found {
+                Ok(digest) => {
+                    output.insert(relative_text, digest);
+                }
+                Err(reason) => left_out::note(None, relative_text, reason),
             }
-            let digest = sha256_digest(&bytes);
-            let expected = child_relative
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .map(|value| format!("sha256:{value}"))
-                .ok_or_else(|| {
-                    WikiError::Verification(format!(
-                        "Raw revision filename is not UTF-8: {relative_text}"
-                    ))
-                })?;
-            if digest != expected {
-                return Err(WikiError::Verification(format!(
-                    "Raw revision content digest does not match its immutable path: {relative_text}"
-                )));
-            }
-            reject_likely_credentials(&bytes).map_err(|error| {
-                WikiError::Verification(format!(
-                    "canonical Raw revision contains likely sensitive material at {relative_text}: {error}"
-                ))
-            })?;
-            output.insert(relative_text, digest);
         } else {
-            return Err(WikiError::Verification(format!(
-                "Raw symlink or special file is forbidden: {}",
-                child_relative.display()
-            )));
+            left_out::note(
+                None,
+                store::path_to_locator(&child_relative),
+                left_out::LeftOutReason::WrongKind,
+            );
         }
     }
     Ok(())
+}
+
+/// The digest of a stored source, whose file name is that digest.
+fn raw_revision(bytes: &[u8], path: &Path) -> Result<String, left_out::LeftOutReason> {
+    use left_out::LeftOutReason;
+    if bytes.is_empty() {
+        return Err(LeftOutReason::Empty);
+    }
+    let digest = sha256_digest(bytes);
+    let stem = path.file_stem().and_then(|value| value.to_str());
+    if stem.map(|value| format!("sha256:{value}")).as_ref() != Some(&digest) {
+        return Err(LeftOutReason::NotAStoredSource);
+    }
+    if reject_likely_credentials(bytes).is_err() {
+        return Err(LeftOutReason::LikelySecret);
+    }
+    Ok(digest)
 }
 
 fn fresh_compact_knowledge(root: &Dir) -> Result<bool, WikiError> {

@@ -369,6 +369,10 @@ impl RagStore {
         journal: Journal,
         writes: &[(PathBuf, Vec<u8>)],
     ) -> Result<StoreCommit, WikiError> {
+        crate::left_out::clear_claim_places(
+            &self.root,
+            writes.iter().map(|(path, _)| path.as_path()),
+        )?;
         let base = self.pending_index_base()?;
         let target = next_generation(base.generation)?;
         let mut dirty = self.dirty_state(target, writes)?;
