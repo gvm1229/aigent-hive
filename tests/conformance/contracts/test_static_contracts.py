@@ -490,9 +490,11 @@ class Phase3SkillSourceContract(unittest.TestCase):
             "retired_builtin_skill_names",
             "historical_builtin_skills",
             "prune_user_setup_empty_ancestors",
-            "three_way_merge_hive_directive",
+            "directive_text::merge(",
         ):
             self.assertIn(required, user_setup)
+        directive_text = (ROOT / "crates/hive-cli/src/user_setup/directive_text.rs").read_text(encoding="utf-8")
+        self.assertIn("three_way_merge_hive_directive", directive_text)
         self.assertIn("three_way_merge_hive_directive", project_upgrade)
         self.assertIn("retired-name", user_setup_skill)
         self.assertIn("retired Hive Skill", project_refresh)
