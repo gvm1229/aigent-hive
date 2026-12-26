@@ -74,6 +74,13 @@ From now on Hive syncs by itself in the background when a session starts and aft
 
 If anything stopped on the way, run the command of step 1 again. It goes on where it stopped.
 
+### When creating the Supabase project fails
+
+`0.17.0-test.33` cannot create a new Supabase project and stops at `Hive could not create the free resource in Supabase`. What to do:
+
+1. On the Supabase website, create a project named `hive-knowledge` in your free organization. Hive never asks for its database password, so do not paste it into a chat
+2. Run the command of step 1 again. Hive finds the project and goes on from there
+
 ## The choice when you update
 
 The update to `0.17.0` ends with one question. If an AI app did the update, the next session asks it.
@@ -396,8 +403,11 @@ hive knowledge cloud disconnect
 This computer is disconnected from the cloud. Your knowledge here and the copy in Neon stay as they are. To delete the copy too, delete the project `hive-knowledge` yourself on the Neon website. Do not delete it while another computer uses it.
 ```
 
+Neon keeps a deleted project for a while so that it can be recovered.
+
 ## What was checked
 
-- Checked: the commands and screens of this guide, up to connecting a second computer, with made-up test services
-- Not checked yet: the whole way with two computers on real Neon, MongoDB Atlas and Supabase accounts, and on macOS
+- Checked: the commands and screens of this guide. On 2026-12-26 we ran connecting, syncing both ways, conflicts, shared settings and disconnecting on real Neon, MongoDB Atlas and Supabase accounts, with separate user folders on one Windows 11 computer
+- Exception: creating a new Supabase project failed. Follow the steps above
+- Not checked yet: two physically different computers, macOS and Linux, running inside the AI apps, and the screens after a free limit is exceeded
 - If your screen differs from this guide, follow the screen
