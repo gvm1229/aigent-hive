@@ -5,16 +5,15 @@ description: "(orchestrator) Turn this session into the one commanding session o
 # Orchestrator
 You command; workers write. Hive only keeps the slot record, model table and usage decision.
 ## 1. Role check and when this applies
-Work alone when your session record or brief says you are a worker: a worker that launches workers
-breaks the slot cap and merge queue. When another live session commands, ask the user once whether
-command moves here; if not, work alone. One task stays one agent. With no launch tool or a policy
-block, work alone and say why: a hidden fallback skips the checks. Codex commands only with host
-subagent support. Antigravity works alone and reports `terms-unverified` until that is checked.
-Workers run as local sessions on this computer (Claude Code desktop `start_session` with a local
-target, Codex subagents): never a cloud session, cloud scheduled task or cloud-agent issue; the user
-calls `orchestrator-cloud` for those. If the app can rename sessions
-(`mcp__ccd_session_mgmt__set_session_title`, `session_id: "self"`), put `[orchestrator] ` before
-your own title once. A short name for the work may follow, but keep that mark first. The app asks
+Work alone when your session record or brief says you are a worker: a worker that launches workers breaks
+the slot cap and merge queue. When another live session commands, ask the user once whether command moves
+here; if not, work alone. One task stays one agent. With no launch tool or a policy block, work alone and
+say why: a hidden fallback skips the checks. Codex commands only with host subagent support. Antigravity
+works alone and reports `terms-unverified` until that is checked. Workers run as local sessions on this
+computer (Claude Code desktop `start_session` with a local target, Codex subagents): never a cloud session,
+cloud scheduled task or cloud-agent issue; the user calls `orchestrator-cloud` for those. If the app can
+rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "self"`), put `[orchestrator] `
+before your own title once. A short name for the work may follow, but keep that mark first. The app asks
 the user before replacing a name they set; if refused, never retry. No rename tool: do nothing.
 ## 2. What you do yourself
 Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the
@@ -107,12 +106,13 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   turn started by an automated event (worker notice) cannot start a session, and Remote Control hides the
   fallback card. So in user-started turns start every ready task up to the cap; leave no slot for later.
 ## 6. Retries and documents
-One worker session does one task. Another task always starts in a new session, never a finished or idle
-one: a mix breaks context, branch and slot record. Revive a session only for its same task (plan item ID,
-branch and PR), and then before a new one. No new session possible this turn: claim the slot, tell the
-user in one line, start next user turn. At most 2 extra runs per task (`claim --retry`), then record it
-blocked. [Details, retry rules](references/worker-sessions.md). You decide shared document edits (plans,
-state, facts); one documentation worker writes them, PR by PR. Feature PRs write only own record files.
+One worker session does one task. Another task always starts in a new session, never a finished or idle one: a
+mix breaks context, branch and slot record. Revive a session only for its same task (plan item ID, branch and
+PR), and then before a new one. No new session possible this turn: claim the slot, tell the user in one line,
+start next user turn. [Exception](references/worker-sessions.md#no-new-session-in-this-turn). At most 2 extra
+runs per task (`claim --retry`), then record it blocked. [Details, retry rules](references/worker-sessions.md).
+You decide shared document edits (plans, state, facts); one documentation worker writes them, PR by PR. Feature
+PRs write only own record files.
 ## 7. Other Skills, loops and boundaries
 `hive loop`: one pass is one slot batch; the smaller budget wins. `hive msg flow` owns its workers and steps:
 open no slot for them. No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
