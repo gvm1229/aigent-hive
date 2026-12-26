@@ -1060,5 +1060,263 @@
     "line": 403,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "d46bf3d0e7a69be60f7480aced4102adca72ffede6d914c8907de000953a2017"
+  },
+  {
+    "path": "docs/guides/usage-monitor.md",
+    "line": 479,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "b21be5f843f603628bc4b9d3a7013bf5a3ae43c43ad1d4f27419bf7f76c5b44b"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 30,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "e0fa2bba07b2e534d8bfaaa758179e6e804b23a9f2a46752893887f464170c2f"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 31,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "bd65ab5bc38e5bc4686689fa599efe1a761961083510cb2413b47b339383b061"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 34,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "8f3b998ae56ad240f0c4e929d50fa9dc1396e32c1dc5b57fce2475fa7806d0fa"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 73,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "89904b79940cbec5d913d8a1399ce833bfedfd2ceb461b4a7650c3fca7d99c11"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 93,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "917fddcfaf97ddeb226e31675dd9651f14eb6b2191aa6c575087e261b3a66654"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 114,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "0cb651bbb7a3827760997d15b7568555bef46213054ba3d5e65eb7f6821ccc39"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 115,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "084bec63b93f4d9fef1f68cca0dbba25ba35a5cc5dbe8b721fd69772f2737bb4"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 120,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "819bc361c465df0882886f781ae0ef31dfdf55e6933983bb31770e497519d17f"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 137,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "11622bb5046ef4452170e88de7f6b5260ab1f777eba572e0e9e8565a091fe4e4"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 139,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "8c8647bd8ca451e40726ad0667088b08f60871fc8abf64b6bbae00aa087dc2f0"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 140,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "ab0d62c0694eee688a37cf4175a3943e2b08f9b09c52844877fd6a96cd260052"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 142,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "58ba221ba10fc6459480ada45201f0448b389944cf731adad1af4245c8e172c6"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 152,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "0ef95e8e675ea913786bd50bd7319c4cb2bb0136f9137009b6c42f54b6ced0a3"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 153,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "f216eeb8819a956e84605f707fa8964f47ab98558b34f6c4845cc6739a9f15dd"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 193,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "881708149601599741e9881248eace95f56293f6c873ce0e3289f8958a0117e0"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 203,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "426a49aa74e2707f8606cb614e1de0015f2bfe3a391b05e0b21ab6c971aaa3e2"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 246,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "728b49de0957f7509a38e2f3b44622bdff68e3fdafc5b35681fe532fd90d3202"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 263,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "03097768e27c8f8e43a20397af59061e6feb86ed9bf2aaac59cacb8d91a3fa0d"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 307,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "ff7ef1fcbe682082434d63080e44a4e39626b88a789500101e7553a8539fea6c"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 312,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "c5af62af3a16f2c77163e9625099c40ddbb7a82fef7ed086423a0f041ca88b37"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 318,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "86c8160440b8ae89780fe5c83efa38fa9ed276e45aa7c46bcfaa1dc3f70db29f"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 350,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "047b31ec85bbb0a78921c5bef00139b11d072029e0a4103c1ca8cebea7d5e6ba"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 373,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "9f6a62a9f8f351cea813c885a8c80433900548a394f5fb332c784ea051b9fb0a"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 385,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "b010b379b18214082758f91e47f84685569228f494fe6ed0677b701b90537bb8"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 418,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "eca01586e430b071c750756df8c1bdacb7ac00291ef1bf35050aebfe24470de0"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 419,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "d35c69dbbcf2395b7e033d4a2a08f98d8a3b31a4419c08a6792d034b86c2ce92"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 430,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "8e3cf8bfb25de0c8950190d363ea5e09ea86226617915e026b27c7bee85e71f5"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 437,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "f142325888ba332457785f8eccadbced7b49a4f0c023845215e0ba6fdd75e573"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 438,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "75c942021a7ee664e5fac8985e2467431871c446046695b0cb2632778e5b357d"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 449,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "ae87c3892b37fd47bdbbbd396bb96f9e28246fd25564aaad9907fb73c54771f6"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 458,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "b08743d9c7a1a720df8733e1321aef75aeb85df85ac2cb7090881dcec4cf8f41"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 464,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "adae0c7e3fa4e453f1c547fca0787a6796dfefc107f216da965ecde00081e583"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 486,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "2f6dfbcfa95eca898b4b6eb0297b377bd7f7c5c528b7b7319772c6e5d201db4b"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 505,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "f997195dfd875fe6b269c84c33b9ca5dabcd155d99da8935d3262440950832c6"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 506,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "23b4d8e3e5363f5a362461dcaaf45ad97dc5a75ec7d1cceb02f5c8be966aa235"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 517,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "33cc9afdec148d222166868144d325b9ee81a0cd41173041eb1f02a69231b68a"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 518,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "6200d35584257a8eb32879f2ec84f592bee8c6c00eae6c785cf1bb4f7aa4e690"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 540,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "7ef9a53d19014a2b8693dc7a649cfa41d9a96b1c6e4c8619eed55b14c2b96feb"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 549,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "82be443fab6ffd8ac924dae758d111e75c9f33208e2148cc6d744041348676e2"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 554,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "4250e2f45aed841a4d9bbc438772e094830c183bd76106e844cda7a3a3564350"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 555,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "678818c40b0585cd079bdb3b145f6382e719baf8e04949367cb9f1ff9d728593"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-373.md",
+    "line": 585,
+    "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
+    "text_sha256": "f9f35301c307c4607914ba24e66dc39cba949fcae37cde033fac70223f004620"
   }
 ]

@@ -10,7 +10,7 @@
 //! Pure data and decisions only: no I/O, no network, no host process and no provider call. The
 //! bot token stays in the environment variable the channel names; it is never part of a record.
 
-use crate::decision::{summarize_untrusted, MAX_OPTION_CHARS};
+use crate::decision::{discord_excerpt, MAX_OPTION_CHARS};
 use serde::{Deserialize, Serialize};
 
 /// Current decision-request record schema version.
@@ -454,27 +454,45 @@ fn timeout_text(action: TimeoutAction, korean: bool) -> &'static str {
     }
 }
 
+/// The two closing lines that name the loop and the decision.
+fn source_lines(record: &DecisionRecord, korean: bool) -> String {
+    let (run, decision) = if korean {
+        ("루프", "결정")
+    } else {
+        ("Loop", "Decision")
+    };
+    format!(
+        "🔁 {run}  `{}`\n🗳️ {decision}  `{}`",
+        record.loop_id, record.decision_id
+    )
+}
+
 /// Text of the request message. The question is untrusted data: shown as a bounded excerpt.
 #[must_use]
 pub fn request_content(record: &DecisionRecord, question: &str, korean: bool) -> String {
-    let excerpt = summarize_untrusted(question, QUESTION_EXCERPT_CHARS);
+    let excerpt = discord_excerpt(question, QUESTION_EXCERPT_CHARS);
     let minutes = record.deadline.saturating_sub(record.asked_at).div_ceil(60);
     let options = record
         .options
         .iter()
-        .map(|option| format!("{} {}", option.emoji, option.label))
+        .map(|option| {
+            format!(
+                "{} {}",
+                option.emoji,
+                discord_excerpt(&option.label, MAX_OPTION_CHARS)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let on_timeout = timeout_text(record.on_timeout, korean);
+    let source = source_lines(record, korean);
     if korean {
         format!(
-            "❓ **Aigent Hive 결정 요청**\n루프: `{}` · 결정: `{}`\n질문: {excerpt}\n\n{options}\n\n이 메시지에 미리 붙은 반응 하나를 눌러 답하세요. 채널 메시지는 답으로 읽지 않습니다.\n제한 시간: {minutes}분 · 응답 없으면: {on_timeout}",
-            record.loop_id, record.decision_id
+            "❓ **Aigent Hive 결정 요청**\n\n💬 {excerpt}\n\n{options}\n\n👆 아래 반응 하나를 눌러 답하기\n🚫 채널 메시지는 답으로 읽지 않음\n\n⏳ 제한 시간  {minutes}분\n💤 응답 없으면  {on_timeout}\n\n{source}"
         )
     } else {
         format!(
-            "❓ **Aigent Hive decision request**\nloop: `{}` · decision: `{}`\nquestion: {excerpt}\n\n{options}\n\nAnswer by tapping one of the reactions already on this message. Channel messages are not read as answers.\ntime limit: {minutes} min · with no answer: {on_timeout}",
-            record.loop_id, record.decision_id
+            "❓ **Aigent Hive decision request**\n\n💬 {excerpt}\n\n{options}\n\n👆 Tap one reaction below to answer\n🚫 Channel messages are not read as answers\n\n⏳ Time limit  {minutes} min\n💤 With no answer  {on_timeout}\n\n{source}"
         )
     }
 }
@@ -482,48 +500,59 @@ pub fn request_content(record: &DecisionRecord, question: &str, korean: bool) ->
 /// Text that replaces the request once it is final, so later reactions visibly change nothing.
 #[must_use]
 pub fn final_content(record: &DecisionRecord, question: &str, korean: bool) -> Option<String> {
-    let excerpt = summarize_untrusted(question, QUESTION_EXCERPT_CHARS);
-    let head = match (&record.state, korean) {
-        (RequestState::Waiting, _) => return None,
-        (RequestState::Answered { label, emoji, .. }, true) => {
-            format!("✅ **답 받음**: {emoji} {label}\n이후 반응은 무시합니다.")
-        }
-        (RequestState::Answered { label, emoji, .. }, false) => {
-            format!("✅ **Answered**: {emoji} {label}\nLater reactions are ignored.")
-        }
-        (RequestState::TimedOut { action, .. }, true) => format!(
-            "⏱️ **응답 없음**: {}\n이후 반응은 무시합니다.",
-            timeout_text(*action, true)
+    let excerpt = discord_excerpt(question, QUESTION_EXCERPT_CHARS);
+    let (title, mut facts) = match &record.state {
+        RequestState::Waiting => return None,
+        RequestState::Answered { label, emoji, .. } => (
+            if korean {
+                "✅ **답 받음**"
+            } else {
+                "✅ **Answered**"
+            },
+            vec![format!(
+                "{emoji} {}",
+                discord_excerpt(label, MAX_OPTION_CHARS)
+            )],
         ),
-        (RequestState::TimedOut { action, .. }, false) => format!(
-            "⏱️ **No answer in time**: {}\nLater reactions are ignored.",
-            timeout_text(*action, false)
+        RequestState::TimedOut { action, .. } => (
+            if korean {
+                "⏱️ **응답 없음**"
+            } else {
+                "⏱️ **No answer in time**"
+            },
+            vec![format!("➡️ {}", timeout_text(*action, korean))],
         ),
     };
+    facts.push(
+        if korean {
+            "🔒 이후 반응은 무시"
+        } else {
+            "🔒 Later reactions are ignored"
+        }
+        .to_owned(),
+    );
     // A paused loop no longer listens to Discord: say where to continue (OV170-075).
-    let paused = matches!(
+    if matches!(
         record.state,
         RequestState::TimedOut {
             action: TimeoutAction::Pause,
             ..
         }
-    );
-    let head = match (paused, korean) {
-        (true, true) => format!("{head}\nAI 에이전트 세션에서 답하면 이어서 진행합니다."),
-        (true, false) => format!("{head}\nAnswer in the AI agent session to continue."),
-        (false, _) => head,
-    };
-    Some(if korean {
-        format!(
-            "{head}\n루프: `{}` · 결정: `{}`\n질문: {excerpt}",
-            record.loop_id, record.decision_id
-        )
-    } else {
-        format!(
-            "{head}\nloop: `{}` · decision: `{}`\nquestion: {excerpt}",
-            record.loop_id, record.decision_id
-        )
-    })
+    ) {
+        facts.push(
+            if korean {
+                "👉 AI 에이전트 세션에서 답하면 이어서 진행"
+            } else {
+                "👉 Answer in the AI agent session to continue"
+            }
+            .to_owned(),
+        );
+    }
+    Some(format!(
+        "{title}\n\n{}\n\n💬 {excerpt}\n\n{}",
+        facts.join("\n"),
+        source_lines(record, korean)
+    ))
 }
 
 #[cfg(test)]
@@ -618,6 +647,51 @@ mod tests {
         assert!(!text.contains("AI agent session"), "{text}");
     }
 
+    /// OV170-373: the exact request and final texts.
+    #[test]
+    fn decision_messages_have_exact_korean_and_english_words() {
+        let mut record = record();
+        assert_eq!(
+            request_content(&record, "지금 게시할까요?", true),
+            "❓ **Aigent Hive 결정 요청**\n\n💬 지금 게시할까요?\n\n✅ approve\n❌ reject\n\n👆 아래 반응 하나를 눌러 답하기\n🚫 채널 메시지는 답으로 읽지 않음\n\n⏳ 제한 시간  30분\n💤 응답 없으면  이 결정과 무관한 작업 계속\n\n🔁 루프  `site`\n🗳️ 결정  `publish`"
+        );
+        assert_eq!(
+            request_content(&record, "Publish now?", false),
+            "❓ **Aigent Hive decision request**\n\n💬 Publish now?\n\n✅ approve\n❌ reject\n\n👆 Tap one reaction below to answer\n🚫 Channel messages are not read as answers\n\n⏳ Time limit  30 min\n💤 With no answer  continue work that does not depend on it\n\n🔁 Loop  `site`\n🗳️ Decision  `publish`"
+        );
+        record.state = RequestState::Answered {
+            label: "approve".into(),
+            emoji: APPROVE_EMOJI.into(),
+            user_id: USER.into(),
+            answered_at: 9,
+        };
+        assert_eq!(
+            final_content(&record, "지금 게시할까요?", true).unwrap(),
+            "✅ **답 받음**\n\n✅ approve\n🔒 이후 반응은 무시\n\n💬 지금 게시할까요?\n\n🔁 루프  `site`\n🗳️ 결정  `publish`"
+        );
+        record.state = RequestState::TimedOut {
+            action: TimeoutAction::Pause,
+            at: 9,
+        };
+        assert_eq!(
+            final_content(&record, "Publish now?", false).unwrap(),
+            "⏱️ **No answer in time**\n\n➡️ pause the loop\n🔒 Later reactions are ignored\n👉 Answer in the AI agent session to continue\n\n💬 Publish now?\n\n🔁 Loop  `site`\n🗳️ Decision  `publish`"
+        );
+    }
+
+    #[test]
+    fn hostile_question_and_labels_stay_plain() {
+        let hostile = "@everyone <@123> **bold** `code` [a](https://e.example)\n# head";
+        let mut record = record();
+        record.options = reaction_options(&[hostile.to_owned(), "x".repeat(400)]);
+        let text = request_content(&record, &hostile.repeat(50), true);
+        for live in ["@everyone", " <@", "**bold**", "`code`", "[a]", "https://"] {
+            assert!(!text.contains(live), "{live}: {text}");
+        }
+        assert!(!text.lines().any(|line| line.starts_with('#')), "{text}");
+        assert!(text.chars().count() < 2000);
+    }
+
     #[test]
     fn only_a_paused_timeout_points_to_the_agent_session() {
         let mut paused = record();
@@ -627,13 +701,16 @@ mod tests {
         };
         let ko = final_content(&paused, "Publish?", true).unwrap();
         assert!(
-            ko.contains("AI 에이전트 세션에서 답하면 이어서 진행합니다."),
+            ko.contains("AI 에이전트 세션에서 답하면 이어서 진행"),
             "{ko}"
         );
-        assert!(ko.contains("\n루프: `site` · 결정: `publish`\n"), "{ko}");
+        assert!(
+            ko.ends_with("\n\n🔁 루프  `site`\n🗳️ 결정  `publish`"),
+            "{ko}"
+        );
         let en = final_content(&paused, "Publish?", false).unwrap();
         assert!(
-            en.contains("Answer in the AI agent session to continue."),
+            en.contains("Answer in the AI agent session to continue"),
             "{en}"
         );
         let mut independent = record();
@@ -707,8 +784,8 @@ mod tests {
     fn request_text_marks_the_reaction_rule_and_bounds_the_question() {
         let record = record();
         let text = request_content(&record, &"x".repeat(1000), true);
-        assert!(text.contains("미리 붙은 반응 하나를 눌러"), "{text}");
-        assert!(text.contains("제한 시간: 30분"), "{text}");
+        assert!(text.contains("👆 아래 반응 하나를 눌러 답하기"), "{text}");
+        assert!(text.contains("⏳ 제한 시간  30분"), "{text}");
         assert!(text.chars().count() < 600);
     }
 

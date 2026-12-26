@@ -5,6 +5,12 @@ choices in chat. Only if the user prefers the terminal, use
 `hive setup --scope user --user-root <home> --section <catalog-section>`.
 The CLI owns the question text and preview. Do not ask an already answered choice again in chat.
 
+Before turning on the Discord slot dashboard (`/usage_monitor/discord/dashboard`), run the change
+with `--dry-run` and tell the user the channel in `data.discord_dashboard.note`. The order is the
+`orchestrator` channel, then `loop`, `decision`, `mediation`, then the default channel. Ask whether
+that channel is right; for another one set `/usage_monitor/discord/layout` to `split` and
+`/usage_monitor/discord/category_channels/orchestrator` to its ID in the same patch.
+
 For the user's choices, a small local JSON/YAML transport can contain:
 
 Copy `answer_patch_template` from the initial status response. Keep its `schema_version` and

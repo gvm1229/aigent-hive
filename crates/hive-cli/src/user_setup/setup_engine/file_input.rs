@@ -193,14 +193,16 @@ pub(in crate::user_setup) fn execute(
         )?;
     }
     if arguments.mode == SetupMode::Apply {
-        return super::file_apply::apply(
+        let mut result = super::file_apply::apply(
             arguments,
             &config,
             existing.as_deref(),
             legacy_input.as_ref(),
             normalized.migration,
             options,
-        );
+        )?;
+        describe_dashboard(&config, &mut result)?;
+        return Ok(result);
     }
     let bytes =
         serde_json::to_vec(&config).map_err(|error| SetupError::Internal(error.to_string()))?;
@@ -208,6 +210,26 @@ pub(in crate::user_setup) fn execute(
         user_setup::execute_answers(arguments, &bytes, SetupBase::Expected(existing.as_deref()))?;
     complete(arguments, existing.as_deref(), &config, &mut result)?;
     Ok(result)
+}
+
+/// Name the channel a turned-on slot dashboard goes to, in the preview and the applied result.
+fn describe_dashboard(
+    config: &UserSetupConfig,
+    result: &mut ActionResult,
+) -> Result<(), SetupError> {
+    let answers =
+        serde_json::to_value(config).map_err(|error| SetupError::Internal(error.to_string()))?;
+    let korean = config.interface_language == user_setup::InterfaceLanguage::Ko;
+    if let Some(target) = super::discord_channels::dashboard_target(&answers, korean) {
+        if let Some(data) = result
+            .data
+            .get_or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+        {
+            data.insert("discord_dashboard".to_owned(), target);
+        }
+    }
+    Ok(())
 }
 
 /// What a preview adds to its result, and what a check makes of a host it could not look at.
@@ -218,6 +240,7 @@ fn complete(
     result: &mut ActionResult,
 ) -> Result<(), SetupError> {
     if arguments.mode == SetupMode::DryRun {
+        describe_dashboard(config, result)?;
         super::index_rebuild::describe(arguments, config, result)?;
         super::monitor_stop::describe(arguments, config, result)?;
         super::monitor_start::describe(arguments, existing, config, result)?;
@@ -758,6 +781,52 @@ mod tests {
                 "{}",
                 error.message()
             );
+        }
+    }
+
+    /// OV170-373: an answer file sets the dashboard's channel, and the preview and applied result
+    /// name the channel, in the short form too.
+    #[test]
+    fn answers_file_results_name_the_dashboard_channel() {
+        let previous = parse(&input());
+        for (channels, id, source) in [
+            (json!({}), "100000000000000001", "default"),
+            (
+                json!({"loop": "200000000000000002"}),
+                "200000000000000002",
+                "loop",
+            ),
+            (
+                json!({"loop": "200000000000000002", "orchestrator": "300000000000000003"}),
+                "300000000000000003",
+                "orchestrator",
+            ),
+        ] {
+            let supplied = json!({"usage_monitor": {"discord": {"enabled": true,
+                "layout": "split", "default_channel_id": "100000000000000001",
+                "category_channels": channels, "dashboard": "on"}}});
+            let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
+            let config = user_setup::parse_and_validate_config(&merged).unwrap();
+            let mut result = ActionResult {
+                schema_version: 1,
+                action: "SetupHiveUser",
+                status: "success",
+                exit_code: 0,
+                code: "hive.user-setup-dry-run-complete",
+                message: String::new(),
+                changed_paths: Vec::new(),
+                evidence: Vec::new(),
+                next_action: None,
+                data: None,
+            };
+            describe_dashboard(&config, &mut result).unwrap();
+            let data = super::super::compact_result(result, true).data.unwrap();
+            assert_eq!(data["discord_dashboard"]["channel_id"], id);
+            assert_eq!(data["discord_dashboard"]["source"], source);
+            assert!(data["discord_dashboard"]["note"]
+                .as_str()
+                .unwrap()
+                .contains(id));
         }
     }
 

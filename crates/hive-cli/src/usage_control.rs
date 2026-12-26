@@ -6116,7 +6116,10 @@ usage_monitor:
             interface_language: "ko",
             message_fields: &crate::discord::default_message_fields(),
         });
-        assert!(notice.contains("사용량이 3% 남았습니다"), "{notice}");
+        assert!(
+            notice.contains("📅 주간  ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 3%"),
+            "{notice}"
+        );
     }
 
     /// OV170-180 (design test 78): the status line's `context_window` is kept for its session

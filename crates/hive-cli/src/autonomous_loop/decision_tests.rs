@@ -296,7 +296,8 @@ fn answer_path_takes_the_first_allowed_reaction_and_ignores_later_ones() {
     assert_eq!(record["reactions_added"], 2);
     assert!(fake
         .content(&message)
-        .contains("tapping one of the reactions already on this message"));
+        .contains("👆 Tap one reaction below to answer"));
+    crate::usage_notice::no_measurement_failure(&fake.content(&message));
 
     // Asking again posts nothing.
     let again = project.ask(&fake, "site", "publish", 1001).unwrap();

@@ -196,6 +196,9 @@ pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult
         add_completion(&result, &data, &mut summary);
     }
     summary["pending_questions"] = data["pending_questions"].clone();
+    if data["discord_dashboard"].is_object() {
+        summary["discord_dashboard"] = data["discord_dashboard"].clone();
+    }
     let monitor = data
         .get("actual_monitor_state")
         .or_else(|| data.get("monitor_state"))

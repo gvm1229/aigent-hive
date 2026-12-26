@@ -221,16 +221,26 @@ pub(crate) fn notify_floor(user_root: Option<&Path>, reason: &str) {
         return;
     }
     let korean = crate::usage_tools::korean(&config);
-    let text = if korean {
-        format!("[Hive] 디스크 여유 공간이 전체의 10%보다 적어 새 자동 작업을 시작하지 않습니다. 실행 중인 작업과 직접 요청한 작업은 계속됩니다. 자세히: {reason}")
-    } else {
-        format!("[Hive] Free disk space is below 10% of the drive, so no new automatic work starts. Running work and work you ask for directly go on. Details: {reason}")
-    };
+    let text = floor_text(reason, korean);
     let _ = send(
         discord.enabled,
         discord.channel_for(crate::user_setup::DiscordCategory::UsageMonitor),
         &text,
     );
+}
+
+/// The notice's words. `reason` is [`floor_reason`]: only its first clause, the numbers, is news
+/// here; the lines around it say the rest.
+fn floor_text(reason: &str, korean: bool) -> String {
+    let numbers = reason
+        .split_once(", so new automatic work")
+        .map_or(reason, |(numbers, _)| numbers);
+    let numbers = hive_core::decision::discord_excerpt(numbers, 300);
+    if korean {
+        format!("💾 **디스크 여유 공간 부족**\n\n📉 여유 공간이 전체의 10%보다 적음\n🤖 새 자동 작업은 시작하지 않음\n▶️ 실행 중인 작업과 직접 요청한 작업은 계속 진행\n\n🧹 정리  `hive storage` · `hive prune --dry-run`\n\n🔍 자세히\n{numbers}")
+    } else {
+        format!("💾 **Low disk space**\n\n📉 Free space is below 10% of the drive\n🤖 No new automatic work starts\n▶️ Running work and work you ask for go on\n\n🧹 Free space  `hive storage` · `hive prune --dry-run`\n\n🔍 Details\n{numbers}")
+    }
 }
 
 #[cfg(not(test))]
@@ -282,6 +292,25 @@ mod tests {
         assert!(measured.space.total_bytes > 0, "{measured:?}");
         assert!(measured.space.available_bytes <= measured.space.total_bytes);
         assert!(holds(&measured.mount_point, &resolved(folder.path()).unwrap()).is_some());
+    }
+
+    #[test]
+    fn the_floor_notice_has_exact_korean_and_english_words() {
+        let reason = "the drive at D:/ has 9 bytes free of 100 (9%), below the 10% floor of 10 bytes, so new automatic work starts nothing. Running work goes on";
+        let numbers =
+            "the drive at D\\:/ has 9 bytes free of 100 (9%), below the 10% floor of 10 bytes";
+        assert_eq!(floor_text(reason, true), format!("💾 **디스크 여유 공간 부족**\n\n📉 여유 공간이 전체의 10%보다 적음\n🤖 새 자동 작업은 시작하지 않음\n▶️ 실행 중인 작업과 직접 요청한 작업은 계속 진행\n\n🧹 정리  `hive storage` · `hive prune --dry-run`\n\n🔍 자세히\n{numbers}"));
+        assert_eq!(floor_text(reason, false), format!("💾 **Low disk space**\n\n📉 Free space is below 10% of the drive\n🤖 No new automatic work starts\n▶️ Running work and work you ask for go on\n\n🧹 Free space  `hive storage` · `hive prune --dry-run`\n\n🔍 Details\n{numbers}"));
+        for korean in [true, false] {
+            crate::usage_notice::no_measurement_failure(&floor_text(reason, korean));
+        }
+        // The real reason still has the clause the notice cuts at.
+        let measured = Measured {
+            path: "/x".into(),
+            mount_point: "/".into(),
+            space: space(9, 100),
+        };
+        assert!(floor_text(&floor_reason(&measured), true).ends_with("floor of 10 bytes"));
     }
 
     #[test]

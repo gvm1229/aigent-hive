@@ -1424,9 +1424,10 @@ pub(super) fn ask_flow<R: BufRead, W: Write>(
     terminal: &mut Terminal<R, W>,
 ) -> Result<Flow, SetupError> {
     begin(store, progress, question)?;
+    let shown = super::discord_channels::with_dashboard_channel(&progress.answers, question);
     let current = progress.answers.pointer(&question.key);
     let (value, origin) = loop {
-        let (value, origin) = match terminal.ask_reply(question, current, step, back)? {
+        let (value, origin) = match terminal.ask_reply(&shown, current, step, back)? {
             Reply::Answer { value, origin } => (value, origin),
             Reply::Back => return Ok(Flow::Back),
             Reply::Stop => return Ok(Flow::Stop),
@@ -1926,9 +1927,16 @@ pub(super) fn display_preview<R: BufRead, W: Write>(
                 .iter()
                 .position(|(_, _, sections)| sections.contains(&question.section.as_str()))
                 .unwrap_or(0);
+            let mut values = layout::values(question, value, korean);
+            if question.id == "discord-dashboard" {
+                values.extend(
+                    super::discord_channels::dashboard_target(answers, korean)
+                        .and_then(|target| target["note"].as_str().map(str::to_owned)),
+                );
+            }
             rows[group].push(Row {
                 name: layout::display_title(&question.id, korean),
-                values: layout::values(question, value, korean),
+                values,
             });
         }
     }
@@ -2864,7 +2872,7 @@ mod tests {
                     "400000000000000004",
                     "500000000000000005",
                 ],
-                "mediation notices → #mediation\n  everything else → #sessions\n    1. Yes",
+                "mediation notices → #mediation\n  worker slot dashboard → #loops\n    1. Yes",
             ),
             (
                 "split-2-1-1",
@@ -2875,7 +2883,7 @@ mod tests {
                     "400000000000000004",
                     SESSIONS,
                 ],
-                "decision questions answered by reaction → #decisions\n  everything else → #sessions",
+                "decision questions answered by reaction → #decisions\n  worker slot dashboard → #usage-monitor\n  everything else → #sessions",
             ),
         ] {
             let root = tempfile::tempdir().unwrap();

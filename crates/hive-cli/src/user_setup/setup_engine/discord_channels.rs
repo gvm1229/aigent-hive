@@ -57,6 +57,115 @@ pub(super) fn in_block(id: &str) -> bool {
     id == LAYOUT || id == DEFAULT || category(id).is_some()
 }
 
+/// The channel a kind uses and the kind it takes it from; `None` for the default channel. The
+/// same order as [`crate::user_setup::DiscordNoticePreferences::channel_for`].
+fn route(discord: &Value, category: DiscordCategory) -> Option<(DiscordCategory, &str)> {
+    (discord["layout"] == "split")
+        .then(|| {
+            std::iter::once(&category)
+                .chain(category.follows())
+                .find_map(|kind| {
+                    discord["category_channels"][kind.as_str()]
+                        .as_str()
+                        .map(|id| (*kind, id))
+                })
+        })
+        .flatten()
+}
+
+/// The kind whose channel `category` borrows while it has none itself.
+fn borrowed(answers: &Value, category: DiscordCategory) -> Option<(DiscordCategory, &str)> {
+    let discord = answers.pointer(DISCORD)?;
+    category
+        .follows()
+        .iter()
+        .find_map(|kind| route(discord, *kind))
+}
+
+/// The channel a question's first choice stands for and the kind it belongs to; no kind means the
+/// default channel.
+type Inherited<'a> = (Option<&'a str>, Option<DiscordCategory>);
+
+fn inherited(answers: &Value, category: Option<DiscordCategory>) -> Inherited<'_> {
+    category
+        .and_then(|kind| borrowed(answers, kind))
+        .map_or_else(
+            || (answers.pointer(DEFAULT_KEY).and_then(Value::as_str), None),
+            |(kind, id)| (Some(id), Some(kind)),
+        )
+}
+
+/// Where the slot dashboard goes, in words, or `None` while it is off (OV170-373). Setup says it
+/// before the dashboard is turned on, with the setting that changes it. A channel ID is no secret.
+pub(super) fn dashboard_target(answers: &Value, korean: bool) -> Option<Value> {
+    let discord = answers.pointer(DISCORD)?;
+    if discord["enabled"] != true || discord["dashboard"] != "on" {
+        return None;
+    }
+    let from = route(discord, DiscordCategory::Orchestrator);
+    let channel = from
+        .map(|(_, id)| id)
+        .or_else(|| discord["default_channel_id"].as_str());
+    let source = from.map_or("default", |(kind, _)| kind.as_str());
+    let note = match (channel, from, korean) {
+        (None, _, true) => "채널이 정해지지 않아 자리 현황판을 보내지 않음".to_owned(),
+        (None, _, false) => "No channel is set, so the slot dashboard is not sent".to_owned(),
+        (Some(id), Some((DiscordCategory::Orchestrator, _)), true) => {
+            format!("자리 현황판은 전용 채널 {id}에 표시")
+        }
+        (Some(id), Some((DiscordCategory::Orchestrator, _)), false) => {
+            format!("The slot dashboard goes to its own channel {id}")
+        }
+        (Some(id), Some((kind, _)), true) => format!(
+            "자리 현황판은 채널 {id}에 표시({}과 같은 채널)",
+            kind.label(true)
+        ),
+        (Some(id), Some((kind, _)), false) => format!(
+            "The slot dashboard goes to channel {id}, the one for {}",
+            kind.label(false)
+        ),
+        (Some(id), None, true) => format!("자리 현황판은 기본 채널 {id}에 표시"),
+        (Some(id), None, false) => format!("The slot dashboard goes to the default channel {id}"),
+    };
+    Some(json!({
+        "channel_id": channel,
+        "source": source,
+        "uses_default_channel": channel.is_some() && from.is_none(),
+        "note": note,
+        "change_with": format!("{DISCORD}/category_channels/{}", DiscordCategory::Orchestrator.as_str()),
+    }))
+}
+
+/// The dashboard question with the channel it would use now, so the user knows before saying on.
+pub(super) fn with_dashboard_channel(answers: &Value, question: &Question) -> Question {
+    let mut question = question.clone();
+    if question.id != DASHBOARD {
+        return question;
+    }
+    let mut on = answers.clone();
+    if let Some(discord) = on.pointer_mut(DISCORD).and_then(Value::as_object_mut) {
+        discord.insert("dashboard".to_owned(), json!("on"));
+    }
+    let note = |korean| {
+        dashboard_target(&on, korean)
+            .and_then(|target| target["note"].as_str().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    question.help = text(
+        format!(
+            "{} 켜면: {}. 다른 채널로 바꾸려면 이전 질문으로 돌아가 메시지 종류마다 채널을 나누고 현황판 채널 선택.",
+            question.help.ko,
+            note(true)
+        ),
+        format!(
+            "{} When on: {}. For another channel, go back, split the channels by kind and choose one for the dashboard.",
+            question.help.en,
+            note(false)
+        ),
+    );
+    question
+}
+
 /// The fake channel source for tests: no token, so setup falls back to IDs.
 #[cfg(test)]
 pub(super) fn no_channels() -> Result<Vec<ListedChannel>, BotError> {
@@ -74,9 +183,10 @@ pub(super) fn prepare(answers: &mut Value, question: &Question) {
     }
 }
 
-/// A category answer naming the default channel stores no channel of its own.
+/// A category answer naming the default channel stores no channel of its own, unless leaving it
+/// out would mean another kind's channel.
 pub(super) fn normalize(answers: &Value, question: &Question, value: Value) -> Value {
-    if category(&question.id).is_some()
+    if category(&question.id).is_some_and(|kind| borrowed(answers, kind).is_none())
         && value.as_str().is_some()
         && answers.pointer(DEFAULT_KEY) == Some(&value)
     {
@@ -287,10 +397,7 @@ fn ask_channel<R: BufRead, W: Write>(
         category,
         listed,
         current.as_deref(),
-        progress
-            .answers
-            .pointer(DEFAULT_KEY)
-            .and_then(Value::as_str),
+        inherited(&progress.answers, category),
         &chosen_elsewhere(&progress.answers, category),
         korean,
     );
@@ -392,7 +499,7 @@ fn present(
     category: Option<DiscordCategory>,
     listed: &[ListedChannel],
     current: Option<&str>,
-    default_id: Option<&str>,
+    (inherited, borrowed): Inherited<'_>,
     chosen: &BTreeMap<String, Vec<(String, String)>>,
     korean: bool,
 ) -> Question {
@@ -403,23 +510,37 @@ fn present(
     presented.default = None;
     let mut options = Vec::new();
     if let Some(category) = category {
-        let name = default_id.map_or_else(
+        let name = inherited.map_or_else(
             || if korean { "설정 안 됨" } else { "not set" }.to_owned(),
             |id| channel_name(listed, id, korean),
         );
-        options.push(choice(
-            USE_DEFAULT,
-            format!("기본 채널({name}, 권장)"),
-            format!("Default ({name}) (recommended)"),
-        ));
+        options.push(match borrowed {
+            Some(kind) => choice(
+                USE_DEFAULT,
+                format!("{}과 같은 채널({name}, 권장)", kind.label(true)),
+                format!("Same as {} ({name}) (recommended)", kind.label(false)),
+            ),
+            None => choice(
+                USE_DEFAULT,
+                format!("기본 채널({name}, 권장)"),
+                format!("Default ({name}) (recommended)"),
+            ),
+        });
         presented.prompt = text(
             format!("{}을 받을 채널을 골라 주세요.", category.label(true)),
             format!("Choose the channel for {}.", category.label(false)),
         );
-        presented.help = text(
-            "기본 채널을 고르면 따로 저장하지 않음. 같은 채널을 여러 종류에 골라도 됨.",
-            "Default keeps them in the default channel. You can pick the same channel for several kinds.",
-        );
+        presented.help = if borrowed.is_some() {
+            text(
+                "첫 항목을 고르면 따로 저장하지 않고 그 채널을 따라감. 같은 채널을 여러 종류에 골라도 됨.",
+                "The first choice stores nothing and follows that channel. You can pick the same channel for several kinds.",
+            )
+        } else {
+            text(
+                "기본 채널을 고르면 따로 저장하지 않음. 같은 채널을 여러 종류에 골라도 됨.",
+                "Default keeps them in the default channel. You can pick the same channel for several kinds.",
+            )
+        };
     } else {
         presented.prompt = text(
             "기본 Discord 채널을 골라 주세요.",
@@ -528,7 +649,7 @@ fn summary_lines(answers: &Value, listed: &[ListedChannel], korean: bool) -> Vec
     let mut lines = Vec::new();
     let mut rest = false;
     for category in DiscordCategory::ALL {
-        match discord["category_channels"][category.as_str()].as_str() {
+        match route(discord, category).map(|(_, id)| id) {
             Some(id) => lines.push(format!(
                 "{} → {}",
                 category.label(korean),
@@ -564,6 +685,113 @@ mod tests {
             server: "Home".to_owned(),
         })
         .collect()
+    }
+
+    #[test]
+    fn the_dashboard_target_names_its_channel_and_follows_the_saved_order() {
+        const DEFAULT: &str = "100000000000000001";
+        let answers = |channels: Value| {
+            json!({"usage_monitor": {"discord": {"enabled": true, "dashboard": "on",
+                "layout": "split", "default_channel_id": DEFAULT, "category_channels": channels}}})
+        };
+        let check = |channels: Value, id: &str, source: &str| {
+            let answers = answers(channels);
+            let target = dashboard_target(&answers, true).unwrap();
+            assert_eq!(target["channel_id"], id);
+            assert_eq!(target["source"], source);
+            assert_eq!(target["uses_default_channel"], source == "default");
+            assert!(target["note"].as_str().unwrap().contains(id), "{target}");
+            // The words name the channel the dashboard is really sent to.
+            let discord: crate::user_setup::DiscordNoticePreferences = serde_json::from_value(
+                json!({"enabled": true, "layout": "split", "default_channel_id": DEFAULT,
+                    "category_channels": answers["usage_monitor"]["discord"]["category_channels"]}),
+            )
+            .unwrap();
+            assert_eq!(discord.channel_for(DiscordCategory::Orchestrator), Some(id));
+        };
+        check(
+            json!({"orchestrator": "200000000000000001", "loop": "200000000000000002"}),
+            "200000000000000001",
+            "orchestrator",
+        );
+        check(
+            json!({"loop": "200000000000000002", "decision": "200000000000000003"}),
+            "200000000000000002",
+            "loop",
+        );
+        check(
+            json!({"decision": "200000000000000003", "mediation": "200000000000000004"}),
+            "200000000000000003",
+            "decision",
+        );
+        check(
+            json!({"mediation": "200000000000000004"}),
+            "200000000000000004",
+            "mediation",
+        );
+        check(
+            json!({"usage-monitor": "200000000000000005"}),
+            DEFAULT,
+            "default",
+        );
+        let mut off = answers(json!({}));
+        off["usage_monitor"]["discord"]["dashboard"] = json!("off");
+        assert_eq!(dashboard_target(&off, true), None);
+        // The question says it before the user answers "on".
+        let catalog = super::super::catalog().unwrap();
+        let question = catalog
+            .questions
+            .iter()
+            .find(|q| q.id == DASHBOARD)
+            .unwrap();
+        off["usage_monitor"]["discord"]["category_channels"] =
+            json!({"loop": "200000000000000002"});
+        let asked = with_dashboard_channel(&off, question);
+        assert!(asked.help.ko.contains("200000000000000002"));
+        assert!(asked.help.en.contains("200000000000000002"));
+        off["usage_monitor"]["discord"]["default_channel_id"] = Value::Null;
+        off["usage_monitor"]["discord"]["category_channels"] = json!({});
+        assert!(with_dashboard_channel(&off, question)
+            .help
+            .en
+            .contains("No channel is set"));
+    }
+
+    #[test]
+    fn the_dashboard_channel_choice_offers_the_borrowed_channel_and_keeps_an_explicit_default() {
+        let answers = json!({"usage_monitor": {"discord": {
+            "layout": "split", "default_channel_id": "200000000000000002",
+            "category_channels": {"loop": "100000000000000001"}}}});
+        assert_eq!(
+            presented_labels(
+                "discord-channel-orchestrator",
+                Some(DiscordCategory::Orchestrator),
+                &answers,
+                false
+            )[0],
+            pairs(&[(
+                "default",
+                "Same as loop notifications (#sessions) (recommended)"
+            )])[0]
+        );
+        assert!(summary_lines(&answers, &listed(), false)
+            .contains(&"worker slot dashboard → #sessions".to_owned()));
+        let catalog = super::super::catalog().unwrap();
+        let question = |id: &str| catalog.questions.iter().find(|q| q.id == id).unwrap();
+        let default = json!("200000000000000002");
+        // Choosing the server's default channel on purpose must not turn into the loop channel.
+        assert_eq!(
+            normalize(
+                &answers,
+                question("discord-channel-orchestrator"),
+                default.clone()
+            ),
+            default
+        );
+        assert_eq!(
+            normalize(&answers, question("discord-channel-mediation"), default),
+            Value::Null
+        );
     }
 
     #[test]
@@ -610,7 +838,7 @@ mod tests {
             category,
             &listed(),
             None,
-            answers.pointer(DEFAULT_KEY).and_then(Value::as_str),
+            inherited(answers, category),
             &chosen_elsewhere(answers, category),
             korean,
         )

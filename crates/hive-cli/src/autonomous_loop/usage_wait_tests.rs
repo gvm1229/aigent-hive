@@ -344,8 +344,8 @@ fn test_22_outside_a_loop_wait_reset_names_the_reset_time_and_the_official_resum
         window: Some("session".into()),
         ..UsagePause::default()
     };
-    assert!(pause_notice_text("site", &pause, true).contains("5시간 한도가 부족해"));
-    assert!(pause_notice_text("site", &pause, false).contains("the 5-hour limit is low"));
+    assert!(pause_notice_text("site", &pause, true).contains("💬 5시간 한도가 부족함"));
+    assert!(pause_notice_text("site", &pause, false).contains("💬 The 5-hour limit is low"));
 }
 
 #[test]
@@ -388,7 +388,10 @@ fn test_63_the_strictest_floor_stops_the_loop_and_is_named() {
         &serde_json::from_value(pause.clone()).unwrap(),
         true,
     );
-    assert!(notice.contains("걸린 하한: 프로젝트 기준 30%"), "{notice}");
+    assert!(
+        notice.contains("🎯 걸린 하한  프로젝트 기준 30%"),
+        "{notice}"
+    );
 
     // Without the project threshold, 28% weekly is above every floor: no stop.
     set_policy(Some(auto_policy(None)));

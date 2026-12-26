@@ -255,6 +255,13 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     if let Some(text) = refusal[if korean { "ko" } else { "en" }].as_str() {
         write!(output, "\n{text}").expect("formatting a String");
     }
+    // Setup names the slot dashboard's channel before and after it is turned on (OV170-373).
+    if let Some(note) = data["discord_dashboard"]["note"]
+        .as_str()
+        .filter(|note| !output.contains(note))
+    {
+        write!(output, "\nDiscord: {note}").expect("formatting a String");
+    }
     // `hive doctor` always shows every host version and what each feature needs (OV170-248).
     for line in data["host_versions"]["lines"]
         .as_array()

@@ -546,14 +546,31 @@ fn notices_name_the_usage_unconfirmed_state() {
             interface_language: language,
         })
     };
+    for event in [Event::Granted, Event::Ended, Event::Revoked] {
+        for language in ["ko", "en"] {
+            crate::usage_notice::no_measurement_failure(&notice(event, language));
+        }
+    }
     let granted = notice(Event::Granted, "ko");
+    assert_eq!(
+        granted,
+        "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n\n🔍 사용량을 잴 대상이 없는 계정\n🤖 이번 세션만 자동 작업 허용\n👷 자리 2개까지\n\n⏰ 끝나는 때\n# <t:1900000000:F>\n(2030-03-17 17:46:40 UTC)\n\n📁 프로젝트  project-a\n💻 호스트  Claude Code\n\n🔧 취소  `hive usage exception revoke`"
+    );
+    assert_eq!(
+        notice(Event::Ended, "en"),
+        "⏹️ **Aigent Hive usage-unconfirmed exception ended**\n\n💬 Reason  expired\n🤖 Automatic work follows the usual rules again\n\n📁 Project  project-a\n💻 Host  Claude Code"
+    );
+    assert_eq!(
+        notice(Event::Revoked, "ko"),
+        "⏹️ **Aigent Hive 사용량 미확인 예외 취소**\n\n🙋 사용자가 자동 작업 허용을 취소함\n🤖 이제 자동 작업은 일반 규칙을 따름\n\n📁 프로젝트  project-a\n💻 호스트  Claude Code"
+    );
     assert!(granted.contains("사용량 미확인 상태"), "{granted}");
     assert!(granted.contains("자리 2개"));
     assert!(granted.contains("<t:1900000000:F>"));
     assert!(notice(Event::Ended, "ko").contains("허용 시간 만료"));
     assert!(notice(Event::Revoked, "ko").contains("취소"));
     assert!(notice(Event::Granted, "en").contains("usage unconfirmed"));
-    assert!(notice(Event::Ended, "en").contains("reason: expired"));
+    assert!(notice(Event::Ended, "en").contains("Reason  expired"));
 }
 
 /// OV170-368: the user allowed a number of slots. Where their use cannot be written the number
