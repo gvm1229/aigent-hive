@@ -1,8 +1,8 @@
 //! Preserve the monitor choice and history while replacing its version-bound executable/task.
 use super::{
-    configuration, error, load, lock, monitor_root_path, monitor_status, monitor_task_name, now,
-    platform, require_desktop_inspection, require_supported_os, task_request, with_state, write,
-    Configuration, BASE, CONFIG,
+    configuration, error, interrupted, load, lock, monitor_root_path, monitor_status,
+    monitor_task_name, now, platform, require_desktop_inspection, require_supported_os,
+    task_request, with_state, write, Configuration, BASE, CONFIG,
 };
 use crate::run::{AdapterError, PinnedTarget};
 use hive_core::sha256_digest;
@@ -99,12 +99,62 @@ pub(super) fn past_races<T>(
     }
 }
 
-fn upgrade_existing_with(
+/// How long `hive usage monitor enable` and `disable` wait for another command: a replacement
+/// holds the monitor for seconds, on a slow computer for up to a minute.
+pub(super) const MANUAL_WAIT: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_mins(1)
+};
+
+/// OV170-349: a command the user typed waits for a command that is changing the monitor right
+/// now, says so once, and then does its own work.
+pub(super) fn when_free<T>(
+    mut step: impl FnMut() -> Result<T, AdapterError>,
+) -> Result<T, AdapterError> {
+    let began = Instant::now();
+    let mut told = false;
+    loop {
+        match step() {
+            Err(AdapterError::Conflict(_)) if began.elapsed() < MANUAL_WAIT => {
+                if !std::mem::replace(&mut told, true) {
+                    eprintln!("{}", waiting_line(crate::human_output::language()));
+                }
+                #[cfg(test)]
+                tests::between_tries();
+                thread::sleep(RACE_PAUSE);
+            }
+            Err(AdapterError::Conflict(reason)) if reason == super::BUSY => {
+                return Err(AdapterError::Conflict(format!(
+                    "another Hive command is still changing the usage monitor after {} seconds; this command is not finished, run it again",
+                    MANUAL_WAIT.as_secs()
+                )));
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+fn waiting_line(language: crate::user_setup::InterfaceLanguage) -> String {
+    let seconds = MANUAL_WAIT.as_secs();
+    if language == crate::user_setup::InterfaceLanguage::Ko {
+        format!("Aigent Hive: 다른 Hive 명령이 사용량 모니터를 바꾸는 중이라 최대 {seconds}초 동안 기다린 뒤 진행")
+    } else {
+        format!("Aigent Hive: another Hive command is changing the usage monitor; waiting up to {seconds} seconds, then going on")
+    }
+}
+
+pub(super) fn upgrade_existing_with(
     root: &PinnedTarget,
     call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
     ready: impl Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
     app_safe: impl Fn() -> Result<(), AdapterError>,
 ) -> Result<Option<Value>, AdapterError> {
+    // OV170-349: a replacement that was killed saved the monitor as off, not the user.
+    if matches!(interrupted::open_swap(root), Ok(Some(saved)) if !saved.enabled) {
+        let _control = lock(root, "control.lock")?;
+        interrupted::restore_choice(root, false)?;
+    }
     match load::<Configuration>(root, CONFIG)? {
         None => return Ok(None),
         Some(_) if policy_disables_monitor(root)? => {
@@ -128,18 +178,19 @@ fn upgrade_existing_with(
 const PAUSED_BY_SETUP: &str = "another setup operation paused this monitor";
 
 /// A failed automatic replacement is not retried by ordinary commands for this long.
-const REFRESH_RETRY_SECONDS: u64 = 600;
+pub(super) const REFRESH_RETRY_SECONDS: u64 = 600;
 
 /// The version of this program, which a current monitor copy carries in `config.json`.
-fn program_version() -> &'static str {
+pub(super) fn program_version() -> &'static str {
     env!("HIVE_PACKAGE_VERSION")
 }
 
 /// Replace a monitor copy left by an older Hive (OV170-053 follow-up).
 ///
 /// Runs after every successful update path and before the first ordinary command of a newly
-/// installed program, whatever host is selected. A current copy, or no monitor, writes nothing
-/// and reads at most `config.json`. A stale copy goes through the same steps as
+/// installed program, whatever host is selected. A current copy, or no monitor, writes nothing.
+/// A monitor that an interrupted update left off is started again the same way (OV170-349). A
+/// stale copy goes through the same steps as
 /// `upgrade_existing`: authenticated ownership, staged binary, exact task replacement and a
 /// live readiness check. After a failed attempt the automatic path waits before trying again.
 pub(crate) fn refresh_stale(user_root: &Path) -> Result<Option<Value>, AdapterError> {
@@ -156,7 +207,7 @@ pub(crate) fn refresh_stale(user_root: &Path) -> Result<Option<Value>, AdapterEr
     )
 }
 
-fn refresh_stale_with(
+pub(super) fn refresh_stale_with(
     root: &PinnedTarget,
     call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
     ready: impl Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
@@ -168,7 +219,15 @@ fn refresh_stale_with(
     };
     // Never move a monitor to an older program, for example an older updater that handed off
     // to this version and then finishes its own command.
-    if !older_than(&config.version, program) {
+    if older_than(program, &config.version) {
+        return Ok(None);
+    }
+    // An unreadable record is for `hive update` and `hive usage monitor status` to name.
+    let left_off = interrupted::find(root).unwrap_or(false);
+    if !left_off && !older_than(&config.version, program) {
+        return Ok(None);
+    }
+    if left_off && interrupted::waits(root, at)? {
         return Ok(None);
     }
     if let Some(journal) = load::<Value>(root, JOURNAL)? {
@@ -189,8 +248,17 @@ fn refresh_stale_with(
     else {
         return Ok(None);
     };
+    if left_off {
+        // Both locks: whoever switched the monitor off is gone.
+        match lock(root, "control.lock") {
+            Ok(_control) => interrupted::restore_choice(root, true)?,
+            Err(AdapterError::Conflict(_)) => return Ok(None),
+            Err(failure) => return Err(failure),
+        };
+    }
     if load::<Configuration>(root, CONFIG)?
         .is_none_or(|config| !older_than(&config.version, program))
+        && interrupted::open_swap(root)?.is_none()
     {
         return Ok(None);
     }
@@ -208,6 +276,10 @@ fn refresh_stale_with(
     match outcome {
         // Another command took the monitor over; its own result says what became of it.
         Err(failure) if lost_a_race(&failure) => Ok(None),
+        Err(failure) => {
+            interrupted::note_failure(root, at);
+            Err(failure)
+        }
         outcome => outcome,
     }
 }
@@ -262,7 +334,7 @@ pub(super) fn version_matches(config: Option<&Configuration>) -> Option<bool> {
     config.map(|config| config.version == program_version())
 }
 
-fn policy_disables_monitor(root: &PinnedTarget) -> Result<bool, AdapterError> {
+pub(super) fn policy_disables_monitor(root: &PinnedTarget) -> Result<bool, AdapterError> {
     let Some(bytes) = root.read_optional(Path::new(".hive/config/user-setup.yml"), 1024 * 1024)?
     else {
         return Ok(false);
@@ -477,8 +549,9 @@ pub(crate) fn resume_after_setup(
 
 /// What stands when a setup returns to the monitor it stopped.
 enum Standing {
-    /// OV170-068: a failed run already restarted the exact prior monitor.
-    PriorRestarted,
+    /// OV170-068: a failed run already restarted the exact prior monitor. OV170-349: or a
+    /// replacement was interrupted before it started the monitor that is saved as on.
+    Replaceable,
     /// Still off, as this setup left it.
     Paused,
     /// This setup already turned the new monitor on; only its record is unfinished.
@@ -510,12 +583,16 @@ fn standing(root: &PinnedTarget, operation_id: &str) -> Result<Standing, Adapter
     }
     let digest = sha256_digest(&bytes);
     if stopped["restore"]["restored"] == "prior" && stopped["before_digest"] == digest.as_str() {
-        return Ok(Standing::PriorRestarted);
+        return Ok(Standing::Replaceable);
     }
     if stopped["after_digest"] == digest
         || super::transition::setup_pause(root)? == Some(super::transition::Pause::Moved)
     {
         return Ok(Standing::Paused);
+    }
+    if interrupted::open_swap(root)?.is_some() {
+        interrupted::restore_choice(root, false)?;
+        return Ok(Standing::Replaceable);
     }
     let current: Configuration =
         serde_json::from_slice(&bytes).map_err(|_| error("invalid monitor configuration"))?;
@@ -546,7 +623,7 @@ fn standing(root: &PinnedTarget, operation_id: &str) -> Result<Standing, Adapter
     ))
 }
 
-fn resume_with<C, R>(
+pub(super) fn resume_with<C, R>(
     root: &PinnedTarget,
     operation_id: &str,
     call: &C,
@@ -573,7 +650,7 @@ where
         return super::transition::disable(root, call, Duration::from_secs(15));
     }
     match standing(root, operation_id)? {
-        Standing::PriorRestarted => {
+        Standing::Replaceable => {
             // Upgrade it like any running monitor; its saved choice is the original one again.
             require_supported_os()?;
             upgrade_with_choice(root, call, ready, None)
@@ -641,7 +718,7 @@ pub(crate) fn restore_after_failed_setup(
         })
 }
 
-fn restore_with<C, R>(
+pub(super) fn restore_with<C, R>(
     root: &PinnedTarget,
     operation_id: &str,
     wanted: bool,
@@ -735,6 +812,7 @@ fn restart_prior(
             "prior monitor executable changed; no automatic restart",
         ));
     }
+    interrupted::open_record(root, &config)?;
     write(root, CONFIG, &config)?;
     let started = call(&task_request(&config, "register"), Duration::from_secs(15))
         .and_then(|_| call(&task_request(&config, "start"), Duration::from_secs(10)));
@@ -744,6 +822,7 @@ fn restart_prior(
         write(root, CONFIG, &config)?;
         return Err(failure);
     }
+    interrupted::close_record(root)?;
     Ok(config.version)
 }
 
@@ -835,6 +914,32 @@ fn finish_saved_setup_upgrade(
     Ok(health)
 }
 
+/// The record of a replacement that is about to start.
+fn new_record(
+    root: &PinnedTarget,
+    prior: Option<&Value>,
+    old: &Configuration,
+    next: &Configuration,
+    setup_operation: Option<&str>,
+) -> Result<Value, AdapterError> {
+    let reopened = interrupted::open_swap(root)?.is_some();
+    // A second try after an interruption keeps the monitor that was there before the first one:
+    // a setup may still know it by that copy.
+    let from = prior
+        .filter(|prior| reopened && prior["from"]["enabled"] == true && prior["to"] == json!(old))
+        .map_or_else(|| json!(old), |prior| prior["from"].clone());
+    let swap = if reopened {
+        interrupted::OPEN
+    } else {
+        interrupted::WAITING
+    };
+    Ok(
+        json!({"schema_version":1,"from":from,"to":next,"setup_operation":setup_operation,
+        "swap":swap,"stop":interrupted::last_stop(root)?,
+        "phase":"preparing","started_at":now(),"error":null,"completed_at":null}),
+    )
+}
+
 fn upgrade_with_choice(
     root: &PinnedTarget,
     call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
@@ -848,13 +953,14 @@ fn upgrade_with_choice(
     let old: Configuration =
         load(root, CONFIG)?.ok_or_else(|| error("monitor configuration missing"))?;
     // The previous update record names the executable before a same-version re-run.
-    let prior_source = load::<Value>(root, JOURNAL)?
+    let prior = load::<Value>(root, JOURNAL)?;
+    let prior_source = prior
+        .as_ref()
         .and_then(|journal| journal["from"]["executable"].as_str().map(PathBuf::from));
     next.enabled = setup_operation.is_some() || old.enabled;
     authenticate_previous(root, &old, &next)?;
     require_matching_installation(root)?;
-    let mut journal = json!({"schema_version":1,"from":old,"to":next,"setup_operation":setup_operation,
-        "phase":"preparing","started_at":now(),"error":null,"completed_at":null});
+    let mut journal = new_record(root, prior.as_ref(), &old, &next, setup_operation)?;
     let mut journal_started = false;
     let operation: Result<Value, AdapterError> = (|| {
         {
@@ -868,6 +974,11 @@ fn upgrade_with_choice(
                     &json!({"operation":"inspect"}),
                     Duration::from_secs(5),
                 )?)?;
+            }
+            if next.enabled {
+                // From here until the start, a killed process leaves the monitor off.
+                journal["swap"] = json!(interrupted::OPEN);
+                write(root, JOURNAL, &journal)?;
             }
             let previous_lease = pause_previous(root, &old, Duration::from_secs(15))?;
             if old.enabled || next.enabled {
@@ -901,6 +1012,7 @@ fn upgrade_with_choice(
                 drop(previous_lease);
                 call(&task_request(&next, "register"), Duration::from_secs(15))?;
                 call(&task_request(&next, "start"), Duration::from_secs(10))?;
+                journal["swap"] = json!(interrupted::DONE);
             }
             journal["phase"] = json!(if next.enabled {
                 "checking"
@@ -1150,6 +1262,10 @@ pub(crate) mod tests {
         if let Some(cut_in) = CUT_IN.with(RefCell::take) {
             cut_in();
         }
+    }
+
+    pub(in crate::usage_monitor) fn before_the_next_try(cut_in: impl FnOnce() + 'static) {
+        CUT_IN.with(|slot| slot.replace(Some(Box::new(cut_in))));
     }
 
     /// Another command's refresh that passed its version check before the setup finished.
@@ -2029,8 +2145,9 @@ pub(crate) mod tests {
             .is_some());
     }
 
-    /// A running prior monitor with real owned bytes, paused by setup operation `op`.
-    fn paused_by_setup(op: &str) -> (tempfile::TempDir, PinnedTarget, Configuration) {
+    /// A running prior monitor with real owned bytes.
+    pub(in crate::usage_monitor) fn running_monitor(
+    ) -> (tempfile::TempDir, PinnedTarget, Configuration) {
         let (directory, root) = fixture(true);
         let mut old: Configuration = load(&root, CONFIG).unwrap().unwrap();
         restore_owned_launcher(&mut old);
@@ -2039,6 +2156,12 @@ pub(crate) mod tests {
         std::fs::write(&binary, b"prior monitor bytes").unwrap();
         old.executable_digest = sha256_digest(b"prior monitor bytes");
         write(&root, CONFIG, &old).unwrap();
+        (directory, root, old)
+    }
+
+    /// The same monitor, paused by setup operation `op`.
+    fn paused_by_setup(op: &str) -> (tempfile::TempDir, PinnedTarget, Configuration) {
+        let (directory, root, old) = running_monitor();
         let before = sha256_digest(&super::super::serialize(&old).unwrap());
         drop(
             super::super::transition::quiesce_operation(
@@ -2417,7 +2540,10 @@ pub(crate) mod tests {
     // #407 결함 4 재현 끝
 
     #[allow(clippy::unnecessary_wraps)] // The scheduler call signature.
-    fn native_ok(_: &Value, _: Duration) -> Result<Value, AdapterError> {
+    pub(in crate::usage_monitor) fn native_ok(
+        _: &Value,
+        _: Duration,
+    ) -> Result<Value, AdapterError> {
         Ok(json!({"available":true,"app_count":1,"removed":true,"registered":true}))
     }
 
@@ -2438,7 +2564,7 @@ pub(crate) mod tests {
         write(root, CONFIG, &to).unwrap();
     }
 
-    fn enabled(root: &PinnedTarget) -> bool {
+    pub(in crate::usage_monitor) fn enabled(root: &PinnedTarget) -> bool {
         load::<Configuration>(root, CONFIG)
             .unwrap()
             .unwrap()
@@ -2791,8 +2917,14 @@ pub(crate) mod tests {
         let other = lock(&root, "control.lock").unwrap();
         CUT_IN.with(|slot| slot.replace(Some(Box::new(move || drop(other)))));
         drop(
-            super::super::quiesce_for_setup_with(directory.path(), &choice, "setup-u2", native_ok)
-                .unwrap_or_else(|failure| panic!("{}", failure.message())),
+            super::super::quiesce_for_setup_with(
+                directory.path(),
+                &choice,
+                "setup-u2",
+                true,
+                native_ok,
+            )
+            .unwrap_or_else(|failure| panic!("{}", failure.message())),
         );
         assert!(!enabled(&root));
         resume_with(&root, "setup-u2", &native_ok, &|_, _| Ok(json!({}))).unwrap();

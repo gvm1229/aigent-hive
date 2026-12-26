@@ -220,7 +220,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["usage.rs", "usage"], &[], &["--all-accounts", "--format", "--json-only", "--provider",
        "--source", "--stdio", "--version"]),
     (&["cli_help.rs", "cli_help", "display_options.rs", "sub_functions.rs", "human_output.rs",
-       "human_output", "user_directives.rs", "browser.rs", "notice.rs", "user_root_argument.rs"],
+       "human_output", "user_directives.rs", "browser.rs", "notice.rs", "user_root_argument.rs",
+       "background.rs"],
      &[], &["--output"]),
     // The last three belong to the Rust test program that its unit test starts again.
     (&["real_home_guard.rs"], &["setup", "update", "install"],
