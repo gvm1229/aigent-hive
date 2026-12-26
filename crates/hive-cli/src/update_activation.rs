@@ -498,13 +498,24 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     output::emit(json_output, result)
 }
 
+/// U8 (OV170-090): the new program names its own next step. Where it gave none, this one never
+/// answers with the bare `hive update` that just failed.
 fn supply_resume(
     result: &mut crate::ActionResult,
     user_root: &Path,
     core_update: &output::CoreUpdate,
 ) {
-    if result.exit_code != 0 && core_update.status == "verified" && result.next_action.is_none() {
-        result.next_action = Some(crate::update_bridge::resume_command(user_root));
+    if result.exit_code != 0
+        && matches!(core_update.status, "verified" | "unchanged")
+        && result.next_action.is_none()
+    {
+        let korean = result
+            .data
+            .as_ref()
+            .is_some_and(|data| data["interface_language"] == "ko");
+        result.next_action = Some(crate::update_advice::after_handoff(
+            user_root, result, korean,
+        ));
         result.data.as_mut().expect("update result data")["resume_command"] =
             serde_json::json!(result.next_action);
     }
@@ -2712,5 +2723,76 @@ unknown_future_field: 1
             validate_direct_installer(installer.as_bytes(), &target).is_err(),
             "an unresolved shell SHA-256 marker must fail before `sh` runs the installer"
         );
+    }
+
+    /// U8 (OV170-090): a finish that failed after the program was replaced never answers with
+    /// the update that just failed, and a step the new program named stays as it is.
+    #[test]
+    fn a_failed_finish_never_recommends_the_update_that_failed() {
+        let root = tempfile::tempdir().expect("root");
+        let failed = crate::update_bridge::resume_command(root.path());
+        let report = |next: Option<&str>, diagnostic: Option<&str>| -> completion::Report {
+            serde_json::from_value(serde_json::json!({
+                "action":"UpdateHiveUser","status":"conflict","exit_code":3,
+                "code":"hive.user-setup-conflict","message":"Setup differs.","next_action":next,
+                "data":{"diagnostic":{"original_message":diagnostic}}
+            }))
+            .expect("report")
+        };
+        let silent = report(None, None);
+        let explained = report(None, Some("the disk is full"));
+        let advised = report(Some("close codex"), Some("locked"));
+        for status in ["verified", "unchanged"] {
+            for language in [Language::Ko, Language::En] {
+                for (completion, expected) in [
+                    (None, "--show --output json"),
+                    (Some(&silent), "--show --output json"),
+                    (Some(&explained), "the disk is full"),
+                    (Some(&advised), "close codex"),
+                ] {
+                    let core = output::CoreUpdate {
+                        status,
+                        ..output::CoreUpdate::default()
+                    };
+                    let outcome = Err("the new version could not finish".to_owned());
+                    let mut result = output::finished(outcome, completion, language, &core);
+                    supply_resume(&mut result, root.path(), &core);
+                    let next = result.next_action.clone().expect("a next step");
+                    assert!(next.contains(expected), "{next}");
+                    assert_ne!(next, failed);
+                    let data = result.data.as_ref().expect("data");
+                    assert_eq!(data["resume_command"], next);
+                    if completion.is_none() {
+                        assert_eq!(next.contains("실행"), language == Language::Ko, "{next}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_waiting_cleanup_names_what_holds_it_not_the_same_command() {
+        let root = tempfile::tempdir().expect("root");
+        let core = output::CoreUpdate {
+            status: "verified",
+            ..output::CoreUpdate::default()
+        };
+        for (language, close) in [
+            (Language::Ko, "닫은 뒤"),
+            (Language::En, "close every other"),
+        ] {
+            let mut result = output::finished(Ok(FlowOutcome::Installed), None, language, &core);
+            output::cleanup(
+                &mut result,
+                language,
+                serde_json::json!({"state":"unverified"}),
+                Some("spawn failed".into()),
+            );
+            supply_resume(&mut result, root.path(), &core);
+            assert!(result.next_action.expect("a next step").contains(close));
+            assert!(
+                !result.message.contains("같은 명령") && !result.message.contains("same command")
+            );
+        }
     }
 }

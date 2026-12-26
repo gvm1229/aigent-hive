@@ -184,13 +184,13 @@ PY
 class Phase6StaticContracts(unittest.TestCase):
     def test_ci_uses_risk_tiers_without_cancelling_publication(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-        self.assertEqual(
-            workflow["concurrency"],
-            {
-                "group": "ci-${{ github.workflow }}-${{ github.event_name }}-"
-                         "${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}",
-                "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
-            },
+        # test_ci_pipeline.py holds the exact groups; here only that a `main` run is never cancelled.
+        self.assertIn(
+            "${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}",
+            workflow["concurrency"]["group"],
+        )
+        self.assertTrue(
+            workflow["concurrency"]["cancel-in-progress"].startswith("${{ github.ref != 'refs/heads/main' && ")
         )
         jobs = workflow["jobs"]
         self.assertEqual(

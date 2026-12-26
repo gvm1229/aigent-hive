@@ -10,6 +10,7 @@
 use super::sync::{expected_lock, render_settings_head, Range};
 use super::{read_physical_bounded, BaseLedger, UpdateError, MAX_LEDGER_BYTES, MAX_LOCK_BYTES};
 use cap_std::fs::Dir;
+use hive_core::held_lock::write_shared_file;
 use hive_core::project_store::{
     self, has_conflict_markers, toml_string, Contents, Home, ANSWERS_PATH, LOCK_PATH,
     SETTINGS_PATH, SETTINGS_REGION_MARKER, STORED,
@@ -102,7 +103,7 @@ fn write_file(dir: &Dir, path: &str, bytes: &[u8]) -> Result<(), UpdateError> {
             .map_err(|error| io(path, error))?;
     }
     let temporary = format!("{path}.tmp-store");
-    dir.write(&temporary, bytes)
+    write_shared_file(dir, Path::new(&temporary), bytes)
         .and_then(|()| dir.rename(&temporary, dir, path))
         .map_err(|error| {
             let _ = dir.remove_file(&temporary);
@@ -270,6 +271,11 @@ fn replace_region(existing: &str, contents: &Contents) -> Result<String, UpdateE
         )));
     }
     Ok(text)
+}
+
+/// What [`unfold`] leaves of a `project.toml`.
+pub(super) fn moved_out(settings: &str) -> Option<String> {
+    replace_region(settings, &Contents::new()).ok()
 }
 
 /// The lock without stored entries: the part before the first `[[stored]]` line.
