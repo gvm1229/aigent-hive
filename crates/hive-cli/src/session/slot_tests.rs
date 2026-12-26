@@ -1155,7 +1155,7 @@ const STATUSLINE_FIXTURE: &[u8] = include_bytes!(
     "../../../../tests/fixtures/usage-control/claude-statusline-context-window-schema-2026-12-18.json"
 );
 const CODEX_FIXTURE: &[u8] = include_bytes!(
-    "../../../../tests/fixtures/usage-control/codex-thread-token-usage-updated-schema-2026-12-18.json"
+    "../../../../tests/fixtures/usage-control/codex-0.179.0-thread-token-usage-updated-2026-12-26.json"
 );
 
 fn desktop_fixture_reading() -> hive_core::session_context::ContextReading {
@@ -1268,11 +1268,11 @@ fn seventy_eight_three_source_fixtures_record_per_session_and_show_in_slot_statu
     );
     let third = context_of("t-3");
     assert_eq!(third["session"]["source"], "codex.thread-token-usage");
-    assert_eq!(third["session"]["tokens"], 21_480);
+    assert_eq!(third["session"]["tokens"], 21_900);
     assert_eq!(third["session"]["used_percent"], Value::Null);
     assert_eq!(
         third["display"]["ko"][0],
-        "문맥 (21,480 / 258,400 토큰, 마지막 턴, 출처: Codex 스레드 알림)"
+        "문맥 (21,900 / 828,400 토큰, 마지막 턴, 출처: Codex 스레드 알림)"
     );
 }
 
