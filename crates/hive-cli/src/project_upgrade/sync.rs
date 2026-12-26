@@ -2430,6 +2430,13 @@ fn cloud_line() -> Option<String> {
         .or_else(|| crate::user_setup::cloud_copy_line(&user_root))
 }
 
+/// The preview-browser rule, repeated to the Codex model at every session start. Codex adds hook
+/// context as developer context, next to the global `AGENTS.md` (OV170-367).
+fn codex_browser_line() -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    crate::browser::codex_session_reminder(&user_root)
+}
+
 fn hook_line(
     target: &Path,
     result: &ProjectResult,
@@ -2494,15 +2501,9 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
             Hook::Codex => {
                 let lines = [skipped_host_line(), host_version_line(), cloud_line()];
                 let lines = lines.into_iter().flatten().collect::<Vec<_>>();
-                if !lines.is_empty() {
-                    println!("{}", session_start_output(&lines.join("\n")));
-                }
+                print_start(Hook::Codex, (!lines.is_empty()).then(|| lines.join("\n")));
             }
-            Hook::Claude => {
-                if let Some(line) = cloud_line() {
-                    println!("{}", session_start_output(&line));
-                }
-            }
+            Hook::Claude => print_start(Hook::Claude, cloud_line()),
         }
         return ExitCode::SUCCESS;
     }
@@ -2532,14 +2533,13 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         }
         // Hooks never block a session: the line is the whole output.
         Hook::Claude | Hook::Codex => {
-            if let Some(line) = hook_line(
+            let notice = hook_line(
                 &parsed.target,
                 &result,
                 parsed.hook,
                 parsed.session.as_deref(),
-            ) {
-                println!("{}", session_start_output(&line));
-            }
+            );
+            print_start(parsed.hook, notice);
             ExitCode::SUCCESS
         }
         Hook::Antigravity => {
@@ -2563,6 +2563,34 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
 fn session_start_output(line: &str) -> Value {
     json!({"systemMessage": line, "hookSpecificOutput": {
         "hookEventName": "SessionStart", "additionalContext": line}})
+}
+
+/// Prints what a Claude or Codex session start has to say, or nothing.
+fn print_start(hook: Hook, notice: Option<String>) {
+    let output = if hook == Hook::Codex {
+        codex_output(notice, codex_browser_line())
+    } else {
+        notice.map(|line| session_start_output(&line))
+    };
+    if let Some(output) = output {
+        println!("{output}");
+    }
+}
+
+/// The Codex output: the user sees only the notice, the model also gets the standing reminder.
+fn codex_output(notice: Option<String>, reminder: Option<String>) -> Option<Value> {
+    match (notice, reminder) {
+        (None, None) => None,
+        (Some(notice), None) => Some(session_start_output(&notice)),
+        (None, Some(reminder)) => Some(json!({"hookSpecificOutput": {
+            "hookEventName": "SessionStart", "additionalContext": reminder}})),
+        (Some(notice), Some(reminder)) => {
+            let mut output = session_start_output(&notice);
+            output["hookSpecificOutput"]["additionalContext"] =
+                json!(format!("{notice}\n{reminder}"));
+            Some(output)
+        }
+    }
 }
 
 fn antigravity_session_start_output(line: &str) -> Value {
@@ -2848,6 +2876,27 @@ mod tests {
     fn sync_waits_when_git_does_not_work() {
         let folder = tempfile::tempdir().unwrap();
         assert_eq!(skip_reason(folder.path(), &[]), Some("git-unavailable"));
+    }
+
+    /// OV170-367: the reminder reaches the model at every start without a line on the screen.
+    #[test]
+    fn the_codex_reminder_reaches_the_model_but_not_the_screen() {
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(codex_output(None, None), None);
+        let quiet = codex_output(None, some("rule")).unwrap();
+        assert!(quiet.get("systemMessage").is_none());
+        assert_eq!(quiet["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        assert_eq!(quiet["hookSpecificOutput"]["additionalContext"], "rule");
+        let both = codex_output(some("notice"), some("rule")).unwrap();
+        assert_eq!(both["systemMessage"], "notice");
+        assert_eq!(
+            both["hookSpecificOutput"]["additionalContext"],
+            "notice\nrule"
+        );
+        assert_eq!(
+            codex_output(some("notice"), None).unwrap(),
+            session_start_output("notice")
+        );
     }
 
     #[test]
