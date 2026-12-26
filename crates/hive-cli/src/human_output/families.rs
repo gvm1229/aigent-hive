@@ -10,6 +10,17 @@ fn family_details(
     let mut out = String::new();
     match action {
         "ReportStorage" => storage_details(data, ko, &mut out)?,
+        "UninstallHiveUser" if data["remaining"].is_array() => {
+            let count = value["changed_paths"].as_array().map_or(0, Vec::len);
+            let receipt = data["receipt"].as_str().unwrap_or_default();
+            if ko {
+                write!(out, "\n제거하거나 바꾼 파일: {count}개. 전체 목록: {receipt}")
+            } else {
+                write!(out, "\nFiles removed or changed: {count}. Full list: {receipt}")
+            }
+            .expect("formatting a String");
+            out.push_str(&crate::user_install::removal_leftovers(data, ko));
+        }
         "ManageUsageMonitor" if data.get("controller_alive").is_some() => {
             monitor_details(data, language, &mut out);
         }

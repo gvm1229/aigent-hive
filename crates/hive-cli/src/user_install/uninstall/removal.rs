@@ -6,7 +6,7 @@ use super::super::{
     remove_regular_if_exists, replace_user_setup_file, valid_sha256, validate_relative,
     write_atomic, InstallError, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
-use super::{digest, preview, repair, tree, verify, Preview, MONITOR_VOLATILE};
+use super::{digest, preview, remaining, repair, tree, verify, Preview, MONITOR_VOLATILE};
 use crate::usage::{CommandRunner, SystemCommandRunner};
 use crate::ActionResult;
 use hive_core::sha256_digest;
@@ -246,6 +246,56 @@ pub(super) fn resume(
     finish(target, &mut receipt, runner)
 }
 
+/// How a removal ended, as status, result code, exit code and message. `deferred`: everything is
+/// gone except the program that runs this command. Windows cannot delete a running program, so a
+/// copy of it does that right after this command ends. Like the old program image of an update,
+/// that is a success with a step `after-process-exit` (OV170-360).
+fn outcome(
+    ko: bool,
+    complete: bool,
+    deferred: bool,
+) -> (&'static str, &'static str, u8, &'static str) {
+    if complete {
+        let message = if ko {
+            "Hive 제거 확인 완료. 저장된 설정과 지식·프로젝트 자료 보존."
+        } else {
+            "Hive removal verified. Saved settings, knowledge, and project files preserved."
+        };
+        ("success", "hive.user-uninstall-complete", 0, message)
+    } else if deferred {
+        let message = if ko {
+            "앱 등록과 Hive 파일을 모두 제거했습니다. 마지막으로 남은 Hive 프로그램 파일은 실행 중에는 지울 수 없어, 이 명령이 끝난 뒤 자동으로 지워집니다(보통 몇 초). 따로 할 일은 없습니다. 지우지 못하면 다음 Hive 명령이 알려 줍니다. 저장된 설정과 지식·프로젝트 자료 보존."
+        } else {
+            "Hive's app registrations and files are removed. The Hive program file cannot be deleted while it runs, so it is deleted automatically after this command ends, usually within seconds. There is nothing to do. If that fails, the next Hive command says so. Saved settings, knowledge, and project files preserved."
+        };
+        (
+            "success",
+            "hive.user-uninstall-complete-pending-program",
+            0,
+            message,
+        )
+    } else {
+        let message = if ko {
+            "아직 제거하지 못한 항목이 있습니다. 저장된 작업으로 이어서 진행할 수 있습니다."
+        } else {
+            "Removal is incomplete. Resume the saved operation to finish remaining steps."
+        };
+        ("pending", "hive.user-uninstall-pending", 2, message)
+    }
+}
+
+/// What is left, once the files of Hive are gone.
+fn leftovers(target: &UserUninstallArguments, receipt: &Receipt, ko: bool) -> serde_json::Value {
+    if receipt.phase < Phase::FilesRemoved {
+        return json!([]);
+    }
+    let program = (receipt.plan.core["owner"] == "unverified")
+        .then(|| env::current_exe().ok())
+        .flatten()
+        .map(|path| path.to_string_lossy().into_owned());
+    json!(remaining::list(&target.user_root, program.as_deref(), ko))
+}
+
 fn finish(
     target: &UserUninstallArguments,
     receipt: &mut Receipt,
@@ -254,43 +304,32 @@ fn finish(
     let mut result = apply(target, receipt, runner);
     receipt.last_error = result.as_ref().err().map(|e| e.message().to_owned());
     save(target, receipt)?;
+    let mut deferred = false;
     if result.is_ok()
         && receipt.phase == Phase::FilesRemoved
         && cfg!(windows)
         && receipt.plan.core["owner"] != "unverified"
     {
-        if let Err(error) = spawn_helper(target, receipt) {
-            receipt.last_error = Some(error.message().into());
-            save(target, receipt)?;
-            result = Err(error);
+        match spawn_helper(target, receipt) {
+            Ok(started) => deferred = started,
+            Err(error) => {
+                receipt.last_error = Some(error.message().into());
+                save(target, receipt)?;
+                result = Err(error);
+            }
         }
     }
     let complete = receipt.phase == Phase::Complete && result.is_ok();
     let ko = receipt.language == crate::user_setup::InterfaceLanguage::Ko;
+    let (status, code, exit_code, message) = outcome(ko, complete, deferred);
     let mut output = match result {
         Ok(()) => ActionResult {
             schema_version: 1,
             action: "UninstallHiveUser",
-            status: if complete { "success" } else { "pending" },
-            exit_code: if complete { 0 } else { 2 },
-            code: if complete {
-                "hive.user-uninstall-complete"
-            } else {
-                "hive.user-uninstall-pending"
-            },
-            message: match (ko, complete) {
-                (true, true) => "Hive 제거 확인 완료. 저장된 설정과 지식·프로젝트 자료 보존.",
-                (true, false) => {
-                    "아직 제거하지 못한 항목이 있습니다. 저장된 작업으로 이어서 진행할 수 있습니다."
-                }
-                (false, true) => {
-                    "Hive removal verified. Saved settings, knowledge, and project files preserved."
-                }
-                (false, false) => {
-                    "Removal is incomplete. Resume the saved operation to finish remaining steps."
-                }
-            }
-            .into(),
+            status,
+            exit_code,
+            code,
+            message: message.into(),
             changed_paths: Vec::new(),
             evidence: Vec::new(),
             next_action: None,
@@ -302,22 +341,12 @@ fn finish(
     let helper = helper_path(&receipt.operation_id)?;
     let helper_exists =
         read_optional_regular(&target.root_cap, &helper, 128 * 1024 * 1024)?.is_some();
-    let program = if helper_exists {
-        format!(
-            "{}{}",
-            if cfg!(windows) { "& " } else { "" },
-            quote(&target.user_root.join(&helper))
-        )
-    } else {
-        "hive".into()
-    };
-    let command = format!(
-        "{program} uninstall --user-root {} --resume {}",
-        quote(&target.user_root),
-        receipt.operation_id
-    );
-    if !complete {
-        output.next_action = Some(command);
+    let command = (!complete)
+        .then(|| resume_command(&target.user_root, &receipt.operation_id, helper_exists))
+        .transpose()?;
+    // A deferred step ends by itself; the command stays in `resume_command` for a later check.
+    if !deferred {
+        output.next_action.clone_from(&command);
     }
     let settings_step = if receipt.phase < Phase::SettingsReverted {
         "unverified"
@@ -332,13 +361,14 @@ fn finish(
     };
     output.data = Some(
         json!({"operation_id":receipt.operation_id,"phase":receipt.phase,
-        "completion_verified":complete,"preserved":receipt.plan.preserved,"receipt":path(&receipt.operation_id)?,
-        "core":receipt.plan.core,"resume_command":output.next_action,"user_root":target.user_root,
+        "completion_verified":complete,"preserved":receipt.plan.preserved,"receipt":portable(&path(&receipt.operation_id)?),
+        "core":receipt.plan.core,"resume_command":command,"user_root":target.user_root,
         "helper":helper_exists.then_some(helper),"interface_language":receipt.language,
         "steps":{"monitor":if receipt.phase>=Phase::MonitorStopped {"stopped"}else{"unverified"},
             "host_activation":if receipt.phase>=Phase::HostsRemoved {"removed"}else{"unverified"},
             "host_settings":settings_step,
-            "files":if receipt.phase>=Phase::FilesRemoved {"removed"}else{"incomplete"},"core":if complete {"removed"}else{"unverified"}},
+            "files":if receipt.phase>=Phase::FilesRemoved {"removed"}else{"incomplete"},"core":if complete {"removed"}else if deferred {"after-process-exit"}else{"unverified"}},
+        "remaining":leftovers(target,receipt,ko),
         "preserved_stop_receipts":[".hive/runtime/usage-monitor/config.json",".hive/runtime/usage-monitor/disable.json"],
         "retained_helper_purpose":helper_exists.then_some("verified result inspection and recovery; outside removal scope"),
         "host_settings":receipt.host_settings,
@@ -346,6 +376,80 @@ fn finish(
     );
     repair::attach(&receipt.plan.repairs, ko, &mut output);
     Ok(output)
+}
+
+/// The command that goes on with a removal, through its retained program when there is one.
+fn resume_command(user_root: &Path, id: &str, helper: bool) -> Result<String, InstallError> {
+    let program = if helper {
+        format!(
+            "{}{}",
+            if cfg!(windows) { "& " } else { "" },
+            quote(&user_root.join(helper_path(id)?))
+        )
+    } else {
+        "hive".into()
+    };
+    Ok(format!(
+        "{program} uninstall --user-root {} --resume {id}",
+        quote(user_root)
+    ))
+}
+
+/// The deferred step needs at most 30 seconds for the program to end, and then its deletion.
+const DEFERRED_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Names a program file that the step after a removal could not delete. The removal's receipt is
+/// the marker. A program that was installed again since is no leftover.
+pub(crate) fn unfinished_notice(user_root: &Path, ko: bool) -> Option<String> {
+    if user_root.join(".hive/install").exists() {
+        return None;
+    }
+    let newest = std::fs::read_dir(user_root.join(".hive/history/lifecycle"))
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix("uninstall-")?.strip_suffix(".json"))
+                .is_some_and(|id| path(id).is_ok())
+        })
+        .filter_map(|entry| Some((entry.metadata().ok()?, entry.path())))
+        .filter(|(metadata, _)| metadata.is_file() && metadata.len() <= LIMIT)
+        .filter_map(|(metadata, path)| Some((metadata.modified().ok()?, path)))
+        .max()?;
+    let receipt: Receipt = serde_json::from_slice(&std::fs::read(newest.1).ok()?).ok()?;
+    if receipt.phase != Phase::FilesRemoved || receipt.plan.core["owner"] == "unverified" {
+        return None;
+    }
+    let reason = receipt
+        .last_error
+        .as_deref()
+        .and_then(crate::update_help::displayable);
+    let running = newest
+        .0
+        .elapsed()
+        .map_or(true, |elapsed| elapsed < DEFERRED_LIMIT);
+    if reason.is_none() && running {
+        return None;
+    }
+    let program = receipt.plan.core["executable"].as_str()?;
+    let bytes = std::fs::read(program).ok()?;
+    if receipt.plan.core["executable_digest"] != sha256_digest(&bytes) {
+        return None;
+    }
+    let id = &receipt.operation_id;
+    let helper = user_root.join(helper_path(id).ok()?).is_file();
+    let command = resume_command(user_root, id, helper).ok()?;
+    let program = program.strip_prefix(r"\\?\").unwrap_or(program);
+    Some(if ko {
+        let reason =
+            reason.map_or_else(String::new, |reason| format!(" 원인(영문 원문): {reason}."));
+        format!("Aigent Hive: 지난 제거에서 Hive 프로그램 파일을 지우지 못했습니다: {program}.{reason} Hive를 쓰는 앱을 닫고 다음 명령으로 끝낼 수 있습니다: {command}")
+    } else {
+        let reason = reason.map_or_else(String::new, |reason| format!(" Cause: {reason}."));
+        format!("Aigent Hive: the last removal could not delete the Hive program file: {program}.{reason} Close apps that use Hive and finish with this command: {command}")
+    })
 }
 
 fn quote(path: &Path) -> String {
@@ -547,7 +651,8 @@ fn helper_path(id: &str) -> Result<PathBuf, InstallError> {
         .join("hive.exe"))
 }
 
-fn spawn_helper(target: &UserUninstallArguments, receipt: &Receipt) -> Result<(), InstallError> {
+/// Starts the program copy that deletes this running program. `false`: this is that copy.
+fn spawn_helper(target: &UserUninstallArguments, receipt: &Receipt) -> Result<bool, InstallError> {
     let source = env::current_exe().map_err(|e| InstallError::Internal(e.to_string()))?;
     let source = source
         .canonicalize()
@@ -559,7 +664,7 @@ fn spawn_helper(target: &UserUninstallArguments, receipt: &Receipt) -> Result<()
     );
     // A helper never recursively launches another helper after a partial npm removal.
     if source != original {
-        return Ok(());
+        return Ok(false);
     }
     let source_bytes = std::fs::read(&source).map_err(|e| InstallError::Internal(e.to_string()))?;
     if receipt.plan.core["executable_digest"] != sha256_digest(&source_bytes) {
@@ -598,7 +703,7 @@ fn spawn_helper(target: &UserUninstallArguments, receipt: &Receipt) -> Result<()
             "removal helper could not start; saved removal remains pending".into(),
         )
     })?;
-    Ok(())
+    Ok(true)
 }
 
 pub(in crate::user_install) fn complete_helper(arguments: &[String]) -> ExitCode {
@@ -652,7 +757,15 @@ pub(in crate::user_install) fn complete_helper(arguments: &[String]) -> ExitCode
                 return Err(InstallError::Verification(message));
             }
         }
-        resume(&target, &receipt.operation_id, &SystemCommandRunner)
+        resume(&target, &receipt.operation_id, &SystemCommandRunner).inspect_err(|error| {
+            // Nobody sees this process, so the receipt has to say why it stopped.
+            if let Ok(_lease) = lock_user_setup(&target.root_cap) {
+                if let Ok(mut receipt) = read(&target, &receipt.operation_id) {
+                    receipt.last_error = Some(error.message().to_owned());
+                    let _ = save(&target, &receipt);
+                }
+            }
+        })
     })()
     .unwrap_or_else(|error| failure("UninstallHiveUser", &error));
     emit_action_result(&result)
@@ -786,6 +899,91 @@ mod tests {
             &cap,
             Path::new(".hive/runtime/usage-monitor/program.bin")
         ));
+    }
+
+    /// OV170-360: a removal whose last step runs by itself after the command is a success; one
+    /// that needs somebody is not.
+    #[test]
+    fn only_a_removal_that_ends_by_itself_reads_as_success() {
+        for ko in [true, false] {
+            let (status, code, exit, message) = outcome(ko, false, true);
+            assert_eq!(
+                (status, code, exit),
+                ("success", "hive.user-uninstall-complete-pending-program", 0)
+            );
+            let result = json!({"action":"UninstallHiveUser","status":status,"code":code,
+                "exit_code":exit,"message":message,"changed_paths":[".hive/index/a.db"],"next_action":null,
+                "data":{"receipt":"receipt.json","remaining":[{"what":"X","paths":["p"],
+                "files":2,"bytes":1,"why":"Y.","goes_away":"Z."}]}});
+            let language = if ko {
+                crate::user_setup::InterfaceLanguage::Ko
+            } else {
+                crate::user_setup::InterfaceLanguage::En
+            };
+            let text = crate::human_output::render(&result, language, "uninstall");
+            assert!(!text.contains("처리 실패"), "{text}");
+            assert!(text.contains(message.trim_end_matches('.')), "{text}");
+            assert!(text.contains("X: p (") && text.contains("Y. Z."), "{text}");
+            assert_eq!(outcome(ko, true, false).2, 0);
+            assert_eq!(outcome(ko, false, false).0, "pending");
+            assert_eq!(outcome(ko, false, false).2, 2);
+        }
+    }
+
+    /// The deferred step failed or never ended: the next command names the program and the way on.
+    #[test]
+    fn a_failed_deferred_step_is_named_until_it_ends_or_hive_is_installed_again() {
+        let root = tempfile::tempdir().unwrap();
+        let user_root = root.path().canonicalize().unwrap();
+        let target = UserUninstallArguments {
+            root_cap: open_user_root(&user_root).unwrap(),
+            user_root,
+        };
+        let program = target.user_root.join("hive-program");
+        fs::write(&program, b"program").unwrap();
+        let absent = target.user_root.join("none");
+        let mut plan = preview(&target, &absent, &[], &SystemCommandRunner).unwrap();
+        plan.core = json!({"owner":"direct","executable":program,
+            "executable_digest":sha256_digest(b"program")});
+        let mut receipt = Receipt {
+            schema_version: 1,
+            operation_id: "b".repeat(64),
+            product_version: env!("CARGO_PKG_VERSION").into(),
+            preview_digest: digest(&plan).unwrap(),
+            plan,
+            phase: Phase::FilesRemoved,
+            changed_paths: Vec::new(),
+            language: crate::user_setup::InterfaceLanguage::Ko,
+            last_error: None,
+            host_settings: None,
+        };
+        let notice = |ko| crate::update_help::next_run_notice(&target.user_root, ko);
+        assert_eq!(notice(true), None);
+        save(&target, &receipt).unwrap();
+        assert_eq!(notice(true), None, "the step may still run");
+        let file = target.user_root.join(path(&receipt.operation_id).unwrap());
+        let old = std::time::SystemTime::now() - DEFERRED_LIMIT * 2;
+        let opened = fs::OpenOptions::new().write(true).open(&file).unwrap();
+        opened.set_modified(old).unwrap();
+        drop(opened);
+        assert!(notice(true).unwrap().contains("hive-program"));
+        receipt.last_error = Some("program remained locked".into());
+        save(&target, &receipt).unwrap();
+        for ko in [true, false] {
+            let line = notice(ko).unwrap();
+            for part in ["hive-program", "program remained locked", "--resume bbbb"] {
+                assert!(line.contains(part), "{line}");
+            }
+        }
+        fs::create_dir_all(target.user_root.join(".hive/install")).unwrap();
+        assert_eq!(notice(true), None, "installed again");
+        fs::remove_dir(target.user_root.join(".hive/install")).unwrap();
+        fs::write(&program, b"another program").unwrap();
+        assert_eq!(notice(true), None, "another program");
+        fs::write(&program, b"program").unwrap();
+        receipt.phase = Phase::Complete;
+        save(&target, &receipt).unwrap();
+        assert_eq!(notice(true), None);
     }
 
     #[test]
