@@ -961,6 +961,36 @@ fn row_four_a_late_notice_for_a_trimmed_task_starts_nothing() {
     assert_eq!(repo.slot_count(), 0);
 }
 
+/// OV170-368: a permit that cannot be written reserves the slot all the same and says so; a limit
+/// past the line still reserves nothing.
+#[test]
+fn a_claim_goes_on_when_its_usage_permit_cannot_be_written() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let folder = repo.main.join(".hive/runtime/usage-permits");
+    let Some(_refused) =
+        crate::usage_control::Refused::new(folder, crate::usage_control::NO_NEW_FILE)
+    else {
+        return;
+    };
+    write_test_capture(
+        &repo.main,
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 1.0, 120)],
+    );
+    let held = repo.claim(1, "t-1");
+    assert_eq!(code(&held), "hive.usage-auto-weekly-floor", "{held}");
+    assert_eq!(repo.slot_count(), 0);
+    write_test_capture(&repo.main, HEALTHY);
+    let claimed = repo.claim(1, "t-1");
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    let data = &claimed["data"];
+    assert_eq!(
+        data["warning_code"], "hive.usage-permit-unsaved",
+        "{claimed}"
+    );
+    assert_eq!(repo.slot_count(), 1);
+}
+
 /// Every claim goes through the automatic check (OV170-172): with a limit past the line nothing
 /// is reserved; a reservation spends one `slot` permit, a retry one `retry` permit.
 #[test]

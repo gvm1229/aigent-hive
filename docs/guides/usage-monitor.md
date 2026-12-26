@@ -171,6 +171,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 
 - 쉬운 설명: 놀이기구 표와 비슷. 표(허가)는 한 사람(세션·프로세스), 한 놀이기구(작업 종류·작업 ID)에 한 번만 쓸 수 있고 60초가 지나거나 규칙(정책)이 바뀌면 못 씀. 직접 시킨 일의 통과와 그 일에서 넘겨주는 다음 일(위임)의 표는 별개
 - 명령: `hive usage authorize --kind <종류> --task-id <ID> --target <폴더> --session-id <ID> --process-id <PID>`가 표를 주고(`hive.usage-automatic-authorized`, `data.permit`), 시작 직전에 `hive usage authorize consume --permit <ID> ...`가 표를 씀(`hive.usage-permit-consumed`). 표는 `.hive/runtime/usage-permits/`에 저장, 쓴 표·만료 뒤 12시간 지난 표는 새 표를 줄 때 정리
+- 표를 저장하지 못할 때(OV170-368): 검사의 답은 그대로. 통과한 작업은 종료 0으로 시작 가능하고 `data.warning_code`는 `hive.usage-permit-unsaved`, `data.warning`에 파일 위치와 원인. `data.permit`이 비어 있으면 `consume` 없이 한 번 시작. 잃는 것: 나중 검사와 훅이 그 표를 못 봄. 썼다는 기록만 실패하면 표가 만료될 때까지(최대 60초) 쓰지 않은 표로 보임. 측정된 한도의 거부는 그대로 거부
 - 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`hive msg` 중개 작업자, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
 - 거부 코드: `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 기준 도달 `hive.usage-auto-threshold`, 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`
 - 측정 없음(OV170-329): 모든 종류 통과. 표의 `usage_code`는 `hive.usage-observation-warning`, `measurement_trust`는 `unmeasured`, `report_label`은 "사용량 미확인 상태". 손상된 값과 오래된 값도 측정 없음으로 처리

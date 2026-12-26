@@ -7,10 +7,12 @@ pub(crate) use auto_mode::tests::{
     SESSION as TEST_SESSION,
 };
 pub(crate) use auto_mode::{wait_reset_guidance, AutoView};
+#[cfg(test)]
+pub(crate) use automatic::tests::{Refused, NO_NEW_FILE};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_bundle, automatic_check_host, refusal_parts,
-    spend_hook_permit, usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest,
-    UsageView, USAGE_UNKNOWN,
+    spend_hook_permit, usage_view, warn_unsaved, AutomaticAuthorization, AutomaticKind,
+    AutomaticRequest, UsageView, USAGE_UNKNOWN,
 };
 pub(crate) use exception::{STRUCTURALLY_UNAVAILABLE, STRUCTURAL_EXCEPTION};
 pub(crate) use relay::relay_steps;

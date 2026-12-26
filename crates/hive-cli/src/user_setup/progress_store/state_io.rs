@@ -75,8 +75,10 @@ impl ProgressStore {
 
     fn validate_state(&self, relative: &Path, bytes: &[u8]) -> Result<(), SetupError> {
         if relative == self.relative {
-            let progress: SetupProgress = serde_yaml::from_slice(bytes)
+            let mut progress: SetupProgress = serde_yaml::from_slice(bytes)
                 .map_err(|_| SetupError::Verification("invalid retained setup progress".into()))?;
+            // The bytes an earlier Hive wrote use its names (OV170-374).
+            super::use_current_names(self.binding.scope, &mut progress);
             self.validate(&progress)
         } else if relative == Path::new(super::LEGACY_PROGRESS)
             && self.binding.scope == hive_core::preferences::PreferenceScope::User
