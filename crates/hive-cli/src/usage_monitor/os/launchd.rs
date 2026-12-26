@@ -11,8 +11,9 @@ use std::thread;
 use std::time::Duration;
 
 const LAUNCHCTL: &str = "/bin/launchctl";
-pub(super) const NO_SESSION: &str = "this user has no graphical login session (launchd gui domain)";
-pub(super) const NO_LAUNCHCTL: &str = "launchctl could not be run";
+pub(in crate::usage_monitor) const NO_SESSION: &str =
+    "this user has no graphical login session (launchd gui domain)";
+pub(in crate::usage_monitor) const NO_LAUNCHCTL: &str = "launchctl could not be run";
 const PATH_OPEN: &str =
     "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>PATH</key>\n\t\t<string>";
 const PATH_CLOSE: &str = "</string>\n\t</dict>\n";

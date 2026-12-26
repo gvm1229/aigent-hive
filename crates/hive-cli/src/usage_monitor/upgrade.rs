@@ -22,10 +22,10 @@ pub(crate) fn upgrade_existing(user_root: &Path) -> Result<Option<Value>, Adapte
 
 /// Another Hive command changed the monitor records between two steps of this one. Nothing is
 /// wrong with the monitor: reading the records again tells what stands now.
-const CHANGED_BEFORE_UPDATE: &str = "monitor or policy changed before update";
-const CHANGED_DURING_UPDATE: &str =
+pub(super) const CHANGED_BEFORE_UPDATE: &str = "monitor or policy changed before update";
+pub(super) const CHANGED_DURING_UPDATE: &str =
     "monitor choice changed during update; no automatic reactivation";
-const CHANGED_DURING_CHECK: &str =
+pub(super) const CHANGED_DURING_CHECK: &str =
     "monitor selection changed during readiness check; changes preserved";
 
 /// The largest monitor program Hive reads back. A test program also stands in for the monitor
@@ -126,7 +126,8 @@ pub(super) fn when_free<T>(
             }
             Err(AdapterError::Conflict(reason)) if reason == super::BUSY => {
                 return Err(AdapterError::Conflict(format!(
-                    "another Hive command is still changing the usage monitor after {} seconds; this command is not finished, run it again",
+                    "{}{} seconds; this command is not finished, run it again",
+                    super::refusal::STILL_BUSY,
                     MANUAL_WAIT.as_secs()
                 )));
             }
@@ -175,7 +176,7 @@ pub(super) fn upgrade_existing_with(
 }
 
 /// The setup stopped the monitor between the first check and the control lock; nothing written.
-const PAUSED_BY_SETUP: &str = "another setup operation paused this monitor";
+pub(super) const PAUSED_BY_SETUP: &str = "another setup operation paused this monitor";
 
 /// A failed automatic replacement is not retried by ordinary commands for this long.
 pub(super) const REFRESH_RETRY_SECONDS: u64 = 600;

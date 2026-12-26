@@ -234,6 +234,11 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         Some(text) => output.push_str(&text),
         None => details(&in_host_direction(data, false), language, &mut output, 0),
     }
+    // A setup preview whose apply would refuse to turn the monitor on (OV170-359).
+    let refusal = &data["monitor_activation"]["refusal"];
+    if let Some(text) = refusal[if korean { "ko" } else { "en" }].as_str() {
+        write!(output, "\n{text}").expect("formatting a String");
+    }
     // `hive doctor` always shows every host version and what each feature needs (OV170-248).
     for line in data["host_versions"]["lines"]
         .as_array()
@@ -702,7 +707,7 @@ fn missing_option(message: &str) -> Option<String> {
         .then(|| option.to_owned())
 }
 
-fn has_hangul(text: &str) -> bool {
+pub(crate) fn has_hangul(text: &str) -> bool {
     text.chars().any(|c| ('가'..='힣').contains(&c))
 }
 

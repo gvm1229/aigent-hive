@@ -1,5 +1,6 @@
 //! Localize user guidance without translating or discarding technical diagnostics.
 use crate::{
+    usage_monitor::refusal,
     user_install::setup_lock,
     user_setup::{self, InterfaceLanguage, SetupError},
     ActionResult,
@@ -27,6 +28,14 @@ fn stored(path: &Path, relative: &str) -> Option<InterfaceLanguage> {
     selected(&value["interface_language"])
 }
 
+/// The interface language named by an answers file or patch; `None` when it names none.
+fn chosen(path: &Path) -> Option<InterfaceLanguage> {
+    let bytes = user_setup::read_bounded_regular(path, user_setup::MAX_ANSWERS_BYTES).ok()?;
+    let value: Value = serde_yaml::from_slice(&bytes).ok()?;
+    selected(&value["interface_language"])
+        .or_else(|| selected(&value["answers"]["interface_language"]))
+}
+
 pub(in crate::user_setup) fn language_at(root: &Path, target: Option<&Path>) -> InterfaceLanguage {
     if target.is_none_or(|target| hive_core::ensure_consumer_target(target).is_ok()) {
         if let Ok(store) = user_setup::progress_store::ProgressStore::open(root, target) {
@@ -52,6 +61,13 @@ pub(in crate::user_setup) fn language(arguments: &[String]) -> InterfaceLanguage
             .find(|pair| pair[0] == name)
             .map(|pair| PathBuf::from(&pair[1]))
     };
+    // The language an answers file chooses is the language of its own result, also before the
+    // first setup has saved one (OV170-359).
+    if option("--target").is_none() {
+        if let Some(language) = option("--answers").and_then(|path| chosen(&path)) {
+            return language;
+        }
+    }
     let Some(root) = option("--user-root").or_else(|| user_setup::resolve_user_root().ok()) else {
         return InterfaceLanguage::En;
     };
@@ -86,6 +102,18 @@ pub(in crate::user_setup) fn failure(
         );
         return result;
     }
+    if let Some(reason) = error.message().strip_prefix(refusal::SETUP_UNAVAILABLE) {
+        let (ko, en) = refusal::setup_refusal(reason);
+        result.message = if language == InterfaceLanguage::Ko {
+            ko
+        } else {
+            en
+        };
+        result.data = Some(
+            json!({"interface_language":language,"diagnostic":diagnostic(error.message(), language)}),
+        );
+        return result;
+    }
     let messages = match error.message() {
         "unknown setup question section" | "unknown setup question section id" =>
             ["알 수 없는 설정 항목입니다. --section 값을 확인하거나 대화형 설정에서 항목을 다시 골라 주세요.", "Unknown settings group. Check --section or choose a group in interactive setup."],
@@ -108,9 +136,19 @@ pub(in crate::user_setup) fn failure(
     };
     result.message = messages[usize::from(language == InterfaceLanguage::En)].into();
     result.data = Some(
-        json!({"interface_language":language,"diagnostic":{"original_message":error.message()}}),
+        json!({"interface_language":language,"diagnostic":diagnostic(error.message(), language)}),
     );
     result
+}
+
+/// The cause for a person, and for a localized monitor refusal also its stable English text.
+fn diagnostic(message: &str, language: InterfaceLanguage) -> Value {
+    let shown = refusal::in_language(message, language);
+    if shown == message {
+        json!({"original_message":message})
+    } else {
+        json!({"original_message":shown,"message_en":message})
+    }
 }
 
 #[cfg(test)]
@@ -135,6 +173,47 @@ mod tests {
             summary.message.contains("without --summary"),
             "{}",
             summary.message
+        );
+    }
+
+    #[test]
+    fn a_monitor_refusal_follows_the_language_of_the_answers_file() {
+        let root = crate::test_tempdir();
+        let answers = root.path().join("answers.json");
+        let arguments = [
+            "--answers".to_owned(),
+            answers.to_string_lossy().into_owned(),
+            "--user-root".to_owned(),
+            root.path().to_string_lossy().into_owned(),
+        ];
+        assert_eq!(language(&arguments), InterfaceLanguage::En);
+        for document in [
+            json!({"interface_language":"ko"}),
+            json!({"schema_version":1,"kind":"hive.setup-answer-patch",
+                "answers":{"interface_language":"ko"}}),
+        ] {
+            std::fs::write(&answers, document.to_string()).unwrap();
+            assert_eq!(language(&arguments), InterfaceLanguage::Ko);
+        }
+        let english =
+            "monitor activation is unavailable here: launchctl could not be run".to_owned();
+        let shown = failure(&SetupError::Input(english.clone()), InterfaceLanguage::Ko);
+        let data = shown.data.unwrap();
+        assert!(shown.message.contains("launchctl 실행 불가"));
+        assert_eq!(
+            data["diagnostic"]["original_message"],
+            shown.message.as_str()
+        );
+        assert_eq!(data["diagnostic"]["message_en"], english.as_str());
+        // A later step keeps the general guidance and names its cause in Korean.
+        let late = failure(
+            &SetupError::Verification("systemd did not start the monitor unit during start".into()),
+            InterfaceLanguage::Ko,
+        );
+        assert!(late.message.contains("완료를 확인하지 못했습니다"));
+        assert_eq!(
+            late.data.unwrap()["diagnostic"]["original_message"],
+            "systemd가 모니터를 시작하지 못했습니다. (단계: 시작)"
         );
     }
 
