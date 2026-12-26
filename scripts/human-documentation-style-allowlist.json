@@ -937,127 +937,127 @@
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 116,
+    "line": 123,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "0c52460202978532c33765ac1236c1ea2be00701738f274bb8ff7e3c12b39872"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 129,
+    "line": 136,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "119aa154fa8c54ddfefceb8c87cdda37277524ba4bc1decf00f278bd8a1818a5"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 144,
+    "line": 151,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "a05f1615501d1123e9fc0088b69f119575962278eaf77a049898fb5d3aae8e52"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 146,
+    "line": 153,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "8690a95c3f8d69e2df11da623a902d5e7743fccf2cadfdc43046d9b00a60b8a1"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 193,
+    "line": 200,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "2948734923749fc415b418cdcd1608c85cc2b1d755fd38f42f2bf32f528fe6bd"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 196,
+    "line": 203,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "50d44f36a2e3fccda474a0af711abec12d689240fe246965e454325091e1611b"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 221,
+    "line": 228,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "e5df83ac112f562d806590c13a5cc36c0c88d012ba022bdecb7fc6a1dfa674d2"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 223,
+    "line": 230,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "2cea7cd3575a0fc414c29fba02cb865aefd94e8ad5c5918368cac70d621af04b"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 238,
+    "line": 245,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "0f622f0a8354020ead93796cc7cd41ced6161607a95c7cad00b964685d1449b7"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 262,
+    "line": 269,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "1e66f5915aa4604ea7b2e2aedf00ad390684727b9a53f12a1ba987ad1075bf93"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 276,
+    "line": 283,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "859d6d31beccabc3c63da76142c1f362e926f4977de1d801695d90c7d99f3ac0"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 280,
+    "line": 287,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "c492271c1fdf9c6152272a9782a33f51127eab27ad14e85b467eb49393f8e90f"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 297,
+    "line": 304,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "a804278712e746a56ee5fcfcf96b2eb2e60a892da9b241093c4f46ffc6235760"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 305,
+    "line": 312,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "f9caeea53f4ddfc0c60e8fe4fdaa62762a53a123ddaf20c1c23e5d3a03a276f4"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 306,
+    "line": 313,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "5cc12c667c009bef91f23c6989cfea0e321cdaa200372a681ddca101e1243c6a"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 333,
+    "line": 340,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "816f8e1099f807dfc31b4837b149065adec7662dedda394573a6b6c3048c1986"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 339,
+    "line": 346,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "ce432c73eac7e433eb86c6adf18c3ec55cf4034a9480bd21f3ba1f6b2ceaba2d"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 351,
+    "line": 358,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "8336bc3cc7e38a10d9c79f0800554fff4534682bc5122e3b933d078b9a395065"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 358,
+    "line": 365,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "41d709e6e01160c6050bd58c495ea5a69bd581e508de4995dc3364fce977d381"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 367,
+    "line": 374,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "37ceefc57390478053c2fe4471f44d90dd7d9a217d0d1f1d124038f0f1707bb3"
   },
   {
     "path": "docs/guides/multiple-computers.md",
-    "line": 396,
+    "line": 403,
     "reason": "Exact Hive screen text that guide_tests.rs compares with the product.",
     "text_sha256": "d46bf3d0e7a69be60f7480aced4102adca72ffede6d914c8907de000953a2017"
   }

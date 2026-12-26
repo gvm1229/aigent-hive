@@ -56,6 +56,7 @@ python scripts/test-lanes.py --related --base origin/develop </dev/null
 | `platform` | `full`이면 Windows에서 결과가 달라질 수 있는 변경. `skip`은 모든 제품 경로가 Linux 전용 목록에 속할 때만 |
 | `selection` | `all`(전체) 또는 `quick`(빠른 검사만) |
 | `quick`·`compile` | 빠른 검사 작업의 실행 여부, 그 안의 Rust 컴파일 확인 여부 |
+| `macos` | macOS 작업의 목록. 작업마다 `scripts/mac-local-checks.py`의 단계 이름과 조각 번호 |
 | `conformance`·`windows` | Python 시험 작업의 목록. 작업마다 모듈 이름과 조각 번호 |
 | `rust`·`rust_packages`, `unit`·`unit_packages` | Linux·Windows Rust 시험의 조각과 패키지 |
 | `copier`·`smoke`·`transfer` | Copier, Windows 화면·삭제 확인, 운영체제 간 이전의 실행 여부 |
@@ -92,14 +93,17 @@ python scripts/test-lanes.py --related --base origin/develop </dev/null
 
 ## macOS 검사
 
-GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 2026-12-23에 일상 CI에서 제외. 병합에 맥 결과 불필요.
+GitHub의 애플 실리콘 실행기는 부족해 몇 시간씩 대기(2026-12-23 일상 CI에서 제외). 전체 실행은 인텔 맥 실행기만 사용(OV170-342). `full-ci` 표시가 없는 `develop` PR의 병합에는 맥 결과 불필요.
 
 | 검사 | 실행 장소 | 시점 |
 | --- | --- | --- |
-| 단위 시험, 정적 분석, 갱신 계약, 운영체제 간 이전 | 유지관리자의 맥, `python3 scripts/mac-local-checks.py` | 유지관리자가 맥 세션을 연 때 |
+| 정적 분석, 갱신 계약, Skill 전달 확인, 단위 시험 | GitHub의 인텔 맥, `ci.yml`의 `macOS checks` | 전체 실행마다 |
+| 위 검사의 애플 실리콘 실행, 운영체제 간 이전 | 유지관리자의 맥, `python3 scripts/mac-local-checks.py` | 유지관리자가 맥 세션을 연 때 |
 | 출시용 애플 실리콘 파일의 실행 | 유지관리자의 맥, `python3 scripts/mac-local-checks.py --candidate-run <실행 번호>` | 정식판 전, 후보마다 |
 | 설정 화면, 옛 판 갱신, 삭제 | GitHub, `macos-hosted-checks.yml` | 정식판 전 |
 
+- `macOS checks`는 `scripts/mac-local-checks.py`의 단계를 그대로 실행. 목록은 `scripts/ci/classify-changes.py`의 `MACOS_CHECKS`
+- 애플 실리콘에서만 나는 문제는 `macOS checks`로 확인 불가
 - 출시용 애플 실리콘 파일은 GitHub의 인텔 맥에서 제작(2026-12-23 유지관리자 결정, 시험 빌드 통과). GitHub 출처 증명 유지, 실행 확인만 맥 로컬
 - 설정 화면·옛 판 갱신·삭제 시험은 사용자 설치를 바꾸므로 일회용 GitHub 컴퓨터에서만 실행
 - 규칙과 정식판 조건: [로컬 검사 지침](../../.agents/directives/references/local-ci.md)
@@ -126,13 +130,14 @@ GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 202
 | `Conformance (Windows · upgrade and sync)` | 2 | 위와 동일 |
 | `Rust (Linux full)` | 2 | `scripts/ci/cargo-shard-runner.py`, 시험 단위 |
 | `Platform unit tests (windows-latest)` | 3 | 위와 동일 |
+| `macOS checks` | 4 | 정적 분석과 계약 시험 1개, 단위 시험 3개 |
 
 - 긴 모듈: 약 20초 길이의 조각으로 나눠 같은 작업 안에서 동시에 실행(`scripts/ci/unittest-shard.py`). 조각의 시험 수 합이 모듈 전체와 다르면 실패
 - 누락 방지: `tests/conformance/release/test_ci_pipeline.py`가 전체 실행의 조각 합과 대장 전체를 비교하고, 병합 관문이 모든 작업을 기다리는지 확인
 - `hive` 공유: `Build hive (Linux)`가 `scripts/ci/shared-hive.py pack`으로 결과물 `shared-hive`를 올리고, Linux 적합성 작업은 `install`로 `target/debug/hive`에 설치. 커밋(`GITHUB_SHA`)·운영체제·SHA-256 중 하나라도 다르면 설치 거부. 올리기 5초, 내려받기와 확인 6초.
 - Windows 적합성 작업 2개와 운영체제 간 이전 작업은 작업마다 빌드. Windows는 공유로 줄어드는 시간보다 빌드 작업을 기다리는 시간이 길고, 이전 작업은 기능 선택(`--all-features` 없음)이 다른 `hive` 사용
 - 시험별 시간: `scripts/test-lanes.py`가 묶음마다 가장 느린 시험 30개를 출력 끝(`+ slowest tests:`)과 실행 기록의 `slowest_tests`에 기록
-- 동시 작업 수: 전체 실행의 첫 작업 12개, `Build hive (Linux)`가 끝난 뒤 Linux 적합성 9개. GitHub 무료 계정의 동시 실행 한도 20개 이하. 여러 PR의 CI가 겹치면 한도를 넘는 작업은 대기(2026-12-24, 작업마다 5–55분 대기 관찰)
+- 동시 작업 수: 전체 실행의 첫 작업 16개(macOS 4개 포함), `Build hive (Linux)`가 끝난 뒤 Linux 적합성 9개. GitHub 무료 계정의 동시 실행 한도는 20개, 그중 macOS 5개. 여러 PR의 CI가 겹치면 한도를 넘는 작업은 대기(2026-12-24, 작업마다 5–55분 대기 관찰)
 
 ## 실행기 미할당 재실행
 
