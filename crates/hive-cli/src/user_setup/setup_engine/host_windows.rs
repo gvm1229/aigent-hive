@@ -153,6 +153,32 @@ pub(super) fn prepare(answers: &mut Value, question: &Question) {
     }
 }
 
+/// Remove tool entries that hold no answer yet. [`prepare`] creates such an entry before its
+/// question is asked, and it is not a valid setting, so it never reaches the saved draft
+/// (OV170-359).
+pub(super) fn drop_empty(answers: &mut Value) {
+    retain_tools(answers, |tool| !tool.is_empty());
+}
+
+/// Remove tool entries that miss one of the two floors: the person went back and removed the
+/// app, so the rest is no longer asked. The older or global threshold applies to that tool.
+pub(super) fn drop_unfinished(answers: &mut Value) {
+    retain_tools(answers, |tool| {
+        ["five_hour_remaining_percent", "weekly_remaining_percent"]
+            .iter()
+            .all(|floor| tool.contains_key(*floor))
+    });
+}
+
+fn retain_tools(answers: &mut Value, keep: impl Fn(&serde_json::Map<String, Value>) -> bool) {
+    if let Some(tools) = answers
+        .pointer_mut("/usage_monitor/tools")
+        .and_then(Value::as_object_mut)
+    {
+        tools.retain(|_, tool| tool.as_object().is_none_or(&keep));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +271,24 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn unfinished_tool_entries_are_dropped_and_answers_stay() {
+        let mut answers = json!({"usage_monitor":{"tools":{"codex":{},
+            "claude":{"five_hour_remaining_percent":5},
+            "antigravity":{"five_hour_remaining_percent":5,"weekly_remaining_percent":6}}}});
+        drop_empty(&mut answers);
+        let tools = |answers: &Value| {
+            let tools = answers["usage_monitor"]["tools"].as_object().unwrap();
+            tools.keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(tools(&answers), ["antigravity", "claude"]);
+        drop_unfinished(&mut answers);
+        assert_eq!(tools(&answers), ["antigravity"]);
+        let mut without = json!({"usage_monitor":{}});
+        drop_empty(&mut without);
+        assert_eq!(without, json!({"usage_monitor":{}}));
     }
 
     #[test]
