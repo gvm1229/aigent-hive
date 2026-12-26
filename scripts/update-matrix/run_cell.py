@@ -75,9 +75,10 @@ class NotApplicable(Exception):
     pass
 
 
-def user_answers(version: str, *, update_check: bool = False, host: str = matrix.DEFAULT_HOST) -> dict:
+def user_answers(version: str, *, update_check: bool = False, host: str = matrix.DEFAULT_HOST,
+                 language: str = matrix.DEFAULT_LANGUAGE) -> dict:
     """Quick user answers the old version accepts. judge_invocation exists from 0.9.3."""
-    answers = {"schema_version": 1, "interface_language": "en", "selected_hosts": [host],
+    answers = {"schema_version": 1, "interface_language": language, "selected_hosts": [host],
                "wiki": {"enabled": True, "language": "en", "backend": "markdown"},
                "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
                "skills": {"mode": "all"}, "update_check": {"enabled": update_check},
@@ -222,7 +223,7 @@ class Cell:
         if not native.is_file():
             raise ArrangeFailed(f"old native binary missing at {native}")
         answers = work / "user-answers.json"
-        answers.write_text(json.dumps(user_answers(version, host=run.host)), encoding="utf-8")
+        answers.write_text(json.dumps(user_answers(version, host=run.host, language=run.language)), encoding="utf-8")
         started = time.monotonic()
         self.invoke(record, [*entry, "setup", "--scope", "user", "--user-root", user, "--quick-answers", answers,
                              "--apply", "--output", "json"], env, work, expected=(0,))
@@ -238,6 +239,8 @@ class Cell:
         if project.resolve() not in registered:
             raise ArrangeFailed("old version did not register the project in ~/.hive/config/projects.yml")
         record["old_version_text"] = self.invoke(record, [*entry, "--version"], env, work, expected=(0,))[1].strip()
+        if run.language != matrix.DEFAULT_LANGUAGE and "released" in record["old_version_text"]:
+            raise ArrangeFailed(f"old version does not answer in {run.language}: {record['old_version_text'][:200]}")
         return {"env": env, "user": user, "project": project, "prefix": prefix, "entry": entry, "native": native,
                 "answers": answers, "setup_seconds": setup_seconds, "host": run.host}
 
@@ -480,7 +483,7 @@ class Cell:
         if show_code != 0 or stored is None:
             problems.append("user settings cannot be shown after the update")
         else:
-            expected = user_answers(self.args.version, host=run.host)
+            expected = user_answers(self.args.version, host=run.host, language=run.language)
             keys = ["interface_language", "selected_hosts", "wiki", "profile", "persona", "skills"]
             if run.state != "crash-leftovers":
                 keys.append("update_check")
