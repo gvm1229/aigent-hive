@@ -97,8 +97,6 @@ jobs:
         with:
           toolchain: stable
           components: clippy,rustfmt
-      - name: Temporary failure for the gate evidence of OV170-347
-        run: exit 1
       # The first parent of the merge commit is the base branch.
       - run: python3 scripts/dev-check.py quick --base HEAD^1
       # The shared key names the cache that the job `rust` saves on a push.
