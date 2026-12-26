@@ -700,7 +700,7 @@ fn replace_parent_file_with_hook(
     before_rename: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let FileSnapshot::File(expected) = expected else {
-        return publish_parent_file(parent, destination, expected, desired);
+        return create_record(parent, destination, desired);
     };
     let temporary = create_temporary(parent, ".aigent-hive-run", desired)?;
     let replaced =
@@ -724,6 +724,34 @@ fn replace_parent_file_with_hook(
         let _ = parent.remove_file(&temporary.name);
     }
     replaced
+}
+
+/// Publish a record that does not exist yet. The caller holds the runtime lock.
+///
+/// A folder may refuse the hard link (access rules, a drive without links) and still allow a
+/// rename, which shows the whole record at once too. A record that appeared meanwhile stays.
+fn create_record(parent: &Dir, destination: &OsStr, desired: &[u8]) -> io::Result<()> {
+    let linked = while_replaced(|| {
+        publish_parent_file(parent, destination, &FileSnapshot::Missing, desired)
+    });
+    let Err(refused) = linked else {
+        return Ok(());
+    };
+    let still_missing = matches!(
+        parent.symlink_metadata(destination),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    );
+    if !still_missing {
+        return Err(refused);
+    }
+    let Ok(temporary) = create_temporary(parent, ".aigent-hive-run", desired) else {
+        return Err(refused);
+    };
+    let renamed = while_replaced(|| parent.rename(&temporary.name, parent, destination));
+    if renamed.is_err() {
+        let _ = parent.remove_file(&temporary.name);
+    }
+    renamed
 }
 
 /// Remove a record that still holds `expected`. The caller holds the runtime lock.
@@ -2508,12 +2536,42 @@ fn read_usage_history(
     Ok((path, snapshot, snapshots, "available"))
 }
 
+#[cfg(test)]
 fn publish_usage_history(
     target: &PinnedTarget,
     path: &Path,
     expected: &FileSnapshot,
     snapshots: &[UsageSnapshot],
 ) -> Result<bool, AdapterError> {
+    target.publish_runtime(path, expected, &usage_history_bytes(snapshots)?)
+}
+
+/// Keep the measurement for the next check. The usage answer is already known, so a record that
+/// cannot be written only gives a warning for the user (OV170-368).
+fn keep_usage_history(
+    target: &PinnedTarget,
+    path: &Path,
+    expected: &FileSnapshot,
+    snapshots: &[UsageSnapshot],
+    changed_paths: &mut Vec<String>,
+) -> Result<Option<String>, AdapterError> {
+    let bytes = usage_history_bytes(snapshots)?;
+    Ok(match target.publish_runtime(path, expected, &bytes) {
+        Ok(changed) => {
+            if changed {
+                changed_paths.push(portable_relative_path(path));
+            }
+            None
+        }
+        Err(error) => Some(format!(
+            "The usage record could not be saved, which changes nothing now; the next check cannot compare with this measurement. File: {} (cause: {})",
+            target.requested_path().join(path).display(),
+            error.message()
+        )),
+    })
+}
+
+fn usage_history_bytes(snapshots: &[UsageSnapshot]) -> Result<Vec<u8>, AdapterError> {
     if snapshots.is_empty() {
         return Err(AdapterError::Internal(
             "normalized usage observation must contain at least one selected window".to_owned(),
@@ -2576,7 +2634,7 @@ fn publish_usage_history(
             "canonical usage history exceeds the runtime record bound".to_owned(),
         ));
     }
-    target.publish_runtime(path, expected, &bytes)
+    Ok(bytes)
 }
 
 fn authorization_binding(
@@ -2782,6 +2840,8 @@ fn resume_inner(
     }
     let mut usage_failure = None;
     let mut unmeasured_notice = None;
+    let mut unsaved_permit = None;
+    let mut unsaved_history = None;
     let mut usage_evidence = None;
     let mut usage_next_action = None;
     let (briefs, usage_monitor) = 'dispatch: {
@@ -2967,9 +3027,13 @@ fn resume_inner(
                 if let (Some(snapshot), Some((path, expected, _, _))) =
                     (preflight.snapshot(), history.as_ref())
                 {
-                    if publish_usage_history(&target, path, expected, &snapshot.core_snapshots())? {
-                        runtime_changed_paths.push(portable_relative_path(path));
-                    }
+                    unsaved_history = keep_usage_history(
+                        &target,
+                        path,
+                        expected,
+                        &snapshot.core_snapshots(),
+                        runtime_changed_paths,
+                    )?;
                 }
                 let evidence_digest = preflight
                     .result
@@ -3035,6 +3099,7 @@ fn resume_inner(
                 )? {
                     runtime_changed_paths.push(portable_relative_path(&authorization_path));
                 }
+                unsaved_permit = authorization.unsaved_warning();
                 unmeasured_notice = authorization.unmeasured_notice();
                 break 'dispatch (
                     vec![brief],
@@ -3096,14 +3161,13 @@ fn resume_inner(
                     let observation = authorized.observation;
                     let evidence = observation.evidence;
                     let brief = authorized.value?;
-                    if publish_usage_history(
+                    unsaved_history = keep_usage_history(
                         &target,
                         &history_path,
                         &history_snapshot,
                         &observation.snapshots,
-                    )? {
-                        runtime_changed_paths.push(portable_relative_path(&history_path));
-                    }
+                        runtime_changed_paths,
+                    )?;
                     if issue_dispatch_authorization(
                         &target,
                         &authorization_path,
@@ -3118,6 +3182,7 @@ fn resume_inner(
                     )? {
                         runtime_changed_paths.push(portable_relative_path(&authorization_path));
                     }
+                    unsaved_permit = authorization.unsaved_warning();
                     let briefs = vec![brief];
                     let data = json!({
                         "dispatch_intent": "automatic",
@@ -3142,14 +3207,13 @@ fn resume_inner(
                 }
                 Err(error) => {
                     if let Some(observation) = automatic_observation(&error) {
-                        if publish_usage_history(
+                        unsaved_history = keep_usage_history(
                             &target,
                             &history_path,
                             &history_snapshot,
                             &observation.snapshots,
-                        )? {
-                            runtime_changed_paths.push(portable_relative_path(&history_path));
-                        }
+                            runtime_changed_paths,
+                        )?;
                     }
                     let failure = resume_usage_failure(error);
                     let data = json!({
@@ -3233,6 +3297,14 @@ fn resume_inner(
         )
     };
     let mut data = data;
+    let mut message = message;
+    if let Some(line) = unsaved_history {
+        data["usage_history_warning"] = json!(line);
+        message = format!("{message}\n{line}");
+    }
+    if let Some(line) = unsaved_permit {
+        crate::usage_control::warn_unsaved(&mut message, &mut data, &line);
+    }
     let message = match unmeasured_notice {
         Some(line) => {
             data["unmeasured_notice"] = json!(line);
@@ -4207,9 +4279,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_switched_off_session_preserves_one_shot_authorization_without_sensors() {
-        let (_temp, target, capability) = setup_run();
+    /// An automatic resume of a session whose usage monitor the user switched off.
+    fn switched_off_resume() -> (TempDir, ResumeArguments) {
+        let (temp, target, capability) = setup_run();
         write_usage_config(&target, false, false);
         let session_digest = sha256_digest(b"codex\0fixture-session");
         let control_path = target
@@ -4249,7 +4321,29 @@ mod tests {
             role_id: Some("reviewer".to_owned()),
             threshold: None,
         };
+        (temp, arguments)
+    }
 
+    /// OV170-368: `hive run resume` goes on when its usage permit cannot be written, and says so.
+    #[test]
+    fn a_resume_goes_on_when_its_usage_permit_cannot_be_written() {
+        let (_temp, arguments) = switched_off_resume();
+        let folder = arguments.target.join(".hive/runtime/usage-permits");
+        let Some(_refused) =
+            crate::usage_control::Refused::new(folder, crate::usage_control::NO_NEW_FILE)
+        else {
+            return;
+        };
+        let resumed = resume(&arguments).expect("resume");
+        assert_eq!(resumed.status, "success", "{}", resumed.message);
+        let data = resumed.data.expect("resume data");
+        assert_eq!(data["warning_code"], "hive.usage-permit-unsaved");
+        assert_eq!(data["dispatch_briefs"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn a_switched_off_session_preserves_one_shot_authorization_without_sensors() {
+        let (_temp, arguments) = switched_off_resume();
         let first = resume(&arguments).expect("disabled monitor should bypass sensor dispatch");
         assert_eq!(first.status, "success");
         let first_data = first.data.expect("resume data");
@@ -4323,6 +4417,20 @@ mod tests {
             &windows
         )
         .expect("idempotent"));
+        // OV170-368: a record that cannot be written is a warning, not an error.
+        let folder = target.join(path.parent().expect("history folder"));
+        if let Some(_refused) =
+            crate::usage_control::Refused::new(folder, crate::usage_control::NO_NEW_FILE)
+        {
+            let before = pinned.snapshot(&path).expect("snapshot");
+            let mut changed = Vec::new();
+            let warning =
+                super::keep_usage_history(&pinned, &path, &before, &windows[..1], &mut changed)
+                    .expect("no error")
+                    .expect("a warning");
+            assert!(warning.contains("usage-history"), "{warning}");
+            assert_eq!(changed.len(), 0);
+        }
     }
 
     #[test]

@@ -84,7 +84,9 @@ hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --ta
 ```
 
 `hive.usage-automatic-authorized` gives a one-use permit valid 60 seconds; spend it with
-`consume` right before the start. Any other code starts nothing: report it.
+`consume` right before the start. Any other code starts nothing: report it. With
+`data.warning_code` `hive.usage-permit-unsaved` the permit could not be written: relay the warning
+and start the work once. If `data.permit` is null, skip `consume`.
 Without a measurement the permit carries `report_label` "usage unconfirmed": the work goes on and
 every report of it shows the label. A permit never covers
 another session, process, kind or work ID, a second start, or a changed policy. A typed

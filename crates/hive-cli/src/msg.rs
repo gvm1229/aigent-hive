@@ -245,6 +245,8 @@ struct Context {
     usage_session: Option<UsageSession>,
     /// The one notice for a step queued where usage cannot be measured (OV170-246).
     unmeasured_notice: std::cell::RefCell<Option<String>>,
+    /// The warning that the usage permit of a queued step could not be written (OV170-368).
+    unsaved_permit: std::cell::RefCell<Option<String>>,
 }
 
 /// `--session-id` and `--process-id` of the host session that advances a flow.
@@ -306,6 +308,7 @@ impl Context {
             user_root: Path::new(required(options, "--user-root")?).to_path_buf(),
             usage_session: UsageSession::parse(options)?,
             unmeasured_notice: std::cell::RefCell::default(),
+            unsaved_permit: std::cell::RefCell::default(),
         })
     }
 

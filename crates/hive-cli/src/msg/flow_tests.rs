@@ -576,12 +576,8 @@ fn msg_flow_status_uses_recorded_profiles_and_refuses_gemini_reviewers() {
     assert_eq!(g.messages(), 0);
 }
 
-/// OV170-172, design row "`hive msg` 흐름의 다음 단계 대기열": in a Hive project with usage
-/// protection, creating a step is automatic work (kind `lane`). Without a host session, or with
-/// a value past the line, nothing is queued; a healthy session queues the step and spends one
-/// permit.
-#[test]
-fn msg_flow_steps_pass_the_automatic_usage_check() {
+/// A Hive project whose usage monitor is on.
+fn monitored() -> Fixture {
     let f = fixture();
     std::fs::create_dir_all(f.target.join(".hive/config")).unwrap();
     std::fs::write(
@@ -594,6 +590,35 @@ fn msg_flow_steps_pass_the_automatic_usage_check() {
         .unwrap()
         .replace("  enabled: false\n", "  enabled: true\n");
     std::fs::write(&setup, text).unwrap();
+    f
+}
+
+/// OV170-368: a usage permit that cannot be written queues the step with a warning.
+#[test]
+fn a_step_is_queued_when_its_usage_permit_cannot_be_written() {
+    let f = monitored();
+    let Some(_refused) = crate::usage_control::Refused::new(
+        f.target.join(".hive/runtime/usage-permits"),
+        crate::usage_control::NO_NEW_FILE,
+    ) else {
+        return;
+    };
+    let session = crate::usage_control::TEST_SESSION;
+    let started = f.start(&["--session-id", session, "--process-id", "1"]);
+    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
+    let warning = &started["data"]["warning_code"];
+    assert_eq!(warning, "hive.usage-permit-unsaved", "{started}");
+    assert_eq!(f.messages(), 1);
+}
+
+/// OV170-172, design row "`hive msg` 흐름의 다음 단계 대기열": in a Hive project with usage
+/// protection, creating a step is automatic work (kind `lane`). Without a host session, or with
+/// a value past the line, nothing is queued; a healthy session queues the step and spends one
+/// permit.
+#[test]
+fn msg_flow_steps_pass_the_automatic_usage_check() {
+    let f = monitored();
+    let setup = f.home.join(".hive/config/user-setup.yml");
     let session = crate::usage_control::TEST_SESSION;
     let unbound = f.start(&[]);
     assert_eq!(
