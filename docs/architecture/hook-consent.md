@@ -278,7 +278,7 @@ Hook 금지 기능:
 - `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, `hive knowledge rule-reminder --host antigravity --stdin-json`, 위 자동 인계 훅
 - `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (`invocationNum == 0`에만 조회)
 - `PreToolUse`: `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command` 대상 `hive workspace hook pre-tool --host antigravity --stdin-json`, `ask_question` 대상 `hive knowledge rule-reminder --host antigravity --stdin-json`, `*` 대상 `hive usage monitor hook --host antigravity --event PreToolUse --stdin-json`
-- `OV170-028` 준수: Antigravity용 `Stop` 재호출·계속 훅과 제3자 자동 실행 훅 추가 금지. 모든 `PreToolUse` 파일·실행 검사는 통과 시에도 `"allow"` 대신 `"ask"`를 반환해 호스트 기본 권한 확인을 유지(`ask_question` 규칙 상기만 `"allow"` 반환)
+- `OV170-028` 준수: Antigravity용 `Stop` 재호출·계속 훅과 제3자 자동 실행 훅 추가 금지. 모든 `PreToolUse` 파일·실행 검사는 통과 시 `decision` 없이 답해 호스트 기본 권한 확인에 맡김(OV170-376). `"ask"`는 호출마다 허락 창을 띄우고, `"auto_approve"`는 허락을 건너뛰므로 둘 다 사용 금지(`ask_question` 규칙 상기만 `"allow"` 반환)
 
 Wiki-enabled turn의 agent-reviewed memory gate: hook capability가 아닌 final response 전
 Skill·CLI 계약. Current authorized task와 reviewed artifact의 bounded semantic claim만

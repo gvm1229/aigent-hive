@@ -77,19 +77,37 @@ class NativePolicyProtocolTests(Phase1CliTestCase):
                     self.assert_denied(host, self.invoke_native(host, self.payload(host, protected)))
                 for path in ("src/application.rs", ".claude/user-owned-note.md"):
                     normal = self.invoke_native(host, self.payload(host, path))
-                    if host == "antigravity":
-                        self.assertEqual(normal["decision"], "ask")
-                        self.assertNotIn("permissionOverrides", normal)
-                    else:
-                        self.assertEqual(normal, {})
+                    self.assertEqual(normal, {})
         for protected in (".hive/config/harness.toml", ".hive/directives/00-editing-discipline.md"):
             cli_payload = {"workspacePaths": [str(self.target)], "toolCall": {
                 "name": "write_file", "args": {"Path": protected, "CodeContent": "PRIVATE-SENTINEL"}}}
             self.assert_denied("antigravity", self.invoke_native("antigravity", cli_payload))
         normal_cli = {"workspacePaths": [str(self.target)], "toolCall": {
             "name": "edit_file", "args": {"Path": "src/application.rs"}}}
-        self.assertEqual(self.invoke_native("antigravity", normal_cli)["decision"], "ask")
+        self.assertEqual(self.invoke_native("antigravity", normal_cli), {})
         self.assertEqual(snapshot_tree(self.target), before)
+
+    def test_shipped_antigravity_hooks_open_no_permission_prompt(self):
+        """OV170-376: `ask` prompts for every call; a missing decision keeps the host's own checks."""
+        hooks = json.loads((REPOSITORY_ROOT / "harness/plugins/aigent-hive/hooks.json").read_text(
+            encoding="utf-8"))["aigent-hive"]["PreToolUse"]
+        commands = [hook["command"] for entry in hooks if entry["matcher"] != "ask_question"
+                    for hook in entry["hooks"]]
+        self.assertEqual(len(commands), 2)
+        home = self.work_root / "hook-home"
+        home.mkdir()
+        isolated = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+        payload = {"conversationId": "conv-1", "workspacePaths": [str(self.target)], "toolCall": {
+            "name": "run_command", "args": {"CommandLine": "hive update --check --output json"}}}
+        for command in commands:
+            for switch in ({}, {"HIVE_WORKSPACE_GUARD": "off", "HIVE_USAGE_MONITOR_HOOK": "off"}):
+                with self.subTest(command=command, switch=switch):
+                    process = subprocess.run(
+                        [str(self.hive_binary), *command.split()[1:]], input=json.dumps(payload),
+                        capture_output=True, text=True, encoding="utf-8", timeout=15,
+                        env={**isolated, **switch})
+                    self.assertEqual(process.returncode, 0, process.stderr)
+                    self.assertEqual(json.loads(process.stdout), {})
 
     def test_malformed_and_oversized_input_cannot_be_reported_as_allow(self):
         for host in ("codex", "claude", "antigravity"):
@@ -121,7 +139,7 @@ class NativePolicyProtocolTests(Phase1CliTestCase):
             self.assertNotIn("permissionDecision", json.dumps(context))
         self.assertEqual(self.invoke_native("antigravity", {"invocationNum": 1}, "PreInvocation"), {})
         allowed = self.invoke_native("antigravity", self.payload("antigravity", "ordinary.txt"))
-        self.assertEqual(allowed["decision"], "ask")
+        self.assertEqual(allowed, {})
         self.assertEqual(snapshot_tree(self.target), before)
 
 
@@ -317,11 +335,7 @@ class NativePolicyConfigurationTests(Phase1CliTestCase):
                     self.assertEqual(process.returncode, 0, process.stderr)
                     response = json.loads(process.stdout)
                     if path == "ordinary.txt":
-                        if host == "antigravity":
-                            self.assertEqual(response["decision"], "ask")
-                            self.assertNotIn("permissionOverrides", response)
-                        else:
-                            self.assertEqual(response, {})
+                        self.assertEqual(response, {})
                     else:
                         NativePolicyProtocolTests.assert_denied(self, host, response)
         self.assertEqual(snapshot_tree(self.target), before)

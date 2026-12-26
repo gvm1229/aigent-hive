@@ -46,13 +46,7 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
     };
     if std::env::var(OFF_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off")) {
         if options.host == WorkspaceHookHost::Antigravity {
-            let pass = match event.as_str() {
-                "pre-tool" => {
-                    json!({"decision":"ask","reason":"Hive session workspace guard disabled"})
-                }
-                _ => json!({}),
-            };
-            println!("{pass}");
+            println!("{{}}");
         }
         return ExitCode::SUCCESS;
     }
@@ -108,10 +102,10 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
             antigravity_session_start(&input, &options.user_root, &today)
                 .unwrap_or_else(|| json!({})),
         ),
+        // A passed check answers nothing: `ask` would open a permission prompt for every call,
+        // and a missing `decision` goes on to the host's own permission checks (OV170-376).
         (WorkspaceHookHost::Antigravity, "pre-tool") => Some(
-            antigravity_pre_tool(&input, &options.user_root, &today).unwrap_or_else(|| {
-                json!({"decision":"ask","reason":"Hive session workspace check passed; host permission review still applies"})
-            }),
+            antigravity_pre_tool(&input, &options.user_root, &today).unwrap_or_else(|| json!({})),
         ),
         (WorkspaceHookHost::Antigravity, "session-end") => {
             session_end(&input, &options.user_root);

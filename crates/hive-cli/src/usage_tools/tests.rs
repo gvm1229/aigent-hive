@@ -530,6 +530,38 @@ fn um_1_direct_requests_and_tool_use_are_never_blocked() {
     }
 }
 
+/// OV170-376: `ask` makes Antigravity open a permission prompt for every tool call, and the
+/// reason of that prompt was English for a Korean user. Hive leaves the decision to the host.
+#[test]
+fn antigravity_tool_calls_open_no_hive_permission_prompt() {
+    for (language, words) in [("ko", "Hive 사용량 자동 조절"), ("en", "Hive auto pacing")] {
+        let root = all_hosts();
+        let setup = root.path().join(".hive/config/user-setup.yml");
+        let text = fs::read_to_string(&setup).unwrap();
+        fs::write(
+            &setup,
+            text.replace(
+                "interface_language: en",
+                &format!("interface_language: {language}"),
+            ),
+        )
+        .unwrap();
+        let call = tool_call("run_command");
+        let quiet = decide(Event::AntigravityPreToolUse, &call, root.path(), NOW);
+        assert_eq!(quiet, json!({}), "{language}");
+        store(
+            root.path(),
+            &ToolReading::new("antigravity", "test", NOW)
+                .with_limit(Limit::FiveHour, 3.0, NOW + 3_600)
+                .with_limit(Limit::Weekly, 3.0, NOW + 86_400),
+        );
+        let low = decide(Event::AntigravityPreToolUse, &call, root.path(), NOW);
+        assert!(low.get("decision").is_none(), "{low}");
+        assert!(low.get("permissionOverrides").is_none(), "{low}");
+        assert!(low["reason"].as_str().unwrap().contains(words), "{low}");
+    }
+}
+
 /// UM-2 at the hook: at or below a floor only a call that starts a subagent or a session is
 /// denied. The denial is for that one call; it never ends the turn.
 #[test]
@@ -585,7 +617,7 @@ fn um_3_an_unusable_measurement_blocks_nothing_and_sends_nothing() {
         }
         for (event, tool) in DIRECT {
             let answer = decide(event, &tool_call(tool), root.path(), NOW);
-            assert_eq!(answer, event.pass(), "{stored:?} {event:?}");
+            assert_eq!(answer, Event::pass(), "{stored:?} {event:?}");
         }
         for tool in super::hook::CLAUDE_SUBAGENT_TOOLS {
             let answer = decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW);

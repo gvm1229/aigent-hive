@@ -77,19 +77,15 @@ impl Event {
             Self::ClaudePreToolUse | Self::ClaudeUserPromptSubmit => {
                 json!({"systemMessage": line})
             }
-            Self::AntigravityPreToolUse => json!({"decision": "ask", "reason": line}),
+            // No `decision`: `ask` would open a permission prompt for every tool call (OV170-376).
+            Self::AntigravityPreToolUse => json!({"reason": line}),
         }
     }
 
-    /// The host's answer that changes nothing.
-    pub(super) fn pass(self) -> Value {
-        match self {
-            // Antigravity requires a decision; `ask` keeps its own permission review.
-            Self::AntigravityPreToolUse => {
-                json!({"decision":"ask","reason":"Hive usage monitor: no usage notice"})
-            }
-            _ => json!({}),
-        }
+    /// The host's answer that changes nothing. Antigravity reads a missing `decision` as "go on
+    /// to the normal permission checks", which approves nothing (OV170-376).
+    pub(super) fn pass() -> Value {
+        json!({})
     }
 }
 
@@ -243,7 +239,7 @@ fn subagent(
             session,
             now,
         ) {
-            return event.pass();
+            return Event::pass();
         }
     }
     let view = AutoView::from_preferences(&config.usage_monitor, tool.as_str(), None, None);
@@ -254,16 +250,13 @@ fn subagent(
                 let (limit, used_up) = held_limit(block);
                 !choices.lets_start(limit, used_up, now)
             })
-            .map_or_else(
-                || event.pass(),
-                |block| {
-                    let next = input["session_id"].as_str().map_or_else(String::new, |id| {
-                        session_choice::next_step(tool.as_str(), id, held_limit(&block).1, korean)
-                    });
-                    deny(format!("{}. {next}", held_reason(tool, &block, korean)).trim())
-                },
-            ),
-        None if !choices.advice => event.pass(),
+            .map_or_else(Event::pass, |block| {
+                let next = input["session_id"].as_str().map_or_else(String::new, |id| {
+                    session_choice::next_step(tool.as_str(), id, held_limit(&block).1, korean)
+                });
+                deny(format!("{}. {next}", held_reason(tool, &block, korean)).trim())
+            }),
+        None if !choices.advice => Event::pass(),
         None => unknown_notice(event, korean),
     }
 }
@@ -417,11 +410,11 @@ fn usage(
     now: u64,
 ) -> Value {
     let Some(config) = config else {
-        return event.pass();
+        return Event::pass();
     };
     let tool = event.tool();
     if !config.selected_hosts.contains(&tool) || !config.usage_monitor.thresholds_enabled() {
-        return event.pass();
+        return Event::pass();
     }
     // `hive usage session --action disable` turns the check off for that session (OV170-234).
     if let (Some(session), Some(cwd)) = (input["session_id"].as_str(), input["cwd"].as_str()) {
@@ -431,14 +424,14 @@ fn usage(
             tool.as_str(),
             session,
         ) {
-            return event.pass();
+            return Event::pass();
         }
     }
     let stored = with_hook_limits(event, input, reading::read(user_root, tool.as_str()), now);
     let choices = Choices::read(&config, user_root, input["session_id"].as_str(), now);
     if event.starts_subagent(input) {
         if !choices.automatic_limit {
-            return event.pass();
+            return Event::pass();
         }
         return subagent(
             event,
@@ -451,7 +444,7 @@ fn usage(
         );
     }
     if !choices.advice {
-        return event.pass();
+        return Event::pass();
     }
     let limits = effective_limits(&config.usage_monitor, tool);
     match evaluate(&limits, stored.as_ref(), now) {
@@ -461,10 +454,10 @@ fn usage(
                 choices.lets_start(Some(crossing.limit), crossing.remaining_percent <= 0.0, now)
             }) =>
         {
-            event.pass()
+            Event::pass()
         }
         Verdict::Below(crossings) => event.notice(&auto_notice(tool, &crossings, korean(&config))),
-        Verdict::Above | Verdict::Unknown(_) => event.pass(),
+        Verdict::Above | Verdict::Unknown(_) => Event::pass(),
     }
 }
 
@@ -501,7 +494,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     let off = std::env::var(OFF_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off"));
     let answer = match root {
         Some(root) if !off => decide(event, &input, &root, super::now()),
-        _ => event.pass(),
+        _ => Event::pass(),
     };
     println!("{answer}");
     ExitCode::SUCCESS
