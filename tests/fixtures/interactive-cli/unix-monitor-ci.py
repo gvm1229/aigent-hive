@@ -308,7 +308,20 @@ def refusals_speak_the_stored_language(defaults):
     document = work / "refused-answers.json"
     document.write_text(json.dumps(answers), encoding="utf-8")
     setup = ("setup", "--scope", "user", "--answers", str(document), "--user-root", str(refused_root))
-    kept = environment.pop("HOME")
+    # Setup asks the selected host for its state first; the runner has no Claude Code. Only this
+    # check sees the stand-in: an installed app without any plugin.
+    host_bin = work / "refused-bin"
+    host_bin.mkdir()
+    executable(host_bin / "claude", """#!/bin/sh
+case "$*" in
+    --version) echo "2.1.0 (Claude Code)" ;;
+    *" list --json") echo "[]" ;;
+    *) exit 2 ;;
+esac
+""")
+    kept = dict(environment)
+    del environment["HOME"]
+    environment["PATH"] = os.pathsep.join([str(host_bin), environment["PATH"]])
     try:
         previewed = invoke(*setup, "--dry-run")["data"]["monitor_activation"]
         assert previewed["platform_eligible"] is False and previewed["refusal"]["apply"] == "refused", previewed
@@ -327,7 +340,7 @@ def refusals_speak_the_stored_language(defaults):
         assert reason in blocked["message"], blocked
         assert "monitor autostart unavailable" in blocked["data"]["diagnostic"]["message_en"], blocked
     finally:
-        environment["HOME"] = kept
+        environment.update(kept)
     events.append({"refused_in_korean": blocked["message"]})
 
 
