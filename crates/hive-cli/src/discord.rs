@@ -1480,6 +1480,36 @@ mod tests {
         assert!(payload.contains("ask the Hive conversation to continue run `release-verify`"));
     }
 
+    /// Maintainer rule (2026-12-23): held-run, test, mediation and decision messages, with every
+    /// field chosen and no measured value, never speak of a failed measurement.
+    #[test]
+    fn no_message_speaks_of_a_failed_measurement() {
+        use hive_core::decision::{completion_notice_ko, CompletionDetail, CompletionKind};
+        let fields = ["remaining-usage", "project", "measured-at", "resume"].map(str::to_owned);
+        for language in ["ko", "en"] {
+            for left in [None, Some(3.0)] {
+                for test in [true, false] {
+                    let mut held = notification(&fields);
+                    held.interface_language = language;
+                    held.remaining_percent = left;
+                    held.measured_at = 0;
+                    crate::usage_notice::no_measurement_failure(&payload_for(&held, test).content);
+                }
+            }
+        }
+        for kind in [
+            CompletionKind::DecisionAnswered,
+            CompletionKind::DecisionWithdrawn,
+            CompletionKind::MessageAcknowledged,
+            CompletionKind::FlowCompleted,
+        ] {
+            let detail = CompletionDetail::default();
+            crate::usage_notice::no_measurement_failure(&completion_notice_ko(
+                kind, "id", "x", "consumer", &detail,
+            ));
+        }
+    }
+
     /// OV170-373: a run summary pings nobody, styles nothing and adds no line.
     #[test]
     fn hostile_run_text_stays_plain_in_the_notice() {

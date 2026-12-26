@@ -233,6 +233,7 @@ fn decide_queue_survives_restart_and_accepts_one_answer() {
     let notice = &restarted.sent[0];
     assert!(notice.starts_with(hive_core::decision::NOTICE_SEPARATOR));
     assert!(notice.contains("완료 알림 · 결정 응답"));
+    crate::usage_notice::no_measurement_failure(notice);
     assert!(notice.contains("요약: 선택: 보류"));
     assert!(notice.contains("작업: "));
     assert!(notice.contains(&format!(

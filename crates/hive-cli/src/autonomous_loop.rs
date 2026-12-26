@@ -879,11 +879,11 @@ fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String 
             "🔔 You get another notice then",
         ],
         (true, true) => [
-            "🔍 멈춘 한도를 Hive가 재지 못해 자동 재개 없음",
+            "✋ 자동으로 재개하지 않음",
             "👉 사용량이 회복되면 AI 에이전트 세션에서 직접 재개",
         ],
         (true, false) => [
-            "🔍 Hive cannot measure the limit that stopped it, so it will not resume by itself",
+            "✋ It will not resume by itself",
             "👉 Once usage recovers, resume it in the AI agent session",
         ],
     };
@@ -1751,6 +1751,14 @@ mod review_fix_tests {
         assert!(
             pause_notice_text("site", &unknown_reset, false).contains("Usage reset time unknown")
         );
+        for pause in [&timed, &untimed, &unknown_reset] {
+            for korean in [true, false] {
+                crate::usage_notice::no_measurement_failure(&pause_notice_text(
+                    "site", pause, korean,
+                ));
+                crate::usage_notice::no_measurement_failure(&resume_notice_text("site", korean));
+            }
+        }
         let sent = crate::discord::separated(&pause_notice_text("site", &timed, false));
         assert!(sent.starts_with(&format!("{}\n⏸️", crate::discord::MESSAGE_SEPARATOR)));
     }

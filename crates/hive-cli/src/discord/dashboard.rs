@@ -63,9 +63,30 @@ pub(crate) struct AutoSnapshot {
     pub(crate) resets_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) windows: Vec<WindowBar>,
+    /// The state before an unreadable value. Discord says nothing about a failed measurement, so
+    /// the next real value is compared with this one (OV170-373).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_known_state: Option<String>,
 }
 
 impl AutoSnapshot {
+    /// Usage could not be read. Discord never says so (maintainer rule 2026-12-23); the slot
+    /// command, the status command and the session start do.
+    fn unreadable(&self) -> bool {
+        self.severity() == Severity::Stopped && !self.halted
+    }
+
+    /// The severity the reader of the channel knows about.
+    fn known_severity(&self) -> Severity {
+        if self.unreadable() {
+            self.last_known_state
+                .as_deref()
+                .map_or(Severity::Calm, Severity::of_state)
+        } else {
+            self.severity()
+        }
+    }
+
     pub(crate) fn severity(&self) -> Severity {
         if self.halted {
             Severity::Stopped
@@ -201,25 +222,23 @@ fn elapsed(seconds: u64, korean: bool) -> String {
 
 /// What the `auto` reading means for automatic work.
 fn auto_meaning(auto: &AutoSnapshot, korean: bool) -> &'static str {
-    match (auto.severity(), auto.halted, korean) {
-        (Severity::Stopped, true, true) => "정지(하한 또는 소진)",
-        (Severity::Stopped, true, false) => "stopped (floor or exhausted)",
-        (Severity::Stopped, false, true) => "사용량을 읽지 못해 새로 시작하지 않음",
-        (Severity::Stopped, false, false) => "usage unreadable; nothing new starts",
-        (Severity::WaitReset, _, true) => "5시간 한도 초기화 대기",
-        (Severity::WaitReset, _, false) => "waiting for the 5-hour reset",
-        (Severity::DeferLarge, _, true) => "큰 작업 미룸, 작은 작업만 1개씩",
-        (Severity::DeferLarge, _, false) => "large tasks deferred, one small task at a time",
-        (Severity::SmallOnly, _, true) => "작은 작업만",
-        (Severity::SmallOnly, _, false) => "small tasks only",
-        (Severity::Calm, _, true) => "평소대로 진행",
-        (Severity::Calm, _, false) => "working as usual",
+    match (auto.severity(), korean) {
+        (Severity::Stopped, true) => "정지(하한 또는 소진)",
+        (Severity::Stopped, false) => "stopped (floor or exhausted)",
+        (Severity::WaitReset, true) => "5시간 한도 초기화 대기",
+        (Severity::WaitReset, false) => "waiting for the 5-hour reset",
+        (Severity::DeferLarge, true) => "큰 작업 미룸, 작은 작업만 1개씩",
+        (Severity::DeferLarge, false) => "large tasks deferred, one small task at a time",
+        (Severity::SmallOnly, true) => "작은 작업만",
+        (Severity::SmallOnly, false) => "small tasks only",
+        (Severity::Calm, true) => "평소대로 진행",
+        (Severity::Calm, false) => "working as usual",
     }
 }
 
-/// The usage group, or nothing before the first reading.
+/// The usage group, or nothing before the first reading and while usage cannot be read.
 fn usage_lines(auto: Option<&AutoSnapshot>, korean: bool) -> Vec<String> {
-    let Some(auto) = auto else {
+    let Some(auto) = auto.filter(|auto| !auto.unreadable()) else {
         return Vec::new();
     };
     let mut lines = vec![format!(
@@ -414,16 +433,10 @@ pub(crate) fn content(view: &View, state: &DashboardState, now: u64) -> String {
 }
 
 /// The ringing notice for a worse `auto` state (design "알림 문구"). Halts are OV170-111's.
-/// A known reset is the large heading, in the reader's own time zone.
-pub(crate) fn notice(auto: &AutoSnapshot, korean: bool) -> String {
-    let severity = auto.severity();
-    let cause = plain(&auto.reason_code, 80);
-    let cause = if korean {
-        format!("🔍 원인  {cause}")
-    } else {
-        format!("🔍 Cause  {cause}")
-    };
-    let (title, facts, reset) = match (severity, korean) {
+/// A known reset is the large heading, in the reader's own time zone. `None` for a state this
+/// channel says nothing about: calm, a halt, or usage that could not be read.
+pub(crate) fn notice(auto: &AutoSnapshot, korean: bool) -> Option<String> {
+    let (title, facts, reset) = match (auto.severity(), korean) {
         (Severity::DeferLarge, true) => (
             "🟠 **주간 한도가 빠듯함**",
             vec!["🐢 큰 작업은 미루고 작은 작업만 1개씩 진행"],
@@ -460,39 +473,19 @@ pub(crate) fn notice(auto: &AutoSnapshot, korean: bool) -> String {
             vec!["🐢 The reset is far off, so only small tasks run"],
             "Reset",
         ),
-        (_, true) => (
-            "⚪ **사용량을 읽지 못함**",
-            vec![
-                cause.as_str(),
-                "🤖 자동 작업은 새로 시작하지 않음",
-                "▶️ 직접 시키는 일은 계속 가능",
-            ],
-            "",
-        ),
-        (_, false) => (
-            "⚪ **Usage could not be read**",
-            vec![
-                cause.as_str(),
-                "🤖 No new automatic work starts",
-                "▶️ Work you ask for directly continues",
-            ],
-            "",
-        ),
+        (Severity::Calm | Severity::Stopped, _) => return None,
     };
-    let reset = auto
-        .resets_at
-        .filter(|_| !reset.is_empty())
-        .map_or_else(Vec::new, |at| {
-            vec![
-                format!("🔄 {reset}  <t:{at}:R>"),
-                format!("# ⏰ <t:{at}:F>"),
-            ]
-        });
-    crate::usage_notice::groups(&[
+    let reset = auto.resets_at.map_or_else(Vec::new, |at| {
+        vec![
+            format!("🔄 {reset}  <t:{at}:R>"),
+            format!("# ⏰ <t:{at}:F>"),
+        ]
+    });
+    Some(crate::usage_notice::groups(&[
         vec![title.to_owned()],
         facts.into_iter().map(str::to_owned).collect(),
         reset,
-    ])
+    ]))
 }
 
 fn bot_failure(error: BotError) -> String {
@@ -570,8 +563,8 @@ where
             return report;
         }
     };
-    if let Some(auto) = &ring {
-        match bot.create_message(channel, &notice(auto, view.korean)) {
+    if let Some(text) = ring.and_then(|auto| notice(&auto, view.korean)) {
+        match bot.create_message(channel, &text) {
             Ok(_) => report.notified = true,
             Err(error) => report.warnings.push(format!(
                 "dashboard worsening notice failed: {}",
@@ -619,10 +612,22 @@ fn take_auto(state: &mut DashboardState, trigger: &Trigger) -> (bool, Option<Aut
     let before = state
         .auto
         .as_ref()
-        .map_or(Severity::Calm, AutoSnapshot::severity);
-    state.auto = Some(auto.clone());
+        .map_or(Severity::Calm, AutoSnapshot::known_severity);
+    let last_known_state = state.auto.as_ref().and_then(|old| {
+        if old.unreadable() {
+            old.last_known_state.clone()
+        } else {
+            Some(old.state.clone())
+        }
+    });
+    state.auto = Some(AutoSnapshot {
+        last_known_state: last_known_state.filter(|_| auto.unreadable()),
+        ..auto.clone()
+    });
     if auto.halted {
         (true, None)
+    } else if auto.unreadable() {
+        (trigger.immediate, None)
     } else if auto.severity() > before {
         (trigger.immediate, Some(auto.clone()))
     } else {

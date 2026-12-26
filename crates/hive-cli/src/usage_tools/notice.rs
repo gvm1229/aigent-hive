@@ -257,6 +257,10 @@ pub(super) fn messages(
                     remaining_percent: current.remaining_percent,
                     floor: floors.floor(limit),
                     resets_at,
+                    pool: value
+                        .pools
+                        .get(limit.as_str())
+                        .and_then(|pool| text::pool_name(pool, korean)),
                 })
             })
             .collect::<Vec<_>>();

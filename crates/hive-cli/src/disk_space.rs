@@ -301,6 +301,9 @@ mod tests {
             "the drive at D\\:/ has 9 bytes free of 100 (9%), below the 10% floor of 10 bytes";
         assert_eq!(floor_text(reason, true), format!("💾 **디스크 여유 공간 부족**\n\n📉 여유 공간이 전체의 10%보다 적음\n🤖 새 자동 작업은 시작하지 않음\n▶️ 실행 중인 작업과 직접 요청한 작업은 계속 진행\n\n🧹 정리  `hive storage` · `hive prune --dry-run`\n\n🔍 자세히\n{numbers}"));
         assert_eq!(floor_text(reason, false), format!("💾 **Low disk space**\n\n📉 Free space is below 10% of the drive\n🤖 No new automatic work starts\n▶️ Running work and work you ask for go on\n\n🧹 Free space  `hive storage` · `hive prune --dry-run`\n\n🔍 Details\n{numbers}"));
+        for korean in [true, false] {
+            crate::usage_notice::no_measurement_failure(&floor_text(reason, korean));
+        }
         // The real reason still has the clause the notice cuts at.
         let measured = Measured {
             path: "/x".into(),

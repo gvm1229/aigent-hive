@@ -88,6 +88,7 @@ fn auto(state: &str) -> AutoSnapshot {
             remaining_percent: 42.0,
             resets_at: 1_900_000_000,
         }],
+        last_known_state: None,
     }
 }
 
@@ -652,13 +653,56 @@ fn a_reading_adds_its_usage_group_and_worsening_notices_have_exact_words() {
             format!("🟡 **5시간 한도 부족**\n\n🐢 초기화까지 멀어 작은 작업만 진행\n\n🔄 초기화  {reset}"),
             format!("🟡 **The 5-hour limit is low**\n\n🐢 The reset is far off, so only small tasks run\n\n🔄 Reset  {reset}"),
         ),
-        (
-            "unknown",
-            "⚪ **사용량을 읽지 못함**\n\n🔍 원인  hive.usage-auto-unknown\n🤖 자동 작업은 새로 시작하지 않음\n▶️ 직접 시키는 일은 계속 가능".to_owned(),
-            "⚪ **Usage could not be read**\n\n🔍 Cause  hive.usage-auto-unknown\n🤖 No new automatic work starts\n▶️ Work you ask for directly continues".to_owned(),
-        ),
     ] {
-        assert_eq!(notice(&auto(name), true), ko);
-        assert_eq!(notice(&auto(name), false), en);
+        assert_eq!(notice(&auto(name), true), Some(ko));
+        assert_eq!(notice(&auto(name), false), Some(en));
+    }
+}
+
+/// Maintainer rule (2026-12-23): a failed measurement never reaches Discord. The board shows no
+/// line for it and rings nothing, and a real worsening after it still rings once.
+#[test]
+fn unreadable_usage_never_reaches_discord_and_hides_no_later_worsening() {
+    let mut bot = FakeBot::default();
+    let mut state = DashboardState::default();
+    let mut unread = auto("unknown");
+    unread.windows.clear();
+    let steps = [
+        ("normal", 0),
+        ("unknown", 0),
+        ("unknown", 0),
+        ("wait-reset", 1),
+        ("unknown", 0),
+        // The same state as before the failed reading is no news.
+        ("wait-reset", 0),
+    ];
+    for (now, (name, rings)) in (1000_u64..).step_by(100).zip(steps) {
+        let reading = if name == "unknown" {
+            unread.clone()
+        } else {
+            auto(name)
+        };
+        let report = run(
+            &mut bot,
+            &mut state,
+            &settings(),
+            &trigger(Some(reading)),
+            &view(1),
+            now,
+        );
+        assert_eq!(report.notified, rings == 1, "{name} at {now}");
+        // The local record still knows the state and its cause.
+        assert_eq!(state.auto.as_ref().unwrap().state, name);
+    }
+    for text in contents(&bot) {
+        crate::usage_notice::no_measurement_failure(text);
+    }
+    let unread_boards = contents(&bot)
+        .iter()
+        .filter(|text| !text.contains("🚦") && text.contains("👷"))
+        .count();
+    assert_eq!(unread_boards, 3);
+    for korean in [true, false] {
+        assert_eq!(notice(&unread, korean), None);
     }
 }

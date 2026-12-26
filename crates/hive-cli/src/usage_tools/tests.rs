@@ -632,6 +632,28 @@ fn antigravity_quota_pools_become_the_two_limits() {
     let stored = reading::from_antigravity_quota(&quota, NOW).unwrap();
     let left = |limit| stored.limit(limit).unwrap().remaining_percent.round();
     assert_eq!((left(Limit::Weekly), left(Limit::FiveHour)), (10.0, 90.0));
+    assert_eq!(
+        serde_json::to_value(&stored.pools).unwrap(),
+        json!({"weekly": "gemini", "five-hour": "3p"})
+    );
+    // The name follows the pool with the least left, whatever the order of the buckets.
+    let both: std::collections::BTreeMap<String, Value> = serde_json::from_value(json!({
+        "3p-weekly": {"remaining_fraction": 0.5, "reset_time": "2033-05-20T03:33:20Z"},
+        "gemini-weekly": {"remaining_fraction": 0.7, "reset_time": "2033-05-20T03:33:20Z"},
+        "3p-5h": {"remaining_fraction": 0.8, "reset_time": "2033-05-20T03:33:20Z"},
+        "gemini-5h": {"remaining_fraction": 0.2, "reset_time": "2033-05-20T03:33:20Z"},
+    }))
+    .unwrap();
+    let stored = reading::from_antigravity_quota(&both, NOW).unwrap();
+    assert_eq!(
+        serde_json::to_value(&stored.pools).unwrap(),
+        json!({"weekly": "3p", "five-hour": "gemini"})
+    );
+    // A stored value without pool names, from an earlier version, still reads.
+    let mut old = serde_json::to_value(&stored).unwrap();
+    old.as_object_mut().unwrap().remove("pools");
+    let old: ToolReading = serde_json::from_value(old).unwrap();
+    assert!(old.pools.is_empty());
 }
 
 /// OV170-234 (maintainer decision D2): usage unknown never stops automatic work. No reading,
@@ -1676,11 +1698,14 @@ fn the_picked_alert_shape_is_sent_with_both_limits() {
     )
     .unwrap();
     let (five, week) = (NOW + 5 * 3_600 - 60, NOW + 7 * 86_400);
-    let value = ToolReading::new("antigravity", "antigravity-statusline", NOW)
+    let mut value = ToolReading::new("antigravity", "antigravity-statusline", NOW)
         .with_limit(Limit::FiveHour, 95.4, five)
         .with_limit(Limit::Weekly, 98.4, week);
+    value.pools = [("five-hour", "gemini"), ("weekly", "3p")]
+        .map(|(limit, pool)| (limit.to_owned(), pool.to_owned()))
+        .into();
     assert_eq!(
         arrives(root.path(), &value, NOW),
-        [format!("⚠️ **Antigravity 사용량 알림**\n\n⏱️ 5시간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 95.4%\n📅 주간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 98.4%\n🎯 기준  99%\n\n🔄 5시간 초기화  <t:{five}:F> (<t:{five}:R>)\n🔄 주간 초기화  <t:{week}:F> (<t:{week}:R>)\n\n💡 작은 작업부터 추천\n▶️ 시키신 일은 계속 진행")]
+        [format!("⚠️ **Antigravity 사용량 알림**\n\n⏱️ 5시간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 95.4% · Gemini 모델\n📅 주간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 98.4% · 타사 모델\n🎯 기준  99%\n\n🔄 5시간 초기화  <t:{five}:F> (<t:{five}:R>)\n🔄 주간 초기화  <t:{week}:F> (<t:{week}:R>)\n\n💡 작은 작업부터 추천\n▶️ 시키신 일은 계속 진행")]
     );
 }

@@ -17,6 +17,8 @@ pub(crate) struct Shown {
     pub floor: Option<u8>,
     /// Unix seconds of the reset; `None` when the source does not say.
     pub resets_at: Option<u64>,
+    /// The model pool this value belongs to: the one with the least left (Antigravity).
+    pub pool: Option<&'static str>,
 }
 
 impl Shown {
@@ -42,6 +44,17 @@ pub(crate) fn host_name(host: &str) -> &str {
         "antigravity" => "Antigravity",
         other => other,
     }
+}
+
+/// The model pool of an Antigravity limit; a pool Hive does not know has no name to show.
+pub(crate) fn pool_name(pool: &str, korean: bool) -> Option<&'static str> {
+    Some(match (pool, korean) {
+        ("gemini", true) => "Gemini 모델",
+        ("gemini", false) => "Gemini models",
+        ("3p", true) => "타사 모델",
+        ("3p", false) => "third-party models",
+        _ => return None,
+    })
 }
 
 /// The localized name of a known window; `None` for any other.
@@ -190,7 +203,13 @@ pub(crate) fn floor(
 ) -> String {
     let mut usage = limits
         .iter()
-        .map(|limit| usage_line(limit.window, limit.remaining_percent, korean))
+        .map(|limit| {
+            // Behind the number, so a narrow screen wraps the name and never the bar.
+            let line = usage_line(limit.window, limit.remaining_percent, korean);
+            limit
+                .pool
+                .map_or(line.clone(), |pool| format!("{line} · {pool}"))
+        })
         .collect::<Vec<_>>();
     usage.extend(floor_line(limits, korean));
     if let Some(at) = measured_at {
@@ -264,6 +283,31 @@ pub(crate) fn reset_time_passed(host: &str, windows: &[&str], korean: bool) -> S
     }
 }
 
+/// Fails when a Discord text speaks of a failed or missing measurement (maintainer rule
+/// 2026-12-23). An account without any limit is no failure, so its exception notice may say so.
+#[cfg(test)]
+pub(crate) fn no_measurement_failure(text: &str) {
+    let lower = text.to_lowercase();
+    for words in [
+        "읽지 못",
+        "재지 못",
+        "잴 수 없",
+        "측정 없",
+        "측정 실패",
+        "측정값 없",
+        "측정 불가",
+        "읽을 수 없",
+        "could not be read",
+        "cannot measure",
+        "not measured",
+        "unreadable",
+        "unavailable",
+        "measurement failed",
+    ] {
+        assert!(!lower.contains(words), "{words}: {text}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +325,7 @@ mod tests {
             remaining_percent,
             floor: Some(20),
             resets_at: Some(AT),
+            pool: None,
         }
     }
 
@@ -303,6 +348,7 @@ mod tests {
         ] {
             assert!(!text.contains(word), "{word} in {text}");
         }
+        no_measurement_failure(text);
         assert!(!text.contains("\n\n\n"), "{text}");
         assert!(
             text.lines().all(|line| line.chars().count() <= 60),
@@ -398,6 +444,26 @@ mod tests {
             None,
         );
         assert!(one.contains("\n🎯 Floor  5-hour 20%\n"), "{one}");
+    }
+
+    #[test]
+    fn a_model_pool_is_named_on_its_own_limit_line() {
+        let mut five = shown("five-hour", 18.0);
+        five.pool = pool_name("gemini", true);
+        let mut week = shown("weekly", 60.0);
+        week.pool = pool_name("3p", true);
+        let ko = floor("antigravity", &[five, week], None, true, None);
+        assert!(ko.contains("\n⏱️ 5시간  🟥⬜⬜⬜⬜⬜⬜⬜⬜⬜ 18% · Gemini 모델\n📅 주간  🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜ 60% · 타사 모델\n"), "{ko}");
+        plain(&ko);
+        five.pool = pool_name("gemini", false);
+        week.pool = pool_name("3p", false);
+        let en = floor("antigravity", &[five, week], None, false, None);
+        assert!(
+            en.contains(" 18% · Gemini models\n") && en.contains(" 60% · third-party models\n"),
+            "{en}"
+        );
+        plain(&en);
+        assert_eq!(pool_name("new-pool", true), None);
     }
 
     #[test]

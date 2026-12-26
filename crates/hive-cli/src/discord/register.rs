@@ -364,6 +364,15 @@ pub(crate) mod tests {
             request_content(Duration::from_secs(120), false),
             "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions (autonomous loops)\n\n👤 Only the first person to press it is registered\n⏳ Time limit  120 seconds"
         );
+        for korean in [true, false] {
+            for text in [
+                request_content(Duration::from_secs(120), korean),
+                result_content(Some("1"), korean),
+                result_content(None, korean),
+            ] {
+                crate::usage_notice::no_measurement_failure(&text);
+            }
+        }
         assert_eq!(
             result_content(Some("1"), true),
             "✅ **등록 완료**\n\n👤 <@1>\n🆔 사용자 ID  1"

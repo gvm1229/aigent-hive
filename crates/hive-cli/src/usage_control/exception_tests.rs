@@ -546,6 +546,11 @@ fn notices_name_the_usage_unconfirmed_state() {
             interface_language: language,
         })
     };
+    for event in [Event::Granted, Event::Ended, Event::Revoked] {
+        for language in ["ko", "en"] {
+            crate::usage_notice::no_measurement_failure(&notice(event, language));
+        }
+    }
     let granted = notice(Event::Granted, "ko");
     assert_eq!(
         granted,

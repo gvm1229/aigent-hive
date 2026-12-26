@@ -104,6 +104,7 @@ pub(super) fn auto_snapshot(bundle: Option<&Value>, code: &str) -> AutoSnapshot 
         halted,
         resets_at,
         windows,
+        last_known_state: None,
     }
 }
 
