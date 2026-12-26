@@ -100,6 +100,9 @@ so it is the exception, for a user who asked for work to go on without them.
   names another model than the slot records: `hive.slot-model-top-tier`,
   `hive.slot-model-required`, `hive.slot-model-mismatch`. It covers helpers without a slot, forks
   and handoffs. Name the model in every start.
+- That hook compares the slot's model only when the brief carries the ticket, with or without a
+  worktree. A subagent with neither passes as a helper, even one that writes, so put the ticket in
+  every writer's brief. Of a cloud start it checks only a named tier 1 model.
 - Check right after the start, before the worker goes far: read the real model from the host's
   session list or session details, never from what you asked for.
   - Tier 2 or lower: go on.
