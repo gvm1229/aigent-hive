@@ -63,6 +63,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("RestoreHiveBackup", "백업 복원 처리 완료", "Backup restore processed"),
     ("ManageHiveBackups", "백업 명령 처리 완료", "Backup command processed"),
     ("CoordinateSession", "파일 수정 예약 처리 완료", "File edit reservation processed"),
+    ("IdentifySession", "세션 번호 확인 완료", "Session identity read"),
     ("BeginSession", "세션 시작과 파일 예약 처리 완료", "Session and file reservation started"),
     ("CheckSession", "세션과 파일 예약 확인 완료", "Session reservations checked"),
     ("UpdateSession", "세션 파일 예약 갱신 완료", "Session reservations updated"),

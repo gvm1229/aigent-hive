@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
-from tests.conformance.support.harness import BLOCKED_SECONDS, write_operational_user_setup
+from tests.conformance.support.harness import BLOCKED_SECONDS, session_uuid, write_operational_user_setup
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -408,7 +408,7 @@ class Phase4Contracts(unittest.TestCase):
         if account_digest is not None:
             arguments.extend(["--account-digest", account_digest])
         if dispatch_intent == "automatic":
-            session_id = session_id or "fixture-session"
+            session_id = session_id or session_uuid("fixture-session")
             arguments.extend(["--process-id", str(4242 if process_id is None else process_id)])
         if session_id is not None:
             arguments.extend(["--session-id", session_id])
@@ -1258,7 +1258,7 @@ class Phase4Contracts(unittest.TestCase):
             self.target,
             self.checkpoint_request(
                 continuation={
-                    "session_binding_digest": digest_bytes(b"active-session"),
+                    "session_binding_digest": digest_bytes(session_uuid("active-session").encode()),
                     "max_retry_attempts": 3,
                     "attempts_used": 3,
                     "cancel_requested": False,
@@ -1280,7 +1280,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assertFalse(budget["retry_permitted"])
         self.assertEqual(snapshot_tree(self.target), before)
 
-        process, payload = self.continuation(self.target, "active-session")
+        process, payload = self.continuation(self.target, session_uuid("active-session"))
         self.assert_success(process, payload)
         self.assertEqual(payload["data"]["decision"], "allow")
         self.assertEqual(payload["data"]["reason"], "retry-not-permitted")
@@ -1361,7 +1361,7 @@ class Phase4Contracts(unittest.TestCase):
             self.target,
             self.checkpoint_request(
                 continuation={
-                    "session_binding_digest": digest_bytes(b"active-session"),
+                    "session_binding_digest": digest_bytes(session_uuid("active-session").encode()),
                     "max_retry_attempts": 3,
                     "attempts_used": 1,
                     "cancel_requested": False,
@@ -1382,7 +1382,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assertTrue(continuation["retry_budget"]["retry_permitted"])
         self.assertEqual(continuation["cancel"]["state"], "not-cancelled")
 
-        process, payload = self.continuation(self.target, "active-session")
+        process, payload = self.continuation(self.target, session_uuid("active-session"))
         self.assert_success(process, payload)
         self.assertEqual(payload["action"], "CheckRunContinuation")
         self.assertEqual(payload["data"]["decision"], "nudge")
@@ -1392,21 +1392,21 @@ class Phase4Contracts(unittest.TestCase):
         self.assertFalse(payload["data"]["adapter"]["mutation"])
 
         process, payload = self.continuation(
-            self.target, "active-session", claim_nudge=True
+            self.target, session_uuid("active-session"), claim_nudge=True
         )
         self.assert_success(process, payload)
         self.assertEqual(payload["data"]["decision"], "nudge")
         self.assertTrue(payload["data"]["nudge_claimed"])
 
         process, payload = self.continuation(
-            self.target, "active-session", claim_nudge=True
+            self.target, session_uuid("active-session"), claim_nudge=True
         )
         self.assert_success(process, payload)
         self.assertEqual(payload["data"]["decision"], "allow")
         self.assertEqual(payload["data"]["reason"], "revision-already-nudged")
         self.assertFalse(payload["data"]["nudge_claimed"])
 
-        process, payload = self.continuation(self.target, "foreign-session")
+        process, payload = self.continuation(self.target, session_uuid("foreign-session"))
         self.assert_success(process, payload)
         self.assertEqual(payload["data"]["decision"], "allow")
         self.assertEqual(payload["data"]["reason"], "session-binding-mismatch")
@@ -1417,7 +1417,7 @@ class Phase4Contracts(unittest.TestCase):
                 expected_revision=1,
                 updated_at="2026-07-24T00:01:00Z",
                 continuation={
-                    "session_binding_digest": digest_bytes(b"active-session"),
+                    "session_binding_digest": digest_bytes(session_uuid("active-session").encode()),
                     "max_retry_attempts": 3,
                     "attempts_used": 1,
                     "cancel_requested": True,
@@ -1427,7 +1427,7 @@ class Phase4Contracts(unittest.TestCase):
             "closure-cancel-requested",
         )
         self.assert_success(process, payload)
-        process, payload = self.continuation(self.target, "active-session")
+        process, payload = self.continuation(self.target, session_uuid("active-session"))
         self.assert_success(process, payload)
         self.assertEqual(payload["data"]["decision"], "allow")
         self.assertEqual(payload["data"]["reason"], "retry-not-permitted")
@@ -1522,7 +1522,7 @@ class Phase4Contracts(unittest.TestCase):
         self.assertNotIn(RAW_USAGE_ACCOUNT, resumed.stdout)
         self.assertEqual(len(resume_payload["changed_paths"]), 2)
         self.assertRegex(usage_monitor["session_guard_digest"], r"^sha256:[0-9a-f]{64}$")
-        self.assertEqual(usage_monitor["session_id_digest"], digest_bytes(b"fixture-session"))
+        self.assertEqual(usage_monitor["session_id_digest"], digest_bytes(session_uuid("fixture-session").encode()))
         self.assertEqual(usage_monitor["process_id"], 4242)
         for changed in resume_payload["changed_paths"]:
             self.assertTrue(changed.startswith(".hive/runtime/"), changed)
@@ -1598,7 +1598,7 @@ class Phase4Contracts(unittest.TestCase):
                     capability,
                     dispatch_intent="automatic",
                     account_digest=USAGE_ACCOUNT_DIGEST,
-                    session_id=f"{host}-session",
+                    session_id=session_uuid(f"{host}-session"),
                     extra_environment=self.fake_codexbar_environment(
                         "allow",
                         log=sensor_log,
@@ -1689,7 +1689,7 @@ class Phase4Contracts(unittest.TestCase):
             if case == "symlink" and os.name == "nt":
                 continue
             with self.subTest(case=case):
-                session_id = f"claude-integrity-{case}"
+                session_id = session_uuid(f"claude-integrity-{case}")
                 target = self.fresh_target(f"claude-integrity-{case}")
                 self.set_installed_host(target, "claude")
                 self.ensure_handoff(target)
@@ -1788,7 +1788,7 @@ class Phase4Contracts(unittest.TestCase):
     ) -> None:
         for case in ("unavailable", "malformed", "unsupported"):
             with self.subTest(case=case):
-                session_id = f"claude-allowlisted-{case}"
+                session_id = session_uuid(f"claude-allowlisted-{case}")
                 target = self.fresh_target(f"claude-allowlisted-{case}")
                 self.set_installed_host(target, "claude")
                 self.ensure_handoff(target)
@@ -2114,8 +2114,8 @@ class Phase4Contracts(unittest.TestCase):
 
     def test_automatic_resume_requires_session_and_process_without_read_or_write(self) -> None:
         before = snapshot_tree(self.target)
-        for binding in ([], ["--session-id", "fixture-session"], ["--process-id", "4242"],
-                        ["--session-id", "fixture-session", "--process-id", "0"]):
+        for binding in ([], ["--session-id", session_uuid("fixture-session")], ["--process-id", "4242"],
+                        ["--session-id", session_uuid("fixture-session"), "--process-id", "0"]):
             process, payload = self.run_cli("run", "resume", "--target", self.target,
                 "--run", "demo", "--capabilities", CAPABILITIES["codex-omx"],
                 "--dispatch-intent", "automatic", "--account-digest", USAGE_ACCOUNT_DIGEST,
@@ -2128,11 +2128,11 @@ class Phase4Contracts(unittest.TestCase):
         target = self.fresh_target("bound-reset")
         self.ensure_handoff(target)
         process, payload = self.checkpoint(target, self.checkpoint_request(state="executing", continuation={
-            "session_binding_digest":digest_bytes(b"fixture-session"),"max_retry_attempts":3,
+            "session_binding_digest":digest_bytes(session_uuid("fixture-session").encode()),"max_retry_attempts":3,
             "attempts_used":0,"cancel_requested":False}), CAPABILITIES["codex-omx"], "bound-reset")
         self.assert_success(process,payload)
         sensor_log = self.work / "bound-reset.log"
-        args = ["usage","check","--target",target,"--session-id","fixture-session",
+        args = ["usage","check","--target",target,"--session-id",session_uuid("fixture-session"),
                 "--process-id","4242","--account-digest",USAGE_ACCOUNT_DIGEST,"--output","json"]
         low, _ = self.run_cli(*args,extra_environment=self.fake_codexbar_environment("threshold",log=sensor_log))
         self.assertEqual(low.returncode,0)
@@ -2149,10 +2149,10 @@ class Phase4Contracts(unittest.TestCase):
         record = json.loads(receipt.read_text(encoding="utf-8"))
         self.assertEqual(record["schema_version"],2)
         self.assertEqual(record["session_guard_digest"],resumed_payload["data"]["usage_monitor"]["session_guard_digest"])
-        self.assertNotIn("fixture-session",receipt.read_text(encoding="utf-8"))
+        self.assertNotIn(session_uuid("fixture-session"),receipt.read_text(encoding="utf-8"))
         before = snapshot_tree(target)
         other, other_payload = self.resume(target,CAPABILITIES["codex-omx"],dispatch_intent="automatic",
-            account_digest=USAGE_ACCOUNT_DIGEST,session_id="another-session")
+            account_digest=USAGE_ACCOUNT_DIGEST,session_id=session_uuid("another-session"))
         self.assertEqual(other.returncode,3)
         self.assertEqual(other_payload["changed_paths"],[])
         self.assertEqual(snapshot_tree(target),before)

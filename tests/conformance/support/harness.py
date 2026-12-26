@@ -13,11 +13,17 @@ import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
+from uuid import NAMESPACE_URL, uuid5
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
 from scripts import isolated_home
+
+
+def session_uuid(name: str) -> str:
+    """A session id in the form every host uses; Hive refuses any other (OV170-371)."""
+    return str(uuid5(NAMESPACE_URL, name))
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]

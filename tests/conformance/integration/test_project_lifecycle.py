@@ -25,6 +25,7 @@ from tests.conformance.support.harness import (
     Phase1CliTestCase,
     REPOSITORY_ROOT,
     read_yaml,
+    session_uuid,
     snapshot_tree,
     write_yaml,
 )
@@ -74,7 +75,7 @@ class ProjectLifecycleConformance(Phase1CliTestCase):
         reservations = ["--process-id", str(os.getpid())]
         for path in preview["changed_paths"]:
             reservations.extend(["--path", path])
-        session = [*identity, "--host", "codex", "--session-id", "reviewed-combination"]
+        session = [*identity, "--host", "codex", "--session-id", session_uuid("reviewed-combination")]
         process, leased = self.invoke("session", "begin", *session, *reservations)
         self.assertEqual(process.returncode, 0, leased)
         try:
@@ -190,7 +191,7 @@ class ProjectLifecycleConformance(Phase1CliTestCase):
             self.assertEqual(snapshot_tree(target), original)
         paths = result["changed_paths"]
         self.assertIn(".agents/directives/00-project-harness.md", paths)
-        identity = ["--target", str(target), "--host", "codex", "--session-id", "refresh-upgrade"]
+        identity = ["--target", str(target), "--host", "codex", "--session-id", session_uuid("refresh-upgrade")]
         reservations = ["--process-id", str(os.getpid())]
         for path in paths:
             reservations.extend(["--path", path])
@@ -1308,7 +1309,7 @@ else:
             "--host",
             "codex",
             "--session-id",
-            "primary",
+            session_uuid("primary"),
             "--process-id",
             process_id,
             "--path",
@@ -1316,7 +1317,7 @@ else:
         )
         self.assertEqual(begun.returncode, 0, begun.stderr)
         self.assertEqual(begun_result["code"], "hive.session-begun")
-        manifest = target / ".hive/runtime/active-sessions/codex-primary.md"
+        manifest = target / f".hive/runtime/active-sessions/codex-{session_uuid('primary')}.md"
         self.assertTrue(manifest.is_file())
         self.assertIn("src", manifest.read_text(encoding="utf-8"))
 
@@ -1328,7 +1329,7 @@ else:
             "--host",
             "claude",
             "--session-id",
-            "secondary",
+            session_uuid("secondary"),
             "--process-id",
             process_id,
             "--path",
@@ -1339,7 +1340,7 @@ else:
             blocked_result["code"], "hive.session-coordination-blocked"
         )
         self.assertFalse(
-            (target / ".hive/runtime/active-sessions/claude-secondary.md").exists()
+            (target / f".hive/runtime/active-sessions/claude-{session_uuid('secondary')}.md").exists()
         )
 
         clear, clear_result = self.invoke(
@@ -1350,7 +1351,7 @@ else:
             "--host",
             "claude",
             "--session-id",
-            "secondary",
+            session_uuid("secondary"),
             "--process-id",
             process_id,
             "--path",
@@ -1367,7 +1368,7 @@ else:
             "--host",
             "codex",
             "--session-id",
-            "primary",
+            session_uuid("primary"),
         )
         self.assertEqual(closed.returncode, 0, closed.stderr)
         self.assertEqual(closed_result["code"], "hive.session-closed")
@@ -1381,7 +1382,7 @@ else:
             "--host",
             "claude",
             "--session-id",
-            "secondary",
+            session_uuid("secondary"),
             "--process-id",
             process_id,
             "--path",
@@ -1398,7 +1399,7 @@ else:
             "--host",
             "antigravity",
             "--session-id",
-            "interrupted",
+            session_uuid("interrupted"),
             "--process-id",
             "999999",
             "--path",
@@ -1407,7 +1408,7 @@ else:
         self.assertEqual(stale.returncode, 0, stale.stderr)
         self.assertEqual(stale_result["code"], "hive.session-begun")
         stale_manifest = (
-            target / ".hive/runtime/active-sessions/antigravity-interrupted.md"
+            target / f".hive/runtime/active-sessions/antigravity-{session_uuid('interrupted')}.md"
         )
         self.assertTrue(stale_manifest.exists())
         recovered, recovered_result = self.invoke(
@@ -1433,20 +1434,20 @@ else:
             with self.subTest(host=host):
                 begun, result = self.invoke(
                     "session", "begin", "--target", str(target), "--host", host,
-                    "--session-id", f"{host}-skill", "--process-id", process_id,
+                    "--session-id", session_uuid(f"{host}-skill"), "--process-id", process_id,
                     "--path", path,
                 )
                 self.assertEqual(begun.returncode, 0, begun.stderr)
                 self.assertEqual(result["code"], "hive.session-begun")
                 closed, _ = self.invoke(
                     "session", "close", "--target", str(target), "--host", host,
-                    "--session-id", f"{host}-skill",
+                    "--session-id", session_uuid(f"{host}-skill"),
                 )
                 self.assertEqual(closed.returncode, 0, closed.stderr)
         before = snapshot_tree(target)
         rejected, result = self.invoke(
             "session", "begin", "--target", str(target), "--host", "claude",
-            "--session-id", "wrong-host", "--process-id", process_id,
+            "--session-id", session_uuid("wrong-host"), "--process-id", process_id,
             "--path", ".agents/skills/inspect/SKILL.md",
         )
         self.assertEqual(rejected.returncode, 2, rejected.stderr)
@@ -1460,7 +1461,7 @@ else:
         paths = [".agents/directives/00-project-harness.md", ".agents/directives/05-team.md"]
         before_files = {path: (target / path).read_bytes() for path in paths}
         for host in ("codex", "claude", "antigravity"):
-            identity = ["--target", str(target), "--host", host, "--session-id", "directive-owner"]
+            identity = ["--target", str(target), "--host", host, "--session-id", session_uuid("directive-owner")]
             reservations = ["--process-id", str(os.getpid())]
             for path in paths:
                 reservations.extend(["--path", path])
@@ -1472,7 +1473,7 @@ else:
                 snapshot = snapshot_tree(target)
                 process, result = self.invoke(
                     "session", "begin", "--target", str(target), "--host", "codex",
-                    "--session-id", "conflicting-directive", "--process-id", str(os.getpid()),
+                    "--session-id", session_uuid("conflicting-directive"), "--process-id", str(os.getpid()),
                     "--path", paths[0],
                 )
                 self.assertEqual(process.returncode, 3, result)
@@ -1485,7 +1486,7 @@ else:
         for path in (".agents/directives", ".agents/config.toml", ".claude/directives/rule.md", ".agents/directives/../config.md"):
             process, result = self.invoke(
                 "session", "begin", "--target", str(target), "--host", "codex",
-                "--session-id", "invalid-directive", "--process-id", str(os.getpid()), "--path", path,
+                "--session-id", session_uuid("invalid-directive"), "--process-id", str(os.getpid()), "--path", path,
             )
             self.assertNotEqual(process.returncode, 0, result)
             self.assertEqual(snapshot_tree(target), original)

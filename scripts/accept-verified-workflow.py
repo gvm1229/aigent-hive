@@ -18,6 +18,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 ROUTE_FIXTURE = ROOT / "tests/fixtures/skills/routes/complex-autonomous-workflow.json"
 JUDGE_FIXTURES = ROOT / "tests/fixtures/judge"
+SESSION_AFTER_COMPACTION = "0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08"
 
 
 class AcceptanceFailure(RuntimeError):
@@ -387,7 +388,7 @@ def main() -> int:
         fresh_session = invoke(
             [
                 str(binary), "run", "continuation", "--target", str(target),
-                "--run", run_id, "--session-id", "session-after-compaction", "--output", "json",
+                "--run", run_id, "--session-id", SESSION_AFTER_COMPACTION, "--output", "json",
             ],
             cwd=ROOT,
             expect_json=True,
@@ -406,7 +407,7 @@ def main() -> int:
                 "name": "compaction-restart-recovery",
                 "status": "passed",
                 "old_session_id": "session-before-compaction",
-                "new_session_id": "session-after-compaction",
+                "new_session_id": SESSION_AFTER_COMPACTION,
                 "recovery_process_id": recovered["process_id"],
                 "continuation_process_id": fresh_session["process_id"],
                 "session_decision": session_data["decision"],
@@ -425,7 +426,7 @@ def main() -> int:
         cancelled_continuation = invoke(
             [
                 str(binary), "run", "continuation", "--target", str(target),
-                "--run", run_id, "--session-id", "session-after-compaction", "--output", "json",
+                "--run", run_id, "--session-id", SESSION_AFTER_COMPACTION, "--output", "json",
             ],
             cwd=ROOT,
             expect_json=True,

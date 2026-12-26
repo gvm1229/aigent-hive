@@ -18,6 +18,7 @@ from tests.conformance.support.harness import (
     ACTION_RESULT_SCHEMA,
     Phase1CliTestCase,
     REPOSITORY_ROOT,
+    session_uuid,
     snapshot_tree,
     read_yaml,
     write_yaml,
@@ -169,21 +170,21 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             HARNESS_CONFIG.replace('primary_host = "codex"', 'primary_host = "claude"'), encoding="utf-8")
         args = ("usage", "check", "--target", str(self.consumer), "--host", "claude",
                 "--process-id", "101", "--user-root", str(self.setup_user_root))
-        process, quiet = self.invoke(*args, "--session-id", "quiet", "--quiet")
+        process, quiet = self.invoke(*args, "--session-id", session_uuid("quiet"), "--quiet")
         self.assertEqual(process.returncode, 0, quiet)
         self.assertEqual(quiet["code"], "hive.usage-observation-warning")
         self.assertIsNone(quiet["data"]["notice"])
         self.assertFalse((self.setup_user_root / ".hive/runtime/usage-notices").exists())
-        process, first = self.invoke(*args, "--session-id", "visible")
+        process, first = self.invoke(*args, "--session-id", session_uuid("visible"))
         self.assertEqual(process.returncode, 0, first)
         self.assertEqual(first["data"]["notice"]["kind"], "observation-unavailable")
-        process, repeated = self.invoke(*args, "--session-id", "different-session")
+        process, repeated = self.invoke(*args, "--session-id", session_uuid("different-session"))
         self.assertEqual(process.returncode, 0, repeated)
         self.assertIsNone(repeated["data"]["notice"])
         config["usage_monitor"]["preflight"]["observation_failure"] = "block"
         write_yaml(path, config)
         # OV160-013 U1: the strict choice applies to invalid data, not to a missing measurement.
-        process, strict = self.invoke(*args, "--session-id", "strict", "--quiet")
+        process, strict = self.invoke(*args, "--session-id", session_uuid("strict"), "--quiet")
         self.assertEqual(process.returncode, 0, strict)
         self.assertEqual(strict["code"], "hive.usage-observation-warning")
 
@@ -217,7 +218,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         for command, action in (("check", "CheckUsage"), ("status", "ShowUsageStatus")):
             process, result = self.invoke(
                 "usage", command, "--target", str(self.consumer), "--host", "codex",
-                "--session-id", "master-off", "--process-id", "101", "--user-root", str(self.setup_user_root),
+                "--session-id", session_uuid("master-off"), "--process-id", "101", "--user-root", str(self.setup_user_root),
                 extra_environment={"HIVE_SENSOR_CALL_LOG": str(log)},
             )
             self.assert_result(process, result, action=action, exit_code=0, status="success", code="hive.usage-disabled")
@@ -235,7 +236,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         source_before = snapshot_tree(source)
         process, result = self.invoke(
             "usage", "check", "--target", str(source), "--host", "codex",
-            "--session-id", "master-off", "--process-id", "101", "--user-root", str(self.setup_user_root),
+            "--session-id", session_uuid("master-off"), "--process-id", "101", "--user-root", str(self.setup_user_root),
             extra_environment={"HIVE_SENSOR_CALL_LOG": str(log)},
         )
         self.assert_result(process, result, action="CheckUsage", exit_code=0, status="success", code="hive.usage-disabled")
@@ -247,7 +248,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         write_yaml(config_path, config)
         process, result = self.invoke(
             "usage", "check", "--target", str(self.consumer), "--host", "codex",
-            "--session-id", "master-off", "--process-id", "101", "--user-root", str(self.setup_user_root),
+            "--session-id", session_uuid("master-off"), "--process-id", "101", "--user-root", str(self.setup_user_root),
             extra_environment={"HIVE_SENSOR_CALL_LOG": str(log)},
         )
         self.assertNotEqual(process.returncode, 0, result)
@@ -258,7 +259,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         process, result = self.invoke("usage", "threshold", "--target", str(self.consumer),
                                       "--remaining-percent", "0")
         self.assertEqual(process.returncode, 0, result)
-        arguments = ("usage", "check", "--target", str(self.consumer), "--session-id", "zero-floor",
+        arguments = ("usage", "check", "--target", str(self.consumer), "--session-id", session_uuid("zero-floor"),
                      "--process-id", "101", "--account-digest", ACCOUNT_DIGEST)
         allowed, allowed_result = self.invoke(*arguments, sensor_case="threshold")
         self.assertEqual(allowed.returncode, 0, allowed_result)
@@ -285,7 +286,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertEqual(process.returncode, 0, result)
         self.assertIn("threshold_remaining_percent: 0", config.read_text(encoding="utf-8"))
         status, result = self.invoke("usage", "status", "--target", str(self.consumer),
-                                    "--user-root", str(user_root), "--session-id", "zero-project",
+                                    "--user-root", str(user_root), "--session-id", session_uuid("zero-project"),
                                     "--process-id", "101")
         self.assertEqual(status.returncode, 0, result)
         self.assertEqual(result["data"]["global_threshold_remaining_percent"], 0)
@@ -309,7 +310,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertIn("five_hour_threshold_remaining_percent: 15", text)
         self.assertIn("weekly_threshold_remaining_percent: 15", text)
         status, result = self.invoke("usage", "status", "--target", str(self.consumer),
-                                    "--user-root", str(user_root), "--session-id", "windows-project",
+                                    "--user-root", str(user_root), "--session-id", session_uuid("windows-project"),
                                     "--process-id", "101")
         self.assertEqual(status.returncode, 0, result)
         self.assertEqual(result["data"]["threshold_remaining_percent"], 15)
@@ -461,7 +462,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-a",
+            session_uuid("session-a"),
             "--process-id",
             "101",
         )
@@ -556,7 +557,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 "--host",
                 "codex",
                 "--session-id",
-                f"non-hive-{index}",
+                session_uuid(f"non-hive-{index}"),
                 "--process-id",
                 "900",
                 "--user-root",
@@ -628,7 +629,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--host",
             "codex",
             "--session-id",
-            "source-session",
+            session_uuid("source-session"),
             "--process-id",
             "901",
             "--user-root",
@@ -709,7 +710,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "private-session-id",
+            session_uuid("private-session-id"),
             "--process-id",
             "202",
             "--action",
@@ -730,7 +731,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "private-session-id",
+            session_uuid("private-session-id"),
             "--process-id",
             "202",
             "--action",
@@ -749,7 +750,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         persisted = b"".join(
             path.read_bytes() for path in runtime.rglob("*") if path.is_file()
         )
-        self.assertNotIn(b"private-session-id", persisted)
+        self.assertNotIn(session_uuid("private-session-id").encode(), persisted)
 
         status, status_result = self.invoke(
             "usage",
@@ -757,7 +758,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "private-session-id",
+            session_uuid("private-session-id"),
             "--process-id",
             "202",
         )
@@ -779,7 +780,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-a",
+            session_uuid("session-a"),
             "--process-id",
             "303",
             "--action",
@@ -789,8 +790,8 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
 
         for session_id, process_id, expected_override in (
-            ("session-b", "303", "absent"),
-            ("session-a", "404", "stale"),
+            (session_uuid("session-b"), "303", "absent"),
+            (session_uuid("session-a"), "404", "stale"),
         ):
             with self.subTest(session_id=session_id, process_id=process_id):
                 process, result = self.invoke(
@@ -810,10 +811,10 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 )
 
     def test_a_stop_record_of_an_earlier_hive_is_ignored_whatever_it_holds(self) -> None:
-        digest = hashlib.sha256(b"codex\0session-a").hexdigest()
+        digest = hashlib.sha256(b"codex\0" + session_uuid("session-a").encode()).hexdigest()
         marker = self.consumer / ".hive/runtime/usage-readings/sessions" / digest / "halt.json"
         marker.parent.mkdir(parents=True)
-        binding = ("--target", str(self.consumer), "--session-id", "session-a", "--process-id", "606")
+        binding = ("--target", str(self.consumer), "--session-id", session_uuid("session-a"), "--process-id", "606")
         halted = json.dumps({"schema_version": 1, "host_scope": "codex", "process_id": 606,
                              "session_id_digest": f"sha256:{digest}", "decision": "halted"}).encode()
         for payload in (halted, b"{not-json\n", b"x" * (16 * 1024 + 1)):
@@ -834,7 +835,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-a",
+            session_uuid("session-a"),
             "--process-id",
             "505",
             "--action",
@@ -849,7 +850,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-a",
+            session_uuid("session-a"),
             "--process-id",
             "505",
             "--action",
@@ -870,7 +871,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-a",
+            session_uuid("session-a"),
             "--process-id",
             "505",
             "--action",
@@ -891,7 +892,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-a",
+            session_uuid("session-a"),
             "--process-id",
             "505",
             "--action",
@@ -913,7 +914,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-a",
+            session_uuid("session-a"),
             "--process-id",
             "505",
             "--action",
@@ -937,7 +938,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "session-allow",
+            session_uuid("session-allow"),
             "--process-id",
             "901",
             "--account-digest",
@@ -968,7 +969,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             ),
             encoding="utf-8",
         )
-        raw_session = "claude-private-session"
+        raw_session = session_uuid("claude-private-session")
         reset = int(time.time()) + 3600
         capture, capture_result = self.invoke(
             "usage",
@@ -1043,8 +1044,8 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             'primary_host = "codex"', 'primary_host = "antigravity"'), encoding="utf-8")
         reset = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
         payload = {
-            "conversation_id": "antigravity-private-session",
-            "session_id": "antigravity-private-session",
+            "conversation_id": session_uuid("antigravity-private-session"),
+            "session_id": session_uuid("antigravity-private-session"),
             "version": "1.1.18", "email": RAW_ACCOUNT,
             "transcript_path": "/private/transcript",
             "quota": {
@@ -1090,7 +1091,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             {"label": "Weekly \u00b7 all models", "percentUsed": 37, "resetsAt": reset,
              "resetsIn": "1h"},
         ], "extraUsage": {"enabled": False, "currency": "USD"}}}
-        binding = ("--target", str(self.consumer), "--session-id", "desktop-session",
+        binding = ("--target", str(self.consumer), "--session-id", session_uuid("desktop-session"),
             "--process-id", "77")
         relay = ("usage", "relay", "--host", "claude", "--source", "ccd.get_usage")
         process, result = self.invoke("usage", "relay", "status", *binding)
@@ -1105,7 +1106,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             status="success", code="hive.usage-relay-recorded")
         self.assertEqual(result["data"]["trust"], "agent-relayed")
         persisted = (self.consumer / result["changed_paths"][0]).read_text(encoding="utf-8")
-        for absent in ["Max", "USD", "desktop-session", "resetsIn"]:
+        for absent in ["Max", "USD", session_uuid("desktop-session"), "resetsIn"]:
             self.assertNotIn(absent, persisted)
         process, result = self.invoke("usage", "relay", "status", *binding)
         self.assert_result(process, result, action="CheckUsageRelay", exit_code=0,
@@ -1136,9 +1137,9 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             encoding="utf-8",
         )
         arguments = ("usage", "authorize", "--kind", "slot", "--task-id", "work-1", "--host",
-            "claude", "--target", str(self.consumer), "--session-id", "terminal-session",
+            "claude", "--target", str(self.consumer), "--session-id", session_uuid("terminal-session"),
             "--process-id", "77", "--user-root", str(user_root))
-        shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "terminal-session"}
+        shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": session_uuid("terminal-session")}
         # OV170-329: the desktop app does not wait for a relay either.
         process, result = self.invoke(*arguments,
             extra_environment={**shell, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
@@ -1165,7 +1166,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             ),
             encoding="utf-8",
         )
-        session = "commanding-session"
+        session = session_uuid("commanding-session")
         shell = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": session,
                  "CLAUDE_CODE_ENTRYPOINT": "cli"}
         owner = ("--target", str(self.consumer), "--user-root", str(self.setup_user_root),
@@ -1236,7 +1237,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "antigravity-session",
+            session_uuid("antigravity-session"),
             "--process-id",
             "991",
             "--account-digest",
@@ -1262,7 +1263,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
 
     def test_um_1_no_measured_value_blocks_a_request_and_each_request_measures_again(self) -> None:
         sensor_log = self.work_root / "sensor.log"
-        arguments = ("usage", "check", "--target", str(self.consumer), "--session-id", "session-low",
+        arguments = ("usage", "check", "--target", str(self.consumer), "--session-id", session_uuid("session-low"),
                      "--process-id", "902", "--account-digest", ACCOUNT_DIGEST)
         for index, (case, reason) in enumerate((
             ("threshold", "hive.usage-auto-weekly-floor"),
@@ -1288,7 +1289,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 self.assertEqual(snapshot_tree(self.consumer), before)
 
     def test_removed_stop_options_are_refused_without_a_change(self) -> None:
-        binding = ("--target", str(self.consumer), "--session-id", "removed-options",
+        binding = ("--target", str(self.consumer), "--session-id", session_uuid("removed-options"),
                    "--process-id", "902")
         before = snapshot_tree(self.consumer)
         for arguments in (
@@ -1305,7 +1306,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
                 self.assertEqual(snapshot_tree(self.consumer), before)
 
     def test_a_switched_off_session_is_not_measured_until_it_is_switched_on(self) -> None:
-        binding = ("--target", str(self.consumer), "--session-id", "session-bypass", "--process-id", "903")
+        binding = ("--target", str(self.consumer), "--session-id", session_uuid("session-bypass"), "--process-id", "903")
         sensor_log = self.work_root / "bypass-sensor.log"
         log = {"FAKE_CODEXBAR_LOG": str(sensor_log)}
         disabled, _ = self.invoke("usage", "session", *binding, "--action", "disable",
@@ -1335,7 +1336,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "weekly-only",
+            session_uuid("weekly-only"),
             "--process-id",
             "904",
             sensor_case="weekly-only",
@@ -1349,7 +1350,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         for case in ("malformed", "duplicate-account"):
             with self.subTest(case=case):
                 process, result = self.invoke("usage", "check", "--target", str(self.consumer),
-                                              "--session-id", "unknown", "--process-id", "906",
+                                              "--session-id", session_uuid("unknown"), "--process-id", "906",
                                               sensor_case=case)
                 self.assert_result(process, result, action="CheckUsage", exit_code=0,
                                    status="success", code="hive.usage-observation-warning")
@@ -1375,7 +1376,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "same-session",
+            session_uuid("same-session"),
             "--process-id",
             "908",
             sensor_case="allow",
@@ -1387,7 +1388,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertEqual(result["data"]["observation_available"], False)
         self.assertEqual(result["data"]["host_scope"], "claude")
         expected = "sha256:" + hashlib.sha256(
-            b"claude\0same-session"
+            b"claude\0" + session_uuid("same-session").encode()
         ).hexdigest()
         self.assertEqual(result["data"]["session_id_digest"], expected)
         self.assertEqual(
@@ -1416,7 +1417,7 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
             "--target",
             str(self.consumer),
             "--session-id",
-            "missing-fallback",
+            session_uuid("missing-fallback"),
             "--process-id",
             "909",
             extra_environment={"PATH": str(empty_path)},

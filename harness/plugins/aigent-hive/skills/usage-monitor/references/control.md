@@ -30,10 +30,11 @@ prerequisites as usage-monitor errors.
 
 Before automatic dispatch, apply explicit threshold/off/on control. `run resume` automatic
 mode performs this shared preflight internally with the same session, process, and user root;
-do not sample twice for that dispatch. For a standalone check, run:
+do not sample twice for that dispatch. `hive session id --output json` gives this session's
+`<id>` and `<pid>`; never list the environment, it can hold secrets. For a standalone check, run:
 
 ```text
-hive usage check --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --user-root <home> [--host codex|claude|antigravity] [--run <canonical-run-id>] [--account-digest <active-account-digest>] --output json
+hive usage check --target <project-root> --session-id <id> --process-id <pid> --user-root <home> [--host codex|claude|antigravity] [--run <canonical-run-id>] [--account-digest <active-account-digest>] --output json
 ```
 
 Supply an exposed active account digest when sensing is required; omit it for a CLI-confirmed
@@ -110,7 +111,7 @@ The limit protects by default; the user decides last. When a start is held back
 2. Otherwise say what is left and when it resets, and ask once whether to go ahead.
 
 ```text
-hive usage monitor continue --session <current-session-id> [--host codex|antigravity] [--paid-ok] --output json
+hive usage monitor continue --session <id> [--host codex|antigravity] [--paid-ok] --output json
 ```
 
 It works in every folder and covers this session only: a crossed limit until its reset, everything
@@ -125,7 +126,7 @@ Two switches, together or alone. `--advice off` stops usage suggestions, notices
 wrap-up reminder; `--automatic-limit off` stops holding back new automatic work, also at 0% left.
 
 ```text
-hive usage monitor set [--advice on|off] [--automatic-limit on|off] [--session <current-session-id>] --output json
+hive usage monitor set [--advice on|off] [--automatic-limit on|off] [--session <id>] --output json
 ```
 
 With `--session` it covers this session, in any folder; without it, every session until switched
@@ -263,13 +264,13 @@ and staged bytes. A threshold change or new session never turns it on.
    - Disable requires obvious current-session bypass intent and the confirmation flag:
 
      ```text
-     hive usage session --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --action disable --confirm-session-disable --output json
+     hive usage session --target <project-root> --session-id <id> --process-id <pid> --action disable --confirm-session-disable --output json
      ```
 
    - Enable restores the check for the current binding:
 
      ```text
-     hive usage session --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --action enable --output json
+     hive usage session --target <project-root> --session-id <id> --process-id <pid> --action enable --output json
      ```
 
    - Toggle uses the same command with `--action toggle`. Include

@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Output;
 
+const SESSION: &str = "0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08";
+
 fn hive(home: &Path, arguments: &[&str]) -> Output {
     support::hive()
         .args(arguments)
@@ -167,7 +169,7 @@ fn a_folder_that_is_not_a_project_is_judged_by_the_user_setup() {
         .as_secs();
     let (sent_from, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let sent = serde_json::json!({
-        "session_id": "folder-session",
+        "session_id": SESSION,
         "version": "2.1.355",
         "workspace": {"project_dir": sent_from.path(), "current_dir": sent_from.path()},
         "rate_limits": {
@@ -206,7 +208,7 @@ fn a_folder_that_is_not_a_project_is_judged_by_the_user_setup() {
                 "--host",
                 "claude",
                 "--session-id",
-                "folder-session",
+                SESSION,
                 "--process-id",
                 "7",
                 "--output",
@@ -219,13 +221,7 @@ fn a_folder_that_is_not_a_project_is_judged_by_the_user_setup() {
     assert_eq!(refused["code"], "hive.usage-auto-weekly-floor", "{refused}");
     let go_ahead = hive(
         &root,
-        &[
-            "usage",
-            "monitor",
-            "continue",
-            "--session",
-            "folder-session",
-        ],
+        &["usage", "monitor", "continue", "--session", SESSION],
     );
     assert!(go_ahead.status.success(), "{go_ahead:?}");
     let allowed = authorize();
