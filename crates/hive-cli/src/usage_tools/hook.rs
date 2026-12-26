@@ -7,7 +7,8 @@
 //! call is denied only when a measured value is past the user's line before that limit resets.
 //! The denial never ends the turn. Usage unknown lets it start with a one-line notice. Before
 //! that, a worker start goes through the slot check (OV170-247, `session/slot_start.rs`). The
-//! hook writes only a spent permit and that check's start count; it never senses or sends
+//! hook writes only a spent permit (usage, or the one pre-stable review of OV170-343) and that
+//! check's start count; it never senses or sends
 //! anything. A Claude hook
 //! input that carries `rate_limits` is read as it is; without the field the stored reading
 //! answers (OV170-240). A session whose check `hive usage session --action disable` turned off
@@ -370,14 +371,33 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
     let gate = if sets_model || event.starts_subagent(input) {
         let korean = config.as_ref().is_some_and(korean);
         crate::session::judge_start(event.tool().as_str(), input, user_root, korean, now)
+    } else if event == Event::ClaudePreToolUse {
+        // A subagent never records the permit for a tier 1 review (OV170-343).
+        let korean = config.as_ref().is_some_and(korean);
+        crate::session::subagent_refusal(input, korean).map_or(StartGate::Pass, StartGate::Refuse)
     } else {
         StartGate::Pass
     };
+    let say_korean = config.as_ref().is_some_and(korean);
     match gate {
         StartGate::Pass => usage(event, config, input, user_root, now),
         StartGate::Refuse(reason) => deny(&reason),
-        StartGate::Notice(line) => {
+        gate @ (StartGate::Notice(_) | StartGate::Review(_)) => {
             let mut answer = usage(event, config, input, user_root, now);
+            let line = match gate {
+                // A start the usage limit holds back keeps its permit.
+                StartGate::Review(_)
+                    if answer["hookSpecificOutput"]["permissionDecision"] == "deny" =>
+                {
+                    return answer
+                }
+                StartGate::Review(review) => match review.spend(say_korean) {
+                    Ok(line) => line,
+                    Err(reason) => return deny(&reason),
+                },
+                StartGate::Notice(line) => line,
+                StartGate::Pass | StartGate::Refuse(_) => return answer,
+            };
             let line = match answer["systemMessage"].as_str() {
                 Some(usage) => format!("{line} · {usage}"),
                 None => line,

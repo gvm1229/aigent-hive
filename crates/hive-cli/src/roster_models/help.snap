@@ -4,12 +4,15 @@ USAGE:
     hive roster models --host <claude|codex|antigravity> --target <dir>
         --user-root <home> [--role <orchestrator|worker|advisor>]
         [--difficulty <standard|light|trivial>] [--session-model <id>]
-        [--pre-stable-review] [--refresh] [--output json]
+        [--pre-stable-review [--review-permit <permit>
+        --product-version <x.y.z>]] [--refresh] [--output json]
 
 Without --role every role is answered, worker at each difficulty.
 --refresh fetches now, also when [model_table] refresh = "off".
 --session-model checks that an agent may inherit the session model. A tier 1
 model is refused for every role but orchestrator.
 --pre-stable-review is only for the one review right before a stable release:
-with --role advisor it lets that reviewer inherit a tier 1 model.
+with --role advisor it lets that reviewer inherit a tier 1 model, when
+--review-permit names the open permit of "hive session slot permit" for that
+--product-version. Asking does not use the permit up.
 Exit codes: 0 answered, 1 refused (nothing runs), 2 usage error.

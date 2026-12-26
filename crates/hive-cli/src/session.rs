@@ -84,6 +84,7 @@ mod title_hook;
 #[path = "overclock.rs"]
 mod overclock;
 
+pub(crate) use slot::permit::{permit_problem as review_permit_problem, subagent_refusal};
 pub(crate) use slot::start::{judge_start, StartGate, SET_MODEL_TOOL};
 
 pub(crate) use overclock::{human as overclock_human, slot_notice as overclock_slot_notice};
