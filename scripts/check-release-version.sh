@@ -33,11 +33,18 @@ if ! printf '%s\n' "$release_date" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; th
   exit 3
 fi
 
-compiled=$(cargo run --quiet --locked -p hive-cli -- --version)
-if [ "$compiled" != "AIgent Hive v$requested (released $release_date)" ]; then
-  echo "compiled CLI version differs: $compiled" >&2
-  exit 3
-fi
+# The JSON result is the same in every language; plain `--version` follows the user's setting.
+compiled=$(cargo run --quiet --locked -p hive-cli -- --version --output json)
+for field in "\"code\":\"hive.version\"" "\"product_version\":\"$requested\"" \
+  "\"package_version\":\"$requested\"" "\"release_date\":\"$release_date\""; do
+  case "$compiled" in
+    *"$field"*) ;;
+    *)
+      echo "compiled CLI version differs: $compiled" >&2
+      exit 3
+      ;;
+  esac
+done
 
 template=$(sed -n 's/^harness_version = "\([^"]*\)"$/\1/p' \
   harness/template/.hive/config/harness.toml.jinja)
