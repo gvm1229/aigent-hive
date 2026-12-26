@@ -106,24 +106,40 @@ staged_binary=
 staged_receipt=
 trap 'rm -rf "$work"; test -z "$staged_binary" || rm -f "$staged_binary"; test -z "$staged_receipt" || rm -f "$staged_receipt"' EXIT HUP INT TERM
 
+# The sentence `hive --version` prints. Programs older than 0.17.0-test.34 have nothing else to
+# read, and 0.16.1 and later print it in the user's language (OV170-362). So only the name,
+# version, revision, and date decide; the words around them may be in any language.
 matches_hive_version() {
   hive_version_output=$1
   hive_product_version=$2
   hive_package_version=$3
   if [ "$hive_product_version" = "$hive_package_version" ]; then
-    hive_version_prefix="AIgent Hive v$hive_product_version (released "
+    hive_version_prefix="AIgent Hive v$hive_product_version ("
   elif [ "$hive_package_version" = "$hive_product_version-test" ]; then
-    hive_version_prefix="AIgent Hive v$hive_product_version-test · developer test build (released "
+    hive_version_prefix="AIgent Hive v$hive_product_version-test · "
   else
     hive_revision=${hive_package_version#"$hive_product_version-test."}
-    hive_version_prefix="AIgent Hive v$hive_product_version-test #$hive_revision · developer test build (released "
+    hive_version_prefix="AIgent Hive v$hive_product_version-test #$hive_revision · "
   fi
   case "$hive_version_output" in
-    "$hive_version_prefix"????-??-??")") ;;
+    *"
+"*) return 1 ;;
+    "$hive_version_prefix"?*" "????-??-??")") ;;
     *) return 1 ;;
   esac
-  hive_release_date=${hive_version_output#"$hive_version_prefix"}
+  hive_version_words=${hive_version_output#"$hive_version_prefix"}
+  hive_release_date=${hive_version_words##* }
   hive_release_date=${hive_release_date%)}
+  hive_version_words=${hive_version_words% *}
+  if [ "$hive_product_version" != "$hive_package_version" ]; then
+    case "$hive_version_words" in
+      ?*" ("?*) hive_version_words=${hive_version_words%%" ("*}${hive_version_words#*" ("} ;;
+      *) return 1 ;;
+    esac
+  fi
+  case "$hive_version_words" in
+    *"("*|*")"*) return 1 ;;
+  esac
   printf '%s\n' "$hive_release_date" | awk -F- '
     NF == 3 &&
     $1 ~ /^[0-9][0-9][0-9][0-9]$/ &&
@@ -133,6 +149,26 @@ matches_hive_version() {
     $3 >= 1 && $3 <= 31 { exit 0 }
     { exit 1 }
   '
+}
+
+# `hive --version --output json` is the same in every language (OV170-362). An older program
+# refuses it with an error result, so its version sentence is read instead.
+binary_reports_version() {
+  hive_result=$("$1" --version --output json 2>/dev/null) || hive_result=
+  case "$hive_result" in
+    *'"code":"hive.version"'*)
+      case "$hive_result" in
+        *"\"product_version\":\"$2\""*) ;;
+        *) return 1 ;;
+      esac
+      case "$hive_result" in
+        *"\"package_version\":\"$3\""*) return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+  esac
+  hive_sentence=$("$1" --version 2>/dev/null) || return 1
+  matches_hive_version "$hive_sentence" "$2" "$3"
 }
 
 sha256_file() {
@@ -326,7 +362,7 @@ if [ "$operating_system" = Darwin ] && [ -n "$authorized_team_id" ]; then
     exit 5
   fi
 fi
-if ! matches_hive_version "$("$binary" --version)" "$version" "$package_version"; then
+if ! binary_reports_version "$binary" "$version" "$package_version"; then
   echo "signed binary version differs from requested release" >&2
   exit 5
 fi
@@ -382,8 +418,7 @@ if [ -e "$prefix/bin/hive" ] || [ -L "$prefix/bin/hive" ] \
   fi
   prior_version=$parsed_version
   prior_package_version=$parsed_package_version
-  if ! matches_hive_version \
-    "$("$prefix/bin/hive" --version 2>/dev/null || true)" \
+  if ! binary_reports_version "$prefix/bin/hive" \
     "$prior_version" "$prior_package_version"; then
     echo "existing hive binary is not owned by the direct installer" >&2
     exit 3

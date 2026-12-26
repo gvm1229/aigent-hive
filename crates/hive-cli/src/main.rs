@@ -503,6 +503,12 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => human_output::error(&message),
         },
+        Some("-v" | "-V" | "--version")
+            if arguments.len() == 3 && arguments[1] == "--output" && arguments[2] == "json" =>
+        {
+            emit_json_result(&version_result());
+            ExitCode::SUCCESS
+        }
         _ if wants_json(&arguments) => {
             let command = arguments.first().map_or("<missing>", String::as_str);
             let result = ActionResult {
@@ -2511,6 +2517,27 @@ fn version_output() -> String {
         env!("HIVE_PACKAGE_VERSION"),
         env!("HIVE_PACKAGE_RELEASE_DATE"),
     )
+}
+
+/// OV170-362: the version for programs. `--version` alone is a sentence in the user's language;
+/// `scripts/install.ps1` and `scripts/install.sh` read this result instead.
+fn version_result() -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "Version",
+        status: "success",
+        exit_code: 0,
+        code: "hive.version",
+        message: version_output(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(serde_json::json!({
+            "product_version": env!("CARGO_PKG_VERSION"),
+            "package_version": env!("HIVE_PACKAGE_VERSION"),
+            "release_date": env!("HIVE_PACKAGE_RELEASE_DATE"),
+        })),
+    }
 }
 
 fn version_output_for(product: &str, package: &str, release_date: &str) -> String {
