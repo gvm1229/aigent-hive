@@ -7628,8 +7628,12 @@ fn recover(
         // compensation cannot run and keeping the record would stop every later update here.
         // An apply goes on from the files as they are (OV170-337); only an explicit recovery
         // reports that it could not undo the transaction.
-        Err(InstallError::Conflict(reason))
-            if journal.is_some() && arguments.mode == UserMode::Apply =>
+        // The same holds for a check that fails the same way each time, such as an earlier plugin
+        // source that is gone (OV170-374). A host that does not answer keeps its transaction.
+        Err(InstallError::Conflict(reason) | InstallError::Verification(reason))
+            if journal.is_some()
+                && arguments.mode == UserMode::Apply
+                && !is_unresponsive_host_probe(&reason) =>
         {
             settle_interrupted_files(arguments)?;
             return archive_unrestorable_transaction(
@@ -21847,6 +21851,52 @@ mod tests {
                 assert!(again.data.expect("data")["interrupted_transaction"].is_null());
             }
         }
+    }
+
+    /// OV170-374: a transaction whose undo fails the same check every time is set aside by the
+    /// next apply too, so `hive update` never ends at the same error again.
+    #[test]
+    fn an_apply_goes_on_when_the_undo_can_never_be_verified() {
+        fn check(host: UserHost, home: &Path, runner: &impl CommandRunner) {
+            let arguments = args(home, host, UserMode::Apply);
+            let installed = execute(UserOperation::Install, &arguments, runner).expect("install");
+            let backup = installed.data.expect("data")["backup"]
+                .as_str()
+                .expect("backup")
+                .to_owned();
+            let path = home.join(&backup).join("manifest.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_ne!(manifest["host_mutations"], json!([]), "{host:?}");
+            manifest["host_owned_state"] = serde_json::Value::Null;
+            fs::write(&path, manifest.to_string()).unwrap();
+            let journal = UserTransactionJournal {
+                schema_version: 1,
+                host,
+                plan_digest: manifest["plan_digest"].as_str().unwrap().to_owned(),
+                backup,
+            };
+            let journal_path = home.join(transaction_journal_relative(host));
+            fs::create_dir_all(journal_path.parent().unwrap()).unwrap();
+            fs::write(&journal_path, json_line(&journal).unwrap()).unwrap();
+            let (archived, _) = archived_transaction(home, host);
+
+            let result = execute(UserOperation::Update, &arguments, runner)
+                .unwrap_or_else(|error| panic!("{host:?}: {}", error.message()));
+            let data = result.data.expect("data");
+            let message = data["interrupted_transaction"].as_str().expect("message");
+            assert_archived_with_prompt(home, host, &archived, message);
+            let again = execute(UserOperation::Update, &arguments, runner).expect("again");
+            assert!(again.data.expect("data")["interrupted_transaction"].is_null());
+        }
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let home = tempdir().expect("tempdir");
+            let runner = StatefulHostRunner::new(home.path(), HostSabotage::None);
+            check(host, home.path(), &runner);
+        }
+        let home = tempdir().expect("tempdir");
+        let runner = AntigravityRunner::new(home.path());
+        check(UserHost::Antigravity, home.path(), &runner);
     }
 
     #[test]

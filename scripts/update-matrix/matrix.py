@@ -161,6 +161,14 @@ def old_updater_refused_own_leftovers(state: str, exit_code: int, old_program_ke
     return None
 
 
+def old_updater_saw_no_host(state: str, exit_code: int | None, output: str) -> bool:
+    """A frozen old updater replaced only the program, since its own killed setup had left no
+    install record (OV170-374, run 51975013194 macOS 0.10.1). The new program has not run yet, so
+    its first ordinary command must finish the upgrade; every check then applies unchanged."""
+    return (state == "crash-leftovers" and exit_code == 0
+            and "No authenticated user projection was present" in output)
+
+
 def provable(path: str, registry: str) -> bool:
     """Old release binaries read https://registry.npmjs.org directly over bundled TLS roots
     (update_discovery.rs REGISTRY_METADATA_URL, ureq + webpki-roots), so a local registry can
