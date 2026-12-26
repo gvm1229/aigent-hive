@@ -470,11 +470,35 @@ fn behind_as(user_root: &Path, program: &str) -> Vec<Behind> {
     .into_iter()
     .filter(|host| !skipped["hosts"][name(*host)].is_object())
     .filter_map(|host| {
-        let installed = installed_version(&root, host)?;
+        let Some(installed) = installed_version(&root, host) else {
+            return cut_off(&root, host, program);
+        };
         crate::project_upgrade::is_older_package(&installed, program)
             .then_some(Behind { host, installed })
     })
     .collect()
+}
+
+/// A selected host whose install a killed Hive left without its record (OV170-374). An older
+/// updater then sees no host at all and replaces only the program, so without this the host kept
+/// its old files while the update counted as finished. The version is the plugin copy's.
+fn cut_off(root: &Dir, host: SelectedHost, program: &str) -> Option<Behind> {
+    let recorded = super::user_edits::HOSTS
+        .into_iter()
+        .find(|known| super::selected_host(*known) == host)?;
+    if !super::record_recovery::lost(root, recorded)
+        || !crate::user_setup::load_operational_config(root)
+            .ok()
+            .flatten()
+            .is_some_and(|config| config.selected_hosts.contains(&host))
+    {
+        return None;
+    }
+    let installed =
+        plugin_copy_version(root, host).unwrap_or_else(|| "(unfinished install)".to_owned());
+    // A copy a newer Hive wrote is not this program's to replace.
+    (!crate::project_upgrade::is_older_package(program, &installed))
+        .then_some(Behind { host, installed })
 }
 
 /// The unfinished update in one line: what is old, and the command that finishes it.
@@ -896,6 +920,62 @@ mod tests {
             }
         }
         assert_eq!(behind_as(crate::test_tempdir().path(), "0.17.0"), []);
+    }
+
+    /// OV170-374: a killed install can leave a selected host without its record. An older updater
+    /// then replaces only the program (update matrix run 51975013194, macOS 0.10.1), and the
+    /// first command of this program must still see the host.
+    #[test]
+    fn a_selected_host_without_its_record_is_an_unfinished_update() {
+        for host in [
+            SelectedHost::Codex,
+            SelectedHost::Claude,
+            SelectedHost::Antigravity,
+        ] {
+            let home = crate::test_tempdir();
+            let base = home.path();
+            installed(base, host, "0.10.1", "0.10.1", None);
+            let record = base.join(format!(".hive/install/{}.json", name(host)));
+            std::fs::remove_file(&record).unwrap();
+            // Without saved settings no host is known to be wanted.
+            assert_eq!(behind_as(base, "0.17.0"), []);
+            let settings = |selected: SelectedHost| {
+                let path = base.join(".hive/config/user-setup.yml");
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let settings = json!({"schema_version": 1, "interface_language": "en",
+                    "wiki": {"language": "en"}, "profile": {"contexts": ["non-developer"]},
+                    "persona": {"id": "balanced"}, "selected_hosts": [name(selected)],
+                    "skills": {"mode": "all"},
+                    "usage_guard": {"enabled": false, "stop_remaining_percent": 20}});
+                std::fs::write(path, settings.to_string()).unwrap();
+            };
+            settings(host);
+            let expected = |installed: &str| {
+                vec![Behind {
+                    host,
+                    installed: installed.to_owned(),
+                }]
+            };
+            assert_eq!(behind_as(base, "0.17.0"), expected("0.10.1"), "{host:?}");
+            // The kill may also come after this program replaced the plugin copy.
+            assert_eq!(behind_as(base, "0.10.1"), expected("0.10.1"), "{host:?}");
+            // A copy of a newer Hive is left alone.
+            assert_eq!(behind_as(base, "0.9.5"), [], "{host:?}");
+            // Only the open transaction is left.
+            std::fs::remove_dir_all(base.join(".hive/marketplaces")).unwrap();
+            assert_eq!(behind_as(base, "0.17.0"), []);
+            let journal = base.join(format!(".hive/install-transactions/{}.json", name(host)));
+            std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+            std::fs::write(&journal, "{}").unwrap();
+            assert_eq!(behind_as(base, "0.17.0"), expected("(unfinished install)"));
+            // The user no longer selects this host.
+            settings(if host == SelectedHost::Codex {
+                SelectedHost::Claude
+            } else {
+                SelectedHost::Codex
+            });
+            assert_eq!(behind_as(base, "0.17.0"), [], "{host:?}");
+        }
     }
 
     /// A host the update skipped keeps its own report; the unfinished line does not repeat it.
