@@ -252,11 +252,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             ensure_pinned_consumer_target(&target_dir)?;
             let recovered = recover(&target_dir)?;
             // The stopped upgrade had moved the stored settings out; nothing else is left open.
-            if read_physical_bounded(&target_dir, Path::new(sync::PROJECT_TOML), store::MAX_SETTINGS_BYTES)?
-                .is_some()
-            {
-                record_settings(&target_dir)?;
-            }
+            close_settings(&target_dir)?;
             Ok(recovered)
         }
         CommandMode::Scan | CommandMode::DryRun | CommandMode::Validate | CommandMode::Apply => {
@@ -649,23 +645,22 @@ fn prepare_candidate(
         .map_err(render_error)?,
     };
     let recorded_plugin;
-    let plugin = match plugin {
-        // OV170-352: a check that found no plugin restores the shared copies of a compact project.
-        Some(checked) => checked,
+    // OV170-352: a check that found no plugin restores the shared copies of a compact project.
+    let plugin = if let Some(checked) = plugin {
+        checked
+    } else {
         // OV170-350: a repair or rebuild left a base the record does not match; the project then
         // keeps the recorded choice only while it holds no copy of those Skills.
-        None => {
-            recorded_plugin = match RecordedDelivery::read(target, provider_bytes.as_deref())? {
-                Some(delivery)
-                    if (!previous_plugin_skills.is_empty() && !unfinished)
-                        || !delivery.has_copies(target, candidate.files.keys())? =>
-                {
-                    delivery.plugin(&candidate.files)
-                }
-                _ => hive_render::skill_delivery::VerifiedPlugins::default(),
-            };
-            &recorded_plugin
-        }
+        recorded_plugin = match RecordedDelivery::read(target, provider_bytes.as_deref())? {
+            Some(delivery)
+                if (!previous_plugin_skills.is_empty() && !unfinished)
+                    || !delivery.has_copies(target, candidate.files.keys())? =>
+            {
+                delivery.plugin(&candidate.files)
+            }
+            _ => hive_render::skill_delivery::VerifiedPlugins::default(),
+        };
+        &recorded_plugin
     };
     let candidate = match incoming {
         Some(candidate) => candidate,
@@ -1933,6 +1928,27 @@ pub(crate) fn unfold_project_settings(target: &Path) -> Result<(), UpdateError> 
 pub(crate) fn record_project_settings(target: &Path) -> Result<Vec<String>, UpdateError> {
     let dir = open_target_capability(target)?;
     record_settings(&dir)
+}
+
+/// Move the settings back after a writer failed or was recovered and its files are settled again;
+/// left in their old files they would be the mark of a stopped upgrade ([`left_unfolded`]). With
+/// the journal of `hive update --target` still there, its recovery needs the files as they are,
+/// and a project without `project.toml` never had the settings moved.
+fn close_settings(target: &Dir) -> Result<(), UpdateError> {
+    let present = |path: &str, limit| {
+        read_physical_bounded(target, Path::new(path), limit).map(|bytes| bytes.is_some())
+    };
+    if present(sync::PROJECT_TOML, store::MAX_SETTINGS_BYTES)?
+        && !present(UPDATE_JOURNAL_PATH, MAX_LOCK_BYTES)?
+    {
+        record_settings(target)?;
+    }
+    Ok(())
+}
+
+/// [`close_settings`] for `hive update --target`.
+pub(crate) fn close_project_settings(target: &Path) -> Result<(), UpdateError> {
+    close_settings(&open_target_capability(target)?)
 }
 
 /// After a writer that only knows old paths (project setup, project refresh, `hive update

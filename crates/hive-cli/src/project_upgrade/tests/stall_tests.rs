@@ -807,6 +807,7 @@ fn a_repaired_compact_project_stays_compact() {
             let case = format!("{host} damaged={damaged} {written}");
             let (keep, root) = compact(host);
             written_by(&root, Some(1));
+            older_proof(&root);
             stop_upgrade(&root, written);
             if damaged {
                 fs::create_dir_all(root.join(".hive/runtime")).unwrap();
@@ -824,6 +825,7 @@ fn a_repaired_compact_project_stays_compact() {
         // A record no sync can read: the first run rebuilds the project.
         let (keep, root) = compact(host);
         record_project_settings(&root).unwrap();
+        older_proof(&root);
         unfold_project_settings(&root).unwrap();
         fs::remove_file(root.join(sync::PROJECT_LOCK)).unwrap();
         fs::write(root.join(BASE_PATH), b"{broken").unwrap();
@@ -839,6 +841,20 @@ fn a_repaired_compact_project_stays_compact() {
     }
 }
 
+/// The earlier package recorded the proof of its own Skill text, which this Hive's does not match.
+fn older_proof(root: &Path) {
+    unfold_project_settings(root).unwrap();
+    let path = root.join(".hive/config/harness.toml");
+    let record = provider_record(root);
+    let proof = record["skills"]["prompt-refine"].as_str().unwrap();
+    let older = fs::read_to_string(&path)
+        .unwrap()
+        .replacen(proof, &sha256_digest(b"older"), 1);
+    fs::write(&path, older).unwrap();
+    record_project_settings(root).unwrap();
+    commit_all(root);
+}
+
 /// The record is written and every file it names is explained, but the records after it are not
 /// written yet: nothing needs a decision, and the ordinary sync finishes the rest.
 #[test]
@@ -847,16 +863,7 @@ fn a_stop_that_needs_no_decision_is_finished_by_the_sync() {
         let (_keep, root) = compact(host);
         let current = provider_record(&root);
         written_by(&root, Some(1));
-        // The earlier package recorded another proof for one Skill; this record is written last.
-        unfold_project_settings(&root).unwrap();
-        let path = root.join(".hive/config/harness.toml");
-        let proof = current["skills"]["prompt-refine"].as_str().unwrap();
-        let older = fs::read_to_string(&path)
-            .unwrap()
-            .replacen(proof, &sha256_digest(b"older"), 1);
-        fs::write(&path, older).unwrap();
-        record_project_settings(&root).unwrap();
-        commit_all(&root);
+        older_proof(&root);
         let plan = prepare_with_reviewed_skills(&target_dir(&root), None, None).unwrap();
         stop_upgrade(&root, plan.changed_paths.len() - 1);
         assert_ne!(provider_record(&root), current, "{host}");

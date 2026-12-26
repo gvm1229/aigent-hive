@@ -236,10 +236,13 @@ fn parse_arguments(arguments: &[String]) -> Result<UpdateArguments, AdapterError
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
     let target = PinnedTarget::open(&arguments.target)?;
     if arguments.recover {
         recover_update_in(target.target_dir()).map_err(map_update_error)?;
+        crate::project_upgrade::close_project_settings(target.requested_path())
+            .map_err(map_update_error)?;
         return Ok(ActionResult {
             schema_version: 1,
             action: "UpdateHarness",
@@ -283,16 +286,9 @@ fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
             major_approval: major_approval.as_ref(),
         },
     );
-    // A failed update put its files back: put the settings back too, or the project looks like a
-    // stopped upgrade. With its journal left, recovery needs the old files as they are.
-    if updated.is_err()
-        && mode == UpdateMode::Apply
-        && !target
-            .requested_path()
-            .join(".hive/runtime/update-journal.json")
-            .exists()
-    {
-        let _ = crate::project_upgrade::record_project_settings(target.requested_path());
+    if updated.is_err() && mode == UpdateMode::Apply {
+        // The update's own error is the one to show.
+        let _ = crate::project_upgrade::close_project_settings(target.requested_path());
     }
     let outcome = updated.map_err(map_update_error)?;
     let (code, message, changed_paths) = match mode {
