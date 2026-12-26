@@ -23,6 +23,7 @@ use cap_fs_ext::OpenOptionsFollowExt;
 use cap_primitives::fs::FollowSymlinks;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
+use hive_core::held_lock::open_shared_file;
 use hive_core::slot_ledger::{
     auto_admission, check_field, classify_slot, classify_unowned, done_file_name,
     generation_folder, parse_generation_folder, parse_slot_folder, records_to_trim, slot_folder,
@@ -930,6 +931,17 @@ pub(super) fn replace_json<T: Serialize>(dir: &Dir, name: &str, value: &T) -> Re
     })
 }
 
+/// Add whole lines to `name` among the finished records, creating the file when missing.
+fn append_done(done: &Dir, name: &str, lines: &str) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.append(true).follow(FollowSymlinks::No);
+    let mut file = open_shared_file(done, Path::new(name), &options)
+        .map_err(|error| format!("cannot open {DONE}/{name}: {error}"))?;
+    file.write_all(lines.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("cannot write {DONE}/{name}: {error}"))
+}
+
 fn folder_age(dir: &Dir, name: &str, now: u64) -> u64 {
     dir.symlink_metadata(name)
         .ok()
@@ -1128,16 +1140,7 @@ impl Record<'_> {
             );
             lines.push('\n');
         }
-        let mut options = OpenOptions::new();
-        options.append(true).create(true).follow(FollowSymlinks::No);
-        let mut index = self
-            .done
-            .open_with(INDEX_FILE, &options)
-            .map_err(|error| format!("cannot open {DONE}/{INDEX_FILE}: {error}"))?;
-        index
-            .write_all(lines.as_bytes())
-            .and_then(|()| index.sync_all())
-            .map_err(|error| format!("cannot write {DONE}/{INDEX_FILE}: {error}"))?;
+        append_done(&self.done, INDEX_FILE, &lines)?;
         changed.push(format!("{}/{DONE}/{INDEX_FILE}", self.checkout.ledger()));
         for index in trim {
             self.done
@@ -2667,15 +2670,7 @@ fn note_owner_release(
         "released_by_session": arguments.session_id,
         "released_at_unix_seconds": record.now,
     });
-    let mut options = OpenOptions::new();
-    options.append(true).create(true).follow(FollowSymlinks::No);
-    let mut file = record
-        .done
-        .open_with(OWNER_RELEASES_FILE, &options)
-        .map_err(|error| format!("cannot open {DONE}/{OWNER_RELEASES_FILE}: {error}"))?;
-    file.write_all(format!("{line}\n").as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| format!("cannot write {DONE}/{OWNER_RELEASES_FILE}: {error}"))?;
+    append_done(&record.done, OWNER_RELEASES_FILE, &format!("{line}\n"))?;
     Ok(format!(
         "{}/{DONE}/{OWNER_RELEASES_FILE}",
         record.checkout.ledger()

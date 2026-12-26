@@ -2,6 +2,7 @@ use super::{
     catalog,
     terminal::{Reply, Terminal},
 };
+use crate::update_advice::Stage;
 use crate::user_install::setup_lock;
 use crate::user_setup::{
     self,
@@ -290,6 +291,11 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
         .and_then(|cap| user_setup::load_operational_config(&cap).ok().flatten());
     let before = super::update_summary::baseline(root, saved.as_ref());
     let prior_version = crate::user_install::oldest_installed_product_version(root);
+    let stage = if unfinished_operation(root) {
+        Stage::Resume
+    } else {
+        Stage::Apply
+    };
     let mut result = execute(&options, InteractionMode::Terminal, &mut terminal)
         .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
     if result.exit_code == 0 {
@@ -311,7 +317,7 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
         }
     }
     if result.exit_code != 0 {
-        result.next_action = Some(crate::update_bridge::resume_command(root));
+        super::update::advise(root, stage, &mut result, terminal.language);
         super::update_summary::incomplete(root, &mut result);
     }
     let _ = writeln!(terminal.writer, "{}", result.message);
@@ -323,6 +329,21 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
     }
     let _ = terminal.writer.flush();
     result
+}
+
+/// Whether an earlier run left an operation half done, which a resume continues.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn unfinished_operation(root: &Path) -> bool {
+    ProgressStore::open(root, None)
+        .and_then(|store| store.load())
+        .is_ok_and(|snapshot| {
+            snapshot.progress.is_some_and(|progress| {
+                matches!(
+                    progress.phase,
+                    ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+                )
+            })
+        })
 }
 
 fn execute<R: BufRead, W: Write>(
