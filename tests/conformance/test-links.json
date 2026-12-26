@@ -3040,6 +3040,7 @@
    "tests/conformance/release/test_legacy_update_images.py",
    "tests/conformance/release/test_npm_metadata.py",
    "tests/conformance/release/test_npm_packaging.py",
+   "tests/conformance/release/test_npm_tags.py",
    "tests/conformance/release/test_project_base_coverage.py",
    "tests/conformance/release/test_public_test_acceptance.py",
    "tests/conformance/release/test_release_notes.py",
@@ -4229,6 +4230,7 @@
    "tests/conformance/release/test_legacy_update_images.py",
    "tests/conformance/release/test_npm_metadata.py",
    "tests/conformance/release/test_npm_packaging.py",
+   "tests/conformance/release/test_npm_tags.py",
    "tests/conformance/release/test_project_base_coverage.py",
    "tests/conformance/release/test_public_test_acceptance.py",
    "tests/conformance/release/test_release_notes.py",
@@ -4327,6 +4329,11 @@
    "tests/conformance/release/test_npm_packaging.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/user-predecessors/0.13.0/partial-codex-manifest.json"
+  ],
+  "tests.conformance.release.test_npm_tags": [
+   ".github/workflows/release-publish.yml",
+   "scripts/check-npm-tags.py",
+   "tests/conformance/release/test_npm_tags.py"
   ],
   "tests.conformance.release.test_project_base_coverage": [
    ".github/workflows/public-test-acceptance.yml",
