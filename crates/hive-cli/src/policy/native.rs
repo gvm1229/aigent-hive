@@ -320,10 +320,9 @@ fn respond_context(
     }
     let checked = check_files(host, target, payload, context);
     match checked {
-        // Antigravity requires a decision. "allow" grants tool permission; "ask" retains its
-        // native permission review and respects prior Always Allow settings instead.
-        Ok((Decision::Allow, _)) if host == Host::Antigravity => json!({"decision":"ask",
-            "reason":"Hive file checks passed; host permission review still applies"}),
+        // "ask" opens a permission prompt for every call. A missing decision approves nothing: the
+        // call goes on to the host's own permission checks (OV170-376).
+        Ok((Decision::Allow, _)) if host == Host::Antigravity => json!({}),
         Ok((Decision::Allow, paths)) => {
             let detail = context.map_or_else(String::new, |context| context.edit(&paths));
             if detail.is_empty() { json!({}) } else {
@@ -485,12 +484,12 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_uses_required_permission_decision_and_injects_static_context_only_at_start() {
+    fn antigravity_leaves_permission_to_the_host_and_injects_static_context_only_at_start() {
         let root = tempfile::tempdir().expect("root");
         let payload = json!({"workspacePaths":[root.path()],"toolCall":{"name":"write_to_file","args":{"TargetFile":"src/app.rs"}}});
         assert_eq!(
-            respond(Host::Antigravity, "PreToolUse", root.path(), &payload)["decision"],
-            "ask"
+            respond(Host::Antigravity, "PreToolUse", root.path(), &payload),
+            json!({})
         );
         let start = respond(
             Host::Antigravity,
