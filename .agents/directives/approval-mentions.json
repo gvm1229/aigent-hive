@@ -175,19 +175,19 @@
       "text": "- `awaiting-user-authority`/`awaiting-external-evidence`: exact owner and expected proof."
     },
     {
-      "path": ".agents/directives/07-installed-usage-guard.md",
+      "path": ".agents/directives/07-installed-usage-monitor.md",
       "text": "`hive.usage-policy-changed`: rerun. Work the user asks for is never refused, also at 0% left;"
     },
     {
-      "path": ".agents/directives/07-installed-usage-guard.md",
+      "path": ".agents/directives/07-installed-usage-monitor.md",
       "text": "automatic starts follow `hive usage authorize` and the user's go-ahead"
     },
     {
-      "path": ".agents/directives/07-installed-usage-guard.md",
+      "path": ".agents/directives/07-installed-usage-monitor.md",
       "text": "- Native sensor first; CodexBar needs separate failure-fallback consent. No credentials,"
     },
     {
-      "path": ".agents/directives/07-installed-usage-guard.md",
+      "path": ".agents/directives/07-installed-usage-monitor.md",
       "text": "- Dated approvals: `docs/decisions/usage-guard-approvals.md`. Synthetic data: debug fixtures"
     },
     {

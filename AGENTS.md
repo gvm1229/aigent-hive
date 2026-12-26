@@ -36,7 +36,7 @@ harness for Claude, Codex and Antigravity. Agent directives are English; human d
 
 ## Read by phase
 
-First source action: [installed usage monitor](.agents/directives/07-installed-usage-guard.md).
+First source action: [installed usage monitor](.agents/directives/07-installed-usage-monitor.md).
 Then read only matching rows; linked references are conditional.
 Bare directive filenames mean `.agents/directives/`; other unlinked paths are repo-relative.
 
@@ -50,7 +50,7 @@ Bare directive filenames mean `.agents/directives/`; other unlinked paths are re
 | Plan/state/knowledge/closure | [04](.agents/directives/04-documentation-state.md) |
 | Filesystem/external tools | [05](.agents/directives/05-security-safety.md) |
 | Edit reservations/concurrency | [06](.agents/directives/06-session-coordination.md) |
-| Usage controls | [07](.agents/directives/07-installed-usage-guard.md) |
+| Usage controls | [07](.agents/directives/07-installed-usage-monitor.md) |
 | Human document | [08](.agents/directives/08-human-documentation-style.md) |
 
 Source knowledge: `hive source-wiki query --target <source-root> --language en|ko --text <q>`, never

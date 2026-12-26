@@ -17,7 +17,7 @@
 | `documentation-state` | `.agents/directives/04-documentation-state.md` | 계획·fact route |
 | `security` | `.agents/directives/05-security-safety.md` | 사용자·외부 byte 보존 |
 | `session` | `.agents/directives/06-session-coordination.md` | 자동 편집 route |
-| `usage` | `.agents/directives/07-installed-usage-guard.md` | source task preflight |
+| `usage` | `.agents/directives/07-installed-usage-monitor.md` | source task preflight |
 | `human-style` | `.agents/directives/08-human-documentation-style.md` | 사람용 문서 route |
 
 ## 소비자 규칙

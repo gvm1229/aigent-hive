@@ -40,7 +40,7 @@
 
 ## 재개 절차
 
-1. [07](../../../.agents/directives/07-installed-usage-guard.md) 사용량 사전 확인, 차단 시 즉시 중단
+1. [07](../../../.agents/directives/07-installed-usage-monitor.md) 사용량 사전 확인, 차단 시 즉시 중단
 2. 단계 파일·브랜치 확인. 부재 시 아래 새 단계 절차
 3. [재조정](../../../.agents/directives/references/plan-reconciliation.md): 계획·소스·시험·커밋 대조, 완료 근거 반영·불확실 항목 미완료
 4. 첫 `- [ ]`·`state: agent-owned` 중 의존성 완료 항목 선택. [실행 장소](venue.md)가 현재 세션과 맞는 항목만
