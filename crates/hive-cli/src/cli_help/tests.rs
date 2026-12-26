@@ -157,6 +157,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // `--marketplace` belongs to `codex plugin list` (OV170-260).
     (&["user_install.rs", "user_install"], &["install", "uninstall", "update"],
      &["--json", "--version", "--full", "--purge", "--operation", "--marketplace"]),
+    // Parses nothing: its next steps name the commands that end a failed update.
+    (&["update_advice.rs"], &["update", "setup", "storage"], &[]),
     // update_help names the hidden handoff protocol option the 0.17 parent passes to its child.
     (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge",
        "update_help.rs", "update_help"],
