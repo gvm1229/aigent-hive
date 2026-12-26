@@ -25,12 +25,12 @@ use super::{
     historical_user_artifact_matches, host_uninstall_root, installed_unix_mode,
     is_managed_ownership, json_line, new_backup_relative, open_canonical_user_root, open_user_root,
     parse_recovery_backup, parse_three_part_version, pending_host, permissions_match_managed_mode,
-    published_claude_marketplace_digest, read_installed_manifest, read_optional_regular,
-    selected_host, source_release_digest_from_entries, transaction_journal_relative, user_edits,
-    write_atomic_with_permissions, FilePermissions, InstallError, UserArguments, UserHost,
-    UserMode, UserOwnershipEntry, UserOwnershipManifest, ANTIGRAVITY_SOURCE_RELATIVE,
-    ANTIGRAVITY_STAGE_RELATIVE, HISTORICAL_USER_PLUGIN_RELEASES, MAX_USER_FILE_BYTES,
-    USER_070_CODEX_MARKETPLACE_DIGEST,
+    plugin_shape, published_claude_marketplace_digest, read_installed_manifest,
+    read_optional_regular, selected_host, source_release_digest_from_entries,
+    transaction_journal_relative, user_edits, write_atomic_with_permissions, FilePermissions,
+    InstallError, UserArguments, UserHost, UserMode, UserOwnershipEntry, UserOwnershipManifest,
+    ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE, HISTORICAL_USER_PLUGIN_RELEASES,
+    MAX_USER_FILE_BYTES, USER_070_CODEX_MARKETPLACE_DIGEST,
 };
 
 use crate::user_setup::InterfaceLanguage;
@@ -78,13 +78,15 @@ pub(crate) enum Recovered {
     Record(RecordRebuilt),
     /// The list of files the user changed (OV170-337).
     EditList(user_edits::list_repair::Rebuilt),
+    /// Something else sat in the place of a host's plugin files (OV170-344).
+    PluginFolder(plugin_shape::Cleared),
 }
 
 impl Recovered {
     const fn record(&self) -> Option<&RecordRebuilt> {
         match self {
             Self::Record(record) => Some(record),
-            Self::EditList(_) => None,
+            Self::EditList(_) | Self::PluginFolder(_) => None,
         }
     }
 }
@@ -1018,6 +1020,7 @@ pub(crate) fn sentence(recovered: &[Recovered], korean: bool) -> String {
         .iter()
         .filter_map(|entry| match entry {
             Recovered::EditList(list) => Some(user_edits::list_repair::sentence(list, korean)),
+            Recovered::PluginFolder(cleared) => Some(plugin_shape::sentence(cleared, korean)),
             Recovered::Record(_) => None,
         })
         .chain((!records.is_empty()).then(|| record_sentence(&records, korean)))
@@ -1102,6 +1105,15 @@ pub(crate) fn attach(
             Recovered::Record(_) => data["record_recovery"] = report(recovered),
             Recovered::EditList(list) => {
                 data["user_edit_list_recovery"] = user_edits::list_repair::report(list);
+            }
+            Recovered::PluginFolder(_) => {
+                data["plugin_folder_recovery"] = recovered
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        Recovered::PluginFolder(cleared) => Some(plugin_shape::report(cleared)),
+                        _ => None,
+                    })
+                    .collect();
             }
         }
     }

@@ -38,6 +38,7 @@ use crate::user_setup::{InterfaceLanguage, SelectedHost};
 use crate::ActionResult;
 
 use super::claim_recovery;
+use super::plugin_shape;
 use super::record_recovery::{self, Evidence, Recovered};
 use super::{
     file_locked_or_busy, file_permissions, hive_exclusive_entry, installed_unix_mode,
@@ -195,14 +196,17 @@ fn without_descriptions(value: &mut Value) {
 
 /// Whether the host can load the user's version in place of Hive's. A plugin or marketplace
 /// manifest may differ only in its descriptions: it carries the version and the folders that the
-/// host registers. Any other JSON file must stay readable.
+/// host registers. Any other JSON file must stay readable, and a text file must stay text: an
+/// empty one, or one with zero bytes, is what a crash or a full disk leaves (OV170-344).
 fn fits(path: &str, yours: &[u8], hive: &[u8]) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     if !Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
     {
-        return true;
+        let hive_is_text =
+            !hive.is_empty() && !hive.contains(&0) && std::str::from_utf8(hive).is_ok();
+        return !hive_is_text || !(yours.is_empty() || yours.contains(&0));
     }
     let Ok(mut yours) = serde_json::from_slice::<Value>(yours) else {
         return false;
@@ -460,6 +464,16 @@ fn find_original(root: &Dir, entry: &UserOwnershipEntry) -> Option<Vec<u8>> {
             .ok()
             .flatten()
             .filter(|bytes| sha256_digest(bytes) == entry.digest)
+    })
+}
+
+/// Puts one recorded file back after something else sat in its place: the user's version, or the
+/// Hive bytes it had. Without a copy it stays missing and is installed again.
+pub(super) fn put_back(root: &Dir, entry: &UserOwnershipEntry) -> Result<(), InstallError> {
+    let bytes = read_with_digest(root, &copy_path(&entry.path, &entry.digest), &entry.digest)
+        .or_else(|| find_original(root, entry));
+    bytes.map_or(Ok(()), |bytes| {
+        write_managed(root, Path::new(&entry.path), entry, &bytes)
     })
 }
 
@@ -824,6 +838,8 @@ fn settle_whole_host(
     (damaged, parked): (bool, bool),
     recovered: &mut Vec<Recovered>,
 ) -> Result<(), InstallError> {
+    // First of all: nothing below can read or write a file behind a folder or a link.
+    recovered.extend(plugin_shape::clear(user_root, root, host)?.map(Recovered::PluginFolder));
     if settle_open_transaction(root, host)? {
         return Ok(());
     }
@@ -835,7 +851,14 @@ fn settle_whole_host(
         // The run that set the copy aside was killed before it noted that.
         pending_host::restore(user_root, selected).map_err(InstallError::Conflict)?;
     }
-    if claim_recovery::settle(user_root, root, host)? {
+    // Antigravity's folder without `plugin.json` is no plugin, and no deleted file can be put
+    // back into it one by one (OV170-344).
+    let no_plugin = host == UserHost::Antigravity
+        && !record_recovery::exists(
+            root,
+            &Path::new(ANTIGRAVITY_SOURCE_RELATIVE).join("plugin.json"),
+        );
+    if claim_recovery::settle(user_root, root, host)? || no_plugin {
         recovered.extend(record_recovery::heal_interrupted(user_root, host)?);
     }
     // Files without a record are taken over only for a host the user selected.

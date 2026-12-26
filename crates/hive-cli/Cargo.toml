@@ -18,6 +18,8 @@ base64.workspace = true
 cap-fs-ext.workspace = true
 cap-primitives.workspace = true
 cap-std.workspace = true
+# Reads a global directive that an editor saved in another encoding (OV170-344).
+encoding_rs = "=0.8.35"
 getrandom.workspace = true
 hive-core = { path = "../hive-core" }
 hive-projection = { path = "../hive-projection" }
