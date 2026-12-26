@@ -11,10 +11,10 @@ aliases: ["Directive 최적화"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:5696381c97edd33d9928fee585ead360cd2584848283871ad4b9f4fa15160680"
   - "repo:.agents/directives/04-documentation-state.md#sha256:798e2138c299eab89cc2b4ad34b64c3873cc46da336ef8404488dd88d146e9b7"
-  - "repo:AGENTS.md#sha256:45bd721f13f5694c6ce375330a96f35c4c46b6a75a1648a03cf76bf27b31c1a9"
-  - "repo:docs/architecture/agent-directive-ownership.md#sha256:c9ba6d31d4274da731672541cee9360104cb1d4e2ffd4d5e4eb09ab54714cab7"
+  - "repo:AGENTS.md#sha256:abb23f07b94040bdd5b258c586aa83189eae6d5ea31daf57890469365b71e504"
+  - "repo:docs/architecture/agent-directive-ownership.md#sha256:24289d1edc8a30a33cee4d84ba678e840375e2ef02f11cf02b6fa5c70802d929"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:scripts/check-agent-directives.py#sha256:5d43b581164cedd62ae75c0355a54d0a1c57ce3b0a5c23f56c8a8fd6b7b85684"
+  - "repo:scripts/check-agent-directives.py#sha256:6301fbfe5a46c61e62757a185172a2bafe8dcd7b42c7140f1aafb2e78ba54a08"
 links: [agent-autonomous-continuation, artifact-boundaries, historical-project-base-coverage]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
