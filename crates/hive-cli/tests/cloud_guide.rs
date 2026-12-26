@@ -6,13 +6,19 @@ mod support;
 use serde_json::Value;
 
 fn run(arguments: &[&str]) -> Value {
-    let home = tempfile::tempdir().unwrap();
+    let temporary = tempfile::tempdir().unwrap();
+    // The temporary folder of macOS is below the link /var, and Hive refuses a linked target.
+    let home = if cfg!(windows) {
+        temporary.path().to_path_buf()
+    } else {
+        temporary.path().canonicalize().unwrap()
+    };
     let output = support::hive()
         .args(arguments)
         .args(["--output", "json"])
-        .current_dir(home.path())
-        .env("USERPROFILE", home.path())
-        .env("HOME", home.path())
+        .current_dir(&home)
+        .env("USERPROFILE", &home)
+        .env("HOME", &home)
         .output()
         .expect("hive runs");
     let text = String::from_utf8(output.stdout).unwrap();
