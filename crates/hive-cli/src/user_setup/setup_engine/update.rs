@@ -1564,6 +1564,35 @@ mod tests {
         );
     }
 
+    /// OV170-374: an apply that a killed 0.16.1 left unfinished holds its answers under the names
+    /// of that release (update matrix run 51975013194, macOS 0.16.1). Retiring it checks those
+    /// very bytes; every update stopped there with "setup progress contains an unknown setting".
+    #[test]
+    fn update_retires_a_killed_apply_that_holds_the_names_of_an_earlier_release() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original, _, _) = left_by_test_14(root.path(), |_| {});
+        let path = root.path().join(&store.relative);
+        let mut stored: serde_json::Value =
+            serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let answers = stored["answers"].as_object_mut().unwrap();
+        let mut usage = answers.remove("usage_monitor").unwrap();
+        let group = usage.as_object_mut().unwrap();
+        let threshold = group.remove("threshold_remaining_percent").unwrap();
+        group.insert("stop_remaining_percent".into(), threshold);
+        answers.insert("usage_guard".into(), usage);
+        std::fs::write(&path, serde_yaml::to_string(&stored).unwrap()).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap()).unwrap());
+
+        assert!(store.load().unwrap().progress.is_none());
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+    }
+
     #[test]
     fn update_refuses_a_same_build_or_tampered_lifecycle_record_by_field() {
         type Edit = fn(&mut serde_json::Value);

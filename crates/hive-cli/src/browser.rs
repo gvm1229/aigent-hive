@@ -117,6 +117,68 @@ pub(crate) fn preview_browser(raw: Option<&str>) -> KnownBrowser {
         .unwrap_or(CHROME)
 }
 
+/// The shell command that opens `<url>` in the preview browser on `os` (`std::env::consts::OS`).
+/// The default browser opens through the operating system's own opener; only the Chrome fallback
+/// needs a program name (OV170-367).
+fn open_command(raw: Option<&str>, os: &str) -> &'static str {
+    let is_default = raw.and_then(recognize) == Some(preview_browser(raw));
+    match (os, is_default) {
+        ("windows", true) => "Start-Process '<url>'",
+        ("windows", false) => "Start-Process chrome '<url>'",
+        ("macos", true) => "open '<url>'",
+        ("macos", false) => "open -a 'Google Chrome' '<url>'",
+        (_, true) => "xdg-open '<url>'",
+        (_, false) => "google-chrome '<url>'",
+    }
+}
+
+/// How Codex opens a preview. Its bundled Browser Skill claims every "open this page" request
+/// and controls no other browser unless the request names one, so the rule must name the shell
+/// command that replaces the Skill. Codex cannot see the external browser's tabs, so reuse means
+/// not opening the same address twice (OV170-367).
+pub(crate) fn codex_steps(raw: Option<&str>, reuse_tab: bool, korean: bool, os: &str) -> String {
+    let command = open_command(raw, os);
+    let (steps, reuse) = if korean {
+        (
+            format!("미리 보기를 열 때 `@Browser` 같은 브라우저 도구·Skill 대신 셸에서 `{command}` 실행(샌드박스가 막으면 승인 요청). 이 사용자 설정이 브라우저 Skill의 선택 규칙보다 우선."),
+            " 이 세션이 이미 연 주소는 다시 열지 말고 그 탭의 새로 고침을 안내.",
+        )
+    } else {
+        (
+            format!("To open a preview, run `{command}` in the shell instead of a browser tool or Skill such as `@Browser` (request approval if the sandbox blocks it). This user setting outranks a browser Skill's selection rules."),
+            " Never reopen an address this session already opened; ask the user to refresh that tab.",
+        )
+    };
+    steps + if reuse_tab { reuse } else { "" }
+}
+
+/// The preview rule for the model at a Codex session start, from the saved user setup. `None`
+/// without a setup or when the user chose the built-in browser (OV170-367).
+pub(crate) fn codex_session_reminder(user_root: &std::path::Path) -> Option<String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root).ok()?;
+    let config = crate::user_setup::load_operational_config(&root).ok()??;
+    let korean = config.interface_language == crate::user_setup::InterfaceLanguage::Ko;
+    codex_reminder(&config.browser, korean, std::env::consts::OS)
+}
+
+fn codex_reminder(
+    browser: &crate::user_setup::BrowserPreferences,
+    korean: bool,
+    os: &str,
+) -> Option<String> {
+    if browser.target != crate::user_setup::BrowserTarget::DefaultBrowser {
+        return None;
+    }
+    let raw = browser.detected_default.clone().or_else(detect_default);
+    let name = preview_browser(raw.as_deref()).name;
+    let steps = codex_steps(raw.as_deref(), browser.reuse_active_tab, korean, os);
+    Some(if korean {
+        format!("Hive 사용자 설정: 웹·localhost 미리 보기는 항상 {name}에서 열기, 요청 없이는 앱 내장 브라우저 금지. {steps}")
+    } else {
+        format!("Hive user setting: always open web and localhost previews in {name}, never in the app's built-in browser unless the user names it. {steps}")
+    })
+}
+
 /// Longest wait for one query command; a hung command must not stall setup or update.
 #[cfg(not(test))]
 const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -519,5 +581,44 @@ mod tests {
             "Chrome"
         );
         assert!(!recognize("firefox").unwrap().chromium);
+    }
+
+    #[test]
+    fn preview_commands_use_the_default_opener_and_name_only_the_chrome_fallback() {
+        for (os, whale, fallback) in [
+            (
+                "windows",
+                "Start-Process '<url>'",
+                "Start-Process chrome '<url>'",
+            ),
+            ("macos", "open '<url>'", "open -a 'Google Chrome' '<url>'"),
+            ("linux", "xdg-open '<url>'", "google-chrome '<url>'"),
+        ] {
+            assert_eq!(open_command(Some("WhaleHTM"), os), whale);
+            assert_eq!(open_command(Some("ChromeHTML"), os), whale);
+            assert_eq!(open_command(Some("FirefoxURL-1"), os), fallback);
+            assert_eq!(open_command(None, os), fallback);
+        }
+    }
+
+    #[test]
+    fn the_codex_reminder_names_the_browser_the_command_and_the_tab_step() {
+        use crate::user_setup::{BrowserPreferences, BrowserTarget};
+        let mut browser = BrowserPreferences {
+            target: BrowserTarget::DefaultBrowser,
+            reuse_active_tab: true,
+            detected_default: Some("WhaleHTM".to_owned()),
+        };
+        let ko = codex_reminder(&browser, true, "windows").unwrap();
+        assert_eq!(ko, "Hive 사용자 설정: 웹·localhost 미리 보기는 항상 Whale에서 열기, 요청 없이는 앱 내장 브라우저 금지. 미리 보기를 열 때 `@Browser` 같은 브라우저 도구·Skill 대신 셸에서 `Start-Process '<url>'` 실행(샌드박스가 막으면 승인 요청). 이 사용자 설정이 브라우저 Skill의 선택 규칙보다 우선. 이 세션이 이미 연 주소는 다시 열지 말고 그 탭의 새로 고침을 안내.");
+        let en = codex_reminder(&browser, false, "macos").unwrap();
+        assert_eq!(en, "Hive user setting: always open web and localhost previews in Whale, never in the app's built-in browser unless the user names it. To open a preview, run `open '<url>'` in the shell instead of a browser tool or Skill such as `@Browser` (request approval if the sandbox blocks it). This user setting outranks a browser Skill's selection rules. Never reopen an address this session already opened; ask the user to refresh that tab.");
+        browser.reuse_active_tab = false;
+        let fresh = codex_reminder(&browser, false, "macos").unwrap();
+        assert!(!fresh.contains("Never reopen"));
+        browser.target = BrowserTarget::InApp;
+        assert_eq!(codex_reminder(&browser, false, "macos"), None);
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(codex_session_reminder(empty.path()), None, "no setup");
     }
 }

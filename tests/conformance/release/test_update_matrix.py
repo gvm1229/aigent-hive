@@ -109,6 +109,14 @@ class VersionPlan(unittest.TestCase):
             if state != "crash-leftovers":
                 self.assertIsNone(matrix.old_updater_refused_own_leftovers(state, 2, True))
 
+    def test_program_only_update_after_a_crash_is_finished_by_the_next_command(self):
+        # OV170-374: 0.10.1 saw no install record and replaced only the program (macOS).
+        said = "Aigent Hive update complete: 0.17.0. No authenticated user projection was present; no user files"
+        self.assertTrue(matrix.old_updater_saw_no_host("crash-leftovers", 0, said))
+        self.assertFalse(matrix.old_updater_saw_no_host("crash-leftovers", 5, said))
+        self.assertFalse(matrix.old_updater_saw_no_host("crash-leftovers", 0, "Refreshed: antigravity."))
+        self.assertFalse(matrix.old_updater_saw_no_host(matrix.CLEAN, 0, said))
+
     def test_local_registry_cannot_prove_old_release_binaries(self):
         self.assertFalse(matrix.provable("old-update", "verdaccio"))
         self.assertFalse(matrix.provable("agent-replay", "verdaccio"))

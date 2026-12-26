@@ -400,7 +400,22 @@ pub(super) fn gate(
                     }
                     let mut updated = record.clone();
                     updated.slot_tasks.push(task);
-                    store(&root, &path, &stored.snapshot(), &updated)?;
+                    // The user allowed a number of slots. An uncounted one would pass it, so this
+                    // write, unlike a permit's, decides (OV170-368).
+                    store(&root, &path, &stored.snapshot(), &updated).map_err(|error| {
+                        match error {
+                            AdapterError::Conflict(_) => error,
+                            error => refusal(
+                                STRUCTURAL_EXCEPTION,
+                                format!(
+                                    "the use of a slot could not be saved, so the {} slot(s) the user allowed cannot be counted; nothing starts automatically until this file can be written: {} (cause: {})",
+                                    record.max_slots,
+                                    session.user_root.join(&path).display(),
+                                    error.message()
+                                ),
+                            ),
+                        }
+                    })?;
                 }
             }
             Ok(Gate::Pass {

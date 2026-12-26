@@ -775,6 +775,10 @@ class CodexPluginListingConformance(Phase1CliTestCase):
             with self.subTest(hook=hook[0]):
                 shown = self.shown(*hook, input=event, cwd=folder)
                 self.assertIn(older, json.loads(shown)["hookSpecificOutput"]["additionalContext"])
+                # OV170-367: the Codex model also gets the preview-browser rule; the screen does not.
+                context = json.loads(shown)["hookSpecificOutput"]["additionalContext"]
+                self.assertEqual("`@Browser`" in context, hook[0] == "project")
+                self.assertNotIn("@Browser", json.loads(shown).get("systemMessage", ""))
 
         # An ordinary command the same day does not ask the silent Codex again.
         before = self.calls.read_text(encoding="utf-8")
