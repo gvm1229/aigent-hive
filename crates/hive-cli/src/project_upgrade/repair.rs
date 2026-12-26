@@ -19,7 +19,7 @@ use super::{
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use hive_core::project_store::{
-    lock_contents, Home, ANSWERS_PATH, LOCK_PATH, SETTINGS_PATH, STORED,
+    lock_contents, stored, Home, ANSWERS_PATH, LOCK_PATH, SETTINGS_PATH, STORED,
 };
 use hive_core::{ensure_consumer_target, sha256_digest};
 use hive_update::UpdateError;
@@ -263,7 +263,8 @@ struct Inspection {
     stall: ProjectStall,
     journal: Option<UpgradeJournal>,
     items: Vec<Item>,
-    /// Settings files with the user's own changes and recorded local overrides; their bytes stay.
+    /// Settings with the user's own changes and recorded local overrides; their bytes stay. A
+    /// setting is named by its old path even when its text lives in `project.toml`.
     kept: Vec<String>,
     /// Hive files nobody changed; the finish brings them to this Hive's version.
     hive: BTreeSet<String>,
@@ -502,6 +503,13 @@ fn inspect(target: &Path, dir: &Dir, user_root: &Path) -> Result<Option<Inspecti
             fresh_ledger.as_ref(),
         )?;
     }
+    for path in STORED.iter().map(|entry| entry.path).chain([ANSWERS_PATH]) {
+        if protection::protection_for(path).needs_approval()
+            && read_full_optional(dir, Path::new(path))?.is_some()
+        {
+            inspection.kept.push(path.to_owned());
+        }
+    }
     inspection.repair_id = repair_id(dir, &inspection)?;
     Ok(Some(inspection))
 }
@@ -559,13 +567,6 @@ fn classify(
                 incoming: incoming_for(path, Some(&current), inspection.fresh.get(path)),
                 current: Some(current),
             });
-        }
-    }
-    for path in STORED.iter().map(|entry| entry.path).chain([ANSWERS_PATH]) {
-        if protection::protection_for(path).needs_approval()
-            && read_full_optional(dir, Path::new(path))?.is_some()
-        {
-            inspection.kept.push(path.to_owned());
         }
     }
     Ok(())
@@ -645,6 +646,7 @@ fn materials(target: &Path, inspection: &Inspection) -> Result<ProjectResult, Up
         }));
     }
     let count = files.len();
+    let (kept, moves) = planned(target, inspection);
     Ok(result(
         ("blocked", 3, NEEDED),
         format!("a stopped Hive upgrade needs a decision for {count} file(s); no project file changed"),
@@ -653,8 +655,81 @@ fn materials(target: &Path, inspection: &Inspection) -> Result<ProjectResult, Up
             command(target)
         )),
         json!({"reasons": [inspection.stall.reason], "repair_id": inspection.repair_id,
-            "materials": folder, "files": files, "kept_as_is": inspection.kept}),
+            "materials": folder, "files": files, "kept_as_is": kept, "will_move": moves}),
     ))
+}
+
+fn on_disk(target: &Path, path: &str) -> bool {
+    std::fs::symlink_metadata(target.join(path)).is_ok()
+}
+
+/// The old settings file `path` and the file that holds its text from this Hive on.
+fn new_home(path: &str) -> Option<Value> {
+    let home = match stored(Path::new(path))?.home {
+        Home::Settings => SETTINGS_PATH,
+        Home::Lock => LOCK_PATH,
+    };
+    Some(json!({"from": path, "to": home}))
+}
+
+/// The files a finish leaves alone, and the old settings files whose text it moves.
+fn planned(target: &Path, inspection: &Inspection) -> (Vec<String>, Vec<Value>) {
+    let (mut kept, mut moves) = (Vec::new(), Vec::new());
+    let paths: BTreeSet<&String> = inspection.kept.iter().collect();
+    for path in paths.into_iter().filter(|path| on_disk(target, path)) {
+        match new_home(path) {
+            Some(entry) => moves.push(entry),
+            None => kept.push(path.clone()),
+        }
+    }
+    (kept, moves)
+}
+
+/// What a finished repair did to the user's files, read from the disk (OV170-375).
+#[derive(Default)]
+struct Done {
+    kept: Vec<String>,
+    moved: Vec<Value>,
+    changed: Vec<String>,
+}
+
+/// The files a repair reports, as they are on disk. A file caught in its claim counts with the
+/// bytes it holds there; a setting already stored in `project.toml` has no file.
+fn user_files(
+    target: &Path,
+    dir: &Dir,
+    inspection: &Inspection,
+    decided: &BTreeMap<String, Decided>,
+) -> Result<BTreeMap<String, Option<Vec<u8>>>, UpdateError> {
+    inspection
+        .kept
+        .iter()
+        .chain(decided.keys())
+        .map(|path| {
+            let bytes = if stored(Path::new(path)).is_some() && !on_disk(target, path) {
+                None
+            } else {
+                current_bytes(dir, path)?
+            };
+            Ok((path.clone(), bytes))
+        })
+        .collect()
+}
+
+fn compare(target: &Path, before: BTreeMap<String, Option<Vec<u8>>>) -> Done {
+    let mut done = Done::default();
+    for (path, before) in before {
+        // The repair is complete here: a file that cannot be read now is no reason to fail it.
+        let after = std::fs::read(target.join(&path)).ok();
+        let gone = !on_disk(target, &path);
+        match new_home(&path) {
+            _ if before.is_none() && gone => {}
+            Some(entry) if gone => done.moved.push(entry),
+            _ if before.is_some() && before == after => done.kept.push(path),
+            _ => done.changed.push(path),
+        }
+    }
+    done
 }
 
 fn remove_materials(target: &Path) -> Result<(), UpdateError> {
@@ -1144,6 +1219,7 @@ fn finish(
     inspection: &Inspection,
     decided: &BTreeMap<String, Decided>,
 ) -> Result<ProjectResult, UpdateError> {
+    let before = user_files(target, dir, inspection, decided)?;
     let backup = back_up(target, user_root, inspection)?;
     let reading = |error: std::io::Error| {
         UpdateError::Internal(format!(
@@ -1204,14 +1280,15 @@ fn finish(
         ));
     }
     remove_materials(target)?;
+    let files = compare(target, before);
     let mut done = result(
         ("success", 0, DONE),
         "the stopped Hive upgrade is finished; your text was kept as decided".to_owned(),
         None,
         json!({"backup": backup.display().to_string(), "repair_id": inspection.repair_id,
-            "kept_as_is": inspection.kept, "settings": SETTINGS_PATH}),
+            "kept_as_is": files.kept, "moved_files": files.moved, "settings": SETTINGS_PATH}),
     );
-    done.changed_paths = decided.keys().cloned().collect();
+    done.changed_paths = files.changed;
     if let Ok(lock) = std::fs::read(target.join(LOCK_PATH)) {
         done.evidence.push(ProjectEvidence {
             kind: "file",
