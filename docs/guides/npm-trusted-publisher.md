@@ -39,6 +39,14 @@ workflow는 candidate가 `develop`에서 성공했는지, package version이 시
 artifact와 attestation이 해당 commit에 묶였는지 확인. 여섯 package를 npm `test` tag에 게시하고
 prerelease·`v0.9.0-test.6` tag를 생성. `latest`는 게시 전후 값이 같아야 성공.
 
+### 게시 순서와 등록 지연
+
+- 순서: 플랫폼 패키지 5개 게시 → 5개의 채널 태그가 모두 보일 때까지 대기 → `aigent-hive` 게시 → 6개 확인
+- 대기 한도: 두 번의 대기를 합해 20분. 정식판도 같은 순서
+- 한도 초과: 늦은 패키지 이름을 표시하고 종료 6. 실패한 작업의 재실행은 `already exists`로 거부
+- 복구: 늦은 패키지의 `npm view <package> dist-tags.<tag>`가 새 버전을 보인 뒤, 같은 입력에
+  `recover_published_packages=true`를 더해 새로 실행. 게시된 파일이 후보와 다르면 거부
+
 ## 정식판 게시
 
 `main`의 성공한 `Release candidate` run ID를 사용.

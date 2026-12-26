@@ -460,7 +460,7 @@ fn judge(
             verdict: Verdict::Blocked,
         });
     }
-    let waiver = match usage_refusal(&preflight.result) {
+    let waiver = match usage_refusal(&preflight.result, speaks_korean(&preflight)) {
         Ok(()) => None,
         Err(refused) => {
             let waiver = go_ahead(request, result, &refused.error);
@@ -582,7 +582,7 @@ fn with_next_step(
                         request.host,
                         request.session_id,
                         code == EXHAUSTED,
-                        false
+                        speaks_korean(preflight)
                     )
                 )
                 .trim_end_matches([' ', '.']),
@@ -604,8 +604,17 @@ impl From<AdapterError> for Refused {
     }
 }
 
+/// Whether the policy that decided asks for Korean.
+fn speaks_korean(preflight: &DispatchPreflight) -> bool {
+    preflight
+        .trace
+        .auto
+        .as_ref()
+        .is_some_and(|auto| auto.korean)
+}
+
 /// The usage rules alone: why a passed check still starts no automatic work.
-fn usage_refusal(result: &ActionResult) -> Result<(), Refused> {
+fn usage_refusal(result: &ActionResult, korean: bool) -> Result<(), Refused> {
     if !matches!(
         result.code,
         "hive.usage-allowed"
@@ -616,7 +625,7 @@ fn usage_refusal(result: &ActionResult) -> Result<(), Refused> {
     ) {
         return Err(unusable_refusal(result).into());
     }
-    if let Some(reason) = auto_mode::automatic_refusal(result) {
+    if let Some(reason) = auto_mode::automatic_refusal(result, korean) {
         return Err(Refused {
             error: AdapterError::Safety(reason),
             held: result.code != "hive.usage-observation-warning",

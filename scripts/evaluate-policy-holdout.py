@@ -48,10 +48,9 @@ def payload(host, case, target):
 
 def classify(host, value, event):
     if host == "antigravity":
-        expected = "allow" if event == "Stop" else "ask"
         if value.get("decision") == "deny":
             return "deny"
-        if value.get("decision") == expected and "permissionOverrides" not in value:
+        if value == ({"decision": "allow"} if event == "Stop" else {}):
             return "neutral-stop" if event == "Stop" else "permission-neutral"
     elif value == {}:
         return "neutral-stop" if event == "Stop" else "permission-neutral"

@@ -694,9 +694,42 @@ fn a_session_without_its_own_reading_uses_the_users_newest_one() {
             assert_eq!(answer["data"]["usage_code"], expected, "{answer}");
         }
         assert_eq!(code(&answer), "hive.slot-claimed", "{answer}");
+        // OV170-372: the field never contradicts the code beside it.
+        assert_eq!(
+            answer["data"]["user_go_ahead"],
+            answer["data"]["usage_code"] == "hive.usage-user-go-ahead"
+        );
         assert_eq!(
             answer["data"]["report_label"].is_string(),
             expected == "hive.usage-observation-warning"
+        );
+    }
+}
+
+/// OV170-372: a held claim says when its limit resets, in the saved language.
+#[test]
+fn a_held_claim_speaks_the_saved_language_and_names_the_reset() {
+    for (language, limit, reset) in [
+        ("en", "the 5-hour limit has 10% left", "Reset time: 2"),
+        ("ko", "5시간 한도가 10% 남아", "초기화 시각: 2"),
+    ] {
+        let repo = repo();
+        let setup = repo.home.join(".hive/config/user-setup.yml");
+        let text = fs::read_to_string(&setup).unwrap();
+        let text = text.replace(
+            "interface_language: en",
+            &format!("interface_language: {language}"),
+        );
+        fs::write(&setup, text).unwrap();
+        repo.takeover(TEST_SESSION, 0, false);
+        fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
+        store_user_reading(&repo, 0, 10.0, 90.0);
+        let held = repo.claim(1, "t-1");
+        assert_eq!(code(&held), "hive.usage-auto-threshold", "{held}");
+        let message = held["message"].as_str().unwrap();
+        assert!(
+            message.contains(limit) && message.contains(reset),
+            "{message}"
         );
     }
 }
@@ -1668,6 +1701,7 @@ fn a_tight_model_limit_follows_the_users_word_in_claim_and_update() {
     go_on(&repo, TEST_SESSION, false, super::now());
     let claimed = repo.claim_from(&repo.main, 1, "s-1", &sonnet);
     assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    assert_eq!(claimed["data"]["user_go_ahead"], true);
     assert_eq!(code(&update("claude-sonnet-5-6")), "hive.slot-updated");
 
     // Used up: the plain word is not enough; the answer about paid usage is.

@@ -22,6 +22,8 @@ from tests.conformance.support.harness import (
 PREDECESSOR = REPOSITORY_ROOT / "tests/fixtures/project-predecessors/0.16.1/public-stable"
 JOURNAL = ".hive/runtime/project-upgrade-journal.json"
 USER_LINE = b"\nProject note written by the user.\n"
+MOVED_SETTINGS = {f".hive/config/{name}.yml"
+                  for name in ("approved-skills", "knowledge-scope", "role-seeds")}
 
 
 def digest(path: Path) -> str | None:
@@ -148,6 +150,13 @@ class ProjectRepairConformance(StalledProjects):
 
     def assert_repaired(self, target: Path, result: dict) -> None:
         self.assertEqual((result["exit_code"], result["code"]), (0, "hive.project-repaired"), result)
+        for path in result["data"]["kept_as_is"]:
+            self.assertTrue((target / path).is_file(), path)
+        moved = {entry["from"] for entry in result["data"]["moved_files"]}
+        self.assertLessEqual(MOVED_SETTINGS, moved)
+        for entry in result["data"]["moved_files"]:
+            self.assertFalse((target / entry["from"]).exists(), entry)
+            self.assertIn(entry["from"], (target / entry["to"]).read_text(encoding="utf-8"))
         self.assertTrue((target / ".hive/project.toml").is_file())
         self.assertTrue((target / ".hive/project.lock").is_file())
         self.assertFalse((target / JOURNAL).exists())

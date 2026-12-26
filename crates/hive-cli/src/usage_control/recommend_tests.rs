@@ -126,6 +126,7 @@ fn a_reached_line_never_recommends_large_work() {
         window: "session".to_owned(),
         remaining_percent: 45.0,
         floor_percent: 50,
+        resets_at_unix_seconds: NOW + 2 * HOUR,
     });
     assert_eq!(
         recommend(&decision, Some(5), NOW, true).unwrap().state,

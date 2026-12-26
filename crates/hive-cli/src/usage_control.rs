@@ -6,13 +6,13 @@ pub(crate) use auto_mode::tests::{
     capture as write_test_capture, source_capture as write_test_source_capture,
     SESSION as TEST_SESSION,
 };
-pub(crate) use auto_mode::{wait_reset_guidance, AutoView};
+pub(crate) use auto_mode::{reset_time, wait_reset_guidance, AutoView};
 #[cfg(test)]
 pub(crate) use automatic::tests::{Refused, NO_NEW_FILE};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_bundle, automatic_check_host, refusal_parts,
     spend_hook_permit, usage_view, warn_unsaved, AutomaticAuthorization, AutomaticKind,
-    AutomaticRequest, UsageView, USAGE_UNKNOWN,
+    AutomaticRequest, UsageView, USAGE_UNKNOWN, USER_GO_AHEAD,
 };
 pub(crate) use exception::{STRUCTURALLY_UNAVAILABLE, STRUCTURAL_EXCEPTION};
 pub(crate) use relay::relay_steps;
@@ -4544,7 +4544,7 @@ mod tests {
         write_windows(project.path(), &bound, Some(20.0), Some(50.0));
         let held = |result: &ActionResult| {
             assert_eq!(result.code, "hive.usage-allowed", "{:?}", result.data);
-            super::auto_mode::automatic_refusal(result).is_some()
+            super::auto_mode::automatic_refusal(result, false).is_some()
         };
         let before = check(&args).unwrap();
         assert!(held(&before));
@@ -5621,7 +5621,7 @@ mod tests {
             .expect("threshold update");
             let result = check(&arguments).expect("check");
             assert_eq!((result.code, result.exit_code), ("hive.usage-allowed", 0));
-            let refusal = super::auto_mode::automatic_refusal(&result);
+            let refusal = super::auto_mode::automatic_refusal(&result, false);
             assert_eq!(refusal.is_some(), held, "{threshold}: {refusal:?}");
             if let Some(refusal) = refusal {
                 assert!(
