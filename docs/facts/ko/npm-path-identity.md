@@ -9,7 +9,7 @@ summary: "정규 경로 검증과 npm 원래 인수 표기의 분리"
 tags: [npm, preservation, uninstall, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/update_activation/removal.rs#sha256:282796ffeb06e2aa788402c0a950b8a35159a271a4ccde6daaf313df052b8451"
+  - "repo:crates/hive-cli/src/update_activation/removal.rs#sha256:6302d4abc221ecfbcbc4b1b8b07dc22a4403fbd66ca99ba8c539d1988b045e79"
   - "repo:tests/results/runs/20261028T032255-d34a85916924.md#sha256:9838c31c45fc49982c643fcf1aa444eca433bcd61bb436c7f8bbf7d51cbe4bf1"
 links: [hive-preserving-uninstall]
 reviewed_revision: "git:4f4d621911ee0c15efab21a4e7d27b7022ea1101"
