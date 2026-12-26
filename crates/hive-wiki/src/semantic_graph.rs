@@ -3,10 +3,11 @@ use crate::{
     read_capability_optional, transactional_capability, CapabilityFileSnapshot, PinnedRoot,
     WikiError,
 };
-use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
-use cap_std::fs::OpenOptions;
+use cap_fs_ext::MetadataExt;
+use cap_std::fs::Metadata;
 use hive_core::{
-    ensure_consumer_target, ensure_no_symlink_ancestors, held_lock::HeldLock,
+    ensure_consumer_target, ensure_no_symlink_ancestors,
+    held_lock::{open_lock_file, HeldLock},
     normalize_platform_root, sha256_digest,
 };
 use serde::{Deserialize, Serialize};
@@ -234,23 +235,13 @@ impl GraphStore {
         let lock = self.relative.with_extension("lock");
         let (parent, name) = crate::capability_parent(&self.root.dir, &lock, true)?
             .ok_or_else(|| invalid("semantic writer directory is missing"))?;
-        let mut options = OpenOptions::new();
-        options
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .follow(FollowSymlinks::No);
-        let file = parent
-            .open_with(&name, &options)
+        let file = open_lock_file(&parent, &name)
             .map_err(|_| invalid("cannot open semantic writer lock"))?;
-        let metadata = file
-            .metadata()
+        let metadata = Metadata::from_file(&file)
             .map_err(|_| invalid("cannot inspect semantic writer lock"))?;
         if !metadata.is_file() || metadata.nlink() != 1 {
             return Err(invalid("semantic writer lock is not private"));
         }
-        let file = file.into_std();
         HeldLock::try_exclusive(file)
             .map_err(|_| WikiError::Conflict("semantic writer is busy".to_owned()))
     }
@@ -728,6 +719,15 @@ mod tests {
         let mut forged = batch.clone();
         forged.related_documents.push(documents[2].clone());
         assert!(apply(&state, &documents, &forged, &r, &receipt).is_err());
+    }
+    /// OV170-356: of many first writers one gets the lock and the others are told it is busy.
+    #[test]
+    fn first_writers_at_once_get_the_lock_or_a_busy_answer() {
+        for round in 0..100 {
+            let root = tempfile::tempdir().unwrap();
+            let store = GraphStore::open(root.path(), false, "user-root", "shared").unwrap();
+            crate::writer_race::assert_one_holder(round, || store.writer());
+        }
     }
     #[test]
     fn scope_storage_is_atomic_and_preserves_prior_state_on_conflict() {

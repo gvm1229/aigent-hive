@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import unittest
 
@@ -250,6 +252,7 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertIsNone(result["data"]["effective_usage_policy"])
         self.assertEqual(result["data"]["monitor_state"]["sensor_queries"],0)
         self.assertEqual(result["data"]["resume_command"],result["next_action"])
+        self.assertRegex(result["next_action"], r"^install \w+, then run `hive update ")
 
 
 def minimal_answers(hosts: list[str]) -> dict:
@@ -293,16 +296,8 @@ def tree(root: Path) -> dict:
 windows_locks = unittest.skipUnless(os.name == "nt", "mandatory file locks exist only on Windows")
 
 
-class SkippedHostRefreshConformance(Phase1CliTestCase):
-    """Upgrade contract U2 (#253): a host the update skips is recorded and refreshed later.
-
-    The update finishes without a host whose program is gone or whose app holds its own files
-    open. It names the host, the reason and the next step, and records a pending marker. The
-    next ordinary command after the host is usable again refreshes it and clears the marker.
-    """
-
-    SKILL = "skills/product-update/SKILL.md"
-    OTHER = "skills/quick-answer/SKILL.md"
+class InstalledHostCase(Phase1CliTestCase):
+    """A user root whose hosts are installed through fake host programs."""
 
     def prepare(self, hosts=("antigravity",)):
         (self.setup_user_root / ".hive/config/user-setup.yml").unlink()
@@ -346,6 +341,18 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
         return subprocess.run([str(self.hive_binary), "__complete-user-update", "--user-root",
                                str(self.setup_user_root), "--interaction", "non-interactive"],
                               env=env, input="", capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+
+class SkippedHostRefreshConformance(InstalledHostCase):
+    """Upgrade contract U2 (#253): a host the update skips is recorded and refreshed later.
+
+    The update finishes without a host whose program is gone or whose app holds its own files
+    open. It names the host, the reason and the next step, and records a pending marker. The
+    next ordinary command after the host is usable again refreshes it and clears the marker.
+    """
+
+    SKILL = "skills/product-update/SKILL.md"
+    OTHER = "skills/quick-answer/SKILL.md"
 
     def assert_skipped(self, completed, reason_part, hint_part):
         self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
@@ -540,6 +547,125 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
             "schema_version": 1, "to_version": version, "from_version": "0.16.1", "status": "finished",
             "pending_projects": [str(merging)], "waiting_for_merge": []}), encoding="utf-8")
         self.assert_refreshed_by_the_next_command()
+
+
+class FailedFinishAdviceConformance(InstalledHostCase):
+    """Upgrade contract U8 (OV170-090): the step after a failed finish ends that failure.
+
+    Each test makes one failure class, follows the commands Hive names and then finishes. The
+    completion stands in for `hive update`, which runs it: a source build has no install owner.
+    """
+
+    def failed_finish(self, env=None):
+        """The result of a finish that fails twice with the same step, which is no bare rerun."""
+        for _ in range(2):
+            process = self.complete_update(env or self.with_host)
+            self.assertNotEqual(process.returncode, 0, process.stdout)
+            result = json.loads(process.stdout)
+            Draft202012Validator(ACTION_RESULT_SCHEMA).validate(result)
+            step = result["next_action"]
+            self.assertEqual(result["data"]["resume_command"], step)
+            self.assertFalse(step.startswith(("hive update", "`hive update", "run `hive update")), step)
+            self.assertNotIn("\n", step)
+        return result
+
+    def follow(self, command, **values):
+        for name, value in values.items():
+            command = command.replace(f"<{name}>", value)
+        # A person's shell takes the quotes away; the paths hold no space or quote.
+        words = command.replace("'", "").split(" ")
+        self.assertEqual(words[0], "hive")
+        process = subprocess.run([str(self.hive_binary), *words[1:]], env=self.with_host, input="",
+                                 capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(process.returncode, 0, (command, process.stdout, process.stderr))
+        return json.loads(process.stdout)
+
+    @staticmethod
+    def commands(step):
+        return re.findall(r"`(hive [^`]+)`", step)
+
+    def assert_finishes(self):
+        process = self.complete_update(self.with_host)
+        self.assertEqual(process.returncode, 0, (process.stdout, process.stderr))
+        return json.loads(process.stdout)
+
+    def interrupt_a_setup(self):
+        patch = self.work_root / "patch.json"
+        patch.write_text(json.dumps({"schema_version": 1, "kind": "hive.setup-answer-patch",
+                                     "answers": {"persona": {"id": "friendly"}}}), encoding="utf-8")
+        process = self.hive("setup", "--scope", "user", "--answers", str(patch), "--input-channel", "agent",
+                            "--apply", "--summary", env={**self.with_host, "HIVE_USER_SETUP_INTERRUPT_AFTER": "0"})
+        self.assertEqual(process.returncode, 87, (process.stdout, process.stderr))
+
+    def settings(self):
+        return self.setup_user_root / ".hive/config/user-setup.yml"
+
+    def test_an_operation_that_cannot_continue_is_cleared_then_the_update_finishes(self):
+        self.prepare()
+        self.interrupt_a_setup()
+        with self.settings().open("a", encoding="utf-8") as stream:
+            stream.write("# changed by the user\n")
+        clear, finish = self.commands(self.failed_finish()["next_action"])
+        self.assertIn("--non-interactive --confirm", finish)
+        self.assertTrue(self.follow(clear)["data"]["backup"])
+        self.assert_finishes()
+
+    def test_an_unreadable_settings_file_comes_back_from_an_earlier_backup(self):
+        self.prepare()
+        self.assert_finishes()
+        good = self.settings().read_bytes()
+        earlier = {item["name"] for item in self.follow(
+            f"hive storage backup list --user-root {self.setup_user_root} --output json")["data"]["items"]}
+        self.settings().write_text("{{{ not yaml", encoding="utf-8")
+        listing, restore, _ = self.commands(self.failed_finish()["next_action"])
+        listed = {item["name"] for item in self.follow(listing)["data"]["items"]}
+        backup = next(iter(earlier & listed))
+        preview = self.follow(restore, backup=backup)
+        digest = re.search(r"--confirm (sha256:[0-9a-f]{64})", json.dumps(preview)).group(1)
+        self.follow(f"{restore} --confirm {digest}", backup=backup)
+        self.assertEqual(self.settings().read_bytes(), good)
+        self.assert_finishes()
+
+    def test_a_lost_backup_folder_can_be_replaced_by_the_default(self):
+        self.prepare()
+        folder = self.work_root / "chosen"
+        folder.mkdir()
+        self.follow(f"hive setup --scope user --backup-dir {folder / 'hive'} --user-root {self.setup_user_root} --output json")
+        shutil.rmtree(folder)
+        folder.write_text("not a folder", encoding="utf-8")
+        default, _ = self.commands(self.failed_finish()["next_action"])
+        self.follow(default)
+        self.assert_finishes()
+
+    def test_missing_settings_ask_for_answers(self):
+        self.prepare()
+        self.settings().unlink()
+        step = self.failed_finish()["next_action"]
+        show, answer, _ = self.commands(step)
+        self.assertNotIn("hive update", step)
+        self.follow(show)
+        self.follow(answer, **{"patch-file": str(self.work_root / "answers.json")})
+
+    def test_a_host_that_refuses_is_named_with_its_cause(self):
+        self.prepare()
+        name = "agy.py" if os.name == "nt" else "agy"
+        program = self.work_root / "commands" / name
+        working = program.read_text(encoding="utf-8")
+        program.write_text(f"#!{os.sys.executable}\nraise SystemExit(9)\n", encoding="utf-8")
+        step = self.failed_finish()["next_action"]
+        self.assertIn("antigravity host activation failed", step)
+        program.write_text(working, encoding="utf-8")
+        self.assert_finishes()
+
+    def test_a_setup_that_was_cut_off_is_finished_by_the_step_without_a_result(self):
+        """The updating program's step when the new program ended without a result."""
+        self.prepare()
+        self.interrupt_a_setup()
+        root = self.setup_user_root
+        shown = self.follow(f"hive setup --scope user --user-root {root} --show --output json")
+        self.assertEqual(shown["data"]["pending_state"], "confirmed")
+        self.follow(f"hive setup --scope user --user-root {root} --resume --non-interactive --output json")
+        self.assert_finishes()
 
 
 class CodexPluginListingConformance(Phase1CliTestCase):

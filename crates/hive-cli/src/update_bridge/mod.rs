@@ -279,6 +279,11 @@ fn is_updater(image: Option<&std::path::Path>, arguments: &[std::ffi::OsString])
 }
 
 pub(crate) fn resume_command(root: &std::path::Path) -> String {
+    format!("hive update {}", user_root_option(root))
+}
+
+/// `--user-root` with the quotes this system's shell takes.
+pub(crate) fn user_root_option(root: &std::path::Path) -> String {
     // A Windows `\\?\C:\...` root is shown as the plain path a person would type.
     let root = crate::disk_space::strip_verbatim(root);
     let path = root.to_string_lossy();
@@ -287,7 +292,7 @@ pub(crate) fn resume_command(root: &std::path::Path) -> String {
     } else {
         path.replace('\'', "'\"'\"'")
     };
-    format!("hive update --user-root '{quoted}'")
+    format!("--user-root '{quoted}'")
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]

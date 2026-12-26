@@ -189,7 +189,7 @@ pub(super) fn run(executable: &Path, root: &Path, interactive: bool) -> Result<R
             }
             _ => {
                 let _ = child.start_kill();
-                return Err("update completion interrupted; resume with hive update".into());
+                return Err("the update completion did not finish in time".into());
             }
         }
     };
