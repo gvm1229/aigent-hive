@@ -173,7 +173,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
      // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
      // `--join` belongs to `hive setup`, which calls into knowledge/cloud/command.rs.
      &["--join", "--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
-       "--comment", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
+       "--comment", "--db-password", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
     // Removed options that are parsed only to refuse them with the fixed token name.
