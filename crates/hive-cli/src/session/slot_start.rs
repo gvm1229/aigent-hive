@@ -9,11 +9,15 @@
 //! names a tier 1 model, names none (the agent would inherit the orchestrator's) or names another
 //! model than its slot records is refused.
 //!
+//! The one exception is the review right before a stable release: one start that shows the open
+//! permit of the commanding session (OV170-343, `slot_permit.rs`).
+//!
 //! A record that cannot be read or written never holds a start back: it passes with a notice.
 //! Codex and Antigravity are not judged. Codex runs `PreToolUse` for `spawn_agent`, but its
 //! `message` is encrypted there, so neither a ticket nor the read-only line can be read;
 //! Antigravity documents no tool that opens a session.
 
+use super::permit::{self, ReviewStart};
 use super::{
     acquire_named_lock, check_ticket, done_file_name, folder_age, names, open_or_create_directory,
     open_record, read_json, replace_json, resolve_checkout, Action, Checkout, Record, LOCK_PAUSE,
@@ -21,6 +25,7 @@ use super::{
 use crate::roster_models::KnownModels;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+use hive_core::review_permit::{PermitProblem, PermitUse, Presented};
 use hive_core::slot_ledger::{OwnerRecord, SlotState, SlotTask};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -49,6 +54,9 @@ pub(crate) enum StartGate {
     Notice(String),
     /// This one call is refused; the turn goes on.
     Refuse(String),
+    /// The one tier 1 start a review permit lets through. The caller spends the permit last, so
+    /// a start that something else refuses keeps it.
+    Review(Box<ReviewStart>),
 }
 
 /// A tool call that starts an agent or changes the model of one.
@@ -56,6 +64,19 @@ pub(crate) enum StartGate {
 struct Start<'a> {
     kind: Kind<'a>,
     model: Named<'a>,
+    review: Review<'a>,
+    /// A subagent makes the call: Claude Code names it, while the session ID stays its parent's.
+    subagent: bool,
+}
+
+/// Whether this call may start the pre-stable reviewer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Review<'a> {
+    /// It starts one new agent now, on the model it names, with this brief.
+    One(&'a str),
+    /// Its brief reaches the agent another way: a cloud session, or a proposal for later.
+    Other(&'a str),
+    No,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -127,6 +148,7 @@ fn script_models(script: &str) -> Named<'_> {
 
 fn classify(input: &Value) -> Option<Start<'_>> {
     let call = &input["tool_input"];
+    let subagent = text(input, "agent_id").is_some();
     let (kind, model) = match input["tool_name"].as_str()? {
         "mcp__ccd_session__start_session" => {
             let prompt = text(call, "prompt");
@@ -137,12 +159,16 @@ fn classify(input: &Value) -> Option<Start<'_>> {
                 return Some(Start {
                     kind: Kind::Helper,
                     model,
+                    review: prompt.map_or(Review::No, Review::Other),
+                    subagent,
                 });
             }
             if prompt.is_none() && text(call, "proposal_id").is_some() {
                 return Some(Start {
                     kind: Kind::Proposal,
                     model: Named::Unseen,
+                    review: Review::No,
+                    subagent,
                 });
             }
             // A fork keeps this session's model whatever the call names.
@@ -176,7 +202,20 @@ fn classify(input: &Value) -> Option<Start<'_>> {
         }
         _ => return None,
     };
-    Some(Start { kind, model })
+    let brief = text(call, "prompt").unwrap_or_default();
+    let review = match input["tool_name"].as_str()? {
+        "mcp__ccd_session__start_session" if call["initiation"] == "own_initiative" => {
+            Review::Other(brief)
+        }
+        "mcp__ccd_session__start_session" | "Agent" | "Task" => Review::One(brief),
+        _ => Review::No,
+    };
+    Some(Start {
+        kind,
+        model,
+        review,
+        subagent,
+    })
 }
 
 /// Every ticket-shaped word in the brief. Text that touches the ticket, such as a full stop,
@@ -234,7 +273,7 @@ fn project(cwd: &Path, user_root: &Path) -> Result<Option<Checkout>, String> {
 }
 
 /// The record folder when it is there; judging a start never creates it.
-fn existing_record(checkout: &Checkout) -> Result<Option<Dir>, String> {
+pub(super) fn existing_record(checkout: &Checkout) -> Result<Option<Dir>, String> {
     let mut folder = Dir::open_ambient_dir(&checkout.main, ambient_authority())
         .map_err(|error| format!("cannot open the main checkout: {error}"))?;
     for name in checkout.ledger().split('/') {
@@ -268,6 +307,8 @@ enum Judged {
     Unseen,
     Missing(Missing, u32),
     Model(ModelProblem),
+    Review(PermitUse, String, bool),
+    Permit(PermitProblem),
 }
 
 /// Why an agent of the orchestrator may not start on the model of its call (OV170-335).
@@ -341,7 +382,14 @@ fn judge(
     };
     let by_model = |slot: Option<&SlotTask>| {
         let known = KnownModels::read(Some(user_root), i64::try_from(now).unwrap_or(i64::MAX));
-        model_problem(&known, host, &start.model, slot).map_or(Judged::Allowed, Judged::Model)
+        match model_problem(&known, host, &start.model, slot) {
+            None => Judged::Allowed,
+            Some(ModelProblem::TopTier(top)) => {
+                review(&root, &known, (host, session), generation, start, slot, now)
+                    .unwrap_or(Judged::Model(ModelProblem::TopTier(top)))
+            }
+            Some(problem) => Judged::Model(problem),
+        }
     };
     let brief = match start.kind {
         Kind::Worker(brief) => brief,
@@ -365,6 +413,61 @@ fn judge(
         }
     }
     damaged.map_or(Ok(Judged::Missing(missing, generation)), Err)
+}
+
+/// What a review permit makes of a tier 1 start (OV170-343). `None`: it shows no permit, so it is
+/// refused like any other.
+fn review(
+    root: &Dir,
+    known: &KnownModels,
+    (host, session): (&str, &str),
+    generation: u32,
+    start: &Start<'_>,
+    slot: Option<&SlotTask>,
+    now: u64,
+) -> Option<Judged> {
+    let refused = |problem| Some(Judged::Permit(problem));
+    // `claim` spent the permit for a reservation; its ticket stands for it.
+    let permit = if let Some(task) = slot {
+        permit::of_ticket(root, &task.ticket_digest, now).transpose()?
+    } else {
+        let (Review::One(brief) | Review::Other(brief)) = start.review else {
+            return None;
+        };
+        Presented::in_brief(brief)?
+            .and_then(|presented| permit::check(root, &presented, generation, now))
+    };
+    let permit = match permit {
+        Ok(permit) => permit,
+        Err(problem) => return refused(problem),
+    };
+    if start.subagent {
+        return refused(PermitProblem::NotOwner);
+    }
+    let (Review::One(_), Named::Models(models)) = (start.review, &start.model) else {
+        return refused(PermitProblem::Route);
+    };
+    let [model] = models.as_slice() else {
+        return refused(PermitProblem::Route);
+    };
+    if let Some(recorded) = slot.and_then(|task| task.model.as_deref()) {
+        if !known.same(host, recorded, model) {
+            let problem = ModelProblem::Differs(recorded.to_owned(), (*model).to_owned());
+            return Some(Judged::Model(problem));
+        }
+    }
+    let used = PermitUse {
+        schema_version: 1,
+        id: permit.id,
+        gate: permit::HOOK.to_owned(),
+        host: host.to_owned(),
+        session_id: session.to_owned(),
+        model: (*model).to_owned(),
+        used_at_unix_seconds: now,
+        task_id: slot.map(|task| task.task_id.clone()),
+        ticket_digest: slot.map(|task| task.ticket_digest.clone()),
+    };
+    Some(Judged::Review(used, permit.product_version, slot.is_some()))
 }
 
 fn read_only(brief: &str) -> bool {
@@ -471,6 +574,15 @@ pub(crate) fn judge_start(
             return StartGate::Refuse(refusal(missing, generation, host, session, korean))
         }
         Judged::Model(problem) => return StartGate::Refuse(model_refusal(&problem, host, korean)),
+        Judged::Permit(problem) => return StartGate::Refuse(permit::refusal(&problem, korean)),
+        Judged::Review(used, product_version, claimed) => {
+            return StartGate::Review(Box::new(ReviewStart {
+                checkout,
+                used,
+                product_version,
+                claimed,
+            }))
+        }
         Judged::Unseen => true,
         Judged::Unregistered => match start.kind {
             Kind::Helper => return StartGate::Pass,

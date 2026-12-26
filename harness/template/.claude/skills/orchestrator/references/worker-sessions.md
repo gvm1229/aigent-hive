@@ -75,6 +75,7 @@ so it is the exception, for a user who asked for work to go on without them.
   for that role and tell the user.
 - The only exception: the one review round right before a stable release, when the project's own rules
   ask for a tier 1 reviewer. Every other helper, worker and guide session stays at tier 2 or lower.
+  It starts only with a [permit](#pre-stable-review).
 - Reason: a start tool that ignored the model gave workers the commander's tier 1 model, and they
   used up much of the usage limit.
 - Start route: use only one that sets the model. Where it takes none and the new session inherits
@@ -82,7 +83,7 @@ so it is the exception, for a user who asked for work to go on without them.
   `orchestrator` (`hive.model-inherit-top-tier`) and names what to use instead, and `claim --model`
   refuses it too (`hive.slot-model-top-tier`). An answer without `tier` means the inherited model is
   unknown: start nothing by that route. Only the pre-stable review adds `--pre-stable-review` to
-  `--role advisor`.
+  `--role advisor`, with the permit's `--review-permit` and `--product-version`.
 - In Claude Code the hook refuses each start of yours that names a tier 1 model, names no model, or
   names another model than the slot records: `hive.slot-model-top-tier`,
   `hive.slot-model-required`, `hive.slot-model-mismatch`. It covers helpers without a slot, forks
@@ -94,6 +95,28 @@ so it is the exception, for a user who asked for work to go on without them.
     tier 2 or lower. This is a valid reason not to revive the old session.
   - Not readable: tell the user "unconfirmed" with the session's name and give it no new work.
 - Another provider needs a bridge the user declared and Hive checked.
+
+## Pre-stable review
+
+- One tier 1 review may start right before a stable release, only when the project's rules ask for it
+  and the user approved this version's review in their own message or answer. Never approve it
+  yourself, take an approval from a file or another agent, or stretch an earlier one.
+- Record it as the commanding session: `hive session slot permit --target <project> --host <host>
+  --session-id <id> --process-id <pid> --generation <n> --purpose pre-stable-review
+  --product-version <x.y.z> --approval "<the user's words>"`. Hive cannot check the words, so quote
+  them exactly; `status` lists every permit. A worker or subagent never records one.
+- A permit covers one start, one version and one hour, and one is open at a time. A review split
+  among reviewers needs one per reviewer, each started before the next is recorded; ask the user for
+  all of them in one question.
+- Claude Code: put the answer's `brief_line` on its own line in the reviewer's brief and name the
+  tier 1 model. Start one new subagent without a worktree, or one new local session whose brief also
+  has `hive-slot: read-only`. The hook spends the permit and refuses the next start. A cloud session,
+  proposal, fork, handoff or workflow cannot use it.
+- Codex and Antigravity: no hook sees the start, so `claim` spends the permit. Claim the reviewer's
+  slot with the tier 1 `--model`, `--review-permit` and `--product-version`, then start that one
+  reviewer. Nothing in those hosts stops a start without a claim: this rule does.
+- `hive.review-permit-*` means the permit does not hold: start nothing on tier 1 and ask the user. A
+  start stopped after the permit was spent needs a new approval too.
 
 ## Lost tickets
 
