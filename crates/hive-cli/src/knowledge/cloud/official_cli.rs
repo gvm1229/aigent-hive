@@ -25,9 +25,72 @@ pub(super) enum CliSource {
     Missing,
 }
 
-/// The program did not start, failed or took too long. Its words are dropped on purpose.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct CliFailure;
+/// Why a program gave no result. Its own words can hold names or secrets, so they are read here
+/// and never passed on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum CliFailure {
+    /// It did not start, took too long or printed something unreadable. What it did is unknown.
+    NoAnswer,
+    /// It could not reach its service.
+    Unreachable,
+    /// Hive called it in a way this version of the program does not accept.
+    WrongCall,
+    SignedOut,
+    /// The account has as many free projects as it may have.
+    FreeProjectsUsed,
+    /// Anything else, with the name the program gives the error.
+    Other(Option<String>),
+}
+
+impl CliFailure {
+    /// Whether the service or program refused, so that nothing can turn up later.
+    pub(super) const fn is_refusal(&self) -> bool {
+        !matches!(self, Self::NoAnswer | Self::Unreachable)
+    }
+}
+
+/// Find out why a program failed from what it printed.
+pub(super) fn failure(printed: &Secret) -> CliFailure {
+    // Supabase prints one JSON object: {"_tag":"Error","error":{"code":…,"message":…}}.
+    let name = printed
+        .expose()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|value| value["error"]["code"].as_str().map(str::to_owned))
+        // Only a plain name such as `ProjectsCreateNetworkError` may reach a screen.
+        .filter(|name| name.len() <= 64 && name.bytes().all(|byte| byte.is_ascii_alphabetic()));
+    let text = printed.expose().to_lowercase();
+    let tag = name.as_deref().unwrap_or_default();
+    if tag.ends_with("MissingArgError")
+        || matches!(
+            tag,
+            "MissingOption"
+                | "MissingArgument"
+                | "InvalidValue"
+                | "UnrecognizedOption"
+                | "UnknownSubcommand"
+                | "ShowHelp"
+                | "NonInteractiveError"
+        )
+    {
+        CliFailure::WrongCall
+    } else if matches!(
+        tag,
+        "AccessTokenRequiredError" | "InvalidAccessTokenError" | "NotLoggedInError"
+    ) || text.contains("access token not provided")
+    {
+        CliFailure::SignedOut
+    } else if text.contains("projects")
+        && text.contains("limit")
+        && (text.contains("reached") || text.contains("exceeded"))
+    {
+        CliFailure::FreeProjectsUsed
+    } else if tag.ends_with("NetworkError") {
+        CliFailure::Unreachable
+    } else {
+        CliFailure::Other(name)
+    }
+}
 
 /// The versions of the real tests (OV170-271, OV170-280). Atlas is not on npm.
 const fn package(provider: CloudProvider) -> Option<&'static str> {
@@ -61,6 +124,15 @@ pub(super) fn sign_in_command(provider: CloudProvider, source: CliSource) -> Str
     }
 }
 
+/// What the program receives. Only here a password becomes a part of the command.
+fn all_arguments(command: &CloudCommand) -> Vec<OsString> {
+    let mut all: Vec<_> = command.arguments().iter().map(OsString::from).collect();
+    if let Some((option, password)) = command.database_password() {
+        all.extend([option.into(), password.expose().into()]);
+    }
+    all
+}
+
 /// Run one command and return what it printed. `input` goes to standard input.
 pub(super) fn run(
     provider: CloudProvider,
@@ -69,16 +141,16 @@ pub(super) fn run(
 ) -> Result<Secret, CliFailure> {
     let (program, mut arguments): (PathBuf, Vec<OsString>) = match source(provider) {
         CliSource::Installed => (
-            crate::host_update::launcher(command.program()).ok_or(CliFailure)?,
+            crate::host_update::launcher(command.program()).ok_or(CliFailure::NoAnswer)?,
             Vec::new(),
         ),
         CliSource::Npx => (
-            crate::host_update::launcher("npx").ok_or(CliFailure)?,
+            crate::host_update::launcher("npx").ok_or(CliFailure::NoAnswer)?,
             package(provider).into_iter().map(OsString::from).collect(),
         ),
-        CliSource::Missing => return Err(CliFailure),
+        CliSource::Missing => return Err(CliFailure::NoAnswer),
     };
-    arguments.extend(command.arguments().iter().map(OsString::from));
+    arguments.extend(all_arguments(command));
     let mut environment: Vec<_> = std::env::vars_os()
         .filter(|(name, _)| name != "CI" && name != "NO_COLOR")
         .collect();
@@ -91,18 +163,22 @@ pub(super) fn run(
         &program,
         &arguments,
         &environment,
-        TIMEOUT,
+        command.limit().unwrap_or(TIMEOUT),
         MAX_OUTPUT_BYTES,
         input.map(|secret| secret.expose().as_bytes().to_vec()),
         "cloud service",
     )
-    .map_err(|_| CliFailure)?;
+    .map_err(|_| CliFailure::NoAnswer)?;
     if !output.success {
-        return Err(CliFailure);
+        let mut printed = output.stdout;
+        printed.push(b'\n');
+        printed.extend(output.stderr);
+        let printed = Secret::new(String::from_utf8_lossy(&printed).into_owned());
+        return Err(failure(&printed));
     }
     String::from_utf8(output.stdout)
         .map(Secret::new)
-        .map_err(|_| CliFailure)
+        .map_err(|_| CliFailure::NoAnswer)
 }
 
 /// One organization or project in a list.
@@ -155,6 +231,16 @@ pub(super) fn listed(output: &Secret) -> Option<Vec<Listed>> {
             })
         })
         .collect()
+}
+
+/// Like `listed`, but `None` as well when the service says that the list has more entries.
+pub(super) fn listed_whole(output: &Secret) -> Option<Vec<Listed>> {
+    let list = listed(output)?;
+    let value: Value = serde_json::from_str(output.expose()).ok()?;
+    let total = value["totalCount"].as_u64();
+    total
+        .is_none_or(|total| total == list.len() as u64)
+        .then_some(list)
 }
 
 /// The first word of the output that starts with `start`, such as a connection string or key.
@@ -229,3 +315,7 @@ pub(super) fn region(
         CloudProvider::Supabase => supabase,
     }
 }
+
+#[cfg(test)]
+#[path = "official_cli_tests.rs"]
+mod tests;

@@ -10,12 +10,14 @@
 //! This module runs nothing and opens no connection. Callers run a [`CloudCommand`] and pass
 //! the output or the measured size back in.
 
+use super::credential::Secret;
 use crate::knowledge::lifetime::days_from_civil;
 use crate::user_setup::InterfaceLanguage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Name of the project, and of the Atlas cluster, that Hive uses.
 pub(crate) const PROJECT_NAME: &str = "hive-knowledge";
@@ -440,6 +442,9 @@ pub(crate) fn judge_supabase_organization(page: SupabasePage, org_id: &str) -> P
 pub(crate) struct CloudCommand {
     program: &'static str,
     arguments: Vec<String>,
+    /// The one value a program takes only as an argument. `Debug` hides it.
+    database_password: Option<Secret>,
+    limit: Option<Duration>,
 }
 
 impl CloudCommand {
@@ -449,6 +454,41 @@ impl CloudCommand {
 
     pub(crate) fn arguments(&self) -> &[String] {
         &self.arguments
+    }
+
+    /// Give the new Supabase project its database password (OV170-358). `projects create` of
+    /// the official program takes it only as `--db-password` unless a person sits at a terminal:
+    /// it reads neither standard input nor an environment variable for it. Other programs of
+    /// this user can see it while the command runs, so the caller replaces it right after.
+    pub(crate) fn with_database_password(mut self, password: Secret) -> Self {
+        self.database_password = Some(password);
+        self
+    }
+
+    /// The option and its value, to be added when the program starts and nowhere else.
+    pub(crate) fn database_password(&self) -> Option<(&'static str, &Secret)> {
+        let password = self.database_password.as_ref()?;
+        Some(("--db-password", password))
+    }
+
+    /// Wait at most this long, for a look that must not hold up the user.
+    pub(crate) const fn within(mut self, limit: Duration) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    pub(crate) const fn limit(&self) -> Option<Duration> {
+        self.limit
+    }
+}
+
+/// A command without a secret.
+const fn command(provider: CloudProvider, arguments: Vec<String>) -> CloudCommand {
+    CloudCommand {
+        program: provider.program(),
+        arguments,
+        database_password: None,
+        limit: None,
     }
 }
 
@@ -493,10 +533,8 @@ pub(crate) fn read_command(
     if !listed {
         return Err(CommandRefusal::NotListed);
     }
-    Ok(CloudCommand {
-        program: provider.program(),
-        arguments: arguments.iter().map(ToString::to_string).collect(),
-    })
+    let arguments = arguments.iter().map(ToString::to_string).collect();
+    Ok(command(provider, arguments))
 }
 
 /// Build the creating command for the checked organization or project.
@@ -525,10 +563,7 @@ pub(crate) fn creation_command(
             fixed => fixed.to_owned(),
         })
         .collect();
-    Ok(CloudCommand {
-        program: judgement.provider.program(),
-        arguments,
-    })
+    Ok(command(judgement.provider, arguments))
 }
 
 /// Build the command that creates the empty Atlas project for Hive.
@@ -550,10 +585,7 @@ pub(crate) fn atlas_project_command(
         .iter()
         .map(|argument| if *argument == ID { org_id } else { argument }.to_owned())
         .collect();
-    Ok(CloudCommand {
-        program: CloudProvider::Mongodb.program(),
-        arguments,
-    })
+    Ok(command(CloudProvider::Mongodb, arguments))
 }
 
 /// Build the command that lets one internet address reach the Atlas project. It costs nothing.
@@ -583,10 +615,8 @@ pub(crate) fn atlas_access_command(
         arguments.extend(["--deleteAfter", time]);
     }
     arguments.extend(["--output", "json"]);
-    Ok(CloudCommand {
-        program: CloudProvider::Mongodb.program(),
-        arguments: arguments.into_iter().map(str::to_owned).collect(),
-    })
+    let arguments = arguments.into_iter().map(str::to_owned).collect();
+    Ok(command(CloudProvider::Mongodb, arguments))
 }
 
 /// Build the command that installs the tables and functions of `file` in one Supabase project.
@@ -605,10 +635,8 @@ pub(crate) fn supabase_install_command(
     }
     let remote = format!("--remote={project_ref}");
     let arguments = ["db", "query", &remote, "--file", file, "--yes"];
-    Ok(CloudCommand {
-        program: CloudProvider::Supabase.program(),
-        arguments: arguments.into_iter().map(str::to_owned).collect(),
-    })
+    let arguments = arguments.into_iter().map(str::to_owned).collect();
+    Ok(command(CloudProvider::Supabase, arguments))
 }
 
 /// Build the command that gives one computer its own Atlas database user, or a new password
@@ -634,10 +662,8 @@ pub(crate) fn atlas_user_command(
         arguments.push("createDatabaseUser");
     }
     arguments.extend(["--groupId", project_id]);
-    Ok(CloudCommand {
-        program: CloudProvider::Mongodb.program(),
-        arguments: arguments.into_iter().map(str::to_owned).collect(),
-    })
+    let arguments = arguments.into_iter().map(str::to_owned).collect();
+    Ok(command(CloudProvider::Mongodb, arguments))
 }
 
 /// Build the command that ends the access of one computer to the Atlas project. It costs
@@ -655,14 +681,9 @@ pub(crate) fn atlas_user_removal_command(
         return Err(CommandRefusal::InvalidValue);
     }
     let arguments = ["dbusers", "delete", username, "--projectId", project_id];
-    Ok(CloudCommand {
-        program: CloudProvider::Mongodb.program(),
-        arguments: arguments
-            .into_iter()
-            .chain(["--force"])
-            .map(str::to_owned)
-            .collect(),
-    })
+    let arguments = arguments.into_iter().chain(["--force"]);
+    let arguments = arguments.map(str::to_owned).collect();
+    Ok(command(CloudProvider::Mongodb, arguments))
 }
 
 /// Why sync stops.

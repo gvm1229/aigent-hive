@@ -266,7 +266,14 @@ pub(super) struct Fake {
     keep_users: bool,
     /// Creating works, but its answer gets lost.
     lose_answer: bool,
-    refuse_creation: bool,
+    refuse_creation: Option<CliFailure>,
+    /// The database passwords that were command arguments, in order.
+    passwords: Vec<String>,
+    /// The new project still has the last of them.
+    password_in_use: bool,
+    keep_password: bool,
+    /// Identifier of the next project, whose address answers again.
+    renewed: Option<&'static str>,
     pub(super) refuse_link: Rc<Cell<Option<CloudError>>>,
     addresses: Vec<String>,
     keys: Keys,
@@ -302,7 +309,11 @@ impl Fake {
             })),
             keep_users: false,
             lose_answer: false,
-            refuse_creation: false,
+            refuse_creation: None,
+            passwords: Vec::new(),
+            password_in_use: false,
+            keep_password: false,
+            renewed: None,
             refuse_link: Rc::default(),
             addresses: Vec::new(),
             keys: Keys::default(),
@@ -384,10 +395,17 @@ impl World for Fake {
     ) -> Result<Secret, CliFailure> {
         let line = command.arguments().join(" ");
         self.ran.push(line.clone());
+        if let Some((option, password)) = command.database_password() {
+            // The only secret that may be an argument, and only for this one command.
+            assert_eq!(option, "--db-password");
+            assert!(provider == CloudProvider::Supabase && line.starts_with("projects create"));
+            assert!(!format!("{command:?}").contains(password.expose()));
+            self.passwords.push(password.expose().to_owned());
+        }
         self.inputs
             .extend(input.map(|input| input.expose().to_owned()));
         if !self.signed_in {
-            return Err(CliFailure);
+            return Err(CliFailure::Other(None));
         }
         let projects = |fake: &Self| {
             fake.projects
@@ -406,13 +424,24 @@ impl World for Fake {
             ),
             ("projects", "list") => json!({ "projects": projects(self) }),
             ("projects", "create") => {
-                if self.refuse_creation {
-                    return Err(CliFailure);
+                if let Some(failure) = &self.refuse_creation {
+                    return Err(failure.clone());
+                }
+                if provider == CloudProvider::Supabase {
+                    // What the official program 3.8.0 does without a person at a terminal.
+                    if command.database_password().is_none() {
+                        return Err(CliFailure::WrongCall);
+                    }
+                    self.password_in_use = true;
                 }
                 let id = match provider {
                     CloudProvider::Supabase => "abcdefghijklmnopqrst",
                     _ => "project-1",
                 };
+                let id = self.renewed.take().map_or(id, |renewed| {
+                    self.refuse_link.set(None);
+                    renewed
+                });
                 let entry = (
                     provider,
                     id.into(),
@@ -422,7 +451,7 @@ impl World for Fake {
                 self.projects.push(entry);
                 if self.lose_answer {
                     self.signed_in = false;
-                    return Err(CliFailure);
+                    return Err(CliFailure::Other(None));
                 }
                 json!({ "connection_uris": "postgresql://owner:owner-secret@x" })
             }
@@ -439,6 +468,15 @@ impl World for Fake {
                 )));
             }
             ("db", "query") => {
+                let (_, file) = line.split_once("--file ").unwrap();
+                let sql = fs::read_to_string(file.strip_suffix(" --yes").unwrap()).unwrap();
+                if sql.contains("alter role postgres password") {
+                    if self.keep_password {
+                        return Err(CliFailure::Other(None));
+                    }
+                    self.password_in_use = false;
+                    return Ok(Secret::new("{}".to_owned()));
+                }
                 let database = self.database(provider);
                 database.borrow_mut().installed = true;
                 database.borrow_mut().old = false;
@@ -469,7 +507,7 @@ impl World for Fake {
                 let mut access = self.access.borrow_mut();
                 let creating = words.next() == Some("createDatabaseUser");
                 if creating == access.mongodb.contains_key(&user) {
-                    return Err(CliFailure);
+                    return Err(CliFailure::Other(None));
                 }
                 access.mongodb.insert(user, password);
                 json!({})
@@ -857,12 +895,12 @@ fn sb11_connecting_goes_on_after_a_stop_at_every_step() {
 #[test]
 fn sb11_a_refused_creation_costs_nothing_and_can_run_again() {
     let mut computer = Computer::new();
-    computer.world.refuse_creation = true;
+    computer.world.refuse_creation = Some(CliFailure::Other(None));
     let screen = computer.run("connect --provider supabase");
     let step = computer.choose(&screen, 0);
     assert_eq!(step.code, "hive.cloud-create-failed");
     assert!(computer.cloud().is_none());
-    computer.world.refuse_creation = false;
+    computer.world.refuse_creation = None;
     let done = computer.run("connect --provider supabase");
     assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
 }
@@ -1293,5 +1331,7 @@ fn setup_offers_the_services_without_connecting() {
 mod computers_tests;
 #[path = "guide_tests.rs"]
 mod guide_tests;
+#[path = "real_service_tests.rs"]
+mod real_service_tests;
 #[path = "upgrade_tests.rs"]
 mod upgrade_tests;
