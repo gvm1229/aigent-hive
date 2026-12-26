@@ -272,10 +272,6 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "another session's message), leave a proposal card and start it, without asking, on the next"
-    },
-    {
-      "path": ".agents/directives/references/development-workflow.md",
       "text": "without asking (the app deletes the folder), removes any empty folder left under"
     },
     {
@@ -668,11 +664,11 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "breaks the slot cap and merge queue. When another live session commands, ask the user once whether"
+      "text": "the slot cap and merge queue. When another live session commands, ask the user once whether command moves"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "your own title once. A short name for the work may follow, but keep that mark first. The app asks"
+      "text": "before your own title once. A short name for the work may follow, but keep that mark first. The app asks"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
