@@ -99,7 +99,7 @@ class ChangeClassification(unittest.TestCase):
             values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
             self.assertEqual(tuple(values), CLASSIFY.OUTPUTS)
             self.assertEqual((values["scope"], values["platform"]), ("product", "skip"))
-            for name in ("conformance", "windows", "rust", "unit"):
+            for name in ("conformance", "windows", "macos", "rust", "unit"):
                 self.assertEqual(json.loads(values[name]), [])
             self.assertEqual((values["selection"], values["quick"], values["compile"]), ("quick", "true", "false"))
 
@@ -598,6 +598,7 @@ class WorkflowShape(unittest.TestCase):
         jobs = self.workflow["jobs"]
         self.assertIn("scripts/ci/classify-changes.py", jobs["changes"]["steps"][1]["run"])
         for job_id, condition in (("conformance", "conformance != '[]'"), ("conformance-windows", "windows != '[]'"),
+                                  ("macos", "macos != '[]'"),
                                   ("rust", "rust != '[]'"), ("platform-unit", "unit != '[]'"),
                                   ("copier", "copier == 'true'"), ("platform-smoke", "smoke == 'true'"),
                                   ("transfer-produce", "transfer == 'true'"), ("quick", "quick == 'true'")):
@@ -712,7 +713,7 @@ class WorkflowShape(unittest.TestCase):
 
     def test_gate_accepts_a_job_left_out_and_refuses_a_failed_one(self) -> None:
         names = [name for name in self.workflow["jobs"]["protected-merge-gate"]["env"] if name != "CHANGES"]
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 10)
         self.assertEqual(self.gate(), 0)
         self.assertEqual(self.gate(**dict.fromkeys(names, "false skipped")), 0)
         for name in names:
@@ -770,11 +771,37 @@ class WorkflowShape(unittest.TestCase):
                 self.assertIn(name.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
                 self.assertTrue(any(path.startswith(("crates/", "harness/")) for path in links[name]))
 
-    def test_everyday_ci_never_waits_for_a_mac(self) -> None:
+    def test_only_the_full_run_uses_a_mac_and_never_apple_silicon(self) -> None:
+        # Apple silicon runners made jobs wait for hours (maintainer, 2026-12-23). Intel ones did not.
+        self.assertEqual(self.workflow["jobs"]["macos"]["runs-on"], "macos-15-intel")
+        self.assertEqual(CLASSIFY.decide("pull_request", "develop", ["crates/hive-cli/src/msg.rs"])["macos"], [])
         for job_id, job in self.workflow["jobs"].items():
-            with self.subTest(job=job_id):
-                self.assertNotIn("macos-", str([job["runs-on"], job.get("strategy")]))
-                self.assertNotIn("macOS", str([step.get("if", "") for step in job["steps"]]))
+            if job_id != "macos":
+                with self.subTest(job=job_id):
+                    self.assertNotIn("macos-", str([job["runs-on"], job.get("strategy")]))
+
+    def test_the_macos_job_runs_the_steps_of_the_mac_script(self) -> None:
+        job = self.workflow["jobs"]["macos"]
+        rows = CLASSIFY.full_plan()["macos"]
+        self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {
+            "include": "${{ fromJSON(needs.changes.outputs.macos) }}"}})
+        # A job that is left out shows its name as written, so the name holds no matrix value.
+        self.assertNotIn("matrix", job["name"])
+        self.assertNotIn("continue-on-error", str(job))
+        step = next(step for step in job["steps"] if "mac-local-checks.py" in str(step.get("run")))
+        self.assertEqual(step["run"], "python scripts/mac-local-checks.py --only ${{ matrix.checks }}")
+        self.assertEqual(step["env"]["HIVE_TEST_SHARD"], "${{ matrix.shard }}")
+        self.assertIn("cargo-shard-runner.py", step["env"]["CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER"])
+        steps = dict(MAC.steps())
+        self.assertIn("--workspace", steps["clippy"])
+        # Two steps repeat a part of the unit tests; the transfer needs the archive of a Windows job.
+        left_out = {"update-bridge", "workspace-folders", "transfer-produce", "transfer-from-windows"}
+        self.assertEqual({name for row in rows for name in row["checks"].split()}, set(steps) - left_out)
+        units = [row["shard"] for row in rows if row["checks"] == "unit-tests"]
+        self.assertEqual(units, CLASSIFY.shards(len(units)))
+        self.assertEqual({row["shard"] for row in rows if "unit-tests" not in row["checks"]}, {"1/1"})
+        for module in steps["contracts"][steps["contracts"].index("--modules") + 1:]:
+            self.assertIn(module.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
 
     def test_every_former_macos_check_still_has_an_owner(self) -> None:
         mac = " ".join(" ".join(command) for _, command in MAC.steps())
