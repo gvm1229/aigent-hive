@@ -157,6 +157,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // `--marketplace` belongs to `codex plugin list` (OV170-260).
     (&["user_install.rs", "user_install"], &["install", "uninstall", "update"],
      &["--json", "--version", "--full", "--purge", "--operation", "--marketplace"]),
+    // Parses nothing: its next steps name the commands that end a failed update.
+    (&["update_advice.rs"], &["update", "setup", "storage"], &[]),
     // update_help names the hidden handoff protocol option the 0.17 parent passes to its child.
     (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge",
        "update_help.rs", "update_help"],
@@ -173,7 +175,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
      // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
      // `--join` belongs to `hive setup`, which calls into knowledge/cloud/command.rs.
      &["--join", "--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
-       "--comment", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
+       "--comment", "--db-password", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
     // Removed options that are parsed only to refuse them with the fixed token name.
