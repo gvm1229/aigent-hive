@@ -42,6 +42,9 @@ fn family_details(
         {
             effective_settings(&data["effective"], language, &mut out);
         }
+        "RepairProjectUpgrade" if data["moved_files"].is_array() => {
+            repair_details(data, ko, &mut out);
+        }
         "PreviewDeveloperReport" if data["included"].is_array() => {
             report_details(data, language, &mut out);
         }
@@ -66,6 +69,28 @@ fn family_details(
         _ => return None,
     }
     Some(out)
+}
+
+/// OV170-375: a kept file and a moved one are named apart, with the new place of each move.
+fn repair_details(data: &Value, ko: bool, out: &mut String) {
+    let list = |key: &str| data[key].as_array().into_iter().flatten();
+    if list("kept_as_is").next().is_some() {
+        let _ = write!(out, "\n{}:", label_for(ko, "그대로 둔 파일", "Files kept as they are"));
+        for path in list("kept_as_is").filter_map(Value::as_str) {
+            let _ = write!(out, "\n- {path}");
+        }
+    }
+    if list("moved_files").next().is_some() {
+        let title = label_for(ko, "내용을 옮긴 옛 설정 파일", "Old settings files moved");
+        let _ = write!(out, "\n{title}:");
+        for entry in list("moved_files") {
+            let (from, to) = (entry["from"].as_str(), entry["to"].as_str());
+            let _ = write!(out, "\n- {} -> {}", from.unwrap_or("?"), to.unwrap_or("?"));
+        }
+    }
+    if let Some(backup) = data["backup"].as_str() {
+        let _ = write!(out, "\n{}: {backup}", label_for(ko, "백업 위치", "Backup location"));
+    }
 }
 
 fn label_for(ko: bool, korean: &str, english: &str) -> String {

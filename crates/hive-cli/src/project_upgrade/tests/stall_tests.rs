@@ -412,6 +412,9 @@ fn a_partial_write_without_its_record_is_still_found_and_repaired() {
         assert_eq!(needed.code, repair::NEEDED, "{host}: {}", needed.message);
         let data = needed.data.unwrap();
         assert_eq!(data["files"], json!([]), "{host}");
+        // The settings already live in `project.toml`: no old file stays or moves.
+        assert_eq!(data["will_move"], json!([]), "{host}");
+        assert_kept_files_exist(&root, &data, host);
         assert!(data["kept_as_is"]
             .as_array()
             .unwrap()
@@ -422,10 +425,125 @@ fn a_partial_write_without_its_record_is_still_found_and_repaired() {
         let done = repair::execute(&root, Some(&decisions), Some(home)).unwrap();
         assert_eq!(done.code, "hive.project-repaired", "{host}: {done:?}");
         assert_eq!(fs::read(root.join(kept)).unwrap(), mine, "{host}");
+        let data = done.data.unwrap();
+        assert!(data["kept_as_is"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(kept)));
+        assert_eq!(data["moved_files"], json!([]), "{host}");
+        assert_kept_files_exist(&root, &data, host);
         assert_eq!(text(&root, moved), new, "{host}");
         assert!(!text(&root, behind).contains(OLDER), "{host}");
         assert_not_stalled(&root, host);
         assert!(sync::check(&root).is_ok(), "{host}");
+    }
+}
+
+fn assert_kept_files_exist(root: &Path, data: &Value, case: &str) {
+    for path in data["kept_as_is"].as_array().unwrap() {
+        let file = root.join(path.as_str().unwrap());
+        assert!(file.is_file(), "{case}: {path} is reported as kept");
+    }
+}
+
+/// OV170-375: the old settings files whose text the repair moves into `project.toml` are named
+/// with their new place, never as files that stayed.
+#[test]
+fn moved_settings_files_are_not_reported_as_kept() {
+    use crate::user_setup::InterfaceLanguage::{En, Ko};
+    let settings = ["approved-skills", "knowledge-scope", "role-seeds"]
+        .map(|name| format!(".hive/config/{name}.yml"));
+    for host in HOSTS {
+        let (keep, root) = settled(host);
+        let home = keep.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        written_by(&root, Some(1));
+        let directives = managed(&root, "directive");
+        stop_upgrade(&root, 1);
+        let reached = |path: &&String| !text(&root, path).contains(OLDER);
+        let asked = directives.iter().find(reached).unwrap_or(&directives[0]);
+        let mine = add_line(&root, asked);
+        commit_all(&root);
+        let bytes = settings
+            .clone()
+            .map(|path| fs::read(root.join(path)).unwrap());
+        let answers = fs::read(root.join(".hive/setup-answers.yml")).unwrap();
+        let entries = |data: &Value, key: &str| {
+            let mut from: Vec<String> = Vec::new();
+            for entry in data[key].as_array().unwrap() {
+                assert_eq!(entry["to"], ".hive/project.toml", "{host}: {entry}");
+                from.push(entry["from"].as_str().unwrap().to_owned());
+            }
+            from.retain(|path| settings.contains(path));
+            from.sort();
+            from
+        };
+
+        let needed = repair::execute(&root, None, Some(home.clone())).unwrap();
+        assert_eq!(needed.code, repair::NEEDED, "{host}: {}", needed.message);
+        let data = needed.data.unwrap();
+        for path in &settings {
+            assert!(!data["kept_as_is"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(path)));
+        }
+        assert_eq!(entries(&data, "will_move"), settings, "{host}");
+        let files: Vec<_> = data["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| json!({"path": file["path"], "take": "current"}))
+            .collect();
+        assert_eq!(files.len(), 1, "{host}: {data}");
+        let decisions = keep.path().join("decisions.json");
+        let value = json!({"repair_id": data["repair_id"], "files": files});
+        fs::write(&decisions, value.to_string()).unwrap();
+        let done = repair::execute(&root, Some(&decisions), Some(home)).unwrap();
+        assert_eq!(done.code, "hive.project-repaired", "{host}: {done:?}");
+
+        let data = done.data.clone().unwrap();
+        assert_kept_files_exist(&root, &data, host);
+        assert_eq!(entries(&data, "moved_files"), settings, "{host}");
+        for (path, bytes) in settings.iter().zip(&bytes) {
+            assert!(!root.join(path).exists(), "{host}: {path}");
+            let now = read_full_optional(&target_dir(&root), Path::new(path)).unwrap();
+            assert_eq!(now.as_ref(), Some(bytes), "{host}: {path}");
+        }
+        // Files that did stay, one of them by decision, are kept and not changed.
+        assert_eq!(fs::read(root.join(asked)).unwrap(), mine, "{host}");
+        assert_eq!(
+            fs::read(root.join(".hive/setup-answers.yml")).unwrap(),
+            answers
+        );
+        for path in [asked.as_str(), ".hive/setup-answers.yml"] {
+            assert!(data["kept_as_is"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(path)));
+            assert!(!done.changed_paths.iter().any(|changed| changed == path));
+        }
+
+        let value = serde_json::to_value(&done).unwrap();
+        for (language, kept, moved) in [
+            (Ko, "\n그대로 둔 파일:\n", "\n내용을 옮긴 옛 설정 파일:\n"),
+            (
+                En,
+                "\nFiles kept as they are:\n",
+                "\nOld settings files moved:\n",
+            ),
+        ] {
+            let shown = crate::human_output::render(&value, language, "project");
+            let (before, after) = shown.split_once(moved).unwrap();
+            assert!(before.contains(kept), "{host}: {shown}");
+            for path in &settings {
+                assert!(!before.contains(path.as_str()), "{host}: {shown}");
+                assert!(
+                    after.contains(&format!("- {path} -> .hive/project.toml")),
+                    "{shown}"
+                );
+            }
+        }
     }
 }
 
