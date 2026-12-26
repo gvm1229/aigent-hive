@@ -35,21 +35,21 @@ marker: "hive-channel"        # 채널 설명의 꼬리표: [hive-channel:usage]
 channels:
   - id: usage                 # 고유 이름표. 한 번 정하면 변경 금지
     since: 1                  # 처음 들어간 템플릿 버전
-    name: usage-monitor       # 템플릿의 채널 이름. 찾는 기준이 아님
+    name: "🚨usage-monitor"   # 템플릿의 채널 이름. 찾는 기준이 아님
     purpose: {ko: "사용량과 초기화 알림", en: "Usage and reset notices"}
     messages: [usage-monitor]
     answers: none
     permissions: [view-channel, send-messages]
   - id: sessions
     since: 1
-    name: sessions
+    name: "🧑‍💻sessions"
     purpose: {ko: "작업 진행과 결정 질문", en: "Work progress and decision questions"}
     messages: [loop, decision, mediation, orchestrator]
     answers: reaction         # 결정 질문만 해당
     permissions: [view-channel, send-messages, add-reactions, read-message-history]
   - id: general
     since: 1
-    name: general
+    name: "💬general"
     purpose: {ko: "그 밖의 메시지", en: "Everything else"}
     messages: [other]
     answers: none
@@ -77,7 +77,7 @@ never_send: [credentials, raw-prompts, transcripts, file-contents, absolute-path
 
 | 방법 | 이름을 바꿨을 때 | 다른 언어 | 약점 |
 | --- | --- | --- | --- |
-| 채널 이름 비교 | 실패 | 언어마다 이름표 필요 | `general`처럼 흔한 이름을 잘못 고를 위험 |
+| 채널 이름 비교 | 실패 | 언어마다 이름표 필요 | `general`처럼 흔한 이름을 잘못 고를 위험. 이모지가 붙은 이름(`🧑‍💻sessions`)은 글자 그대로 비교하면 실패 |
 | **채널 설명의 꼬리표(추천)** | 성공 | 성공 | 사용자가 설명을 지우면 실패. 새 서버에 남는지 G1 확인 필요 |
 | 한 번 고른 채널 번호 저장 | 성공 | 성공 | 처음에는 사람이 직접 골라야 함 |
 
@@ -88,7 +88,8 @@ never_send: [credentials, raw-prompts, transcripts, file-contents, absolute-path
 - 한 용도에 채널 여러 개: 추측 없이 그 용도만 질문
 - 꼬리표가 있는 서버 여러 개: 어느 서버인지 한 번 질문. 다른 사람이 만든 가짜 꼬리표에 대비해 확인 화면에 서버 이름 표시
 - 채널 없음: "채널이 없거나 봇이 볼 수 없음"으로 안내. 볼 수 없는 채널은 목록에서 빠지기 때문(F10)
-- 꼬리표 없이 이름만 같은 채널: 질문의 첫 후보로만 제시. 자동 연결 금지
+- 꼬리표 없이 이름만 비슷한 채널: 질문의 첫 후보로만 제시. 자동 연결 금지
+- 후보 비교: 이름 앞뒤의 이모지와 기호를 뺀 글자로 비교. 영문자만 있다는 가정 금지. 화면에는 원래 이름 그대로 표시
 - 모르는 꼬리표: 무시
 - 검색은 화면용 50개 제한을 적용하기 전에 실행
 
@@ -107,10 +108,10 @@ G1에서 꼬리표가 남지 않으면 이 설계를 중단하고, 이름을 후
 ```text
 Discord 서버: 내 Hive 서버
 
-사용량 알림          → #usage-monitor
-루프·결정 질문·중재  → #sessions
-작업자 현황판        → #sessions (지금 꺼진 상태)
-그 밖의 메시지       → #general
+사용량 알림          → #🚨usage-monitor
+루프·결정 질문·중재  → #🧑‍💻sessions
+작업자 현황판        → #🧑‍💻sessions (지금 꺼진 상태)
+그 밖의 메시지       → #💬general
 
 [이대로 연결]  [메시지마다 고르기]  [지금은 안 함]
 ```
@@ -246,7 +247,7 @@ Discord에서 절대 실행하지 않는 것: 셸 명령, 파일 삭제, 병합�
 | --- | --- | --- | --- |
 | 0. 확인 | 시험 서버로 G1–G6 확인 | 여섯 항목의 결과 기록. G1 실패 시 중단하고 재설계 | 호스트와 무관 |
 | 1. 기준 파일 | 기준 파일, 읽는 코드, 불일치 시험 | 모든 메시지 종류가 정확히 한 번씩 존재, 번호·토큰 0건 | 호스트와 무관 |
-| 2. 채널 찾기 | `topic` 읽기, 꼬리표 검색 | 없음·중복·여러 서버·안 보임·연결 실패를 가짜 Discord로 구분 | 호스트와 무관 |
+| 2. 채널 찾기 | `topic` 읽기, 꼬리표 검색 | 없음·중복·여러 서버·안 보임·연결 실패와 이모지가 붙은 이름을 가짜 Discord로 구분 | 호스트와 무관 |
 | 3. 설정 | 빠른 설정 한 화면, 맞춤 설정, 새 칸과 이전 | 모두 맞으면 확인 1회, 빠진 용도만 질문, 저장된 선택 변경 0건, 템플릿 없는 서버 결과 동일 | Claude Code, Codex, Antigravity에서 설정 Skill로 각 1회 |
 | 4. 지침 | 에이전트 지침 생성과 배포 | 세 호스트 사본의 내용 동일 | 호스트마다 "루프 알림은 어디로 가나"와 "채널 글로 작업해" 요청에 규칙대로 답 |
 | 5. 버전 알림 | 버전 비교와 빠진 채널 안내 | 버전마다 한 번, Discord 변경 호출 0건 | 호스트마다 갱신 결과에서 안내 확인 |
@@ -273,9 +274,9 @@ Discord에서 절대 실행하지 않는 것: 셸 명령, 파일 삭제, 병합�
 
 새 서버에 처음 보이는 이름. 찾기는 꼬리표로 하므로 나중에 바꿔도 연결 유지.
 
-1. **`usage-monitor`, `sessions`, `general`(추천)**: 지금 기능 이름과 일치. 유지관리자 서버의 사용량 채널은 옛 기능 이름 그대로 두거나 직접 변경
+1. **`🚨usage-monitor`, `🧑‍💻sessions`, `💬general`(추천)**: 유지관리자 서버의 이모지와 지금 기능 이름을 함께 사용. 새 서버에서 이모지가 남는지는 G1에서 확인. 유지관리자 서버의 사용량 채널은 옛 기능 이름 그대로 두거나 직접 변경
 2. 사용량 채널만 유지관리자 서버의 지금 이름(없앤 옛 기능의 영문 이름), 나머지는 1번과 동일: 지금 서버와 일치. 없앤 기능 이름이 새 사용자에게 노출
-3. `hive-usage`, `hive-sessions`, `hive-general`: 다른 채널과 섞인 서버에서 구분 쉬움. 대신 이름이 긴 편
+3. `usage-monitor`, `sessions`, `general`: 이모지 없는 단순한 이름. 눈에 덜 띄는 편
 
 ### 결정 2. 템플릿의 언어
 
