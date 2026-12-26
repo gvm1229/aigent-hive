@@ -6,22 +6,29 @@ Every run uses a disposable user root. No real home folder, host or provider is 
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import datetime
 import hashlib
 import importlib.util
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 from zipfile import ZipFile
 
 from tests.conformance.support.harness import (
@@ -1500,6 +1507,269 @@ class ConcurrentInstalls(HistoricalHandoffRuns):
             process.wait()
         self.together(root, [self.INSTALL, self.INSTALL])
         self.assert_settled(root)
+
+
+class LocalRegistry(ThreadingHTTPServer):
+    """The npm registry with the Hive packages of one computer and nothing else."""
+
+    daemon_threads = True
+
+    def __init__(self, archives: list[Path]) -> None:
+        super().__init__(("127.0.0.1", 0), LocalRegistryAnswers)
+        self.url = f"http://127.0.0.1:{self.server_port}"
+        self.archives = {archive.name: archive.read_bytes() for archive in archives}
+        self.packages: dict[str, dict] = {}
+        for archive in archives:
+            with tarfile.open(archive, "r:gz") as package:
+                manifest = json.load(package.extractfile("package/package.json"))
+            digest = base64.b64encode(hashlib.sha512(self.archives[archive.name]).digest()).decode()
+            manifest["dist"] = {"tarball": f"{self.url}/{archive.name}", "integrity": f"sha512-{digest}"}
+            known = self.packages.setdefault(
+                manifest["name"], {"name": manifest["name"], "dist-tags": {"latest": "0.1.0"}, "versions": {}})
+            known["versions"][manifest["version"]] = manifest
+            known["dist-tags"]["test"] = manifest["version"]
+
+
+class LocalRegistryAnswers(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        path = unquote(self.path).lstrip("/")
+        package = self.server.packages.get(path)
+        body = json.dumps(package).encode() if package else self.server.archives.get(path)
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Length", str(len(body or b"")))
+        self.end_headers()
+        self.wfile.write(body or b"")
+
+    def log_message(self, *_arguments: object) -> None:
+        pass
+
+
+class OverlappingProgramUpdates(HistoricalHandoffRuns):
+    """OV170-363: several `hive update` of one npm install at the same time. npm itself replaces the
+    packages; one update does it, the others wait and find the work done."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+    OLD, NEW = "0.17.0-test.1", "0.17.0-test.2"
+    ROUNDS = 1
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.outputs: dict[int, tuple] = {}
+        self.npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        if not self.npm or not shutil.which("node"):
+            self.skipTest("Node.js and npm are unavailable")
+        if b"HIVE_TEST_UPDATE_FIXTURE" not in self.hive_binary.read_bytes():
+            self.skipTest("only a source build of Hive reads its registry from a folder")
+        # The only place where a source build accepts a prepared registry answer.
+        (ROOT / "tests/work").mkdir(exist_ok=True)
+        folder = tempfile.TemporaryDirectory(prefix="overlap-", dir=ROOT / "tests/work", ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.work_root = Path(folder.name).resolve()
+        (self.work_root / "fixture-only").write_text("0.14.0-direct-fixture", encoding="utf-8")
+        self.home = self.installed_root("home")
+        self.prefix = self.work_root / "prefix"
+        self.prefix.mkdir()
+        self.modules = self.prefix / ("node_modules" if os.name == "nt" else "lib/node_modules")
+        archives = [archive for version in (self.OLD, self.NEW) for archive in self.pack(version)]
+        registry = LocalRegistry(archives)
+        self.addCleanup(registry.server_close)
+        threading.Thread(target=registry.serve_forever, daemon=True).start()
+        self.addCleanup(registry.shutdown)
+        (self.work_root / "registry.json").write_text(json.dumps(registry.packages["aigent-hive"]), encoding="utf-8")
+        commands = self.prefix if os.name == "nt" else self.prefix / "bin"
+        self.variables = self.environment(self.home)
+        self.variables.update({
+            "HIVE_TEST_UPDATE_FIXTURE": str(self.work_root), "NPM_CONFIG_PREFIX": str(self.prefix),
+            "NPM_CONFIG_CACHE": str(self.work_root / "npm-cache"), "NPM_CONFIG_REGISTRY": registry.url,
+            "NPM_CONFIG_AUDIT": "false", "NPM_CONFIG_FUND": "false", "NPM_CONFIG_UPDATE_NOTIFIER": "false",
+            "PATH": str(commands) + os.pathsep + self.variables["PATH"],
+        })
+        self.command = commands / ("hive.cmd" if os.name == "nt" else "hive")
+        self.install_old()
+
+    def pack(self, version: str) -> list[Path]:
+        """The two packages of one version, made from the program under test."""
+        system = {"win32": "win32", "darwin": "darwin"}.get(sys.platform, "linux")
+        machine = "arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "x64"
+        native = f"@aigent-hive/{system}-{machine}"
+        common = {"version": version, "aigentHive": {"productVersion": version.split("-")[0]}}
+        archives = []
+        for name, extra, files in (
+            (native, {"os": [system], "cpu": [machine]}, {f"bin/{self.hive_binary.name}": self.hive_binary}),
+            ("aigent-hive", {"bin": {"hive": "bin/hive.cjs"}, "optionalDependencies": {native: version}},
+             {"bin/hive.cjs": ROOT / "packaging/npm/bin/hive.cjs"}),
+        ):
+            manifest = self.work_root / "package.json"
+            manifest.write_text(json.dumps({"name": name, **common, **extra}), encoding="utf-8")
+            archive = self.work_root / f"{name.split('/')[-1]}-{version}.tgz"
+            with tarfile.open(archive, "w:gz", compresslevel=1) as package:
+                package.add(manifest, "package/package.json")
+                for place, source in files.items():
+                    package.add(source, f"package/{place}")
+            archives.append(archive)
+        return archives
+
+    def install_old(self) -> None:
+        installed = subprocess.run([self.npm, "install", "-g", f"aigent-hive@{self.OLD}"], env=self.variables,
+                                   cwd=self.work_root, check=False, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+
+    def installed_version(self) -> str:
+        native = next((self.modules / "aigent-hive/node_modules/@aigent-hive").glob("*/package.json"))
+        versions = {json.loads(path.read_text(encoding="utf-8"))["version"]
+                    for path in (native, self.modules / "aigent-hive/package.json")}
+        self.assertEqual(len(versions), 1, versions)
+        return versions.pop()
+
+    def start(self, program: Path) -> subprocess.Popen:
+        # Files instead of pipes: nobody reads a pipe while the test looks at other things.
+        output, errors = (tempfile.TemporaryFile(dir=self.work_root) for _ in range(2))
+        update = subprocess.Popen(
+            [str(program), "update", "--channel", "test", "--non-interactive", "--confirm", "--user-root",
+             str(self.home), "--output", "json"],
+            stdin=subprocess.DEVNULL, stdout=output, stderr=errors, env=self.variables, cwd=self.work_root)
+        self.outputs[update.pid] = (output, errors)
+        self.addCleanup(errors.close)
+        self.addCleanup(output.close)
+        return update
+
+    def finish(self, updates: list[subprocess.Popen]) -> list[dict]:
+        results = []
+        for update in updates:
+            update.wait(timeout=600)
+        for update in updates:
+            texts = []
+            for stream in self.outputs[update.pid]:
+                stream.seek(0)
+                texts.append(stream.read().decode("utf-8", errors="replace"))
+            output, errors = texts
+            self.assertEqual(update.returncode, 0, output + errors)
+            results.append(json.loads(output))
+        return results
+
+    def assert_replaced_once(self, results: list[dict]) -> None:
+        self.assertEqual(sorted(result["data"]["steps"]["core"] for result in results),
+                         ["unchanged"] * (len(results) - 1) + ["verified"])
+        self.assertEqual(self.installed_version(), self.NEW)
+        self.assertEqual([path.name for path in self.modules.iterdir() if "update" in path.name], [])
+
+    def test_overlapping_updates_replace_the_program_once(self) -> None:
+        # On Windows the files of the program that runs stay in the package npm moved aside.
+        program = next((self.modules / "aigent-hive/node_modules/@aigent-hive").glob("*/bin/hive*"))
+        for count in (2, 5) * self.ROUNDS:
+            with self.subTest(updates=count):
+                self.install_old()
+                updates = [self.start(program) for _ in range(count)]
+                answers = []
+                while any(update.poll() is None for update in updates):
+                    # The command itself is missing for a moment: npm removes and writes it again.
+                    if self.command.exists():
+                        with contextlib.suppress(OSError):
+                            answers.append(subprocess.run([str(self.command), "--version"], env=self.variables,
+                                                          check=False, capture_output=True, text=True, encoding="utf-8",
+                                                          errors="replace", stdin=subprocess.DEVNULL))
+                self.assert_replaced_once(self.finish(updates))
+                self.assertTrue(any(answer.returncode == 0 for answer in answers))
+                self.assertEqual([answer.stderr for answer in answers if "reinstall" in answer.stderr], [])
+
+    def test_overlapping_rescues_replace_the_global_program_once(self) -> None:
+        cache = self.work_root / "npm-cache/_npx/1a2b/node_modules"
+        subprocess.run([self.npm, "install", "--prefix", str(cache.parent), f"aigent-hive@{self.NEW}"],
+                       env=self.variables, cwd=self.work_root, check=True, capture_output=True)
+        program = next(cache.rglob(f"@aigent-hive/*/bin/{self.hive_binary.name}"))
+        self.assert_replaced_once(self.finish([self.start(program) for _ in range(3)]))
+
+    def test_an_update_after_a_killed_one_repairs_the_program(self) -> None:
+        program = next((self.modules / "aigent-hive/node_modules/@aigent-hive").glob("*/bin/hive*"))
+        note = self.modules / ".aigent-hive-update.json"
+        killed = self.start(program)
+        with killed:
+            deadline = time.monotonic() + 120
+            while not note.exists():
+                self.assertIsNone(killed.poll(), "the update ended before it was killed")
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.005)
+            killed.kill()
+        self.finish([self.start(self.hive_copy()) for _ in range(2)])
+        self.assertEqual(self.installed_version(), self.NEW)
+        self.assertFalse(note.exists())
+        self.assertTrue(self.command.exists())
+
+    def hive_copy(self) -> Path:
+        """What a person starts when the killed update left no `hive`: the program of `npx`."""
+        cache = self.work_root / "npm-cache/_npx/1a2b/node_modules"
+        if not cache.exists():
+            subprocess.run([self.npm, "install", "--prefix", str(cache.parent), f"aigent-hive@{self.NEW}"],
+                           env=self.variables, cwd=self.work_root, check=True, capture_output=True)
+        return next(cache.rglob(f"@aigent-hive/*/bin/{self.hive_binary.name}"))
+
+
+class NpmLauncherDuringAnUpdate(Phase1CliTestCase):
+    """OV170-363: the npm launcher tells a package that is being replaced from a missing one."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.node = shutil.which("node")
+        if not self.node:
+            self.skipTest("Node.js is unavailable")
+        self.modules = self.work_root / "node_modules"
+        self.launcher = self.modules / "aigent-hive/bin/hive.cjs"
+        self.launcher.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "packaging/npm/bin/hive.cjs", self.launcher)
+        system = {"win32": "win32", "darwin": "darwin"}.get(sys.platform, "linux")
+        machine = "arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "x64"
+        self.package = self.modules / f"aigent-hive/node_modules/@aigent-hive/{system}-{machine}"
+
+    def note(self, process_id: int) -> None:
+        (self.modules / ".aigent-hive-update.json").write_text(
+            json.dumps({"process_id": process_id}), encoding="utf-8")
+
+    def launch(self) -> subprocess.Popen:
+        return subprocess.Popen([self.node, str(self.launcher), "--version"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+
+    def test_a_command_waits_for_the_program_an_update_puts_back(self) -> None:
+        self.note(os.getpid())
+        command = self.launch()
+        # Longer than the wait for a package nobody replaces.
+        time.sleep(6)
+        self.assertIsNone(command.poll())
+        # npm writes the parts one after the other.
+        self.package.mkdir(parents=True)
+        (self.package / "package.json").write_text("{}", encoding="utf-8")
+        time.sleep(0.5)
+        (self.package / "bin").mkdir()
+        partial = self.package / "partial"
+        shutil.copy2(self.hive_binary, partial)
+        partial.rename(self.package / "bin" / self.hive_binary.name)
+        output, errors = command.communicate(timeout=60)
+        self.assertEqual(command.returncode, 0, errors)
+        self.assertRegex(output, r"v\d+\.\d+\.\d+")
+        self.assertEqual(errors, "")
+
+    def test_a_missing_package_asks_for_a_reinstall(self) -> None:
+        ended = subprocess.Popen([self.node, "--version"], stdout=subprocess.DEVNULL)
+        ended.wait()
+        for left_by_a_killed_update in (False, True):
+            with self.subTest(left_by_a_killed_update=left_by_a_killed_update):
+                if left_by_a_killed_update:
+                    self.note(ended.pid)
+                command = self.launch()
+                _, errors = command.communicate(timeout=60)
+                self.assertEqual(command.returncode, 5)
+                self.assertIn("reinstall aigent-hive", errors)
+
+    def test_an_update_that_takes_long_is_named_and_the_command_can_be_repeated(self) -> None:
+        self.note(os.getpid())
+        text = self.launcher.read_text(encoding="utf-8")
+        shorter = text.replace("UPDATE_WAIT = 60_000", "UPDATE_WAIT = 1_000")
+        self.assertNotEqual(shorter, text)
+        self.launcher.write_text(shorter, encoding="utf-8")
+        command = self.launch()
+        _, errors = command.communicate(timeout=60)
+        self.assertEqual(command.returncode, 75)
+        self.assertIn("is being updated", errors)
+        self.assertNotIn("reinstall", errors)
 
 
 class UninstallFinishesOverDamagedRecords(HistoricalHandoffRuns):

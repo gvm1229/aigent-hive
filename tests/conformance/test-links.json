@@ -2432,6 +2432,7 @@
    "harness/template/*",
    "harness/user-bases/*",
    "harness/user-setup/catalog.yml",
+   "packaging/npm/bin/hive.cjs",
    "schemas/action-result.schema.json",
    "schemas/capability-matrix.schema.json",
    "schemas/dispatch-brief.schema.json",
