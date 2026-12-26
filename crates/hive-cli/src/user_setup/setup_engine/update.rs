@@ -846,6 +846,9 @@ fn finish_result<R: BufRead, W: Write>(
                 InterfaceLanguage::En => " Hive could not confirm that the usage monitor is running again. Check: `hive usage monitor status`",
             });
         }
+        if let Some(line) = unfinished_hosts(result.data.as_ref(), terminal.language) {
+            result.message.push_str(&line);
+        }
         if saved.backup.mode.is_none() {
             // OV170-189: no terminal answered the one-time backup question; it waits. Only a
             // flag, so the machine result stays within its 8 KiB budget.
@@ -855,6 +858,35 @@ fn finish_result<R: BufRead, W: Write>(
     }
     user_edits::attach(root, terminal.language, &mut result);
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
+}
+
+/// OV170-357: a host this update could not finish is named in the message as well, unless its
+/// own pending notice names it already.
+fn unfinished_hosts(
+    data: Option<&serde_json::Value>,
+    language: InterfaceLanguage,
+) -> Option<String> {
+    let data = data?;
+    let hosts = data["unverified_hosts"]
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|host| !data["pending_host_refresh"][*host].is_object())
+        .map(|host| {
+            data["unverified_reasons"][host]
+                .as_str()
+                .map_or_else(|| host.to_owned(), |reason| format!("{host} ({reason})"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!hosts.is_empty()).then(|| match language {
+        InterfaceLanguage::Ko => {
+            format!(". 다음 호스트는 갱신하거나 확인하지 못했습니다: {hosts}.")
+        }
+        InterfaceLanguage::En => {
+            format!(". These hosts could not be updated or checked: {hosts}.")
+        }
+    })
 }
 
 /// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]`, and list it in
