@@ -68,5 +68,6 @@ Author/revise plans: [handoff contract](.agents/directives/references/planning-c
 Only `.agents/skills/{update-summary,draft-devlog,autonomous-workflow,orchestrator}/`
 are authorized nonshipping source Skills; no separate tracked Skill inventory, and
 no `.claude/skills/` copies (they drift).
-All work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) and the
-[development workflow](.agents/directives/references/development-workflow.md).
+All work follows the [development workflow](.agents/directives/references/development-workflow.md).
+[`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) applies only in a session where
+the user invoked it, and to the workers that session starts (maintainer, 2026-12-26).

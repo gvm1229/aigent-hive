@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
-use hive_core::held_lock::{open_lock_file, HeldLock};
+use hive_core::held_lock::{open_lock_file, open_shared_file, HeldLock};
 use serde::{Deserialize, Serialize};
 
 use super::{Language, INSTALL_TIMEOUT};
@@ -354,15 +354,12 @@ fn write_note(folder: &Dir) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
     options
         .write(true)
-        .create(true)
         .truncate(true)
         .follow(FollowSymlinks::No);
     let note = Note {
         process_id: std::process::id(),
     };
-    folder
-        .open_with(NOTE, &options)?
-        .write_all(&serde_json::to_vec(&note)?)
+    open_shared_file(folder, Path::new(NOTE), &options)?.write_all(&serde_json::to_vec(&note)?)
 }
 
 /// Whether a process that `ended` started still runs. A number that is in use again belongs to
