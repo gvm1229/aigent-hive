@@ -12,6 +12,7 @@ use super::{
 };
 use crate::user_setup::SelectedHost;
 use cap_std::fs::Dir;
+use hive_core::held_lock::write_shared_file;
 use hive_core::project_store::{toml_string, Contents, Home, STORED};
 use hive_core::sha256_digest;
 use hive_update::UpdateError;
@@ -521,7 +522,7 @@ fn read_text(dir: &Dir, relative: &str) -> Result<Option<String>, UpdateError> {
 
 fn write_text(dir: &Dir, relative: &str, text: &str) -> Result<(), UpdateError> {
     let temporary = format!("{relative}.tmp-sync");
-    dir.write(&temporary, text.as_bytes())
+    write_shared_file(dir, Path::new(&temporary), text.as_bytes())
         .and_then(|()| dir.rename(&temporary, dir, relative))
         .map_err(|error| {
             let _ = dir.remove_file(&temporary);

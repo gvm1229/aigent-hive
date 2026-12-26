@@ -5,6 +5,7 @@
 //! automatic work is refused. `hive storage` shows the same numbers with [`report`].
 
 use hive_core::disk_floor::{DiskSpace, DISK_FLOOR_CODE, DISK_UNMEASURED_CODE};
+use hive_core::held_lock::write_shared_file;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 
@@ -259,7 +260,7 @@ fn notice_due(root: &cap_std::fs::Dir, now: u64) -> bool {
     let bytes = json!({"schema_version": 1, "last_notice_unix_seconds": now}).to_string();
     path.parent()
         .is_some_and(|parent| root.create_dir_all(parent).is_ok())
-        && root.write(path, bytes).is_ok()
+        && write_shared_file(root, path, bytes.as_bytes()).is_ok()
 }
 
 #[cfg(test)]
@@ -344,6 +345,31 @@ mod tests {
         assert_eq!(holds(Path::new("/home"), Path::new("/home/user")), Some(2));
         assert_eq!(holds(Path::new("/ho"), Path::new("/home/user")), None);
         assert_eq!(holds(Path::new("/mnt/data"), Path::new("/mnt")), None);
+    }
+
+    /// OV170-356: first notices at the same moment save the time once and lose none.
+    #[test]
+    fn first_notices_at_once_all_save_the_time() {
+        for round in 0..100 {
+            let folder = tempfile::tempdir().unwrap();
+            let root =
+                cap_std::fs::Dir::open_ambient_dir(folder.path(), cap_std::ambient_authority())
+                    .unwrap();
+            let barrier = std::sync::Barrier::new(8);
+            let due = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        if notice_due(&root, 1_000_000) {
+                            due.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+            assert!(due.into_inner() > 0, "round {round}");
+            assert!(!notice_due(&root, 1_000_001), "round {round}");
+        }
     }
 
     #[test]

@@ -59,6 +59,7 @@ mod sub_functions;
 mod summon;
 mod update;
 mod update_activation;
+mod update_advice;
 mod update_bridge;
 mod update_discovery;
 mod update_help;
