@@ -6,7 +6,9 @@
 //! install (a direct install found on `PATH`, otherwise the global npm package) and then
 //! finishes the user level like any update.
 use super::{InstallOwner, PackageVersion};
+use crate::usage::{CommandRunner, SystemCommandRunner};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 /// True when the running program sits in an `npx` cache (`…/_npx/<hash>/…`).
 pub(super) fn in_npx_cache(executable: &Path) -> bool {
@@ -59,6 +61,57 @@ fn owner_on_path(folders: &[PathBuf], version: &PackageVersion) -> InstallOwner 
         .unwrap_or_else(|| InstallOwner::Npm {
             package_version: version.clone(),
         })
+}
+
+/// The folder in which the updates of the global install take turns (OV170-363). While npm swaps
+/// the packages its launcher is missing from `PATH`; the lock of that update then names the folder.
+pub(super) fn turn_folder() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    turn_folder_on_path(&folders).or_else(npm_global_folder)
+}
+
+fn turn_folder_on_path(folders: &[PathBuf]) -> Option<PathBuf> {
+    let launcher = if cfg!(windows) { "hive.cmd" } else { "hive" };
+    folders
+        .iter()
+        .filter(|folder| !in_npx_cache(folder))
+        .find_map(|folder| {
+            let prefix = folder.parent()?;
+            let share = prefix.join("share/aigent-hive");
+            if folder.file_name() == Some(std::ffi::OsStr::new("bin"))
+                && share.join("install-receipt.json").is_file()
+            {
+                return Some(share);
+            }
+            let modules = if cfg!(windows) {
+                folder.join("node_modules")
+            } else {
+                // `bin/hive` links to `<modules>/aigent-hive/bin/hive.cjs`.
+                folder
+                    .join(launcher)
+                    .canonicalize()
+                    .ok()
+                    .and_then(|target| target.ancestors().nth(3).map(Path::to_path_buf))
+                    .unwrap_or_else(|| prefix.join("lib/node_modules"))
+            };
+            let found = folder.join(launcher).is_file() || modules.join(super::turn::LOCK).exists();
+            (found && modules.is_dir()).then_some(modules)
+        })
+}
+
+/// Where `npm install -g` puts a first install.
+fn npm_global_folder() -> Option<PathBuf> {
+    let runner = SystemCommandRunner;
+    let npm = runner
+        .qualify(if cfg!(windows) { "npm.cmd" } else { "npm" })
+        .ok()?;
+    let output = runner
+        .run(&npm, &["root", "-g"], Duration::from_secs(15), 16_384)
+        .ok()
+        .filter(|output| output.success)?;
+    let folder = PathBuf::from(std::str::from_utf8(&output.stdout).ok()?.trim());
+    (folder.is_absolute() && folder.is_dir()).then_some(folder)
 }
 
 /// The program the rescue owner serves after the install (#407 defect 13): the direct
@@ -139,6 +192,35 @@ mod tests {
             InstallOwner::Direct { prefix: found, .. } => assert_eq!(found, prefix),
             InstallOwner::Npm { .. } => panic!("the direct install on PATH is the owner"),
         }
+    }
+
+    #[test]
+    fn a_rescue_takes_turns_in_the_folder_of_the_install_it_replaces() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let npx = root.join("_npx/abc/node_modules/.bin");
+        std::fs::create_dir_all(npx.join("node_modules")).unwrap();
+        std::fs::write(npx.join("hive.cmd"), b"cache").unwrap();
+        let (npm, modules) = if cfg!(windows) {
+            (root.join("npm"), root.join("npm/node_modules"))
+        } else {
+            (root.join("npm/bin"), root.join("npm/lib/node_modules"))
+        };
+        std::fs::create_dir_all(&npm).unwrap();
+        std::fs::create_dir_all(&modules).unwrap();
+        let direct = root.join("direct");
+        std::fs::create_dir_all(direct.join("bin")).unwrap();
+        std::fs::create_dir_all(direct.join("share/aigent-hive")).unwrap();
+        std::fs::write(direct.join("share/aigent-hive/install-receipt.json"), b"{}").unwrap();
+        let folders = [npx, npm, direct.join("bin")];
+        assert_eq!(
+            turn_folder_on_path(&folders),
+            Some(direct.join("share/aigent-hive"))
+        );
+        // An update of the npm install runs, so its launcher is missing for a moment.
+        std::fs::write(modules.join(super::super::turn::LOCK), b"").unwrap();
+        assert_eq!(turn_folder_on_path(&folders), Some(modules));
+        assert_eq!(turn_folder_on_path(&folders[..1]), None);
     }
 
     // #407 결함 13 재현
