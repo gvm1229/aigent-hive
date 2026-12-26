@@ -258,6 +258,121 @@ fn low_short_limit_near_reset_waits_for_the_reset() {
     );
 }
 
+/// OV170-372: a held start names the limit, what is left, the line and the reset, in the saved
+/// language, and so does the one question that follows.
+#[test]
+fn a_held_start_names_its_limit_and_reset_in_the_saved_language() {
+    for (korean, asks) in [(false, "ask once whether"), (true, "한 번만 묻기")] {
+        for (session, weekly, reset_minutes, says) in [
+            (
+                12.5,
+                80.0,
+                120,
+                [
+                    "the 5-hour limit has 12.5% left, at or below your 20% threshold, so new automatic work starts nothing. Reset time: ",
+                    "5시간 한도가 12.5% 남아 정한 기준 20% 이하이므로 새 자동 작업을 시작하지 않음. 초기화 시각: ",
+                ],
+            ),
+            (
+                80.0,
+                4.0,
+                600,
+                [
+                    "the weekly limit has 4% left, at or below the 20% floor, so new automatic work starts nothing. Reset time: ",
+                    "주간 한도가 4% 남아 정한 기준 20% 이하이므로 새 자동 작업을 시작하지 않음. 초기화 시각: ",
+                ],
+            ),
+            (
+                10.0,
+                80.0,
+                20,
+                [
+                    "the 5-hour limit is low, so new automatic work waits for the reset. Reset time: ",
+                    "5시간 한도가 적게 남아 새 자동 작업은 초기화를 기다림. 초기화 시각: ",
+                ],
+            ),
+        ] {
+            let fixture = fixture(None);
+            if korean {
+                let path = fixture.user.path().join(".hive/config/user-setup.yml");
+                let text = fs::read_to_string(&path).unwrap();
+                let text = text.replace("interface_language: en", "interface_language: ko");
+                fs::write(&path, text).unwrap();
+            }
+            // Only the limit that holds the start back resets at `reset_minutes`.
+            let (short, long) = if weekly < session {
+                (60, reset_minutes)
+            } else {
+                (reset_minutes, 6_000)
+            };
+            capture(
+                fixture.project.path(),
+                &[
+                    ("session", 300, session, short),
+                    ("weekly", 10_080, weekly, long),
+                ],
+            );
+            let auto = check(&arguments(&fixture)).unwrap().data.unwrap()["auto"].take();
+            let resets_at = auto["block"]["resets_at_unix_seconds"]
+                .as_u64()
+                .or_else(|| auto["wait"]["until_unix_seconds"].as_u64())
+                .unwrap();
+            let refusal = automatic(&fixture).unwrap_err();
+            let expected = format!(
+                "{}{}",
+                says[usize::from(korean)],
+                crate::discord::utc_time(resets_at)
+            );
+            assert!(refusal.contains(&expected), "{refusal}");
+            assert!(refusal.contains(asks), "{refusal}");
+        }
+    }
+}
+
+/// OV170-372: a reset time the provider did not report is called unknown, never a far date, and a
+/// 30-day limit is not called weekly.
+#[test]
+fn a_held_start_says_when_the_reset_is_unknown() {
+    let far = hive_core::usage_policy::UNKNOWN_RESET_UNIX_SECONDS.unsigned_abs();
+    let window = |name: &str, minutes, left| super::AutoWindow {
+        name: name.to_owned(),
+        quota_pool: None,
+        window_minutes: Some(minutes),
+        remaining_percent: left,
+        resets_at_unix_seconds: far,
+    };
+    let view = super::AutoView::from_threshold(Some(20));
+    for (window, code, limits) in [
+        (
+            window("session", 300, 12.0),
+            "hive.usage-auto-threshold",
+            ["5-hour limit", "5시간 한도"],
+        ),
+        (
+            window("weekly", 43_200, 12.0),
+            "hive.usage-auto-weekly-floor",
+            ["30-day limit", "30일 한도"],
+        ),
+        (
+            window("weekly", 10_080, 0.0),
+            "hive.usage-auto-exhausted",
+            ["weekly limit", "주간 한도"],
+        ),
+    ] {
+        let decision = view.judge(&[window], &[], now()).unwrap();
+        assert_eq!(decision.reason_code, code);
+        let auto = json!(decision);
+        for (korean, reset) in [
+            (false, "Reset time: unknown"),
+            (true, "초기화 시각: 알 수 없음"),
+        ] {
+            let reason = super::held_reason(code, &auto, None, korean);
+            assert!(reason.contains(limits[usize::from(korean)]), "{reason}");
+            assert!(reason.ends_with(reset), "{reason}");
+        }
+    }
+}
+
 /// Plan tests 46 and 48, changed by OV170-329: a missing measurement warns and stops nothing.
 #[test]
 fn a_missing_measurement_stops_no_work() {

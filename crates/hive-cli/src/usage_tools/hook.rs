@@ -17,7 +17,7 @@
 use super::reading::{self, Limit, ToolReading};
 use super::{effective_limits, evaluate, korean, load_config, tool_name, Verdict};
 use crate::session::StartGate;
-use crate::usage_control::AutoView;
+use crate::usage_control::{reset_time, AutoView};
 use crate::usage_monitor::session_choice::{self, Choices};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use hive_core::usage_policy::auto::{AutoBlock, AutoDecision, AutoWindow};
@@ -164,6 +164,7 @@ fn held_reason(tool: SelectedHost, block: &AutoBlock, korean: bool) -> String {
         AutoBlock::WeeklyFloor {
             remaining_percent,
             floor_percent,
+            resets_at_unix_seconds,
             ..
         } => past_the_line(
             name,
@@ -171,11 +172,13 @@ fn held_reason(tool: SelectedHost, block: &AutoBlock, korean: bool) -> String {
             Limit::Weekly,
             *remaining_percent,
             *floor_percent,
+            *resets_at_unix_seconds,
             korean,
         ),
         AutoBlock::Threshold {
             remaining_percent,
             floor_percent,
+            resets_at_unix_seconds,
             ..
         } => past_the_line(
             name,
@@ -183,17 +186,18 @@ fn held_reason(tool: SelectedHost, block: &AutoBlock, korean: bool) -> String {
             Limit::FiveHour,
             *remaining_percent,
             *floor_percent,
+            *resets_at_unix_seconds,
             korean,
         ),
         AutoBlock::Exhausted {
             window,
             resets_at_unix_seconds,
         } => {
-            let at = crate::discord::utc_time(*resets_at_unix_seconds);
+            let at = reset_time(Some(*resets_at_unix_seconds), korean);
             if korean {
-                format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음(hive.usage-auto-exhausted): {name} {window} 한도 0% 남음, 초기화 {at}. 직접 시킨 작업은 그대로 할 수 있음")
+                format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음(hive.usage-auto-exhausted): {name} {window} 한도 0% 남음. 초기화 시각: {at}. 직접 시킨 작업은 그대로 할 수 있음")
             } else {
-                format!("Hive starts no new subagent or session (hive.usage-auto-exhausted): {name} {window} limit has 0% left and resets at {at}. Work you ask for directly continues")
+                format!("Hive starts no new subagent or session (hive.usage-auto-exhausted): {name} {window} limit has 0% left. Reset time: {at}. Work you ask for directly continues")
             }
         }
     }
@@ -205,6 +209,7 @@ fn past_the_line(
     limit: Limit,
     remaining: f64,
     floor: u8,
+    resets_at: u64,
     korean: bool,
 ) -> String {
     let code = match limit {
@@ -212,10 +217,11 @@ fn past_the_line(
         Limit::FiveHour => "hive.usage-auto-threshold",
     };
     let (label, limit) = (limit.label(korean), limit.as_str());
+    let at = reset_time(Some(resets_at), korean);
     if korean {
-        format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음({code}): {name} {label} 남은 {remaining:.0}%로 정한 선 {floor}% 이하. 직접 시킨 작업은 그대로 할 수 있음. 선 변경: hive usage monitor set --tool {tool} --limit {limit} --threshold <0..99>")
+        format!("Hive가 하위 에이전트·세션을 새로 시작하지 않음({code}): {name} {label} 남은 {remaining:.0}%로 정한 선 {floor}% 이하. 초기화 시각: {at}. 직접 시킨 작업은 그대로 할 수 있음. 선 변경: hive usage monitor set --tool {tool} --limit {limit} --threshold <0..99>")
     } else {
-        format!("Hive starts no new subagent or session ({code}): {name} {label} has {remaining:.0}% left, at or below your {floor}% line. Work you ask for directly continues. Change the line: hive usage monitor set --tool {tool} --limit {limit} --threshold <0..99>")
+        format!("Hive starts no new subagent or session ({code}): {name} {label} has {remaining:.0}% left, at or below your {floor}% line. Reset time: {at}. Work you ask for directly continues. Change the line: hive usage monitor set --tool {tool} --limit {limit} --threshold <0..99>")
     }
 }
 

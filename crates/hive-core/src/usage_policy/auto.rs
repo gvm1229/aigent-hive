@@ -416,6 +416,8 @@ pub enum AutoBlock {
         floor_percent: u8,
         /// Where the floor came from.
         source: FloorSource,
+        /// When it resets.
+        resets_at_unix_seconds: u64,
     },
     /// A 5-hour limit, or a limit of unknown length, is at or below the threshold the user set.
     Threshold {
@@ -425,6 +427,8 @@ pub enum AutoBlock {
         remaining_percent: f64,
         /// The threshold in force.
         floor_percent: u8,
+        /// When it resets.
+        resets_at_unix_seconds: u64,
     },
 }
 
@@ -482,6 +486,7 @@ impl AutoDecision {
                 window: window.name.clone(),
                 remaining_percent: window.remaining_percent,
                 floor_percent,
+                resets_at_unix_seconds: window.resets_at_unix_seconds,
             })
         });
         if self.block.is_some() {
@@ -674,7 +679,6 @@ pub fn evaluate_auto(
             return Err(AutoUnknown::MissingWindow((*name).to_owned()));
         }
     }
-    let margin = settings.pace_margin.basis_points();
     let mut measured = Vec::with_capacity(windows.len());
     let mut evaluations = Vec::with_capacity(windows.len());
     for (index, window) in windows.iter().enumerate() {
@@ -705,7 +709,7 @@ pub fn evaluate_auto(
             left: share(left),
             time_left: time_left.map(share),
             pace: time_left.map_or(Pace::UnknownCadence, |time_left| {
-                pace(left, time_left, margin)
+                pace(left, time_left, settings.pace_margin.basis_points())
             }),
             resets_at_unix_seconds: window.resets_at_unix_seconds,
             floor: (kind == Cadence::Long).then(|| f64::from(floor.percent) / 100.0),
@@ -741,6 +745,7 @@ pub fn evaluate_auto(
             remaining_percent: window.remaining_percent,
             floor_percent: floor.percent,
             source: floor.source,
+            resets_at_unix_seconds: window.resets_at_unix_seconds,
         });
     let block = exhausted.or(floor_block);
     let blocked = block.is_some();
@@ -1162,6 +1167,7 @@ mod tests {
                 window: "session".to_owned(),
                 remaining_percent: 20.0,
                 floor_percent: 20,
+                resets_at_unix_seconds: NOW + 120 * 60,
             })
         );
         for (five_hour, unknown_length) in [(Some(19), None), (None, None), (None, Some(99))] {

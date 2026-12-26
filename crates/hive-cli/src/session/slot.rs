@@ -14,8 +14,8 @@ use super::{
     process_liveness, Evidence, Liveness, Lock, SessionResult,
 };
 use crate::usage_control::{
-    authorize_automatic_dispatch, automatic_bundle, refusal_parts, warn_unsaved, AutomaticKind,
-    AutomaticRequest, STRUCTURAL_EXCEPTION,
+    authorize_automatic_dispatch, automatic_bundle, refusal_parts, reset_time, warn_unsaved,
+    AutomaticKind, AutomaticRequest, STRUCTURAL_EXCEPTION, USER_GO_AHEAD,
 };
 use crate::usage_monitor::session_choice::{self, ModelLimit, PacedLimit};
 use crate::usage_tools::reading::Limit;
@@ -1991,9 +1991,10 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             ), ended.as_ref()))
         }
     };
-    if let Some(refusal) = choice.own_limit(bundle, &with_report) {
-        return Ok(with_end(refusal, ended.as_ref()));
-    }
+    let model_waived = match choice.own_limit(bundle, &with_report) {
+        Ok(waived) => waived,
+        Err(refusal) => return Ok(with_end(refusal, ended.as_ref())),
+    };
     let spent = authorization
         .spend()
         .map_err(|error| format!("cannot spend the usage permit: {}", error.message()))?;
@@ -2073,6 +2074,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             u32::from(occupied) + 1,
         ));
     }
+    let go_ahead = spent.usage_code == USER_GO_AHEAD || pacing.waived() || model_waived;
     let mut answer = result(
         Action::Claim,
         "hive.slot-claimed",
@@ -2099,8 +2101,9 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             "size": arguments.size.map(TaskSize::as_str),
             "difficulty": difficulty,
             "difficulty_lowered": lowered,
-            // The user's go-ahead let this claim past a pacing refusal (OV170-334).
-            "user_go_ahead": pacing.waived(),
+            // The user's go-ahead let this claim past a refusal: a usage line, the pace
+            // (OV170-334) or a model's own limit. Never `false` beside its code (OV170-372).
+            "user_go_ahead": go_ahead,
             // Reported when `auto` reduced the slots or lowered the tier (design test 17).
             "report": report.filter(|_| lowered || allowed < hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
         }),
@@ -2239,9 +2242,7 @@ impl<'a> Pacing<'a> {
                     limit["limit"].as_str().unwrap_or("unknown"),
                     limit["name"].as_str().unwrap_or_default(),
                     limit["remaining_percent"],
-                    limit["resets_at_unix_seconds"]
-                        .as_u64()
-                        .map_or_else(|| "unknown".to_owned(), crate::discord::utc_time)
+                    reset_time(limit["resets_at_unix_seconds"].as_u64(), false)
                 )
             })
             .collect::<Vec<_>>()
@@ -2284,7 +2285,7 @@ fn auto_report(bundle: &Value) -> String {
         "usage auto state {} ({}); next reset {}",
         bundle["state"].as_str().unwrap_or("unknown"),
         bundle["reason_code"].as_str().unwrap_or("unknown"),
-        reset.map_or_else(|| "unknown".to_owned(), crate::discord::utc_time)
+        reset_time(reset, false)
     )
 }
 
@@ -2323,39 +2324,47 @@ impl ModelChoice<'_> {
         })
     }
 
-    /// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
-    /// slot's model is linked to its own limit by model family, the same family `hive roster
-    /// models` reports. Only a measured tight limit refuses, until the user says to go ahead or
-    /// the limit resets; an unknown one never holds work back (OV170-329).
-    fn own_limit(
-        &self,
-        bundle: Option<&Value>,
-        with_report: &dyn Fn(String) -> String,
-    ) -> Option<SessionResult> {
+    /// The measured tight limit of this model's family.
+    fn tight_limit(&self, bundle: Option<&Value>) -> Option<ModelLimit> {
         let family = hive_core::usage_policy::auto::model_family(self.host, self.model)?;
         let tight = bundle?["model_windows"].as_array()?.iter().find(|window| {
             window["family"].as_str() == Some(family.as_str()) && window["pace"] == "tight"
         })?;
-        let limit = ModelLimit {
+        Some(ModelLimit {
             key: format!("{}:{family}", self.host),
             resets_at: tight["tight_until_unix_seconds"].as_u64()?,
             used_up: tight["used_up"] == true,
+        })
+    }
+
+    /// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
+    /// slot's model is linked to its own limit by model family, the same family `hive roster
+    /// models` reports. Only a measured tight limit refuses, until the user says to go ahead or
+    /// the limit resets; an unknown one never holds work back (OV170-329). `Ok(true)` when only
+    /// the user's word let it pass.
+    fn own_limit(
+        &self,
+        bundle: Option<&Value>,
+        with_report: &dyn Fn(String) -> String,
+    ) -> Result<bool, SessionResult> {
+        let Some(limit) = self.tight_limit(bundle) else {
+            return Ok(false);
         };
         if session_choice::model_may_start(self.user_root, self.session_id, &limit, self.now) {
-            return None;
+            return Ok(true);
         }
         let state = if limit.used_up {
             "used up"
         } else {
             "tight now"
         };
-        Some(refused(
+        Err(refused(
             self.action,
             "hive.slot-model-limit",
             with_report(format!(
                 "the own limit of model {} is {state} and resets at {}",
                 self.model,
-                crate::discord::utc_time(limit.resets_at)
+                reset_time(Some(limit.resets_at), false)
             )),
             &format!(
                 "defer the task or claim it for the next allowed tier's model. {}",
@@ -2408,10 +2417,12 @@ fn changed_model_refusal(
         account: None,
     });
     let report = bundle.as_ref().map(auto_report);
-    Ok(choice.own_limit(bundle.as_ref(), &|message| match &report {
-        Some(report) => format!("{message}. {report}"),
-        None => message,
-    }))
+    Ok(choice
+        .own_limit(bundle.as_ref(), &|message| match &report {
+            Some(report) => format!("{message}. {report}"),
+            None => message,
+        })
+        .err())
 }
 
 /// Check a ticket against the current generation and its reservation; `Err` is the refusal.

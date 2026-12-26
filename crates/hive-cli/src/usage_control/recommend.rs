@@ -152,8 +152,9 @@ fn deciding(
     Some((state, window))
 }
 
-fn label(window: &WindowEvaluation, korean: bool) -> &'static str {
-    match (window.name.as_str(), window.window_minutes, korean) {
+/// The name of a limit in a sentence.
+pub(super) fn label(name: &str, minutes: Option<u32>, korean: bool) -> &'static str {
+    match (name, minutes, korean) {
         ("session", _, true) => "5시간 한도",
         ("session", _, false) => "5-hour limit",
         ("weekly", Some(MONTH_MINUTES), true) => "30일 한도",
@@ -195,7 +196,7 @@ pub(crate) fn recommend(
         return None;
     }
     let exhausted = matches!(decision.block, Some(AutoBlock::Exhausted { .. }));
-    let label = label(window, korean);
+    let label = label(&window.name, window.window_minutes, korean);
     let left = crate::usage_notice::percent(window.left * 100.0);
     let fast = window.pace == Pace::Tight && decision.block.is_none();
     let advice = match (state, korean) {
