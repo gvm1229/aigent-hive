@@ -32,6 +32,7 @@ use serde_json::{json, Value};
 
 pub(crate) mod host_copies;
 pub(crate) mod list_repair;
+pub(super) mod new_files;
 pub(crate) mod repair;
 
 use crate::user_setup::{InterfaceLanguage, SelectedHost};
@@ -61,6 +62,9 @@ const OLD_ANTIGRAVITY_SKILLS: &str = ".gemini/config/skills/";
 const LISTED: usize = 5;
 /// [`Edit::original_digest`] of a file kept after Hive stopped shipping it.
 const DROPPED: &str = "not-shipped";
+/// [`Edit::original_digest`] of a file the user made where Hive ships one now ([`new_files`]).
+/// It is based on no Hive content, so Hive's file is installed and this one waits beside it.
+const OWN: &str = "not-from-hive";
 
 /// Every changed file, sorted by host and path.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -159,7 +163,7 @@ fn listed_path(host: UserHost, path: &str) -> String {
 
 /// Where the copy of `path` with these bytes is kept. The name holds the digest, so a copy is
 /// never overwritten by another version.
-fn copy_path(path: &str, digest: &str) -> String {
+pub(super) fn copy_path(path: &str, digest: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
     format!("{FOLDER}/{}-{name}", digest.get(..16).unwrap_or(digest))
@@ -282,7 +286,8 @@ pub(super) fn overlay(
         let (incoming, in_place) = match files.get_mut(Path::new(&edit.path)) {
             Some(planned) if !is_managed_ownership(planned.ownership) => continue,
             Some(planned) => {
-                let in_place = fits(&edit.path, &yours, &planned.bytes);
+                let in_place =
+                    edit.original_digest != OWN && fits(&edit.path, &yours, &planned.bytes);
                 let incoming = if in_place {
                     std::mem::replace(&mut planned.bytes, yours)
                 } else {
@@ -614,7 +619,22 @@ fn list_edit(
         if path != entry.path {
             return Ok(());
         }
-        if ledger.files[index].original_digest == edited_digest {
+        if ledger.files[index].original_digest == OWN {
+            // The user's own file still waits, now beside what replaced Hive's file.
+            if let Some(original) = find_original(root, entry) {
+                keep_copy(root, &path, &original)?;
+            }
+            let edit = &mut ledger.files[index];
+            let own = edit.edited_digest.clone();
+            if own != edited_digest {
+                edit.replace_version(edited_digest);
+                edit.earlier.retain(|known| *known != own);
+                edit.others.push(own);
+            }
+            edit.original_digest.clone_from(&entry.digest);
+            edit.in_place = entry.digest != OWN;
+            edit.waiting = true;
+        } else if ledger.files[index].original_digest == edited_digest {
             ledger.files.remove(index);
         } else {
             ledger.files[index].replace_version(edited_digest);
@@ -630,7 +650,7 @@ fn list_edit(
         original_digest: entry.digest.clone(),
         edited_digest,
         waiting,
-        in_place: true,
+        in_place: entry.digest != OWN,
         others: Vec::new(),
         earlier: Vec::new(),
     });
@@ -957,6 +977,7 @@ pub(crate) fn report(root: &Dir) -> Option<Value> {
     Some(json!({
         "count": waiting.len(),
         "replaced": waiting.iter().filter(|edit| !edit.in_place).count(),
+        "own_files": waiting.iter().filter(|edit| edit.original_digest == OWN).count(),
         "files": files,
     }))
 }
@@ -979,18 +1000,23 @@ pub(crate) fn attach(user_root: &Path, language: InterfaceLanguage, result: &mut
     if result.exit_code != 0 {
         return;
     }
-    data["help_url"] = json!(crate::update_help::help_url_here(
+    let url = crate::update_help::help_url_here(
         None,
         Some(env!("CARGO_PKG_VERSION")),
         HELP_CODE,
         result.status,
-    ));
-    // The program that shows this result may face a person or an agent, so it names both.
-    let line = format!(
-        "{}. {}",
-        repair::person_line(korean),
-        repair::agent_line(user_root, korean)
     );
+    // The program that shows this result may face a person or an agent, so it names both. Every
+    // released updater prints this line, but an older one drops the message and the link in
+    // `data`, so the names and the link are here too (OV170-357).
+    let line = format!(
+        "{}: {}. {} {} {url}",
+        repair::person_line(korean),
+        names(&data["user_edits"], korean),
+        repair::agent_line(user_root, korean),
+        if korean { "도움말:" } else { "Help:" },
+    );
+    data["help_url"] = json!(url);
     result.next_action = Some(match result.next_action.take() {
         Some(next) => format!("{next}; {line}"),
         None => line,
@@ -1022,18 +1048,31 @@ fn names(report: &Value, korean: bool) -> String {
 /// The waiting files in plain words, for the update result, `hive doctor` and a session start.
 pub(crate) fn sentence(report: &Value, korean: bool) -> String {
     let names = names(report, korean);
+    let own = report["own_files"].as_u64().unwrap_or(0);
+    if own > 0 && report["count"] == own {
+        return if korean {
+            format!("새 Hive 파일이 들어갈 자리에 직접 만든 파일이 있었습니다: {names}. 그 자리에는 Hive 파일을 설치했고, 직접 만든 파일은 {FOLDER}에 보관했습니다. 두 내용은 아직 합쳐지지 않았습니다.")
+        } else {
+            format!("Files you made were in places that new Hive files need: {names}. Hive's files are installed there and your files are saved in {FOLDER}. They are not merged yet.")
+        };
+    }
     let kept = if korean {
         format!("직접 고친 Hive 파일은 고친 내용 그대로 두었습니다: {names}. 이 파일에는 새 Hive 내용이 아직 합쳐지지 않았습니다.")
     } else {
         format!("Hive files you changed were kept as you left them: {names}. The new Hive content is not merged into them yet.")
     };
-    let replaced = report["replaced"].as_u64().unwrap_or(0);
+    let replaced = report["replaced"].as_u64().unwrap_or(0).saturating_sub(own);
+    let made = match (own, korean) {
+        (0, _) => String::new(),
+        (_, true) => format!(" 그중 {own}개는 새 Hive 파일이 들어갈 자리에 직접 만든 파일이라 Hive 파일을 설치하고, 직접 만든 파일은 {FOLDER}에 보관했습니다."),
+        (_, false) => format!(" {own} of them you made in a place that a new Hive file needs, so Hive's file was installed and yours is in {FOLDER}."),
+    };
     let moved = match (replaced, korean) {
         (0, _) => String::new(),
         (_, true) => format!(" 그중 {replaced}개는 앱이 Hive를 읽으려면 Hive 파일이 필요해 새 파일을 설치하고, 고친 내용은 {FOLDER}에 보관했습니다."),
         (_, false) => format!(" For {replaced} of them the host needs Hive's own file, so that was installed and your version is in {FOLDER}."),
     };
-    format!("{kept}{moved}")
+    format!("{kept}{moved}{made}")
 }
 
 /// The same sentence with the help link and `next`, or nothing when no file waits.

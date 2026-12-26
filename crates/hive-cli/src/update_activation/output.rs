@@ -110,8 +110,8 @@ pub(super) fn cleanup(
             result.exit_code = 2;
             result.code = "hive.update-cleanup-pending";
             result.message = match language {
-                Language::Ko => "프로그램과 설정 검증은 끝났지만 옛 실행 파일 정리가 남았습니다. 같은 명령으로 재개할 수 있습니다.",
-                Language::En => "Program and setup validation finished, but old-image cleanup is pending. Resume with the same command.",
+                Language::Ko => "프로그램과 설정 검증은 끝났지만 옛 실행 파일 정리가 남았습니다. 새 버전은 지금 바로 쓸 수 있습니다.",
+                Language::En => "Program and setup validation finished, but old-image cleanup is pending. The new version is ready to use.",
             }.into();
         }
     }
@@ -222,12 +222,12 @@ fn cleanup_guidance(data: &Value, ko: bool) -> Option<String> {
         match (ko, state) {
             (true, "complete") => "옛 실행 파일 정리: 완료",
             (true, "after-process-exit") => "옛 실행 파일 정리: 이 명령이 종료된 뒤 자동 정리 대기",
-            (true, _) => "옛 실행 파일 정리: 미완료, 같은 갱신 명령으로 재개",
+            (true, _) => "옛 실행 파일 정리: 미완료, 다른 Hive 프로그램을 닫은 뒤의 갱신에서 정리",
             (false, "complete") => "Old program image: cleanup verified",
             (false, "after-process-exit") => {
                 "Old program image: cleanup is queued for this command's exit"
             }
-            (false, _) => "Old program image: cleanup is incomplete; resume the same update",
+            (false, _) => "Old program image: cleanup is incomplete; an update after every other Hive program is closed removes it",
         }
         .into(),
     )
@@ -240,6 +240,20 @@ fn host_version_lines(data: &Value) -> impl Iterator<Item = String> + '_ {
         .flatten()
         .filter_map(Value::as_str)
         .map(str::to_owned)
+}
+
+/// Whatever link the JSON result holds is on the screen too, once (OV170-357).
+fn help_line(result: &ActionResult, data: &Value, ko: bool) -> Option<String> {
+    let url = data["help_url"].as_str()?;
+    let next = result.next_action.as_deref().unwrap_or_default();
+    if result.exit_code == 0 && next.contains(url) {
+        return None;
+    }
+    Some(if ko {
+        format!("도움말: {url}")
+    } else {
+        format!("Help: {url}")
+    })
 }
 
 pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
@@ -338,13 +352,7 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
             format!("Observed monitor state: {state}")
         });
     }
-    if let (true, Some(url)) = (result.exit_code != 0, data["help_url"].as_str()) {
-        lines.push(if ko {
-            format!("도움말: {url}")
-        } else {
-            format!("Help: {url}")
-        });
-    }
+    lines.extend(help_line(result, data, ko));
     lines
 }
 
@@ -446,6 +454,47 @@ mod tests {
             1,
             "{text}"
         );
+    }
+
+    /// OV170-357: a person reads the same facts as the JSON result holds.
+    #[test]
+    fn a_complete_update_shows_the_names_and_the_link_of_its_json() {
+        let path = ".hive/marketplaces/claude/plugins/aigent-hive/skills/ship/SKILL.md";
+        let url = crate::update_help::help_url_here(None, None, "hive.update-user-edits-kept", "");
+        for (language, next) in [
+            ("en", format!("Open an AI agent session. Help: {url}")),
+            ("ko", "AI 에이전트 세션을 여세요".to_owned()),
+        ] {
+            let completion: Report = serde_json::from_value(json!({
+                "action":"UpdateHiveUser","status":"success","exit_code":0,
+                "code":"hive.user-update-complete","message":format!("Kept: {path}."),
+                "next_action":next,
+                "data":{"interface_language":language,"selected_hosts":["claude"],"help_url":url}
+            }))
+            .unwrap();
+            let result = finished(
+                Ok(FlowOutcome::Reconciled),
+                Some(&completion),
+                Language::En,
+                &CoreUpdate::default(),
+            );
+            let shown = if language == "ko" {
+                crate::user_setup::InterfaceLanguage::Ko
+            } else {
+                crate::user_setup::InterfaceLanguage::En
+            };
+            let text = format!(
+                "{}\n{}",
+                guidance(&result).join("\n"),
+                crate::human_output::render(
+                    &serde_json::to_value(&result).unwrap(),
+                    shown,
+                    "update"
+                )
+            );
+            assert!(text.contains(path), "{text}");
+            assert_eq!(text.matches(&url).count(), 1, "{text}");
+        }
     }
 
     #[test]

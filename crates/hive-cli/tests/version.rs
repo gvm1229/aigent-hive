@@ -57,5 +57,24 @@ fn version_aliases_report_product_version_and_release_date() {
             );
             assert!(output.stderr.is_empty(), "{argument} wrote to stderr");
         }
+        // OV170-362: the installers compare this result, so the language never changes it.
+        let output = support::hive()
+            .args(["--version", "--output", "json"])
+            .env("USERPROFILE", root.path())
+            .env("HOME", root.path())
+            .output()
+            .expect("hive version command should execute");
+        assert!(output.status.success(), "{language} JSON version failed");
+        let result: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("one JSON result");
+        assert_eq!(result["code"], "hive.version");
+        assert_eq!(
+            result["data"],
+            serde_json::json!({
+                "product_version": product,
+                "package_version": package,
+                "release_date": release_date,
+            })
+        );
     }
 }

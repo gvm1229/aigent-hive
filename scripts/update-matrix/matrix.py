@@ -62,6 +62,11 @@ REPRESENTATIVES = ("0.10.1", "0.11.0", "0.13.1", "0.16.1")
 # The PR tier applies the stale-state set and the Codex/Claude cells to the newest stable only
 # (OV170-089 5.4).
 STALE_PROBE = "0.16.1"
+# The language axis (OV170-362). Every run uses English except the cells below: 0.16.1 is the
+# first release whose `hive --version` follows the user's language, and a Korean user could not
+# update a direct install because the installer accepted only the English sentence.
+DEFAULT_LANGUAGE = "en"
+OTHER_LANGUAGE = "ko"
 # Old updaters accept `--channel` and `--confirm` from 0.9.5 (checked in git tags).
 FIRST_CHANNEL_VERSION = (0, 9, 5)
 
@@ -177,16 +182,30 @@ class Run:
     install: str
     state: str
     host: str = DEFAULT_HOST
+    language: str = DEFAULT_LANGUAGE
 
     @property
     def id(self) -> str:
         base = f"{self.path}.{self.install}.{self.state}"
-        return base if self.host == DEFAULT_HOST else f"{base}.{self.host}"
+        base = base if self.host == DEFAULT_HOST else f"{base}.{self.host}"
+        return base if self.language == DEFAULT_LANGUAGE else f"{base}.{self.language}"
 
 
 def host_runs(registry: str) -> list[Run]:
     """Representative Codex and Claude cells: one install kind, the stale-state update path."""
     return [Run(stale_path(registry), "npm", state, host) for host in HOSTS[1:] for state in HOST_PROBE_STATES]
+
+
+def language_runs(version: str) -> list[Run]:
+    """Direct installs of a user whose Hive language is not English. The candidate installer is
+    downloaded from the public package, so these runs prove the `public-test` registry only."""
+    if version == STALE_PROBE:
+        paths = ("old-update", "rescue-npx")
+    elif bundle(version) == "T":
+        paths = ("old-update",)
+    else:
+        return []
+    return [Run(path, "direct", CLEAN, language=OTHER_LANGUAGE) for path in paths]
 
 
 def full_runs(registry: str, version: str) -> list[Run]:
@@ -197,6 +216,8 @@ def full_runs(registry: str, version: str) -> list[Run]:
     runs += [Run(stale_path(registry), install, state) for install in INSTALLS for state in states]
     if bundle(version) != "T":
         runs += host_runs(registry)
+    if registry == "public-test":
+        runs += language_runs(version)
     return runs
 
 

@@ -236,10 +236,13 @@ fn parse_arguments(arguments: &[String]) -> Result<UpdateArguments, AdapterError
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
     let target = PinnedTarget::open(&arguments.target)?;
     if arguments.recover {
         recover_update_in(target.target_dir()).map_err(map_update_error)?;
+        crate::project_upgrade::close_project_settings(target.requested_path())
+            .map_err(map_update_error)?;
         return Ok(ActionResult {
             schema_version: 1,
             action: "UpdateHarness",
@@ -272,7 +275,7 @@ fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
         crate::project_upgrade::unfold_project_settings(target.requested_path())
             .map_err(map_update_error)?;
     }
-    let outcome = execute_update_in(
+    let updated = execute_update_in(
         target.target_dir(),
         &UpdateRequest {
             target: target.requested_path(),
@@ -282,8 +285,12 @@ fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
             exact_major_target,
             major_approval: major_approval.as_ref(),
         },
-    )
-    .map_err(map_update_error)?;
+    );
+    if updated.is_err() && mode == UpdateMode::Apply {
+        // The update's own error is the one to show.
+        let _ = crate::project_upgrade::close_project_settings(target.requested_path());
+    }
+    let outcome = updated.map_err(map_update_error)?;
     let (code, message, changed_paths) = match mode {
         UpdateMode::DryRun => (
             "hive.update-dry-run-complete",

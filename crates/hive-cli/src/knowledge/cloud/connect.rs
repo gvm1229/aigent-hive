@@ -12,11 +12,11 @@ use super::cost::{
     PlanJudgement, PlanVerdict, SupabasePage, SyncDecision, PROJECT_NAME,
 };
 use super::credential::{new_password, role_name, CredentialError, Secret};
-use super::job::{question, AddressFor, Choice, Job, Stop};
+use super::job::{project_list, question, AddressFor, Choice, Job, Stop};
 use super::join;
 use super::mongodb::computer_address;
 use super::mongodb_access::address_service_notice;
-use super::official_cli::{self, CliSource, Listed};
+use super::official_cli::{self, CliFailure, CliSource, Listed};
 use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
 use super::store::{CloudContents, CloudError, CLOUD_SCHEMA_VERSION};
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
@@ -34,6 +34,7 @@ const SUPABASE_FREE_PROJECTS: usize = 2;
 const PAUSE: Duration = Duration::from_secs(5);
 /// New projects were ready within 20 seconds in the real tests.
 const READY_TRIES: usize = 18;
+const PASSWORD_TRIES: usize = 3;
 
 pub(super) struct ConnectOptions {
     pub(super) provider: CloudProvider,
@@ -136,7 +137,7 @@ pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Con
     let target = draft.project.clone().expect("the project is known now");
     let key = match provider {
         CloudProvider::Neon => open_neon(job, &draft, &target, options.join)?,
-        CloudProvider::Supabase => open_supabase(job, &draft, &target, options.join)?,
+        CloudProvider::Supabase => open_supabase(job, &mut draft, &target, options.join)?,
         CloudProvider::Mongodb => open_mongodb(job, &draft, &target, options.join)?,
     };
     finish(job, draft, target, &key, saved)
@@ -179,7 +180,13 @@ fn already_connected(
     let opened = job
         .world
         .open(cloud.provider, &cloud.target, key, &computer);
-    if opened.and_then(|mut store| store.probe()) == Err(CloudError::Unauthorized) {
+    let problem = opened.and_then(|mut store| store.probe()).err();
+    let problem = problem.map(|error| job.named(&connection, &cloud.target, error));
+    if problem == Some(CloudError::ProjectGone) {
+        // The user is here now, so go on as if nothing was connected: a new screen, a new project.
+        return Ok(None);
+    }
+    if problem == Some(CloudError::Unauthorized) {
         // Another computer removed this one or replaced the shared key. The user is here now
         // and signs in to the account, so this computer may get access again. Every other
         // problem is for the sync that follows.
@@ -203,6 +210,9 @@ fn already_connected(
                 text,
             });
         }
+    }
+    if problem.is_none() && connection.password_was_visible {
+        replace_password(job, &mut connection, &cloud.target)?;
     }
     connection.address = options.address.or(connection.address);
     job.records.save_connection(&connection)?;
@@ -320,26 +330,7 @@ pub(super) fn hive_projects(
 ) -> Result<(Vec<Listed>, usize), Stop> {
     let provider = draft.provider;
     let organization = draft.organization.clone().unwrap_or_default();
-    let arguments: Vec<&str> = match provider {
-        CloudProvider::Neon => vec![
-            "projects",
-            "list",
-            "--org-id",
-            &organization,
-            "--output",
-            "json",
-        ],
-        CloudProvider::Mongodb => vec![
-            "projects",
-            "list",
-            "--orgId",
-            &organization,
-            "--output",
-            "json",
-        ],
-        CloudProvider::Supabase => vec!["projects", "list", "--output-format", "json"],
-    };
-    let (_, mut list) = job.read_list(provider, &arguments)?;
+    let (_, mut list) = job.read_list(provider, &project_list(provider, &organization))?;
     list.retain(|project| {
         project
             .organization
@@ -388,6 +379,7 @@ fn choose_project(
     if draft.project.take().is_some() {
         // It was deleted in the meantime: what the user confirmed no longer holds.
         draft.own_project = false;
+        draft.password_was_visible = false;
         draft.confirmed = false;
     }
     match list.as_slice() {
@@ -399,6 +391,10 @@ fn choose_project(
         }
         [] => Ok(()),
         [only] => {
+            if !draft.own_project {
+                // The user agreed to a new project, not to this one.
+                draft.confirmed = false;
+            }
             draft.project = Some(only.id.clone());
             Ok(())
         }
@@ -837,11 +833,18 @@ fn create_project(
     let provider = draft.provider;
     let region = draft.region.clone().unwrap_or_default();
     let organization = draft.organization.clone().unwrap_or_default();
-    let command = if provider == CloudProvider::Mongodb {
+    let mut command = if provider == CloudProvider::Mongodb {
         atlas_project_command(&organization, draft.confirmed)
     } else {
         creation_command(judgement, &region, draft.confirmed)
     };
+    if provider == CloudProvider::Supabase {
+        // Hive never signs in with this password and keeps it nowhere; `replace_password` ends it.
+        let password = new_password().map_err(|error| job.cloud_problem(provider, error))?;
+        let password = Secret::new(password);
+        command = command.map(|command| command.with_database_password(password));
+        draft.password_was_visible = true;
+    }
     // Saved first: when the answer gets lost, the next run knows the new project is Hive's.
     draft.own_project = true;
     job.records.save_connecting(draft)?;
@@ -858,15 +861,42 @@ fn create_project(
         }
         job.world.wait(PAUSE);
     }
-    Err(creation_failed(job, provider))
+    let Err(failure) = created else {
+        // The service agreed, but its list does not show the project yet.
+        return Err(not_ready(job, provider));
+    };
+    if failure.is_refusal() {
+        // A project of this name that turns up later is not Hive's.
+        draft.own_project = false;
+        draft.password_was_visible = false;
+        job.records.save_connecting(draft)?;
+    }
+    Err(creation_failed(job, provider, &failure))
 }
 
-fn creation_failed(job: &Job<'_>, provider: CloudProvider) -> Stop {
+/// Say what is known about a failed creation, and that the rest is unknown.
+fn creation_failed(job: &Job<'_>, provider: CloudProvider, failure: &CliFailure) -> Stop {
     let name = provider.name();
-    let text = if job.language == InterfaceLanguage::Ko {
-        format!("{name}에 무료 자원을 만들지 못했습니다. 무료 프로젝트 수를 다 썼거나 서비스에 잠시 문제가 있을 수 있습니다. {name} 웹 화면에서 확인한 뒤 같은 명령을 다시 실행하면 이어서 진행합니다. 비용은 들지 않았습니다.")
-    } else {
-        format!("Hive could not create the free resource in {name}. You may have used up the free projects, or the service has a short problem. Check the {name} website, then run the same command to go on. It cost nothing.")
+    let ko = job.language == InterfaceLanguage::Ko;
+    let text = match failure {
+        CliFailure::SignedOut => return job.sign_in(provider),
+        CliFailure::FreeProjectsUsed if provider == CloudProvider::Supabase => {
+            return free_projects_used(job);
+        }
+        CliFailure::FreeProjectsUsed if ko => format!("{name} 무료 요금제로 만들 수 있는 프로젝트를 다 써서 새로 만들지 못했습니다. {name} 웹 화면에서 쓰지 않는 프로젝트를 정리한 뒤 같은 명령을 다시 실행하세요. 비용은 들지 않았습니다."),
+        CliFailure::FreeProjectsUsed => format!("Hive could not create the project because your free {name} plan allows no more. Remove one you do not use on the {name} website, then run the same command again. It cost nothing."),
+        CliFailure::WrongCall if ko => format!("Hive가 {name} 공식 프로그램을 맞지 않는 방식으로 불러 무료 자원을 만들지 못했습니다. 계정, 요금제, 서비스의 문제가 아닙니다. Hive와 공식 프로그램을 최신 버전으로 갱신한 뒤 다시 실행하세요. 클라우드에는 아무것도 만들지 않았습니다."),
+        CliFailure::WrongCall => format!("Hive could not create the free resource because it called the official {name} program in a way that program does not accept. Your account, plan and the service are not the reason. Update Hive and the official program, then try again. Nothing was created in the cloud."),
+        CliFailure::NoAnswer | CliFailure::Unreachable if ko => format!("{name}의 답을 받지 못해 무료 자원이 만들어졌는지 알 수 없습니다. 인터넷 연결을 확인하고 같은 명령을 다시 실행하세요. Hive가 이미 만들어진 것이 있는지 먼저 확인합니다. 비용은 들지 않았습니다."),
+        CliFailure::NoAnswer | CliFailure::Unreachable => format!("{name} did not answer, so Hive cannot tell whether the free resource was created. Check your internet connection, then run the same command again. Hive first looks whether it exists already. It cost nothing."),
+        CliFailure::Other(reported) => {
+            let reported = reported.as_ref().map_or_else(String::new, |reported| format!(" ({reported})"));
+            if ko {
+                format!("{name} 공식 프로그램이 무료 자원을 만들지 못하고 오류{reported}로 끝났습니다. Hive는 그 이유를 알 수 없습니다. {name} 웹 화면에서 계정과 프로젝트의 상태를 확인한 뒤 같은 명령을 다시 실행하세요. 비용은 들지 않았습니다.")
+            } else {
+                format!("The official {name} program ended with an error{reported} and did not create the free resource. Hive does not know the reason. Check your account and projects on the {name} website, then run the same command again. It cost nothing.")
+            }
+        }
     };
     Stop::Failed {
         code: "hive.cloud-create-failed",
@@ -972,9 +1002,52 @@ pub(super) fn supabase_keys(job: &mut Job<'_>, target: &str) -> Result<Secret, S
     )
 }
 
+/// Give a new project another database password, made inside the database so that no program on
+/// this computer ever sees it. Ends the one that was a command argument.
+const REPLACE_PASSWORD_SQL: &str = "do $$ begin execute format('alter role postgres password %L', replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')); end $$;\n";
+
+/// Run SQL in one Supabase project through the official program. Nothing secret is in it.
+fn run_sql(
+    job: &mut Job<'_>,
+    target: &str,
+    sql: &str,
+    confirmed: bool,
+) -> Result<Result<Secret, CliFailure>, Stop> {
+    let mut file = tempfile::Builder::new()
+        .prefix("hive-cloud-")
+        .suffix(".sql")
+        .tempfile()
+        .map_err(|error| WikiError::Io(format!("cannot prepare the table file: {error}")))?;
+    file.write_all(sql.as_bytes())
+        .and_then(|()| file.flush())
+        .map_err(|error| WikiError::Io(format!("cannot prepare the table file: {error}")))?;
+    let path = file.into_temp_path();
+    let command = supabase_install_command(target, &path.to_string_lossy(), confirmed);
+    job.run(CloudProvider::Supabase, command)
+}
+
+/// End the password that was visible. A failure does not stop the connection: the record keeps
+/// it, the user hears about it, and the next `connect` tries again.
+fn replace_password(
+    job: &mut Job<'_>,
+    connection: &mut Connection,
+    target: &str,
+) -> Result<(), Stop> {
+    for attempt in 0..PASSWORD_TRIES {
+        if attempt > 0 {
+            job.world.wait(PAUSE);
+        }
+        if run_sql(job, target, REPLACE_PASSWORD_SQL, connection.confirmed)?.is_ok() {
+            connection.password_was_visible = false;
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn open_supabase(
     job: &mut Job<'_>,
-    draft: &Connection,
+    draft: &mut Connection,
     target: &str,
     join: bool,
 ) -> Result<Secret, Stop> {
@@ -1003,6 +1076,10 @@ fn open_supabase(
     if !ready {
         return Err(not_ready(job, provider));
     }
+    if draft.password_was_visible {
+        replace_password(job, draft, target)?;
+        job.records.save_connecting(draft)?;
+    }
     let output = supabase_keys(job, target)?;
     let key = official_cli::word(&output, "sb_secret_").ok_or_else(|| not_ready(job, provider))?;
     if probe(job, provider, target, &key, draft, 1)? {
@@ -1013,17 +1090,8 @@ fn open_supabase(
     } else {
         no_tables(job, draft, provider, target, join)?;
     }
-    let mut file = tempfile::Builder::new()
-        .prefix("hive-cloud-")
-        .suffix(".sql")
-        .tempfile()
-        .map_err(|error| WikiError::Io(format!("cannot prepare the table file: {error}")))?;
-    file.write_all(super::supabase::INSTALL_SQL.as_bytes())
-        .and_then(|()| file.flush())
-        .map_err(|error| WikiError::Io(format!("cannot prepare the table file: {error}")))?;
-    let path = file.into_temp_path();
-    let command = supabase_install_command(target, &path.to_string_lossy(), draft.confirmed);
-    if job.run(provider, command)?.is_err() {
+    let sql = super::supabase::INSTALL_SQL;
+    if run_sql(job, target, sql, draft.confirmed)?.is_err() {
         return Err(job.cloud_problem(provider, CloudError::Database));
     }
     // The data service needs a moment to notice new functions.
@@ -1111,14 +1179,14 @@ fn open_mongodb(
         if !list.is_empty() || !draft.own_project {
             // Atlas allows one free cluster per project, and this one is not Hive's.
             if !list.is_empty() {
-                return Err(creation_failed(job, provider));
+                return Err(other_cluster(job));
             }
             return Err(ask_foreign_project(job, provider, target));
         }
         let region = draft.region.clone().unwrap_or_default();
         let command = creation_command(&judgement, &region, draft.confirmed);
-        if job.run(provider, command)?.is_err() {
-            return Err(creation_failed(job, provider));
+        if let Err(failure) = job.run(provider, command)? {
+            return Err(creation_failed(job, provider, &failure));
         }
     }
     let host = ready_cluster(job, draft, target)?;
@@ -1186,15 +1254,29 @@ fn atlas_user(
         })
         .to_string(),
     );
+    let mut last = CliFailure::NoAnswer;
     // An earlier run may have created the user; then it only gets the new password.
     for exists in [false, true] {
         let command = atlas_user_command(target, &user, exists, draft.confirmed)
             .map_err(|refusal| job.refused(refusal))?;
-        if job.world.run(provider, &command, Some(&request)).is_ok() {
-            return Ok(key);
+        match job.world.run(provider, &command, Some(&request)) {
+            Ok(_) => return Ok(key),
+            Err(failure) => last = failure,
         }
     }
-    Err(creation_failed(job, provider))
+    Err(creation_failed(job, provider, &last))
+}
+
+/// Atlas allows one free cluster per project, and another one took the place.
+fn other_cluster(job: &Job<'_>) -> Stop {
+    let text = job.say(
+        "MongoDB Atlas 프로젝트 `hive-knowledge`에 Hive가 만들지 않은 cluster가 이미 있습니다. 무료 cluster는 프로젝트마다 하나뿐이라 Hive의 것을 만들 수 없습니다. Atlas 웹 화면에서 그 프로젝트의 이름을 바꾼 뒤 같은 명령을 다시 실행하면 새 프로젝트를 만듭니다. 바뀐 것은 없습니다.",
+        "The MongoDB Atlas project `hive-knowledge` already holds a cluster that Hive did not create. A project can have only one free cluster, so there is no room for Hive's. Rename that project on the Atlas website, then run the same command again to get a new project. Nothing changed.",
+    );
+    Stop::Failed {
+        code: "hive.cloud-create-failed",
+        text: text.to_owned(),
+    }
 }
 
 /// Keep the key, then switch the settings over, then drop what the old connection left here.

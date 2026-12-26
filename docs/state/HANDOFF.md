@@ -55,7 +55,7 @@
 | 할 일 | 필요한 것 |
 | --- | --- |
 | 맥에서 검사와 갱신 | 유지관리자가 맥 세션을 열고 요청문 전달. 31번용 요청문은 준비 완료, 33번 공개 뒤에는 버전, 커밋, 실행 번호 교체 필요. 관련 이슈 [#565](https://github.com/gvm1229/aigent-hive/issues/565), [#629](https://github.com/gvm1229/aigent-hive/issues/629) |
-| 실제 두 환경의 클라우드 확인(OV170-276) | 유지관리자 본인의 Neon, MongoDB Atlas, Supabase 로그인과 시험용 자원 생성 승인 |
+| 실제 Supabase의 새 프로젝트 만들기 재확인(OV170-276, OV170-358) | OV170-358이 든 번호 시험판과 시험용 무료 프로젝트 1개의 생성·삭제 승인. 세 서비스의 나머지 확인은 [기록](../research/overhaul/OV170-276.md) 참고 |
 | Windows PC의 실제 확인 | `local-windows` 이슈의 실행 승인 |
 | 정식판 0.17.0(OV170-011) | 정식 tag, `main` 병합, 게시, 설치의 명시 승인. 병합 뒤 안내 주소 접속과 사이트 페이지 추가(OV170-351) |
 
@@ -71,7 +71,7 @@
 - 계획 조각은 32KiB 미만, `PLAN.md`와 `CURRENT.md`는 8KiB 미만. `0.17.0-cloud-sync.md`, `0.17.0-orchestrator-skill.md`, `0.17.0-usage-auto.md`, `0.17.0-autonomous-loop.md`는 새 항목 추가 전 정리 필요
 - `docs/facts` 지문은 출시 준비 PR에서만 전체 갱신(OV170-297)
 - 개발 빌드와 시험은 임시 사용자 폴더에서만 실행. 실제 사용자 폴더가 바뀐 사고 이력(OV170-323)
-- `full-ci` 라벨을 붙인 PR의 `Protected merge gate` 실패는 취소된 앞 실행의 흔적일 가능성. 최신 실행의 결과로 판단(OV170-347)
+- `full-ci` 라벨이 앞 실행을 취소하지 않으므로 PR 최신 커밋의 `Protected merge gate` 실패는 실제 문제(OV170-347). 이 변경이 들어가기 전에 갈라진 브랜치는 예외
 - 지침 파일을 고치면 `python scripts/check-agent-directives.py` 필수. `dev-check.py quick`에 포함
 - GitHub의 애플 실리콘 맥은 배정까지 몇 시간씩 걸림. 애플 실리콘 작업의 일상 검사 재추가 금지. 전체 실행의 맥 작업은 인텔 맥만 사용(OV170-342)
 - 저장소 기본 폴더는 여러 세션이 함께 사용. 작업은 새 작업 폴더에서 진행

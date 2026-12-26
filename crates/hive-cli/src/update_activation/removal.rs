@@ -25,6 +25,12 @@ fn remove_using(expected: &Value, runner: &impl CommandRunner) -> Result<bool, S
     {
         return Err("invalid approved program identity".into());
     }
+    // OV170-363: never remove a program that an update is replacing.
+    let turn = super::turn::Turn::new(
+        super::launcher::turn_folder(&executable).as_deref(),
+        super::Language::En,
+    );
+    turn.take()?;
     let present = match fs::symlink_metadata(&executable) {
         Ok(_) => true,
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
@@ -46,6 +52,7 @@ fn remove_using(expected: &Value, runner: &impl CommandRunner) -> Result<bool, S
             wait_for_windows_direct_unlock(&executable)?;
         }
     }
+    let _replacing = turn.replacing();
     match expected["owner"].as_str() {
         Some("direct") => remove_direct(expected, &executable),
         Some("npm") => remove_npm(expected, &executable, runner),

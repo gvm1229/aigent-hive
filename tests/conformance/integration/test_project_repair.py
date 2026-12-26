@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from zipfile import ZipFile
@@ -226,6 +227,67 @@ class ProjectRepairConformance(StalledProjects):
         checked = json.loads(self.hive("project", "sync", "--check", "--target", str(target)).stdout)
         self.assertEqual(checked["code"], "hive.project-sync-checked", checked)
 
+    def test_stopped_test_package_without_its_record_is_found_and_repaired(self) -> None:
+        """OV170-350: only the settings layout and the Git history are left to tell what happened."""
+        target = self.journal_removed("lost-record")
+        home = self.work_root / "home"
+        (home / ".hive/config").mkdir(parents=True, exist_ok=True)
+        (home / ".hive/config/projects.yml").write_text(json.dumps(
+            {"schema_version": 1, "projects": [{"root": str(target)}]}), encoding="utf-8")
+        self.hive("project", "list", "--user-root", str(home), HIVE_FIRST_RUN_MIGRATION="")
+        lock = target / ".hive/project.lock"
+
+        def git(*arguments: str) -> None:
+            subprocess.run(["git", "-C", str(target), "-c", "user.name=t", "-c", "core.autocrlf=false",
+                            "-c", "user.email=t@example.invalid", *arguments], check=True,
+                           capture_output=True)
+
+        # An earlier test package wrote one more sentence into every directive.
+        old = "\nOlder sentence.\n"
+        lines = lock.read_text(encoding="utf-8").split("\n")
+        [index] = [number for number, line in enumerate(lines)
+                   if line.startswith('{"files":[{"content"') and '"ledger_digest"' in line]
+        tail = lines[index][lines[index].rindex("}") + 1:]
+        ledger = json.loads(lines[index][:len(lines[index]) - len(tail)])
+        directives = [entry for entry in ledger["files"] if entry["kind"] == "directive"]
+        for entry in directives:
+            path = target / entry["path"]
+            if path.read_bytes().replace(b"\r\n", b"\n").decode("utf-8") == entry["content"]:
+                path.write_bytes((entry["content"] + old).encode("utf-8"))
+            entry["content"] += old
+            entry["content_digest"] = "sha256:" + hashlib.sha256(
+                entry["content"].encode("utf-8")).hexdigest()
+
+        def canonical(value: dict) -> str:
+            return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+        ledger["package_version"] = ledger["product_version"] + "-test.1"
+        del ledger["ledger_digest"]
+        ledger["ledger_digest"] = "sha256:" + hashlib.sha256(
+            canonical(ledger).encode("utf-8")).hexdigest()
+        lines[index] = canonical(ledger) + tail
+        lock.write_bytes("\n".join(lines).encode("utf-8"))
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "installed")
+
+        upgrade = ("project", "upgrade", "--target", str(target), "--apply")
+        stopped = self.hive(*upgrade, HIVE_PROJECT_UPGRADE_INTERRUPT_AFTER="3")
+        self.assertEqual(stopped.returncode, 86, stopped.stdout + stopped.stderr)
+        for folder in ("runtime", "backups"):
+            shutil.rmtree(target / ".hive" / folder, ignore_errors=True)
+
+        # Nothing is committed: the repair never waits for what the upgrade itself wrote.
+        needed = self.repair(target)
+        self.assertEqual(needed["code"], "hive.project-repair-needed", needed)
+        self.assertEqual(needed["data"]["reasons"], ["half-applied"])
+        self.assertEqual(needed["data"]["files"], [], "no text here is a person's")
+        refused = json.loads(self.hive(*upgrade).stdout)
+        self.assertNotEqual(refused["exit_code"], 0, refused)
+        self.assertIn("hive project repair", refused["next_action"])
+        self.assert_repaired(target, self.finish(target, needed["data"]["repair_id"], []))
+        for entry in directives:
+            self.assertNotIn(old.strip(), (target / entry["path"]).read_text(encoding="utf-8"))
 
     def test_the_notice_names_the_repair_until_it_is_done(self) -> None:
         """OV170-306: doctor and a session start tell the agent the command, then stop."""

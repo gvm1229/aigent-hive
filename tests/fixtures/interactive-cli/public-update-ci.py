@@ -277,15 +277,16 @@ runpy.run_path(STUB,run_name='__main__')
         assert old.is_file()
         assert sha(old) == original_hash
 
-        def direct_install(version, installer_package):
+        def direct_install(version, installer_package, *, home=None, direct=work / "direct"):
             product = version.split("-", 1)[0]
-            direct = work / "direct"
+            shell_env = {**env, "HOME": str(home), "USERPROFILE": str(home)} if home else env
             if windows:
                 powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
                 invoke([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                    installer_package / "install.ps1", "-Version", product, "-PackageVersion", version, "-Prefix", direct])
+                    installer_package / "install.ps1", "-Version", product, "-PackageVersion", version, "-Prefix", direct],
+                    environment=shell_env)
             else:
-                invoke(["/bin/sh", installer_package / "install.sh"], environment={**env,
+                invoke(["/bin/sh", installer_package / "install.sh"], environment={**shell_env,
                     "AIGENT_HIVE_VERSION": product, "AIGENT_HIVE_PACKAGE_VERSION": version, "AIGENT_HIVE_PREFIX": str(direct)})
             return direct / "bin" / executable
 
@@ -454,6 +455,18 @@ runpy.run_path(STUB,run_name='__main__')
             assert path.read_bytes() == data
         assert {p.relative_to(project).as_posix(): sha(p) for p in project.rglob("*") if p.is_file()} == project_before
         assert not (user / ".hive/runtime/usage-monitor/config.json").exists()
+        if args.owner == "direct":
+            # OV170-362: with Korean settings `hive --version` answers in Korean. The first run
+            # checks the new program, the second also the program it replaces.
+            korean = work / "korean-home"
+            (korean / ".hive/config").mkdir(parents=True)
+            (korean / ".hive/config/user-setup.yml").write_text("interface_language: ko\n", encoding="utf-8")
+            for _ in range(2):
+                program = direct_install(args.package_version, package, home=korean, direct=work / "direct-korean")
+                assert sha(program) == wanted_hash
+            shown = invoke([program, "--version"], environment={**env, "HOME": str(korean), "USERPROFILE": str(korean)})
+            details["korean_direct_install"] = shown.stdout.decode("utf-8").strip()
+            assert "출시" in details["korean_direct_install"], details["korean_direct_install"]
         details["preserved_sha256"] = {p.relative_to(work).as_posix(): hashlib.sha256(data).hexdigest() for p, data in sentinels.items()}
         details["project_tree_unchanged_after_update"] = True
         code = 0

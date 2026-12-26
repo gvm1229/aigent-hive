@@ -36,6 +36,12 @@ mod progress_store;
 mod projection_journal;
 pub(crate) mod projection_recovery;
 mod setup_engine;
+
+/// Complete default answers, for tests outside this module.
+#[cfg(test)]
+pub(crate) fn default_answers() -> serde_json::Value {
+    setup_engine::default_answers(Some(InterfaceLanguage::En))
+}
 mod usage_preferences;
 pub(crate) use usage_preferences::{UsageMonitorPreferences, WrapUpReminder};
 
@@ -149,7 +155,7 @@ pub(crate) fn update_with_terminal<R: std::io::BufRead, W: std::io::Write>(
 #[allow(clippy::cast_possible_truncation)]
 pub(crate) const USER_SETUP_VERSION: u32 =
     hive_core::usage_name_migration::USER_SETUP_VERSION as u32;
-const USER_SETUP_RELATIVE: &str = ".hive/config/user-setup.yml";
+pub(crate) const USER_SETUP_RELATIVE: &str = ".hive/config/user-setup.yml";
 const USER_FEATURE_ANSWERS_RELATIVE: &str = ".hive/config/user-feature-answers.yml";
 const USER_PROJECTION_MANIFEST_RELATIVE: &str = ".hive/install/user-projection.json";
 const ACTIVE_SKILLS: &str = ".hive/config/user-active-skills.yml";
@@ -1453,9 +1459,18 @@ fn resume_user_projection_after_feature_answer(
             continue;
         }
         super::user_install::apply_configured_host(user_root, *host, &config, &resolved_skills)
-            .map_err(SetupError::Verification)?;
+            .map_err(host_setup_error)?;
     }
     Ok(())
+}
+
+/// A host the installer refused as a conflict stays one, so its help link explains conflicts.
+fn host_setup_error(failure: super::user_install::HostFailure) -> SetupError {
+    if failure.conflict {
+        SetupError::Conflict(failure.into())
+    } else {
+        SetupError::Verification(failure.into())
+    }
 }
 
 fn vector_setup_prompt(
@@ -2213,6 +2228,7 @@ fn execute_answers(
             let mut activated_hosts = Vec::new();
             let mut unverified_hosts = Vec::new();
             let mut apply_failed = false;
+            let mut conflicts = Vec::new();
             let mut skipped = Vec::new();
             let was_pending: Vec<SelectedHost> =
                 super::user_install::pending_host::pending(&arguments.user_root)
@@ -2313,6 +2329,9 @@ fn execute_answers(
                         // app holding its own folder open only needs closing: the update
                         // finishes without it (its files as they were) and says so.
                         Ok(()) => {
+                            if primary.conflict {
+                                conflicts.push(*host);
+                            }
                             if held_by_app(&arguments.user_root, *host, &primary) {
                                 skipped.push(*host);
                             } else {
@@ -2349,7 +2368,7 @@ fn execute_answers(
                                 *host,
                                 host_failure_reason(
                                     &arguments.user_root,
-                                    &format!("{primary}; {risk}"),
+                                    &format!("{}; {risk}", &*primary),
                                 ),
                             ));
                         }
@@ -2376,10 +2395,15 @@ fn execute_answers(
                     }
                 }
                 let (host, reason) = &unverified_hosts[0];
-                return Err(SetupError::Verification(format!(
+                let message = format!(
                     "no selected host could be updated; {} host activation failed after user setup validation: {reason}",
                     host.as_str()
-                )));
+                );
+                return Err(if conflicts.contains(host) {
+                    SetupError::Conflict(message)
+                } else {
+                    SetupError::Verification(message)
+                });
             }
             let projection = apply_setup_projection(
                 arguments,

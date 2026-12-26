@@ -40,8 +40,9 @@ pub(crate) fn download(url: &str, maximum: usize) -> Result<Option<Vec<u8>>, Str
     if marker.as_deref() != Some(b"0.14.0-direct-fixture") {
         return Err("update qualification marker differs".into());
     }
+    // On Linux the path of a program that another update replaced leads to the removed file.
     let executable = env::current_exe()
-        .and_then(|p| p.canonicalize())
+        .and_then(|p| super::launcher::settled(&p).canonicalize())
         .map_err(|_| "update qualification executable missing")?;
     let args: Vec<_> = env::args_os().collect();
     let user = args

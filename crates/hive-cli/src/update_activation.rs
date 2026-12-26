@@ -6,6 +6,7 @@ mod output;
 pub(crate) mod qualification;
 mod removal;
 mod rescue;
+mod turn;
 pub(crate) use direct_replacement::defer_after_handoff as defer_replacement_cleanup;
 pub(crate) use direct_replacement::run_scope as run_replacement_scope;
 pub(crate) use direct_replacement::run_worker as run_replacement_cleanup;
@@ -128,6 +129,8 @@ struct UpdateFlowContext<'a> {
     executable: &'a Path,
     user_root: &'a Path,
     language: Language,
+    /// Held while the program is replaced (OV170-363).
+    turn: &'a turn::Turn,
 }
 
 trait ProjectionRefresher {
@@ -137,6 +140,10 @@ trait ProjectionRefresher {
     /// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user
     /// state itself, so this (older) program never reads it after the install either.
     fn completes_in_new_program(&self) -> bool {
+        false
+    }
+    /// The new program may ask a person; the next update does not wait for the answers.
+    fn may_ask(&self) -> bool {
         false
     }
     fn summary(&self, language: Language, hosts: &[String]) -> (Language, Vec<String>) {
@@ -191,6 +198,9 @@ impl ProjectionRefresher for LiveProjectionRefresher {
     }
     fn completes_in_new_program(&self) -> bool {
         true
+    }
+    fn may_ask(&self) -> bool {
+        self.interactive
     }
     fn summary(&self, language: Language, hosts: &[String]) -> (Language, Vec<String>) {
         self.report.borrow().as_ref().map_or_else(
@@ -289,18 +299,19 @@ trait Installer {
     fn install(&self, owner: &InstallOwner, target: &PackageVersion) -> Result<(), String>;
 }
 
-struct LiveInstaller {
+struct LiveInstaller<'a> {
     defer_loaded_image: bool,
+    turn: &'a turn::Turn,
 }
 
-impl Installer for LiveInstaller {
+impl Installer for LiveInstaller<'_> {
     fn install(&self, owner: &InstallOwner, target: &PackageVersion) -> Result<(), String> {
         match owner {
-            InstallOwner::Npm { .. } => install_with_npm(target, &SystemCommandRunner),
+            InstallOwner::Npm { .. } => install_with_npm(target, &turn::InstallRunner(self.turn)),
             InstallOwner::Direct { prefix, .. } => install_direct(
                 prefix,
                 target,
-                &SystemCommandRunner,
+                &turn::InstallRunner(self.turn),
                 self.defer_loaded_image,
             ),
         }
@@ -398,8 +409,23 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     // state never stops the update. A record that cannot be finished or read is reported and
     // left for the program that runs after the handoff. scripts/check-update-first.py keeps
     // this part of `run` on an allow-list.
-    if arguments.handoff_executable.is_none() {
-        resume_direct_replacement(&current_executable);
+    let language = selected_language(&user_root);
+    let running = launcher::settled(
+        arguments
+            .handoff_executable
+            .as_deref()
+            .unwrap_or(&current_executable),
+    );
+    let folder = if rescue::in_npx_cache(&running) {
+        rescue::turn_folder()
+    } else {
+        launcher::turn_folder(&running)
+    };
+    let turn = turn::Turn::new(folder.as_deref(), language);
+    // An update that runs now finishes its own replacement.
+    if arguments.handoff_executable.is_none() && turn.try_take() {
+        resume_direct_replacement(&running);
+        turn.release();
     }
     // An interrupted setup is finished after the handoff: the newest program's update
     // completion (`__complete-user-update`) routes Applying or RecoverableFailure progress to
@@ -409,11 +435,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         return output::needs_input(json_output,
             "Software update approval is required. Run in a terminal, or after the user approves pass --non-interactive --confirm; no update was installed.");
     }
-    let language = selected_language(&user_root);
-    let executable = arguments
-        .handoff_executable
-        .as_deref()
-        .unwrap_or(&current_executable);
+    // OV170-363: one update at a time per install. The next one waits here, before it looks at
+    // the program, and then finds the work done.
+    if let Err(error) = turn.take() {
+        return output::error(json_output, error);
+    }
+    let running = launcher::settled(&running);
+    let executable = running.as_path();
     let registry = LiveRegistry::default();
     let defer_loaded_image = cfg!(windows)
         && arguments.handoff_executable.is_none()
@@ -421,7 +449,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             Ok(required) => required,
             Err(error) => return output::error(json_output, error),
         };
-    let installer = LiveInstaller { defer_loaded_image };
+    let installer = LiveInstaller {
+        defer_loaded_image,
+        turn: &turn,
+    };
     if arguments.handoff_executable.is_some() {
         if let Err(error) = wait_for_windows_direct_unlock(executable) {
             return output::error(json_output, error);
@@ -437,6 +468,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 executable,
                 user_root: &user_root,
                 language,
+                turn: &turn,
             },
             &registry,
             &installer,
@@ -456,6 +488,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 executable,
                 user_root: &user_root,
                 language,
+                turn: &turn,
             },
             &registry,
             &installer,
@@ -475,7 +508,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         language,
         &core_update,
     );
-    if core_update.status == "verified" {
+    if core_update.status == "verified" && turn.take().is_ok() {
         match direct_replacement::finish(executable, None, false) {
             Ok(Some(view)) => {
                 let failure = if view["state"] == "after-process-exit" {
@@ -498,13 +531,24 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     output::emit(json_output, result)
 }
 
+/// U8 (OV170-090): the new program names its own next step. Where it gave none, this one never
+/// answers with the bare `hive update` that just failed.
 fn supply_resume(
     result: &mut crate::ActionResult,
     user_root: &Path,
     core_update: &output::CoreUpdate,
 ) {
-    if result.exit_code != 0 && core_update.status == "verified" && result.next_action.is_none() {
-        result.next_action = Some(crate::update_bridge::resume_command(user_root));
+    if result.exit_code != 0
+        && matches!(core_update.status, "verified" | "unchanged")
+        && result.next_action.is_none()
+    {
+        let korean = result
+            .data
+            .as_ref()
+            .is_some_and(|data| data["interface_language"] == "ko");
+        result.next_action = Some(crate::update_advice::after_handoff(
+            user_root, result, korean,
+        ));
         result.data.as_mut().expect("update result data")["resume_command"] =
             serde_json::json!(result.next_action);
     }
@@ -763,6 +807,7 @@ fn update_flow(
             executable,
             user_root: Path::new(""),
             language,
+            turn: &turn::Turn::none(),
         },
         registry,
         installer,
@@ -810,11 +855,19 @@ fn update_flow_with_projection_channel(
     let current_product: SemVersion = env!("CARGO_PKG_VERSION")
         .parse()
         .map_err(|error| format!("compiled Hive version is invalid: {error}"))?;
-    let owner = discover_owner(context.executable, current_product)?;
+    let Installed {
+        mut program,
+        owner,
+        mut state,
+    } = installed_now(context, current_product)?;
     core_update.from_version = Some(owner.package_version().exact.clone());
     core_update.to_version.clone_from(&core_update.from_version);
     let metadata = registry.fetch()?;
-    let target = target_package(&metadata, selection.channel)?;
+    let mut target = target_package(&metadata, selection.channel)?;
+    if state == ProgramState::Incomplete && target < *owner.package_version() {
+        // A repair never goes back to an older version, such as the stable one of a test install.
+        target = owner.package_version().clone();
+    }
     core_update.requested_version = Some(target.exact.clone());
     if target.product.major != current_product.major {
         return Err(format!(
@@ -823,35 +876,26 @@ fn update_flow_with_projection_channel(
         ));
     }
     // OV170-089 3.4: from an `npx` cache, the global install is the one to replace.
-    let rescue = rescue::global_owner(context.executable, &target);
-    if target <= *owner.package_version() && rescue.is_none() {
+    let mut rescue = rescue::global_owner(context.executable, &target);
+    if let Some(global) = rescue
+        .as_ref()
+        .and_then(|owner| updated_meanwhile(context, owner, &target))
+    {
+        program = global;
+        rescue = None;
+        state = ProgramState::Replaced;
+    }
+    if target <= *owner.package_version() && rescue.is_none() && state != ProgramState::Incomplete {
         core_update.status = "unchanged";
-        let mut hosts = refresher.authenticated_hosts(context.user_root)?;
-        let bootstrap = hosts.is_empty();
-        if !bootstrap {
-            refresher
-                .refresh_and_validate(context.executable, context.user_root, &hosts)
-                .map_err(|error| {
-                    format!("authenticated user projection reconciliation failed: {error}")
-                })?;
-            let (language, hosts) = refresher.summary(context.language, &hosts);
-            write_reconciled(output, language, &hosts)?;
-            return Ok(FlowOutcome::Reconciled);
-        }
-        if refresher.requires_host_selection() {
-            hosts = select_bootstrap_hosts(context.language, input, output)?;
-        }
-        refresher
-            .bootstrap_and_validate(context.executable, context.user_root, &hosts)
-            .map_err(|error| format!("initial user projection bootstrap failed: {error}"))?;
-        let (language, hosts) = refresher.summary(context.language, &hosts);
-        write_bootstrapped(output, language, &hosts)?;
-        return Ok(FlowOutcome::Reconciled);
+        return reconcile_current(context, &program, state, refresher, input, output);
     }
     // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
     // stops the new program from being installed; the saved hosts are read after it.
-    write_prompt(output, context.language, &owner, &target)?;
+    let installed_owner = rescue.as_ref().unwrap_or(&owner);
+    write_prompt(output, context.language, installed_owner, &target)?;
     if !selection.confirmed {
+        // Nobody waits while a person reads the question.
+        context.turn.release();
         let mut answer = String::new();
         let read = input
             .read_line(&mut answer)
@@ -860,14 +904,30 @@ fn update_flow_with_projection_channel(
             write_declined(output, context.language)?;
             return Ok(FlowOutcome::Declined);
         }
+        if context.turn.take()? {
+            // Another update ran in the meantime: look again at what is installed now.
+            return update_flow_with_projection_channel(
+                context,
+                registry,
+                installer,
+                refresher,
+                UpdateSelection {
+                    confirmed: true,
+                    ..selection
+                },
+                input,
+                output,
+                core_update,
+            );
+        }
     }
     core_update.status = "unverified";
     core_update.to_version = None;
     // OV170-204: where the running program sat before the install. On Windows npm moves the
     // locked old program aside, so its own path can lead to the old package afterwards.
-    let installed_from = context.executable.canonicalize().ok();
-    let installed_owner = rescue.as_ref().unwrap_or(&owner);
+    let installed_from = program.canonicalize().ok().or(Some(program));
     write_installing(output, context.language)?;
+    let replacing = context.turn.replacing();
     installer.install(installed_owner, &target)?;
     let program = installed_program(context, installed_from.as_deref(), &owner, rescue.as_ref())?;
     let activated_owner = discover_owner(&program, target.product)?;
@@ -876,11 +936,64 @@ fn update_flow_with_projection_channel(
     {
         return Err("the install owner did not activate the exact requested package".to_owned());
     }
+    drop(replacing);
     core_update.status = "verified";
     core_update.to_version = Some(target.exact.clone());
     if refresher.completes_in_new_program() {
+        if refresher.may_ask() {
+            context.turn.release();
+        }
         return finish_in_new_program(context, &program, refresher, &target, output);
     }
+    finish_with_saved_hosts(context, &program, refresher, &target, input, output)
+}
+
+/// The installed program is current; only the user level is checked and completed.
+fn reconcile_current(
+    context: &UpdateFlowContext<'_>,
+    program: &Path,
+    state: ProgramState,
+    refresher: &impl ProjectionRefresher,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<FlowOutcome, String> {
+    if refresher.may_ask() {
+        context.turn.release();
+    }
+    if state == ProgramState::Replaced && refresher.completes_in_new_program() {
+        return finish_after_another_update(context, program, refresher, output);
+    }
+    let mut hosts = refresher.authenticated_hosts(context.user_root)?;
+    let bootstrap = hosts.is_empty();
+    if !bootstrap {
+        refresher
+            .refresh_and_validate(program, context.user_root, &hosts)
+            .map_err(|error| {
+                format!("authenticated user projection reconciliation failed: {error}")
+            })?;
+        let (language, hosts) = refresher.summary(context.language, &hosts);
+        write_reconciled(output, language, &hosts)?;
+        return Ok(FlowOutcome::Reconciled);
+    }
+    if refresher.requires_host_selection() {
+        hosts = select_bootstrap_hosts(context.language, input, output)?;
+    }
+    refresher
+        .bootstrap_and_validate(program, context.user_root, &hosts)
+        .map_err(|error| format!("initial user projection bootstrap failed: {error}"))?;
+    let (language, hosts) = refresher.summary(context.language, &hosts);
+    write_bootstrapped(output, language, &hosts)?;
+    Ok(FlowOutcome::Reconciled)
+}
+
+fn finish_with_saved_hosts(
+    context: &UpdateFlowContext<'_>,
+    program: &Path,
+    refresher: &impl ProjectionRefresher,
+    target: &PackageVersion,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<FlowOutcome, String> {
     let mut hosts = refresher.authenticated_hosts(context.user_root).map_err(|error| {
         format!(
             "Aigent Hive binary update completed, but the saved user projection hosts could not be read: {error}"
@@ -892,7 +1005,7 @@ fn update_flow_with_projection_channel(
     }
     if bootstrap {
         refresher
-            .bootstrap_and_validate(&program, context.user_root, &hosts)
+            .bootstrap_and_validate(program, context.user_root, &hosts)
             .map_err(|error| {
                 format!(
                     "Aigent Hive binary update completed, but initial user projection bootstrap failed: {error}"
@@ -900,7 +1013,7 @@ fn update_flow_with_projection_channel(
             })?;
     } else {
         refresher
-            .refresh_and_validate(&program, context.user_root, &hosts)
+            .refresh_and_validate(program, context.user_root, &hosts)
             .map_err(|error| {
                 format!(
                     "Aigent Hive binary update completed, but the authenticated user projection refresh failed: {error}"
@@ -908,8 +1021,139 @@ fn update_flow_with_projection_channel(
             })?;
     }
     let (language, hosts) = refresher.summary(context.language, &hosts);
-    write_installed(output, language, &target, &hosts)?;
+    write_installed(output, language, target, &hosts)?;
     Ok(FlowOutcome::Installed)
+}
+
+/// How the program at this update's place relates to the one that runs (OV170-363).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProgramState {
+    /// The running program's own package.
+    Own,
+    /// Another update ran since this one started, so the new program reads the saved state.
+    Replaced,
+    /// An update was killed while it replaced the program; the install owner writes it again.
+    Incomplete,
+}
+
+struct Installed {
+    program: PathBuf,
+    owner: InstallOwner,
+    state: ProgramState,
+}
+
+/// What is installed now. Another update may have replaced the program since this one started.
+fn installed_now(
+    context: &UpdateFlowContext<'_>,
+    current_product: SemVersion,
+) -> Result<Installed, String> {
+    let program = launcher::settled(context.executable);
+    let owner = discover_owner(&program, current_product);
+    if context.turn.interrupted() {
+        let owner = match owner {
+            Ok(owner) => owner,
+            Err(error) => owner_by_place(&program, current_product).ok_or(error)?,
+        };
+        return Ok(Installed {
+            program,
+            owner,
+            state: ProgramState::Incomplete,
+        });
+    }
+    let (owner, replaced) = match owner {
+        Ok(owner) => {
+            let replaced = context.turn.waited()
+                || parse_package_version(env!("HIVE_PACKAGE_VERSION"))
+                    .is_ok_and(|own| *owner.package_version() > own);
+            (owner, replaced)
+        }
+        // A program of a newer product than the running one: an update before this one put it
+        // there.
+        Err(error) => (
+            installed_product(&program)
+                .filter(|product| *product > current_product)
+                .and_then(|product| discover_owner(&program, product).ok())
+                .ok_or(error)?,
+            true,
+        ),
+    };
+    Ok(Installed {
+        program,
+        owner,
+        state: if replaced {
+            ProgramState::Replaced
+        } else {
+            ProgramState::Own
+        },
+    })
+}
+
+/// The product version the package files at `program` name; `discover_owner` checks it.
+fn installed_product(program: &Path) -> Option<SemVersion> {
+    let prefix = program.parent()?.parent()?;
+    let read = |path: PathBuf| {
+        read_optional_regular(&path, MAX_MANIFEST_BYTES)
+            .ok()
+            .flatten()
+    };
+    if let Some(bytes) = read(prefix.join("share/aigent-hive/install-receipt.json")) {
+        let receipt: DirectReceipt = serde_json::from_slice(&bytes).ok()?;
+        return receipt.version.parse().ok();
+    }
+    let manifest: NpmManifest = serde_json::from_slice(&read(prefix.join("package.json"))?).ok()?;
+    manifest.aigent_hive.product_version.parse().ok()
+}
+
+/// The install owner of an incomplete program, by where it belongs.
+fn owner_by_place(program: &Path, product: SemVersion) -> Option<InstallOwner> {
+    let package_version =
+        parse_package_version(env!("HIVE_PACKAGE_VERSION")).unwrap_or_else(|_| PackageVersion {
+            channel: PackageChannel::Stable,
+            exact: product.to_string(),
+            product,
+        });
+    if launcher::npm_umbrella(program).is_some() {
+        return Some(InstallOwner::Npm { package_version });
+    }
+    launcher::turn_folder(program)?;
+    Some(InstallOwner::Direct {
+        package_version,
+        prefix: program.parent()?.parent()?.to_path_buf(),
+    })
+}
+
+/// The global program an `npx` rescue would replace, when the update it waited for already
+/// installed this version (OV170-363).
+fn updated_meanwhile(
+    context: &UpdateFlowContext<'_>,
+    owner: &InstallOwner,
+    target: &PackageVersion,
+) -> Option<PathBuf> {
+    if !context.turn.waited() {
+        return None;
+    }
+    let program = rescue::installed_program(owner)?;
+    let installed = discover_owner(&program, target.product).ok()?;
+    (installed.label() == owner.label() && installed.package_version() == target).then_some(program)
+}
+
+/// The update before this one already installed the new program, which finishes the user level.
+fn finish_after_another_update(
+    context: &UpdateFlowContext<'_>,
+    program: &Path,
+    refresher: &impl ProjectionRefresher,
+    output: &mut impl Write,
+) -> Result<FlowOutcome, String> {
+    refresher
+        .refresh_and_validate(program, context.user_root, &[])
+        .map_err(|error| {
+            format!(
+                "Aigent Hive is current, but the user settings update could not be finished: {error}"
+            )
+        })?;
+    let (language, hosts) = refresher.summary(context.language, &[]);
+    write_reconciled(output, language, &hosts)?;
+    Ok(FlowOutcome::Reconciled)
 }
 
 /// The program to check and hand off to after the install. The `npx` rescue uses the global
@@ -1220,18 +1464,52 @@ fn install_with_npm(target: &PackageVersion, runner: &impl CommandRunner) -> Res
         .qualify(program_name)
         .map_err(|error| format!("cannot qualify npm install owner: {error}"))?;
     let package = format!("aigent-hive@{}", target.exact);
-    let output = runner
-        .run(
+    // OV170-363: npm takes the old program away before it downloads the new one, and `hive` is
+    // missing until the download ends. With the packages in npm's cache that takes about a second.
+    // Whatever goes wrong here, the install below downloads them itself.
+    if let Ok(platform) = platform_package_name() {
+        let native = format!("{platform}@{}", target.exact);
+        let _ = runner.run(
             &program,
-            &["install", "-g", &package],
+            &["cache", "add", &package, &native],
             INSTALL_TIMEOUT,
             INSTALL_OUTPUT_LIMIT,
-        )
-        .map_err(|error| format!("npm update failed: {error}"))?;
-    if !output.success {
-        return Err("npm install owner rejected the exact update".to_owned());
+        );
     }
-    Ok(())
+    let mut pauses = HELD_FILE_PAUSES.iter();
+    loop {
+        let output = runner
+            .run(
+                &program,
+                &["install", "-g", &package],
+                INSTALL_TIMEOUT,
+                INSTALL_OUTPUT_LIMIT,
+            )
+            .map_err(|error| format!("npm update failed: {error}"))?;
+        if output.success {
+            return Ok(());
+        }
+        match pauses.next() {
+            Some(pause) if held_by_a_command(&output.stderr) => thread::sleep(*pause),
+            _ => return Err("npm install owner rejected the exact update".to_owned()),
+        }
+    }
+}
+
+/// How long npm's files are given back before npm tries again.
+const HELD_FILE_PAUSES: [Duration; 4] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
+
+/// OV170-363: Windows refuses to move a file that another program has open, and `cmd.exe` opens
+/// `hive.cmd` for a moment whenever somebody starts `hive`. npm then puts everything back and
+/// ends with this error, so the install can run again.
+fn held_by_a_command(errors: &[u8]) -> bool {
+    let errors = String::from_utf8_lossy(errors);
+    errors.contains("EBUSY") || (errors.contains("EPERM") && errors.contains("syscall rename"))
 }
 
 fn install_direct(
@@ -1554,6 +1832,7 @@ fn projection_scope_message(language: Language) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::usage::{CommandOutput, QualifiedExecutable, SensorError};
     use std::cell::RefCell;
     use std::io::Cursor;
     use tempfile::tempdir;
@@ -1865,6 +2144,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: Path::new(""),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata_with_channels(&stable, Some(&target)),
             &installer,
@@ -1899,6 +2179,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: Path::new(""),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&stable_package()),
             &installer,
@@ -2069,6 +2350,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: user_root.path(),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&target),
             &installer,
@@ -2114,6 +2396,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: user_root.path(),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&target),
             &installer,
@@ -2161,6 +2444,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: user_root.path(),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&target),
             &installer,
@@ -2229,6 +2513,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: user_root.path(),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&target),
             &installer,
@@ -2271,6 +2556,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: user_root.path(),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&target),
             &installer,
@@ -2409,6 +2695,7 @@ unknown_future_field: 1
                 executable: running,
                 user_root: user_root.path(),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&stable_package()),
             installer,
@@ -2506,25 +2793,295 @@ unknown_future_field: 1
         assert_new_program_finished(&refresher, &live);
     }
 
-    // #407 결함 13 재현
-    /// The `npx` rescue installs into the global owner but then verifies the `_npx` cache
-    /// program it is running, so an install that never touched the global program still
-    /// reports `verified`.
-    #[test]
-    fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
-        struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
-        impl Installer for UntouchedGlobalInstaller {
-            fn install(
-                &self,
-                owner: &InstallOwner,
-                _target: &PackageVersion,
-            ) -> Result<(), String> {
-                // The global install is left at its old version (or lands elsewhere).
-                self.0.borrow_mut().push(owner.label());
-                Ok(())
+    /// OV170-363: what `npm install -g` and the direct installer do to one install, with the
+    /// moment in which no program is there. Fails when two of them overlap, as the real ones do.
+    struct SharedInstall {
+        root: tempfile::TempDir,
+        npm: bool,
+        busy: std::sync::atomic::AtomicBool,
+        installs: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SharedInstall {
+        fn new(npm: bool) -> Self {
+            let install = Self {
+                root: tempdir().expect("install root"),
+                npm,
+                busy: std::sync::atomic::AtomicBool::new(false),
+                installs: std::sync::atomic::AtomicUsize::new(0),
+            };
+            install.write(&package(1), env!("CARGO_PKG_VERSION"));
+            install
+        }
+
+        fn folder(&self) -> PathBuf {
+            if self.npm {
+                npm_platform_folder(
+                    &self
+                        .root
+                        .path()
+                        .join("node_modules/aigent-hive/node_modules"),
+                )
+            } else {
+                self.root.path().to_path_buf()
             }
         }
-        let target = stable_package();
+
+        fn program(&self) -> PathBuf {
+            self.folder()
+                .join("bin")
+                .join(if cfg!(windows) { "hive.exe" } else { "hive" })
+        }
+
+        fn write(&self, version: &str, product: &str) {
+            let folder = self.folder();
+            fs::create_dir_all(folder.join("bin")).expect("bin");
+            fs::write(self.program(), version).expect("binary");
+            if self.npm {
+                fs::write(
+                    folder.join("package.json"),
+                    format!(
+                        r#"{{"name":"{}","version":"{version}","aigentHive":{{"productVersion":"{product}"}}}}"#,
+                        platform_package_name().expect("supported test platform"),
+                    ),
+                )
+                .expect("manifest");
+            } else {
+                fs::create_dir_all(folder.join("share/aigent-hive")).expect("share");
+                fs::write(
+                    folder.join("share/aigent-hive/install-receipt.json"),
+                    format!(
+                        r#"{{"schema_version":1,"owner":"direct","product":"aigent-hive","version":"{product}","package_version":"{version}","artifact_sha256":"{}"}}"#,
+                        sha256_digest(version.as_bytes())
+                    ),
+                )
+                .expect("receipt");
+            }
+        }
+
+        fn remove(&self) {
+            if self.npm {
+                fs::remove_dir_all(self.root.path().join("node_modules/aigent-hive"))
+                    .expect("old package");
+            } else {
+                fs::remove_file(self.program()).expect("old program");
+            }
+        }
+
+        fn update(&self, turn: &turn::Turn, target: &str) -> Result<FlowOutcome, String> {
+            let refresher = NewProgramRefresher {
+                reads: RefCell::new(0),
+                completions: RefCell::new(0),
+            };
+            turn.take()?;
+            let outcome = update_flow_with_projection_channel(
+                &UpdateFlowContext {
+                    executable: &self.program(),
+                    user_root: self.root.path(),
+                    language: Language::En,
+                    turn,
+                },
+                &metadata(target),
+                &self,
+                &refresher,
+                UpdateSelection {
+                    channel: UpdateChannel::Stable,
+                    confirmed: true,
+                },
+                &mut Cursor::new(Vec::new()),
+                &mut Vec::new(),
+                &mut output::CoreUpdate::default(),
+            )?;
+            assert_eq!(*refresher.completions.borrow(), 1);
+            assert_eq!(*refresher.reads.borrow(), 0);
+            Ok(outcome)
+        }
+
+        fn turn(&self) -> turn::Turn {
+            turn::Turn::new(
+                launcher::turn_folder(&self.program()).as_deref(),
+                Language::En,
+            )
+        }
+
+        fn installs(&self) -> usize {
+            self.installs.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Installer for &SharedInstall {
+        fn install(&self, owner: &InstallOwner, target: &PackageVersion) -> Result<(), String> {
+            use std::sync::atomic::Ordering;
+            assert_eq!(owner.label(), if self.npm { "npm" } else { "direct" });
+            if self.busy.swap(true, Ordering::SeqCst) {
+                return Err("npm install owner rejected the exact update".into());
+            }
+            if self.program().exists() {
+                self.remove();
+            }
+            thread::sleep(Duration::from_millis(5));
+            self.write(&target.exact, &target.product.to_string());
+            self.installs.fetch_add(1, Ordering::SeqCst);
+            self.busy.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// npm as it ends while another command has `hive.cmd` open.
+    struct HeldLauncher {
+        failures: RefCell<Vec<&'static str>>,
+        installs: RefCell<usize>,
+    }
+
+    impl CommandRunner for HeldLauncher {
+        fn qualify(&self, program: &str) -> Result<QualifiedExecutable, SensorError> {
+            Ok(QualifiedExecutable::synthetic(program))
+        }
+
+        fn run(
+            &self,
+            _: &QualifiedExecutable,
+            arguments: &[&str],
+            _: Duration,
+            _: usize,
+        ) -> Result<CommandOutput, SensorError> {
+            let failure = if arguments[0] == "install" {
+                *self.installs.borrow_mut() += 1;
+                self.failures.borrow_mut().pop()
+            } else {
+                // The download ahead of the install may fail for any reason.
+                Some("npm error code ENOTCACHED")
+            };
+            Ok(CommandOutput {
+                success: failure.is_none(),
+                exit_code: Some(i32::from(failure.is_some())),
+                stdout: Vec::new(),
+                stderr: failure.unwrap_or_default().into(),
+            })
+        }
+    }
+
+    #[test]
+    fn npm_runs_again_only_while_a_command_holds_its_files() {
+        let held = "npm error code EBUSY\nnpm error syscall rename";
+        let refused = "npm error code EPERM\nnpm error syscall mkdir";
+        for (failures, installs, succeeds) in [
+            (vec![], 1, true),
+            (vec![held, held], 3, true),
+            (vec![held; 9], 5, false),
+            (vec![refused], 1, false),
+            (vec!["npm error code E404"], 1, false),
+        ] {
+            let npm = HeldLauncher {
+                failures: RefCell::new(failures),
+                installs: RefCell::new(0),
+            };
+            let target = parse_package_version(&stable_package()).expect("target");
+            assert_eq!(install_with_npm(&target, &npm).is_ok(), succeeds);
+            assert_eq!(*npm.installs.borrow(), installs);
+        }
+    }
+
+    #[test]
+    fn overlapping_updates_install_once_and_all_succeed() {
+        for npm in [true, false] {
+            for updates in [2, 5] {
+                for _ in 0..5 {
+                    let install = SharedInstall::new(npm);
+                    let start = std::sync::Barrier::new(updates);
+                    let outcomes: Vec<_> = thread::scope(|scope| {
+                        let running: Vec<_> = (0..updates)
+                            .map(|_| {
+                                scope.spawn(|| {
+                                    let turn = install.turn();
+                                    start.wait();
+                                    install.update(&turn, &stable_package())
+                                })
+                            })
+                            .collect();
+                        running
+                            .into_iter()
+                            .map(|update| update.join().expect("update"))
+                            .collect()
+                    });
+                    assert_eq!(install.installs(), 1, "{outcomes:?}");
+                    let count = |wanted: FlowOutcome| {
+                        outcomes
+                            .iter()
+                            .filter(|outcome| outcome.as_ref() == Ok(&wanted))
+                            .count()
+                    };
+                    assert_eq!(count(FlowOutcome::Installed), 1, "{outcomes:?}");
+                    assert_eq!(count(FlowOutcome::Reconciled), updates - 1, "{outcomes:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_repair_never_installs_an_older_version() {
+        let install = SharedInstall::new(true);
+        let folder = launcher::turn_folder(&install.program()).expect("folder");
+        fs::write(folder.join(".aigent-hive-update.json"), b"{}").expect("note");
+        assert_eq!(
+            install.update(&install.turn(), "0.1.0"),
+            Ok(FlowOutcome::Installed)
+        );
+        assert_eq!(
+            fs::read_to_string(install.program()).expect("program"),
+            package(1)
+        );
+    }
+
+    /// The program that waits is the old one: it accepts the newer product another update put in
+    /// its place instead of refusing a package that is not its own.
+    #[test]
+    fn an_older_program_accepts_the_newer_product_installed_meanwhile() {
+        let own: SemVersion = env!("CARGO_PKG_VERSION").parse().expect("product");
+        let newer = format!("{}.{}.0", own.major, own.minor + 1);
+        for npm in [true, false] {
+            let install = SharedInstall::new(npm);
+            install.write(&newer, &newer);
+            assert_eq!(
+                install.update(&install.turn(), &newer),
+                Ok(FlowOutcome::Reconciled)
+            );
+            assert_eq!(install.installs(), 0);
+        }
+    }
+
+    #[test]
+    fn the_update_after_a_killed_one_installs_the_program_again() {
+        for npm in [true, false] {
+            for removed in [true, false] {
+                let install = SharedInstall::new(npm);
+                let place = install.turn();
+                let folder = launcher::turn_folder(&install.program()).expect("folder");
+                // No process has this number, so the note names an update that is gone.
+                fs::write(
+                    folder.join(".aigent-hive-update.json"),
+                    br#"{"process_id":4294967295}"#,
+                )
+                .expect("note");
+                if removed {
+                    install.remove();
+                }
+                assert_eq!(
+                    install.update(&place, &stable_package()),
+                    Ok(FlowOutcome::Installed)
+                );
+                drop(place);
+                assert_eq!(install.installs(), 1);
+                assert!(!folder.join(".aigent-hive-update.json").exists());
+                let next = install.turn();
+                assert_eq!(next.take(), Ok(false));
+                assert!(!next.interrupted());
+            }
+        }
+    }
+
+    /// The program an `npx` rescue runs: a platform package of `target` in an `npx` cache.
+    fn npx_cache_program(target: &str) -> (tempfile::TempDir, PathBuf) {
         let root = tempdir().expect("npx cache root");
         let (scope, platform) = platform_package_name()
             .expect("supported test platform")
@@ -2549,6 +3106,72 @@ unknown_future_field: 1
             ),
         )
         .expect("manifest");
+        (root, binary)
+    }
+
+    /// OV170-362: a rescue names the install it replaces, not the `npx` cache it runs from.
+    #[test]
+    fn an_npx_rescue_of_a_direct_install_names_the_direct_owner() {
+        let target = stable_package();
+        let (_cache, binary) = npx_cache_program(&target);
+        let prefix = tempdir().expect("direct prefix");
+        let bin = prefix.path().join("bin");
+        let share = prefix.path().join("share/aigent-hive");
+        fs::create_dir_all(&bin).expect("bin");
+        fs::create_dir_all(&share).expect("share");
+        let name = if cfg!(windows) { "hive.exe" } else { "hive" };
+        fs::write(bin.join(name), b"old direct hive").expect("direct program");
+        fs::write(share.join("install-receipt.json"), b"{}").expect("receipt");
+        rescue::TEST_PATH.with(|path| path.replace(Some(vec![bin])));
+        for language in [Language::En, Language::Ko] {
+            let user_root = tempdir().expect("user root");
+            let mut shown = Vec::new();
+            let outcome = update_flow_with_projection_channel(
+                &UpdateFlowContext {
+                    executable: &binary,
+                    user_root: user_root.path(),
+                    language,
+                    turn: &turn::Turn::none(),
+                },
+                &metadata(&target),
+                &FakeInstaller::default(),
+                &FakeProjectionRefresher::ready(&["codex"]),
+                UpdateSelection {
+                    channel: UpdateChannel::Stable,
+                    confirmed: false,
+                },
+                &mut Cursor::new(b"n\n".to_vec()),
+                &mut shown,
+                &mut output::CoreUpdate::default(),
+            );
+            assert_eq!(outcome, Ok(FlowOutcome::Declined));
+            let shown = String::from_utf8(shown).expect("prompt is UTF-8");
+            assert!(shown.contains(": direct\n"), "{shown}");
+            assert!(!shown.contains("npm install"), "{shown}");
+        }
+        rescue::TEST_PATH.with(|path| path.replace(None));
+    }
+
+    // #407 결함 13 재현
+    /// The `npx` rescue installs into the global owner but then verifies the `_npx` cache
+    /// program it is running, so an install that never touched the global program still
+    /// reports `verified`.
+    #[test]
+    fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
+        struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
+        impl Installer for UntouchedGlobalInstaller {
+            fn install(
+                &self,
+                owner: &InstallOwner,
+                _target: &PackageVersion,
+            ) -> Result<(), String> {
+                // The global install is left at its old version (or lands elsewhere).
+                self.0.borrow_mut().push(owner.label());
+                Ok(())
+            }
+        }
+        let target = stable_package();
+        let (_root, binary) = npx_cache_program(&target);
         assert!(rescue::in_npx_cache(&binary));
         let installer = UntouchedGlobalInstaller(RefCell::new(Vec::new()));
         let refresher = FakeProjectionRefresher::ready(&["codex"]);
@@ -2559,6 +3182,7 @@ unknown_future_field: 1
                 executable: &binary,
                 user_root: user_root.path(),
                 language: Language::En,
+                turn: &turn::Turn::none(),
             },
             &metadata(&target),
             &installer,
@@ -2664,5 +3288,76 @@ unknown_future_field: 1
             validate_direct_installer(installer.as_bytes(), &target).is_err(),
             "an unresolved shell SHA-256 marker must fail before `sh` runs the installer"
         );
+    }
+
+    /// U8 (OV170-090): a finish that failed after the program was replaced never answers with
+    /// the update that just failed, and a step the new program named stays as it is.
+    #[test]
+    fn a_failed_finish_never_recommends_the_update_that_failed() {
+        let root = tempfile::tempdir().expect("root");
+        let failed = crate::update_bridge::resume_command(root.path());
+        let report = |next: Option<&str>, diagnostic: Option<&str>| -> completion::Report {
+            serde_json::from_value(serde_json::json!({
+                "action":"UpdateHiveUser","status":"conflict","exit_code":3,
+                "code":"hive.user-setup-conflict","message":"Setup differs.","next_action":next,
+                "data":{"diagnostic":{"original_message":diagnostic}}
+            }))
+            .expect("report")
+        };
+        let silent = report(None, None);
+        let explained = report(None, Some("the disk is full"));
+        let advised = report(Some("close codex"), Some("locked"));
+        for status in ["verified", "unchanged"] {
+            for language in [Language::Ko, Language::En] {
+                for (completion, expected) in [
+                    (None, "--show --output json"),
+                    (Some(&silent), "--show --output json"),
+                    (Some(&explained), "the disk is full"),
+                    (Some(&advised), "close codex"),
+                ] {
+                    let core = output::CoreUpdate {
+                        status,
+                        ..output::CoreUpdate::default()
+                    };
+                    let outcome = Err("the new version could not finish".to_owned());
+                    let mut result = output::finished(outcome, completion, language, &core);
+                    supply_resume(&mut result, root.path(), &core);
+                    let next = result.next_action.clone().expect("a next step");
+                    assert!(next.contains(expected), "{next}");
+                    assert_ne!(next, failed);
+                    let data = result.data.as_ref().expect("data");
+                    assert_eq!(data["resume_command"], next);
+                    if completion.is_none() {
+                        assert_eq!(next.contains("실행"), language == Language::Ko, "{next}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_waiting_cleanup_names_what_holds_it_not_the_same_command() {
+        let root = tempfile::tempdir().expect("root");
+        let core = output::CoreUpdate {
+            status: "verified",
+            ..output::CoreUpdate::default()
+        };
+        for (language, close) in [
+            (Language::Ko, "닫은 뒤"),
+            (Language::En, "close every other"),
+        ] {
+            let mut result = output::finished(Ok(FlowOutcome::Installed), None, language, &core);
+            output::cleanup(
+                &mut result,
+                language,
+                serde_json::json!({"state":"unverified"}),
+                Some("spawn failed".into()),
+            );
+            supply_resume(&mut result, root.path(), &core);
+            assert!(result.next_action.expect("a next step").contains(close));
+            assert!(
+                !result.message.contains("같은 명령") && !result.message.contains("same command")
+            );
+        }
     }
 }

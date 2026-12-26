@@ -1,5 +1,6 @@
 //! The newly activated executable completes settings and harness work on the selected input channel.
 use super::{interactive, legacy, recovery, terminal::Terminal};
+use crate::update_advice::Stage;
 use crate::user_install::record_recovery::{self, Recovered};
 use crate::user_install::setup_lock::{self, SetupHold};
 use crate::user_install::user_edits;
@@ -34,8 +35,7 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
                 .request
                 .resolve(io::stdin().is_terminal(), io::stderr().is_terminal())
                 .map_err(SetupError::Input)?;
-            let hold = hold_with_backup(&handoff.root)?;
-            complete_held(&handoff.root, mode, &mut terminal, Some(hold))
+            Ok(finish_update(&handoff.root, mode, &mut terminal))
         })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
     result.action = crate::user_install::HANDOFF_ACTION;
@@ -242,11 +242,49 @@ fn ask_backup_once<R: BufRead, W: Write>(
 
 /// Takes the setup lock like a direct install does, then the verified backup that every update
 /// completion starts from. The completion keeps the lock, so no other command gets in between.
-fn hold_with_backup(root: &Path) -> Result<SetupHold, SetupError> {
-    let cap = crate::user_install::open_user_root_for_setup(root).map_err(SetupError::Conflict)?;
-    let hold = setup_lock::hold(&cap, setup_lock::WAIT).map_err(SetupError::Conflict)?;
-    crate::user_install::backup::before_update(root).map_err(SetupError::Conflict)?;
+fn hold_with_backup(root: &Path) -> Result<SetupHold, (Stage, SetupError)> {
+    let failed = |stage| move |reason| (stage, SetupError::Conflict(reason));
+    let cap = crate::user_install::open_user_root_for_setup(root).map_err(failed(Stage::Start))?;
+    let hold = setup_lock::hold(&cap, setup_lock::WAIT).map_err(failed(Stage::Start))?;
+    crate::user_install::backup::before_update(root).map_err(failed(Stage::Backup))?;
     Ok(hold)
+}
+
+/// The whole update completion in this program: the lock, the backup and the work. A failure
+/// always carries its own next step (U8).
+fn finish_update<R: BufRead, W: Write>(
+    root: &Path,
+    mode: InteractionMode,
+    terminal: &mut Terminal<R, W>,
+) -> ActionResult {
+    hold_with_backup(root)
+        .and_then(|hold| {
+            complete_held(root, mode, terminal, Some(hold)).map_err(|error| (Stage::Start, error))
+        })
+        .unwrap_or_else(|failure| failed(root, &failure, terminal.language))
+}
+
+fn failed(
+    root: &Path,
+    (stage, error): &(Stage, SetupError),
+    language: InterfaceLanguage,
+) -> ActionResult {
+    let mut result = super::messages::failure(error, language);
+    advise(root, *stage, &mut result, language);
+    result
+}
+
+/// The next step of an update that did not finish here, for the reader and as machine data.
+pub(super) fn advise(
+    root: &Path,
+    stage: Stage,
+    result: &mut ActionResult,
+    language: InterfaceLanguage,
+) {
+    let next =
+        crate::update_advice::after_failure(root, stage, result, language == InterfaceLanguage::Ko);
+    result.data.get_or_insert_with(|| json!({}))["resume_command"] = json!(next);
+    result.next_action = Some(next);
 }
 
 #[cfg(test)]
@@ -296,7 +334,7 @@ pub(in crate::user_setup) fn legacy_noninteractive(
     };
     // OV170-103 3.1 item 2: an older parent's non-interactive path starts only after a verified
     // backup, like every other update completion. No backup, no start.
-    let mut result = hold_with_backup(root)
+    hold_with_backup(root)
         .and_then(|hold| {
             complete_bound(
                 root,
@@ -305,12 +343,9 @@ pub(in crate::user_setup) fn legacy_noninteractive(
                 Some(&LegacyCompletion { budget, hosts }),
                 Some(hold),
             )
+            .map_err(|error| (Stage::Start, error))
         })
-        .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
-    if result.exit_code != 0 {
-        result.next_action = Some(crate::update_bridge::resume_command(root));
-    }
-    result
+        .unwrap_or_else(|failure| failed(root, &failure, terminal.language))
 }
 
 /// OV170-089 U2: the first command of a newer Hive finishes the user-level update the same way
@@ -321,16 +356,7 @@ pub(in crate::user_setup) fn first_run(root: &Path) -> ActionResult {
         writer: io::sink(),
         language: super::messages::language_at(root, None),
     };
-    let mut result = hold_with_backup(root)
-        .and_then(|hold| {
-            complete_held(
-                root,
-                InteractionMode::NonInteractive,
-                &mut terminal,
-                Some(hold),
-            )
-        })
-        .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
+    let mut result = finish_update(root, InteractionMode::NonInteractive, &mut terminal);
     result.action = crate::user_install::HANDOFF_ACTION;
     if result.exit_code == 0 {
         // OV170-103: the update finished here, so a recorded unfinished update is over.
@@ -349,10 +375,9 @@ fn complete_bound<R: BufRead, W: Write>(
     if legacy_parent.is_some_and(|context| {
         !context.budget.is_connected() || context.budget.apply_deadline().is_none()
     }) {
-        return Ok(interactive::pending(
-            terminal.language,
-            "hive.update-input-pending",
-        ));
+        let mut result = interactive::pending(terminal.language, "hive.update-input-pending");
+        advise(root, Stage::Start, &mut result, terminal.language);
+        return Ok(result);
     }
     let (root, cap) = crate::user_install::open_canonical_user_root_for_setup(root)
         .map_err(SetupError::Conflict)?;
@@ -814,7 +839,12 @@ fn finish_result<R: BufRead, W: Write>(
         application.unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
     result.action = crate::user_install::HANDOFF_ACTION;
     if result.exit_code != 0 {
-        result.next_action = Some(crate::update_bridge::resume_command(root));
+        let stage = if selected == Route::Recover {
+            Stage::Resume
+        } else {
+            Stage::Apply
+        };
+        advise(root, stage, &mut result, terminal.language);
         super::update_summary::incomplete(root, &mut result);
     }
     if result.exit_code == 0 {
@@ -846,6 +876,9 @@ fn finish_result<R: BufRead, W: Write>(
                 InterfaceLanguage::En => " Hive could not confirm that the usage monitor is running again. Check: `hive usage monitor status`",
             });
         }
+        if let Some(line) = unfinished_hosts(result.data.as_ref(), terminal.language) {
+            result.message.push_str(&line);
+        }
         if saved.backup.mode.is_none() {
             // OV170-189: no terminal answered the one-time backup question; it waits. Only a
             // flag, so the machine result stays within its 8 KiB budget.
@@ -855,6 +888,35 @@ fn finish_result<R: BufRead, W: Write>(
     }
     user_edits::attach(root, terminal.language, &mut result);
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
+}
+
+/// OV170-357: a host this update could not finish is named in the message as well, unless its
+/// own pending notice names it already.
+fn unfinished_hosts(
+    data: Option<&serde_json::Value>,
+    language: InterfaceLanguage,
+) -> Option<String> {
+    let data = data?;
+    let hosts = data["unverified_hosts"]
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|host| !data["pending_host_refresh"][*host].is_object())
+        .map(|host| {
+            data["unverified_reasons"][host]
+                .as_str()
+                .map_or_else(|| host.to_owned(), |reason| format!("{host} ({reason})"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!hosts.is_empty()).then(|| match language {
+        InterfaceLanguage::Ko => {
+            format!(". 다음 호스트는 갱신하거나 확인하지 못했습니다: {hosts}.")
+        }
+        InterfaceLanguage::En => {
+            format!(". These hosts could not be updated or checked: {hosts}.")
+        }
+    })
 }
 
 /// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]`, and list it in
