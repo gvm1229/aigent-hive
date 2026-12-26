@@ -216,15 +216,7 @@ pub(super) struct Autostart {
 impl Autostart {
     /// The reason in Korean, for the setup question.
     pub(super) fn reason_ko(&self) -> Option<&'static str> {
-        self.reason.map(|reason| match reason {
-            launchd::NO_SESSION => "이 사용자의 그래픽 로그인 세션(launchd gui 영역) 없음",
-            launchd::NO_LAUNCHCTL => "launchctl 실행 불가",
-            systemd::NO_SESSION => {
-                "이 사용자의 systemd 사용자 세션 없음(systemctl --user 연결 불가)"
-            }
-            systemd::NO_SYSTEMCTL => "systemctl 실행 불가(systemd 없는 컴퓨터)",
-            _ => "이 세션의 홈 폴더 또는 사용자 확인 불가",
-        })
+        self.reason.map(super::refusal::reason_in_korean)
     }
 }
 

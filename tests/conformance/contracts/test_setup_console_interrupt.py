@@ -127,6 +127,19 @@ public static class SetupConsoleFixture {
         }
         throw new InvalidOperationException("CLI did not reach the expected private question");
     }
+    // Answer yes to the monitor, take every default, and kill the CLI while the wanted question waits.
+    static void KillAtStep(Process child, SafeFileHandle input, string path, string wanted) {
+        string answered="";
+        var deadline=Stopwatch.StartNew();
+        while(deadline.ElapsedMilliseconds<30000 && !child.HasExited) {
+            string step="";
+            try { step=Regex.Match(ReadShared(path),"(?m)^step: (\\S+)").Groups[1].Value; } catch(IOException) { }
+            if(step.StartsWith(wanted)) { Thread.Sleep(100); child.Kill(); child.WaitForExit(); return; }
+            if(step!="" && step!=answered) { Thread.Sleep(100); Send(input,step=="usage-monitor-enabled" ? "yes\r" : "\r"); answered=step; }
+            Thread.Sleep(25);
+        }
+        throw new InvalidOperationException("CLI did not reach "+wanted+"; last answered "+answered);
+    }
     static string WaitProjectStep(Process child, string root, string step) {
         string directory=Path.Combine(root,".hive/config/setup-progress/projects");
         string promptKo=step=="project-mode" ? "설정 방식을 골라 주세요." : "프로젝트 이름을 입력해 주세요.";
@@ -388,6 +401,11 @@ public static class SetupConsoleFixture {
                 string progress=Path.Combine(args[1],".hive/config/setup-progress/user.yml");
                 WaitStep(child,progress,"user-language"); Send(input,"1\r");
                 WaitStep(child,progress,"usage-monitor-enabled"); Thread.Sleep(100);
+                if(args[3].StartsWith("kill-at-")) {
+                    KillAtStep(child,input,progress,args[3].Substring("kill-at-".Length));
+                    File.WriteAllText(args[2],"{\"exit_code\":"+child.ExitCode+"}");
+                    return 0;
+                }
                 if(args[3]=="ctrl-c") { if(!GenerateConsoleCtrlEvent(0,0)) return 22; }
                 else if(args[3]=="eof") { Send(input,new string((char)26,1)+"\r"); }
                 else return 26;
@@ -569,6 +587,40 @@ class SetupConsoleInterruptConformance(Phase1CliTestCase):
         saved = read_yaml(root / ".hive/config/user-setup.yml")
         self.assertEqual(saved["preference_decisions"]["/interface_language"], original)
         self.assertEqual(read_yaml(progress_path)["operation_id"], progress["operation_id"])
+
+    def test_a_setup_killed_at_a_tool_threshold_never_breaks_the_next_answers_file(self):
+        """OV170-359: the draft held an empty tool entry, and the next apply read it as answers."""
+        helper = compile_console_fixture(self.work_root)
+        for step in ("usage-host-five-hour-threshold", "usage-host-weekly-threshold"):
+            with self.subTest(step=step):
+                area = self.work_root / step
+                root = area / "user"
+                root.mkdir(parents=True)
+                result_path = area / "result.json"
+                startup = subprocess.STARTUPINFO()
+                startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startup.wShowWindow = subprocess.SW_HIDE
+                killed = subprocess.run(
+                    [str(helper), str(self.hive_binary), str(root), str(result_path), f"kill-at-{step}"],
+                    capture_output=True, text=True, timeout=DRIVER_LIMIT,
+                    creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
+                self.assertEqual(killed.returncode, 0, driver_report(result_path, killed.stdout, killed.stderr))
+                draft = root / ".hive/config/setup-progress/user.yml"
+                before = draft.read_bytes()
+                answers = area / "answers.json"
+                answers.write_text(json.dumps({"schema_version": 1, "kind": "hive.setup-answer-patch",
+                    "answers": {"interface_language": "ko", "selected_hosts": ["codex"]}}), encoding="utf-8")
+                applied = subprocess.run(
+                    [str(self.hive_binary), "setup", "--scope", "user", "--user-root", str(root),
+                     "--answers", str(answers), "--apply", "--output", "json"],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=40,
+                    env={**os.environ, "PATH": str(root / "no-external-tools")})
+                self.assertNotIn("required property", applied.stdout)
+                outcome = json.loads(applied.stdout)
+                self.assertEqual(outcome["code"], "hive.user-setup-conflict", outcome)
+                self.assertIn("resume the saved operation first", outcome["data"]["diagnostic"]["original_message"])
+                self.assertEqual(draft.read_bytes(), before)
+                self.assertFalse((root / ".hive/config/user-setup.yml").exists())
 
     def check_interruption(self, kind):
         helper = compile_console_fixture(self.work_root)

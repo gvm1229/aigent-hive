@@ -111,9 +111,10 @@ pub(super) fn apply(
     Ok(result)
 }
 
-/// An unconfirmed draft whose settings base or questions changed can never resume. Keep a copy
-/// and clear it so one stale draft cannot block an unrelated, newly reviewed answer file.
-fn retire_incompatible(
+/// An unconfirmed draft whose settings base or questions changed can never resume, and one
+/// stopped at the first question holds no answer. Keep a copy and clear it so such a draft
+/// cannot block an unrelated, newly reviewed answer file.
+pub(super) fn retire_incompatible(
     store: &ProgressStore,
 ) -> Result<
     (
@@ -126,7 +127,7 @@ fn retire_incompatible(
     let Some(pending) = &snapshot.progress else {
         return Ok((snapshot, None));
     };
-    if !store.incompatible_draft(pending)? {
+    if !store.incompatible_draft(pending)? && !without_answers(pending) {
         return Ok((snapshot, None));
     }
     let operation_id = pending.operation_id.clone();
@@ -135,6 +136,12 @@ fn retire_incompatible(
         store.load()?,
         Some(serde_json::json!({"operation_id":operation_id,"archived_draft":archive})),
     ))
+}
+
+/// The language is the first question, so a draft without it was stopped before any answer.
+fn without_answers(progress: &SetupProgress) -> bool {
+    user_setup::progress_store::unconfirmed(progress)
+        && progress.answers.get("interface_language").is_none()
 }
 
 fn preserve_terminal_answers(
@@ -175,10 +182,29 @@ fn require_same_intent(
     config: &UserSetupConfig,
     legacy_input: Option<&UserSetupConfig>,
 ) -> Result<(), SetupError> {
-    let mut saved = user_setup::parse_and_validate_config(
-        &serde_json::to_vec(&progress.answers)
-            .map_err(|error| SetupError::Internal(error.to_string()))?,
-    )?;
+    let different = || {
+        SetupError::Conflict(
+            "answer file differs from the confirmed interrupted setup; resume the saved operation first".into(),
+        )
+    };
+    let mut answers = progress.answers.clone();
+    super::host_windows::drop_empty(&mut answers);
+    let saved = user_setup::parse_and_validate_config(
+        &serde_json::to_vec(&answers).map_err(|error| SetupError::Internal(error.to_string()))?,
+    );
+    // A draft stopped between two answers is not a complete setting yet. That is no error in the
+    // answers file, so it gets the same guidance as any other unfinished draft (OV170-359).
+    let mut saved = match saved {
+        Err(_)
+            if matches!(
+                progress.phase,
+                ProgressPhase::AwaitingAnswers | ProgressPhase::Previewed
+            ) =>
+        {
+            return Err(different());
+        }
+        saved => saved?,
+    };
     let mut requested = if saved.schema_version == 1 {
         legacy_input.unwrap_or(config)
     } else {
@@ -189,9 +215,7 @@ fn require_same_intent(
     saved.preference_decisions.clear();
     requested.preference_decisions.clear();
     if saved != requested {
-        return Err(SetupError::Conflict(
-            "answer file differs from the confirmed interrupted setup; resume the saved operation first".into(),
-        ));
+        return Err(different());
     }
     Ok(())
 }

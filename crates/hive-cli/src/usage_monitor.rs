@@ -6,6 +6,7 @@ mod interrupted;
 mod os;
 mod platform;
 mod preferences;
+pub(crate) mod refusal;
 pub(crate) mod reminder;
 pub(crate) mod review;
 mod sensor;
@@ -558,12 +559,26 @@ fn run_status(args: &[String]) -> ActionResult {
     }
 }
 
+/// The reason in the user's language; a translated one keeps its English text in the data.
 fn failed(failure: &AdapterError, data: Option<Value>) -> ActionResult {
+    failed_in(failure, data, crate::human_output::language())
+}
+
+fn failed_in(
+    failure: &AdapterError,
+    mut data: Option<Value>,
+    language: crate::user_setup::InterfaceLanguage,
+) -> ActionResult {
+    let shown = refusal::in_language(failure.message(), language);
+    if shown != failure.message() {
+        data.get_or_insert_with(|| json!({}))["diagnostic"] =
+            json!({"message_en":failure.message()});
+    }
     response(
         failure.status(),
         failure.exit_code(),
         "hive.usage-monitor-failed",
-        failure.message(),
+        &shown,
         data,
     )
 }
@@ -848,7 +863,8 @@ fn require_autostart() -> Result<(), AdapterError> {
     match os::autostart().reason {
         None => Ok(()),
         Some(reason) => Err(AdapterError::Unsupported(format!(
-            "monitor autostart unavailable: {reason}"
+            "{}{reason}",
+            refusal::ENABLE_UNAVAILABLE
         ))),
     }
 }
@@ -1629,6 +1645,21 @@ mod tests {
             }
         }
     }
+    /// OV170-359: `hive usage monitor enable` names its refusal in the stored language.
+    #[test]
+    fn a_refused_command_speaks_the_stored_language() {
+        use crate::user_setup::InterfaceLanguage;
+        let english = format!("{}{}", refusal::ENABLE_UNAVAILABLE, os::systemd::NO_SESSION);
+        let failure = AdapterError::Unsupported(english.clone());
+        let korean = failed_in(&failure, None, InterfaceLanguage::Ko);
+        assert!(korean.message.contains("systemd 사용자 세션 없음"));
+        assert_eq!(korean.exit_code, failure.exit_code());
+        assert_eq!(korean.data.unwrap()["diagnostic"]["message_en"], english);
+        let plain = failed_in(&failure, None, InterfaceLanguage::En);
+        assert_eq!(plain.message, english);
+        assert!(plain.data.is_none());
+    }
+
     #[test]
     fn unsupported_and_malformed_commands_are_refused() {
         for args in [
