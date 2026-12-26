@@ -45,13 +45,11 @@ EXCEPTIONS = {
     r"docs/research/overhaul/OV170-255\.md$": "table of old and new names for the settings migration",
     r"docs/research/overhaul/OV170-test29-local\.md$": "record of the update that renamed the setting and its folder",
     r"docs/plans/active/0\.17\.0-usage-monitor\.md$": "the plan that defines the removal",
-    # Agents here run the installed test build 28, which still has the old command.
-    r"\.agents/directives/07-installed-usage-guard\.md$": "until test build 29 is installed",
 }
 ALLOWED = re.compile("|".join(f"(?:{pattern})" for pattern in EXCEPTIONS))
 
-# File names that still carry an old name; a link to one is not a feature description.
-LINKED_FILES = re.compile(r"07-installed-usage-guard\.md|usage-guard-approvals\.md")
+# A decision record that keeps its old name; a link to it is not a feature description.
+LINKED_FILES = re.compile(r"usage-guard-approvals\.md")
 # "강제 중단" and similar words of the imported Korean style guide are unrelated.
 SUFFIXES = (".md", ".md.jinja", ".html", ".snap", ".yml", ".toml")
 DATA = re.compile(r"harness/skills/(?:retired-names|historical-builtins)\.yml$")
@@ -82,14 +80,16 @@ class RemovedFeatureTests(unittest.TestCase):
 
     def test_the_search_finds_a_name_and_respects_the_exceptions(self) -> None:
         for name in ("`hard-cap`", "--desktop-stop on", "hive usage-guard set", "사용량 보호", "0% 보호",
-                     "hive usage enforce", "Usage Protection", "disable-reset-guard"):
+                     "hive usage enforce", "Usage Protection", "disable-reset-guard",
+                     "[지침](../../.agents/directives/07-installed-usage-guard.md)"):
             with self.subTest(name=name):
                 self.assertTrue(named_lines("docs/guides/example.md", f"text {name} text"))
                 self.assertTrue(named_lines("harness/template/.claude/skills/x/SKILL.md", name))
                 self.assertEqual(named_lines("docs/decisions/ADR-0032-usage-monitor-only.md", name), [])
                 self.assertEqual(named_lines("harness/project-bases/0.9.5/skills/x/SKILL.md", name), [])
         for text in ("route: desktop-stop-session", "사용량 모니터", "hive usage check",
-                     "[지침](../../.agents/directives/07-installed-usage-guard.md)"):
+                     "[지침](../../.agents/directives/07-installed-usage-monitor.md)",
+                     "[승인](../decisions/usage-guard-approvals.md)"):
             with self.subTest(text=text):
                 self.assertEqual(named_lines("docs/guides/example.md", text), [])
 

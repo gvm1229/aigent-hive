@@ -30,7 +30,7 @@ hive usage check --target <폴더> --host <앱> --session-id <세션 ID> --proce
 - 측정 없음: `hive.usage-observation-warning`. 결과의 `missing_windows`·`observation_cause`·`next_action`에 빠진 한도, 원인, 해결 방법 표시
 - 정책이 확인 도중 바뀌면 `hive.usage-policy-changed`(종료 코드 3). 다시 실행
 - 통과는 자동 작업의 허가가 아님. 자동 작업은 아래 "자동 실행 허가 검사" 담당
-- 이 저장소의 에이전트 작업 전 확인은 [지침 07](../../.agents/directives/07-installed-usage-guard.md) 적용. 설치된 시험판의 명령을 따르므로 이 안내서의 명령과 다를 가능성
+- 이 저장소의 에이전트 작업 전 확인은 [지침 07](../../.agents/directives/07-installed-usage-monitor.md) 적용
 
 ## 기준
 

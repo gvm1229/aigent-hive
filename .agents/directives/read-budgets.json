@@ -9,7 +9,7 @@
       "files": [
         "AGENTS.md",
         ".agents/directives/01-behavior.md",
-        ".agents/directives/07-installed-usage-guard.md"
+        ".agents/directives/07-installed-usage-monitor.md"
       ]
     },
     "code-edit": {
@@ -23,7 +23,7 @@
         ".agents/directives/04-documentation-state.md",
         ".agents/directives/05-security-safety.md",
         ".agents/directives/06-session-coordination.md",
-        ".agents/directives/07-installed-usage-guard.md",
+        ".agents/directives/07-installed-usage-monitor.md",
         ".agents/directives/08-human-documentation-style.md",
         ".agents/directives/references/git-commits.md",
         ".agents/directives/references/verification.md",
@@ -43,7 +43,7 @@
         ".agents/directives/04-documentation-state.md",
         ".agents/directives/05-security-safety.md",
         ".agents/directives/06-session-coordination.md",
-        ".agents/directives/07-installed-usage-guard.md",
+        ".agents/directives/07-installed-usage-monitor.md",
         ".agents/directives/08-human-documentation-style.md",
         ".agents/directives/references/git-commits.md",
         ".agents/directives/references/documentation-verification.md",
@@ -63,7 +63,7 @@
         ".agents/directives/04-documentation-state.md",
         ".agents/directives/05-security-safety.md",
         ".agents/directives/06-session-coordination.md",
-        ".agents/directives/07-installed-usage-guard.md",
+        ".agents/directives/07-installed-usage-monitor.md",
         ".agents/directives/08-human-documentation-style.md",
         ".agents/directives/references/git-commits.md",
         ".agents/directives/references/documentation-verification.md",
@@ -83,7 +83,7 @@
         ".agents/directives/04-documentation-state.md",
         ".agents/directives/05-security-safety.md",
         ".agents/directives/06-session-coordination.md",
-        ".agents/directives/07-installed-usage-guard.md",
+        ".agents/directives/07-installed-usage-monitor.md",
         ".agents/directives/08-human-documentation-style.md",
         ".agents/directives/references/git-commits.md",
         ".agents/directives/references/verification.md",
