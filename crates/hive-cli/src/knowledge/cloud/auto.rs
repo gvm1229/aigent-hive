@@ -53,56 +53,8 @@ pub(super) fn start(user_root: &Path) {
     // Written first, so a sync that runs right now goes round again for this change.
     records.ask_for_sync();
     if let Ok(program) = std::env::current_exe() {
-        let _ = spawn(&program, user_root);
+        let _ = crate::background::spawn(&program, &["knowledge", "cloud", WORKER], user_root);
     }
-}
-
-/// The process must not hold the output of a hook open: the host would wait for it. Windows
-/// hands every inheritable handle to a child unless that is turned off, which the standard
-/// library cannot do yet.
-#[cfg(windows)]
-fn spawn(program: &Path, user_root: &Path) -> Result<(), String> {
-    use winsafe::{co, CreateProcess, STARTUPINFO};
-    let program = program.to_str().ok_or("program path")?;
-    let root = user_root.to_str().ok_or("user root path")?;
-    // A closing backslash would escape the quote after it.
-    let end = root.len() - root.trim_end_matches('\\').len();
-    let line = format!(
-        "\"{program}\" knowledge cloud {WORKER} --user-root \"{root}{}\"",
-        "\\".repeat(end)
-    );
-    CreateProcess(
-        Some(program),
-        Some(&line),
-        None,
-        None,
-        false,
-        co::CREATE::NO_WINDOW,
-        &[],
-        // Another folder would be locked while the process runs.
-        Some(root),
-        &mut STARTUPINFO::default(),
-    )
-    .map(drop)
-    .map_err(|error| error.to_string())
-}
-
-#[cfg(not(windows))]
-fn spawn(program: &Path, user_root: &Path) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    Command::new(program)
-        .args(["knowledge", "cloud", WORKER, "--user-root"])
-        .arg(user_root)
-        .current_dir(user_root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // Closing the terminal of the session does not end it.
-        .process_group(0)
-        .spawn()
-        .map(drop)
-        .map_err(|error| error.to_string())
 }
 
 /// The work of the separate process. It never asks and never reports: another sync at work, a

@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod agent_prompt;
 mod autonomous_loop;
+mod background;
 mod browser;
 mod cleanup;
 mod cli_help;
@@ -335,6 +336,9 @@ fn main() -> ExitCode {
     }
     if arguments.first().map(String::as_str) == Some("__direct-install-scope") {
         return update_activation::run_replacement_scope(&arguments[1..]);
+    }
+    if arguments.first().map(String::as_str) == Some(upgrade::first_run::MONITOR_WORKER) {
+        return upgrade::first_run::run_monitor_worker(&arguments);
     }
     if arguments == ["__usage-observation-worker"] {
         return usage_monitor::run_worker();

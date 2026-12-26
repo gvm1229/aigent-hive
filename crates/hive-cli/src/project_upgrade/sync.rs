@@ -2214,7 +2214,7 @@ pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<Stri
 fn usage_monitor_line() -> Option<String> {
     let user_root = crate::user_install::resolve_user_root_path().ok()?;
     let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-    crate::usage_monitor::stopped_monitor_line(&user_root, ko)
+    crate::usage_monitor::session_start_line(&user_root, ko)
 }
 
 /// The hosts the last `hive update` skipped, named at every session start until one refreshes

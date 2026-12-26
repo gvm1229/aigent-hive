@@ -231,6 +231,10 @@ fn run_with(
         record.completed_at = Some(now());
         advance(&mut latest, &mut record, Phase::Complete)?;
     }
+    // The user turned on a monitor that an interrupted update left off: nothing is open now.
+    if super::super::interrupted::open_swap(root)?.is_some() {
+        super::super::interrupted::close_record(root)?;
+    }
     Ok(
         json!({"enabled":true,"activation":"verified","operation_id":record.operation_id,"health":health,
         "quarantined":set_aside,"history_preserved":true,"changed_paths":[CONFIG,STATE,super::journal::PATH,record.desired.executable]}),
@@ -350,12 +354,11 @@ fn fault(phase: Phase) -> Result<(), AdapterError> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::usage_monitor) mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
-    pub(in crate::usage_monitor::activation) fn fixture(
-    ) -> (tempfile::TempDir, PinnedTarget, String) {
+    pub(in crate::usage_monitor) fn fixture() -> (tempfile::TempDir, PinnedTarget, String) {
         let temp = tempfile::tempdir().unwrap();
         let root = PinnedTarget::open_usage(temp.path()).unwrap();
         let policy = hive_core::preferences::UsageMonitorPolicy {
@@ -441,7 +444,7 @@ pub(super) mod tests {
         }
     }
 
-    pub(in crate::usage_monitor::activation) fn activate_fixture(
+    pub(in crate::usage_monitor) fn activate_fixture(
         root: &PinnedTarget,
         approval: &str,
     ) -> Result<Value, AdapterError> {
