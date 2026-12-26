@@ -169,6 +169,11 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.storage-pruned", "승인한 파일을 정리했습니다.", "The approved files were removed."),
     ("hive.storage-read-failed", "저장 공간을 읽지 못했습니다.", ""),
     // Session file reservations.
+    ("hive.session-identified", "이 세션의 번호와 프로세스 번호를 확인했습니다.", "This session's id and process id were read."),
+    ("hive.session-id-malformed", "세션 번호의 형식이 맞지 않아 실행하지 않았습니다. 8-4-4-4-12자리의 16진수 36글자여야 합니다.", "The session id is not in the 36-character 8-4-4-4-12 form, so nothing was done."),
+    ("hive.session-id-unavailable", "앱이 이 명령에 세션 번호를 알려 주지 않았습니다.", "The host gave this command no session id."),
+    ("hive.session-host-unknown", "어느 앱에서 실행했는지 알 수 없습니다.", "Cannot tell which host runs this command."),
+    ("hive.session-process-unknown", "세션 번호는 확인했지만 앱의 프로세스 번호를 찾지 못했습니다.", "The session id was read, but the host's process was not found."),
     ("hive.session-begun", "세션을 시작하고 수정할 파일을 예약했습니다.", "Session started and files reserved."),
     ("hive.session-updated", "세션의 파일 예약을 갱신했습니다.", "Session file reservations updated."),
     ("hive.session-closed", "세션의 파일 예약을 해제했습니다.", "Session file reservations released."),

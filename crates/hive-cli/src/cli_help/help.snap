@@ -407,8 +407,8 @@ probe-native, capture, relay, summarize-tokens, fallback-install
 필수 옵션
   --user-root <폴더>           사용자 폴더 (show, threshold, monitor)
   --target <폴더>              프로젝트 폴더 (status, check, session)
-  --session-id <id>            현재 세션 id (status, check, session)
-  --process-id <번호>          현재 프로세스 번호 (위와 같음)
+  --session-id <id>            현재 세션 id, 확인: hive session id
+  --process-id <번호>          현재 프로세스 번호 (확인 방법 같음)
 
 선택 옵션
   --host <호스트>              codex, claude, antigravity 중 하나
@@ -917,8 +917,8 @@ probe-native, capture, relay, summarize-tokens, fallback-install
 Required options
   --user-root <폴더>           User folder (show, threshold, monitor)
   --target <폴더>              Project folder (status, check, session)
-  --session-id <id>            Current session id (same)
-  --process-id <번호>          Current process id (same)
+  --session-id <id>            Current session id, from: hive session id
+  --process-id <번호>          Current process id (same command)
 
 Optional
   --host <호스트>              One of codex, claude, antigravity

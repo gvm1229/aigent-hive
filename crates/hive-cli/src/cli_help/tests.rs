@@ -200,8 +200,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "--no-optional-locks", "--path-format=absolute", "--porcelain=v2", "--show-toplevel",
        "--untracked-files=normal"]),
     // slot_branch.rs and its test pass these to git. The review permit test asks `hive roster`.
+    // identity.rs also checks the `--session` of `hive usage monitor`.
     (&["session.rs", "session"], &["session", "roster"], &["--allow-empty", "--git-dir",
-       "--initial-branch=develop", "--is-ancestor", "--quiet", "--verify"]),
+       "--initial-branch=develop", "--is-ancestor", "--quiet", "--session", "--verify"]),
     // The overclock tests drive `hive session slot` commands too.
     (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),
     (&["storage.rs", "disk_space.rs"], &["storage", "prune"], &[]),

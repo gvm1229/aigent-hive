@@ -144,6 +144,7 @@ USAGE:
     hive project list [--user-root <dir>] [--output json]
     hive project repair --target <dir> [--finish <decisions.json>] [--user-root <dir>] [--output json]
     hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--approve-protected <digest>] [--output json]
+    hive session id [--host codex|claude|antigravity] [--output json]
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
     hive session recover --target <dir> [--output json]
@@ -402,6 +403,9 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
     if let Some(family) = family_help_request(&arguments) {
         print_family_help(family);
         return ExitCode::SUCCESS;
+    }
+    if let Some(code) = session::refuse_malformed(&arguments) {
+        return code;
     }
     match arguments.first().map(String::as_str) {
         Some("setup")

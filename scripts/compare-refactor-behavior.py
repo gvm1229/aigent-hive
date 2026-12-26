@@ -32,7 +32,7 @@ for label,binary in binaries.items():
         if sensor:
             args += ["--dispatch-intent","automatic","--account-digest",USAGE_ACCOUNT_DIGEST,"--role","reviewer"]
             if name!="missing-session":
-                args += ["--session-id","fixture-session"]
+                args += ["--session-id","0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08"]
                 if label=="after":args += ["--process-id","4242"]
             env=c.fake_codexbar_environment(sensor,log=sensor_log)
         p,value=c.run_cli(*args,extra_environment=env)

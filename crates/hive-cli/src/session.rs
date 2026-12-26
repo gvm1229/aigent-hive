@@ -77,8 +77,11 @@ pub(crate) enum Liveness {
     Unknown,
 }
 
+mod identity;
 mod slot;
 mod title_hook;
+
+pub(crate) use identity::{human_lines as identity_lines, refuse_malformed};
 
 /// `hive overclock` (OV170-197) shares the slot record's lock and plumbing.
 #[path = "overclock.rs"]
@@ -97,6 +100,9 @@ pub(crate) use slot::USAGE as SLOT_USAGE;
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("slot") {
         return slot::run(&arguments[1..]);
+    }
+    if arguments.first().map(String::as_str) == Some("id") {
+        return identity::run(&arguments[1..]);
     }
     if arguments.first().map(String::as_str) == Some("title-hook") {
         return title_hook::run(&arguments[1..]);
@@ -126,7 +132,9 @@ fn parse(arguments: &[String]) -> Result<Arguments, String> {
         Some("close") => Action::Close,
         Some("recover") => Action::Recover,
         _ => {
-            return Err("session requires begin, check, update, close, recover, or slot".to_owned())
+            return Err(
+                "session requires id, begin, check, update, close, recover, or slot".to_owned(),
+            )
         }
     };
     let mut target = None;

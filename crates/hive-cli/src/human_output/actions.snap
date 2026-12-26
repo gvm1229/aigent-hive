@@ -246,6 +246,10 @@ CoordinateSession
 ko: 파일 수정 예약 처리 완료.
 en: Success. File edit reservation processed.
 
+IdentifySession
+ko: 세션 번호 확인 완료.
+en: Success. Session identity read.
+
 BeginSession
 ko: 세션 시작과 파일 예약 처리 완료.
 en: Success. Session and file reservation started.

@@ -169,6 +169,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         };
         // A removal that could not finish says what is left as well (OV170-360).
         let failure = failure + &crate::user_install::removal_leftovers(data, korean);
+        let failure = failure + &crate::session::identity_lines(action, data, korean);
         return with_roster_notices(failure, value, language, family);
     }
     if action == "SetUsageThreshold" {
@@ -246,6 +247,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
             write!(output, "\n- {path}").expect("formatting a String");
         }
     }
+    output.push_str(&crate::session::identity_lines(action, data, korean));
     match family_details(action, value, data, language) {
         Some(text) => output.push_str(&text),
         None => details(&in_host_direction(data, false), language, &mut output, 0),
