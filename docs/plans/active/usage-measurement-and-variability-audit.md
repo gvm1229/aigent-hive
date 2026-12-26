@@ -145,7 +145,7 @@ C1의 사실(공개 자료 기준, 공식 문서 없음):
 3. 훅과 감시기가 같은 측정 함수를 쓰게 합침
 4. relay·authorize 경로 정리(폐기 또는 C1 실패 때만 쓰는 보조로 축소)
 5. 안내서·알려진 한계 표 갱신
-6. "제공자 API 금지" 지침 원문(`crates/hive-cli/src/user_install.rs`의 사용자 지침 블록, 영어판 포함, 고정 시험 자료 `tests/fixtures/managed-blocks/` 영향 확인)을 고침. "구독 로그인으로 읽는 것 허용"처럼 넓게 쓰면 구독 토큰으로 모델을 부르는 것까지 허용으로 읽힐 수 있으므로 하나씩 명시: 허용은 읽기 전용 사용량 정보뿐, 모델 호출·토큰 갱신·토큰 저장·가짜 User-Agent는 금지. 같은 내용이 있는 `.agents/directives/02-architecture.md`, `05-security-safety.md`, `07-installed-usage-guard.md`도 함께(D3 결과 반영)
+6. "제공자 API 금지" 지침 원문(`crates/hive-cli/src/user_install.rs`의 사용자 지침 블록, 영어판 포함, 고정 시험 자료 `tests/fixtures/managed-blocks/` 영향 확인)을 고침. "구독 로그인으로 읽는 것 허용"처럼 넓게 쓰면 구독 토큰으로 모델을 부르는 것까지 허용으로 읽힐 수 있으므로 하나씩 명시: 허용은 읽기 전용 사용량 정보뿐, 모델 호출·토큰 갱신·토큰 저장·가짜 User-Agent는 금지. 같은 내용이 있는 `.agents/directives/02-architecture.md`, `05-security-safety.md`, `07-installed-usage-monitor.md`도 함께(D3 결과 반영)
 7. 4.1의 규칙 표를 시험으로 고정: 모름이면 통과, 잰 값이 선 안쪽이면 통과, 잰 값이 선을 넘었고 초기화 전이며 자동 작업일 때만 멈춤
 
 ## 4. 유지관리자 결정(2026-12-21)

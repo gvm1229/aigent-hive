@@ -10,6 +10,7 @@ use cap_fs_ext::{
 };
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
+use hive_core::held_lock::open_lock_file;
 use hive_core::role::RoleDocument;
 use hive_core::run::{
     prepare_dispatch_brief, validate_transition, verify_owner_continuity, CapabilityResolution,
@@ -466,14 +467,9 @@ impl PinnedTarget {
         let (parent, name) = self.parent_for(path)?.ok_or_else(|| {
             AdapterError::Conflict("the runtime folder disappeared before its lock".to_owned())
         })?;
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true);
-        options.follow(FollowSymlinks::No);
-        let file = while_replaced(|| parent.open_with(&name, &options))
-            .map_err(|error| {
-                AdapterError::Safety(format!("cannot open {}: {error}", path.display()))
-            })?
-            .into_std();
+        let file = while_replaced(|| open_lock_file(&parent, &name)).map_err(|error| {
+            AdapterError::Safety(format!("cannot open {}: {error}", path.display()))
+        })?;
         for attempt in 0..RUNTIME_LOCK_ATTEMPTS {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
@@ -3977,6 +3973,31 @@ mod tests {
                     .count()
             });
             assert_eq!(won, 1, "round {round}");
+        }
+    }
+
+    /// OV170-355: the first records of a new project, written at the same moment, all succeed.
+    #[test]
+    fn the_first_runtime_records_of_a_project_can_be_written_at_once() {
+        const WRITERS: usize = 8;
+        for round in 0..30 {
+            let temp = TempDir::new().expect("temp");
+            let root = canonical(temp.path());
+            let barrier = std::sync::Barrier::new(WRITERS);
+            std::thread::scope(|scope| {
+                for writer in 0..WRITERS {
+                    let (barrier, root) = (&barrier, &root);
+                    scope.spawn(move || {
+                        let target = super::PinnedTarget::open_usage(root).expect("root");
+                        let relative = PathBuf::from(format!(".hive/runtime/{writer}.json"));
+                        barrier.wait();
+                        let changed = target
+                            .publish_runtime(&relative, &FileSnapshot::Missing, b"first")
+                            .unwrap_or_else(|error| panic!("round {round}: {}", error.message()));
+                        assert!(changed);
+                    });
+                }
+            });
         }
     }
 
