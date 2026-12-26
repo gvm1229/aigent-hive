@@ -2,7 +2,7 @@
 
 > 중단 관련 결정은 [ADR-0032](ADR-0032-usage-monitor-only.md)로 대체(2026-12-23). 아래는 당시 기록
 
-에이전트 지침 [07](../../.agents/directives/07-installed-usage-guard.md)에서 옮긴 날짜별 승인 기록.
+에이전트 지침 [07](../../.agents/directives/07-installed-usage-monitor.md)에서 옮긴 날짜별 승인 기록.
 
 ## 2026-10-23 실제 시험 승인
 
