@@ -30,8 +30,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
-use cap_std::fs::{Dir, OpenOptions};
-use hive_core::held_lock::HeldLock;
+use cap_std::fs::{Dir, Metadata, OpenOptions};
+use hive_core::held_lock::{open_lock_file, HeldLock};
 use serde::{Deserialize, Serialize};
 
 use super::capability_parent;
@@ -249,23 +249,26 @@ fn open(root: &Dir, path: &str, create: bool) -> Result<Option<(File, RootId)>, 
     else {
         return Ok(None);
     };
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .write(true)
-        .create(create)
-        .follow(FollowSymlinks::No);
-    let file = match parent.open_with(name, &options) {
+    let opened = if create {
+        open_lock_file(&parent, &name)
+    } else {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).follow(FollowSymlinks::No);
+        parent
+            .open_with(name, &options)
+            .map(cap_std::fs::File::into_std)
+    };
+    let file = match opened {
         Ok(file) => file,
         Err(error) if !create && error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(transient(error)),
     };
-    let metadata = file.metadata().map_err(transient)?;
+    let metadata = Metadata::from_file(&file).map_err(transient)?;
     if !metadata.is_file() {
         return Err(Refused::Failed("setup lock is not a regular file".into()));
     }
     let id = (metadata.dev(), metadata.ino());
-    Ok(Some((file.into_std(), id)))
+    Ok(Some((file, id)))
 }
 
 fn lock_file(file: File) -> Result<HeldLock, Refused> {
@@ -540,6 +543,57 @@ mod tests {
         drop(state);
         drop(crate::user_install::lock_setup_state(&root, &scope).unwrap());
         drop(copy);
+    }
+
+    /// OV170-356: of many first commands one gets each lock and the others are told it is taken.
+    #[test]
+    fn first_openers_at_once_get_the_lock_or_a_busy_answer() {
+        const COMMANDS: usize = 8;
+        let home = tempfile::tempdir().unwrap();
+        let root = open_root(home.path());
+        let folder = Path::new(WORKER).parent().unwrap();
+        for round in 0..100 {
+            root.create_dir_all(folder).unwrap();
+            let scope = format!("{round:064x}");
+            let barrier = std::sync::Barrier::new(COMMANDS);
+            let results: Vec<_> = std::thread::scope(|threads| {
+                let commands: Vec<_> = (0..COMMANDS)
+                    .map(|_| {
+                        threads.spawn(|| {
+                            barrier.wait();
+                            let worker = open(&root, WORKER, true);
+                            barrier.wait();
+                            let state = crate::user_install::lock_setup_state(&root, &scope);
+                            // Nobody gives the lock back before everybody has tried.
+                            barrier.wait();
+                            (worker.map(|file| file.unwrap().1), state.map(drop))
+                        })
+                    })
+                    .collect();
+                commands
+                    .into_iter()
+                    .map(|command| command.join().unwrap())
+                    .collect()
+            });
+            let (workers, states): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+            let ids: Vec<_> = workers
+                .into_iter()
+                .map(|id| match id {
+                    Ok(id) => id,
+                    Err(Refused::Transient(reason) | Refused::Failed(reason)) => {
+                        panic!("round {round}: {reason}")
+                    }
+                    Err(Refused::Busy) => panic!("round {round}: opening takes no lock"),
+                })
+                .collect();
+            assert!(ids.iter().all(|id| *id == ids[0]), "round {round}");
+            let refused: Vec<_> = states.into_iter().filter_map(Result::err).collect();
+            assert_eq!(refused.len(), COMMANDS - 1, "round {round}: {refused:?}");
+            for reason in refused {
+                assert_eq!(reason, "another setup state write is running");
+            }
+            root.remove_file(WORKER).unwrap();
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ use crate::user_setup::InterfaceLanguage;
 use cap_fs_ext::OpenOptionsFollowExt as _;
 use cap_primitives::fs::FollowSymlinks;
 use cap_std::fs::{Dir, OpenOptions};
+use hive_core::held_lock::open_shared_file;
 use serde_json::json;
 use std::ffi::OsString;
 use std::io::{Read as _, Seek as _, Write as _};
@@ -799,11 +800,8 @@ fn write_marker(root: &Path, suffix: &str, value: &serde_json::Value) -> std::io
         .ok_or(std::io::ErrorKind::NotFound)?;
     let mut temporary = name.clone();
     temporary.push(".tmp");
-    folder
-        .open_with(
-            &temporary,
-            options().write(true).create(true).truncate(true),
-        )?
+    let options = options().write(true).truncate(true).clone();
+    open_shared_file(&folder, Path::new(&temporary), &options)?
         .write_all(format!("{value}\n").as_bytes())?;
     folder.rename(&temporary, &folder, &name)
 }
@@ -1694,6 +1692,36 @@ mod tests {
             });
             assert_eq!(held, 1, "round {round}");
             assert!(!path.exists(), "round {round}");
+        }
+    }
+
+    /// OV170-356: first notes written at the same moment leave one whole note. A writer whose
+    /// temporary file another one already moved into place may fail; the note is there then.
+    #[test]
+    fn first_notes_written_at_once_leave_one_whole_note() {
+        const COMMANDS: usize = 8;
+        let value = json!({"schema_version": 1, "status": "started"});
+        for round in 0..100 {
+            let root = tempfile::tempdir().unwrap();
+            let together = std::sync::Barrier::new(COMMANDS);
+            let written = std::thread::scope(|scope| {
+                let commands: Vec<_> = (0..COMMANDS)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            together.wait();
+                            write_marker(root.path(), "pending", &value).is_ok()
+                        })
+                    })
+                    .collect();
+                commands
+                    .into_iter()
+                    .map(|command| command.join().unwrap())
+                    .filter(|written| *written)
+                    .count()
+            });
+            assert!(written > 0, "round {round}");
+            let note = read_marker(&marker(root.path(), "pending"));
+            assert_eq!(note.as_ref(), Some(&value), "round {round}");
         }
     }
 
