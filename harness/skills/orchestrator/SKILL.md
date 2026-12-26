@@ -65,8 +65,8 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   for the user. Only user login, 2FA, physical actions or GUIs it cannot drive go to the user; an
   approval-required step goes in its report as a choice question; post-merge steps are yours.
 ## 5. Slots and ledger
-- Start: `hive session slot` (see `--help`) keeps one record for all worktrees. Run `status`, then
-  `takeover`. Replace a previous owner (`--previous-owner-ended`) only once the host list shows it
+- Start: `hive session slot` (see `--help`) keeps one record for all worktrees. `hive session id`
+  gives your session and process ids; never list the environment. Run `status`, then `takeover`. Replace a previous owner (`--previous-owner-ended`) only once the host list shows it
   ended, or the user moved command here and it confirmed it stopped commanding; then send its
   workers their new tickets. Refused takeover: work alone. Refused ticket or newer generation: stop.
 - Other sessions: at start and each loop pass, compare `status` with host sessions, `git worktree

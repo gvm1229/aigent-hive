@@ -28,10 +28,10 @@ Preserve existing owner pins, including legacy 0.8.x external owners, without mi
    hive run resume --target <project-root> --run <run-id> --capabilities <fresh-capability-resolution.json> --dispatch-intent manual --output json
    ```
 
-   Automatic:
+   Automatic (`hive session id` gives both ids; never list the environment):
 
    ```text
-   hive run resume --target <project-root> --run <run-id> --capabilities <fresh-capability-resolution.json> --dispatch-intent automatic --session-id <current-session-id> --process-id <current-process-id> --user-root <home> [--account-digest <sha256:...>] --role <active-role-id> [--threshold <installed-identical-value>] --output json
+   hive run resume --target <project-root> --run <run-id> --capabilities <fresh-capability-resolution.json> --dispatch-intent automatic --session-id <id> --process-id <pid> --user-root <home> [--account-digest <sha256:...>] --role <active-role-id> [--threshold <installed-identical-value>] --output json
    ```
 
 5. Require a schema-valid result bound to the exact PLAN, STATUS revision, active role documents, shared role handoff entries, evidence bytes, immutable owner evidence, and requested dispatch intent.
