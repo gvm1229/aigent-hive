@@ -267,7 +267,7 @@ Maintainer decision, 2026-12-18. Reason: progress first, without losing any side
 
 - Each PR gets a light review by the orchestrator before merge.
 - Right before `develop` merges to `main` for a stable release, run a Fable review split by area,
-  one reviewer per area. Check usage under [07](../07-installed-usage-guard.md) first. Briefs and
+  one reviewer per area. Check usage under [07](../07-installed-usage-monitor.md) first. Briefs and
   proposal handling: [Agent delegation](agent-delegation.md#review-and-release).
 - The per-stage Fable review ended with the overhaul.
 

@@ -89,7 +89,7 @@
 
 ### 5차(사용량에 맞춘 지휘, usage-coach 검토)
 
-검토 대상: `github.com/netwaif/usage-coach`의 `README.md`, `docs/logic-design.md`, `coach.py`의 판정 부분(읽기만, 실행 0건). Hive 쪽: `07-installed-usage-guard.md`, `docs/guides/usage-monitor.md`, `crates/hive-cli/src/usage.rs`·`usage_control.rs`, `crates/hive-core/src/usage_policy.rs`, OV170-111 계획(`origin/feature/ov170-loop-resume-rename`), `crates/hive-cli/src/discord.rs`·`discord/bot.rs`.
+검토 대상: `github.com/netwaif/usage-coach`의 `README.md`, `docs/logic-design.md`, `coach.py`의 판정 부분(읽기만, 실행 0건). Hive 쪽: `07-installed-usage-monitor.md`, `docs/guides/usage-monitor.md`, `crates/hive-cli/src/usage.rs`·`usage_control.rs`, `crates/hive-core/src/usage_policy.rs`, OV170-111 계획(`origin/feature/ov170-loop-resume-rename`), `crates/hive-cli/src/discord.rs`·`discord/bot.rs`.
 
 | 주제 | 판정과 반영 |
 | --- | --- |
@@ -1000,7 +1000,7 @@ GitHub 문서 확인([workflow 문법](https://docs.github.com/en/actions/refere
 | ORC-16 | 사실 쌍, `docs/01-index.md` | 병합 때 문서 전담 작업자가 작성, Source Wiki 색인 재생성 |
 | ORC-17 | `.agents/directives/references/verification.md` | 프로젝트 규칙 "조용한 실패 금지" 추가(유지관리자 결정 13): 실패한 단계(조회, 검사, 스크립트, workflow)는 반드시 실패로 종료, 성공 보고 금지. 관으로 이은 명령은 `pipefail`, 스크립트는 0이 아닌 종료 코드, 보고는 실패로 표기. 이유 문장 포함: 성공으로 표시된 실패는 다음 단계가 잘못된 자료를 믿게 만듦. 이 파일은 code-edit·release 읽기 예산에 포함되므로 ORC-07과 합쳐 여유 996바이트 안 |
 | ORC-18 | `.agents/directives/references/rule-writing.md` | 프로젝트 규칙 "금지 규칙에는 이유" 추가(유지관리자 결정 14): 금지·제한을 쓰는 규칙은 같은 항목 안에 이유를 한 구절로 기록. 적용 범위는 이 변경 뒤 새로 쓰거나 고치는 규칙. 기존 규칙의 일괄 보강은 읽기 예산을 넘기므로 이번 범위 밖, 고칠 때마다 보강 |
-| ORC-19 | `.agents/directives/07-installed-usage-guard.md` | 방식 둘과 자동·직접 구분 반영: "unknown blocks dispatch"는 자동 새 작업에, 직접 작업은 경고 뒤 계속. "Observed exhaustion" 문장과 Threshold 줄에 방식 구절. 자리를 채울 때의 `hive usage status` 읽기는 재검사가 아님 한 줄. 07은 다섯 읽기 예산 전부에 포함되므로 기존 문장 압축으로 순증가 0 이하, 못 맞추면 유지관리자에게 질문(OV170-166와 함께) |
+| ORC-19 | `.agents/directives/07-installed-usage-monitor.md` | 방식 둘과 자동·직접 구분 반영: "unknown blocks dispatch"는 자동 새 작업에, 직접 작업은 경고 뒤 계속. "Observed exhaustion" 문장과 Threshold 줄에 방식 구절. 자리를 채울 때의 `hive usage status` 읽기는 재검사가 아님 한 줄. 07은 다섯 읽기 예산 전부에 포함되므로 기존 문장 압축으로 순증가 0 이하, 못 맞추면 유지관리자에게 질문(OV170-166와 함께) |
 | ORC-20 | `.agents/directives/04-documentation-state.md` 14–16행 | "the coordinator updates shared `PLAN.md`/`CURRENT.md`"를 문서 전담 작업자 규칙 연결로 수정(ORC-06과 같은 내용, 이름은 `orchestrator`). 이 파일이 든 읽기 예산 확인 |
 | ORC-21 | `.agents/directives/references/verification.md` | 프로젝트 규칙 "불가 결론 전 확인"(결정 36, OV170-182): 불가·모름·미지원 결론 전에 호스트 도구(지연 로드 포함)·CLI 도움말·훅과 상태 줄 필드·공식 문서 확인, 확인한 경로 목록을 근거로 기록, 목록 없는 결론은 무효. ORC-17과 합쳐 읽기 예산 안에 배치 |
 

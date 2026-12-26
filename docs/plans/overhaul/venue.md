@@ -13,7 +13,7 @@
   - 따라서 공개 시험 후보·게시·세 OS 수용 워크플로는 cloud 항목. npm·GitHub Release 확인도 cloud. 이 PC 실제 호스트 확인·PC 설치만 local
 - 표기: 항목의 `state` 줄 다음에 `  - 장소: cloud` / `local` / `split(local: <단계>)`. 표기 없는 항목은 local로 취급
 - 가짜 실행기·CI 통과는 실제 호스트 근거가 아님. 0.15.2의 실제 호스트 결함 세 건은 이 PC에서만 발견([OV152-001](../../research/overhaul/OV152-001.md))
-- cloud 세션에는 실행 가능한 `hive`가 없으므로 [07](../../../.agents/directives/07-installed-usage-guard.md)의 해당 경로에 따라 사전 확인 생략·보고
+- cloud 세션에는 실행 가능한 `hive`가 없으므로 [07](../../../.agents/directives/07-installed-usage-monitor.md)의 해당 경로에 따라 사전 확인 생략·보고
 
 ## 진행 기본값
 

@@ -28,8 +28,8 @@
   - 변경: 출시 완료된 0.14.0 근거 단락을 `docs/archive/state/`로 이동, "PC 본체14.0" 오타와 붙여 쓴 버전 표기(`정식0.14.0` 등) 수정, `PLAN.md` 같은 표기 수정
   - 확인: `wc -c docs/state/CURRENT.md` 6144 이하, `python scripts/check-human-documentation-style.py`, `python scripts/check-plan-state.py`
 - [x] [OVD-006] 사용량 지침 보완
-  - state: complete; depends: OVD-002; evidence: repo:docs/research/overhaul/OVD-006.md#sha256:d1da967cd2f82ec814a8d0f90f02f1699c21bdbc1aa07797a19af0a1b2a59d39
-  - 변경: `.agents/directives/07-installed-usage-guard.md`에 "`hive` 실행 불가 세션은 사전 확인을 건너뛰고 작업을 진행하되 미실행 사실을 보고" 추가(2026-11-10 사용자 결정으로 원래의 읽기 전용 제한 대신 채택), 날짜 붙은 승인 문단(`:36`)을 `docs/decisions/`로 이동
+  - state: complete; depends: OVD-002; evidence: repo:docs/research/overhaul/OVD-006.md#sha256:a0810525b2811418a44eff02dc7f36f8ee4c801ceb65033fbe5396d69558e3cf
+  - 변경: `.agents/directives/07-installed-usage-monitor.md`에 "`hive` 실행 불가 세션은 사전 확인을 건너뛰고 작업을 진행하되 미실행 사실을 보고" 추가(2026-11-10 사용자 결정으로 원래의 읽기 전용 제한 대신 채택), 날짜 붙은 승인 문단(`:36`)을 `docs/decisions/`로 이동
   - 확인: `python scripts/check-agent-directives.py`
 - [x] [OVD-007] AI 공동 작성자 표기 거부 검사
   - state: complete; depends: OVD-002; evidence: repo:docs/research/overhaul/OVD-007.md#sha256:31673b47cd543fd99ceba17b1d2a428d2b171345c43abe959e5df526c10f5bba
