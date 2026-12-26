@@ -555,3 +555,27 @@ fn notices_name_the_usage_unconfirmed_state() {
     assert!(notice(Event::Granted, "en").contains("usage unconfirmed"));
     assert!(notice(Event::Ended, "en").contains("reason: expired"));
 }
+
+/// OV170-368: the user allowed a number of slots. Where their use cannot be written the number
+/// cannot be kept, so no new slot starts, with a refusal that names the file. Work without a slot
+/// goes on.
+#[test]
+fn an_uncounted_slot_never_starts_under_the_exception() {
+    let fixture = structural();
+    grant(&fixture);
+    let Some(_refused) = super::super::Refused::new(
+        fixture.user.path().join(EXCEPTIONS),
+        super::super::NO_NEW_FILE,
+    ) else {
+        return;
+    };
+    let error = authorize(&fixture, AutomaticKind::Slot, "slot-a")
+        .err()
+        .unwrap();
+    assert_eq!(error.exit_code(), 3);
+    let (code, reason) = automatic::refusal_parts(&error).unwrap();
+    assert_eq!(code, STRUCTURAL_EXCEPTION);
+    assert!(reason.contains("cannot be counted"), "{reason}");
+    assert_eq!(record(&fixture, SESSION).slot_tasks.len(), 0);
+    assert!(authorize(&fixture, AutomaticKind::Advisor, "review-1").is_ok());
+}
