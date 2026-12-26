@@ -13,7 +13,7 @@ sources:
   - "repo:crates/hive-cli/src/knowledge.rs#fn:resolve_collection_reference#sha256:eaa2bf54adac89990a8aaf7c394bdec87dd0d33d3bc52258bddd0cc70b0e5787"
   - "repo:crates/hive-cli/src/knowledge.rs#fn:run_scan#sha256:11d8600e34dff80fc8e5f95e9c42f96dced081c4f0d7298d50e05c196aa369a3"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:640c1095dca088e5ab717f17406085429d9125cdf6e4815d457e914256d4a354"
-  - "repo:crates/hive-wiki/src/rag.rs#sha256:c0954e64efc99f7856f15995c0b3b2cb8bae005eee8e615034da7c095a68bb7e"
+  - "repo:crates/hive-wiki/src/rag.rs#sha256:7007ce14dc645c46db4edc7116bec08161fc206063fc61202b7438b1d2aa0156"
   - "repo:crates/hive-wiki/src/store.rs#fn:auto_promote_reviewed_scan_claims_atomic#sha256:d11d8eb6786dbac63ec5ce1685f3ac2881fc3aefa1c309d6a1192591eff5c108"
   - "repo:crates/hive-wiki/src/store.rs#fn:invalidate_promoted_claims_for_source#sha256:f947dff93fc527e6e02538e3c3fea593f6874a112f62aa6c06a312db40da0fa3"
   - "repo:crates/hive-wiki/src/store.rs#fn:retrieve#sha256:42cd28e1cadea3e030ecb5959a5618906496d4af44cd807beedec2bf1c76589e"
