@@ -71,7 +71,7 @@
 - 계획 조각은 32KiB 미만, `PLAN.md`와 `CURRENT.md`는 8KiB 미만. `0.17.0-cloud-sync.md`, `0.17.0-orchestrator-skill.md`, `0.17.0-usage-auto.md`, `0.17.0-autonomous-loop.md`는 새 항목 추가 전 정리 필요
 - `docs/facts` 지문은 출시 준비 PR에서만 전체 갱신(OV170-297)
 - 개발 빌드와 시험은 임시 사용자 폴더에서만 실행. 실제 사용자 폴더가 바뀐 사고 이력(OV170-323)
-- `full-ci` 라벨을 붙인 PR의 `Protected merge gate` 실패는 취소된 앞 실행의 흔적일 가능성. 최신 실행의 결과로 판단(OV170-347)
+- `full-ci` 라벨이 앞 실행을 취소하지 않으므로 PR 최신 커밋의 `Protected merge gate` 실패는 실제 문제(OV170-347). 이 변경이 들어가기 전에 갈라진 브랜치는 예외
 - 지침 파일을 고치면 `python scripts/check-agent-directives.py` 필수. `dev-check.py quick`에 포함
 - GitHub의 애플 실리콘 맥은 배정까지 몇 시간씩 걸림. 애플 실리콘 작업의 일상 검사 재추가 금지. 전체 실행의 맥 작업은 인텔 맥만 사용(OV170-342)
 - 저장소 기본 폴더는 여러 세션이 함께 사용. 작업은 새 작업 폴더에서 진행

@@ -1,6 +1,6 @@
 # Aigent Hive 활성 계획
 
-> Revision: 529
+> Revision: 530
 > 기준일: 2026-12-26
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
