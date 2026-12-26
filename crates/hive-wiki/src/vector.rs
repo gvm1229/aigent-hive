@@ -5,9 +5,10 @@ use crate::{
     CapabilityFileSnapshot, CapabilityFileState, PinnedRoot, WikiError,
 };
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
 use hive_core::{
-    ensure_consumer_target, ensure_no_symlink_ancestors, held_lock::HeldLock,
+    ensure_consumer_target, ensure_no_symlink_ancestors,
+    held_lock::{open_lock_file, HeldLock},
     normalize_platform_root, sha256_digest,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -289,22 +290,13 @@ impl VectorFiles {
     pub fn writer(&self, key: Option<&str>) -> Result<VectorWriterLease, WikiError> {
         let relative = self.control_path(key)?.with_extension("lock");
         let (parent, name) = self.parent(&relative, true)?;
-        let mut options = OpenOptions::new();
-        options
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .follow(FollowSymlinks::No);
-        let file = parent.open_with(&name, &options).map_err(io_error)?;
-        if !file.metadata().map_err(io_error)?.is_file()
-            || file.metadata().map_err(io_error)?.nlink() != 1
-        {
+        let file = open_lock_file(&parent, &name).map_err(io_error)?;
+        let metadata = Metadata::from_file(&file).map_err(io_error)?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
             return Err(WikiError::Conflict(
                 "vector writer lock is not a private regular file".to_owned(),
             ));
         }
-        let file = file.into_std();
         let held = HeldLock::try_exclusive(file)
             .map_err(|_| WikiError::Conflict("vector writer is busy".to_owned()))?;
         Ok(VectorWriterLease { _held: held })
@@ -793,6 +785,18 @@ mod tests {
             .expect("CAS");
         drop(lease);
         assert!(files.writer(None).is_ok());
+    }
+
+    /// OV170-356: of many first writers one gets the lock and the others are told it is busy.
+    #[test]
+    fn first_writers_at_once_get_the_lock_or_a_busy_answer() {
+        let root = temporary();
+        let files = VectorFiles::open(root.path(), false).expect("files");
+        for round in 0..100 {
+            // A new scope each round, so its lock file is missing.
+            let scope = format!("{round:064x}");
+            crate::writer_race::assert_one_holder(round, || files.writer(Some(&scope)));
+        }
     }
 
     #[test]
