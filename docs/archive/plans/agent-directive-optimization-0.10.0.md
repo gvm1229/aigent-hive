@@ -31,7 +31,7 @@
 | 계획·상태·fact·Wiki·closure 절차 | `.agents/directives/04-documentation-state.md` |
 | Filesystem·credential·외부 도구·파괴 작업 | `.agents/directives/05-security-safety.md` |
 | Session manifest·경로 예약 | `.agents/directives/06-session-coordination.md` |
-| 사용량 모니터 | `.agents/directives/07-installed-usage-guard.md` |
+| 사용량 모니터 | `.agents/directives/07-installed-usage-monitor.md` |
 | 사람용 문서 말투 | `.agents/directives/08-human-documentation-style.md` |
 
 ## 소스 설명 규칙 후속 정리

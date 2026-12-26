@@ -327,7 +327,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
         self.assertIn("Source Wiki lookup", behavior)
         self.assertIn("hive source-wiki query --target", agents)
         self.assertIn("First source action: [installed usage monitor]", agents)
-        self.assertIn("07-installed-usage-guard.md", agents)
+        self.assertIn("07-installed-usage-monitor.md", agents)
 
     def test_source_binds_unspecified_development_to_the_active_version(self) -> None:
         behavior = directive_text(".agents/directives/01-behavior.md")
