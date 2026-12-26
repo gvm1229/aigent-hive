@@ -31,14 +31,35 @@ do. It does no task: it explains steps and passes results on.
 
 ## No new session in this turn
 
-Some hosts open no session in a turn the user did not start, for example under Remote Control. Then:
+This section is for hosts where each worker is a session of its own (the Claude desktop app). It
+changes nothing where workers already are subagents (Codex) or where you work alone (Antigravity).
 
-1. Do not hand the task to another session, whatever its state.
-2. Claim the slot and keep it reserved for this task.
-3. Tell the user in one line which task waits and why.
-4. Start the new session in the next turn the user starts.
+Such a host may refuse to open a session in a turn the user did not start: a worker notice, a timer,
+another session's message. Do not hand the task to another session, whatever its state. What you may
+fix yourself (a few lines in one file) stays as section 2 says. Which case applies depends on whether
+the user invoked `autonomous-workflow` in this session: they called the Skill or asked for it in a
+message. A project instruction that makes it the default does not count.
 
-What you may fix yourself (a few lines in one file) stays as section 2 says.
+**Not invoked: wait.** This wins over rules 1 and 6 of `autonomous-workflow` ("never stop midway",
+"never wait without a wake-up").
+
+1. Claim the slot and keep it reserved for this task.
+2. Tell the user in one line which task waits and why.
+3. Start the new session in the next turn the user starts.
+
+**Invoked: a subagent may do that one task.** Only in a turn where the host refused the session start,
+you may start the task as a host subagent (Claude Code Agent tool) instead, when all of this holds:
+
+- You pass the model and the effort explicitly: tier 2 or lower, medium effort. If the tool cannot
+  take a model, do not start; wait as above.
+- Everything else stays as for a session: the same `claim` and `confirm-launch`, its own worktree and
+  branch, one task per worker, revived only for its own task.
+- You log each such start in the decision log, and your first reply after the user returns lists the
+  tasks started as subagents.
+- In a turn the user started, always use a session. A running subagent stays one; do not move it.
+
+Reason: a subagent is missing from the app's session list and stops when the commanding session stops,
+so it is the exception, for a user who asked for work to go on without them.
 
 ## Retries
 

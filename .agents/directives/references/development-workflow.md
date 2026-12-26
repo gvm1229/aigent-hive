@@ -130,7 +130,9 @@ The split into two session roles is permanent.
     orchestrator posts important answers to the Decision inbox and merges the PR. Who answers:
     [`orchestrator`](../../skills/orchestrator/SKILL.md) section 2 (maintainer, 2026-12-24).
   - The orchestrator starts no worker session in any other way. Agent tool subagents serve only
-    small helper work.
+    small helper work, except when the host refuses a session start and the user invoked
+    `autonomous-workflow` (maintainer, 2026-12-26):
+    [no new session in this turn](../../skills/orchestrator/references/worker-sessions.md#no-new-session-in-this-turn).
 - Tests before the report (maintainer, 2026-12-24, OV170-301): a pull request into `develop` runs
   no test on GitHub, so each worker, local or cloud, tests its own change before it reports:
   - Run `python scripts/test-lanes.py --related --base origin/develop </dev/null`. It runs the
@@ -156,8 +158,9 @@ The split into two session roles is permanent.
   user; the maintainer has given standing approval (maintainer, 2026-12-16). Only the free-space
   rule above and actions that need approval elsewhere (stable release, `main`, npm `latest`)
   still stop a start. When the app refuses a start on a turn the user did not begin (a timer or
-  another session's message), leave a proposal card and start it, without asking, on the next
-  turn the user begins; never give the task to another session instead.
+  another session's message), follow
+  [no new session in this turn](../../skills/orchestrator/references/worker-sessions.md#no-new-session-in-this-turn);
+  never give the task to another session instead.
 - A worker opens its PR, reports once and stops. All cleanup after the merge belongs to the
   orchestrator: it deletes the branch and the worktree registration, archives that worker session
   without asking (the app deletes the folder), removes any empty folder left under

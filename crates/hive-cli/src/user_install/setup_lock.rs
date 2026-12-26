@@ -387,7 +387,7 @@ fn holder_label(root: &Dir, korean: bool) -> String {
     format!(" (`{command}`, {process} {})", holder.process_id)
 }
 
-const BUSY: &str = "another setup apply or recovery is running";
+pub(crate) const BUSY: &str = "another setup apply or recovery is running";
 
 fn busy(root: &Dir) -> String {
     format!("{BUSY}{}", holder_label(root, false))
