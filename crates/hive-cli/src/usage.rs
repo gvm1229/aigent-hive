@@ -354,58 +354,69 @@ impl CommandRunner for SystemCommandRunner {
         timeout: Duration,
         output_limit: usize,
     ) -> Result<CommandOutput, SensorError> {
-        let timeout = crate::user_setup::command_timeout(timeout);
-        if timeout.is_zero() {
-            return Err(SensorError::Timeout);
-        }
-        verify_executable_identity(program)?;
-        let mut command = Command::new(&program.path);
-        command
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command.spawn().map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                SensorError::Unavailable
-            } else {
-                SensorError::Failed
-            }
-        })?;
-        let stdout = child.stdout.take().ok_or(SensorError::Failed)?;
-        let stderr = child.stderr.take().ok_or(SensorError::Failed)?;
-        let stdout_reader = spawn_bounded_reader(stdout, output_limit);
-        let stderr_reader = spawn_bounded_reader(stderr, output_limit);
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait().map_err(|_| SensorError::Failed)? {
-                Some(status) => break status,
-                None if started.elapsed() >= timeout => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    verify_executable_identity(program)?;
-                    return Err(SensorError::Timeout);
-                }
-                None => thread::sleep(Duration::from_millis(10)),
-            }
-        };
-        let stdout = receive_output(&stdout_reader, started, timeout);
-        let stderr = receive_output(&stderr_reader, started, timeout);
-        verify_executable_identity(program)?;
-        let stdout = stdout?;
-        let stderr = stderr?;
-        Ok(CommandOutput {
-            stderr,
-            exit_code: status.code(),
-            success: status.success(),
-            stdout,
-        })
+        run_program(program, arguments, timeout, output_limit, Stdio::null())
     }
+}
+
+/// Runs a qualified program with `input` as its standard input.
+pub(crate) fn run_program(
+    program: &QualifiedExecutable,
+    arguments: &[&str],
+    timeout: Duration,
+    output_limit: usize,
+    input: Stdio,
+) -> Result<CommandOutput, SensorError> {
+    let timeout = crate::user_setup::command_timeout(timeout);
+    if timeout.is_zero() {
+        return Err(SensorError::Timeout);
+    }
+    verify_executable_identity(program)?;
+    let mut command = Command::new(&program.path);
+    command
+        .args(arguments)
+        .stdin(input)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            SensorError::Unavailable
+        } else {
+            SensorError::Failed
+        }
+    })?;
+    let stdout = child.stdout.take().ok_or(SensorError::Failed)?;
+    let stderr = child.stderr.take().ok_or(SensorError::Failed)?;
+    let stdout_reader = spawn_bounded_reader(stdout, output_limit);
+    let stderr_reader = spawn_bounded_reader(stderr, output_limit);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|_| SensorError::Failed)? {
+            Some(status) => break status,
+            None if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                verify_executable_identity(program)?;
+                return Err(SensorError::Timeout);
+            }
+            None => thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    let stdout = receive_output(&stdout_reader, started, timeout);
+    let stderr = receive_output(&stderr_reader, started, timeout);
+    verify_executable_identity(program)?;
+    let stdout = stdout?;
+    let stderr = stderr?;
+    Ok(CommandOutput {
+        stderr,
+        exit_code: status.code(),
+        success: status.success(),
+        stdout,
+    })
 }
 
 /// Host programs that in-process unit tests never look up on `PATH`: every test sees the same

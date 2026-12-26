@@ -6,7 +6,8 @@
 //! the holder for people and proves a hand-over; nobody gets the lock because of it.
 //!
 //! Lock order. A command may wait for a lock further down while it holds one further up, never
-//! the other way round, and every wait is bounded:
+//! the other way round, and every wait is bounded. `hive update` takes the lock of its install
+//! (`update_activation/turn.rs`, OV170-363) before all of these:
 //!
 //! 1. first-run migration (`.hive/migrations/<version>.lock`), never waited for
 //! 2. this setup lock, then [`WORKER`]
