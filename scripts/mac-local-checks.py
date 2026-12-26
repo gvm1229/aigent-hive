@@ -52,7 +52,8 @@ def steps() -> list[tuple[str, list[str]]]:
                        "tests.conformance.contracts.test_upgrade_contract",
                        "tests.conformance.contracts.test_static_contracts",
                        "tests.conformance.release.test_skill_delivery_acceptance"]),
-        ("unit-tests", ["cargo", "test", *CRATES, "--locked"]),
+        # Without --no-fail-fast, the first failing test program hides the ones after it.
+        ("unit-tests", ["cargo", "test", *CRATES, "--locked", "--no-fail-fast"]),
         ("transfer-produce", [PY, transfer, "produce", "--multi", "--hive", HIVE,
                               "--work", "tests/work/transfer-producer"]),
         ("transfer-from-windows", [PY, transfer, "consume", "--multi", "--hive", HIVE, "--work",
