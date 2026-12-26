@@ -58,6 +58,10 @@ fn installed(hosts: &[UserHost]) -> (tempfile::TempDir, EveryHostRunner) {
     let runner = EveryHostRunner::new(home);
     let result = apply_to(home, UserOperation::Install, hosts, &runner);
     assert_eq!(result.exit_code, 0, "{}", result.message);
+    // The real apps load a copy of their own, made before the user changes the plugin folder.
+    for host in hosts.iter().filter(|host| CACHE_HOSTS.contains(host)) {
+        host_copies_plugin(home, *host, env!("CARGO_PKG_VERSION"));
+    }
     for host in hosts {
         let guidance = guidance_file(home, *host);
         let text = [fs::read(&guidance).expect("guidance"), AFTER.to_vec()].concat();
@@ -203,6 +207,54 @@ fn uninstall_finishes_over_a_damaged_antigravity_record() {
 #[test]
 fn uninstall_finishes_when_every_record_is_damaged() {
     uninstalls_over(&EVERY_HOST, &["folder", "missing"]);
+}
+
+/// OV170-360: saving the first host's change also saved the Hive content behind it, and the same
+/// content of the next host then passed for a version of the user. Its change was undone and left
+/// out of the result. The list shown before the consent and the result name the same files.
+#[test]
+fn every_host_reports_its_own_change_whatever_the_other_hosts_hold() {
+    for text in [
+        ["my line"; 3],
+        ["codex line", "claude line", "antigravity line"],
+    ] {
+        for (damage, install) in [("cut", false), ("missing", false), ("cut", true)] {
+            let (temporary, runner) = installed(&EVERY_HOST);
+            let home = temporary.path();
+            let mut edited = Vec::new();
+            for (host, line) in EVERY_HOST.into_iter().zip(text) {
+                edited.push(append(&home.join(plugin_file(host, PRODUCT_UPDATE)), line));
+                damage_record(home, host, damage);
+            }
+            if install {
+                let root = open_user_root(home).expect("root");
+                user_edits::settle(home, &root).expect("settle");
+                for (host, bytes) in EVERY_HOST.into_iter().zip(&edited) {
+                    let now = fs::read(home.join(plugin_file(host, PRODUCT_UPDATE)));
+                    assert_eq!(&now.expect("file"), bytes, "{}", host.as_str());
+                }
+                continue;
+            }
+            let shown = uninstall::run_for_test(home, "--dry-run", &runner).expect("preview");
+            let shown = shown.data.expect("data")["preview"]["repairs"].clone();
+            let result = uninstall(home, &runner);
+            let count = ["3개의 사본", "Copies of 3 files"];
+            let named = count.iter().any(|count| result.message.contains(count));
+            assert!(named, "{}", result.message);
+            let done = result.data.expect("data")["record_recovery"].clone();
+            for (index, host) in EVERY_HOST.into_iter().enumerate() {
+                let file = json!([plugin_file(host, PRODUCT_UPDATE)]);
+                assert_eq!(shown[index]["changed"], file, "{damage}: {shown}");
+                let kept = &done[index]["kept_as_user_changes"];
+                assert_eq!(
+                    kept,
+                    &json!({"count": 1, "files": file}),
+                    "{damage}: {done}"
+                );
+                assert!(holds(&everything(home), user_edits::FOLDER, &edited[index]));
+            }
+        }
+    }
 }
 
 /// Files of the user in the folders of Antigravity survive, although its own command deletes

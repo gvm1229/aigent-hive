@@ -20,9 +20,12 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
+mod remaining;
 mod removal;
 mod repair;
+pub(crate) use remaining::lines as remaining_lines;
 pub(super) use removal::complete_helper;
+pub(crate) use removal::unfinished_notice;
 
 const PRESERVED: &[&str] = &[
     ".hive/knowledge",

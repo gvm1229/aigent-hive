@@ -307,7 +307,7 @@ pub(crate) fn unfinished(user_root: &Path) -> Option<Unfinished> {
 /// the marker is stale and nothing is shown.
 pub(crate) fn next_run_notice(user_root: &Path, korean: bool) -> Option<String> {
     if !user_root.join(MARKER).is_file() {
-        return None;
+        return crate::user_install::unfinished_removal_notice(user_root, korean);
     }
     let marker = unfinished(user_root)?;
     let done = user_root

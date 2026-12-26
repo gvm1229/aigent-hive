@@ -2247,6 +2247,7 @@
    "tests/*"
   ],
   "tests.conformance.contracts.test_uninstall_interaction": [
+   "Cargo.toml",
    "crates/hive-cli/src/cleanup[./]*",
    "crates/hive-cli/src/cli_help[./]*",
    "crates/hive-cli/src/display_options[./]*",

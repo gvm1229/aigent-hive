@@ -166,8 +166,8 @@ try:
     assert exit_code == 2 and refused["code"] == "hive.uninstall-needs-input", refused
     assert snapshot() == before, "unconfirmed removal changed the installation"
     exit_code, removed = invoke("--confirm")
-    assert exit_code in (0, 2), removed
-    assert removed["code"] in {"hive.user-uninstall-complete", "hive.user-uninstall-pending"}, removed
+    assert (exit_code, removed["code"]) in {(0, "hive.user-uninstall-complete"),
+                                            (0, "hive.user-uninstall-complete-pending-program")}, removed
     history = user / removed["data"]["receipt"]
     assert history.resolve().is_relative_to((user / ".hive/history/lifecycle").resolve())
     deadline = time.monotonic() + 45

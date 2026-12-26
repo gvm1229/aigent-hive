@@ -917,12 +917,22 @@ impl SavedVersions {
     }
 
     pub(super) fn contain(&self, path: &str, digest: &str) -> bool {
-        self.copies.contains(&copy_path(path, digest))
-            || self
-                .ledger
-                .files
-                .iter()
-                .any(|edit| edit.path == path && edit.edited_digest == digest)
+        let files = &self.ledger.files;
+        if files
+            .iter()
+            .any(|edit| edit.path == path && edit.edited_digest == digest)
+        {
+            return true;
+        }
+        // The folder also holds the Hive content behind each change, and the hosts share most of
+        // that content. One host's saved original is no version of the user (OV170-360).
+        let original = files.iter().any(|edit| edit.original_digest == digest)
+            && !files.iter().any(|edit| {
+                edit.edited_digest == digest
+                    || edit.others.iter().any(|known| known == digest)
+                    || edit.earlier.iter().any(|known| known == digest)
+            });
+        !original && self.copies.contains(&copy_path(path, digest))
     }
 }
 

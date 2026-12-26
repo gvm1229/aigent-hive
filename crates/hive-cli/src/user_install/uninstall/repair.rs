@@ -305,13 +305,26 @@ pub(super) fn apply(
         pending_host::restore(user_root, selected_host(host)).map_err(InstallError::Conflict)?;
         let interrupted = claim_recovery::settle(user_root, root, host)?
             || matches!(reason.as_str(), UNFINISHED | SET_ASIDE);
+        // The same look at the same files as in the list the user approved. The copies are saved
+        // and the result is written from it, so no later step can lose a file (OV170-360).
+        let shown = record_recovery::foresee(user_root, root, host)?;
+        for path in &shown.changed {
+            keep_versions(root, path)?;
+        }
         record_recovery::heal_for_removal(user_root, host, interrupted)?;
         user_edits::settle_host(root, host, true)?;
         user_edits::host_copies::keep(root, host)?;
-        let found = record_recovery::foresee(user_root, root, host)?;
+        let mut found = record_recovery::foresee(user_root, root, host)?;
         for path in &found.changed {
             keep_versions(root, path)?;
         }
+        for path in shown.changed {
+            if !found.changed.contains(&path) {
+                found.proven.retain(|proven| *proven != path);
+                found.changed.push(path);
+            }
+        }
+        found.changed.sort();
         let mut repair = Repair::new(host, reason, found);
         for path in &repair.moved {
             claim_recovery::move_aside(root, Path::new(path), &quarantine.join(path))?;

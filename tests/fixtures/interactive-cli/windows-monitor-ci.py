@@ -393,7 +393,7 @@ def uninstall_case(base, on_file, consent):
     assert all(path.read_bytes() == data for path, data in preserved.items())
     task_description(conflict, owned)
     with hold_fixture_image() if helper_recovery else nullcontext():
-        removed = invoke("uninstall", "--user-root", str(user), "--resume", refused["data"]["operation_id"], expected=2)
+        removed = invoke("uninstall", "--user-root", str(user), "--resume", refused["data"]["operation_id"], expected=0)
         if helper_recovery:
             history = user / removed["data"]["receipt"]
             assert history.resolve().is_relative_to((user / ".hive/history/lifecycle").resolve())
@@ -408,7 +408,7 @@ def uninstall_case(base, on_file, consent):
             wait_for_removal_helper(user / removed["data"]["helper"], removed["data"]["operation_id"])
             events.append({"helper_failure_observed": True, "receipt": failed})
     if helper_recovery:
-        removed = invoke("uninstall", "--user-root", str(user), "--resume", refused["data"]["operation_id"], expected=2)
+        removed = invoke("uninstall", "--user-root", str(user), "--resume", refused["data"]["operation_id"], expected=0)
     assert removed["data"]["operation_id"] == refused["data"]["operation_id"]
     history = user / removed["data"]["receipt"]
     assert history.resolve().is_relative_to((user / ".hive/history/lifecycle").resolve())

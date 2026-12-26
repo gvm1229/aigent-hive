@@ -885,6 +885,10 @@ pub(crate) fn run_uninstall(arguments: &[String]) -> ExitCode {
     uninstall::run(arguments)
 }
 
+pub(crate) use uninstall::{
+    remaining_lines as removal_leftovers, unfinished_notice as unfinished_removal_notice,
+};
+
 pub(crate) fn run_uninstall_completion(arguments: &[String]) -> ExitCode {
     uninstall::complete_helper(arguments)
 }
