@@ -9,7 +9,7 @@ summary: "Numbered test candidates are checked on a GitHub Actions Windows runne
 tags: [ci, release, windows]
 aliases: ["windows candidate receipt"]
 sources:
-  - "repo:.github/workflows/release-publish.yml#sha256:b7190f3817be0ef49b686dc10bc48e072609691f0c4b6ec4b968452010187a60"
+  - "repo:.github/workflows/release-publish.yml#sha256:47f42c3f6ffa17deff78a646d1610a6a117622bf20a468e86860d59f23e8e431"
   - "repo:.github/workflows/release.yml#sha256:2ca38d9eac4b31b8d8f58ecac5db27700d7eb78f3d87c1375f4a45f9c07ac156"
   - "repo:scripts/check-test-release-gate.py#sha256:71655538ac3e730983ff9cc76bb1f30d904ddac5e22895daedeef29b7ba3cfcd"
   - "repo:scripts/qualify-real-host-clients.py#sha256:f016b70173c22565266fa6bd6331a16b60777faea8ed87673db1e9da5a5f1d99"

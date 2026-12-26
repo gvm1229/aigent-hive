@@ -10,9 +10,9 @@ tags: [cli, compatibility, output]
 aliases: ["human-readable CLI"]
 sources:
   - "repo:.agents/directives/02-architecture.md#sha256:4c0dbdcd2149389edd2da95ca3e91a7bfc2929fb1c37cf7f93f647e606da042e"
-  - "repo:crates/hive-cli/src/human_output.rs#sha256:9cf1d8d01d21a6996a16f2f90ec355d0ef9724b43de31a4bd45e90bc09ee336e"
+  - "repo:crates/hive-cli/src/human_output.rs#sha256:bce739349256eb76087d3c018fd4070d9468305adb54eeb7ee41b957038fe38c"
   - "repo:crates/hive-cli/src/main.rs#fn:check_target#sha256:de56a9256f885875ca5e72faa3b23e7e086edcf5328d14d3db3945d8d96ad304"
-  - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:9c389fa250a058e656e082ab2505c68d466e4f7b8b45f46dbadacc289bd83003"
+  - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:ad9a3db4b7330c0d0884614f90924a664e4667ab8847d6e61a633f78421dc692"
   - "repo:crates/hive-cli/src/main.rs#fn:doctor#sha256:dd23be28c4e85f032fd1e3abb450ed6455e785936bf7906e3ff3c6737d4d36ae"
   - "repo:crates/hive-cli/src/main.rs#fn:run_human#sha256:bddcb2bdb5bf00bc133ef136a76fe955969ddbbc8ec60e696a3e00b5f13ddda6"
   - "repo:crates/hive-cli/tests/human_output.rs#sha256:0133a98659f4e0787f2dd6a08f98664fd59d5e7ca275a73b2dce08b2afad7cb1"
