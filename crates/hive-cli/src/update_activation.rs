@@ -891,7 +891,8 @@ fn update_flow_with_projection_channel(
     }
     // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
     // stops the new program from being installed; the saved hosts are read after it.
-    write_prompt(output, context.language, &owner, &target)?;
+    let installed_owner = rescue.as_ref().unwrap_or(&owner);
+    write_prompt(output, context.language, installed_owner, &target)?;
     if !selection.confirmed {
         // Nobody waits while a person reads the question.
         context.turn.release();
@@ -925,7 +926,6 @@ fn update_flow_with_projection_channel(
     // OV170-204: where the running program sat before the install. On Windows npm moves the
     // locked old program aside, so its own path can lead to the old package afterwards.
     let installed_from = program.canonicalize().ok().or(Some(program));
-    let installed_owner = rescue.as_ref().unwrap_or(&owner);
     write_installing(output, context.language)?;
     let replacing = context.turn.replacing();
     installer.install(installed_owner, &target)?;
@@ -3080,25 +3080,8 @@ unknown_future_field: 1
         }
     }
 
-    // #407 결함 13 재현
-    /// The `npx` rescue installs into the global owner but then verifies the `_npx` cache
-    /// program it is running, so an install that never touched the global program still
-    /// reports `verified`.
-    #[test]
-    fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
-        struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
-        impl Installer for UntouchedGlobalInstaller {
-            fn install(
-                &self,
-                owner: &InstallOwner,
-                _target: &PackageVersion,
-            ) -> Result<(), String> {
-                // The global install is left at its old version (or lands elsewhere).
-                self.0.borrow_mut().push(owner.label());
-                Ok(())
-            }
-        }
-        let target = stable_package();
+    /// The program an `npx` rescue runs: a platform package of `target` in an `npx` cache.
+    fn npx_cache_program(target: &str) -> (tempfile::TempDir, PathBuf) {
         let root = tempdir().expect("npx cache root");
         let (scope, platform) = platform_package_name()
             .expect("supported test platform")
@@ -3123,6 +3106,72 @@ unknown_future_field: 1
             ),
         )
         .expect("manifest");
+        (root, binary)
+    }
+
+    /// OV170-362: a rescue names the install it replaces, not the `npx` cache it runs from.
+    #[test]
+    fn an_npx_rescue_of_a_direct_install_names_the_direct_owner() {
+        let target = stable_package();
+        let (_cache, binary) = npx_cache_program(&target);
+        let prefix = tempdir().expect("direct prefix");
+        let bin = prefix.path().join("bin");
+        let share = prefix.path().join("share/aigent-hive");
+        fs::create_dir_all(&bin).expect("bin");
+        fs::create_dir_all(&share).expect("share");
+        let name = if cfg!(windows) { "hive.exe" } else { "hive" };
+        fs::write(bin.join(name), b"old direct hive").expect("direct program");
+        fs::write(share.join("install-receipt.json"), b"{}").expect("receipt");
+        rescue::TEST_PATH.with(|path| path.replace(Some(vec![bin])));
+        for language in [Language::En, Language::Ko] {
+            let user_root = tempdir().expect("user root");
+            let mut shown = Vec::new();
+            let outcome = update_flow_with_projection_channel(
+                &UpdateFlowContext {
+                    executable: &binary,
+                    user_root: user_root.path(),
+                    language,
+                    turn: &turn::Turn::none(),
+                },
+                &metadata(&target),
+                &FakeInstaller::default(),
+                &FakeProjectionRefresher::ready(&["codex"]),
+                UpdateSelection {
+                    channel: UpdateChannel::Stable,
+                    confirmed: false,
+                },
+                &mut Cursor::new(b"n\n".to_vec()),
+                &mut shown,
+                &mut output::CoreUpdate::default(),
+            );
+            assert_eq!(outcome, Ok(FlowOutcome::Declined));
+            let shown = String::from_utf8(shown).expect("prompt is UTF-8");
+            assert!(shown.contains(": direct\n"), "{shown}");
+            assert!(!shown.contains("npm install"), "{shown}");
+        }
+        rescue::TEST_PATH.with(|path| path.replace(None));
+    }
+
+    // #407 결함 13 재현
+    /// The `npx` rescue installs into the global owner but then verifies the `_npx` cache
+    /// program it is running, so an install that never touched the global program still
+    /// reports `verified`.
+    #[test]
+    fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
+        struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
+        impl Installer for UntouchedGlobalInstaller {
+            fn install(
+                &self,
+                owner: &InstallOwner,
+                _target: &PackageVersion,
+            ) -> Result<(), String> {
+                // The global install is left at its old version (or lands elsewhere).
+                self.0.borrow_mut().push(owner.label());
+                Ok(())
+            }
+        }
+        let target = stable_package();
+        let (_root, binary) = npx_cache_program(&target);
         assert!(rescue::in_npx_cache(&binary));
         let installer = UntouchedGlobalInstaller(RefCell::new(Vec::new()));
         let refresher = FakeProjectionRefresher::ready(&["codex"]);

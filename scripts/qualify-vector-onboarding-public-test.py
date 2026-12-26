@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -79,9 +80,12 @@ def qualify(
         f"AIgent Hive v{product_version}-test #{match.group(1)} "
         f"· developer test build (released {release_date})"
     ).encode("utf-8")
-    version = subprocess.run(
-        [str(hive), "--version"], cwd=work_root, check=True, capture_output=True, timeout=30
-    ).stdout.rstrip(b"\r\n")
+    # The sentence follows the user's language, so read it from a home without Hive settings.
+    with tempfile.TemporaryDirectory(prefix="version-home-", dir=work_root) as home:
+        version = subprocess.run(
+            [str(hive), "--version"], cwd=work_root, check=True, capture_output=True, timeout=30,
+            env={**os.environ, "HOME": home, "USERPROFILE": home},
+        ).stdout.rstrip(b"\r\n")
     if version != expected_version:
         raise RuntimeError("public binary version bytes differ from the selected test package")
 

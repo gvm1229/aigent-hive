@@ -169,6 +169,10 @@ pub(super) struct Connection {
     /// Supabase only: the day this computer found its key refused and took the new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) key_changed_on: Option<String>,
+    /// Supabase only: the project still has the database password that was visible as a command
+    /// argument while Hive created it (OV170-358). Never the password itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) password_was_visible: bool,
 }
 
 impl Connection {
@@ -202,6 +206,7 @@ impl Connection {
             local_only_open: false,
             key_replaced_for: None,
             key_changed_on: None,
+            password_was_visible: false,
         })
     }
 

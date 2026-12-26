@@ -15,6 +15,7 @@ const SERVICE: &str = "aigent-hive-cloud";
 pub(super) const ROLE_PREFIX: &str = "hive_sync_";
 
 /// Text that must never be shown. `Debug` hides it and nothing can serialize it.
+#[derive(Eq, PartialEq)]
 pub(crate) struct Secret(String);
 
 impl Secret {
@@ -24,6 +25,15 @@ impl Secret {
 
     pub(crate) fn expose(&self) -> &str {
         &self.0
+    }
+}
+
+/// Wipe the text once nobody needs it. Copies the operating system made are out of reach.
+impl Drop for Secret {
+    fn drop(&mut self) {
+        let mut bytes = std::mem::take(&mut self.0).into_bytes();
+        bytes.fill(0);
+        std::hint::black_box(&bytes);
     }
 }
 

@@ -6,14 +6,14 @@ use super::cost::{
 use super::credential::{CredentialError, CredentialName, Secret};
 use super::mongodb_access::{self, AccessStep, AddressConsent, AddressTime, Listed as OnList};
 use super::official_cli::{self, CliFailure, CliSource, Listed};
-use super::record::{AddressAnswer, Records};
+use super::record::{AddressAnswer, Connection, Records};
 use super::store::CloudError;
 use super::world::World;
 use crate::user_setup::{operational_wiki_preferences, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::WikiError;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// One answer the user can pick. Without a command it means "do nothing".
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,6 +24,32 @@ pub(super) struct Choice {
 
 /// The guides on GitHub, in the state of the published version.
 const GUIDES: &str = "https://github.com/gvm1229/aigent-hive/blob/main/docs/guides/";
+
+/// How long the look after a lost project may take.
+const LOOK: Duration = Duration::from_secs(15);
+
+/// The reading command for the projects of one organization. Supabase lists those of all.
+pub(super) fn project_list(provider: CloudProvider, organization: &str) -> Vec<&str> {
+    match provider {
+        CloudProvider::Neon => vec![
+            "projects",
+            "list",
+            "--org-id",
+            organization,
+            "--output",
+            "json",
+        ],
+        CloudProvider::Mongodb => vec![
+            "projects",
+            "list",
+            "--orgId",
+            organization,
+            "--output",
+            "json",
+        ],
+        CloudProvider::Supabase => vec!["projects", "list", "--output-format", "json"],
+    }
+}
 
 /// Why a command ended before its work was done.
 #[derive(Debug)]
@@ -146,7 +172,44 @@ impl Job<'_> {
         arguments: &[&str],
     ) -> Result<Secret, Stop> {
         self.run(provider, read_command(provider, arguments))?
-            .map_err(|CliFailure| self.sign_in(provider))
+            .map_err(|_| self.sign_in(provider))
+    }
+
+    /// Whether the signed-in account answers and does not list this project. `false` also when
+    /// nobody can tell, for example without internet or signed out.
+    fn is_gone(&mut self, provider: CloudProvider, organization: &str, target: &str) -> bool {
+        let command = read_command(provider, &project_list(provider, organization));
+        let command = command.map(|command| command.within(LOOK));
+        let Ok(Ok(output)) = self.run(provider, command) else {
+            return false;
+        };
+        official_cli::listed_whole(&output)
+            .is_some_and(|list| !list.iter().any(|project| project.id == target))
+    }
+
+    /// A deleted project answers like a broken service or a missing internet connection, so
+    /// after such an error the official program is asked whether the project still exists.
+    pub(super) fn named(
+        &mut self,
+        connection: &Connection,
+        target: &str,
+        error: CloudError,
+    ) -> CloudError {
+        let unclear = matches!(
+            error,
+            CloudError::Service(_)
+                | CloudError::Database
+                | CloudError::InvalidResponse
+                | CloudError::Paused
+                | CloudError::TimedOut
+                | CloudError::Offline
+        );
+        let organization = connection.organization.as_deref().unwrap_or_default();
+        if unclear && self.is_gone(connection.provider, organization, target) {
+            CloudError::ProjectGone
+        } else {
+            error
+        }
     }
 
     pub(super) fn read_list(
@@ -284,14 +347,16 @@ impl Job<'_> {
             (CloudError::RateLimited(None), false) => format!("{name} got too many requests. Try again a little later."),
             (CloudError::Paused, true) => format!("{name} 프로젝트가 오래 쓰이지 않아 멈춰 있거나 삭제되었습니다. {name} 웹 화면에서 `{PROJECT_NAME}`을 다시 켠 뒤 실행하세요."),
             (CloudError::Paused, false) => format!("The {name} project is paused because it was not used for a while, or it was deleted. Resume `{PROJECT_NAME}` on the {name} website, then try again."),
+            (CloudError::ProjectGone, true) => format!("이 컴퓨터가 쓰던 {name} 프로젝트가 지금 로그인한 계정에 없습니다. 프로젝트가 삭제되었거나 다른 계정으로 로그인한 상태입니다. 다른 계정이라면 원래 계정으로 로그인한 뒤 다시 실행하세요. 삭제했다면 `{}`로 새 프로젝트에 연결하세요. 이 컴퓨터의 지식을 다시 올립니다.", self.connect_command(provider, &[])),
+            (CloudError::ProjectGone, false) => format!("The {name} project of this computer is not in the account you are signed in to. It was deleted, or you are signed in to another account. If it is another account, sign in to the first one and try again. If it was deleted, connect to a new project with `{}`. Hive then sends the knowledge of this computer again.", self.connect_command(provider, &[])),
             (CloudError::Restricted, true) => format!("{name} 무료 한도를 다 써서 접속이 제한되었습니다. 돈은 청구되지 않습니다. 한도가 새로 시작될 때까지 기다리거나 지식을 정리하세요."),
             (CloudError::Restricted, false) => format!("The free limit of {name} is used up, so access is restricted. Nothing is billed. Wait until the limit starts again, or tidy up your knowledge."),
-            (CloudError::Service(status), true) => format!("{name}에서 오류({status})를 보냈습니다. 잠시 뒤에 다시 실행하세요."),
-            (CloudError::Service(status), false) => format!("{name} answered with error {status}. Try again a little later."),
+            (CloudError::Service(status), true) => format!("{name}에서 오류({status})를 보냈습니다. 잠시 뒤에 다시 실행하세요. 계속되면 {name} 웹 화면에서 `{PROJECT_NAME}` 프로젝트가 남아 있는지 확인하세요."),
+            (CloudError::Service(status), false) => format!("{name} answered with error {status}. Try again a little later. If it goes on, check on the {name} website that the project `{PROJECT_NAME}` still exists."),
             (CloudError::Database | CloudError::InvalidResponse, true) => format!("{name}의 답을 처리하지 못했습니다. 잠시 뒤에 다시 실행하고, 계속되면 Hive를 갱신하세요."),
             (CloudError::Database | CloudError::InvalidResponse, false) => format!("Hive could not use the answer of {name}. Try again later, and update Hive if it goes on."),
-            (CloudError::TimedOut | CloudError::Offline, true) => format!("{name}에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 실행하세요."),
-            (CloudError::TimedOut | CloudError::Offline, false) => format!("Hive could not reach {name}. Check your internet connection, then try again."),
+            (CloudError::TimedOut | CloudError::Offline, true) => format!("{name}에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 실행하세요. 인터넷이 되는데도 계속되면 {name} 웹 화면에서 `{PROJECT_NAME}` 프로젝트가 남아 있는지 확인하세요."),
+            (CloudError::TimedOut | CloudError::Offline, false) => format!("Hive could not reach {name}. Check your internet connection, then try again. If the internet works and this goes on, check on the {name} website that the project `{PROJECT_NAME}` still exists."),
             (CloudError::Untrusted | CloudError::Redirected, true) => format!("연결한 서버가 진짜 {name}인지 확인되지 않아 멈췄습니다. 회사나 공용 인터넷이라면 다른 인터넷에서 다시 실행하세요."),
             (CloudError::Untrusted | CloudError::Redirected, false) => format!("Hive could not confirm that the server is really {name} and stopped. On a company or public network, try another network."),
             (CloudError::TooLarge, true) => format!("파일 하나가 {name}에 올릴 수 있는 크기보다 큽니다."),
@@ -375,7 +440,7 @@ impl Job<'_> {
                 .world
                 .run(provider, &command, None)
                 .map(|_| true)
-                .map_err(|CliFailure| self.sign_in(provider)),
+                .map_err(|_| self.sign_in(provider)),
             AccessStep::SignIn => {
                 let Stop::Next {
                     code,

@@ -25,9 +25,23 @@ pub(super) fn global_owner(executable: &Path, version: &PackageVersion) -> Optio
     if !in_npx_cache(executable) {
         return None;
     }
+    Some(owner_on_path(&path_folders(), version))
+}
+
+/// The folders of `PATH`. Tests name their own folders instead of changing the process.
+fn path_folders() -> Vec<PathBuf> {
+    #[cfg(test)]
+    if let Some(folders) = TEST_PATH.with(|path| path.borrow().clone()) {
+        return folders;
+    }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    Some(owner_on_path(&folders, version))
+    std::env::split_paths(&path).collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_PATH: std::cell::RefCell<Option<Vec<PathBuf>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The owner of the `hive` the user actually runs: the first one on `PATH` outside the `npx`
@@ -66,9 +80,7 @@ fn owner_on_path(folders: &[PathBuf], version: &PackageVersion) -> InstallOwner 
 /// The folder in which the updates of the global install take turns (OV170-363). While npm swaps
 /// the packages its launcher is missing from `PATH`; the lock of that update then names the folder.
 pub(super) fn turn_folder() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    turn_folder_on_path(&folders).or_else(npm_global_folder)
+    turn_folder_on_path(&path_folders()).or_else(npm_global_folder)
 }
 
 fn turn_folder_on_path(folders: &[PathBuf]) -> Option<PathBuf> {
@@ -119,9 +131,7 @@ fn npm_global_folder() -> Option<PathBuf> {
 /// starts. `None` when that program cannot be found, so the rescue is never verified against
 /// the `npx` cache it runs from.
 pub(super) fn installed_program(owner: &InstallOwner) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    program_for(owner, &folders)
+    program_for(owner, &path_folders())
 }
 
 fn program_for(owner: &InstallOwner, folders: &[PathBuf]) -> Option<PathBuf> {

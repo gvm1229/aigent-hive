@@ -134,9 +134,9 @@ class StaticUpgradeContract(unittest.TestCase):
             target.parent.mkdir(parents=True)
             text = (ROOT / check.SOURCE).read_text(encoding="utf-8")
             tampered = text.replace(
-                "    write_prompt(output, context.language, &owner, &target)?;",
+                "    write_prompt(output, context.language, installed_owner, &target)?;",
                 "    let _hosts = refresher.authenticated_hosts(context.user_root)?;\n"
-                "    write_prompt(output, context.language, &owner, &target)?;",
+                "    write_prompt(output, context.language, installed_owner, &target)?;",
                 1,
             )
             self.assertNotEqual(tampered, text)

@@ -273,6 +273,11 @@ fn replace_region(existing: &str, contents: &Contents) -> Result<String, UpdateE
     Ok(text)
 }
 
+/// What [`unfold`] leaves of a `project.toml`.
+pub(super) fn moved_out(settings: &str) -> Option<String> {
+    replace_region(settings, &Contents::new()).ok()
+}
+
 /// The lock without stored entries: the part before the first `[[stored]]` line.
 fn lock_without_stored(lock: &str) -> Result<String, UpdateError> {
     let cut = lock

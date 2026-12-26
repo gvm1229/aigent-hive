@@ -184,13 +184,13 @@ PY
 class Phase6StaticContracts(unittest.TestCase):
     def test_ci_uses_risk_tiers_without_cancelling_publication(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-        self.assertEqual(
-            workflow["concurrency"],
-            {
-                "group": "ci-${{ github.workflow }}-${{ github.event_name }}-"
-                         "${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}",
-                "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
-            },
+        # test_ci_pipeline.py holds the exact groups; here only that a `main` run is never cancelled.
+        self.assertIn(
+            "${{ github.ref == 'refs/heads/main' && github.sha || github.head_ref || github.ref }}",
+            workflow["concurrency"]["group"],
+        )
+        self.assertTrue(
+            workflow["concurrency"]["cancel-in-progress"].startswith("${{ github.ref != 'refs/heads/main' && ")
         )
         jobs = workflow["jobs"]
         self.assertEqual(
@@ -1207,8 +1207,12 @@ class Phase6StaticContracts(unittest.TestCase):
         )
         self.assertIn("matches_hive_version", shell)
         self.assertIn("Test-HiveVersionOutput", powershell)
-        self.assertIn("(released ", shell)
-        self.assertIn(r"\(released [0-9]{4}-[0-9]{2}-[0-9]{2}\)", powershell)
+        # OV170-362: the check reads the JSON result and never one language's words.
+        for installer in (shell, powershell):
+            self.assertIn("--version --output json", installer)
+            self.assertIn("hive.version", installer)
+            self.assertNotIn("(released", installer)
+            self.assertNotIn("developer test build", installer)
         parameter_block = re.search(
             r"(?s)^param\((.*?)\)\n\n\$ErrorActionPreference",
             powershell,
@@ -1404,6 +1408,59 @@ class Phase6StaticContracts(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(receipt.stat().st_mode), 0o644)
             self.assertEqual(stat.S_IMODE(receipt.stat().st_mode) & 0o022, 0)
 
+    def test_shell_installer_accepts_every_language_and_refuses_other_versions(self) -> None:
+        """OV170-362: with Korean settings `hive --version` is Korean, and the installer refused
+        the new program and the one it replaces. The stand-in answers like an old program
+        (no JSON version) or a new one."""
+        def result(revision: int) -> str:
+            return json.dumps({"code": "hive.version", "data": {
+                "product_version": "0.7.0", "package_version": f"0.7.0-test.{revision}"}}, separators=(",", ":"))
+
+        english = "developer test build (released 2026-07-24)"
+        korean = "개발 시험판 (출시 2026-07-24)"
+        cases = {
+            "English sentence": (0, f"AIgent Hive v0.7.0-test #1 · {english}", ""),
+            "Korean sentence": (0, f"AIgent Hive v0.7.0-test #1 · {korean}", ""),
+            "Korean with JSON": (0, f"AIgent Hive v0.7.0-test #1 · {korean}", result(1)),
+            "other revision": (5, f"AIgent Hive v0.7.0-test #11 · {korean}", ""),
+            "other JSON revision": (5, f"AIgent Hive v0.7.0-test #1 · {english}", result(11)),
+            "stable sentence": (5, "AIgent Hive v0.7.0 (released 2026-07-24)", ""),
+            "no date": (5, "AIgent Hive v0.7.0-test #1 · 개발 시험판 (출시)", ""),
+            "impossible date": (5, "AIgent Hive v0.7.0-test #1 · 개발 시험판 (출시 2026-13-24)", ""),
+            "trailing text": (5, f"AIgent Hive v0.7.0-test #1 · {korean} extra", ""),
+            "second line": (5, f"AIgent Hive v0.7.0-test #1 · {korean}\nAIgent Hive (x 2026-07-24)", ""),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            installer, commands = macos_installer_fixture(root, "FIXTURE123")
+            stand_in = root / "stand-in"
+            stand_in.write_text("""#!/bin/sh
+if [ "$*" = "--version --output json" ]; then
+  if [ -z "$STAND_IN_JSON" ]; then echo '{"code":"hive.unknown-action"}'; exit 2; fi
+  printf '%s\\n' "$STAND_IN_JSON"
+else
+  printf '%s\\n' "$STAND_IN_TEXT"
+fi
+""", encoding="utf-8")
+            tar = commands / "tar"
+            lines = tar.read_text(encoding="utf-8").splitlines(keepends=True)
+            replaced = [line for line in lines if "'#!/bin/sh'" in line]
+            self.assertEqual(len(replaced), 1)
+            tar.write_text("".join(f'    cp "{stand_in}" "$package/bin/hive"\n' if line in replaced else line
+                                   for line in lines), encoding="utf-8")
+            for label, (code, text, machine) in cases.items():
+                environment = {**os.environ, "AIGENT_HIVE_PREFIX": str(root / label.replace(" ", "-")),
+                               "STAND_IN_TEXT": text, "STAND_IN_JSON": machine,
+                               "PATH": f"{commands}{os.pathsep}{os.environ['PATH']}"}
+                # The second run also checks the program it replaces.
+                for attempt in ("first install", "update") if code == 0 else ("first install",):
+                    with self.subTest(label=label, attempt=attempt):
+                        done = subprocess.run([str(installer)], cwd=ROOT, env=environment, check=False,
+                                              encoding="utf-8", capture_output=True)
+                        self.assertEqual(done.returncode, code, done)
+                        if code:
+                            self.assertIn("signed binary version differs", done.stderr)
+
     def test_macos_installer_leaf_renames_do_not_follow_injected_symlinks(
         self,
     ) -> None:
@@ -1573,6 +1630,7 @@ $ast = [Management.Automation.Language.Parser]::ParseFile(
 if ($errors.Count -ne 0) { throw ($errors | Out-String) }
 foreach ($name in @(
     "Test-HiveVersionOutput",
+    "Test-HiveBinaryVersion",
     "Get-FileSha256",
     "Get-ValidatedDirectReceipt",
     "Assert-ExistingDirectInstall",
@@ -1627,11 +1685,22 @@ if (-not (Test-HiveVersionOutput `
 )) {
     throw "test package version output was rejected"
 }
+$korean = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("7Lac7Iuc"))
+if (-not (Test-HiveVersionOutput `
+    -Output "AIgent Hive v0.7.0 ($korean 2026-07-24)" `
+    -ExpectedVersion "0.7.0" `
+    -ExpectedPackageVersion "0.7.0"
+)) {
+    throw "Korean version output was rejected"
+}
 foreach ($invalidOutput in @(
     "AIgent Hive v0.7.0",
     "AIgent Hive v0.7.1 (released 2026-07-24)",
     "AIgent Hive v0.7.0 (released 2026-7-24)",
-    "AIgent Hive v0.7.0 (released 2026-07-24) trailing"
+    "AIgent Hive v0.7.0 (released 2026-07-24) trailing",
+    "AIgent Hive v0.7.0 (2026-07-24)",
+    "AIgent Hive v0.7.0 (one) (released 2026-07-24)",
+    ("AIgent Hive v0.7.0-test " + [char]0x00B7 + " developer test build (released 2026-07-24)")
 )) {
     if (Test-HiveVersionOutput `
         -Output $invalidOutput `
@@ -1994,8 +2063,16 @@ try {
             source.write_text('''using System;
 using System.Text;
 public static class VersionFixture {
-    public static int Main() {
-        byte[] bytes=Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("HIVE_TEST_VERSION")+"\\n");
+    public static int Main(string[] arguments) {
+        string shown=Environment.GetEnvironmentVariable("HIVE_TEST_VERSION");
+        if (arguments.Length==3) {
+            shown=Environment.GetEnvironmentVariable("HIVE_TEST_JSON");
+            if (String.IsNullOrEmpty(shown)) {
+                Console.Error.WriteLine("error: unknown top-level action: --version");
+                return 2;
+            }
+        }
+        byte[] bytes=Encoding.UTF8.GetBytes(shown+"\\n");
         Console.OpenStandardOutput().Write(bytes,0,bytes.Length);
         return Int32.Parse(Environment.GetEnvironmentVariable("HIVE_TEST_EXIT"));
     }
@@ -2009,7 +2086,7 @@ $ErrorActionPreference='Stop'
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Installer,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'installer syntax differs'}
-foreach($name in @('Test-HiveVersionOutput','Get-FileSha256','Get-ValidatedDirectReceipt','Assert-ExistingDirectInstall')){
+foreach($name in @('Test-HiveVersionOutput','Test-HiveBinaryVersion','Get-FileSha256','Get-ValidatedDirectReceipt','Assert-ExistingDirectInstall')){
     $function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     if($null -eq $function){throw "installer function missing: $name"}
     Invoke-Expression $function.Extent.Text
@@ -2017,18 +2094,28 @@ foreach($name in @('Test-HiveVersionOutput','Get-FileSha256','Get-ValidatedDirec
 $digest=Get-FileSha256 -Path $Binary
 @{schema_version=1;owner='direct';product='aigent-hive';version='0.17.0';package_version='0.17.0-test.20';artifact_sha256="sha256:$digest"} |
     ConvertTo-Json -Compress | Set-Content -LiteralPath $Receipt -Encoding ascii
-foreach($case in @('valid','different-version','failed-command')) {
+$dot=' '+[char]0x00b7+' '
+$english='developer test build (released 2026-12-16)'
+$korean=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('6rCc67CcIOyLnO2XmO2MkCAo7Lac7IucIDIwMjYtMTItMTYp'))
+$json='{"schema_version":1,"code":"hive.version","data":{"product_version":"0.17.0","package_version":"0.17.0-test.N"}}'
+$cases=@(
+    @('english',$true,"AIgent Hive v0.17.0-test #20$dot$english",'','0'),
+    @('korean',$true,"AIgent Hive v0.17.0-test #20$dot$korean",'','0'),
+    @('korean-json',$true,"AIgent Hive v0.17.0-test #20$dot$korean",$json.Replace('test.N','test.20'),'0'),
+    @('different-version',$false,"AIgent Hive v0.17.0-test #19$dot$english",'','0'),
+    @('different-korean-version',$false,"AIgent Hive v0.17.0-test #19$dot$korean",'','0'),
+    @('different-json',$false,"AIgent Hive v0.17.0-test #20$dot$english",$json.Replace('test.N','test.19'),'0'),
+    @('failed-command',$false,"AIgent Hive v0.17.0-test #20$dot$english",'','3')
+)
+foreach($entry in $cases) {
+    $case,$valid,$env:HIVE_TEST_VERSION,$env:HIVE_TEST_JSON,$env:HIVE_TEST_EXIT=$entry
     [Console]::OutputEncoding=[Text.Encoding]::GetEncoding(437)
-    $env:HIVE_TEST_VERSION='AIgent Hive v0.17.0-test #20 '+[char]0x00b7+' developer test build (released 2026-12-16)'
-    $env:HIVE_TEST_EXIT='0'
-    if($case -eq 'different-version'){$env:HIVE_TEST_VERSION='AIgent Hive v0.17.0-test #19 '+[char]0x00b7+' developer test build (released 2026-12-16)'}
-    if($case -eq 'failed-command'){$env:HIVE_TEST_EXIT='3'}
     $accepted=$true
     try {Assert-ExistingDirectInstall -Destination $Binary -ReceiptPath $Receipt} catch {
         if($_.Exception.Message -ne 'existing hive binary is not owned by the direct installer'){throw}
         $accepted=$false
     }
-    if($accepted -ne ($case -eq 'valid')){throw ('wrong prior ownership result: '+$case)}
+    if($accepted -ne $valid){throw ('wrong prior ownership result: '+$case)}
     if([Console]::OutputEncoding.CodePage -ne 437){throw 'caller encoding was not restored'}
 }
 Write-Output 'prior test-build version accepted; mismatch and exit failure refused; encoding restored'
@@ -2062,8 +2149,16 @@ Write-Output 'prior test-build version accepted; mismatch and exit failure refus
             source.write_text('''using System;
 using System.Text;
 public static class VersionFixture {
-    public static int Main() {
-        byte[] bytes=Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("HIVE_TEST_VERSION")+"\\n");
+    public static int Main(string[] arguments) {
+        string shown=Environment.GetEnvironmentVariable("HIVE_TEST_VERSION");
+        if (arguments.Length==3) {
+            shown=Environment.GetEnvironmentVariable("HIVE_TEST_JSON");
+            if (String.IsNullOrEmpty(shown)) {
+                Console.Error.WriteLine("error: unknown top-level action: --version");
+                return 2;
+            }
+        }
+        byte[] bytes=Encoding.UTF8.GetBytes(shown+"\\n");
         Console.OpenStandardOutput().Write(bytes,0,bytes.Length);
         return Int32.Parse(Environment.GetEnvironmentVariable("HIVE_TEST_EXIT"));
     }
@@ -2077,25 +2172,37 @@ $ErrorActionPreference='Stop'
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Installer,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'installer syntax differs'}
-$function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-HiveVersionOutput'},$true)
-Invoke-Expression $function.Extent.Text
-$check=$ast.Find({param($n) $n -is [Management.Automation.Language.TryStatementAst] -and
-    @($n.Body.Statements | Where-Object {$_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$binaryVersion'}).Count -eq 1},$true)
+foreach($name in @('Test-HiveVersionOutput','Test-HiveBinaryVersion')){
+    $function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    Invoke-Expression $function.Extent.Text
+}
+$check=$ast.Find({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and
+    $n.Extent.Text.Contains('Test-HiveBinaryVersion') -and
+    $n.Extent.Text.Contains('signed binary version differs from requested release')},$true)
 if($null -eq $check){throw 'native version check missing'}
 $Version='0.14.0';$PackageVersion='0.14.0-test.2'
-foreach($case in @('valid','different-version','failed-command')) {
+$dot=' '+[char]0x00b7+' '
+$english='developer test build (released 2026-12-16)'
+$korean=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('6rCc67CcIOyLnO2XmO2MkCAo7Lac7IucIDIwMjYtMTItMTYp'))
+$json='{"schema_version":1,"code":"hive.version","data":{"product_version":"0.14.0","package_version":"0.14.0-test.N"}}'
+$cases=@(
+    @('english',$true,"AIgent Hive v0.14.0-test #2$dot$english",'','0'),
+    @('korean',$true,"AIgent Hive v0.14.0-test #2$dot$korean",'','0'),
+    @('korean-json',$true,"AIgent Hive v0.14.0-test #2$dot$korean",$json.Replace('test.N','test.2'),'0'),
+    @('different-version',$false,"AIgent Hive v0.14.0-test #21$dot$english",'','0'),
+    @('different-korean-version',$false,"AIgent Hive v0.14.0-test #21$dot$korean",'','0'),
+    @('different-json',$false,"AIgent Hive v0.14.0-test #2$dot$english",$json.Replace('test.N','test.21'),'0'),
+    @('failed-command',$false,"AIgent Hive v0.14.0-test #2$dot$english",'','3')
+)
+foreach($entry in $cases) {
+    $case,$valid,$env:HIVE_TEST_VERSION,$env:HIVE_TEST_JSON,$env:HIVE_TEST_EXIT=$entry
     [Console]::OutputEncoding=[Text.Encoding]::GetEncoding(437)
-    $previousOutputEncoding=[Console]::OutputEncoding
-    $env:HIVE_TEST_VERSION='AIgent Hive v0.14.0-test #2 '+[char]0x00b7+' developer test build (released 2026-10-30)'
-    $env:HIVE_TEST_EXIT='0'
-    if($case -eq 'different-version'){$env:HIVE_TEST_VERSION='AIgent Hive v0.13.1 (released 2026-10-21)'}
-    if($case -eq 'failed-command'){$env:HIVE_TEST_EXIT='3'}
     $accepted=$true
     try {Invoke-Expression $check.Extent.Text} catch {
         if($_.Exception.Message -ne 'signed binary version differs from requested release'){throw}
         $accepted=$false
     }
-    if($accepted -ne ($case -eq 'valid')){throw ('wrong version result: '+$case)}
+    if($accepted -ne $valid){throw ('wrong version result: '+$case)}
     if([Console]::OutputEncoding.CodePage -ne 437){throw 'caller encoding was not restored'}
 }
 Write-Output 'native UTF-8 version accepted; mismatch and exit failure refused; encoding restored'

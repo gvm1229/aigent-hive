@@ -19,6 +19,6 @@ class AigentHive < Formula
   end
 
   test do
-    assert_match "hive #{version}", shell_output("#{bin}/hive --version")
+    assert_match "\"package_version\":\"#{version}\"", shell_output("#{bin}/hive --version --output json")
   end
 end
