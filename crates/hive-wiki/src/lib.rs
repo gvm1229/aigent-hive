@@ -4664,6 +4664,45 @@ impl Drop for KnowledgeLock {
 }
 
 #[cfg(test)]
+mod writer_race {
+    use super::WikiError;
+
+    /// Eight threads call `take` at the same moment: one gets the lock, the others hear "busy".
+    pub(crate) fn assert_one_holder<T>(
+        round: usize,
+        take: impl Fn() -> Result<T, WikiError> + Sync,
+    ) {
+        const WRITERS: usize = 8;
+        let barrier = std::sync::Barrier::new(WRITERS);
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..WRITERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        let writer = take();
+                        // Nobody gives the lock back before everybody has tried.
+                        barrier.wait();
+                        writer.map(drop)
+                    })
+                })
+                .collect();
+            writers
+                .into_iter()
+                .map(|writer| writer.join().unwrap())
+                .collect()
+        });
+        let refused: Vec<_> = results.into_iter().filter_map(Result::err).collect();
+        assert_eq!(refused.len(), WRITERS - 1, "round {round}: {refused:?}");
+        for error in refused {
+            assert!(
+                matches!(&error, WikiError::Conflict(reason) if reason.ends_with("writer is busy")),
+                "round {round}: {error:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

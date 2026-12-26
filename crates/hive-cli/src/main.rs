@@ -59,6 +59,7 @@ mod sub_functions;
 mod summon;
 mod update;
 mod update_activation;
+mod update_advice;
 mod update_bridge;
 mod update_discovery;
 mod update_help;
@@ -2644,6 +2645,7 @@ fn doctor() -> Result<(), String> {
             "stalled_projects":stalled.iter().map(|project| serde_json::json!({
                 "path":project.root,"reason":project.stall.reason,
                 "files":project.stall.files})).collect::<Vec<_>>(),
+            "deleted_project_files":project_upgrade::deleted_files(&current_directory),
             "damaged_install_records":
                 user_install::record_recovery::damaged_report(&damaged),
             "left_out_notes":knowledge::left_out::report(&notes),

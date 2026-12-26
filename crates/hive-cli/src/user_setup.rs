@@ -36,6 +36,12 @@ mod progress_store;
 mod projection_journal;
 pub(crate) mod projection_recovery;
 mod setup_engine;
+
+/// Complete default answers, for tests outside this module.
+#[cfg(test)]
+pub(crate) fn default_answers() -> serde_json::Value {
+    setup_engine::default_answers(Some(InterfaceLanguage::En))
+}
 mod usage_preferences;
 pub(crate) use usage_preferences::{UsageMonitorPreferences, WrapUpReminder};
 
@@ -149,7 +155,7 @@ pub(crate) fn update_with_terminal<R: std::io::BufRead, W: std::io::Write>(
 #[allow(clippy::cast_possible_truncation)]
 pub(crate) const USER_SETUP_VERSION: u32 =
     hive_core::usage_name_migration::USER_SETUP_VERSION as u32;
-const USER_SETUP_RELATIVE: &str = ".hive/config/user-setup.yml";
+pub(crate) const USER_SETUP_RELATIVE: &str = ".hive/config/user-setup.yml";
 const USER_FEATURE_ANSWERS_RELATIVE: &str = ".hive/config/user-feature-answers.yml";
 const USER_PROJECTION_MANIFEST_RELATIVE: &str = ".hive/install/user-projection.json";
 const ACTIVE_SKILLS: &str = ".hive/config/user-active-skills.yml";

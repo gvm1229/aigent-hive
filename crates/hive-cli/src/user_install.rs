@@ -23,7 +23,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use claim_recovery::step;
 use hive_core::file_ops::publish_exclusive;
-use hive_core::held_lock::HeldLock;
+use hive_core::held_lock::{open_lock_file, HeldLock};
 use hive_core::host_requirements::{ceiling, install_range, minimum, Host, HostFeature, Surface};
 use hive_core::sha256_digest;
 use hive_projection::{
@@ -2988,15 +2988,7 @@ pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<HeldLock, Stri
     let (parent, name) = capability_parent(root, &relative, true)
         .map_err(|error| error.message().to_owned())?
         .ok_or("setup state lock parent is unavailable")?;
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .write(true)
-        .create(true)
-        .follow(FollowSymlinks::No);
-    let file = parent
-        .open_with(&name, &options)
-        .map_err(|_| "cannot open setup state lock")?;
+    let file = open_lock_file(&parent, &name).map_err(|_| "cannot open setup state lock")?;
     if !file
         .metadata()
         .map_err(|_| "cannot inspect setup state lock")?
@@ -3004,7 +2996,6 @@ pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<HeldLock, Stri
     {
         return Err("setup state lock is not a regular file".into());
     }
-    let file = file.into_std();
     HeldLock::try_exclusive(file).map_err(|_| "another setup state write is running".to_owned())
 }
 
