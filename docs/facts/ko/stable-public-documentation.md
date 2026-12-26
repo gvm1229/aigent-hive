@@ -9,7 +9,7 @@ summary: "일반 사용자 공개 문서는 현재 안정판만 안내하고 번
 tags: [documentation, release, stable]
 aliases: ["공개 안정판 문서"]
 sources:
-  - "repo:.github/workflows/release-publish.yml#sha256:b7190f3817be0ef49b686dc10bc48e072609691f0c4b6ec4b968452010187a60"
+  - "repo:.github/workflows/release-publish.yml#sha256:47f42c3f6ffa17deff78a646d1610a6a117622bf20a468e86860d59f23e8e431"
   - "repo:.github/workflows/release.yml#sha256:2ca38d9eac4b31b8d8f58ecac5db27700d7eb78f3d87c1375f4a45f9c07ac156"
   - "repo:README.md#sha256:1e9669bc1cddf0ebbe5d87072a24d7f571ad76701617f79de4b65e669a73c89a"
   - "repo:docs/public-stable-release.json#sha256:45913c2779432631e5873c9f9f221c76673fea90a878a05cb5fee827aaf46474"

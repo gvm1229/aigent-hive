@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/run.rs#sha256:eb324c98ed6d62ef7f1fe191ccf16032eeb5dc24da404ecc3c8e320e403ca11d"
   - "repo:crates/hive-core/src/run.rs#sha256:4e05150d763308cee74f08b96d03502c9a8daf589f7ea4b3bd5d8ec79bf9f133"
   - "repo:harness/project-bases/0.16.1/skills/verified-workflow/SKILL.md#sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6"
-  - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:3cc11ba23684e14256005df8a189fa8c4e02653c7678c8d7c45716eecf9a9fd5"
+  - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:b6e67ba72e8bd030fca1e480298bf906b426693fd80b6e70b45a8f7429c2333e"
 links: [agent-autonomous-continuation, consumer-session-coordination, v0-10-product-scope]
 reviewed_revision: "git:cd38b4c24b580a8ef800837a91f88e7a0301111c"
 status: active
