@@ -1993,7 +1993,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     };
     let model_waived = match choice.own_limit(bundle, &with_report) {
         Ok(waived) => waived,
-        Err(refusal) => return Ok(with_end(refusal, ended.as_ref())),
+        Err(refusal) => return Ok(with_end(*refusal, ended.as_ref())),
     };
     let spent = authorization
         .spend()
@@ -2346,7 +2346,7 @@ impl ModelChoice<'_> {
         &self,
         bundle: Option<&Value>,
         with_report: &dyn Fn(String) -> String,
-    ) -> Result<bool, SessionResult> {
+    ) -> Result<bool, Box<SessionResult>> {
         let Some(limit) = self.tight_limit(bundle) else {
             return Ok(false);
         };
@@ -2358,7 +2358,7 @@ impl ModelChoice<'_> {
         } else {
             "tight now"
         };
-        Err(refused(
+        Err(Box::new(refused(
             self.action,
             "hive.slot-model-limit",
             with_report(format!(
@@ -2370,7 +2370,7 @@ impl ModelChoice<'_> {
                 "defer the task or claim it for the next allowed tier's model. {}",
                 session_choice::next_step(self.host, self.session_id, limit.used_up, false)
             ),
-        ))
+        )))
     }
 }
 
@@ -2422,7 +2422,8 @@ fn changed_model_refusal(
             Some(report) => format!("{message}. {report}"),
             None => message,
         })
-        .err())
+        .err()
+        .map(|refusal| *refusal))
 }
 
 /// Check a ticket against the current generation and its reservation; `Err` is the refusal.
