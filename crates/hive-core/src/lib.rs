@@ -36,6 +36,7 @@ pub mod project_store;
 pub mod provider_bridge;
 #[cfg(test)]
 mod provider_bridge_docs;
+pub mod review_permit;
 pub mod role;
 pub mod roster;
 pub mod run;

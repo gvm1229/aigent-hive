@@ -785,3 +785,13 @@ fn run_set_auto(options: &Options, setting: &str) -> ActionResult {
         ),
     }
 }
+
+/// The whole answer of the Claude `PreToolUse` hook, for tests of the gates it asks.
+#[cfg(test)]
+pub(crate) fn hook_answer(
+    input: &serde_json::Value,
+    user_root: &std::path::Path,
+    now: u64,
+) -> serde_json::Value {
+    hook::decide(hook::Event::ClaudePreToolUse, input, user_root, now)
+}

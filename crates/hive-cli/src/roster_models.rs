@@ -22,7 +22,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 include!(concat!(env!("OUT_DIR"), "/model_table_trust_root.rs"));
 
-/// Only for the one review right before a stable release (OV170-312).
+/// Only for the one review right before a stable release (OV170-312). A tier 1 model also needs
+/// the permit the commanding session recorded for it (OV170-343).
 const PRE_STABLE_REVIEW: &str = "--pre-stable-review";
 
 pub(crate) const USAGE: &str = include_str!("roster_models/help.snap");
@@ -151,6 +152,8 @@ pub(crate) fn execute(
             "--role",
             "--difficulty",
             "--session-model",
+            "--review-permit",
+            "--product-version",
         ],
     )
     .map_err(|e| e.message().to_owned())?;
@@ -166,6 +169,15 @@ pub(crate) fn execute(
     if pre_stable_review && (role != Some("advisor") || session_model.is_none()) {
         return Err(format!(
             "{PRE_STABLE_REVIEW} needs --role advisor and --session-model"
+        ));
+    }
+    let review_permit = optional(&options, "--review-permit");
+    let product_version = optional(&options, "--product-version");
+    if review_permit.is_some() != product_version.is_some()
+        || (review_permit.is_some() && !pre_stable_review)
+    {
+        return Err(format!(
+            "--review-permit and --product-version go together, with {PRE_STABLE_REVIEW}"
         ));
     }
     let roster = Roster::load(Path::new(user), Path::new(target))?;
@@ -201,6 +213,22 @@ pub(crate) fn execute(
     let inherited_top_tier = session_model
         .filter(|_| role != Some("orchestrator") && !pre_stable_review)
         .and_then(|model| Some(top_tier_message(known.top_tier(host, model)?, model)));
+    // The flag alone opens nothing: only a permit lets the reviewer run on tier 1.
+    let unpermitted = session_model
+        .filter(|model| pre_stable_review && known.top_tier(host, model).is_some())
+        .and_then(|_| {
+            let seconds = u64::try_from(now).unwrap_or(0);
+            match review_permit.zip(product_version) {
+                Some((permit, version)) => crate::session::review_permit_problem(
+                    Path::new(target),
+                    version,
+                    permit,
+                    seconds,
+                )
+                .map(|problem| (problem.code(), problem.say(false))),
+                None => Some((PERMIT_REQUIRED_CODE, PERMIT_REQUIRED.to_owned())),
+            }
+        });
 
     let requests: Vec<(&str, Option<&str>)> = match role {
         Some(role) => vec![(role, difficulty)],
@@ -233,6 +261,13 @@ pub(crate) fn execute(
                 message: message.clone(),
             }),
             (answer, _) => answer,
+        };
+        let answer = match &unpermitted {
+            Some((code, message)) => Err(select::Refusal {
+                code,
+                message: message.clone(),
+            }),
+            None => answer,
         };
         match answer {
             Ok(answer) => answers.push(with_model_family(host, &answer)),
@@ -326,6 +361,8 @@ fn refresh_and_load(
 }
 
 const TOP_TIER_CODE: &str = "hive.model-inherit-top-tier";
+const PERMIT_REQUIRED_CODE: &str = "hive.review-permit-required";
+const PERMIT_REQUIRED: &str = "a tier 1 reviewer needs the permit the commanding session records with `hive session slot permit` after the user approved this one review; pass it with --review-permit and --product-version";
 
 /// Every model name Hive knows a tier for (OV170-335). The verified table in use decides. For a
 /// model it does not list, or without one, the last verified table and the names built into this
@@ -450,6 +487,14 @@ fn cached_tables(user_root: &Path, now: i64) -> Result<Tables, String> {
 #[allow(clippy::unnecessary_wraps)]
 fn cached_tables(_user_root: &Path, _now: i64) -> Result<Tables, String> {
     Ok((TEST_TABLE.with_borrow(Clone::clone), None))
+}
+
+/// One question answered from the built-in names, with nothing fetched.
+#[cfg(test)]
+pub(crate) fn ask_without_table(arguments: &[&str], now: i64) -> Result<(Value, u8), String> {
+    let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
+    let transport = HttpsTransport::new(Duration::ZERO);
+    execute(&arguments, None, &transport, now)
 }
 
 /// The host and model ID of every built-in model of `tier`.

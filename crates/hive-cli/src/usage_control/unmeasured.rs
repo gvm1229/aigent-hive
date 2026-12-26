@@ -191,6 +191,11 @@ fn calling_shell() -> Option<ClaudeShell> {
     })
 }
 
+/// The Claude Code session that runs this command, when its shell names one.
+pub(crate) fn calling_claude_session() -> Option<String> {
+    calling_shell()?.session
+}
+
 /// Whether the agent of this shell has the desktop app's `get_usage` tool, so a relay can be
 /// suggested to it.
 pub(crate) fn can_relay() -> bool {

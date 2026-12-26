@@ -268,6 +268,8 @@ fn help_snapshot_fits_eighty_columns_and_names_every_option() {
         "--difficulty",
         "--session-model",
         "--pre-stable-review",
+        "--review-permit",
+        "--product-version",
         "--refresh",
         "--output",
     ] {
