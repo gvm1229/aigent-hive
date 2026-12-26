@@ -61,6 +61,8 @@ pub(super) fn retire_disabled(root: &PinnedTarget) -> Result<bool, AdapterError>
     Ok(true)
 }
 pub(super) use runner::enable;
+#[cfg(test)]
+pub(super) use runner::tests::{activate_fixture, fixture};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
