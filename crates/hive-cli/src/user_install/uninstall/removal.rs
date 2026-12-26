@@ -398,13 +398,9 @@ fn resume_command(user_root: &Path, id: &str, helper: bool) -> Result<String, In
 /// The deferred step needs at most 30 seconds for the program to end, and then its deletion.
 const DEFERRED_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Names a program file that the step after a removal could not delete. The removal's receipt is
-/// the marker. A program that was installed again since is no leftover.
-pub(crate) fn unfinished_notice(user_root: &Path, ko: bool) -> Option<String> {
-    if user_root.join(".hive/install").exists() {
-        return None;
-    }
-    let newest = std::fs::read_dir(user_root.join(".hive/history/lifecycle"))
+/// The receipt of the last removal, and whether its deferred step may still run.
+fn newest_receipt(user_root: &Path) -> Option<(bool, PathBuf)> {
+    let (modified, file) = std::fs::read_dir(user_root.join(".hive/history/lifecycle"))
         .ok()?
         .flatten()
         .filter(|entry| {
@@ -418,7 +414,20 @@ pub(crate) fn unfinished_notice(user_root: &Path, ko: bool) -> Option<String> {
         .filter(|(metadata, _)| metadata.is_file() && metadata.len() <= LIMIT)
         .filter_map(|(metadata, path)| Some((metadata.modified().ok()?, path)))
         .max()?;
-    let receipt: Receipt = serde_json::from_slice(&std::fs::read(newest.1).ok()?).ok()?;
+    let running = modified
+        .elapsed()
+        .map_or(true, |elapsed| elapsed < DEFERRED_LIMIT);
+    Some((running, file))
+}
+
+/// Names a program file that the step after a removal could not delete. The removal's receipt is
+/// the marker. A program that was installed again since is no leftover.
+pub(crate) fn unfinished_notice(user_root: &Path, ko: bool) -> Option<String> {
+    if user_root.join(".hive/install").exists() {
+        return None;
+    }
+    let (running, file) = newest_receipt(user_root)?;
+    let receipt: Receipt = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     if receipt.phase != Phase::FilesRemoved || receipt.plan.core["owner"] == "unverified" {
         return None;
     }
@@ -426,10 +435,6 @@ pub(crate) fn unfinished_notice(user_root: &Path, ko: bool) -> Option<String> {
         .last_error
         .as_deref()
         .and_then(crate::update_help::displayable);
-    let running = newest
-        .0
-        .elapsed()
-        .map_or(true, |elapsed| elapsed < DEFERRED_LIMIT);
     if reason.is_none() && running {
         return None;
     }
