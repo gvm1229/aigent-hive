@@ -15,7 +15,7 @@ sources:
   - "repo:docs/archive/plans/korean-language-core-0.10.0.md#sha256:d84549268a83748e23da88c1e9c1d51163776e9511b258feb2b79c3318239e09"
   - "repo:harness/language-packs/im-not-ai/2.3.2/manifest.json#sha256:50e8bec5fb4c7a479f9e0800f262d49c3e01258ba3c7b9066aab65ba3f7ca34e"
   - "repo:harness/skills/humanize-kor/SKILL.md#sha256:9b3bab28585b5682de4c5b47f26603bd3c51ae6ab3b4915f615ec4663cbfc162"
-  - "repo:scripts/qualify-korean-public-test.py#sha256:3263e0ac4802da9f499937524b2159cf65e6f071f916cc1a611ce7cdede52224"
+  - "repo:scripts/qualify-korean-public-test.py#sha256:86b01fb9eaa23a3362b564f9e98616a2ab76495974f732287d325e15eacb0398"
 links: [language-consistency, public-skill-identity, v0-10-product-scope]
 reviewed_revision: "git:1b691561aa96be60b3ca6c3af7ebe0997f42226f"
 status: active
