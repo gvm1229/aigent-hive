@@ -1258,7 +1258,7 @@ class Phase4Contracts(unittest.TestCase):
             self.target,
             self.checkpoint_request(
                 continuation={
-                    "session_binding_digest": digest_bytes(bsession_uuid("active-session")),
+                    "session_binding_digest": digest_bytes(session_uuid("active-session").encode()),
                     "max_retry_attempts": 3,
                     "attempts_used": 3,
                     "cancel_requested": False,
@@ -1361,7 +1361,7 @@ class Phase4Contracts(unittest.TestCase):
             self.target,
             self.checkpoint_request(
                 continuation={
-                    "session_binding_digest": digest_bytes(bsession_uuid("active-session")),
+                    "session_binding_digest": digest_bytes(session_uuid("active-session").encode()),
                     "max_retry_attempts": 3,
                     "attempts_used": 1,
                     "cancel_requested": False,
@@ -1417,7 +1417,7 @@ class Phase4Contracts(unittest.TestCase):
                 expected_revision=1,
                 updated_at="2026-07-24T00:01:00Z",
                 continuation={
-                    "session_binding_digest": digest_bytes(bsession_uuid("active-session")),
+                    "session_binding_digest": digest_bytes(session_uuid("active-session").encode()),
                     "max_retry_attempts": 3,
                     "attempts_used": 1,
                     "cancel_requested": True,
@@ -1689,7 +1689,7 @@ class Phase4Contracts(unittest.TestCase):
             if case == "symlink" and os.name == "nt":
                 continue
             with self.subTest(case=case):
-                session_id = f"claude-integrity-{case}"
+                session_id = session_uuid(f"claude-integrity-{case}")
                 target = self.fresh_target(f"claude-integrity-{case}")
                 self.set_installed_host(target, "claude")
                 self.ensure_handoff(target)

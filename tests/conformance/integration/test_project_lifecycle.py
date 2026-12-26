@@ -1317,7 +1317,7 @@ else:
         )
         self.assertEqual(begun.returncode, 0, begun.stderr)
         self.assertEqual(begun_result["code"], "hive.session-begun")
-        manifest = target / ".hive/runtime/active-sessions/codex-primary.md"
+        manifest = target / f".hive/runtime/active-sessions/codex-{session_uuid('primary')}.md"
         self.assertTrue(manifest.is_file())
         self.assertIn("src", manifest.read_text(encoding="utf-8"))
 
@@ -1340,7 +1340,7 @@ else:
             blocked_result["code"], "hive.session-coordination-blocked"
         )
         self.assertFalse(
-            (target / ".hive/runtime/active-sessions/claude-secondary.md").exists()
+            (target / f".hive/runtime/active-sessions/claude-{session_uuid('secondary')}.md").exists()
         )
 
         clear, clear_result = self.invoke(
@@ -1408,7 +1408,7 @@ else:
         self.assertEqual(stale.returncode, 0, stale.stderr)
         self.assertEqual(stale_result["code"], "hive.session-begun")
         stale_manifest = (
-            target / ".hive/runtime/active-sessions/antigravity-interrupted.md"
+            target / f".hive/runtime/active-sessions/antigravity-{session_uuid('interrupted')}.md"
         )
         self.assertTrue(stale_manifest.exists())
         recovered, recovered_result = self.invoke(
