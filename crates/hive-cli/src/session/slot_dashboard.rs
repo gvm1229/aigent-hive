@@ -14,7 +14,6 @@ use crate::discord::dashboard::{
 };
 use crate::discord::{DiscordCategory, BOT_TOKEN_ENV};
 use crate::user_setup::{DiscordDashboardSwitch, InterfaceLanguage};
-use hive_core::slot_ledger::TaskSize;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -49,6 +48,7 @@ pub(super) fn settings(user_root: Option<&Path>) -> (Settings, bool) {
         Settings {
             discord_enabled: discord.enabled,
             dashboard_on: discord.dashboard == Some(DiscordDashboardSwitch::On),
+            // Its own channel, else loop, decision, mediation, else the default (OV170-373).
             channel_id: discord
                 .channel_for(DiscordCategory::Orchestrator)
                 .map(str::to_owned),
@@ -121,14 +121,13 @@ fn rows(record: &Record<'_>, korean: bool) -> Vec<SlotRow> {
                 task_id: task.task_id.clone(),
                 state: task.state.as_str().to_owned(),
                 model: task.model.clone(),
-                size: task.size.map(TaskSize::as_str).map(str::to_owned),
                 elapsed_seconds: record.now.saturating_sub(task.claimed_at_unix_seconds),
-                context: context["display"][language]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
+                // The first line is the session's; the subagent line is never a measurement.
+                context: context["display"][language][0]
+                    .as_str()
+                    .filter(|_| context["session"]["status"] == "measured")
                     .map(str::to_owned)
+                    .into_iter()
                     .collect(),
             })
         })
@@ -216,8 +215,11 @@ pub(super) fn after_slot_command_with<B, M>(
             .main
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-        generation: command_generation,
         capacity,
+        overclock: answer
+            .data
+            .as_ref()
+            .is_some_and(|data| data["overclock"]["state"] == "on"),
         slots: entries,
         korean,
     };

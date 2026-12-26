@@ -109,22 +109,22 @@ pub(crate) fn request_content(timeout: Duration, korean: bool) -> String {
     let wait = seconds_text(timeout, korean);
     if korean {
         format!(
-            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n이 메시지의 ✅ 반응을 누르면 Hive 결정 질문(자율 루프)에 답하는 사람으로 등록됩니다.\n처음 누른 한 사람만 등록합니다. 제한 시간: {wait}"
+            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문(자율 루프)에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  {wait}"
         )
     } else {
         format!(
-            "🙋 **Aigent Hive decision answerer registration**\nPress ✅ on this message to register as the person who answers Hive decision questions (autonomous loops).\nOnly the first person to press it is registered. Time limit: {wait}"
+            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions (autonomous loops)\n\n👤 Only the first person to press it is registered\n⏳ Time limit  {wait}"
         )
     }
 }
 
-/// The short line the message becomes after the registration ends.
+/// The short text the message becomes after the registration ends.
 pub(crate) fn result_content(user_id: Option<&str>, korean: bool) -> String {
     match (user_id, korean) {
-        (Some(id), true) => format!("✅ 등록 완료: <@{id}> (사용자 ID {id})"),
-        (Some(id), false) => format!("✅ Registered: <@{id}> (user ID {id})"),
-        (None, true) => "⌛ 제한 시간 안에 반응이 없어 등록하지 않았습니다. `hive discord register`로 다시 시도할 수 있습니다.".into(),
-        (None, false) => "⌛ Nobody pressed ✅ in time, so nobody was registered. Try again with `hive discord register`.".into(),
+        (Some(id), true) => format!("✅ **등록 완료**\n\n👤 <@{id}>\n🆔 사용자 ID  {id}"),
+        (Some(id), false) => format!("✅ **Registered**\n\n👤 <@{id}>\n🆔 User ID  {id}"),
+        (None, true) => "⌛ **등록하지 않음**\n\n💤 제한 시간 안에 반응 없음\n🔁 다시 시도  `hive discord register`".into(),
+        (None, false) => "⌛ **Nobody was registered**\n\n💤 Nobody pressed ✅ in time\n🔁 Try again  `hive discord register`".into(),
     }
 }
 
@@ -356,7 +356,21 @@ pub(crate) mod tests {
             assert!(text.contains("HIVE_DISCORD_BOT_TOKEN"), "{text}");
             assert!(!text.contains("Bot "), "{text}");
         }
-        assert!(request_content(Duration::from_secs(120), true).contains("✅"));
-        assert!(request_content(Duration::from_secs(120), false).contains("120 seconds"));
+        assert_eq!(
+            request_content(Duration::from_secs(120), true),
+            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문(자율 루프)에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  120초"
+        );
+        assert_eq!(
+            request_content(Duration::from_secs(120), false),
+            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions (autonomous loops)\n\n👤 Only the first person to press it is registered\n⏳ Time limit  120 seconds"
+        );
+        assert_eq!(
+            result_content(Some("1"), true),
+            "✅ **등록 완료**\n\n👤 <@1>\n🆔 사용자 ID  1"
+        );
+        assert_eq!(
+            result_content(None, true),
+            "⌛ **등록하지 않음**\n\n💤 제한 시간 안에 반응 없음\n🔁 다시 시도  `hive discord register`"
+        );
     }
 }

@@ -384,7 +384,7 @@ fn decide_withdraw_expiry_and_tampering_close_the_decision() {
     );
     assert_eq!(withdrawn["code"], "hive.decision-withdrawn", "{withdrawn}");
     assert_eq!(withdrawn["data"]["decision"]["state"], "withdrawn");
-    assert!(fake.sent[1].contains("요청 역할이 결정 요청을 철회했습니다."));
+    assert!(fake.sent[1].contains("🏁 요청 역할이 결정 요청을 철회함"));
     let digest = f.stored(&id).request_digest;
     let late = f.run(
         &[
@@ -553,7 +553,7 @@ fn decide_completion_api_announces_each_event_once() {
     );
     assert_eq!(second["attempted_now"], false);
     assert_eq!(fake.sent.len(), 1);
-    assert!(fake.sent[0].contains("메시지 처리 결과와 확인증이 기록되었습니다."));
+    assert!(fake.sent[0].contains("🏁 메시지 처리 결과와 확인증이 기록됨"));
     // The production entry point with Discord unconfigured records a skip, never a send.
     let skipped = notify_completion(
         &target,

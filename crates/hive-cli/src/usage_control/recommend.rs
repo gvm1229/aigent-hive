@@ -41,8 +41,31 @@ impl Recommendation {
         }
     }
 
-    /// The notice for a message that names the reset time on its own line.
-    pub(crate) fn without_reset(&self) -> String {
+    /// The two short lines of a Discord notice, whose other lines hold the numbers (OV170-373).
+    pub(crate) const fn short(&self) -> crate::usage_notice::Advice {
+        let hint = match (self.state, self.korean) {
+            (AutoState::LargeNow, true) => "지금 큰 작업 추천",
+            (AutoState::LargeNow, false) => "Good time for large work",
+            (AutoState::Normal, true) => "평소대로 작업 추천",
+            (AutoState::Normal, false) => "Work as usual",
+            (AutoState::SmallOnly, true) => "작은 작업부터 추천",
+            (AutoState::SmallOnly, false) => "Start with small work",
+            (AutoState::DeferLarge, true) => "큰 작업은 미루고 작은 작업만 추천",
+            (AutoState::DeferLarge, false) => "Put off large work, do only small work",
+            (AutoState::WaitReset, true) => "급하지 않은 작업은 초기화 뒤에 추천",
+            (AutoState::WaitReset, false) => "Leave work that is not urgent until the reset",
+        };
+        let goes_on = match (self.exhausted, self.korean) {
+            (false, true) => "시키신 일은 계속 진행",
+            (false, false) => "Work you asked for goes on",
+            (true, true) => "Hive는 시키신 일을 멈추지 않음, 앱이 멈출 수 있음",
+            (true, false) => "Hive does not stop work you asked for, but the app may",
+        };
+        crate::usage_notice::Advice { hint, goes_on }
+    }
+
+    /// The advice without a reset time.
+    fn without_reset(&self) -> String {
         let goes_on = self.goes_on();
         if self.korean {
             return format!("{} {goes_on}", self.advice);
@@ -62,8 +85,11 @@ impl Recommendation {
 }
 
 /// The judgment to advise on and the limit that decided it. A limit at the user's line is never
-/// answered with "large work now", whatever its pace.
-fn deciding(decision: &AutoDecision) -> Option<(AutoState, &WindowEvaluation)> {
+/// answered with "large work now", whatever its pace. `five_hour_line` is the user's 5-hour line.
+fn deciding(
+    decision: &AutoDecision,
+    five_hour_line: Option<u8>,
+) -> Option<(AutoState, &WindowEvaluation)> {
     let lowest = |wanted: &dyn Fn(&WindowEvaluation) -> bool| {
         decision
             .windows
@@ -78,7 +104,21 @@ fn deciding(decision: &AutoDecision) -> Option<(AutoState, &WindowEvaluation)> {
             return Some((AutoState::WaitReset, named(window)?))
         }
         Some(AutoBlock::WeeklyFloor { window, .. }) => {
-            return Some((AutoState::DeferLarge, named(window)?))
+            let long = named(window)?;
+            // Both limits are at the user's lines and the long one still has room for large work:
+            // the tighter limit speaks (OV170-373).
+            let tighter = lowest(&|window| window.cadence == Cadence::Short).filter(|short| {
+                long.left >= large
+                    && short.left < long.left
+                    && five_hour_line.is_some_and(|line| short.left * 100.0 <= f64::from(line))
+                    && matches!(
+                        decision.state,
+                        AutoState::LargeNow | AutoState::Normal | AutoState::SmallOnly
+                    )
+            });
+            return Some(tighter.map_or((AutoState::DeferLarge, long), |short| {
+                (AutoState::SmallOnly, short)
+            }));
         }
         Some(AutoBlock::Threshold { window, .. })
             if matches!(decision.state, AutoState::LargeNow | AutoState::Normal) =>
@@ -143,8 +183,13 @@ fn after(seconds: u64, korean: bool) -> String {
 
 /// The advice for one judgment. `None` when the limit that decided it has no known reset time
 /// and no measured line was reached: its pace is then a guess.
-pub(crate) fn recommend(decision: &AutoDecision, now: u64, korean: bool) -> Option<Recommendation> {
-    let (state, window) = deciding(decision)?;
+pub(crate) fn recommend(
+    decision: &AutoDecision,
+    five_hour_line: Option<u8>,
+    now: u64,
+    korean: bool,
+) -> Option<Recommendation> {
+    let (state, window) = deciding(decision, five_hour_line)?;
     let known_reset = window.resets_at_unix_seconds < UNKNOWN_RESET_UNIX_SECONDS.unsigned_abs();
     if !known_reset && decision.block.is_none() {
         return None;
@@ -224,6 +269,7 @@ pub(crate) fn recommend_reading(
     let required = required_windows(tool.as_str(), view.five_hour_limit);
     recommend(
         &judge_measured(&view, &windows, &required, now).ok()?,
+        view.five_hour_threshold,
         now,
         korean,
     )

@@ -261,7 +261,7 @@ check in order.
   answerer"): the bot posts one message in the decision channel, and the first person who presses
   the check-mark reaction is saved. The found ID is always shown so the user can check it is theirs.
 - Message separator: every Hive Discord message now starts with one heavy line
-  (`━━━━━━━━━━━━━━━━━━━━━━━━`) so consecutive messages are easy to tell apart. Nothing to do.
+  (`━━━━━━━━━━━━━━━━`) so consecutive messages are easy to tell apart. Nothing to do.
 - No-reply choice and waiting time (OV170-075): two new optional user keys.
   `usage_monitor.discord.no_reply_mode` is `auto`, `manual` or `independent` (absent means
   `auto`), and `usage_monitor.discord.decision_wait_seconds` is 60 to 86400 (absent means 1800).

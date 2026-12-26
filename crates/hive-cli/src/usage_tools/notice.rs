@@ -15,7 +15,7 @@ use super::reading::{
 };
 use super::{effective_limits, korean, load_config, Crossing, EffectiveLimits, TOOLS};
 use crate::discord::NotificationOutcome;
-use crate::usage_notice::{self as text, Low};
+use crate::usage_notice::{self as text, Advice, Shown};
 use crate::user_setup::{SelectedHost, UserSetupConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -220,14 +220,16 @@ fn passed(entry: &mut ToolNoticeState, now: u64) -> Vec<&'static str> {
     done
 }
 
-/// The messages for `news`: a reset first, then a reached floor that ends with `advice`.
+/// The messages for `news`: a reset first, then a reached floor that ends with `advice`. A floor
+/// notice shows every measured limit of the tool, not only the one that just crossed (OV170-373).
 pub(super) fn messages(
     tool: SelectedHost,
     news: &News,
+    floors: &EffectiveLimits,
     value: &ToolReading,
     now: u64,
     korean: bool,
-    advice: Option<&str>,
+    advice: Option<Advice>,
 ) -> Vec<String> {
     let host = tool.as_str();
     let mut texts = Vec::new();
@@ -240,17 +242,22 @@ pub(super) fn messages(
         texts.push(text::reset(host, &limits, korean));
     }
     if !news.low.is_empty() {
-        let limits = news
-            .low
-            .iter()
-            .map(|low| Low {
-                window: low.limit.as_str(),
-                remaining_percent: low.remaining_percent,
-                floor: low.floor,
-                resets_at: value
-                    .limit(low.limit)
-                    .map(|limit| limit.resets_at_unix_seconds)
-                    .filter(|at| *at != 0),
+        let limits = Limit::ALL
+            .into_iter()
+            .filter_map(|limit| {
+                let current = value.limit(limit)?;
+                let resets_at =
+                    Some(current.resets_at_unix_seconds).filter(|resets_at| *resets_at != 0);
+                // A value from a period that already ended says nothing about now.
+                if resets_at.is_some_and(|at| at <= now) {
+                    return None;
+                }
+                Some(Shown {
+                    window: limit.as_str(),
+                    remaining_percent: current.remaining_percent,
+                    floor: floors.floor(limit),
+                    resets_at,
+                })
             })
             .collect::<Vec<_>>();
         texts.push(text::floor(
@@ -402,8 +409,8 @@ where
         now,
         korean,
     )
-    .map(|advice| advice.without_reset());
-    let texts = messages(tool, &news, stored, now, korean, advice.as_deref());
+    .map(|advice| advice.short());
+    let texts = messages(tool, &news, &floors, stored, now, korean, advice);
     post(config, user_root, tool, &texts, send)
 }
 

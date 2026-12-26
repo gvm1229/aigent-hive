@@ -430,7 +430,9 @@ pub(super) fn attach(
         let current = snapshot.is_some_and(|snapshot| {
             now.saturating_sub(snapshot.measured_at) <= STALE_AFTER_SECONDS
         });
-        if let Some(advice) = recommend(decision, now, korean).filter(|_| current && view.advice) {
+        if let Some(advice) = recommend(decision, view.five_hour_threshold, now, korean)
+            .filter(|_| current && view.advice)
+        {
             let line = advice.line();
             data["auto_notice"] = json!(line);
             if code == "hive.usage-allowed" {

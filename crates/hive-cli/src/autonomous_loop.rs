@@ -828,55 +828,88 @@ fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String 
         .iter()
         .any(|host| host == hive_core::autonomous_loop::UNMEASURED_HOST);
     let reset_wait = pause.reason == PauseReason::AutoWaitReset;
-    let mut lines = vec![match (reset_wait, korean) {
-        (true, true) => format!(
-            "⏸️ **자율 루프 `{loop_id}` 대기: 5시간 한도가 부족해 초기화 뒤 이어감**"
+    let (title, reason) = match (reset_wait, korean) {
+        (true, true) => ("⏸️ **자율 루프 대기**", "5시간 한도가 부족함"),
+        (true, false) => ("⏸️ **Autonomous loop waiting**", "The 5-hour limit is low"),
+        (false, true) => (
+            "⏸️ **자율 루프 일시 정지**",
+            "남은 사용량이 설정한 하한에 닿음",
         ),
-        (true, false) => format!(
-            "⏸️ **Autonomous loop `{loop_id}` waiting: the 5-hour limit is low, so it continues after the reset**"
+        (false, false) => (
+            "⏸️ **Autonomous loop paused**",
+            "Remaining usage reached the floor",
         ),
-        (false, true) => {
-            format!("⏸️ **자율 루프 `{loop_id}` 일시 정지: 남은 사용량이 설정한 하한에 닿음**")
-        }
-        (false, false) => format!(
-            "⏸️ **Autonomous loop `{loop_id}` paused: remaining usage reached the floor**"
-        ),
-    }];
+    };
+    let mut facts = vec![loop_line(loop_id, korean), format!("💬 {reason}")];
     if let Some(floor) = pause.binding_floor {
-        lines.push(floor_label(floor.kind, floor.percent, korean));
+        facts.push(format!(
+            "🎯 {}",
+            floor_label(floor.kind, floor.percent, korean)
+        ));
     }
-    if let Some(at) = pause.resume_not_before {
-        lines.push(if korean {
-            "사용량 초기화 예정 시각".to_owned()
-        } else {
-            "Usage resets at".to_owned()
-        });
-        lines.push(format!("# ⏰ <t:{at}:F>"));
-        lines.push(format!("({})", crate::discord::utc_time(at)));
-    } else if !manual {
+    let reset = if let Some(at) = pause.resume_not_before {
+        vec![
+            if korean {
+                "🔄 사용량 초기화 예정 시각"
+            } else {
+                "🔄 Usage resets at"
+            }
+            .to_owned(),
+            format!("# ⏰ <t:{at}:F>"),
+            format!("({})", crate::discord::utc_time(at)),
+        ]
+    } else if manual {
+        Vec::new()
+    } else {
         // A measured limit without a reported reset time (OV170-177).
-        lines.push(if korean {
-            "사용량 초기화 시각 미상".to_owned()
+        vec![if korean {
+            "🔄 사용량 초기화 시각 미상"
         } else {
-            "Usage reset time unknown".to_owned()
-        });
-    }
-    lines.push(match (manual, korean) {
-        (false, true) => "초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동으로 재개하고 다시 알려 드립니다.".to_owned(),
-        (false, false) => "After the reset, once fresh readings have room, the official `/loop` or scheduled task resumes it and you get another notice.".to_owned(),
-        (true, true) => "멈춘 한도를 Hive가 재지 못해 자동 재개하지 않습니다. 사용량이 회복되면 AI 에이전트 세션에서 직접 재개해 주세요.".to_owned(),
-        (true, false) => "Hive cannot measure the limit that stopped it, so it will not resume by itself. Once usage recovers, resume it in the AI agent session.".to_owned(),
-    });
-    lines.join("\n")
+            "🔄 Usage reset time unknown"
+        }
+        .to_owned()]
+    };
+    let next: [&str; 2] = match (manual, korean) {
+        (false, true) => [
+            "▶️ 초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동 재개",
+            "🔔 재개하면 다시 알림",
+        ],
+        (false, false) => [
+            "▶️ After the reset, once fresh readings have room, the official `/loop` or scheduled task resumes it",
+            "🔔 You get another notice then",
+        ],
+        (true, true) => [
+            "🔍 멈춘 한도를 Hive가 재지 못해 자동 재개 없음",
+            "👉 사용량이 회복되면 AI 에이전트 세션에서 직접 재개",
+        ],
+        (true, false) => [
+            "🔍 Hive cannot measure the limit that stopped it, so it will not resume by itself",
+            "👉 Once usage recovers, resume it in the AI agent session",
+        ],
+    };
+    crate::usage_notice::groups(&[
+        vec![title.to_owned()],
+        facts,
+        reset,
+        next.map(str::to_owned).to_vec(),
+    ])
+}
+
+fn loop_line(loop_id: &str, korean: bool) -> String {
+    format!("🔁 {}  `{loop_id}`", if korean { "루프" } else { "Loop" })
 }
 
 /// The resume notice: the reset arrived and the loop runs again (OV170-111).
 fn resume_notice_text(loop_id: &str, korean: bool) -> String {
-    if korean {
-        format!("🎉 **자율 루프 `{loop_id}` 재개**\n사용량이 초기화되어 다시 실행합니다.")
+    let (title, line) = if korean {
+        ("🎉 **자율 루프 재개**", "✅ 사용량이 초기화되어 다시 실행")
     } else {
-        format!("🎉 **Autonomous loop `{loop_id}` resumed**\nUsage reset, so the loop runs again.")
-    }
+        (
+            "🎉 **Autonomous loop resumed**",
+            "✅ Usage reset, so the loop runs again",
+        )
+    };
+    format!("{title}\n\n{}\n{line}", loop_line(loop_id, korean))
 }
 
 #[cfg(not(test))]
@@ -905,15 +938,15 @@ fn send_notice(
 /// The floor's name in the reader's language (design "한도 길이와 세 가지 하한").
 fn floor_label(kind: FloorKind, percent: u8, korean: bool) -> String {
     match (kind, korean) {
-        (FloorKind::LoopBudget, true) => format!("걸린 하한: 루프 예산 하한 {percent}%"),
-        (FloorKind::LoopBudget, false) => format!("Floor met: the loop budget's {percent}% floor"),
-        (FloorKind::WeeklyFloor, true) => format!("걸린 하한: 자동 조절 주간 하한 {percent}%"),
+        (FloorKind::LoopBudget, true) => format!("걸린 하한  루프 예산 하한 {percent}%"),
+        (FloorKind::LoopBudget, false) => format!("Floor met  the loop budget's {percent}% floor"),
+        (FloorKind::WeeklyFloor, true) => format!("걸린 하한  자동 조절 주간 하한 {percent}%"),
         (FloorKind::WeeklyFloor, false) => {
-            format!("Floor met: the auto weekly floor of {percent}%")
+            format!("Floor met  the auto weekly floor of {percent}%")
         }
-        (FloorKind::ProjectThreshold, true) => format!("걸린 하한: 프로젝트 기준 {percent}%"),
+        (FloorKind::ProjectThreshold, true) => format!("걸린 하한  프로젝트 기준 {percent}%"),
         (FloorKind::ProjectThreshold, false) => {
-            format!("Floor met: the project threshold of {percent}%")
+            format!("Floor met  the project threshold of {percent}%")
         }
     }
 }
@@ -1673,6 +1706,22 @@ mod review_fix_tests {
             let resumed = resume_notice_text("site", korean);
             assert!(resumed.starts_with("🎉 **"), "{resumed}");
         }
+        assert_eq!(
+            pause_notice_text("site", &timed, true),
+            "⏸️ **자율 루프 일시 정지**\n\n🔁 루프  `site`\n💬 남은 사용량이 설정한 하한에 닿음\n\n🔄 사용량 초기화 예정 시각\n# ⏰ <t:1765000000:F>\n(2025-12-06 05:46:40 UTC)\n\n▶️ 초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동 재개\n🔔 재개하면 다시 알림"
+        );
+        assert_eq!(
+            pause_notice_text("site", &timed, false),
+            "⏸️ **Autonomous loop paused**\n\n🔁 Loop  `site`\n💬 Remaining usage reached the floor\n\n🔄 Usage resets at\n# ⏰ <t:1765000000:F>\n(2025-12-06 05:46:40 UTC)\n\n▶️ After the reset, once fresh readings have room, the official `/loop` or scheduled task resumes it\n🔔 You get another notice then"
+        );
+        assert_eq!(
+            resume_notice_text("site", true),
+            "🎉 **자율 루프 재개**\n\n🔁 루프  `site`\n✅ 사용량이 초기화되어 다시 실행"
+        );
+        assert_eq!(
+            resume_notice_text("site", false),
+            "🎉 **Autonomous loop resumed**\n\n🔁 Loop  `site`\n✅ Usage reset, so the loop runs again"
+        );
         // Without a reset time the notice keeps the plain form: no heading line.
         let untimed = UsagePause {
             paused_at: 10,
@@ -1694,7 +1743,8 @@ mod review_fix_tests {
         };
         let text = pause_notice_text("site", &unknown_reset, true);
         assert!(
-            text.lines().any(|line| line == "사용량 초기화 시각 미상"),
+            text.lines()
+                .any(|line| line == "🔄 사용량 초기화 시각 미상"),
             "{text}"
         );
         assert!(!text.lines().any(|line| line.starts_with('#')), "{text}");

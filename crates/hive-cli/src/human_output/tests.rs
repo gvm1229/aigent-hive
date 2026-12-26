@@ -53,6 +53,18 @@ fn internal_component_tags_stay_out_of_human_text_but_remain_in_the_receipt() {
     );
 }
 
+/// OV170-373: a setup preview says once where the slot dashboard would go.
+#[test]
+fn a_setup_preview_names_the_dashboard_channel_once() {
+    let note = "자리 현황판은 기본 채널 100000000000000001에 표시";
+    let value = json!({"action":"SetupHiveUser","status":"success","exit_code":0,
+        "code":"hive.user-setup-dry-run-complete","message":"user setup dry run completed",
+        "changed_paths":[],"data":{"discord_dashboard":{"channel_id":"100000000000000001",
+            "source":"default","uses_default_channel":true,"note":note}}});
+    let screen = render(&value, InterfaceLanguage::Ko, "setup");
+    assert_eq!(screen.matches(note).count(), 1, "{screen}");
+}
+
 #[test]
 fn threshold_shows_before_after_direction_and_recheck_without_changing_receipt() {
     for (before, after, verb) in [(30, 10, "lowered"), (10, 40, "raised"), (10, 10, "already")] {
