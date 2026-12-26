@@ -272,7 +272,7 @@ fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
         crate::project_upgrade::unfold_project_settings(target.requested_path())
             .map_err(map_update_error)?;
     }
-    let outcome = execute_update_in(
+    let updated = execute_update_in(
         target.target_dir(),
         &UpdateRequest {
             target: target.requested_path(),
@@ -282,8 +282,19 @@ fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
             exact_major_target,
             major_approval: major_approval.as_ref(),
         },
-    )
-    .map_err(map_update_error)?;
+    );
+    // A failed update put its files back: put the settings back too, or the project looks like a
+    // stopped upgrade. With its journal left, recovery needs the old files as they are.
+    if updated.is_err()
+        && mode == UpdateMode::Apply
+        && !target
+            .requested_path()
+            .join(".hive/runtime/update-journal.json")
+            .exists()
+    {
+        let _ = crate::project_upgrade::record_project_settings(target.requested_path());
+    }
+    let outcome = updated.map_err(map_update_error)?;
     let (code, message, changed_paths) = match mode {
         UpdateMode::DryRun => (
             "hive.update-dry-run-complete",

@@ -33,6 +33,7 @@ const FORMATTER_IGNORE_PATH: &str = ".prettierignore";
 const FORMATTER_MARKER_START: &str = "# AIGENT-HIVE:FORMAT:START";
 const FORMATTER_MARKER_END: &str = "# AIGENT-HIVE:FORMAT:END";
 const JOURNAL_PATH: &str = ".hive/runtime/project-upgrade-journal.json";
+const UPDATE_JOURNAL_PATH: &str = ".hive/runtime/update-journal.json";
 const LEGACY_DERIVED_INDEX_PATHS: [&str; 4] = [
     ".hive/index/hive.sqlite3",
     ".hive/index/hive.sqlite3-wal",
@@ -249,7 +250,14 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 .map_err(|error| UpdateError::Input(error.to_string()))?;
             let target_dir = open_target_capability(&target)?;
             ensure_pinned_consumer_target(&target_dir)?;
-            recover(&target_dir)
+            let recovered = recover(&target_dir)?;
+            // The stopped upgrade had moved the stored settings out; nothing else is left open.
+            if read_physical_bounded(&target_dir, Path::new(sync::PROJECT_TOML), store::MAX_SETTINGS_BYTES)?
+                .is_some()
+            {
+                record_settings(&target_dir)?;
+            }
+            Ok(recovered)
         }
         CommandMode::Scan | CommandMode::DryRun | CommandMode::Validate | CommandMode::Apply => {
             ensure_consumer_target(&target)
@@ -262,6 +270,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 return Err(UpdateError::RecoveryRequired(
                     "project upgrade journal requires explicit --recover".to_owned(),
                 ));
+            }
+            if let Some(ledger) = read_base_ledger(&target_dir, None)? {
+                ensure_not_left_unfolded(&target_dir, &ledger)?;
             }
             // Without a user folder nobody looked for a plugin; with one, no verified plugin means
             // that this machine has none to rely on.
@@ -571,6 +582,9 @@ fn prepare_candidate(
 ) -> Result<UpgradePlan, UpdateError> {
     let reconfiguration = incoming.is_some();
     let base = read_base_ledger(target, None)?;
+    // OV170-350: a stopped upgrade can leave the installed record ahead of the other records, which
+    // then do not match it. Setup moves the settings out itself before it plans.
+    let unfinished = !reconfiguration && left_unfolded(target);
     let candidate = project_upgrade_candidate_in(target).map_err(render_error)?;
     // OV170-100: a base a pre-release development build of this product wrote (no package
     // recorded) is no authenticated merge base, and its inventory may differ from this binary.
@@ -596,7 +610,7 @@ fn prepare_candidate(
     // name the release that wrote the project: the harness record is the source then.
     let source_version = match base.as_ref() {
         None => "legacy-unbased".to_owned(),
-        Some(_) if untrusted_base => candidate.source_version.clone(),
+        Some(_) if untrusted_base || unfinished => candidate.source_version.clone(),
         Some(ledger) => ledger.product_version.clone(),
     };
     if base.is_some() && candidate.source_version != source_version {
@@ -621,7 +635,7 @@ fn prepare_candidate(
     let previous_plugin_skills = match base.as_ref() {
         // OV170-100: a provider record of a development build, or of an earlier test package,
         // that does not match its base proves nothing: no Skill counts as plugin-covered.
-        Some(ledger) if local_bytes_win => hive_render::skill_delivery::covered(
+        Some(ledger) if local_bytes_win || unfinished => hive_render::skill_delivery::covered(
             provider_bytes.as_deref(),
             &provider_base,
             &ledger.product_version,
@@ -638,17 +652,18 @@ fn prepare_candidate(
     let plugin = match plugin {
         // OV170-352: a check that found no plugin restores the shared copies of a compact project.
         Some(checked) => checked,
-        None if previous_plugin_skills.is_empty() => {
-            recorded_plugin = hive_render::skill_delivery::VerifiedPlugins::default();
-            &recorded_plugin
-        }
+        // OV170-350: a repair or rebuild left a base the record does not match; the project then
+        // keeps the recorded choice only while it holds no copy of those Skills.
         None => {
-            recorded_plugin = recorded_plugin_delivery(
-                target,
-                provider_bytes.as_deref(),
-                &previous_plugin_skills,
-                &candidate.files,
-            )?;
+            recorded_plugin = match RecordedDelivery::read(target, provider_bytes.as_deref())? {
+                Some(delivery)
+                    if (!previous_plugin_skills.is_empty() && !unfinished)
+                        || !delivery.has_copies(target, candidate.files.keys())? =>
+                {
+                    delivery.plugin(&candidate.files)
+                }
+                _ => hive_render::skill_delivery::VerifiedPlugins::default(),
+            };
             &recorded_plugin
         }
     };
@@ -862,39 +877,85 @@ fn prepare_candidate(
 /// automatic sync, which does not look for the plugin, must not change that shared choice by
 /// writing every Skill into the project. Its record stands in for the plugin: the Skills it names,
 /// or every Skill when it left none in the project, stay with the plugin. A full-layout project
-/// gets nothing here.
-fn recorded_plugin_delivery(
-    target: &Dir,
-    record: Option<&[u8]>,
-    provided: &BTreeSet<String>,
-    incoming: &BTreeMap<String, Vec<u8>>,
-) -> Result<hive_render::skill_delivery::VerifiedPlugins, UpdateError> {
-    let compact = read_full_optional(target, Path::new(hive_core::project_store::ANSWERS_PATH))?
-        .and_then(|bytes| serde_yaml::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|answers| answers["compact_layout"] == true);
-    let record = record
-        .and_then(|bytes| {
-            serde_json::from_slice::<hive_render::skill_delivery::SkillProviders>(bytes).ok()
-        })
-        .filter(|_| compact);
-    let Some((record, host)) = record.as_ref().and_then(|record| {
-        let host = record.provider.strip_prefix("aigent-hive:")?;
-        Some((record, host))
-    }) else {
-        return Ok(hive_render::skill_delivery::VerifiedPlugins::default());
-    };
-    let files = incoming
-        .iter()
-        .filter(|(path, _)| is_hive_skill_projection_path(Path::new(path)))
-        .filter(|(path, _)| {
-            record.local_skills.is_empty()
-                || skill_of(path).is_some_and(|name| provided.contains(name))
-        })
-        .map(|(path, bytes)| (path.clone(), bytes.clone()))
-        .collect();
-    Ok(hive_render::skill_delivery::VerifiedPlugins::for_host(
-        host, files,
-    ))
+/// has none.
+struct RecordedDelivery {
+    host: String,
+    /// `None`: the plugin provides every Skill.
+    skills: Option<BTreeSet<String>>,
+}
+
+impl RecordedDelivery {
+    fn read(target: &Dir, record: Option<&[u8]>) -> Result<Option<Self>, UpdateError> {
+        let compact =
+            read_full_optional(target, Path::new(hive_core::project_store::ANSWERS_PATH))?
+                .and_then(|bytes| serde_yaml::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|answers| answers["compact_layout"] == true);
+        let record = record
+            .and_then(|bytes| {
+                serde_json::from_slice::<hive_render::skill_delivery::SkillProviders>(bytes).ok()
+            })
+            .filter(|record| compact && !record.skills.is_empty());
+        Ok(record.and_then(|record| {
+            Some(Self {
+                host: record.provider.strip_prefix("aigent-hive:")?.to_owned(),
+                skills: (!record.local_skills.is_empty())
+                    .then(|| record.skills.into_keys().collect()),
+            })
+        }))
+    }
+
+    /// Whether the plugin, not the project, holds this file.
+    fn provides(&self, path: &str) -> bool {
+        is_hive_skill_projection_path(Path::new(path))
+            && self
+                .skills
+                .as_ref()
+                .is_none_or(|skills| skill_of(path).is_some_and(|name| skills.contains(name)))
+    }
+
+    /// Whether the project holds any of these files all the same: shared copies were on their way
+    /// back when something stopped.
+    fn has_copies<'a>(
+        &self,
+        target: &Dir,
+        paths: impl Iterator<Item = &'a String>,
+    ) -> Result<bool, UpdateError> {
+        for path in paths.filter(|path| self.provides(path)) {
+            if read_full_optional(target, Path::new(path))?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn plugin(
+        &self,
+        incoming: &BTreeMap<String, Vec<u8>>,
+    ) -> hive_render::skill_delivery::VerifiedPlugins {
+        let files = incoming
+            .iter()
+            .filter(|(path, _)| self.provides(path))
+            .map(|(path, bytes)| (path.clone(), bytes.clone()))
+            .collect();
+        hive_render::skill_delivery::VerifiedPlugins::for_host(&self.host, files)
+    }
+
+    /// Take the Skills the plugin provides out of a fresh render, so a repair or a rebuild adds no
+    /// copy to a compact project (OV170-350). `true`: copies were on their way back, so the
+    /// conversion that follows brings all of them.
+    fn strip_fresh<T>(target: &Dir, fresh: &mut BTreeMap<String, T>) -> Result<bool, UpdateError> {
+        // A project without a readable record made no such choice.
+        let record = hive_render::project_skill_provider_bytes_in(target)
+            .ok()
+            .flatten();
+        if let Some(delivery) = Self::read(target, record.as_deref())? {
+            if delivery.has_copies(target, fresh.keys())? {
+                return Ok(true);
+            }
+            fresh.retain(|path, _| !delivery.provides(path));
+        }
+        Ok(false)
+    }
 }
 
 /// The Skill a `<host folder>/skills/<name>/...` path belongs to.
@@ -1281,6 +1342,68 @@ fn partly_written_files(target: &Dir, ledger: &BaseLedger) -> Result<Vec<String>
     }
     let candidate = project_upgrade_candidate_in(target).map_err(render_error)?;
     partly_written(target, ledger, &candidate.files)
+}
+
+/// OV170-350: the settings layout only an unfinished writer leaves. A journaled write first moves
+/// the stored records out of `project.lock` into their old files ([`store::unfold`]) and moves
+/// them back as its last step, so a project that has both halves of the pair but keeps its base in
+/// the old file was left in between, whatever happened to its files and to the journal since. The
+/// files are tracked, so a commit or a clone keeps the proof.
+fn left_unfolded(target: &Dir) -> bool {
+    let physical = |path: &str| read_physical_bounded(target, Path::new(path), MAX_LOCK_BYTES);
+    let text = |path: &str| {
+        physical(path)
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(lf_line_ends(bytes)).ok())
+    };
+    let (Some(settings), Some(lock)) = (text(sync::PROJECT_TOML), text(sync::PROJECT_LOCK)) else {
+        return false;
+    };
+    // Test packages from before the settings moved (OV170-036) always had this layout; their
+    // `project.toml` has no Hive region.
+    settings
+        .lines()
+        .any(|line| line == hive_core::project_store::SETTINGS_REGION_MARKER)
+        && hive_core::project_store::lock_contents(&lock)
+            .is_ok_and(|stored| !stored.contains_key(BASE_PATH))
+        && physical(BASE_PATH).is_ok_and(|base| base.is_some())
+        // `hive update --target` recovers its own transaction.
+        && matches!(physical(UPDATE_JOURNAL_PATH), Ok(None))
+}
+
+/// The files an unfinished writer left unexplained: neither the installed record nor a recorded
+/// local override describes them. Which of them are Hive's text and which are a person's edit is
+/// for the repair to settle; taking all of them for edits would keep old Hive text for good.
+fn unexplained_files(target: &Dir, ledger: &BaseLedger) -> Result<Vec<String>, UpdateError> {
+    if !left_unfolded(target)
+        || package_relation(ledger, env!("HIVE_PACKAGE_VERSION")) == PackageRelation::Newer
+        || sync::version(&ledger.product_version) > sync::version(env!("CARGO_PKG_VERSION"))
+    {
+        return Ok(Vec::new());
+    }
+    Ok(sync::file_states(target, ledger)?
+        .into_iter()
+        .filter(|(_, state)| {
+            matches!(
+                state,
+                sync::FileState::UnrecordedChange | sync::FileState::Missing
+            )
+        })
+        .map(|(path, _)| path)
+        .collect())
+}
+
+/// Refuse to take what a stopped upgrade left for the user's edits; the repair sorts it out.
+fn ensure_not_left_unfolded(target: &Dir, ledger: &BaseLedger) -> Result<(), UpdateError> {
+    let files = unexplained_files(target, ledger)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    Err(UpdateError::Unsupported(format!(
+        "an upgrade stopped part-way: the project settings are still in their old files and the installed record does not explain {}; run hive project repair",
+        files.join(", ")
+    )))
 }
 
 /// An upgrade that stopped part-way and lost its record goes to `hive project repair`, which asks
@@ -1845,6 +1968,12 @@ fn record_settings(target: &Dir) -> Result<Vec<String>, UpdateError> {
     Ok(recorded.changed)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Stop an upgrade like a killed process after this many written files.
+    static STOP_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 #[allow(clippy::too_many_lines)]
 fn apply_with_failure_after(
     target: &Dir,
@@ -1908,9 +2037,27 @@ fn apply_with_failure_after(
         cleanup_transaction(target, &journal)?;
         return Err(error);
     }
+    // OV170-350: in a project with `project.toml` the installed record goes first. Whatever stops
+    // the upgrade then, the project itself holds the new text of every file, and its Git history
+    // the text before, so the repair can tell Hive's files from edited ones without the journal.
+    // An older layout has no such proof; there the old record stays the merge base to the end.
+    let record_first = read_physical_bounded(
+        target,
+        Path::new(sync::PROJECT_TOML),
+        store::MAX_SETTINGS_BYTES,
+    )?
+    .is_some();
+    let mut order: Vec<&String> = plan.changed_paths.iter().collect();
+    order.sort_by_key(|path| !(record_first && path.as_str() == BASE_PATH));
     let mut applied = Vec::new();
     let result = (|| {
-        for (index, path) in plan.changed_paths.iter().enumerate() {
+        for (index, path) in order.into_iter().enumerate() {
+            // A killed process: the test catches the unwinding, and nothing is put back.
+            #[cfg(test)]
+            assert!(
+                STOP_AFTER.with(std::cell::Cell::get) != Some(index),
+                "stopped"
+            );
             #[cfg(debug_assertions)]
             if std::env::var("HIVE_PROJECT_UPGRADE_INTERRUPT_AFTER")
                 .ok()
@@ -6724,6 +6871,8 @@ mod tests {
         let mut text = fs::read(&skill).unwrap();
         text.extend_from_slice(b"\nlocal team rule\n");
         fs::write(&skill, &text).unwrap();
+        // A finished package leaves its record inside project.lock.
+        record_project_settings(&root).unwrap();
         commit_all(&root);
         sync::sync(&root).unwrap();
         assert_eq!(fs::read(&skill).unwrap(), text);
