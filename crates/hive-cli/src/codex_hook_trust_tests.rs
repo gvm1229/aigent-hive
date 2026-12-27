@@ -29,10 +29,10 @@ fn user() -> tempfile::TempDir {
 #[test]
 fn each_answer_of_codex_has_one_state() {
     let recorded = judge(Ok(answer(|_, _| {})));
-    assert!(matches!(recorded, Trust::Held { hooks: 3, .. }));
+    assert!(matches!(recorded, Trust::Held { hooks: 4, .. }));
     assert!(matches!(
         with_status("modified"),
-        Trust::Held { hooks: 3, .. }
+        Trust::Held { hooks: 4, .. }
     ));
     assert_eq!(with_status("trusted"), Trust::Trusted);
     let one = judge(Ok(answer(|index, hook| {
@@ -76,7 +76,13 @@ fn a_notice_is_told_once_per_change() {
     let root = user();
     let before = with_status("modified");
     let line = claim_state(root.path(), &before).expect("first notice");
-    for part in ["훅 3개", "`/hooks`", "Settings > Hooks", "사용자만"] {
+    for part in [
+        "훅 4개",
+        "`/hooks`",
+        "Settings > Hooks",
+        "사용자만",
+        "마무리 알림",
+    ] {
         assert!(line.contains(part), "{line}");
     }
     assert!(is_notice(&line));

@@ -33,6 +33,18 @@
           ]
         }
       ],
+      "PostToolUse": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive usage monitor remind --host codex --event PostToolUse --stdin-json || exit 0",
+              "commandWindows": "cmd /d /c \"hive usage monitor remind --host codex --event PostToolUse --stdin-json || exit 0\"",
+              "timeout": 10
+            }
+          ]
+        }
+      ],
       "Stop": [
         {
           "hooks": [

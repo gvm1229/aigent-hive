@@ -42,10 +42,6 @@ const MAX_AGENTS: usize = 64;
 const RECORD_LIFE: Duration = Duration::from_hours(14 * 24);
 const MAIN_AGENT: &str = "main";
 
-/// Apps whose Hive plugin registers the hook. The others follow after the real check of the
-/// previous one (plan OV170-258, "순서").
-const REGISTERED: [SelectedHost; 1] = [SelectedHost::Claude];
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum Stage {
@@ -97,13 +93,18 @@ impl Event {
 #[serde(default)]
 struct HookInput {
     session_id: Option<String>,
-    /// Claude Code names the subagent here; the session id stays the parent's.
+    /// Claude Code and Codex name the subagent here; the session id stays the parent's.
     agent_id: Option<String>,
     cwd: Option<String>,
     #[serde(rename = "conversationId")]
     conversation_id: Option<String>,
     #[serde(rename = "rootConversationId")]
     root_conversation_id: Option<String>,
+    /// Antigravity counts the model calls of a turn from 0.
+    #[serde(rename = "invocationNum")]
+    invocation: Option<u64>,
+    #[serde(rename = "modelName")]
+    model_name: Option<String>,
     /// Read when Claude Code sends it (OV170-240); see [`hook_limits`].
     rate_limits: Value,
 }
@@ -117,7 +118,8 @@ impl HookInput {
             .filter(|id| valid_session(id))
     }
 
-    /// The subagent this hook ran in. Codex documents no such field for `PostToolUse`.
+    /// The subagent this hook ran in. The Codex documentation leaves `agent_id` of `PostToolUse`
+    /// out; the input schema of Codex 0.180.0 has it (OV170-441).
     fn subagent(&self) -> Option<&str> {
         self.agent_id.as_deref().or_else(|| {
             self.conversation_id.as_deref().filter(|id| {
@@ -126,6 +128,28 @@ impl HookInput {
                     .is_some_and(|root| root != *id)
             })
         })
+    }
+
+    /// Antigravity runs its hook also before the first model call of a turn. The user has just
+    /// spoken there and no work is under way; the other two hosts first ask after a tool.
+    fn turn_starts(&self) -> bool {
+        self.invocation == Some(0)
+    }
+
+    /// Whether `limit` of an Antigravity reading belongs to models this session does not use.
+    /// Gemini and the other models have quotas of their own and only the lowest is stored. A
+    /// model name that tells nothing counts as this session's.
+    fn other_pool(&self, reading: &ToolReading, limit: &str) -> bool {
+        let (Some(model), Some(pool)) = (&self.model_name, reading.pools.get(limit)) else {
+            return false;
+        };
+        let model = model.to_ascii_lowercase();
+        let named = |names: &[&str]| names.iter().any(|name| model.contains(name));
+        match pool.as_str() {
+            "gemini" => named(&["claude", "gpt"]),
+            "3p" => named(&["gemini"]),
+            _ => false,
+        }
     }
 }
 
@@ -205,6 +229,12 @@ fn readings(
 ) -> Vec<ToolReading> {
     let mut given = hook_limits(tool, &input.rate_limits, now);
     let mut stored = stored;
+    if let Some(stored) = &mut stored {
+        let whole = stored.clone();
+        stored
+            .limits
+            .retain(|limit, _| !input.other_pool(&whole, limit));
+    }
     if let (Some(given), Some(stored)) = (&mut given, &mut stored) {
         given.paid_usage_on = stored.paid_usage_on;
         stored
@@ -493,6 +523,9 @@ fn prune(user_root: &Path) {
 /// The hook answer, or `None` for an empty one. A reminder that cannot be recorded is not said,
 /// so it never repeats at every step.
 fn decide(event: Event, input: &HookInput, user_root: &Path, now: u64) -> Option<Value> {
+    if input.turn_starts() {
+        return None;
+    }
     let tool = event.tool();
     let config = load_config(user_root)?;
     let due = readings(tool, input, reading::read(user_root, tool.as_str()), now)
@@ -632,9 +665,7 @@ pub(super) fn continue_command(session: &str) -> Option<String> {
 /// One tool's reminder for the status commands.
 pub(crate) fn status(config: &UserSetupConfig, tool: SelectedHost) -> Value {
     let settings = config.usage_monitor.wrap_up_reminder();
-    let state = if !REGISTERED.contains(&tool) {
-        "not-available-yet"
-    } else if config.usage_monitor.projection_enabled()
+    let state = if config.usage_monitor.projection_enabled()
         && config.usage_monitor.advice_on()
         && settings.apps.contains(&tool)
         && (settings.early_enabled || settings.paid_enabled)
@@ -650,7 +681,13 @@ pub(crate) fn status(config: &UserSetupConfig, tool: SelectedHost) -> Value {
         "slow_down_remaining_percent": settings.slow_down_remaining_percent,
         "wrap_up_remaining_percent": settings.wrap_up_remaining_percent,
         "guaranteed": false,
-        "effect_confirmed": false,
+        // Ten of ten real Claude Code sessions followed it (OV170-258).
+        "effect_confirmed": tool == SelectedHost::Claude,
+        "needs": match tool {
+            SelectedHost::Claude => Value::Null,
+            SelectedHost::Codex => json!("codex-hook-approval"),
+            SelectedHost::Antigravity => json!("antigravity-cli-reading"),
+        },
     })
 }
 
@@ -691,16 +728,37 @@ pub(crate) fn status_line(status: &Value, korean: bool) -> Option<String> {
                 });
             }
             let stages = stages.join(", ");
-            if korean {
-                format!("켜짐({stages}). AI 에이전트에게 하는 부탁이며 보장이 아님. 실제 효과는 아직 미확인")
+            let mut line = if korean {
+                format!("켜짐({stages}). AI 에이전트에게 하는 부탁이며 보장이 아님")
             } else {
-                format!("on ({stages}). A request to the AI agent, not a guarantee; the effect is not confirmed yet")
+                format!("on ({stages}). A request to the AI agent, not a guarantee")
+            };
+            if status["effect_confirmed"] != true {
+                line.push_str(if korean {
+                    ". 실제 효과는 아직 미확인"
+                } else {
+                    "; the effect is not confirmed yet"
+                });
             }
+            line.push_str(match (status["needs"].as_str(), korean) {
+                (Some("codex-hook-approval"), true) => {
+                    ". Codex의 `/hooks`에서 Hive 훅을 허락한 뒤에만 전달"
+                }
+                (Some("codex-hook-approval"), false) => {
+                    ". Delivered only after you approve the Hive hooks in Codex (`/hooks`)"
+                }
+                (Some("antigravity-cli-reading"), true) => {
+                    ". Antigravity CLI가 15분 안에 잰 값이 있을 때만 전달"
+                }
+                (Some("antigravity-cli-reading"), false) => {
+                    ". Delivered only while a value the Antigravity CLI measured in the last 15 minutes exists"
+                }
+                _ => "",
+            });
+            line
         }
-        ("off", true) => "꺼짐".to_owned(),
-        ("off", false) => "off".to_owned(),
-        (_, true) => "이 앱에서는 아직 사용할 수 없음".to_owned(),
-        (_, false) => "not available for this app yet".to_owned(),
+        (_, true) => "꺼짐".to_owned(),
+        (_, false) => "off".to_owned(),
     };
     Some(if korean {
         format!("마무리 알림: {detail}")
