@@ -9,6 +9,18 @@ const SECRET: &str = "made-up-value-that-must-stay-hidden";
 
 /// `hive doctor` with the given Discord settings: standard output and standard error together.
 fn doctor(language: &str, discord: &str, token: Option<&str>, json: bool) -> String {
+    doctor_with_shell(language, discord, token, json, "/bin/sh", None)
+}
+
+/// The same with a login shell and its profile, both in the temporary home folder's reach only.
+fn doctor_with_shell(
+    language: &str,
+    discord: &str,
+    token: Option<&str>,
+    json: bool,
+    shell: &str,
+    profile: Option<&str>,
+) -> String {
     let base = fs::canonicalize(std::env::temp_dir()).unwrap();
     let root = tempfile::tempdir_in(base).unwrap();
     let config = root.path().join(".hive/config");
@@ -18,6 +30,9 @@ fn doctor(language: &str, discord: &str, token: Option<&str>, json: bool) -> Str
         format!("schema_version: 1\ninterface_language: {language}\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n{discord}"),
     )
     .unwrap();
+    if let Some(profile) = profile {
+        fs::write(root.path().join(".profile"), profile).unwrap();
+    }
     let mut command = support::hive();
     command
         .arg("doctor")
@@ -25,6 +40,8 @@ fn doctor(language: &str, discord: &str, token: Option<&str>, json: bool) -> Str
         .env("USERPROFILE", root.path())
         .env("HOME", root.path())
         .env("CODEX_HOME", root.path().join(".codex"))
+        .env("SHELL", shell)
+        .env_remove("HIVE_READING_PROFILE")
         .env_remove(TOKEN);
     if json {
         command.args(["--output", "json"]);
@@ -80,4 +97,48 @@ fn doctor_is_silent_when_discord_is_off_or_complete() {
             serde_json::from_str(&doctor("ko", discord, token, true)).unwrap();
         assert!(value["data"]["discord_missing"].is_null());
     }
+}
+
+/// OV170-418: a token that stands only in the shell profile is there for the background monitor,
+/// so the doctor must not call it missing; a shell that gives no answer proves nothing.
+#[cfg(unix)]
+#[test]
+fn doctor_judges_the_token_as_the_background_monitor_does() {
+    let on = "    enabled: true\n";
+    let export = format!("echo welcome\nexport {TOKEN}={SECRET}\n");
+    let missing = |discord: &str, shell: &str, profile: &str| -> serde_json::Value {
+        let text = doctor_with_shell("ko", discord, None, true, shell, Some(profile));
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["data"]["discord_missing"].clone()
+    };
+    let found = missing(on, "/bin/sh", &export);
+    assert_eq!(
+        found["values"],
+        serde_json::json!(["channel", "allowed-user-ids"])
+    );
+    assert!(found["token_unchecked"].is_null());
+    let none = missing(on, "/bin/sh", "echo welcome\n");
+    assert_eq!(
+        none["values"],
+        serde_json::json!(["bot-token", "channel", "allowed-user-ids"])
+    );
+    let failed = missing(on, "/usr/bin/false", "");
+    assert_eq!(failed["values"], found["values"]);
+    assert_eq!(failed["token_unchecked"], "shell-failed");
+    let shown = doctor_with_shell("ko", on, None, false, "/usr/bin/false", None);
+    assert!(shown.contains("토큰이 없다는 뜻은 아님"), "{shown}");
+
+    // The profile leaves a mark when a shell reads it: none while Discord is off, and one, not an
+    // endless chain, when the profile itself runs the doctor.
+    let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+    let folder = tempfile::tempdir_in(base).unwrap();
+    let mark = folder.path().join("asked");
+    let ask = format!("echo asked >> '{}'\n", mark.display());
+    missing("    enabled: false\n", "/bin/sh", &ask);
+    assert!(!mark.exists());
+    let again = format!(
+        "{ask}'{}' doctor >/dev/null 2>&1\n",
+        support::hive().get_program().to_str().unwrap()
+    );
+    missing(on, "/bin/sh", &again);
+    assert_eq!(fs::read_to_string(&mark).unwrap().lines().count(), 1);
 }

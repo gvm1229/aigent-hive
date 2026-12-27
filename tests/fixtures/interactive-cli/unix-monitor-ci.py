@@ -62,6 +62,10 @@ if binary.stat().st_size > 100 * 1024 * 1024:
     subprocess.run(["strip", "-S", str(binary)], check=True, timeout=120)
     assert binary.stat().st_size < 128 * 1024 * 1024, "the program stays too large for a monitor copy"
 
+# A token that stands only in a shell profile reaches the monitor (OV170-418): private homes only.
+subprocess.run([sys.executable, str(Path(__file__).with_name("monitor-discord-token.py"))],
+               env={**os.environ, "HIVE_BIN": str(binary)}, check=True, timeout=300)
+
 home = Path(os.environ["HOME"]) if real else work / "home"
 home.mkdir(exist_ok=True)
 uid = os.getuid()

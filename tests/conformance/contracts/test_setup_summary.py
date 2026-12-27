@@ -1,6 +1,7 @@
 """Small setup inputs and results use the real CLI in disposable profiles."""
 import json
 import os
+import re
 import subprocess
 
 from jsonschema import Draft202012Validator
@@ -8,6 +9,8 @@ from tests.conformance.support.harness import (
     ACTION_RESULT_SCHEMA, FIXTURE_ROOT, REPOSITORY_ROOT, Phase1CliTestCase, old_project_layout, read_yaml, snapshot_tree,
     write_yaml,
 )
+
+HANGUL = re.compile("[가-힣]")
 
 
 class SetupSummaryConformance(Phase1CliTestCase):
@@ -49,6 +52,44 @@ class SetupSummaryConformance(Phase1CliTestCase):
                         self.assert_notice_counts(result, count)
                         notices.append(result["notice"])
                     self.assertEqual(notices[0], notices[1])
+
+    def test_project_results_from_an_answers_file_speak_the_saved_language(self):
+        """OV170-405: completion, validation and its failure follow the interface language."""
+        config = self.setup_user_root / ".hive/config/user-setup.yml"
+        for language, texts in (
+            ("ko", ("프로젝트 설정 미리 보기 완료", "프로젝트 설정 적용 완료", "설치된 프로젝트 설정에 문제가 없음",
+                    "설정의 완료를 확인하지 못했습니다")),
+            ("en", ("setup dry run completed", "consumer harness setup completed", "installed consumer harness is valid",
+                    "")),
+        ):
+            settings = read_yaml(config)
+            settings["interface_language"] = language
+            write_yaml(config, settings)
+            target = self.work_root / f"spoken-{language}"
+            target.mkdir()
+            patch = self.work_root / f"spoken-{language}.json"
+            patch.write_text(json.dumps({"schema_version": 1, "kind": "hive.setup-answer-patch",
+                "answers": {"setup_mode": "expedited", "project_name": "spoken",
+                    "project_kind": "general", "primary_host": "claude"}}), encoding="utf-8")
+            base = ("--target", target, "--user-root", self.setup_user_root, "--answers", patch,
+                    "--input-channel", "agent")
+            for mode, text in zip(("--dry-run", "--apply", "--validate"), texts):
+                with self.subTest(language=language, mode=mode):
+                    process, result = self.run_reported_command(*base, mode)
+                    self.assertEqual(process.returncode, 0, process.stdout)
+                    self.assertTrue(result["message"].startswith(text), result["message"])
+            with self.subTest(language=language, mode="--summary"):
+                _, summary = self.run_reported_command(*base, "--validate", "--summary")
+                self.assertEqual(bool(HANGUL.search(summary["data"]["details"])), language == "ko")
+            (target / "AGENTS.md").unlink()
+            with self.subTest(language=language, mode="failed validation"):
+                process, result = self.run_reported_command(*base, "--validate")
+                self.assertNotEqual(process.returncode, 0, process.stdout)
+                self.assertEqual(result["code"], "hive.setup-verification-failed")
+                self.assertTrue(result["message"].startswith(texts[3]), result["message"])
+                self.assertEqual(bool(HANGUL.search(result["message"])), language == "ko", result["message"])
+                if language == "ko":
+                    self.assertTrue(result["data"]["diagnostic"]["original_message"])
 
     def test_recorded_model_project_choices_remain_a_real_cli_regression_gate(self):
         choices = json.loads((REPOSITORY_ROOT / "tests/fixtures/interactive-cli/model-fixed-choices.json").read_text(encoding="utf-8"))["project-quick"]
@@ -134,7 +175,11 @@ class SetupSummaryConformance(Phase1CliTestCase):
         self.assertIsNone(stored["preference_decisions"]["/interface_language"]["decided_at"])
         after = snapshot_tree(root)
         invoke("--show", "--summary", limit=4096)
-        invoke("--answers", patch, "--input-channel", "agent", "--validate", "--summary")
+        checked = invoke("--answers", patch, "--input-channel", "agent", "--validate", "--summary")
+        for spoken in (result, checked):  # OV170-405: the answers choose the language.
+            korean = choices["interface_language"] == "ko"
+            self.assertEqual(bool(HANGUL.search(spoken["message"])), korean, spoken["message"])
+            self.assertEqual(bool(HANGUL.search(spoken["data"]["details"])), korean)
         self.assertEqual(snapshot_tree(root), after)
         self.assertEqual(note.read_bytes(), b"Synthetic user note. Preserve exactly.\r\n")
 
@@ -170,7 +215,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
         self.assertEqual(result["data"]["unverified_hosts"], ["claude"])
         self.assertIn("claude", result["data"]["unverified_reasons"])
         self.assertNotIn(str(root), json.dumps(result["data"]["unverified_reasons"]))
-        self.assertEqual(result["message"].count("stays unverified"), 1)
+        self.assertEqual(result["message"].count("미확인으로 남은 앱"), 1, result["message"])
         self.assertTrue((root / ".hive/install/codex.json").is_file())
         self.assertFalse((root / ".hive/install/claude.json").exists())
         self.assertEqual(read_yaml(root / ".hive/config/user-setup.yml")["selected_hosts"], ["codex", "claude"])

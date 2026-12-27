@@ -1,7 +1,7 @@
 //! The two languages of the slot and automatic-work commands (OV170-385).
 //!
-//! `hive session slot`, `hive usage authorize`, `hive usage exception` and `hive usage monitor
-//! continue` write each message in the user's saved language. Their option parsers are shared with
+//! `hive session slot`, `hive overclock`, `hive usage authorize`, `hive usage relay`, `hive usage
+//! exception` and `hive usage monitor continue` write each message in the user's saved language. Their option parsers are shared with
 //! other commands and keep one English text; [`input_ko`] knows its fixed shapes.
 
 use std::path::Path;
@@ -41,6 +41,23 @@ const EXACT: &[(&str, &str)] = &[
     ("session slot requires --output json", JSON_ONLY),
     ("usage control commands require --output json", JSON_ONLY),
     ("--output accepts only json", JSON_ONLY),
+    ("overclock accepts only --output json", JSON_ONLY),
+    (
+        "overclock requires on, off, status, or renew",
+        "hive overclock 다음에는 on, off, status, renew 중 하나가 필요함",
+    ),
+    (
+        "usage relay requires --stdin-json exactly once",
+        "usage relay에는 --stdin-json을 한 번만 써야 함",
+    ),
+    (
+        "usage relay requires --host claude",
+        "usage relay에는 --host claude만 쓸 수 있음",
+    ),
+    (
+        "usage relay requires --source ccd.get_usage",
+        "usage relay에는 --source ccd.get_usage만 쓸 수 있음",
+    ),
     (
         "session slot requires status, takeover, claim, confirm-launch, verify, update, release, watch, or permit",
         "hive session slot 다음에는 status, takeover, claim, confirm-launch, verify, update, release, watch, permit 중 하나가 필요함",
@@ -151,8 +168,12 @@ fn input_ko(message: &str) -> Option<String> {
     {
         return Some(format!("값 누락: {option}"));
     }
-    if let Some(option) = after(&["duplicate session slot option: ", "duplicate option: "])
-        .or_else(|| message.strip_suffix(" was given twice"))
+    if let Some(option) = after(&[
+        "duplicate session slot option: ",
+        "duplicate overclock option: ",
+        "duplicate option: ",
+    ])
+    .or_else(|| message.strip_suffix(" was given twice"))
     {
         return Some(format!("두 번 지정한 옵션: {option}"));
     }
@@ -163,10 +184,20 @@ fn input_ko(message: &str) -> Option<String> {
     ])
     .or_else(|| {
         message
-            .strip_prefix("unknown session slot ")?
+            .strip_prefix("unknown session slot ")
+            .or_else(|| message.strip_prefix("unknown overclock "))?
             .strip_suffix(" option for this action")
     }) {
         return Some(format!("이 명령에서 쓸 수 없는 옵션: {option}"));
+    }
+    if let Some(value) = message
+        .strip_prefix("--for ")
+        .and_then(|rest| rest.split_once(" is not a duration from "))
+        .map(|(value, _)| value)
+    {
+        return Some(format!(
+            "--for {value} 값은 10m부터 24h까지의 기간이 아님. <숫자>m 또는 <숫자>h로 적기"
+        ));
     }
     if let Some(limit) = message
         .strip_prefix("automatic work needs a work ID of 1 to ")
@@ -221,6 +252,18 @@ mod tests {
             (
                 "unknown session slot --worker option for this action",
                 "이 명령에서 쓸 수 없는 옵션: --worker",
+            ),
+            (
+                "unknown overclock --worker option for this action",
+                "이 명령에서 쓸 수 없는 옵션: --worker",
+            ),
+            (
+                "duplicate overclock option: --for",
+                "두 번 지정한 옵션: --for",
+            ),
+            (
+                "--for 25h is not a duration from 10m to 24h; use <number>m or <number>h",
+                "--for 25h 값은 10m부터 24h까지의 기간이 아님. <숫자>m 또는 <숫자>h로 적기",
             ),
             ("unknown option: --x", "이 명령에서 쓸 수 없는 옵션: --x"),
             (

@@ -1,5 +1,6 @@
 use super::user_install::pending_host::held_by_app;
 use super::{emit_action_result, ActionResult, Evidence};
+use crate::bilingual::either;
 use cap_std::fs::Dir;
 use hive_core::native_workflow::{JudgeInvocationPolicy, JudgeRoute};
 use hive_core::sha256_digest;
@@ -1111,6 +1112,18 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 
 pub(crate) use claude_statusline::measurement_settings as claude_measurement_settings;
 pub(crate) use setup_engine::shared_settings;
+
+/// The result of a failed `hive setup --target … --answers …`, in the interface language.
+pub(crate) fn project_file_failure(
+    result: ActionResult,
+    error: hive_render::RenderError,
+) -> ActionResult {
+    setup_engine::messages::project_file_failure(
+        result,
+        &setup_engine::project_error(error),
+        crate::human_output::language(),
+    )
+}
 pub(crate) use setup_engine::{
     compact_result as setup_summary, summary_arguments as setup_output_arguments,
 };
@@ -2167,7 +2180,10 @@ fn execute_answers(
                 before_state,
                 changed_paths,
                 "hive.user-setup-dry-run-complete",
-                "user setup dry run completed",
+                (
+                    "Hive 전역 설정 미리 보기 완료. 바뀐 것은 없음",
+                    "user setup dry run completed",
+                ),
                 answer_bytes,
                 &desired,
                 &projection.reports,
@@ -2237,7 +2253,10 @@ fn execute_answers(
                 UserSetupState::Operational,
                 Vec::new(),
                 "hive.user-setup-valid",
-                "installed user setup is valid",
+                (
+                    "설치된 Hive 전역 설정에 문제가 없음",
+                    "installed user setup is valid",
+                ),
                 answer_bytes,
                 &desired,
                 &[],
@@ -2511,7 +2530,7 @@ fn execute_answers(
                 UserSetupState::Operational,
                 host_changed_paths,
                 "hive.user-setup-complete",
-                "user setup completed",
+                ("Hive 전역 설정 적용 완료", "user setup completed"),
                 answer_bytes,
                 &desired,
                 &projection.reports,
@@ -2775,8 +2794,12 @@ pub(crate) fn park_held_host(user_root: &Path, host: SelectedHost) -> Result<(),
     super::user_install::pending_host::park(user_root, host, &reason, &hint).map(|_| ())
 }
 
-fn unverified_warning(names: &str) -> String {
-    format!("; {names} could not be updated or checked in this run and stays unverified")
+fn unverified_warning(names: &str, korean: bool) -> String {
+    either(
+        korean,
+        format!(". 이번 실행에서 갱신하거나 확인하지 못해 미확인으로 남은 앱: {names}"),
+        format!("; {names} could not be updated or checked in this run and stays unverified"),
+    )
 }
 
 /// Add or merge unverified hosts while keeping exactly one warning in the message.
@@ -2784,6 +2807,8 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
     if hosts.is_empty() {
         return;
     }
+    // The warning continues the message, so it keeps the message's language.
+    let korean = crate::human_output::has_hangul(&result.message);
     let mut merged = unverified_hosts(result);
     let previous = merged
         .iter()
@@ -2796,7 +2821,10 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
         }
     }
     if !previous.is_empty() {
-        if let Some(base) = result.message.strip_suffix(&unverified_warning(&previous)) {
+        if let Some(base) = result
+            .message
+            .strip_suffix(&unverified_warning(&previous, korean))
+        {
             result.message = base.to_owned();
         }
     }
@@ -2805,8 +2833,8 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
         .map(|(host, _)| host.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    result.message = format!("{}{}", result.message, unverified_warning(&names));
-    result.next_action = Some(retry_hint(&merged, &names));
+    result.message = format!("{}{}", result.message, unverified_warning(&names, korean));
+    result.next_action = Some(retry_hint_in(&merged, &names, korean));
     let data = result.data.get_or_insert_with(|| json!({}));
     data["unverified_hosts"] = json!(merged.iter().map(|(host, _)| *host).collect::<Vec<_>>());
     data["unverified_reasons"] = json!(merged
@@ -2831,6 +2859,10 @@ pub(crate) const HOST_FOLDER_LOCKED: &str =
 /// `Access is denied`, such as Antigravity while it runs during `agy plugin install`) only needs
 /// to be closed: Hive already restored that host's files, so the retry starts from where it was.
 pub(crate) fn retry_hint(hosts: &[(SelectedHost, String)], names: &str) -> String {
+    retry_hint_in(hosts, names, false)
+}
+
+fn retry_hint_in(hosts: &[(SelectedHost, String)], names: &str, korean: bool) -> String {
     let locked = hosts
         .iter()
         .filter(|(_, reason)| reason == HOST_FOLDER_LOCKED)
@@ -2842,19 +2874,25 @@ pub(crate) fn retry_hint(hosts: &[(SelectedHost, String)], names: &str) -> Strin
         .map(|(host, _)| host.as_str())
         .collect::<Vec<_>>();
     if locked.is_empty() && !missing.is_empty() {
-        return format!(
-            "reinstall {} (its program was not found; Hive refreshes its plugin on the next command), then run `hive update` once more to verify {names}",
-            missing.join(", ")
+        let missing = missing.join(", ");
+        return either(
+            korean,
+            format!("프로그램을 찾지 못한 {missing} 다시 설치하기(Hive 플러그인은 다음 명령 때 갱신됨). 그 뒤 `hive update`를 한 번 더 실행해 {names} 확인하기"),
+            format!("reinstall {missing} (its program was not found; Hive refreshes its plugin on the next command), then run `hive update` once more to verify {names}"),
         );
     }
     if locked.is_empty() {
-        return format!(
-            "when {names} answers its state check again, run `hive update` once more to verify it"
+        return either(
+            korean,
+            format!("{names} 앱이 상태 확인에 다시 답하면 `hive update`를 한 번 더 실행해 확인하기"),
+            format!("when {names} answers its state check again, run `hive update` once more to verify it"),
         );
     }
-    format!(
-        "close {} (reason=host-folder-locked: it held its own files open; its files were left as they were), then run `hive update` once more to verify {names}",
-        locked.join(", ")
+    let locked = locked.join(", ");
+    either(
+        korean,
+        format!("{locked} 앱을 닫기(reason=host-folder-locked: 앱이 자기 파일을 열어 두어 파일은 그대로 둠). 그 뒤 `hive update`를 한 번 더 실행해 {names} 확인하기"),
+        format!("close {locked} (reason=host-folder-locked: it held its own files open; its files were left as they were), then run `hive update` once more to verify {names}"),
     )
 }
 
@@ -5830,7 +5868,7 @@ fn success(
     state: UserSetupState,
     changed_paths: Vec<String>,
     code: &'static str,
-    message: &'static str,
+    (ko, en): (&'static str, &'static str),
     answer_bytes: &[u8],
     desired: &[u8],
     projection_reports: &[UserProjectionPathReport],
@@ -5841,7 +5879,7 @@ fn success(
         status: "success",
         exit_code: 0,
         code,
-        message: message.to_owned(),
+        message: either(config.interface_language == InterfaceLanguage::Ko, ko, en).to_owned(),
         changed_paths,
         evidence: vec![
             Evidence {

@@ -106,6 +106,16 @@ pub(super) struct MonitorState {
     pub resumed_at: Option<u64>,
     #[serde(default)]
     pub app_alive: bool,
+    /// Whether this monitor found the Discord bot token at its latest lookup; never the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_token: Option<TokenLookup>,
+}
+
+/// The result name of [`crate::discord::token::state`] and when this process first saw it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct TokenLookup {
+    pub result: String,
+    pub since: u64,
 }
 
 /// One thing the monitor noticed. It is a record: nothing is stopped and no notice is sent for it.
@@ -189,6 +199,16 @@ impl MonitorState {
         windows.sort();
         windows.dedup();
         windows
+    }
+
+    /// Keep the latest lookup result; an unchanged one keeps its time.
+    pub fn note_token_lookup(&mut self, result: Option<&str>, at: u64) {
+        if self.discord_token.as_ref().map(|kept| kept.result.as_str()) != result {
+            self.discord_token = result.map(|result| TokenLookup {
+                result: result.to_owned(),
+                since: at,
+            });
+        }
     }
 
     pub fn new() -> Self {
@@ -464,6 +484,24 @@ fn invalid(message: &str) -> AdapterError {
 mod tests {
     use super::*;
     use hive_core::usage_policy::{SourceConfidence, UsageWindow};
+
+    /// OV170-418: the state names the lookup result only and keeps the time it was first seen.
+    #[test]
+    fn the_token_lookup_keeps_its_first_time_and_leaves_no_trace_before_it() {
+        let mut state = MonitorState::new();
+        state.note_token_lookup(None, 1);
+        assert!(!serde_json::to_string(&state)
+            .unwrap()
+            .contains("discord_token"));
+        state.note_token_lookup(Some("not-set"), 2);
+        state.note_token_lookup(Some("not-set"), 9);
+        assert_eq!(
+            serde_json::to_value(&state).unwrap()["discord_token"],
+            serde_json::json!({"result":"not-set","since":2})
+        );
+        state.note_token_lookup(Some("login-shell"), 10);
+        assert_eq!(state.discord_token.unwrap().since, 10);
+    }
 
     #[test]
     fn expired_balance_increase_is_not_a_refill_but_next_fresh_increase_is() {

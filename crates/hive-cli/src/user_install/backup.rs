@@ -502,9 +502,9 @@ pub(super) fn set_aside_unread(
     root: &Dir,
     relative: &Path,
 ) -> Result<Option<PathBuf>, InstallError> {
-    let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
+    if super::capability_parent(root, relative, false)?.is_none() {
         return Ok(None);
-    };
+    }
     let inner = relative.strip_prefix(".hive").unwrap_or(relative);
     let mut target = Path::new(".hive/quarantine")
         .join(utc_date(unix_seconds()?))
@@ -513,17 +513,25 @@ pub(super) fn set_aside_unread(
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     target.set_file_name(format!("{file_name}.{}", nonce()?));
-    let (target_parent, target_name) =
-        super::capability_parent(root, &target, true)?.ok_or_else(|| {
+    move_unread(root, relative, &target)?;
+    Ok(Some(target))
+}
+
+/// Moves one item without reading it.
+fn move_unread(root: &Dir, relative: &Path, target: &Path) -> Result<(), InstallError> {
+    let folder = |path, create| {
+        super::capability_parent(root, path, create)?.ok_or_else(|| {
             InstallError::Conflict(format!(
-                "cannot open the quarantine folder for {}; it was preserved",
+                "cannot open the folder to move {}; it was preserved",
                 portable(relative)
             ))
-        })?;
+        })
+    };
+    let (parent, name) = folder(relative, false)?;
+    let (target_parent, target_name) = folder(target, true)?;
     parent
         .rename(&name, &target_parent, &target_name)
-        .map_err(|error| io_internal("set aside", relative, error))?;
-    Ok(Some(target))
+        .map_err(|error| io_internal("set aside", relative, error))
 }
 
 /// [`set_aside_unread`] for a derived file outside this module.
@@ -954,14 +962,16 @@ pub(crate) fn before_update(user_root: &Path) -> Result<Vec<Skipped>, String> {
     open_canonical_user_root(user_root)
         .and_then(|(_, root)| {
             let (_, mut left_out) = save(&root, "update", Vec::new(), true)?;
-            // The backup never held the setup progress, but the update reads it.
-            let progress = Path::new(crate::user_setup::USER_PROGRESS);
-            if read_optional_regular(&root, progress, FILE_LIMIT)
-                .is_err_and(|error| skipped::unreadable(&error))
-            {
-                left_out.push(Skipped::new(progress, Why::NoPermission));
+            // The backup never held these, but the update reads them (OV170-423).
+            for path in [crate::user_setup::USER_PROGRESS, skipped::DISCORD_GUIDE] {
+                let path = Path::new(path);
+                if read_optional_regular(&root, path, FILE_LIMIT)
+                    .is_err_and(|error| skipped::unreadable(&error))
+                {
+                    left_out.push(Skipped::new(path, Why::NoPermission));
+                }
             }
-            skipped::set_aside(&root, &mut left_out);
+            skipped::set_aside(&root, &mut left_out)?;
             Ok(left_out)
         })
         .map_err(|error| error.message().to_owned())
@@ -1449,6 +1459,83 @@ mod tests {
             result.data.unwrap()["backup_skipped"][0]["moved_to"],
             target
         );
+    }
+
+    /// OV170-423: the guide copy is not in the backup, but the update reads it.
+    #[test]
+    fn a_guide_without_read_permission_is_set_aside() {
+        let (_temporary, user, _root) = seeded();
+        fs::create_dir_all(user.join(".hive/guides")).unwrap();
+        fs::write(user.join(skipped::DISCORD_GUIDE), b"guide").unwrap();
+        let Some(mut denied) = skipped::NoRead::new(&user.join(skipped::DISCORD_GUIDE)) else {
+            return;
+        };
+        let left = before_update(&user).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].path, skipped::DISCORD_GUIDE);
+        let moved = user.join(left[0].moved_to.as_deref().expect("moved"));
+        denied.moved_to(moved.clone());
+        assert!(!user.join(skipped::DISCORD_GUIDE).exists());
+        drop(denied);
+        assert_eq!(fs::read(moved).unwrap(), b"guide");
+    }
+
+    /// OV170-423: the update goes on without the guide that can be neither read nor moved, names
+    /// it with the reason, and `hive doctor` keeps naming it until it can be read.
+    #[test]
+    fn a_stuck_guide_stays_and_the_update_goes_on() {
+        let (_temporary, user, root) = seeded();
+        let guide = user.join(skipped::DISCORD_GUIDE);
+        fs::create_dir_all(guide.parent().unwrap()).unwrap();
+        fs::write(&guide, b"old guide").unwrap();
+        let Some(denied) = skipped::NoRead::stuck(&guide) else {
+            return;
+        };
+        for _ in 0..2 {
+            let left = before_update(&user).expect("the update goes on");
+            assert_eq!((left.len(), &left[0].moved_to), (1, &None));
+            let error = left[0].move_error.as_deref().expect("reason");
+            assert!(error.contains("(os error "), "{error}");
+            let mut result = success("Test", "hive.test", "done");
+            let language = crate::user_setup::InterfaceLanguage::Ko;
+            skipped::attach(&left, language, &mut result);
+            for part in [skipped::DISCORD_GUIDE, "(os error ", "`hive update`"] {
+                assert!(result.message.contains(part), "{}", result.message);
+            }
+            let blocked = super::super::knowledge_files::blocked(&root, skipped::DISCORD_GUIDE);
+            assert_eq!(blocked.expect("not in the way"), None);
+            let mut files = std::collections::BTreeMap::new();
+            super::super::seed_root_knowledge(&root, &mut files).expect("the plan goes on");
+            assert_eq!(skipped::denied_files(&user), [skipped::DISCORD_GUIDE]);
+        }
+        drop(denied);
+        assert_eq!(fs::read(&guide).unwrap(), b"old guide");
+        assert_eq!(skipped::denied_files(&user), Vec::<String>::new());
+    }
+
+    /// OV170-423: a record that the update needs stops it before any change, by name. A record
+    /// that did move is back in its place.
+    #[test]
+    fn a_stuck_record_that_the_update_needs_stops_it_and_undoes_every_move() {
+        let (_temporary, user, _root) = seeded();
+        let moves = user.join(".hive/config/user-active-skills.yml");
+        let record = ".hive/install/codex.json";
+        fs::create_dir_all(user.join(".hive/install")).unwrap();
+        fs::write(&moves, b"skills").unwrap();
+        fs::write(user.join(record), b"{}").unwrap();
+        let (Some(movable), Some(stuck)) = (
+            skipped::NoRead::new(&moves),
+            skipped::NoRead::stuck(&user.join(record)),
+        ) else {
+            return;
+        };
+        let refused = before_update(&user).unwrap_err();
+        assert!(refused.contains("nothing was changed"), "{refused}");
+        assert_eq!(skipped::denied_path(&refused).as_deref(), Some(record));
+        drop((movable, stuck));
+        assert_eq!(fs::read(&moves).unwrap(), b"skills");
+        assert_eq!(fs::read(user.join(record)).unwrap(), b"{}");
+        assert_eq!(before_update(&user).unwrap(), []);
     }
 
     #[test]

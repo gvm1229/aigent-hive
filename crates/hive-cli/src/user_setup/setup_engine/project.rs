@@ -528,7 +528,12 @@ fn prepare_settings(
     caps: &Path,
     global: &hive_render::GlobalProjectPreferences,
 ) -> Result<hive_render::PreparedSetup, SetupError> {
-    prepare_settings_raw(options, answers, caps, global).map_err(|error| match error {
+    prepare_settings_raw(options, answers, caps, global).map_err(project_error)
+}
+
+/// The setup error of a project file failure, with the same exact cause.
+pub(in crate::user_setup) fn project_error(error: hive_render::RenderError) -> SetupError {
+    match error {
         hive_render::RenderError::Input(message) => SetupError::Input(message),
         hive_render::RenderError::Conflict(message) | hive_render::RenderError::Safety(message) => {
             SetupError::Conflict(message)
@@ -537,8 +542,9 @@ fn prepare_settings(
         | hive_render::RenderError::Unsupported(message) => SetupError::Verification(message),
         hive_render::RenderError::Internal(message)
         | hive_render::RenderError::Rollback(message) => SetupError::Internal(message),
-    })
+    }
 }
+
 fn prepare_settings_raw(
     options: &Options,
     answers: &Path,

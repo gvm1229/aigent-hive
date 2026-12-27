@@ -170,7 +170,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 
 - 터미널 Claude: `model_windows`에 모든 모델을 덮는 `unknown` 항목 하나(`scope: all-models`, `unreadable: not-readable-here`). "넉넉"으로 보는 경로 없음
 - 읽을 수 있는 환경에서 자기 한도가 없는 모델: 모델별 상한 없음(계정 한도의 판정만 적용). Codex 답에 한도별 묶음이 없을 때도 동일
-- 거부 문장 끝에 `auto` 상태·이유·다음 초기화 시각 한 줄. 확인할 모델을 사용자가 고르는 선택지는 0.17.0에 없음
+- 거부 문장 끝에 `auto` 상태와 이유 한 줄. 막은 한도의 초기화 시각은 앞 문장에 한 번만 표시하고, 앞 문장에 시각이 없을 때만 이 줄에 추가(OV170-405). 확인할 모델을 사용자가 고르는 선택지는 0.17.0에 없음
 - 미확인: 실제 계정의 Codex 한도별 묶음 모양(OV170-185), 데스크톱 전달 값의 판정은 고정 자료 시험으로만 증명
 
 ## 자동 실행 허가 검사(OV170-172)
@@ -447,7 +447,7 @@ hive usage monitor disable --user-root <사용자 폴더>
 ## Discord 알림
 
 - 사용량 모니터의 창·콘솔·대화 상자·알림 배너 표시 없음(모든 OS)
-- 알림 경로: Hive 봇 하나가 보내는 Discord 사용량 알림(`usage_monitor.discord.enabled`, 기본 채널 ID `usage_monitor.discord.default_channel_id`, 사용자가 고른 종류만 따로 채널 `category_channels.<종류>`; `usage-monitor` 종류가 따로 없으면 기본 채널). 토큰은 고정 이름 `HIVE_DISCORD_BOT_TOKEN`의 사용자 환경 변수. 웹후크 없음. 설정: `hive setup --scope user --section notifications`
+- 알림 경로: Hive 봇 하나가 보내는 Discord 사용량 알림(`usage_monitor.discord.enabled`, 기본 채널 ID `usage_monitor.discord.default_channel_id`, 사용자가 고른 종류만 따로 채널 `category_channels.<종류>`; `usage-monitor` 종류가 따로 없으면 기본 채널). 토큰은 고정 이름 `HIVE_DISCORD_BOT_TOKEN`의 사용자 환경 변수(아래 "봇 토큰을 찾는 곳"). 웹후크 없음. 설정: `hive setup --scope user --section notifications`
 - 보내는 사건은 실제로 잰 값에 근거한 것뿐: 하한 도달과 초기화. Codex·Claude·Antigravity 모두 같은 모양. 한도마다 따로 기록해 하한 도달은 한 기간에 1회. 값이 하한 위아래로 오가거나 여러 세션이 값을 보내는 때에도 같은 규칙
 - 옛 값 제외(OV170-332): 먼저 잰 값이 나중에 잰 값을 바꾸는 일과 그 값의 알림 0건. 쉬는 Claude Code 세션이 상태 줄로 다시 보내는 값은 마지막 응답 때의 값으로 처리
 - 초기화권: 초기화 시각이 그대로여도 남은 양이 한 번에 10점 이상 늘어 하한보다 높아지면 초기화로 처리. 그 뒤 다시 하한에 닿으면 새 알림
@@ -508,3 +508,32 @@ hive usage monitor disable --user-root <사용자 폴더>
   - 실패: 수정이 실패해도 자리 명령은 성공. 실패는 결과의 `data.warnings`와 `.hive/runtime/orchestrator/discord-dashboard.json`에 남고, 3번 연속 실패하면 orchestrator가 사용자에게 한 번 알림
   - 언급 막기: 모든 전송과 수정에서 언급 허용 목록이 비어 있고, 작업 ID의 `@`·백틱·링크 문법은 글자 그대로 보임
 - 실제 PC 확인 절차: [OV170-053 PC 확인](../research/overhaul/OV170-053-local.md)
+
+### 봇 토큰을 찾는 곳(OV170-418)
+
+launchd와 systemd는 셸 설정 파일을 읽지 않고 모니터를 시작. 그래서 모니터가 토큰을 두 곳에서 차례로 확인
+
+1. 자기 환경 변수 `HIVE_DISCORD_BOT_TOKEN`
+2. macOS·Linux만: 사용자의 로그인 셸(`SHELL`)이 내보내는 같은 이름의 변수 하나. 새 터미널과 같은 방식(`-i -l`)으로 셸을 실행하고 최대 10초 대기
+
+| 운영체제 | 토큰을 넣는 곳 | 넣거나 바꾼 토큰을 쓰는 때 |
+| --- | --- | --- |
+| Windows | 계정의 환경 변수 편집 | 모니터의 다음 시작(예: 다음 로그인) |
+| macOS·Linux | zsh `~/.zprofile`, bash `~/.bash_profile`이나 `~/.profile`의 `export` 줄. fish는 `~/.config/fish/config.fish`의 `set -gx` 줄 | 다음 알림. 모니터를 다시 시작할 필요 없음 |
+
+- 찾는 때: 모니터의 시작 때 1회(상태 표시용)와 알림마다 1회. 토큰은 메모리에만 보관. 파일·로그·명령 인자·출력의 기록 0건
+- 환경 변수가 우선: `launchctl setenv`나 systemd의 `environment.d`로 넣은 값이 있으면 셸 실행 없음. 그 값의 변경은 모니터의 다음 시작부터 적용
+- 못 찾은 경우: 토큰 없음으로 처리, 그 알림은 전송 제외. `hive usage monitor status`의 "모니터가 쓰는 Discord 봇 토큰" 줄과 `state.discord_token.result`에 이유 표시
+
+| `result` | 뜻 |
+| --- | --- |
+| `environment`·`login-shell` | 토큰을 찾은 곳 |
+| `invalid` | 값이 있지만 봇 토큰 형식이 아님 |
+| `not-set` | 두 곳 모두에 없음. `export` 없이 넣은 값도 포함 |
+| `no-shell` | 실행할 로그인 셸 없음 |
+| `shell-timed-out` | 10초 안에 셸의 답 없음 |
+| `shell-failed` | 답 없이 셸 종료. 샌드박스 등이 셸 설정 읽기나 변수 출력을 막은 경우 포함 |
+
+- 느리거나 다른 프로그램으로 넘어가는 셸 설정: `HIVE_READING_PROFILE`이 있을 때 그 부분을 건너뛰면 해결. Hive가 이 질문을 할 때만 `1`로 설정
+- `hive doctor`와 끝난 사용자 설정: Discord가 켜져 있으면 모니터와 같은 방법으로 확인. 셸의 답이 없으면 "토큰 없음" 대신 "확인하지 못함"으로 표시, 이유는 `data.discord_missing.token_unchecked`
+- 그 밖의 Hive 명령과 호스트 훅: 자기 환경 변수만 확인. 셸 실행 없음

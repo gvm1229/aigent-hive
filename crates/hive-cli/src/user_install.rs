@@ -409,6 +409,8 @@ const PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS: &[&str] = &[
     "sha256:2638edc790fbe53f39e8a68779599e1ee021d9664153539aba2691a8c346f25c",
     // 0.17.0-test.29
     "sha256:3c896ba5e4b273ac4bc924dd6bb93bcf081f302149c298cf39147536bb8cbdf0",
+    // 0.17.0-test.39
+    "sha256:ea14216c87d873ba0ad396445c60189e03290c3e7041750e979f0e3185bbf496",
 ];
 const USER_070_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
 
@@ -1959,6 +1961,7 @@ fn finish_settled(
         language == crate::user_setup::InterfaceLanguage::Ko,
         &mut result,
     );
+    backup::skipped::attach_closed_guide(&command.user_root, language, &mut result);
     user_edits::attach(&command.user_root, language, &mut result);
     result
 }
@@ -3995,10 +3998,12 @@ fn execute_planned(
             Ok(result)
         }
         UserMode::Validate => {
-            if !plan.changed_paths.is_empty() {
+            let drifted = drifted_paths(plan);
+            if !drifted.is_empty() {
                 return Err(InstallError::Verification(format!(
-                    "user installation drift detected at {} path(s)",
-                    plan.changed_paths.len()
+                    "{DRIFT_DETECTED} at {} path(s): {}",
+                    drifted.len(),
+                    record_recovery::names(&drifted, false)
                 )));
             }
             let executable = qualify_host(arguments, plan, runner)?;
@@ -4029,6 +4034,40 @@ fn execute_planned(
         UserMode::Apply => execute_apply(operation, arguments, runner, plan),
         UserMode::Recover => unreachable!("recovery returns before plan construction"),
     }
+}
+
+/// How a check names Hive files that no longer hold what Hive installs.
+const DRIFT_DETECTED: &str = "user installation drift detected";
+
+/// The paths an apply would really change. The install record also holds the digest of whole
+/// files the user shares with Hive, such as `~/.claude/CLAUDE.md`. A line the user wrote outside
+/// the Hive block changes only that digest, which is not drift (OV170-424).
+fn drifted_paths(plan: &UserPlan) -> Vec<&String> {
+    let record = portable(&plan.manifest_relative);
+    let record_is_current = || {
+        let installed = plan
+            .expected_before
+            .get(&plan.manifest_relative)?
+            .as_ref()?;
+        let planned = &plan.files.get(&plan.manifest_relative)?.bytes;
+        Some(without_shared_digests(installed)? == without_shared_digests(planned)?)
+    };
+    plan.changed_paths
+        .iter()
+        .filter(|path| **path != record || record_is_current() != Some(true))
+        .collect()
+}
+
+/// An install record without what changes with the user's own text in a shared file.
+fn without_shared_digests(record: &[u8]) -> Option<Vec<u8>> {
+    let mut record = serde_json::from_slice::<UserOwnershipManifest>(record).ok()?;
+    record.plan_digest.clear();
+    for entry in &mut record.entries {
+        if !is_managed_ownership(&entry.ownership) {
+            entry.digest.clear();
+        }
+    }
+    json_line(&record).ok()
 }
 
 fn requires_preserving_reinstall(error: &InstallError) -> bool {
@@ -4144,7 +4183,10 @@ fn execute_preserving_reinstall(
         .clone_into(&mut reinstalled.message);
     record_recovery::attach(&kept, crate::human_output::language(), &mut reinstalled);
     reinstalled.changed_paths.extend(removed.changed_paths);
-    reinstalled.changed_paths.push(portable(&backup_relative));
+    // The final slash marks a folder, as in every other result.
+    reinstalled
+        .changed_paths
+        .push(format!("{}/", portable(&backup_relative)));
     reinstalled.changed_paths.sort();
     reinstalled.changed_paths.dedup();
     let backup_value = json!(portable(&backup_relative));
@@ -4813,6 +4855,9 @@ fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, I
         )
         .map_err(|error| InstallError::Conflict(error.message().to_owned()))?
     };
+    // Nothing needs the guide, so one that stays closed keeps its old content and the rest is
+    // installed. The result and `hive doctor` name it (OV170-423).
+    files.retain(|relative, _| !backup::skipped::closed_guide(&arguments.root_cap, relative));
     let mut expected_before =
         snapshot_operation_paths(&arguments.root_cap, &files, &retired_files)?;
     for change in &deferred_projection.changes {
@@ -4950,16 +4995,14 @@ fn validate_prior_ownership(
                 .collect::<BTreeMap<_, _>>()
         });
     for (relative, planned) in files {
-        if read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?.is_none() {
-            continue;
-        }
-        let path = portable(relative);
         if matches!(
             planned.ownership,
             "shared-marker" | "shared-migration-state" | "canonical-data-protected"
-        ) {
+        ) || read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?.is_none()
+        {
             continue;
         }
+        let path = portable(relative);
         let Some(entry) = authenticated_entries.get(path.as_str()) else {
             let prefix = if adoption.is_some() {
                 format!("{NOT_ADOPTABLE}: ")
@@ -5717,7 +5760,11 @@ fn seed_root_knowledge(
 ) -> Result<(), InstallError> {
     for (relative, seed, replaceable) in ROOT_KNOWLEDGE_SEEDS {
         let relative = PathBuf::from(relative);
-        let bytes = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?
+        let installed = match read_optional_regular(root, &relative, MAX_USER_FILE_BYTES) {
+            Err(_) if backup::skipped::closed_guide(root, &relative) => None,
+            installed => installed?,
+        };
+        let bytes = installed
             .filter(|bytes| !replaceable.contains(&sha256_digest(bytes).as_str()))
             .unwrap_or_else(|| seed.to_vec());
         files.insert(
@@ -10720,6 +10767,8 @@ pub(crate) mod tests {
     use super::*;
 
     mod app_copies;
+    mod check_drift;
+    mod check_record;
     mod knowledge_notes;
     mod own_files;
     mod plugin_damage;
@@ -12436,6 +12485,15 @@ pub(crate) mod tests {
             .expect("backup location reported")
             .to_owned();
         assert!(backup.starts_with("hive-backups/"), "{backup}");
+        // OV170-405: the notice counts a path with a final slash as a folder, not as a file.
+        assert!(repaired.changed_paths.contains(&format!("{backup}/")));
+        for path in &repaired.changed_paths {
+            assert_eq!(
+                path.ends_with('/'),
+                temporary.path().join(path).is_dir(),
+                "{path}"
+            );
+        }
         assert_eq!(
             fs::read(
                 temporary
@@ -15879,6 +15937,55 @@ pub(crate) mod tests {
         }
     }
 
+    /// OV170-410: the hosts share most content. When the list is rebuilt, the saved original of
+    /// one host's change never makes another host's untouched file the user's.
+    #[test]
+    fn a_rebuilt_list_never_names_an_untouched_file() {
+        let temporary = tempdir().expect("tempdir");
+        let home = temporary.path();
+        write_operational_setup(home, &["codex", "claude", "antigravity"]);
+        let runner = EveryHostRunner::new(home);
+        apply_to(home, UserOperation::Install, &EVERY_HOST, &runner);
+        let skill = |host| home.join(plugin_file(host, PRODUCT_UPDATE));
+        let shipped = fs::read(skill(UserHost::Codex)).expect("shipped");
+        // As if an earlier numbered test had installed other content, which no table lists.
+        let old = [shipped.as_slice(), b"a line of an earlier test build\n"].concat();
+        for host in EVERY_HOST {
+            assert_eq!(fs::read(skill(host)).expect("Skill"), shipped);
+            fs::write(skill(host), &old).expect("old content");
+            let folder = home.join(format!(".hive/backups/user-install/{}", host.as_str()));
+            for backup in fs::read_dir(folder).expect("backups").flatten() {
+                let path = backup.path().join("manifest.json");
+                let text = fs::read_to_string(&path).expect("backup manifest");
+                let text = text.replace(&sha256_digest(&shipped), &sha256_digest(&old));
+                fs::write(&path, text).expect("backup of the earlier build");
+            }
+            let root = open_user_root(home).expect("root");
+            let relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
+            let mut record = read_installed_manifest(&root, &relative, host)
+                .expect("readable record")
+                .expect("record");
+            for entry in &mut record.entries {
+                if entry.path == plugin_file(host, PRODUCT_UPDATE) {
+                    entry.digest = sha256_digest(&old);
+                }
+            }
+            record.plan_digest = user_edits::plan_digest(&record);
+            fs::write(home.join(relative), json_line(&record).expect("JSON")).expect("record");
+        }
+        let mine = append(&skill(UserHost::Codex), "mine");
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("list the change");
+        fs::write(home.join(user_edits::RECORD), b"{{{ damaged").expect("damaged list");
+        user_edits::list_repair::heal(home, &root)
+            .expect("rebuild")
+            .expect("a damaged list");
+        let listed = user_edits::report(&root).expect("waiting changes");
+        assert_eq!(listed["count"], 1, "{listed}");
+        assert_eq!(listed["files"][0]["host"], "codex", "{listed}");
+        assert_eq!(fs::read(skill(UserHost::Codex)).expect("Skill"), mine);
+    }
+
     /// A write that stopped half-way leaves the old record in a claim folder and none in place.
     #[test]
     fn a_record_write_that_was_cut_off_is_finished_by_the_next_install() {
@@ -15945,6 +16052,13 @@ pub(crate) mod tests {
         assert!(line(true, true).contains("hive install --scope user --hosts codex --apply"));
         assert!(line(true, true).contains("사용자에게 실행을 부탁하지 마세요"));
         assert!(!line(true, false).contains("hive install"));
+        // OV170-410: the text of `hive doctor` keeps the command for an agent.
+        let text =
+            record_recovery::doctor_notice(home, &record_recovery::damaged(home), true, false)
+                .expect("notice");
+        assert!(text.starts_with(&line(true, false)), "{text}");
+        assert!(text.contains("hive install --scope user --hosts codex --apply"));
+        assert!(user_edits::repair::next_line(home, true).contains("hive update repair"));
         assert!(pending_host::notice(home, true)
             .is_some_and(|notice| notice.contains(&line(true, true))));
 

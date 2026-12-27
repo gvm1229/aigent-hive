@@ -1050,6 +1050,13 @@ pub(super) fn next_step(action: &str, message: &str, korean: bool) -> Option<Str
             "Move the folder or link in that place elsewhere, then run the same command again."
                 .to_owned(),
         )
+    } else if starts(super::DRIFT_DETECTED) {
+        (
+            "`hive update`를 실행하면 위에 적힌 파일을 Hive가 설치한 내용으로 다시 맞춥니다."
+                .to_owned(),
+            "Run `hive update`; it puts the files named above back to what Hive installs."
+                .to_owned(),
+        )
     } else if starts(super::user_edits::saved::UNSAVED) {
         (
             "이 파일을 연 프로그램을 닫거나, 이 계정에 파일을 읽을 권한을 주거나, 파일을 다른 폴더로 옮긴 뒤 같은 명령을 다시 실행하세요.".to_owned(),

@@ -34,6 +34,9 @@ use crate::user_setup::InterfaceLanguage;
 const PREFIX: &str = ".hive-user-claim-";
 pub(super) const QUARANTINE: &str = ".hive/quarantine";
 const OBJECTS: [&str; 3] = ["claimed.bin", "published.bin", "replacement.bin"];
+const UPDATE_CHECK: &str = ".hive/runtime/update-check.json";
+/// A check saves its record within milliseconds.
+const UPDATE_CHECK_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 /// Folders nest no deeper than this in a plugin copy.
 const MAX_DEPTH: usize = 12;
 
@@ -250,7 +253,25 @@ pub(super) fn settle_shared(root: &Dir) -> Result<(), InstallError> {
             settle_claim(root, &Known::default(), &claim, &mut outcome)?;
         }
     }
+    settle_update_check(root, &mut outcome);
     Ok(())
+}
+
+/// The record of `hive update --check`. That command only looks, so it leaves a cut-off write of
+/// its own record to the commands that write (OV170-421). It also takes no setup lock: a folder
+/// that changed a moment ago may belong to a check that is saving right now and stays. The record
+/// only spaces the checks, so what cannot be ended here never stops an install.
+fn settle_update_check(root: &Dir, outcome: &mut Outcome) {
+    let Some(claim) = claim_at(root, UPDATE_CHECK) else {
+        return;
+    };
+    let idle = open_folder(root, &claim.folder.join(&claim.name))
+        .and_then(|folder| folder.dir_metadata().ok())
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|changed| changed.into_std().elapsed().ok());
+    if idle.is_some_and(|idle| idle >= UPDATE_CHECK_IDLE) {
+        let _ = settle_claim(root, &Known::default(), &claim, outcome);
+    }
 }
 
 /// Names the file of each claim folder: the folder name is a digest of the file's path.

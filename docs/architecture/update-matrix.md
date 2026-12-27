@@ -185,7 +185,7 @@
 
 - 쉬운 요약: GitHub의 Apple silicon 실행기가 부족해 macOS 칸이 시작도 못 하고 취소되는 때를 위한 두 번째 실행 장소. 유지관리자의 Mac에서 Tart로 만든 macOS 15 가상 머신을 칸마다 새로 복제해 쓰고 바로 삭제
 - 결정(유지관리자, 2026-12-28): Intel 실행기는 Apple silicon을 증명하지 못해 제외. 가상 머신은 Mac 세션이 준비
-- 지금 상태: 측정 완료(2026-12-28, macOS 15.7.7), GitHub과의 비교 전. [`local-vm.json`](../../scripts/update-matrix/local-vm.json)에 비교 결과가 저장되기 전에는 합친 판정 불가. `state`가 `not-measured`이면 모든 컴퓨터에서 거부
+- 지금 상태: 측정과 비교 완료(2026-12-28, macOS 15.7.7). 0.17.0-test.37 칸과 0.13.1 칸의 결과가 GitHub 실행 52126482772와 실행마다 일치. [`local-vm.json`](../../scripts/update-matrix/local-vm.json)에 비교 결과가 저장되기 전에는 합친 판정 불가. `state`가 `not-measured`이면 모든 컴퓨터에서 거부
 
 ### 실행 조건
 
@@ -213,7 +213,7 @@
 
 1. 여유 20 GiB 확보: 기본 50 GB 이미지는 여유 18 GiB라 가상 디스크를 60 GB로 확대. 전용 사용자를 만들기 전에 이미지의 원래 관리자 계정으로 `diskutil repairDisk`, `diskutil apfs resizeContainer` 실행. 기준값 하향 금지
 2. macOS 15 Tart 이미지에 전용 사용자 `hivematrix` 추가, 자동 로그인 설정, 그 사용자로 Tart guest agent 실행
-3. `/opt/hive-matrix/bin`에 위 버전의 `node`, `npm`, `python3` 연결
+3. `/opt/hive-matrix/bin`에 위 버전의 `node`, `npm`, `python3` 연결. python.org 설치본은 `Install Certificates.command`까지 실행. 빠뜨리면 모든 칸이 `CERTIFICATE_VERIFY_FAILED`로 시작 전에 실패(2026-12-28 실측)
 4. 측정(읽기 전용, 계정 이름과 일련번호 출력 없음)
 
    ```bash
@@ -233,6 +233,7 @@ python3 scripts/update-matrix/local_vm.py --commit <GitHub 실행의 커밋> --p
 
 - `--commit`은 GitHub 실행의 head 커밋 40자리. 이 컴퓨터에 없으면 `git fetch origin <커밋>`
 - 칸마다 새 복제본 하나. 커밋의 파일을 넣고 영수증과 기록만 꺼낸 뒤, 실패나 Ctrl-C 뒤에도 복제본 삭제. 삭제 실패는 이름과 함께 보고
+- 커밋의 파일은 16 MiB씩 나눠 전달. Tart 2.43.0은 `tart exec` 한 번의 입력이 64 MiB이면 `Transport became inactive`로 끊고 32 MiB는 통과(2026-12-28 측정). 합친 묶음의 sha256이 Mac의 원본과 같을 때만 풀고, 다르면 그 칸은 실패
 - 강제 종료(`kill -9`)나 정전 뒤에는 `hive-matrix-` 복제본이 남을 가능성. 다음 실행이 그 이름을 적고 거부하므로 `tart delete <이름>`으로 삭제
 - 동시에 최대 둘(Apple 사용권), 기본 하나(메모리 16 GB). 이미 켜진 다른 가상 머신도 수에 포함
 - GitHub 실행기 등록, 토큰 전달, 폴더 공유 없음

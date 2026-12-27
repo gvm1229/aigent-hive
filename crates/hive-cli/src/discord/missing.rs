@@ -1,67 +1,103 @@
 //! OV170-416: Discord that is on but has no bot token, channel or answerer does nothing and says
 //! nothing. `hive doctor` and a finished setup name the empty values and how to fill them.
 //!
-//! Local reads only: Discord is never called, and the token is only checked for being there. Its
-//! value never leaves [`token_is_set`].
+//! Discord is never called. Whether there is a token is [`token::find`]'s judgement, the same one
+//! the background monitor uses (OV170-418); its value is dropped in [`judge`].
 
-use super::BOT_TOKEN_ENV;
+use super::token;
 use crate::usage_tools::{korean, load_config};
 use crate::user_setup::DiscordNoticePreferences;
 use crate::ActionResult;
 use serde_json::{json, Value};
-use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// The values Discord needs that are empty; at least one is `true`.
+/// What a look for the bot token tells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Token {
+    There,
+    Empty,
+    /// The login shell gave no answer, so nobody knows; the [`token::state`] name of the reason.
+    Unchecked(&'static str),
+}
+
+/// The values Discord needs that are empty or, for the token, could not be checked; at least one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Missing {
-    token: bool,
+    token: Token,
     channel: bool,
     answerers: bool,
 }
 
-/// Whether a token value is there: the one judgement of "a token is set". Its shape is
-/// `hive discord bot-check`'s business.
-pub(crate) fn token_is_set(value: Option<&OsStr>) -> bool {
-    value.is_some_and(|value| !value.to_string_lossy().trim().is_empty())
+/// Its shape is `hive discord bot-check`'s business.
+fn judge(result: &Result<token::Found, token::Missing>) -> Token {
+    match result {
+        Ok(_) => Token::There,
+        Err(token::Missing::NotSet) => Token::Empty,
+        Err(_) => Token::Unchecked(token::state(result)),
+    }
 }
 
 /// `None` while Discord is off or has everything.
-fn check(discord: &DiscordNoticePreferences, token: bool) -> Option<Missing> {
+fn check(discord: &DiscordNoticePreferences, token: Token) -> Option<Missing> {
     let missing = Missing {
-        token: !token,
+        token,
         channel: discord.default_channel_id.is_none() && discord.category_channels.is_empty(),
         answerers: discord.allowed_user_ids.is_empty(),
     };
-    (discord.enabled && (missing.token || missing.channel || missing.answerers)).then_some(missing)
+    (discord.enabled && (token != Token::There || missing.channel || missing.answerers))
+        .then_some(missing)
 }
 
-/// What the saved user setup and this command's environment lack.
-pub(crate) fn found(user_root: &Path) -> Option<Missing> {
-    let config = load_config(user_root)?;
-    let token = std::env::var_os(BOT_TOKEN_ENV);
-    check(
-        &config.usage_monitor.discord,
-        token_is_set(token.as_deref()),
-    )
+/// What the saved user setup and the token lookup lack. Only `hive doctor` and a finished setup
+/// call this: without a token in the environment it starts the login shell for up to ten seconds,
+/// so no hook and no session start may.
+fn found(user_root: &Path) -> Option<Missing> {
+    found_with(user_root, || judge(&token::find()))
 }
 
-/// [`found`] for the user this command runs as, for `hive doctor`. Read-only.
+/// `look` runs only while Discord is on.
+fn found_with(user_root: &Path, look: impl FnOnce() -> Token) -> Option<Missing> {
+    let discord = load_config(user_root)?.usage_monitor.discord;
+    discord
+        .enabled
+        .then(look)
+        .and_then(|token| check(&discord, token))
+}
+
+/// [`found`] for the user this command runs as, for `hive doctor`. Writes nothing.
 pub(crate) fn here() -> Option<Missing> {
     found(&crate::user_install::resolve_user_root_path().ok()?)
 }
 
 /// `hive doctor`'s JSON: the names only, `null` when nothing is missing.
 pub(crate) fn report(missing: Option<Missing>) -> Value {
-    missing.map_or(Value::Null, |missing| json!({"values": missing.values()}))
+    missing.map_or(
+        Value::Null,
+        |missing| json!({"values": missing.values(), "token_unchecked": missing.unchecked()}),
+    )
 }
 
 impl Missing {
+    /// Why nobody knows whether there is a token, by its [`token::state`] name.
+    fn unchecked(self) -> Option<&'static str> {
+        match self.token {
+            Token::Unchecked(reason) => Some(reason),
+            Token::There | Token::Empty => None,
+        }
+    }
+
+    /// Whether a value is known to be empty, not only a token that could not be checked.
+    pub(crate) fn any_empty(self) -> bool {
+        self.token == Token::Empty || self.channel || self.answerers
+    }
+
     /// What the user reads: the effect, then each empty value with the way to fill it.
     pub(crate) fn line(self, korean: bool) -> String {
-        let silent = self.token || self.channel;
+        let silent = self.token == Token::Empty || self.channel;
         let mut text = match (silent, korean) {
+            _ if !self.any_empty() && korean => "Aigent Hive: Discord가 켜져 있지만 봇 토큰이 있는지 확인하지 못했습니다.",
+            _ if !self.any_empty() => "Aigent Hive: Discord is on, but Hive could not check whether there is a bot token.",
             (true, true) => "Aigent Hive: Discord가 켜져 있지만 필요한 값이 비어 있어 메시지를 보내지 못합니다.",
             (true, false) => "Aigent Hive: Discord is on, but it cannot send messages because values it needs are empty.",
             (false, true) => "Aigent Hive: Discord가 켜져 있지만 필요한 값이 비어 있어 이모지로 답하는 질문을 보내지 못합니다.",
@@ -70,7 +106,12 @@ impl Missing {
         .to_owned();
         let steps = [
             (
-                self.token,
+                self.token == Token::Empty && cfg!(unix),
+                "봇 토큰: 환경 변수에도 로그인 셸에도 `HIVE_DISCORD_BOT_TOKEN`이 없음. 셸 설정 파일에 `export` 줄로 직접 넣고 터미널과 앱을 다시 열기. 토큰을 대화에 적지 않기",
+                "Bot token: neither the environment nor your login shell has `HIVE_DISCORD_BOT_TOKEN`. Add an `export` line to your shell profile yourself, then reopen the terminal and the app. Never write the token in a chat",
+            ),
+            (
+                self.token == Token::Empty && cfg!(not(unix)),
                 "봇 토큰: 이 명령의 환경 변수 `HIVE_DISCORD_BOT_TOKEN`에 없음. 사용자 환경 변수에 직접 넣고 터미널과 앱을 다시 열기. 토큰을 대화에 적지 않기",
                 "Bot token: not in this command's `HIVE_DISCORD_BOT_TOKEN` environment variable. Set it yourself as a user environment variable, then reopen the terminal and the app. Never write the token in a chat",
             ),
@@ -88,6 +129,17 @@ impl Missing {
         for (_, ko, en) in steps.into_iter().filter(|(empty, ..)| *empty) {
             let _ = write!(text, " {}.", if korean { ko } else { en });
         }
+        if let Some(reason) = self.unchecked() {
+            let reason = token::describe(reason, korean);
+            let _ = if korean {
+                write!(text, " 봇 토큰: {reason}. 토큰이 없다는 뜻은 아님.")
+            } else {
+                write!(
+                    text,
+                    " Bot token: {reason}. This does not mean that there is none."
+                )
+            };
+        }
         text.push_str(if korean {
             " Discord를 쓰지 않으려면 `hive setup --scope user --section notifications`에서 끄기"
         } else {
@@ -99,7 +151,7 @@ impl Missing {
     /// The names of the empty values, for JSON.
     pub(crate) fn values(self) -> Value {
         let names = [
-            (self.token, "bot-token"),
+            (self.token == Token::Empty, "bot-token"),
             (self.channel, "channel"),
             (self.answerers, "allowed-user-ids"),
         ];
@@ -112,29 +164,40 @@ impl Missing {
 
 /// After a finished user setup. The exit code stays as it was.
 pub(crate) fn after_setup(user_root: &Path, result: &mut ActionResult) {
-    add(user_root, found(user_root), result);
+    add(user_root, || found(user_root), result);
 }
 
-fn add(user_root: &Path, missing: Option<Missing>, result: &mut ActionResult) {
+/// `look` runs only after a finished setup.
+fn add(user_root: &Path, look: impl FnOnce() -> Option<Missing>, result: &mut ActionResult) {
     if result.exit_code != 0 || result.code != "hive.user-setup-complete" {
         return;
     }
-    let (Some(missing), Some(config)) = (missing, load_config(user_root)) else {
+    let (Some(missing), Some(config)) = (look(), load_config(user_root)) else {
         return;
     };
     let note = missing.line(korean(&config));
     let _ = write!(result.message, "\n{note}");
     result.data.get_or_insert_with(|| json!({}))["discord_missing"] =
-        json!({"values": missing.values(), "note": note});
+        json!({"values": missing.values(), "token_unchecked": missing.unchecked(), "note": note});
 }
 
 /// Every value empty, for the doctor's own test.
 #[cfg(test)]
 pub(crate) const fn all_missing() -> Missing {
     Missing {
-        token: true,
+        token: Token::Empty,
         channel: true,
         answerers: true,
+    }
+}
+
+/// Only a token that could not be checked, for the doctor's own test.
+#[cfg(test)]
+pub(crate) const fn unchecked_token() -> Missing {
+    Missing {
+        token: Token::Unchecked("shell-timed-out"),
+        channel: false,
+        answerers: false,
     }
 }
 

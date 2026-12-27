@@ -18,9 +18,11 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.project-repair-needed", "Hive 갱신이 중간에 멈춘 프로젝트가 있습니다.", "The Hive upgrade of a project stopped part-way."),
     ("hive.doctor-update-unfinished", "Hive 설치 상태를 확인했습니다. 지난 갱신이 끝나지 않아 앱에 옛 Hive 파일이 남아 있습니다.", "Hive installation inspected. An update did not finish, so older Hive files are left in your apps."),
     ("hive.doctor-user-edits-waiting", "Hive 설치 상태를 확인했습니다. 직접 고친 Hive 파일에 새 Hive 내용이 아직 합쳐지지 않았습니다.", "Hive installation inspected. The new Hive content is not merged yet into Hive files you changed."),
+    ("hive.doctor-files-unreadable", "Hive 설치 상태를 확인했습니다. 이 계정이 읽을 수 없는 Hive 파일이 있습니다.", "Hive installation inspected. This account may not read at least one Hive file."),
     ("hive.doctor-install-record-damaged", "Hive 설치 상태를 확인했습니다. 앱에 설치한 Hive 파일의 기록이 망가졌습니다.", "Hive installation inspected. The record of the Hive files installed in an app is damaged."),
     ("hive.doctor-host-version", "Hive 설치 상태를 확인했습니다. 버전이 맞지 않는 호스트 프로그램이 있습니다.", "Hive installation inspected. A host program's version does not fit this Hive."),
     ("hive.doctor-codex-hooks-held", "Hive 설치 상태를 확인했습니다. Codex가 Hive의 자동 알림을 멈춰 두었고 사용자의 허락을 기다립니다.", "Hive installation inspected. Codex holds back Hive's automatic notices until you approve them."),
+    ("hive.doctor-discord-unchecked", "Hive 설치 상태를 확인했습니다. Discord가 켜져 있지만 봇 토큰이 있는지 확인하지 못했습니다.", "Hive installation inspected. Discord is on, but Hive could not check whether there is a bot token."),
     ("hive.doctor-discord-incomplete", "Hive 설치 상태를 확인했습니다. Discord가 켜져 있지만 필요한 값이 비어 있습니다.", "Hive installation inspected. Discord is on, but values it needs are empty."),
     ("hive.release-verified", "배포 파일이 손상되지 않았음을 확인했습니다.", "The release files are intact."),
     // Project sync. The skip reason itself follows on its own line.

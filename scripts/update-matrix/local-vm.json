@@ -42,5 +42,13 @@
     "platform_manufacturer": "Apple Inc.",
     "virtio_classes": []
   },
-  "comparison": null
+  "comparison": {
+    "github_run": "52126482772",
+    "package_version": "0.17.0-test.38",
+    "integrity": "sha512-rJzTPI5G0MfBUeG37IcsjhqrbLO8ENifVwoDoshWXgfvji+KzVgQGUTzizDJyef2ibKaoeQc4f73w++3TGw4pA==",
+    "cells": [
+      "0.13.1",
+      "0.17.0-test.37"
+    ]
+  }
 }
