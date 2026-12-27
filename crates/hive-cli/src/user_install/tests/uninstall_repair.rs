@@ -638,7 +638,9 @@ fn uninstall_saves_what_antigravity_would_delete_with_its_copy() {
             }
             "link" => {
                 fs::remove_file(&file).expect("remove");
-                crate::test_directory_link(foreign.path(), &file);
+                // `mklink` takes no path with "/".
+                let link = file.components().collect::<PathBuf>();
+                crate::test_directory_link(foreign.path(), &link);
                 Some(PRODUCT_UPDATE)
             }
             _ => {
@@ -693,7 +695,8 @@ fn a_refused_antigravity_copy_names_a_next_step_that_works() {
             fs::write(&stage, NOTES).expect("own file");
         }
         if case == "link" {
-            crate::test_directory_link(foreign.path(), &stage);
+            let link = stage.components().collect::<PathBuf>();
+            crate::test_directory_link(foreign.path(), &link);
         }
         let before = everything(home);
         for flag in ["--dry-run", "--confirm"] {
