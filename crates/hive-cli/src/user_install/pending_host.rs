@@ -653,6 +653,50 @@ pub(super) fn refuse_while_in_use(
     Ok(())
 }
 
+/// Files in the plugin folders a removal deletes that another program holds open so that nobody
+/// can delete them (OV170-422). Paths below the user folder.
+pub(super) fn undeletable(user_root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for folder in [".hive/marketplaces", super::ANTIGRAVITY_STAGE_RELATIVE] {
+        add_undeletable(user_root, Path::new(folder), &mut found);
+    }
+    found
+}
+
+fn add_undeletable(user_root: &Path, folder: &Path, found: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(user_root.join(folder)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = folder.join(entry.file_name());
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => add_undeletable(user_root, &path, found),
+            Ok(kind) if kind.is_file() && held_against_deletion(&entry.path()) => {
+                found.push(super::portable(&path));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+fn held_against_deletion(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARE_ALL: u32 = 7;
+    std::fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(SHARE_ALL)
+        .open(path)
+        .is_err_and(|error| matches!(error.raw_os_error(), Some(32 | 33)))
+}
+
+/// Only Windows refuses to delete an open file.
+#[cfg(not(windows))]
+const fn held_against_deletion(_: &Path) -> bool {
+    false
+}
+
 fn open_transaction(root: &Dir, host: SelectedHost) -> bool {
     super::user_edits::HOSTS
         .into_iter()
