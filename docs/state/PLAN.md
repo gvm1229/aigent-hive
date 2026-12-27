@@ -39,7 +39,7 @@
 | [0.17.0-autonomous-loop.md](../plans/active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027,053` | 자율 루프와 넘어온 항목 |
 | [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019,064,270` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023,367` | 자율 진행·정리 Skill·브라우저 |
-| [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033,036,052,375` | 전역 업데이트로 프로젝트 맞추기 |
+| [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033,036,052,375,389` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087,091–102,195,303–304,306,383,391` | 정식판 전 수정 |
 | [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090,299–300,313–314,323–325,328,330,336–338,340–341,344–346,349–350,352–353,360–361,363–364,374,378` | 업그레이드 계약 닫기 |

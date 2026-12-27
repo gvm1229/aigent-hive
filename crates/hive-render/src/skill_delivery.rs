@@ -15,6 +15,10 @@ pub type PluginSkillFiles = BTreeMap<String, Vec<u8>>;
 pub struct VerifiedPlugins {
     pub hosts: BTreeSet<String>,
     pub files: BTreeMap<String, PluginSkillFiles>,
+    /// Hosts that do not say whether their plugin is turned on. Such a plugin counts as
+    /// delivering, but it never takes a copy out of a project (OV170-389).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub unconfirmed: BTreeSet<String>,
 }
 
 impl VerifiedPlugins {
@@ -23,6 +27,7 @@ impl VerifiedPlugins {
         Self {
             hosts: BTreeSet::from([host.to_owned()]),
             files: BTreeMap::from([(host.to_owned(), files)]),
+            unconfirmed: BTreeSet::new(),
         }
     }
     #[must_use]
@@ -32,6 +37,7 @@ impl VerifiedPlugins {
     pub fn clear(&mut self) {
         self.hosts.clear();
         self.files.clear();
+        self.unconfirmed.clear();
     }
 }
 
@@ -113,6 +119,7 @@ pub(crate) fn apply<T: TargetRead + ?Sized>(
     remove_copies: bool,
 ) -> Result<(), RenderError> {
     let empty = PluginSkillFiles::new();
+    let unconfirmed = plugin.unconfirmed.contains(host);
     let plugin = if plugin.hosts.contains(host) {
         plugin.files.get(host).unwrap_or(&empty)
     } else {
@@ -172,6 +179,9 @@ pub(crate) fn apply<T: TargetRead + ?Sized>(
                 reason = local_skill_reason(target, &portable_prefix, &name, portable, "codex")?;
             }
         }
+        if reason.is_none() && unconfirmed && holds_copy(target, &prefix, &expected)? {
+            reason = Some("plugin-unavailable-or-unverified");
+        }
         if let Some(reason) = reason {
             ledger.local_skills.insert(name, reason.to_owned());
             continue;
@@ -209,6 +219,20 @@ fn drop_copies(files: &mut BTreeMap<PathBuf, Vec<u8>>, name: &str, host: &str) {
         let prefix = PathBuf::from(format!("{root}/skills/{name}"));
         files.retain(|path, _| !path.starts_with(&prefix));
     }
+}
+
+/// Whether the project holds any file of this Skill.
+fn holds_copy<T: TargetRead + ?Sized>(
+    target: &T,
+    prefix: &Path,
+    expected: &BTreeMap<String, Vec<u8>>,
+) -> Result<bool, RenderError> {
+    for suffix in expected.keys() {
+        if read_target_optional(target, &prefix.join(suffix))?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn local_skill_reason<T: TargetRead + ?Sized>(
