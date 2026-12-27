@@ -850,8 +850,21 @@ fn prepare_export_bundle(
 ) -> Result<ExportPreparation, WikiError> {
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
+    let store = RagStore::open(user_root)?;
+    if store.read_only().is_some() {
+        return store.unlocked(|| prepare_export_unlocked(&root_path, &root, scope.clone()));
+    }
     let _lock = crate::CapabilityKnowledgeLock::acquire(&root)?;
-    let loaded = load_registry(&root_path, &root)?;
+    prepare_export_unlocked(&root_path, &root, scope)
+}
+
+/// The caller holds the lock or proves afterwards that nothing changed.
+fn prepare_export_unlocked(
+    root_path: &Path,
+    root: &Dir,
+    scope: BundleScope,
+) -> Result<ExportPreparation, WikiError> {
+    let loaded = load_registry(root_path, root)?;
     let selected = select_export_collections(&loaded.registry, &scope)?;
     let portable_registry = portable_registry_from_records(&selected)?;
     let metadata_bytes = canonical_portable_registry_bytes(&portable_registry)?;
@@ -873,7 +886,7 @@ fn prepare_export_bundle(
         },
     )?;
     for collection in selected {
-        collect_export_claims(&root, collection, &scope, &mut entries, &mut exclusions)?;
+        collect_export_claims(root, collection, &scope, &mut entries, &mut exclusions)?;
         if collection.state == CollectionState::Attached {
             let locator = collection.local_locator.as_deref().ok_or_else(|| {
                 WikiError::Verification("attached collection lost its local locator".to_owned())
@@ -888,7 +901,7 @@ fn prepare_export_bundle(
             let source_path = crate::shared::canonical_root(Path::new(locator))?;
             let owned_source;
             let source = if source_path == root_path {
-                &root
+                root
             } else {
                 owned_source = pin_absolute_directory(&source_path, "collection root")?;
                 &owned_source
@@ -899,7 +912,7 @@ fn prepare_export_bundle(
         } else {
             let dormant_relative = Path::new(DETACHED_IMPORT_ROOT).join(&collection.collection_id);
             if let Some(source) =
-                open_optional_dir(&root, &dormant_relative, "detached imported collection")?
+                open_optional_dir(root, &dormant_relative, "detached imported collection")?
             {
                 collect_export_wiki(&source, collection, &scope, &mut entries, &mut exclusions)?;
                 collect_export_suppression(&source, collection, &mut entries, &mut exclusions)?;

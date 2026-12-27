@@ -371,3 +371,6 @@ fn a_link_or_folder_at_the_lock_path_is_refused_and_stays() {
         assert_eq!(fs::read(&target).unwrap(), DAMAGE[0]);
     }
 }
+
+#[path = "unlocked_tests.rs"]
+mod unlocked;

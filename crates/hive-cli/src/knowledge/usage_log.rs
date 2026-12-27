@@ -55,15 +55,25 @@ pub(super) fn load(user_root: &Path) -> Option<UsageLog> {
 fn save(user_root: &Path, log: &UsageLog) {
     let path = user_root.join(USAGE_RELATIVE);
     let Some(parent) = path.parent() else { return };
-    if std::fs::create_dir_all(parent).is_err() {
+    if let Err(error) = std::fs::create_dir_all(parent) {
+        note_refusal(&error);
         return;
     }
     let Ok(bytes) = serde_json::to_vec(log) else {
         return;
     };
     let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    if std::fs::write(&temporary, bytes).is_ok() && std::fs::rename(&temporary, &path).is_err() {
+    if let Err(error) = std::fs::write(&temporary, bytes) {
+        note_refusal(&error);
+    } else if std::fs::rename(&temporary, &path).is_err() {
         let _ = std::fs::remove_file(&temporary);
+    }
+}
+
+/// A sandbox that allows reading only is named in the result; other failures stay silent.
+fn note_refusal(error: &std::io::Error) {
+    if hive_core::write_access::is_refusal(error) {
+        hive_core::write_access::note_skipped("knowledge-usage-counts");
     }
 }
 

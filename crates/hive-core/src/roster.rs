@@ -168,11 +168,42 @@ pub struct Roster {
     restricted_selections: BTreeMap<String, String>,
 }
 
+/// Why a roster could not be loaded.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LoadError {
+    /// The system did not let Hive read a roster file. It says nothing about the content.
+    Io(String),
+    /// A roster file is damaged or names something Hive does not know.
+    Invalid(String),
+}
+
+impl From<String> for LoadError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl LoadError {
+    #[must_use]
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Io(message) | Self::Invalid(message) => message,
+        }
+    }
+}
+
 impl Roster {
     /// Read defaults, then user and project overrides, for every invocation.
     /// # Errors
     /// Rejects malformed TOML, unknown keys, unsafe paths and invalid references.
     pub fn load(user_root: &Path, target: &Path) -> Result<Self, String> {
+        Self::load_checked(user_root, target).map_err(LoadError::into_message)
+    }
+
+    /// [`Self::load`] that tells an unreadable file from a damaged one.
+    /// # Errors
+    /// Same as [`Self::load`].
+    pub fn load_checked(user_root: &Path, target: &Path) -> Result<Self, LoadError> {
         let mut roster = Self::defaults()?;
         for (root, layer) in [(user_root, "user-roster"), (target, "project-roster")] {
             let relative = Path::new(".hive/roster.toml");
@@ -197,7 +228,7 @@ impl Roster {
                     roster.merge(patch);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(LoadError::Io(format!("{}: {e}", relative.display()))),
             }
         }
         roster.validate()?;

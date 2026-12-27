@@ -439,7 +439,21 @@ fn session_start_with(user_root: &Path, programs: &dyn Programs) -> Option<Strin
 
 /// The notice lines for the end of `hive update`; the question waits for a person or a session.
 pub(crate) fn update_lines(user_root: &Path) -> Vec<String> {
-    due(user_root, &Installed, false).0.lines
+    let mut lines = due(user_root, &Installed, false).0.lines;
+    lines.extend(crate::codex_hook_trust::claim(user_root));
+    lines
+}
+
+/// Record a notice under `key`; `false` when it was told before or cannot be recorded.
+pub(crate) fn claim_once(user_root: &Path, key: &str) -> bool {
+    change(user_root, |record| {
+        record
+            .shown
+            .insert(key.to_owned(), now())
+            .is_none()
+            .then_some(())
+    })
+    .is_some()
 }
 
 /// After a finished setup nobody can answer: the notice only.
@@ -468,8 +482,40 @@ pub(crate) fn ask_in_terminal(
     writer: &mut impl Write,
     result: &mut ActionResult,
 ) {
-    if result.exit_code == 0 {
-        ask_with(user_root, &Installed, reader, writer, result);
+    if result.exit_code != 0 {
+        return;
+    }
+    // The hook notice (OV170-402) has no question. An update claimed it before this point, and
+    // the answers below replace the version lines, so it is carried over.
+    let told = result
+        .data
+        .as_ref()
+        .and_then(|data| data["host_version_notice"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|line| crate::codex_hook_trust::is_notice(line))
+        .map(str::to_owned);
+    ask_with(user_root, &Installed, reader, writer, result);
+    let fresh = told.is_none();
+    if let Some(line) = told.or_else(|| crate::codex_hook_trust::claim(user_root)) {
+        carry(result, &line, fresh);
+    }
+}
+
+/// Add one line to the notices of a result; a new one also joins the message.
+fn carry(result: &mut ActionResult, line: &str, fresh: bool) {
+    if fresh {
+        let _ = write!(result.message, "\n{line}");
+    }
+    let notice = &mut result.data.get_or_insert_with(|| json!({}))["host_version_notice"];
+    if !notice.is_array() {
+        *notice = json!([]);
+    }
+    if let Some(lines) = notice.as_array_mut() {
+        if !lines.iter().any(|known| known == line) {
+            lines.push(json!(line));
+        }
     }
 }
 

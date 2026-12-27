@@ -28,7 +28,11 @@ mod bilingual;
 mod browser;
 mod cleanup;
 mod cli_help;
+mod codex_hook_trust;
 mod custom_agent_cli;
+#[cfg(test)]
+#[path = "../tests/support/deny.rs"]
+mod deny;
 mod design;
 mod discord;
 mod disk_space;
@@ -59,6 +63,7 @@ mod source_wiki;
 mod storage;
 mod sub_functions;
 mod summon;
+mod unwritable;
 mod update;
 mod update_activation;
 mod update_advice;
@@ -224,7 +229,7 @@ const PROMPT_REFINEMENT_RESULT_SCHEMA: &str =
     include_str!("../../../schemas/prompt-refinement-result.schema.json");
 const MAX_CONTRACT_BYTES: u64 = 1024 * 1024;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct ActionResult {
     schema_version: u32,
     action: &'static str,
@@ -239,7 +244,7 @@ struct ActionResult {
     data: Option<serde_json::Value>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Evidence {
     kind: &'static str,
     locator: String,
@@ -321,6 +326,7 @@ fn main() -> ExitCode {
         real_home_guard::Access::ReadOnly => return dispatch(arguments),
         real_home_guard::Access::Refused(refusal) => return real_home_guard::refuse(&refusal),
     }
+    upgrade::earlier_lock::wait_for(&arguments);
     if arguments == ["__setup-apply-worker"] {
         return user_setup::run_apply_worker();
     }
@@ -1889,7 +1895,17 @@ fn logical_action_name(action: LogicalAction) -> &'static str {
 }
 
 fn emit_action_result(result: &ActionResult) -> ExitCode {
-    emit_json_result(result);
+    let refused = (result.exit_code != 0 && result.next_action.is_none())
+        .then(|| unwritable::next_step(&result.message))
+        .flatten();
+    if let Some(next) = refused {
+        emit_json_result(&ActionResult {
+            next_action: Some(next),
+            ..result.clone()
+        });
+    } else {
+        emit_json_result(result);
+    }
     if result.exit_code != 0 {
         crate::human_output::diagnostic(&result.message);
     }
@@ -2626,6 +2642,11 @@ fn doctor() -> Result<(), String> {
         |_| serde_json::json!({"configured":false,"hosts":[],"lines":[],"notices":[]}),
         |root| host_update::doctor_report(&root),
     );
+    // Read-only: whether Codex runs Hive's hooks or waits for the user's approval (OV170-402).
+    let hook_trust = user_install::resolve_user_root_path()
+        .map_or(codex_hook_trust::Trust::Absent, |root| {
+            codex_hook_trust::selected(&root)
+        });
     // Read-only: Hive files the user changed that wait for the new Hive content (OV170-309).
     let edits = user_install::resolve_user_root_path().ok();
     let kept = edits.as_deref().and_then(|root| {
@@ -2656,6 +2677,7 @@ fn doctor() -> Result<(), String> {
         user_install::resolve_user_root_path().ok().as_deref(),
     );
     let summary = doctor_message(&monitor, &skipped, &behind, &host_versions);
+    let summary = with_codex_hooks(summary, &hook_trust);
     let summary = with_kept_files(summary, kept);
     let summary = with_damaged_records(summary, record_line);
     // Read-only: files in the knowledge folders that are not Hive knowledge (OV170-361).
@@ -2690,10 +2712,35 @@ fn doctor() -> Result<(), String> {
             "damaged_install_records":
                 user_install::record_recovery::damaged_report(&damaged),
             "left_out_notes":knowledge::left_out::report(&notes, notes_root.as_deref()),
-            "user_edits":edits,"host_versions":host_versions}),
+            "user_edits":edits,"host_versions":host_versions,
+            "codex_hooks":hook_trust.report()}),
         ),
     });
     Ok(())
+}
+
+/// Hooks that Codex holds back need the user; a state Codex did not tell is said, never hidden.
+/// Any other finding keeps its code.
+fn with_codex_hooks(
+    (code, message, next_action): (&'static str, String, Option<String>),
+    trust: &codex_hook_trust::Trust,
+) -> (&'static str, String, Option<String>) {
+    let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
+    let Some(line) = trust.line(korean) else {
+        return (code, message, next_action);
+    };
+    if !matches!(trust, codex_hook_trust::Trust::Held { .. }) {
+        return (
+            code,
+            format!("{}. {line}", message.trim_end_matches('.')),
+            next_action,
+        );
+    }
+    let message = format!("{message}; Codex holds back Hive's hooks until the user approves them");
+    match next_action {
+        Some(next) => (code, message, Some(format!("{next}; {line}"))),
+        None => ("hive.doctor-codex-hooks-held", message, Some(line)),
+    }
 }
 
 /// Adds the changed Hive files to the doctor summary. Any other finding keeps its code.
@@ -2990,6 +3037,34 @@ mod tests {
         let (code, _, next) = super::doctor_message(&monitor, &serde_json::json!({}), &[], &old);
         assert_eq!(code, "hive.doctor-host-version");
         assert!(next.unwrap().contains("codex update"));
+    }
+
+    /// OV170-402: held hooks are a finding with a next step; an unknown state only a sentence.
+    #[test]
+    fn doctor_names_held_codex_hooks_and_never_calls_an_unknown_state_fine() {
+        use crate::codex_hook_trust::Trust;
+        let quiet = ("hive.doctor-complete", "ok".to_owned(), None);
+        for silent in [Trust::Absent, Trust::Trusted] {
+            assert_eq!(super::with_codex_hooks(quiet.clone(), &silent), quiet);
+        }
+        let held = Trust::Held {
+            hooks: 3,
+            digest: "sha256:a".to_owned(),
+        };
+        let (code, _, next) = super::with_codex_hooks(quiet.clone(), &held);
+        assert_eq!(code, "hive.doctor-codex-hooks-held");
+        assert!(next.unwrap().contains("/hooks"));
+        let other = (
+            "hive.doctor-host-version",
+            "ok".to_owned(),
+            Some("old".to_owned()),
+        );
+        let (code, _, next) = super::with_codex_hooks(other, &held);
+        assert_eq!(code, "hive.doctor-host-version");
+        assert!(next.unwrap().starts_with("old; "));
+        let (code, message, next) = super::with_codex_hooks(quiet, &Trust::Unknown);
+        assert_eq!((code, next), ("hive.doctor-complete", None));
+        assert!(message.contains("/hooks"), "{message}");
     }
 
     /// OV170-306: doctor names an unfinished update before anything else, with the command.

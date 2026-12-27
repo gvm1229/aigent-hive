@@ -928,6 +928,10 @@ fn run_settings(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRes
         )
         .into()),
     };
+    // The lock is a write; without a connection there is nothing to protect (OV170-396).
+    if connected(job)?.is_none() {
+        return Ok(off(job, SETTINGS));
+    }
     locked(job, |job| {
         let Some((cloud, _)) = connected(job)? else {
             return Ok(off(job, SETTINGS));

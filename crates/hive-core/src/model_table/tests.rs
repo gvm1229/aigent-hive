@@ -1052,3 +1052,73 @@ fn model_policy_and_refresh_settings_are_checked_at_load() {
     let (_h, _t, plain) = roster("", "");
     assert!(plain.model_policy.is_empty());
 }
+
+#[path = "../../../hive-cli/tests/support/deny.rs"]
+mod deny;
+
+/// OV170-396: a host sandbox that allows reading only.
+#[test]
+fn a_cache_that_cannot_be_written_still_answers_whatever_a_stopped_refresh_left() {
+    for (step, expect) in [
+        (None, "1.0.3"),
+        (Some(Step::StagingWritten), "1.0.3"),
+        (Some(Step::CurrentMoved), "1.0.3"),
+        (Some(Step::StagingMoved), "1.0.4"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let root = root_with(&epoch1());
+        let store = store(home.path(), &root);
+        store
+            .refresh(&FakeTransport::serving(&Pkg::new(1, 3)), NOW)
+            .unwrap();
+        let newer = FakeTransport::serving(&Pkg::new(1, 4));
+        if step.is_some() {
+            STOP_AFTER.with(|s| s.set(step));
+            store.refresh(&newer, NOW + 2 * DAY).unwrap();
+            STOP_AFTER.with(|s| s.set(None));
+        }
+        let Some(denied) = deny::Denied::new(home.path()) else {
+            return;
+        };
+        let loaded = store.load();
+        let refreshed = store.refresh(&newer, NOW + 4 * DAY);
+        let mut state = TrustState::default();
+        let notice = store.expiry_notice_due(&mut state, 1);
+        drop(denied);
+        assert_eq!(loaded.unwrap().table.unwrap().version, expect, "{step:?}");
+        assert!(
+            matches!(refreshed, Ok(RefreshResult::NotWritable { .. })),
+            "{refreshed:?}"
+        );
+        assert_eq!(notice, Ok(true));
+    }
+}
+
+#[test]
+fn a_read_beside_running_refreshes_never_loses_the_table() {
+    let home = tempfile::tempdir().unwrap();
+    let root = root_with(&epoch1());
+    store(home.path(), &root)
+        .refresh(&FakeTransport::serving(&Pkg::new(1, 3)), NOW)
+        .unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let reading = scope.spawn(|| {
+            let mut reads = 0;
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let loaded = store(home.path(), &root).load_unlocked().unwrap();
+                assert!(loaded.table.is_some(), "{:?}", loaded.notices);
+                reads += 1;
+            }
+            reads
+        });
+        for serial in 4..24 {
+            let served = FakeTransport::serving(&Pkg::new(1, serial));
+            // Windows may refuse to move a folder that a reader has open; the refresh then fails
+            // and the last table stays.
+            let _ = store(home.path(), &root).refresh(&served, NOW + 2 * DAY);
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(reading.join().unwrap() > 0);
+    });
+}
