@@ -552,7 +552,7 @@ const fn sure_way(tool: SelectedHost, korean: bool) -> &'static str {
 fn text(tool: SelectedHost, due: &Due, session: &str, subagent: bool, korean: bool) -> String {
     let (name, limit) = (tool_name(tool), due.limit.label(korean));
     let left = crate::usage_notice::percent(due.remaining_percent);
-    let reset = due.resets_at.map(crate::discord::utc_time);
+    let reset = due.resets_at.map(crate::local_time::local_time);
     let mut parts = Vec::new();
     if korean {
         let reset = reset.map_or_else(
@@ -843,7 +843,7 @@ fn continue_session(
     let korean = config.as_ref().is_some_and(korean);
     let paid = continued.stage == Stage::PaidUsage;
     let until = continued.until.filter(|until| *until != u64::MAX);
-    let message = match (until.map(crate::discord::utc_time), korean) {
+    let message = match (until.map(crate::local_time::local_time), korean) {
         (Some(at), true) => format!("이 세션의 마무리 알림을 {at} 초기화까지 보내지 않음."),
         (Some(at), false) => {
             format!("No wrap-up reminder in this session until the reset at {at}.")

@@ -388,11 +388,11 @@ fn ui_6_korean_and_english_wording() {
     let slow = due_at(Stage::SlowDown, 20.0, None);
     assert_eq!(
         text(claude, &slow, SESSION, false, true),
-        "Aigent Hive 사용량 모니터의 마무리 알림. 사용자가 Hive 설정에서 켜 둔 부탁이며, 도구와 요청은 그대로 동작함. Claude Code의 5시간 한도가 20% 남음. 초기화 시각은 2033-05-18 06:33:20 UTC. 사용자의 부탁: 새 큰 작업과 하위 에이전트 시작은 자제하고 지금 하는 작업을 끝내기. 사용자가 이 세션에서 계속하라고 했으면 그 말이 우선이며 계속하면 됨. 그때 `hive usage monitor continue --session 84e74894-b93d-4c4b-b0d1-70334c54dc5b`를 실행하면 초기화 전까지 같은 알림이 오지 않음."
+        "Aigent Hive 사용량 모니터의 마무리 알림. 사용자가 Hive 설정에서 켜 둔 부탁이며, 도구와 요청은 그대로 동작함. Claude Code의 5시간 한도가 20% 남음. 초기화 시각은 2033-05-18 15:33 (UTC+09:00). 사용자의 부탁: 새 큰 작업과 하위 에이전트 시작은 자제하고 지금 하는 작업을 끝내기. 사용자가 이 세션에서 계속하라고 했으면 그 말이 우선이며 계속하면 됨. 그때 `hive usage monitor continue --session 84e74894-b93d-4c4b-b0d1-70334c54dc5b`를 실행하면 초기화 전까지 같은 알림이 오지 않음."
     );
     assert_eq!(
         text(claude, &slow, SESSION, false, false),
-        "Wrap-up reminder from the Aigent Hive usage monitor. It is a request the user turned on in their Hive settings; tools and prompts keep working. The Claude Code 5-hour limit has 20% left. It resets at 2033-05-18 06:33:20 UTC. What the user asks: hold off on new large work and new subagents, and finish the work in progress. If the user said in this session to go on, their words win and the work goes on. In that case `hive usage monitor continue --session 84e74894-b93d-4c4b-b0d1-70334c54dc5b` keeps this reminder quiet until the reset."
+        "Wrap-up reminder from the Aigent Hive usage monitor. It is a request the user turned on in their Hive settings; tools and prompts keep working. The Claude Code 5-hour limit has 20% left. It resets at 2033-05-18 15:33 (UTC+09:00). What the user asks: hold off on new large work and new subagents, and finish the work in progress. If the user said in this session to go on, their words win and the work goes on. In that case `hive usage monitor continue --session 84e74894-b93d-4c4b-b0d1-70334c54dc5b` keeps this reminder quiet until the reset."
     );
     let wrap = due_at(Stage::WrapUp, 2.5, None);
     let (ko, en) = (

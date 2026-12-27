@@ -331,7 +331,7 @@ pub(crate) fn bundle(
 /// or scheduled task, else reports the reset time and ends its turn; Codex and other hosts are
 /// only told. Never a polling wake-up, a non-interactive Claude call or screen control.
 pub(crate) fn wait_reset_guidance(host: &str, until: u64, korean: bool) -> String {
-    let at = crate::discord::utc_time(until);
+    let at = crate::local_time::local_time(until);
     match (host, korean) {
         ("claude", true) => format!(
             "5시간 한도 초기화 예정: {at}. 열린 `/loop`·예약 작업이 있으면 다음 깨어남에 이어가고, 없으면 이 시각과 \"직접 재개 필요\"를 알리고 이번 차례를 마침"
@@ -448,7 +448,7 @@ pub(crate) fn reset_time(at: Option<u64>, korean: bool) -> String {
     at.filter(|at| *at < UNKNOWN_RESET_UNIX_SECONDS.unsigned_abs())
         .map_or_else(
             || if korean { "알 수 없음" } else { "unknown" }.to_owned(),
-            crate::discord::utc_time,
+            crate::local_time::local_time,
         )
 }
 

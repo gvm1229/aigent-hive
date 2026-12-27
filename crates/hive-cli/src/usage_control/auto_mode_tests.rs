@@ -245,7 +245,7 @@ fn low_short_limit_near_reset_waits_for_the_reset() {
     // Plan test 22 (OV170-167): outside a loop the session is told the reset time and the
     // official resume path, never a polling or non-interactive path.
     let resume = data["auto_resume"].as_str().unwrap();
-    assert!(resume.contains(" UTC"), "{resume}");
+    assert!(resume.contains(" (UTC+09:00)"), "{resume}");
     assert!(!resume.contains("claude -p"), "{resume}");
     let refusal = automatic(&fixture).unwrap_err();
     assert!(
@@ -253,7 +253,7 @@ fn low_short_limit_near_reset_waits_for_the_reset() {
         "{refusal}"
     );
     assert!(
-        refusal.contains(" UTC") && refusal.contains(resume),
+        refusal.contains(" (UTC+09:00)") && refusal.contains(resume),
         "{refusal}"
     );
 }
@@ -321,7 +321,7 @@ fn a_held_start_names_its_limit_and_reset_in_the_saved_language() {
             let expected = format!(
                 "{}{}",
                 says[usize::from(korean)],
-                crate::discord::utc_time(resets_at)
+                crate::local_time::local_time(resets_at)
             );
             assert!(refusal.contains(&expected), "{refusal}");
             assert!(refusal.contains(asks), "{refusal}");

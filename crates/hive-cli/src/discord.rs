@@ -118,7 +118,7 @@ pub(crate) struct HeldRunNotification<'a> {
     pub(crate) message_fields: &'a [String],
 }
 
-/// `YYYY-MM-DD HH:MM:SS UTC`, the plain text next to a Discord `<t:N:F>` timestamp.
+/// `YYYY-MM-DD HH:MM:SS UTC`. Usage messages use [`crate::local_time`] instead.
 pub(crate) fn utc_time(at: u64) -> String {
     let days = i64::try_from(at / 86_400).unwrap_or(0);
     let rest = at % 86_400;
@@ -252,7 +252,7 @@ pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_
     let host = host_display(notice.host_scope);
     let slots = notice.max_slots;
     let at = notice.expires_at;
-    let time = utc_time(at);
+    let time = crate::local_time::local_time(at);
     let work = if korean {
         format!("📁 프로젝트  {project}\n💻 호스트  {host}")
     } else {
@@ -260,10 +260,10 @@ pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_
     };
     match (notice.event, korean) {
         (StructuralExceptionEvent::Granted, true) => format!(
-            "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n\n🔍 사용량을 잴 대상이 없는 계정\n🤖 이번 세션만 자동 작업 허용\n👷 자리 {slots}개까지\n\n⏰ 끝나는 때\n# <t:{at}:F>\n({time})\n\n{work}\n\n🔧 취소  `hive usage exception revoke`"
+            "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n\n🔍 사용량을 잴 대상이 없는 계정\n🤖 이번 세션만 자동 작업 허용\n👷 자리 {slots}개까지\n\n⏰ 끝나는 때\n# <t:{at}:F>\n{time}\n\n{work}\n\n🔧 취소  `hive usage exception revoke`"
         ),
         (StructuralExceptionEvent::Granted, false) => format!(
-            "🟡 **Aigent Hive usage unconfirmed: exception granted**\n\n🔍 This account has no usage limit to measure\n🤖 Automatic work allowed in this session only\n👷 Up to {slots} slot(s)\n\n⏰ Ends\n# <t:{at}:F>\n({time})\n\n{work}\n\n🔧 To cancel  `hive usage exception revoke`"
+            "🟡 **Aigent Hive usage unconfirmed: exception granted**\n\n🔍 This account has no usage limit to measure\n🤖 Automatic work allowed in this session only\n👷 Up to {slots} slot(s)\n\n⏰ Ends\n# <t:{at}:F>\n{time}\n\n{work}\n\n🔧 To cancel  `hive usage exception revoke`"
         ),
         (StructuralExceptionEvent::Ended, true) => format!(
             "⏹️ **Aigent Hive 사용량 미확인 예외 종료**\n\n💬 이유  {}\n🤖 이제 자동 작업은 일반 규칙을 따름\n\n{work}",

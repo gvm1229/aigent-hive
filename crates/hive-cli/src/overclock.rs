@@ -1085,17 +1085,7 @@ fn entropy() -> u16 {
 
 fn local_minute(at: u64) -> String {
     let offset = hive_core::workspace::local_offset_minutes().unwrap_or(0);
-    let local = i64::try_from(at)
-        .unwrap_or(i64::MAX)
-        .saturating_add(offset.saturating_mul(60));
-    let days = local.div_euclid(86_400);
-    let rest = local.rem_euclid(86_400);
-    format!(
-        "{} {:02}:{:02}",
-        hive_core::workspace::civil_date(days),
-        rest / 3_600,
-        rest % 3_600 / 60
-    )
+    hive_core::workspace::local_minute_at(at, offset)
 }
 
 fn hours_words(seconds: u64, korean: bool) -> String {

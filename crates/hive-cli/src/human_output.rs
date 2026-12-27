@@ -979,6 +979,9 @@ fn details(value: &Value, language: InterfaceLanguage, output: &mut String, dept
 }
 
 fn field_value(key: &str, value: &Value, language: InterfaceLanguage) -> String {
+    if let ("reset_at" | "resets_at", Some(at)) = (key, value.as_u64()) {
+        return crate::usage_control::reset_time(Some(at), language == InterfaceLanguage::Ko);
+    }
     if matches!(
         key,
         "text"
