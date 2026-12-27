@@ -54,7 +54,7 @@ const GIT_BASH: [(u32, &str, u32, u64); 5] = [
 ];
 
 #[test]
-fn a_gap_below_the_only_codex_agent_does_not_hide_it() {
+fn a_gap_below_the_only_codex_app_does_not_hide_it() {
     // The app, its agent, that agent's helpers, and the Codex that the usage monitor asks.
     let mut rows = GIT_BASH.to_vec();
     rows.extend([
@@ -73,12 +73,12 @@ fn a_gap_below_the_only_codex_agent_does_not_hide_it() {
     assert_eq!(result.code, "hive.session-identified");
     assert_eq!(
         result.data,
-        Some(json!({ "host": "codex", "session_id": ONE, "process_id": 40 }))
+        Some(json!({ "host": "codex", "session_id": ONE, "process_id": 30 }))
     );
 
     // The same number as without the gap.
     rows[2].2 = 80;
-    assert_eq!(codex_process(&rows).data.unwrap()["process_id"], 40);
+    assert_eq!(codex_process(&rows).data.unwrap()["process_id"], 30);
 }
 
 #[test]
@@ -100,6 +100,7 @@ fn two_agents_beyond_a_gap_are_not_told_apart() {
                 "session_id": ONE,
                 "process_id": null,
                 "programs_above": ["node.exe", "sh.exe"],
+                "agents_running": 2,
             }))
         );
         assert!(result
@@ -110,6 +111,66 @@ fn two_agents_beyond_a_gap_are_not_told_apart() {
         rows[2].2 = 80;
         assert_eq!(codex_process(&rows).data.unwrap()["process_id"], 40);
     }
+}
+
+/// The Codex app as read on a real computer: one agent below the main window, one below a helper.
+/// The command's chain ends above `pwsh.exe`; the usage monitor asks a Codex of its own.
+const APP: [(u32, &str, u32, u64); 11] = [
+    (THIS, "hive.exe", 91, 100),
+    (91, "node.exe", 90, 99),
+    (90, "pwsh.exe", 89, 98),
+    (5, "explorer.exe", 4, 2),
+    (30, "ChatGPT.exe", 5, 10),
+    (31, "ChatGPT.exe", 30, 12),
+    (40, "codex.exe", 31, 12),
+    (41, "codex.exe", 30, 16),
+    (42, "node_repl.exe", 41, 20),
+    (50, "hive-0.17.0-9e1f1132868e9201.exe", 3, 5),
+    (51, "codex.exe", 50, 26),
+];
+
+#[test]
+fn one_app_with_two_agents_gives_one_number_with_and_without_a_gap() {
+    let mut rows = APP.to_vec();
+    assert_eq!(codex_process(&rows).data.unwrap()["process_id"], 30);
+    // Whole chains through either agent, a tool process, and the app alone.
+    for parent in [40, 41, 42, 30] {
+        rows[2].2 = parent;
+        assert_eq!(codex_process(&rows).data.unwrap()["process_id"], 30);
+    }
+}
+
+#[test]
+fn a_terminal_codex_beside_the_app_is_told_apart_only_by_proof() {
+    let ask = |origin: &str, others: &[(u32, &'static str, u32, u64)]| {
+        let mut rows = APP.to_vec();
+        rows.extend(others);
+        let values = [("CODEX_THREAD_ID", ONE), (CODEX_ORIGIN, origin)];
+        let result = identify(Some("codex"), &look(&values), &table(&rows), THIS);
+        result.data.unwrap()["process_id"].as_u64()
+    };
+    let terminal = [(60, "codex.exe", 61, 30), (61, "pwsh.exe", 5, 29)];
+    assert_eq!(ask("Codex Desktop", &terminal), Some(30));
+    for origin in ["", "codex_vscode", "codex_sdk_ts"] {
+        assert_eq!(ask(origin, &terminal), None, "{origin}");
+    }
+    for others in [
+        // Below the app, where the variable is inherited: its terminal, and one of its agents.
+        [(60, "codex.exe", 61, 30), (61, "pwsh.exe", 30, 29)],
+        [(60, "codex.exe", 61, 30), (61, "pwsh.exe", 41, 29)],
+        // Its own chain has a gap, so where it came from is unknown.
+        [(60, "codex.exe", 61, 30), (61, "pwsh.exe", 62, 29)],
+        // A second app.
+        [(60, "codex.exe", 61, 30), (61, "ChatGPT.exe", 5, 29)],
+    ] {
+        assert_eq!(ask("Codex Desktop", &others), None, "{others:?}");
+    }
+
+    // The terminal's own command never gets the app.
+    let mut rows = APP.to_vec();
+    rows.extend(terminal);
+    rows[2].2 = 60;
+    assert_eq!(codex_process(&rows).data.unwrap()["process_id"], 60);
 }
 
 #[test]
@@ -145,7 +206,10 @@ fn a_gap_below_antigravity_and_claude() {
         (21, "claude.exe", 20, 11),
     ]);
     let ask = |host, rows: &[_]| identify(Some(host), &look(&values), &table(rows), THIS);
-    assert_eq!(ask("antigravity", &rows).data.unwrap()["process_id"], 40);
+    assert_eq!(ask("antigravity", &rows).data.unwrap()["process_id"], 30);
+    // One agent for each window of the app.
+    rows.push((41, "language_server_windows_x64.exe", 31, 13));
+    assert_eq!(ask("antigravity", &rows).data.unwrap()["process_id"], 30);
     assert_eq!(ask("claude", &rows).code, "hive.session-process-unknown");
     rows.push((44, "agy.exe", 6, 13));
     assert_eq!(
@@ -202,7 +266,7 @@ fn each_host_gives_its_own_two_numbers() {
             above(&[(45, "language_server.exe"), (46, "Antigravity.exe")]),
             "antigravity",
             TWO,
-            45,
+            46,
         ),
         // Codex started from a Claude session inherits Claude's variables.
         (
@@ -242,7 +306,7 @@ fn a_missing_number_is_refused_and_never_guessed() {
     assert_eq!(
         result.data,
         Some(
-            json!({ "host": "codex", "session_id": TWO, "process_id": null, "programs_above": [] })
+            json!({ "host": "codex", "session_id": TWO, "process_id": null, "programs_above": [], "agents_running": 0 })
         )
     );
 
@@ -286,6 +350,7 @@ fn only_the_named_variables_are_read() {
         "ANTIGRAVITY_ROOT_CONVERSATION_ID",
         "CLAUDE_CODE_SESSION_ID",
         "CLAUDE_PID",
+        "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
         "CODEX_THREAD_ID",
     ]
     .contains(&name.as_str())));
