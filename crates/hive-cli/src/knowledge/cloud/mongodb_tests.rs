@@ -74,7 +74,17 @@ impl Fake {
         let digest = hive_core::sha256_digest(fake_program());
         let program = MongodbProgram::with_digest(home.path(), digest.strip_prefix("sha256:"));
         program.install(|_, _| Ok(fake_program().to_vec())).unwrap();
-        let folder = program.verified().unwrap().parent().unwrap().to_owned();
+        let installed = program.verified().unwrap();
+        if cfg!(unix) {
+            // Linux refuses to start a file that any process holds open for writing. Another
+            // test that starts a program right now can hold this one, so `cp` writes the copy
+            // that runs and this process never opens it.
+            let copy = installed.with_extension("copy");
+            let copied = Command::new("cp").args([&installed, &copy]).status();
+            assert!(copied.unwrap().success());
+            std::fs::rename(&copy, &installed).unwrap();
+        }
+        let folder = installed.parent().unwrap().to_owned();
         std::fs::write(folder.join("answers"), lines.join("\n")).unwrap();
         let address = computer_address(HOST, "abcd1234", PASSWORD).unwrap();
         let store = Mongodb::new(program, &address, "computer-1".into()).unwrap();
