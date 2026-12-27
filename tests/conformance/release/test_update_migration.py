@@ -89,7 +89,7 @@ esac
 case "$1" in
   -tzf) printf 'package/bin/hive\\npackage/LICENSE\\npackage/package.json\\npackage/README.md\\n' ;;
   -tvzf) printf '%s\\n%s\\n%s\\n%s\\n' '-rwxr-xr-x 0/0 1 1980-01-01 00:00 package/bin/hive' '-rw-r--r-- 0/0 1 1980-01-01 00:00 package/LICENSE' '-rw-r--r-- 0/0 1 1980-01-01 00:00 package/package.json' '-rw-r--r-- 0/0 1 1980-01-01 00:00 package/README.md' ;;
-  -xzf)
+  -xzmf)
     while [ "$#" -gt 0 ]; do
       if [ "$1" = "-C" ]; then shift; destination=$1; fi
       shift
