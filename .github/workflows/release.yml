@@ -69,6 +69,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # Every build waits for this job, so a wrong version text stops the run in its first minute.
+      - name: Require one version in every source file
+        env:
+          PRODUCT_VERSION: ${{ inputs.product_version }}
+        run: scripts/check-release-version.sh "$PRODUCT_VERSION" --source-only
       # A test candidate may be built while the full run of the same commit still goes. Nothing is
       # published before that run passed: release-publish.yml requires it (OV170-430).
       - name: Require new completed product bytes for a test candidate
@@ -179,6 +184,8 @@ jobs:
           path: real-host-clients.json
           if-no-files-found: warn
 
+  # Runs beside the builds (OV170-443). npm-umbrella waits for it, and release-publish.yml accepts
+  # only a run in which every job passed.
   predecessor-recovery:
     name: Every public stable predecessor recovery
     needs: test-release-gate
@@ -200,6 +207,8 @@ jobs:
           python -m pip install --disable-pip-version-check PyYAML==6.0.2
           python scripts/check-project-base-coverage.py --migration-table "harness/release/$PRODUCT_VERSION/migration-table.json" --output predecessor-coverage.json
           cargo build --locked --bin hive
+          # The one development build that is asked for its version and release date (OV170-443).
+          scripts/check-release-version.sh "$PRODUCT_VERSION" --binary target/debug/hive
           python scripts/qualify-project-predecessors.py --hive target/debug/hive --target-version "$PRODUCT_VERSION" --work "$RUNNER_TEMP/predecessor-recovery" --failure-tests --receipt predecessor-recovery.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -212,7 +221,7 @@ jobs:
   unix:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
-    needs: predecessor-recovery
+    needs: test-release-gate
     env:
       PRODUCT_VERSION: ${{ inputs.product_version }}
       PACKAGE_VERSION: ${{ inputs.package_version }}
@@ -228,16 +237,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The longest build first: only five macOS jobs run at once.
+          - label: macOS x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform_package: darwin-x64
           # Built on Intel: GitHub is short of Apple silicon runners. That runner cannot execute
           # the result, so the maintainer's Mac runs it before stable (local-ci.md).
           - label: macOS arm64
             runner: macos-15-intel
             target: aarch64-apple-darwin
             platform_package: darwin-arm64
-          - label: macOS x86_64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-            platform_package: darwin-x64
           - label: Linux x86_64 musl
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
@@ -296,7 +306,8 @@ jobs:
           node-version: "24"
       - name: Enforce source version and build locked native binary
         run: |
-          scripts/check-release-version.sh "$PRODUCT_VERSION"
+          # No compile here: the built program itself is asked below (OV170-443).
+          scripts/check-release-version.sh "$PRODUCT_VERSION" --source-only
           # Hive carries the digest of its optional MongoDB program, so that program comes first
           # and nothing may change it afterwards.
           cargo build --release --locked --target "$TARGET" \
@@ -378,6 +389,8 @@ jobs:
             *) exit 4 ;;
           esac
           test "$("$binary" --version)" = "$expected_version"
+          scripts/check-release-version.sh "$PRODUCT_VERSION" --binary "$binary" \
+            --package-version "$PACKAGE_VERSION" --release-date "$PACKAGE_RELEASE_DATE"
           "$binary" doctor | grep -F "aigent-hive $PRODUCT_VERSION"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -444,7 +457,7 @@ jobs:
   windows:
     name: Windows x86_64
     runs-on: windows-2025
-    needs: predecessor-recovery
+    needs: test-release-gate
     env:
       PRODUCT_VERSION: ${{ inputs.product_version }}
       PACKAGE_VERSION: ${{ inputs.package_version }}
@@ -505,7 +518,8 @@ jobs:
           # The runner has no NASM; the library ships its assembled files.
           AWS_LC_SYS_PREBUILT_NASM: "1"
         run: |
-          scripts/check-release-version.sh "$PRODUCT_VERSION"
+          # No compile here: the built program itself is asked below (OV170-443).
+          scripts/check-release-version.sh "$PRODUCT_VERSION" --source-only
           # Hive carries the digest of its optional MongoDB program, so that program comes first.
           cargo build --release --locked --target "$TARGET" \
             --manifest-path crates/hive-cloud-mongodb/Cargo.toml --target-dir target
@@ -520,6 +534,9 @@ jobs:
           # The file is read, not run: this runner cannot run every target. Without the mark an
           # installed Hive refuses to change its user's folder (OV170-323).
           grep -aq 'aigent-hive-build-mark:published' "target/$TARGET/release/hive.exe"
+          scripts/check-release-version.sh "$PRODUCT_VERSION" \
+            --binary "target/$TARGET/release/hive.exe" \
+            --package-version "$PACKAGE_VERSION" --release-date "$PACKAGE_RELEASE_DATE"
       - name: Qualify exact and grounded source graph questions
         if: ${{ inputs.channel != 'stable' || inputs.promoted_test_version == '' }}
         shell: pwsh
@@ -775,7 +792,7 @@ jobs:
 
   npm-umbrella:
     name: npm umbrella and direct installers
-    needs: [unix, windows, real-host-clients]
+    needs: [unix, windows, real-host-clients, predecessor-recovery]
     runs-on: ubuntu-24.04
     env:
       PRODUCT_VERSION: ${{ inputs.product_version }}
@@ -847,7 +864,7 @@ jobs:
             --output "$RUNNER_TEMP/installers"
       - name: Package npm umbrella with direct installers
         run: |
-          scripts/check-release-version.sh "$PRODUCT_VERSION"
+          scripts/check-release-version.sh "$PRODUCT_VERSION" --source-only
           npm_directory=$(node scripts/package-npm.mjs umbrella \
             --product-version "$PRODUCT_VERSION" \
             --package-version "$PACKAGE_VERSION" \

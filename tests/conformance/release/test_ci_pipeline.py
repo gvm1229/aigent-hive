@@ -433,6 +433,65 @@ class DevelopFullRun(unittest.TestCase):
             return "test-release-gate" in needs or any(map(waits, needs))
         self.assertEqual({name for name in jobs if not waits(name)}, {"public-stable-docs", "test-release-gate"})
 
+    def test_no_candidate_job_compiles_hive_only_to_ask_its_version(self) -> None:
+        call = re.compile(r"scripts/check-release-version\.sh (?:\\\n|.)*")
+        found = {}
+        for name in ("release", "release-publish", "release-runtime"):
+            jobs = yaml.safe_load((ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8"))["jobs"]
+            for job_id, body in jobs.items():
+                calls = [line for step in body.get("steps", []) for line in call.findall(str(step.get("run", "")))]
+                for line in calls:
+                    self.assertRegex(line, "--source-only|--binary", f"{name}: {job_id}")
+                if calls:
+                    found[f"{name}: {job_id}"] = ["binary" if "--binary" in line else "source" for line in calls]
+        self.assertEqual(found, {
+            "release: test-release-gate": ["source"], "release: predecessor-recovery": ["binary"],
+            "release: unix": ["source", "binary"], "release: windows": ["source", "binary"],
+            "release: npm-umbrella": ["source"], "release-publish: publish": ["source", "binary"],
+            "release-runtime: macos": ["source", "binary"], "release-runtime: linux": ["source", "binary"],
+            "release-runtime: windows": ["source", "binary"]})
+
+    def test_no_release_build_restores_a_cache(self) -> None:
+        for name in ("release", "release-publish"):
+            text = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"actions/cache|rust-cache|(?m:^ +cache:)", name)
+
+    def test_a_candidate_run_ends_well_only_when_every_job_passed(self) -> None:
+        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(set(jobs["npm-umbrella"]["needs"]),
+                         {"unix", "windows", "real-host-clients", "predecessor-recovery"})
+        for name, body in jobs.items():
+            self.assertNotIn("continue-on-error", body, name)
+            self.assertIn(body.get("if"), (None, "${{ inputs.channel == 'test' }}", "${{ inputs.channel == 'stable' }}"))
+
+    @unittest.skipUnless(shutil.which("jq") and (os.name != "nt" or GIT_BASH.is_file()), "no jq or bash")
+    def test_the_publish_job_refuses_a_candidate_run_that_did_not_pass(self) -> None:
+        _, steps, _ = self.publication()
+        script = next(step for step in steps if step.get("id") == "candidate")["run"]
+        passed = {"name": "Release candidate", "event": "workflow_dispatch", "head_branch": "develop",
+                  "conclusion": "success", "head_sha": self.sha}
+
+        def accepts(**change) -> bool:
+            with tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "output"
+                output.touch()
+                answer = json.dumps({**passed, **change})
+                fake = f"gh() {{ printf '%s' {shlex.quote(answer)}; }}\n"
+                done = subprocess.run(
+                    [str(GIT_BASH) if os.name == "nt" else "bash", "-eo", "pipefail", "-c", fake + script],
+                    env={**os.environ, "GITHUB_REPOSITORY": self.repository, "RUN_ID": "7",
+                         "EXPECTED_BRANCH": "develop", "GITHUB_OUTPUT": output.as_posix()},
+                    capture_output=True, check=False)
+                written = output.read_text(encoding="utf-8").strip()
+            self.assertEqual(written, f"sha={self.sha}" if done.returncode == 0 else "")
+            return done.returncode == 0
+
+        self.assertTrue(accepts())
+        for change in ({"conclusion": "failure"}, {"conclusion": "cancelled"}, {"conclusion": None},
+                       {"head_branch": "main"}, {"event": "push"}, {"name": "CI"}):
+            with self.subTest(change=change):
+                self.assertFalse(accepts(**change))
+
     def publication(self) -> tuple[dict, list[dict], int]:
         """The publish job, its steps and the place of the step that requires the full run."""
         path = ROOT / ".github/workflows/release-publish.yml"
@@ -922,6 +981,11 @@ class WorkflowShape(unittest.TestCase):
         # Two steps repeat a part of the unit tests; the transfer needs the archive of a Windows job.
         left_out = {"update-bridge", "workspace-folders", "transfer-produce", "transfer-from-windows"}
         self.assertEqual({name for row in rows for name in row["checks"].split()}, set(steps) - left_out)
+        # A free account runs five macOS jobs at once, and a candidate built beside this run asks two.
+        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+        builds = [row for row in release["jobs"]["unix"]["strategy"]["matrix"]["include"]
+                  if row["runner"].startswith("macos-")]
+        self.assertLessEqual(len(rows) + len(builds), 5)
         units = [row["shard"] for row in rows if row["checks"] == "unit-tests"]
         self.assertEqual(units, CLASSIFY.shards(len(units)))
         self.assertEqual({row["shard"] for row in rows if "unit-tests" not in row["checks"]}, {"1/1"})
