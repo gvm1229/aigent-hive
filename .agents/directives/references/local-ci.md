@@ -21,6 +21,6 @@
   macOS checks passed, and no `local-mac` issue marked as blocking stable is open. A numbered test
   may go out earlier; its notes then say macOS is unverified.
 - Never replace a check that ran and failed, and never run code from outside contributors locally.
-- Documentation-only PR (maintainer, 2026-12-23): merge to `develop` as soon as the task is complete;
-  do not wait for CI. First pass `dev-check.py quick` and the documentation tests locally. It must
+- Documentation-only PR (maintainer, 2026-12-23): merge to `develop` with the next batch
+  ([rule](development-workflow.md#sessions)) without waiting for its own CI. First pass `dev-check.py quick` and the documentation tests locally. It must
   change only documents; product, Skill, script, test or workflow changes still wait for CI.

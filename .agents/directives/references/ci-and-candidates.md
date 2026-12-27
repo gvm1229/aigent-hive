@@ -23,6 +23,7 @@
 - One always-run protected merge gate verifies risk-matched jobs; never require a conditionally
   skipped product job directly.
 
-- Require green CI for the exact candidate SHA. Check all failed jobs and OS-gated forms.
+- Require green CI for the exact candidate SHA before publication, not before a build:
+  `release-publish.yml` checks the full run. Check all failed jobs and OS-gated forms.
   Never retry unchanged; investigate the family after its second failure.
   Diagnose 15-minute stalls.
