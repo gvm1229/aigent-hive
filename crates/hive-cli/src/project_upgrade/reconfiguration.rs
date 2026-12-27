@@ -24,6 +24,7 @@ pub(crate) fn prepare(request: &SetupRequest<'_>) -> Result<PreparedSetup, Rende
         Some(&plugin.codex_plugin_files),
         None,
         Some(candidate.projection),
+        &super::Settled::default(),
     )
     .map_err(as_render)?;
     // Unchanged merged files can still contain preserved local additions.

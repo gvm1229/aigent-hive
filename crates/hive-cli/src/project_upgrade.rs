@@ -3,8 +3,8 @@ use cap_primitives::fs::FollowSymlinks;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use hive_core::{
-    ensure_consumer_target, is_hive_directive_projection_path, is_hive_skill_projection_path,
-    sha256_digest, validate_hive_directive_projection_relative,
+    ensure_consumer_target, held_file, is_hive_directive_projection_path,
+    is_hive_skill_projection_path, sha256_digest, validate_hive_directive_projection_relative,
     validate_hive_skill_projection_relative, validate_project_relative,
 };
 use hive_projection::{historical_builtin_skills, SkillSelectionMerge};
@@ -41,6 +41,7 @@ const LEGACY_DERIVED_INDEX_PATHS: [&str; 4] = [
     ".hive/index/.stale",
 ];
 const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
+mod left_behind;
 mod pages;
 mod protection;
 mod reconfiguration;
@@ -189,6 +190,8 @@ struct PathReport {
 }
 
 struct UpgradePlan {
+    /// Files an earlier repair had left in older Hive text (OV170-407).
+    brought_forward: Vec<String>,
     source_version: String,
     source_snapshot_digest: Option<String>,
     target_version: String,
@@ -284,7 +287,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 Some(SkillReview::Proposal(path)) => Some(SkillMergeRequest::load(path)?),
                 _ => None,
             };
-            let plan = prepare_with_reviewed_skills(&target_dir, plugin.as_ref(), reviewed.as_ref())?;
+            let plan = prepare_project(&target, &target_dir, plugin.as_ref(), reviewed.as_ref(), false)?;
             let review_digest = reviewed.as_ref().map(|_| skill_merge::approval_digest(&target, &plan)).transpose()?;
             if mode == CommandMode::Apply {
                 skill_merge::ensure_no_unreviewed_overlaps(&plan.reports)?;
@@ -565,12 +568,47 @@ fn prepare_with_plugin(
 
 /// `plugin` is what this machine's host plugins were found to provide, empty when none verified,
 /// or `None` when nobody looked.
+#[cfg(test)]
 fn prepare_with_reviewed_skills(
     target: &Dir,
     plugin: Option<&hive_render::skill_delivery::VerifiedPlugins>,
     review: Option<&SkillMergeRequest>,
 ) -> Result<UpgradePlan, UpdateError> {
-    prepare_candidate(target, plugin, review, None)
+    prepare_candidate(target, plugin, review, None, &Settled::default())
+}
+
+/// What a plan may take as settled about files the installed record alone does not explain.
+#[derive(Default)]
+struct Settled {
+    /// Files an earlier repair left in older Hive text, with that text ([`left_behind`]).
+    left_behind: BTreeMap<String, Vec<u8>>,
+    /// A file of the user where this Hive adds one stays. Only the repair, whose decisions named
+    /// it, and the first run, which asks nothing, say so; every other upgrade needs a reviewed
+    /// merge of that Skill.
+    keep_occupied: bool,
+}
+
+/// [`prepare_with_reviewed_skills`] for a project folder, whose Git history also shows the files
+/// that an earlier repair left in older Hive text.
+fn prepare_project(
+    path: &Path,
+    target: &Dir,
+    plugin: Option<&hive_render::skill_delivery::VerifiedPlugins>,
+    review: Option<&SkillMergeRequest>,
+    keep_occupied: bool,
+) -> Result<UpgradePlan, UpdateError> {
+    let left_behind = match read_base_ledger(target, None)? {
+        // An authenticated stable record is the merge base itself.
+        Some(ledger) if is_development_base(&ledger) || is_prior_package(&ledger) => {
+            left_behind::find(path, target, &ledger)?
+        }
+        _ => BTreeMap::new(),
+    };
+    let settled = Settled {
+        left_behind,
+        keep_occupied,
+    };
+    prepare_candidate(target, plugin, review, None, &settled)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -579,8 +617,10 @@ fn prepare_candidate(
     plugin: Option<&hive_render::skill_delivery::VerifiedPlugins>,
     review: Option<&SkillMergeRequest>,
     incoming: Option<hive_render::ProjectUpgradeCandidate>,
+    settled: &Settled,
 ) -> Result<UpgradePlan, UpdateError> {
     let reconfiguration = incoming.is_some();
+    let left_behind = &settled.left_behind;
     let base = read_base_ledger(target, None)?;
     // OV170-350: a stopped upgrade can leave the installed record ahead of the other records, which
     // then do not match it. Setup moves the settings out itself before it plans.
@@ -677,6 +717,8 @@ fn prepare_candidate(
         .unwrap_or_default();
     let mut paths = base_files.keys().cloned().collect::<BTreeSet<_>>();
     paths.extend(candidate.files.keys().cloned());
+    // The Hive block of a shared file is never deleted, so an older one without a successor stays.
+    paths.extend(left_behind.keys().filter(|path| !is_shared(path)).cloned());
     let mut reports = Vec::new();
     let mut final_files = BTreeMap::new();
     let mut overrides = Vec::new();
@@ -701,14 +743,19 @@ fn prepare_candidate(
             && incoming.is_some()
             && is_hive_skill_projection_path(Path::new(&path))
             && skill_of(&path).is_some_and(|name| previous_plugin_skills.contains(name));
-        let effective_base = if base.is_none()
+        let occupied = settled.keep_occupied && local.is_some() && base_bytes.is_none();
+        let effective_base = if let Some(older) = left_behind.get(&path) {
+            Some(older.as_slice())
+        } else if base.is_none()
+            || occupied
             || (local_bytes_win
                 && !restore_plugin_file
                 && (local.is_some() || base_bytes.is_some())
                 && local.as_deref() != base_bytes)
         {
-            // Local bytes win over the incoming ones (a three-way merge with base = incoming).
-            incoming
+            // Local bytes win over the incoming ones (a three-way merge with base = incoming). This
+            // Hive has no text for a retired file; its record then says what was there (OV170-408).
+            incoming.or(base_bytes)
         } else {
             base_bytes
         };
@@ -857,6 +904,11 @@ fn prepare_candidate(
     let canonical = serde_json_canonicalizer::to_vec(&plan_value)
         .map_err(|error| UpdateError::Internal(error.to_string()))?;
     Ok(UpgradePlan {
+        brought_forward: left_behind
+            .keys()
+            .filter(|path| final_files.contains_key(*path))
+            .cloned()
+            .collect(),
         source_version,
         source_snapshot_digest,
         target_version: candidate.product_version,
@@ -1399,6 +1451,10 @@ fn ensure_not_left_unfolded(target: &Dir, ledger: &BaseLedger) -> Result<(), Upd
     if files.is_empty() {
         return Ok(());
     }
+    let mut files = repair::present(target, files);
+    if files.is_empty() {
+        files.push("the missing files".to_owned());
+    }
     Err(UpdateError::Unsupported(format!(
         "an upgrade stopped part-way: the project settings are still in their old files and the installed record does not explain {}; run `hive project repair --target \"<project>\"`",
         files.join(", ")
@@ -1879,12 +1935,15 @@ fn read_physical_bounded(
         Ok(metadata) => {
             let mut options = OpenOptions::new();
             options.read(true).follow(FollowSymlinks::No);
-            let mut file = parent.open_with(&file_name, &options).map_err(io_error)?;
-            let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
-            Read::by_ref(&mut file)
-                .take(limit.saturating_add(1))
-                .read_to_end(&mut bytes)
-                .map_err(io_error)?;
+            let bytes = held_file::wait_for(relative.display(), || {
+                let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+                parent
+                    .open_with(&file_name, &options)?
+                    .take(limit.saturating_add(1))
+                    .read_to_end(&mut bytes)?;
+                Ok(bytes)
+            })
+            .map_err(io_error)?;
             if bytes.len() as u64 != metadata.len() || bytes.len() as u64 > limit {
                 return Err(UpdateError::Conflict(format!(
                     "project upgrade path changed during read: {}",
@@ -2246,7 +2305,7 @@ fn remove_empty_project_owned_dir(
     };
     if directory.entries().map_err(io_error)?.next().is_none() {
         drop(directory);
-        parent.remove_dir(name).map_err(io_error)?;
+        unheld(|| parent.remove_dir(name)).map_err(io_error)?;
     }
     Ok(())
 }
@@ -2416,6 +2475,15 @@ fn retain_claimed_journal_error(error: UpdateError, locator: Option<&Path>) -> U
     }
 }
 
+/// Whether a journal claim only holds the start of the journal Hive was writing when it was killed.
+/// Nothing is applied before the journal is whole and in place, so there is nothing to recover.
+fn cut_journal_staging(claim: &Dir) -> Result<bool, UpdateError> {
+    const START: &[u8] = b"{\"backup_root\":\".hive/backups/project-upgrade/";
+    let bytes = read_full_optional(claim, Path::new("replacement.bin"))?.unwrap_or_default();
+    let length = bytes.len().min(START.len());
+    Ok(bytes[..length] == START[..length])
+}
+
 fn cleanup_unauthenticated_empty_claim(target: &Dir, relative: &Path) -> Result<bool, UpdateError> {
     let Some((parent, _)) = capability_parent(target, relative, false)? else {
         return Ok(false);
@@ -2439,7 +2507,14 @@ fn cleanup_unauthenticated_empty_claim(target: &Dir, relative: &Path) -> Result<
                 .display()
         ))
     })?;
-    if entries.next().is_some() {
+    let entry = entries.next().transpose().map_err(io_error)?;
+    let staged = entry.is_some_and(|entry| entry.file_name() == OsStr::new("replacement.bin"))
+        && entries.next().is_none()
+        && cut_journal_staging(&quarantine)?;
+    if staged {
+        unheld(|| quarantine.remove_file("replacement.bin")).map_err(io_error)?;
+    }
+    if quarantine.entries().map_err(io_error)?.next().is_some() {
         return Err(UpdateError::RecoveryRequired(format!(
             "unauthenticated project upgrade claim contains entries; every byte is preserved at {}",
             claim_directory_path(relative)?.display()
@@ -2447,7 +2522,7 @@ fn cleanup_unauthenticated_empty_claim(target: &Dir, relative: &Path) -> Result<
     }
     drop(entries);
     drop(quarantine);
-    parent.remove_dir(&quarantine_name).map_err(|error| {
+    unheld(|| parent.remove_dir(&quarantine_name)).map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "empty unauthenticated project upgrade claim cleanup failed at {}: {error}",
             claim_directory_path(relative)
@@ -2578,18 +2653,15 @@ fn reconcile_preclaim_quarantine(
     // The file already has its prior bytes: an older Hive's recovery stopped here (OV170-305).
     remove_staged_replacement(claim, relative)?;
     drop(claim.quarantine.take());
-    claim
-        .parent
-        .remove_dir(&claim.quarantine_name)
-        .map_err(|error| {
-            UpdateError::RecoveryRequired(format!(
-                "pre-claim project upgrade quarantine cleanup failed at {}: {error}",
-                claim_directory_path(relative).map_or_else(
-                    |_| relative.display().to_string(),
-                    |path| path.display().to_string(),
-                )
-            ))
-        })?;
+    unheld(|| claim.parent.remove_dir(&claim.quarantine_name)).map_err(|error| {
+        UpdateError::RecoveryRequired(format!(
+            "pre-claim project upgrade quarantine cleanup failed at {}: {error}",
+            claim_directory_path(relative).map_or_else(
+                |_| relative.display().to_string(),
+                |path| path.display().to_string(),
+            )
+        ))
+    })?;
     Ok(true)
 }
 
@@ -2638,7 +2710,11 @@ fn reconcile_creation_claim(
             ))
         }
     };
+    let active = read_full_optional(target, relative)?;
+    // A process killed while it staged a new file leaves a cut copy of Hive's own text. Nothing was
+    // published, so the copy goes and the path stays as it was (OV170-407).
     if after_digest.is_some()
+        && active.is_some()
         && replacement_digest
             .as_deref()
             .is_some_and(|digest| Some(digest) != after_digest)
@@ -2652,7 +2728,6 @@ fn reconcile_creation_claim(
                 .display()
         )));
     }
-    let active = read_full_optional(target, relative)?;
     let active_digest = active.as_deref().map(sha256_digest);
     if active_digest.is_some() && active_digest.as_deref() != after_digest {
         return Err(UpdateError::Conflict(format!(
@@ -2665,24 +2740,21 @@ fn reconcile_creation_claim(
         )));
     }
     if replacement_digest.is_some() {
-        quarantine.remove_file("replacement.bin").map_err(|error| {
+        unheld(|| quarantine.remove_file("replacement.bin")).map_err(|error| {
             post_claim_error(&claim, relative, "remove creation staging file", error)
         })?;
     }
     drop(claim.quarantine.take());
-    claim
-        .parent
-        .remove_dir(&claim.quarantine_name)
-        .map_err(|error| {
-            UpdateError::RecoveryRequired(format!(
-                "project upgrade creation claim cleanup failed at {}: {error}",
-                claim
-                    .recovery_path
-                    .parent()
-                    .unwrap_or_else(|| Path::new(""))
-                    .display()
-            ))
-        })
+    unheld(|| claim.parent.remove_dir(&claim.quarantine_name)).map_err(|error| {
+        UpdateError::RecoveryRequired(format!(
+            "project upgrade creation claim cleanup failed at {}: {error}",
+            claim
+                .recovery_path
+                .parent()
+                .unwrap_or_else(|| Path::new(""))
+                .display()
+        ))
+    })
 }
 
 /// Remove the staged new bytes of an interrupted change. They are Hive's own copy, whole or cut
@@ -2694,7 +2766,7 @@ fn remove_staged_replacement(claim: &CasClaim, relative: &Path) -> Result<(), Up
         .expect("live CAS claim retains its quarantine");
     match quarantine.symlink_metadata("replacement.bin") {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
-            quarantine.remove_file("replacement.bin").map_err(|error| {
+            unheld(|| quarantine.remove_file("replacement.bin")).map_err(|error| {
                 post_claim_error(claim, relative, "remove replacement staging file", error)
             })?;
         }
@@ -2723,24 +2795,21 @@ fn cleanup_retained_claim(mut claim: CasClaim, relative: &Path) -> Result<(), Up
         .quarantine
         .as_ref()
         .expect("live CAS claim retains its quarantine");
-    quarantine.remove_file("claimed.bin").map_err(|error| {
+    unheld(|| quarantine.remove_file("claimed.bin")).map_err(|error| {
         post_claim_error(&claim, relative, "remove reconciled claimed path", error)
     })?;
     drop(claim.quarantine.take());
-    claim
-        .parent
-        .remove_dir(&claim.quarantine_name)
-        .map_err(|error| {
-            UpdateError::RecoveryRequired(format!(
-                "project upgrade reconciled {}, but claim directory cleanup failed at {}: {error}",
-                relative.display(),
-                claim
-                    .recovery_path
-                    .parent()
-                    .unwrap_or_else(|| Path::new(""))
-                    .display()
-            ))
-        })
+    unheld(|| claim.parent.remove_dir(&claim.quarantine_name)).map_err(|error| {
+        UpdateError::RecoveryRequired(format!(
+            "project upgrade reconciled {}, but claim directory cleanup failed at {}: {error}",
+            relative.display(),
+            claim
+                .recovery_path
+                .parent()
+                .unwrap_or_else(|| Path::new(""))
+                .display()
+        ))
+    })
 }
 
 fn restore_before(
@@ -2889,7 +2958,7 @@ fn create_new_cas(
         Ok(file) => file,
         Err(error) => {
             drop(quarantine);
-            if let Err(cleanup_error) = parent.remove_dir(&quarantine_name) {
+            if let Err(cleanup_error) = unheld(|| parent.remove_dir(&quarantine_name)) {
                 return Err(UpdateError::RecoveryRequired(format!(
                 "project upgrade staging open failed at {}, and staging directory cleanup failed at {}: {cleanup_error}",
                 relative.display(),
@@ -2901,7 +2970,7 @@ fn create_new_cas(
     };
     if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
         drop(file);
-        if let Err(cleanup_error) = quarantine.remove_file("replacement.bin") {
+        if let Err(cleanup_error) = unheld(|| quarantine.remove_file("replacement.bin")) {
             return Err(UpdateError::RecoveryRequired(format!(
                 "project upgrade staging write failed at {}, and staging cleanup failed at {}: {cleanup_error}",
                 relative.display(),
@@ -2909,7 +2978,7 @@ fn create_new_cas(
             )));
         }
         drop(quarantine);
-        if let Err(cleanup_error) = parent.remove_dir(&quarantine_name) {
+        if let Err(cleanup_error) = unheld(|| parent.remove_dir(&quarantine_name)) {
             return Err(UpdateError::RecoveryRequired(format!(
                 "project upgrade staging write failed at {}, and staging directory cleanup failed at {}: {cleanup_error}",
                 relative.display(),
@@ -2919,8 +2988,8 @@ fn create_new_cas(
         return Err(io_error(error));
     }
     drop(file);
-    if let Err(error) = quarantine.hard_link("replacement.bin", &parent, &file_name) {
-        if let Err(cleanup_error) = quarantine.remove_file("replacement.bin") {
+    if let Err(error) = unheld(|| quarantine.hard_link("replacement.bin", &parent, &file_name)) {
+        if let Err(cleanup_error) = unheld(|| quarantine.remove_file("replacement.bin")) {
             return Err(UpdateError::RecoveryRequired(format!(
                 "project upgrade creation conflict at {}, and staging cleanup failed at {}: {cleanup_error}",
                 relative.display(),
@@ -2928,7 +2997,7 @@ fn create_new_cas(
             )));
         }
         drop(quarantine);
-        if let Err(cleanup_error) = parent.remove_dir(&quarantine_name) {
+        if let Err(cleanup_error) = unheld(|| parent.remove_dir(&quarantine_name)) {
             return Err(UpdateError::RecoveryRequired(format!(
                 "project upgrade creation conflict at {}, and staging directory cleanup failed at {}: {cleanup_error}",
                 relative.display(),
@@ -2947,14 +3016,14 @@ fn create_new_cas(
             claim_directory_path(relative)?.display()
         )));
     }
-    quarantine.remove_file("replacement.bin").map_err(|error| {
+    unheld(|| quarantine.remove_file("replacement.bin")).map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "new project upgrade path published at {}, but private staging cleanup failed: {error}",
             relative.display()
         ))
     })?;
     drop(quarantine);
-    parent.remove_dir(&quarantine_name).map_err(|error| {
+    unheld(|| parent.remove_dir(&quarantine_name)).map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "new project upgrade path published at {}, but private staging directory cleanup failed: {error}",
             relative.display()
@@ -2987,11 +3056,16 @@ fn claim_destination(
             .map_err(io_error)?;
         Err(std::io::Error::other("injected destination rename failure"))
     } else {
-        parent.rename(&destination_name, &quarantine, OsStr::new("claimed.bin"))
+        held_file::wait_for(relative.display(), || {
+            parent.rename(&destination_name, &quarantine, OsStr::new("claimed.bin"))
+        })
     };
     if let Err(error) = rename {
         drop(quarantine);
-        return match parent.remove_dir(&quarantine_name) {
+        return match unheld(|| parent.remove_dir(&quarantine_name)) {
+            Ok(()) if error.to_string().contains(held_file::HELD) => {
+                Err(UpdateError::Conflict(error.to_string()))
+            }
             Ok(()) => Err(UpdateError::Conflict(format!(
                 "project upgrade path changed before atomic claim at {}: {error}",
                 relative.display()
@@ -3019,7 +3093,7 @@ fn claim_destination(
 
 fn create_claim_quarantine(parent: &Dir, relative: &Path) -> Result<(Dir, OsString), UpdateError> {
     let name = claim_quarantine_name(relative)?;
-    parent.create_dir(&name).map_err(|error| {
+    unheld(|| parent.create_dir(&name)).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             UpdateError::RecoveryRequired(format!(
                 "a prior project upgrade claim requires recovery at {}",
@@ -3035,7 +3109,7 @@ fn create_claim_quarantine(parent: &Dir, relative: &Path) -> Result<(Dir, OsStri
     match parent.open_dir_nofollow(&name) {
         Ok(directory) => Ok((directory, name)),
         Err(error) => {
-            if let Err(cleanup_error) = parent.remove_dir(&name) {
+            if let Err(cleanup_error) = unheld(|| parent.remove_dir(&name)) {
                 return Err(UpdateError::RecoveryRequired(format!(
                     "project upgrade claim directory open failed, and cleanup failed at {}: {cleanup_error}",
                     claim_directory_path(relative)?.display()
@@ -3133,10 +3207,10 @@ fn retire_leftover_claims(
             ));
         }
         for (entry_name, _) in &files {
-            quarantine.remove_file(entry_name).map_err(io_error)?;
+            unheld(|| quarantine.remove_file(entry_name)).map_err(io_error)?;
         }
         drop(quarantine);
-        parent.remove_dir(&name).map_err(io_error)?;
+        unheld(|| parent.remove_dir(&name)).map_err(io_error)?;
     }
     Ok(moved)
 }
@@ -3243,8 +3317,7 @@ fn restore_claim_nonoverwriting(claim: &mut CasClaim, relative: &Path) -> Result
         .quarantine
         .as_ref()
         .expect("live CAS claim retains its quarantine");
-    quarantine
-        .hard_link("claimed.bin", &claim.parent, &claim.destination_name)
+    unheld(|| quarantine.hard_link("claimed.bin", &claim.parent, &claim.destination_name))
         .map_err(|error| {
             UpdateError::RecoveryRequired(format!(
                 "project upgrade claim conflict at {}; concurrent bytes preserved and claimed bytes recoverable at {}: {error}",
@@ -3254,7 +3327,7 @@ fn restore_claim_nonoverwriting(claim: &mut CasClaim, relative: &Path) -> Result
         })?;
     // Before the claimed copy goes: a stop in between leaves a state recovery already finishes.
     remove_staged_replacement(claim, relative)?;
-    quarantine.remove_file("claimed.bin").map_err(|error| {
+    unheld(|| quarantine.remove_file("claimed.bin")).map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "project upgrade claim restored at {}, but claim cleanup failed; claimed bytes remain recoverable at {}: {error}",
             relative.display(),
@@ -3262,15 +3335,12 @@ fn restore_claim_nonoverwriting(claim: &mut CasClaim, relative: &Path) -> Result
         ))
     })?;
     drop(claim.quarantine.take());
-    claim
-        .parent
-        .remove_dir(&claim.quarantine_name)
-        .map_err(|error| {
-            UpdateError::RecoveryRequired(format!(
-                "project upgrade claim restored at {}, but claim directory cleanup failed: {error}",
-                relative.display()
-            ))
-        })
+    unheld(|| claim.parent.remove_dir(&claim.quarantine_name)).map_err(|error| {
+        UpdateError::RecoveryRequired(format!(
+            "project upgrade claim restored at {}, but claim directory cleanup failed: {error}",
+            relative.display()
+        ))
+    })
 }
 
 fn publish_claim_replacement(
@@ -3315,8 +3385,7 @@ fn publish_claim_replacement(
             post_claim_error(&claim, relative, "write replacement staging file", error)
         })?;
     drop(replacement);
-    quarantine
-        .hard_link("replacement.bin", &claim.parent, &claim.destination_name)
+    unheld(|| quarantine.hard_link("replacement.bin", &claim.parent, &claim.destination_name))
         .map_err(|error| {
             UpdateError::RecoveryRequired(format!(
                 "concurrent destination appeared during project upgrade at {}; prior bytes recoverable at {}: {error}",
@@ -3324,8 +3393,7 @@ fn publish_claim_replacement(
                 claim.recovery_path.display()
             ))
         })?;
-    quarantine
-        .remove_file("replacement.bin")
+    unheld(|| quarantine.remove_file("replacement.bin"))
         .map_err(|error| {
             UpdateError::RecoveryRequired(format!(
                 "project upgrade replacement published at {}, but staged-byte cleanup failed; prior bytes remain recoverable at {}: {error}",
@@ -3333,7 +3401,7 @@ fn publish_claim_replacement(
                 claim.recovery_path.display()
             ))
         })?;
-    quarantine.remove_file("claimed.bin").map_err(|error| {
+    unheld(|| quarantine.remove_file("claimed.bin")).map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "project upgrade replacement published at {}, but prior-byte cleanup failed; prior bytes remain recoverable at {}: {error}",
             relative.display(),
@@ -3341,7 +3409,7 @@ fn publish_claim_replacement(
         ))
     })?;
     drop(claim.quarantine.take());
-    claim.parent.remove_dir(&claim.quarantine_name).map_err(|error| {
+    unheld(|| claim.parent.remove_dir(&claim.quarantine_name)).map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "project upgrade replacement published at {}, but claim directory cleanup failed: {error}",
             relative.display()
@@ -3372,7 +3440,7 @@ fn finish_claim_deletion(mut claim: CasClaim, relative: &Path) -> Result<(), Upd
         .quarantine
         .as_ref()
         .expect("live CAS claim retains its quarantine");
-    quarantine.remove_file("claimed.bin").map_err(|error| {
+    unheld(|| quarantine.remove_file("claimed.bin")).map_err(|error| {
         UpdateError::RecoveryRequired(format!(
             "project deletion published at {}, but prior-byte cleanup failed; prior bytes remain recoverable at {}: {error}",
             relative.display(),
@@ -3380,15 +3448,12 @@ fn finish_claim_deletion(mut claim: CasClaim, relative: &Path) -> Result<(), Upd
         ))
     })?;
     drop(claim.quarantine.take());
-    claim
-        .parent
-        .remove_dir(&claim.quarantine_name)
-        .map_err(|error| {
-            UpdateError::RecoveryRequired(format!(
-                "project deletion published at {}, but claim directory cleanup failed: {error}",
-                relative.display()
-            ))
-        })
+    unheld(|| claim.parent.remove_dir(&claim.quarantine_name)).map_err(|error| {
+        UpdateError::RecoveryRequired(format!(
+            "project deletion published at {}, but claim directory cleanup failed: {error}",
+            relative.display()
+        ))
+    })
 }
 
 fn write_new(target: &Dir, relative: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
@@ -3554,7 +3619,7 @@ fn remove_tree(target: &Dir, relative: &Path) -> Result<(), UpdateError> {
     };
     remove_dir_contents(&directory)?;
     drop(directory);
-    parent.remove_dir(&name).map_err(io_error)
+    unheld(|| parent.remove_dir(&name)).map_err(io_error)
 }
 
 fn remove_dir_contents(directory: &Dir) -> Result<(), UpdateError> {
@@ -3567,9 +3632,9 @@ fn remove_dir_contents(directory: &Dir) -> Result<(), UpdateError> {
             let child = directory.open_dir_nofollow(&name).map_err(io_error)?;
             remove_dir_contents(&child)?;
             drop(child);
-            directory.remove_dir(&name).map_err(io_error)?;
+            unheld(|| directory.remove_dir(&name)).map_err(io_error)?;
         } else if metadata.is_file() && !metadata.file_type().is_symlink() {
-            directory.remove_file(&name).map_err(io_error)?;
+            unheld(|| directory.remove_file(&name)).map_err(io_error)?;
         } else {
             return Err(UpdateError::Conflict(
                 "project upgrade cleanup encountered a non-regular entry".to_owned(),
@@ -3590,7 +3655,7 @@ fn remove_empty_dir(target: &Dir, relative: &Path) -> Result<(), UpdateError> {
     };
     if directory.entries().map_err(io_error)?.next().is_none() {
         drop(directory);
-        parent.remove_dir(&name).map_err(io_error)?;
+        unheld(|| parent.remove_dir(&name)).map_err(io_error)?;
     }
     Ok(())
 }
@@ -3717,6 +3782,15 @@ fn plan_changes(
         .collect()
 }
 
+/// Files this Hive no longer has that stay because the user edited them (OV170-408).
+fn kept_retired_files(plan: &UpgradePlan) -> Vec<String> {
+    plan.reports
+        .iter()
+        .filter(|report| report.incoming_digest.is_none() && report.final_digest.is_some())
+        .map(|report| report.path.clone())
+        .collect()
+}
+
 fn plan_result(plan: &UpgradePlan, mode: CommandMode) -> ProjectResult {
     let omitted_guidance_paths = plan
         .reports
@@ -3779,6 +3853,7 @@ fn plan_result(plan: &UpgradePlan, mode: CommandMode) -> ProjectResult {
             "omitted_guidance_paths": omitted_guidance_paths,
             "protection_classes": plan.protection(),
             "protected_changes": plan.review_needs().protected,
+            "brought_forward": plan.brought_forward,
             "auto_applicable": plan.auto_applicable()
         })),
     }
@@ -3856,6 +3931,16 @@ fn failure(error: &UpdateError) -> ProjectResult {
     let message = error.to_string();
     let next_action = if matches!(error, UpdateError::RecoveryRequired(_)) {
         Some("run `hive project upgrade --target \"<project>\" --recover`".to_owned())
+    } else if message.contains(held_file::HELD) {
+        Some(CLOSE_HOLDER.to_owned())
+    } else if let Some(name) = message
+        .rsplit_once("lacks an authenticated three-way base: ")
+        .filter(|(_, path)| is_hive_skill_projection_path(Path::new(path)))
+        .and_then(|(_, path)| skill_of(path))
+    {
+        Some(format!(
+            "this project has its own Skill where Hive adds one; an AI agent merges both, starting with `hive project upgrade --target \"<project>\" --scan --skill-merge-inputs {name} --output json`"
+        ))
     } else {
         message
             .rsplit_once(CLAIMED_JOURNAL_LOCATOR_MARKER)
@@ -3908,14 +3993,29 @@ fn render_error(error: RenderError) -> UpdateError {
     }
 }
 
+/// A file another program keeps open is the state of the computer, not a fault of Hive.
 fn io_error(error: impl std::fmt::Display) -> UpdateError {
-    UpdateError::Internal(error.to_string())
+    let message = error.to_string();
+    if message.contains(held_file::HELD) {
+        return UpdateError::Conflict(message);
+    }
+    UpdateError::Internal(message)
 }
+
+/// Hive's own temporary file or folder of a change: a scanner may hold it for a moment.
+fn unheld<T>(action: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    held_file::while_busy(held_file::LONG_ATTEMPTS, action)
+}
+
+/// What to do about a file that another program keeps open.
+const CLOSE_HOLDER: &str =
+    "close the program that has the named file open, then run the same command again";
 
 #[cfg(test)]
 mod tests {
     mod deleted_file_tests;
     mod stall_tests;
+    mod truth_tests;
     use super::*;
     use tempfile::tempdir;
 
@@ -3966,6 +4066,7 @@ mod tests {
 
     fn one_file_plan(path: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> UpgradePlan {
         UpgradePlan {
+            brought_forward: Vec::new(),
             source_version: "0.7.0".to_owned(),
             source_snapshot_digest: None,
             target_version: "0.7.0".to_owned(),
@@ -4005,6 +4106,7 @@ mod tests {
             })
             .collect();
         UpgradePlan {
+            brought_forward: Vec::new(),
             source_version: "0.7.0".to_owned(),
             source_snapshot_digest: None,
             target_version: "0.8.0".to_owned(),
