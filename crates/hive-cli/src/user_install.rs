@@ -1755,6 +1755,9 @@ fn configured_host(
         ));
         return Ok(result);
     }
+    if mode == UserMode::Apply {
+        user_edits::note_missing(&arguments.user_root);
+    }
     // An apply ends an open transaction itself and then goes on (OV170-337).
     let result = execute(UserOperation::Install, &arguments, runner)?;
     // The setup result keeps only the changed paths of a host, so a repair is told here.
@@ -16849,6 +16852,36 @@ pub(crate) mod tests {
             )
             .expect("update after a deletion");
             assert!(skill.is_file());
+        }
+    }
+
+    /// OV170-425: an update that puts deleted Hive files back names them, once.
+    #[test]
+    fn an_update_names_the_deleted_files_it_puts_back() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            write_operational_setup(temporary.path(), &[host.as_str()]);
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let relative = format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/skills/product-update/SKILL.md",
+                host.as_str()
+            );
+            fs::remove_file(temporary.path().join(&relative)).expect("user deletion");
+            let root = open_user_root(temporary.path()).expect("root");
+            user_edits::settle(temporary.path(), &root).expect("settle");
+            let mut result = execute(
+                UserOperation::Update,
+                &args(temporary.path(), host, UserMode::Apply),
+                &StatefulHostRunner::new(temporary.path(), HostSabotage::None),
+            )
+            .expect("update after a deletion");
+            user_edits::attach_restored(&mut result);
+            assert!(result.message.contains(&relative), "{}", result.message);
+            let restored = &result.data.as_ref().expect("data")["restored_files"];
+            assert_eq!(restored["files"], json!([relative]));
+            let message = result.message.clone();
+            user_edits::attach_restored(&mut result);
+            assert_eq!(result.message, message);
         }
     }
 

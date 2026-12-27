@@ -1113,6 +1113,41 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 pub(crate) use claude_statusline::measurement_settings as claude_measurement_settings;
 pub(crate) use setup_engine::shared_settings;
 
+/// The next step of a refusal caused by a user file Hive cannot read (OV170-425). A broken
+/// installed setup also replaces a resume command, which would fail the same way.
+pub(crate) fn unreadable_user_file_step(result: &ActionResult) -> Option<String> {
+    if result.exit_code == 0 {
+        return None;
+    }
+    let cause = result
+        .data
+        .as_ref()
+        .and_then(|data| data["diagnostic"]["original_message"].as_str())
+        .unwrap_or(&result.message);
+    if let Some(next) = crate::refusal_next::user_file(cause) {
+        return (result.next_action.is_none() || next == crate::refusal_next::SETUP)
+            .then(|| next.to_owned());
+    }
+    // The setup commands hide their cause behind a general sentence.
+    let setup = result.action.contains("Setup")
+        && matches!(
+            result.code,
+            "hive.invalid-input" | "hive.user-setup-conflict"
+        );
+    (setup && installed_setup_is_broken()).then(|| crate::refusal_next::SETUP.to_owned())
+}
+
+fn installed_setup_is_broken() -> bool {
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    arguments
+        .windows(2)
+        .find(|pair| pair[0] == "--user-root")
+        .map(|pair| PathBuf::from(&pair[1]))
+        .or_else(|| resolve_user_root().ok())
+        .and_then(|root| std::fs::read(root.join(USER_SETUP_RELATIVE)).ok())
+        .is_some_and(|bytes| parse_and_validate_installed_config(&bytes).is_err())
+}
+
 /// The result of a failed `hive setup --target … --answers …`, in the interface language.
 pub(crate) fn project_file_failure(
     result: ActionResult,

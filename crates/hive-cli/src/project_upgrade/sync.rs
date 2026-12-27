@@ -293,7 +293,14 @@ impl LockIssue {
 }
 
 pub(super) fn parse_settings(text: &str) -> Result<Range, String> {
-    let table: toml::Table = toml::from_str(text).map_err(|error| error.message().to_owned())?;
+    // Markers are looked for only after a failed parse: a stored file may hold such lines.
+    let table: toml::Table = toml::from_str(text).map_err(|error| {
+        if has_conflict_markers(text) {
+            "it has Git conflict markers".to_owned()
+        } else {
+            error.message().to_owned()
+        }
+    })?;
     match table.get("schema_version") {
         None => {
             return Err(
@@ -2694,6 +2701,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     super::repair::point_to_repair(&parsed.target, &mut result);
     match parsed.hook {
         Hook::None => {
+            super::settle_next(&parsed.target, &mut result);
             super::emit(&result);
             ExitCode::from(result.exit_code)
         }

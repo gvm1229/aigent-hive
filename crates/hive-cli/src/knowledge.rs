@@ -4868,7 +4868,7 @@ fn failure(action: &'static str, error: &WikiError) -> KnowledgeResult {
         message: error.to_string(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
-        next_action: None,
+        next_action: crate::refusal_next::user_file(&error.to_string()).map(str::to_owned),
         data: None,
     }
 }
