@@ -411,20 +411,17 @@ fn agent_question(offers: &[Gap], ko: bool) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     // One command for each host, each ready to run as it is written (OV170-405).
-    let commands = |choice: &str| {
+    let commands = |command: fn(&str) -> String| {
         offers
             .iter()
-            .map(|gap| {
-                let host = gap.screen.host.as_str();
-                format!("`hive host update --host {host} {choice} --output json`")
-            })
+            .map(|gap| format!("`{}`", command(gap.screen.host.as_str())))
             .collect::<Vec<_>>()
             .join(", ")
     };
     let (confirm, later, never) = (
-        commands("--confirm"),
-        commands("--later"),
-        commands("--never-ask"),
+        commands(|host| format!("hive host update --host {host} --confirm --output json")),
+        commands(|host| format!("hive host update --host {host} --later --output json")),
+        commands(|host| format!("hive host update --host {host} --never-ask --output json")),
     );
     let note = before_yes(offers.iter().map(|gap| gap.screen.host), ko);
     if ko {
