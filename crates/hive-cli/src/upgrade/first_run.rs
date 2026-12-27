@@ -1454,6 +1454,7 @@ mod tests {
             "knowledge prompt-context --stdin-json",
             "usage monitor hook --host claude --event PreToolUse --stdin-json",
             "usage monitor remind --host claude --event PostToolBatch --stdin-json",
+            "usage monitor remind --host codex --event PostToolUse --stdin-json",
             "usage monitor status --help",
         ] {
             assert_eq!(classify(&args(read_only)), Kind::Skip, "{read_only}");

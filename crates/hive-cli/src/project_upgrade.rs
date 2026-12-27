@@ -3912,10 +3912,21 @@ pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
 /// Every project command needs `--target`. An error is built where the folder is not known and
 /// says `<project>`; name this project there, so the advice runs as printed.
 fn name_target(target: &Path, result: &mut ProjectResult) {
-    let target = target.display().to_string();
+    let target = plain_root(target).display().to_string();
     let named = |text: &mut String| *text = text.replace("<project>", &target);
     named(&mut result.message);
     result.next_action.iter_mut().for_each(named);
+}
+
+/// A project root as a person or a command reads it: no Windows `\\?\` form, which a root found
+/// from a subfolder has.
+fn plain_root(root: &Path) -> PathBuf {
+    crate::user_install::backup::location::strip_verbatim(root)
+}
+
+/// The project root as one argument of a printed command.
+fn command_target(root: &Path) -> String {
+    crate::disk_space::shell_quote(&plain_root(root))
 }
 
 /// The Hive files the user deleted from the project that holds `folder`, for `hive doctor`.

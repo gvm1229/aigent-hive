@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import subprocess
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -11,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 CHECKER = ROOT / "scripts/check-release-notes.py"
+# `bash` on a Windows PATH may be the WSL launcher, which does not see this environment.
+GIT_BASH = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/bin/bash.exe"
 
 
 def note(*, english_compatibility_id: str = "COMPAT-01", korean_compatibility_id: str = "COMPAT-01") -> str:
@@ -94,6 +97,49 @@ class ReleaseNoteContract(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(os.name != "nt" or GIT_BASH.is_file(), "no Git Bash")
+    def test_version_check_asks_the_named_program_and_never_compiles_for_it(self) -> None:
+        cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+        version, date = cargo["package"]["version"], cargo["metadata"]["hive"]["release-date"]
+        test = f"{version}-test.7"
+
+        def check(*arguments: str, product=version, package=version, released=date, code="hive.version", fails=False):
+            with tempfile.TemporaryDirectory() as folder:
+                shown = json.dumps({"code": code, "data": {"package_version": package, "product_version": product,
+                                                           "release_date": released}}, separators=(",", ":"))
+                for name, body in (("cargo", "touch \"$0.used\"; exit 9"),
+                                   ("hive", f"echo '{shown}'; exit {4 if fails else 0}")):
+                    program = Path(folder) / name
+                    program.write_bytes(f"#!/bin/sh\n{body}\n".encode())
+                    program.chmod(0o755)
+                command = 'PATH="$1:$PATH"; folder=$1; shift; exec sh scripts/check-release-version.sh "$@"'
+                folder_path = Path(folder).as_posix()
+                if os.name == "nt":
+                    command = 'set -- "$(cygpath "$1")" "${@:2}"; ' + command
+                done = subprocess.run(
+                    [str(GIT_BASH) if os.name == "nt" else "bash", "-c", command, "check", folder_path,
+                     *(argument.replace("HIVE", f"{folder_path}/hive") for argument in arguments)],
+                    cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False)
+                return done.returncode, (Path(folder) / "cargo.used").exists()
+
+        self.assertEqual(check(version, "--source-only"), (0, False))
+        self.assertEqual(check(version, "--binary", "HIVE"), (0, False))
+        exact = (version, "--binary", "HIVE", "--package-version", test, "--release-date", "2030-01-02")
+        self.assertEqual(check(*exact, package=test, released="2030-01-02"), (0, False))
+        # Without an option the script still compiles, so a caller cannot lose the check by accident.
+        self.assertEqual(check(version), (9, True))
+        for name, wrong in (("product", {"product": "9.9.9"}), ("package", {"package": f"{version}-test.8"}),
+                            ("longer package", {"package": f"{test}0"}), ("date", {"released": "2030-01-03"}),
+                            ("other answer", {"code": "hive.other"})):
+            with self.subTest(wrong=name):
+                self.assertEqual(check(*exact, **{"package": test, "released": "2030-01-02", **wrong}), (3, False))
+        self.assertEqual(check(*exact, package=test, released="2030-01-02", fails=True), (4, False))
+        self.assertEqual(check("9.9.9", "--source-only"), (3, False))
+        for arguments in ((), (version, "--binary"), (version, "--source-only", "x"), (version, "--unknown"),
+                          exact[:5], (*exact[:4], "", *exact[5:])):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(check(*arguments), (2, False))
 
     def run_checker(self, content: str) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as temporary:

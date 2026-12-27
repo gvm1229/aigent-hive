@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "state": "measured",
+  "pins": {
+    "source_run": "52126482772",
+    "os_major": "15",
+    "node": "v24.24.0",
+    "npm": "11.21.3",
+    "python": "3.13.17",
+    "min_free_gib": 20
+  },
+  "vm": {
+    "hv_vmm_present": "1",
+    "hw_model": "VirtualMac2,1",
+    "cpu_brand": "Apple M2 (Virtual)",
+    "platform_model": "VirtualMac2,1",
+    "platform_manufacturer": "Apple Inc.",
+    "virtio_classes": [
+      "AppleVirtIOConsole",
+      "AppleVirtIODiskStorageDevice",
+      "AppleVirtIOEntropy",
+      "AppleVirtIONVRAM",
+      "AppleVirtIONetwork",
+      "AppleVirtIOPCITransport",
+      "AppleVirtIOSocket",
+      "AppleVirtIOSound",
+      "AppleVirtIOSoundUserClient",
+      "AppleVirtIOStorageDevice",
+      "AppleVirtIOUSBConfiguration",
+      "AppleVirtIOUSBDeviceController",
+      "AppleVirtIOUtilStorageDevice",
+      "AppleVirtualPlatformIdentityVirtioMessenger"
+    ],
+    "os_version": "15.7.7",
+    "local_accounts": 2
+  },
+  "real_mac": {
+    "hv_vmm_present": "0",
+    "hw_model": "Mac14,2",
+    "cpu_brand": "Apple M2",
+    "platform_model": "Mac14,2",
+    "platform_manufacturer": "Apple Inc.",
+    "virtio_classes": []
+  },
+  "comparison": null
+}

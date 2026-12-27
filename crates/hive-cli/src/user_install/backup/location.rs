@@ -423,7 +423,7 @@ fn canonical_prefix(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// `\\?\C:\x` to `C:\x`; a UNC path keeps its verbatim form only when it cannot be shortened.
-fn strip_verbatim(path: &Path) -> PathBuf {
+pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         return PathBuf::from(format!(r"\\{rest}"));

@@ -132,14 +132,14 @@ class Phase3SchemaContract(unittest.TestCase):
         self.assertEqual(logo[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", logo[16:24]), (512, 512))
 
-    def test_codex_plugin_declares_only_project_sync_and_automatic_handoff_hooks(self) -> None:
+    def test_codex_plugin_declares_only_sync_handoff_and_reminder_hooks(self) -> None:
         manifest = json.loads(
             (
                 ROOT / "harness/plugins/aigent-hive/.codex-plugin/plugin.json"
             ).read_text(encoding="utf-8")
         )
         events = manifest["hooks"]["hooks"]
-        self.assertEqual(set(events), {"SessionStart", "Stop"})
+        self.assertEqual(set(events), {"SessionStart", "PostToolUse", "Stop"})
         groups = events["SessionStart"]
         self.assertEqual(len(groups), 2)
         self.assertEqual(
