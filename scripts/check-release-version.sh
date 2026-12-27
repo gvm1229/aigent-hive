@@ -1,12 +1,34 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: check-release-version.sh X.Y.Z" >&2
+# Every form compares the version texts of the source. The forms differ in the program they ask:
+#   X.Y.Z                compile a development hive and ask it (minutes)
+#   X.Y.Z --source-only  ask none (seconds). A later step must ask the built program.
+#   X.Y.Z --binary PATH [--package-version V --release-date YYYY-MM-DD]
+#                        ask the program at PATH. V and the date default to the source values.
+usage() {
+  echo "usage: check-release-version.sh X.Y.Z [--source-only | --binary PATH [--package-version V --release-date YYYY-MM-DD]]" >&2
   exit 2
-fi
+}
 
+[ "$#" -ge 1 ] || usage
 requested=$1
+shift
+program=compile
+binary=
+package=$requested
+package_date=
+case "$#:${1-}" in
+  0:) ;;
+  1:--source-only) program=none ;;
+  2:--binary) program=binary binary=$2 ;;
+  6:--binary)
+    [ "$3" = --package-version ] && [ "$5" = --release-date ] || usage
+    program=binary binary=$2 package=$4 package_date=$6
+    [ -n "$package" ] && [ -n "$package_date" ] || usage
+    ;;
+  *) usage ;;
+esac
 if ! printf '%s\n' "$requested" | awk -F. '
   NF != 3 { exit 1 }
   {
@@ -34,17 +56,22 @@ if ! printf '%s\n' "$release_date" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; th
 fi
 
 # The JSON result is the same in every language; plain `--version` follows the user's setting.
-compiled=$(cargo run --quiet --locked -p hive-cli -- --version --output json)
-for field in "\"code\":\"hive.version\"" "\"product_version\":\"$requested\"" \
-  "\"package_version\":\"$requested\"" "\"release_date\":\"$release_date\""; do
-  case "$compiled" in
-    *"$field"*) ;;
-    *)
-      echo "compiled CLI version differs: $compiled" >&2
-      exit 3
-      ;;
-  esac
-done
+case "$program" in
+  compile) compiled=$(cargo run --quiet --locked -p hive-cli -- --version --output json) ;;
+  binary) compiled=$("$binary" --version --output json) ;;
+esac
+if [ "$program" != none ]; then
+  for field in "\"code\":\"hive.version\"" "\"product_version\":\"$requested\"" \
+    "\"package_version\":\"$package\"" "\"release_date\":\"${package_date:-$release_date}\""; do
+    case "$compiled" in
+      *"$field"*) ;;
+      *)
+        echo "compiled CLI version differs: $compiled" >&2
+        exit 3
+        ;;
+    esac
+  done
+fi
 
 template=$(sed -n 's/^harness_version = "\([^"]*\)"$/\1/p' \
   harness/template/.hive/config/harness.toml.jinja)
