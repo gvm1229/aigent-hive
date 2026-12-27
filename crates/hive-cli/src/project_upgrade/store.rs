@@ -10,6 +10,7 @@
 use super::sync::{expected_lock, render_settings_head, Range};
 use super::{read_physical_bounded, BaseLedger, UpdateError, MAX_LEDGER_BYTES, MAX_LOCK_BYTES};
 use cap_std::fs::Dir;
+use hive_core::held_file;
 use hive_core::held_lock::write_shared_file;
 use hive_core::project_store::{
     self, has_conflict_markers, toml_string, Contents, Home, ANSWERS_PATH, LOCK_PATH,
@@ -89,7 +90,13 @@ impl Snapshot {
 }
 
 fn io(path: &str, error: impl std::fmt::Display) -> UpdateError {
-    UpdateError::Internal(format!("could not move project settings ({path}): {error}"))
+    let message = error.to_string();
+    if message.contains(held_file::HELD) {
+        return UpdateError::Conflict(message);
+    }
+    UpdateError::Internal(format!(
+        "could not move project settings ({path}): {message}"
+    ))
 }
 
 fn text(bytes: &[u8], path: &str) -> Result<String, UpdateError> {
@@ -104,7 +111,7 @@ fn write_file(dir: &Dir, path: &str, bytes: &[u8]) -> Result<(), UpdateError> {
     }
     let temporary = format!("{path}.tmp-store");
     write_shared_file(dir, Path::new(&temporary), bytes)
-        .and_then(|()| dir.rename(&temporary, dir, path))
+        .and_then(|()| held_file::wait_for(path, || dir.rename(&temporary, dir, path)))
         .map_err(|error| {
             let _ = dir.remove_file(&temporary);
             io(path, error)
@@ -112,7 +119,7 @@ fn write_file(dir: &Dir, path: &str, bytes: &[u8]) -> Result<(), UpdateError> {
 }
 
 fn remove_file(dir: &Dir, path: &str) -> Result<(), UpdateError> {
-    match dir.remove_file(path) {
+    match held_file::wait_for(path, || dir.remove_file(path)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io(path, error)),

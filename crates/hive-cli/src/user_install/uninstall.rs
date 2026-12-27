@@ -1,9 +1,10 @@
 //! User-facing removal requires a stable, displayed inventory. Internal repair stays separate.
 use super::{
-    capability_parent, deactivation, emit_action_result, failure, file_permissions,
+    capability_parent, deactivation, emit_action_result, failure, file_permissions, host_state,
     host_uninstall_root, io_internal, open_canonical_user_root, owned_path_exists, parse_uninstall,
-    portable, read_installed_manifest, read_optional_regular, selected_host, FilePermissions,
-    InstallError, UserHost, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
+    pending_host, portable, read_installed_manifest, read_optional_regular, selected_host,
+    user_edits, FilePermissions, InstallError, UserHost, UserUninstallArguments, UNINSTALL_FILES,
+    UNINSTALL_TREES,
 };
 use crate::usage::{CommandRunner, SystemCommandRunner};
 use crate::ActionResult;
@@ -20,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
+mod in_use;
 mod remaining;
 mod removal;
 mod repair;
@@ -87,6 +89,10 @@ struct Preview {
     /// will happen in a plan that waits for consent, what happened in a plan being applied.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     repairs: Vec<repair::Repair>,
+    /// Files the user added to a plugin copy that Claude Code or Codex deletes with its
+    /// registration. A copy of each is saved first (OV170-420).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    app_files: Vec<(UserHost, String)>,
 }
 
 fn parse(arguments: &[String]) -> Result<Request, InstallError> {
@@ -417,6 +423,13 @@ fn preview(
         native,
         preserved: preserved(&arguments.user_root),
         repairs,
+        app_files: user_edits::HOSTS
+            .into_iter()
+            .flat_map(|host| {
+                let files = user_edits::saved::unsaved(root, host);
+                files.into_iter().map(move |path| (host, path))
+            })
+            .collect(),
     })
 }
 
@@ -469,7 +482,7 @@ fn report(
     exit_code: u8,
     ko: bool,
 ) -> Result<ActionResult, InstallError> {
-    Ok(ActionResult {
+    let mut result = ActionResult {
         schema_version: 1,
         action: "UninstallHiveUser",
         status,
@@ -487,7 +500,12 @@ fn report(
         data: Some(
             json!({"preview":preview,"preview_digest":digest(preview)?,"confirmation_required":true}),
         ),
-    })
+    };
+    let mut planned = preview.app_files.clone();
+    planned.extend(preview.repairs.iter().flat_map(repair::Repair::changed));
+    user_edits::saved::name_planned(&planned, ko, &mut result);
+    user_edits::saved::name_kept(&preview.root, ko, false, &mut result);
+    Ok(result)
 }
 
 /// The human listing of a removal plan: what goes, what stays, the monitor and the program.
@@ -554,7 +572,35 @@ fn describe(plan: &Preview, ko: bool, writer: &mut impl Write) -> Result<(), Ins
     Ok(())
 }
 
+/// A file that another program holds open stops the command with a plain result, never as an
+/// internal error (OV170-422).
 fn execute(
+    request: &Request,
+    interactive: bool,
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    runner: &impl CommandRunner,
+) -> Result<ActionResult, InstallError> {
+    // Before the first change, or the app's own command would stop half way through its folder.
+    // A removal that goes on names the file itself.
+    let held = if request.dry_run || request.resume.is_some() {
+        Vec::new()
+    } else {
+        pending_host::undeletable(&request.target.user_root)
+    };
+    if !held.is_empty() {
+        return Ok(in_use::refused(&request.target, &held));
+    }
+    match execute_free(request, interactive, reader, writer, runner) {
+        Err(error) if host_state::file_locked_or_busy(error.message()) => Ok(in_use::refused(
+            &request.target,
+            &in_use::held_by(&request.target, &error),
+        )),
+        result => result,
+    }
+}
+
+fn execute_free(
     request: &Request,
     interactive: bool,
     reader: &mut impl BufRead,

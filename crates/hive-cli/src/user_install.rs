@@ -1044,6 +1044,8 @@ fn execute_uninstall_after_checks(
     // deactivation leaves all projections and ownership manifests in place for a re-apply.
     for (host, _, _, host_evidence) in &installed {
         if *host_evidence {
+            // The host drops its own plugin copy, with every file the user added there.
+            user_edits::saved::save_added(&arguments.root_cap, *host)?;
             remove_host_activation(*host, runner).map_err(|error| {
                 let restore = if removed_hosts.is_empty() {
                     String::new()
@@ -1866,7 +1868,23 @@ fn execute_command(
     } else {
         None
     };
-    finish_command(operation, command, runner, &[])
+    let language = crate::human_output::language();
+    let planned = if command.mode == UserMode::DryRun {
+        open_user_root(&command.user_root).map_or_else(
+            |_| Vec::new(),
+            |root| user_edits::saved::planned(&root, &command.hosts),
+        )
+    } else {
+        Vec::new()
+    };
+    let mut result = finish_command(operation, command, runner, &[]);
+    if command.mode == UserMode::Recover {
+        user_edits::attach(&command.user_root, language, &mut result);
+    } else if result.exit_code == 0 {
+        let korean = language == crate::user_setup::InterfaceLanguage::Ko;
+        user_edits::saved::name_planned(&planned, korean, &mut result);
+    }
+    result
 }
 
 /// An install or update after the parent check. What the check found changes the report, never
@@ -1919,7 +1937,13 @@ fn finish_settled(
     });
     let settled = match settled {
         Ok(settled) => settled,
-        Err(error) => return failure(action_name(operation, command.mode), &error),
+        Err(error) => {
+            // What was saved before the failure is named all the same.
+            let mut result = failure(action_name(operation, command.mode), &error);
+            let language = crate::human_output::language();
+            user_edits::attach(&command.user_root, language, &mut result);
+            return result;
+        }
     };
     let mut result = finish_command(operation, command, runner, &settled.held);
     if result.exit_code != 0 {
@@ -3646,6 +3670,8 @@ fn execute(
         );
     }
     if arguments.mode == UserMode::Recover {
+        // Undoing an install registers or removes the host's own copy too.
+        user_edits::saved::save_added(&arguments.root_cap, arguments.host)?;
         let mut result = recover(arguments, runner)?;
         record_recovery::attach(&recovered, crate::human_output::language(), &mut result);
         return Ok(result);
@@ -3659,6 +3685,7 @@ fn execute(
     // OV170-328: an apply first ends whatever an earlier run left half done.
     if arguments.mode == UserMode::Apply {
         if settle_open_transaction(&arguments.root_cap, arguments.host)? {
+            user_edits::saved::save_added(&arguments.root_cap, arguments.host)?;
             let ended = recover(arguments, runner)?;
             archived = (ended.code == TRANSACTION_ARCHIVED).then_some(ended.message);
         }
@@ -10695,6 +10722,7 @@ fn unix_seconds() -> Result<u64, InstallError> {
 pub(crate) mod tests {
     use super::*;
 
+    mod app_copies;
     mod knowledge_notes;
     mod own_files;
     mod plugin_damage;

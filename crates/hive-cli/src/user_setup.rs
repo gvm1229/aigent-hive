@@ -1094,6 +1094,11 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 if arguments.mode == SetupMode::Apply {
                     crate::usage_control::unmeasured_after_setup(&arguments.user_root, &mut result);
                     crate::host_update::after_setup(&arguments.user_root, &mut result);
+                    super::user_install::user_edits::attach_saved(
+                        &arguments.user_root,
+                        output_language(&[]),
+                        &mut result,
+                    );
                 }
                 Ok(result)
             })
