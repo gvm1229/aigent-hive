@@ -444,6 +444,7 @@ pub(crate) fn top_tier_worker(
     model: &str,
     difficulty: Option<&str>,
     now: i64,
+    korean: bool,
 ) -> Option<String> {
     let known = KnownModels::read(user_root, now);
     let host = known.top_tier(host, model)?;
@@ -460,7 +461,28 @@ pub(crate) fn top_tier_worker(
         .and_then(|roster| select::select(known.live.as_ref(), &roster, request).err())
         .filter(|refusal| refusal.code == TOP_TIER_CODE)
         .map(|refusal| refusal.message);
-    Some(named.unwrap_or_else(|| top_tier_message(host, model)))
+    let message = named.unwrap_or_else(|| top_tier_message(host, model));
+    Some(if korean {
+        top_tier_ko(host, model, &message)
+    } else {
+        message
+    })
+}
+
+/// [`top_tier_worker`] in Korean, with the model the English words name.
+fn top_tier_ko(host: &str, model: &str, message: &str) -> String {
+    let instead = if let Some((named, _)) = message
+        .split_once(" for worker use ")
+        .and_then(|(_, rest)| rest.split_once(" instead"))
+    {
+        format!("모델을 지정하는 시작 방법으로 {named} 모델 쓰기")
+    } else if message.contains("no model below tier 1 is allowed") {
+        "허용된 모델 중 1등급보다 낮은 모델이 없으므로, 아무것도 시작하지 말고 사용자에게 알리기"
+            .to_owned()
+    } else {
+        format!("모델을 지정하는 시작 방법으로 `hive roster models --host {host} --role worker` 명령이 알려 주는 모델 쓰기")
+    };
+    format!("{model}은(는) 1등급 모델이고, 1등급은 지휘 세션만 사용함. {instead}")
 }
 
 /// The table in use, and the last verified one whatever its age.

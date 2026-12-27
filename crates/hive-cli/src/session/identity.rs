@@ -2,11 +2,13 @@
 //! (OV170-371). Only the variables named here are read, so no caller has to list its environment.
 
 use super::{emit, failure, parse_host, SessionResult};
+use crate::bilingual::{asks_korean, either};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::ExitCode;
 
 const HINT: &str = "run hive session id for the exact numbers of this session; never list the environment, it can hold secrets";
+const HINT_KO: &str = "이 세션의 정확한 번호는 hive session id 명령으로 확인하기. 환경 변수 목록에는 비밀 값이 있을 수 있으니 출력하지 않기";
 
 /// Where each host names the conversation that runs a command. Every value is a UUID.
 /// Antigravity's root comes first because Hive's own hooks count a subagent's use there.
@@ -36,18 +38,25 @@ fn is_host_session_id(value: &str) -> bool {
 /// Refuse a command that names a session no host can have. Giving back what an older version
 /// recorded under such a number stays possible.
 pub(crate) fn refuse_malformed(arguments: &[String]) -> Option<ExitCode> {
+    emit(&malformed(arguments)?);
+    Some(ExitCode::from(2))
+}
+
+pub(super) fn malformed(arguments: &[String]) -> Option<SessionResult> {
     let option = malformed_option(arguments)?;
+    let korean = asks_korean(arguments);
     let mut result = failure(
-        format!(
-            "{option} must be the host's session id: 36 characters, 8-4-4-4-12 hexadecimal digits"
+        either(
+            korean,
+            format!("{option} 값은 AI 도구의 세션 번호여야 함: 8-4-4-4-12자리의 16진수 36글자"),
+            format!("{option} must be the host's session id: 36 characters, 8-4-4-4-12 hexadecimal digits"),
         ),
         "hive.session-id-malformed",
         "error",
         2,
     );
-    result.next_action = Some(HINT.to_owned());
-    emit(&result);
-    Some(ExitCode::from(2))
+    result.next_action = Some(either(korean, HINT_KO, HINT).to_owned());
+    Some(result)
 }
 
 fn malformed_option(arguments: &[String]) -> Option<&str> {

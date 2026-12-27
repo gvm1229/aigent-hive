@@ -480,7 +480,7 @@ fn fifty_eight_session_bypass_and_exception_are_different() {
 fn sixty_eight_not_applicable_is_structural_and_unavailable_is_not() {
     let fixture = structural();
     let preflight = authorize_dispatch_preflight(&fixture, SESSION, 1);
-    let Verdict::Structural { basis } = verdict(&preflight) else {
+    let Verdict::Structural { basis } = verdict(&preflight, false) else {
         panic!("not_applicable must be structural");
     };
     assert!(basis.contains("plan.status=not_applicable"), "{basis}");
@@ -488,7 +488,7 @@ fn sixty_eight_not_applicable_is_structural_and_unavailable_is_not() {
     let flaky = setup(None);
     relay_raw(&flaky, SESSION, 1, UNAVAILABLE);
     assert!(matches!(
-        verdict(&authorize_dispatch_preflight(&flaky, SESSION, 1)),
+        verdict(&authorize_dispatch_preflight(&flaky, SESSION, 1), false),
         Verdict::Other { .. }
     ));
 }
@@ -595,4 +595,62 @@ fn an_uncounted_slot_never_starts_under_the_exception() {
     assert!(reason.contains("cannot be counted"), "{reason}");
     assert_eq!(record(&fixture, SESSION).slot_tasks.len(), 0);
     assert!(authorize(&fixture, AutomaticKind::Advisor, "review-1").is_ok());
+}
+
+/// OV170-385: the exception commands and the refusals around them speak the saved language.
+#[test]
+fn every_exception_answer_speaks_the_saved_language() {
+    use crate::human_output::has_hangul;
+    let answers = |language: &str| {
+        let speak = |fixture: &Fixture| {
+            let path = fixture.user.path().join(".hive/config/user-setup.yml");
+            let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+            config["interface_language"] = json!(language);
+            fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
+        };
+        let process = &["--process-id", "1"];
+        let measured = setup(None);
+        speak(&measured);
+        let mut all = vec![command(&measured, "status", SESSION, process)];
+        capture(measured.project.path(), HEALTHY);
+        all.push(command(&measured, "status", SESSION, process));
+        let fixture = setup(None);
+        speak(&fixture);
+        relay_raw(&fixture, SESSION, 1, NOT_APPLICABLE);
+        all.push(command(&fixture, "status", SESSION, process));
+        all.push(command(&fixture, "revoke", SESSION, &[]));
+        all.push(preview(&fixture));
+        all.push(grant(&fixture));
+        all.push(command(&fixture, "status", SESSION, process));
+        all.push(command(&fixture, "revoke", SESSION, &[]));
+        let mut texts: Vec<(String, Option<String>)> = all
+            .into_iter()
+            .map(|answer| {
+                (
+                    format!("{}: {}", answer.code, answer.message),
+                    answer.next_action,
+                )
+            })
+            .collect();
+        let error = authorize(&fixture, AutomaticKind::Slot, "work-1").err();
+        texts.push((error.unwrap().message().to_owned(), None));
+        grant(&fixture);
+        for task in ["a", "b"] {
+            assert!(authorize(&fixture, AutomaticKind::Slot, task).is_ok());
+        }
+        let error = authorize(&fixture, AutomaticKind::Slot, "c").err();
+        texts.push((error.unwrap().message().to_owned(), None));
+        texts
+    };
+    let (english, korean) = (answers("en"), answers("ko"));
+    for ((en, en_next), (ko, ko_next)) in english.iter().zip(&korean) {
+        assert_eq!(
+            en.split_once(": ").unwrap().0,
+            ko.split_once(": ").unwrap().0
+        );
+        assert!(!has_hangul(en), "{en}");
+        assert!(has_hangul(ko), "{ko}");
+        assert_eq!(en_next.is_some(), ko_next.is_some(), "{ko}");
+        assert!(ko_next.as_deref().is_none_or(has_hangul), "{ko_next:?}");
+    }
 }

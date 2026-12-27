@@ -24,6 +24,7 @@ use super::{
     read_effective_config, required, ActionResult, AdapterError, AutomaticKind, AutomaticRequest,
     DispatchPreflight, InstalledUsageConfig, ParsedBinding,
 };
+use crate::bilingual::either;
 use crate::discord::{DiscordCategory, StructuralExceptionEvent, StructuralExceptionNotice};
 use crate::run::{portable_relative_path, FileSnapshot, PinnedTarget};
 use hive_core::sha256_digest;
@@ -85,7 +86,7 @@ pub(super) enum Verdict {
     Other { reason: String },
 }
 
-pub(super) fn verdict(preflight: &DispatchPreflight) -> Verdict {
+pub(super) fn verdict(preflight: &DispatchPreflight, korean: bool) -> Verdict {
     let result = &preflight.result;
     let data = result.data.as_ref().unwrap_or(&Value::Null);
     if result.code == "hive.usage-observation-warning" {
@@ -100,10 +101,14 @@ pub(super) fn verdict(preflight: &DispatchPreflight) -> Verdict {
                     .to_owned(),
             };
         }
+        let cause = data["observation_cause"]
+            .as_str()
+            .unwrap_or("no-measurement");
         return Verdict::Other {
-            reason: format!(
-                "usage is not measured now (cause {}, class {class}); a temporary failure or an unconfirmed environment is never an exception",
-                data["observation_cause"].as_str().unwrap_or("no-measurement")
+            reason: either(
+                korean,
+                format!("지금은 사용량이 측정되지 않음(원인 {cause}, 분류 {class}). 일시적인 실패나 확인되지 않은 환경은 예외 대상이 아님"),
+                format!("usage is not measured now (cause {cause}, class {class}); a temporary failure or an unconfirmed environment is never an exception"),
             ),
         };
     }
@@ -111,9 +116,16 @@ pub(super) fn verdict(preflight: &DispatchPreflight) -> Verdict {
         return Verdict::Measured;
     }
     Verdict::Other {
-        reason: format!(
-            "the usage check answered `{}`, not a missing measurement",
-            result.code
+        reason: either(
+            korean,
+            format!(
+                "사용량 확인 결과가 `{}`이며, 측정값이 없는 상태가 아님",
+                result.code
+            ),
+            format!(
+                "the usage check answered `{}`, not a missing measurement",
+                result.code
+            ),
         ),
     }
 }
@@ -200,6 +212,10 @@ struct Caller<'a> {
 }
 
 impl Caller<'_> {
+    fn korean(&self) -> bool {
+        super::speaks_korean(Some(&self.user_root))
+    }
+
     fn digest(&self) -> String {
         session_digest(self.host, self.session_id)
     }
@@ -323,6 +339,11 @@ fn refusal(code: &str, reason: impl std::fmt::Display) -> AdapterError {
 
 /// The steps the refusal names: ask the user, preview, then grant with the fingerprint.
 pub(super) const GRANT_STEPS: &str = "only if the user explicitly allows automatic work for this session, run `hive usage exception grant --kind structural-unavailable --preview --session-id <id> --process-id <pid>`, show the user what it allows, then `grant ... --confirm <fingerprint>`; continuing, urgency or a goal text is never that permission";
+const GRANT_STEPS_KO: &str = "이 세션의 자동 작업을 사용자가 분명히 허락할 때만 `hive usage exception grant --kind structural-unavailable --preview --session-id <id> --process-id <pid>` 명령을 실행하고, 허용되는 내용을 사용자에게 보여 준 뒤 `grant ... --confirm <fingerprint>` 실행하기. 계속하라는 말, 급한 상황, 목표 문구는 그 허락이 아님";
+
+pub(super) fn grant_steps(korean: bool) -> &'static str {
+    either(korean, GRANT_STEPS_KO, GRANT_STEPS)
+}
 
 /// What the automatic check does about the exception.
 pub(super) enum Gate {
@@ -337,7 +358,8 @@ pub(super) fn gate(
     request: &AutomaticRequest<'_>,
     preflight: &DispatchPreflight,
 ) -> Result<Gate, AdapterError> {
-    let verdict = verdict(preflight);
+    let korean = super::speaks_korean(request.user_root);
+    let verdict = verdict(preflight, korean);
     let Some(user_root) = request
         .user_root
         .map(Path::to_path_buf)
@@ -346,7 +368,11 @@ pub(super) fn gate(
         return match verdict {
             Verdict::Structural { .. } => Err(refusal(
                 STRUCTURALLY_UNAVAILABLE,
-                "this account has no usage limit to measure and no exception can be read without the user root",
+                either(
+                    korean,
+                    "이 계정에는 잴 사용량 한도가 없고, 사용자 폴더를 찾지 못해 예외 기록도 읽을 수 없음",
+                    "this account has no usage limit to measure and no exception can be read without the user root",
+                ),
             )),
             _ => Ok(Gate::Usual),
         };
@@ -376,15 +402,15 @@ pub(super) fn gate(
         Verdict::Structural { basis } => {
             let config = session.config()?;
             let Stored::Record(record, _) = &stored else {
-                return Err(unavailable(&basis));
+                return Err(unavailable(&basis, korean));
             };
             match ended_reason(record, &session, preflight.policy_digest(), now) {
                 None => {}
                 Some(reason @ ("expired" | "policy-changed")) => {
                     end(&root, &path, &stored, &config, reason);
-                    return Err(unavailable(&basis));
+                    return Err(unavailable(&basis, korean));
                 }
-                Some(_) => return Err(unavailable(&basis)),
+                Some(_) => return Err(unavailable(&basis, korean)),
             }
             if request.kind == AutomaticKind::Slot {
                 let task = sha256_digest(request.task_id.as_bytes());
@@ -392,9 +418,16 @@ pub(super) fn gate(
                     if record.slot_tasks.len() >= usize::from(record.max_slots) {
                         return Err(refusal(
                             STRUCTURAL_EXCEPTION,
-                            format!(
-                                "the exception admits {} slot(s) in this session and all are taken; nothing more starts automatically",
-                                record.max_slots
+                            either(
+                                korean,
+                                format!(
+                                    "예외로 이 세션에 허용한 자리 {}개를 모두 사용 중. 자동으로 더 시작하지 않음",
+                                    record.max_slots
+                                ),
+                                format!(
+                                    "the exception admits {} slot(s) in this session and all are taken; nothing more starts automatically",
+                                    record.max_slots
+                                ),
                             ),
                         ));
                     }
@@ -405,15 +438,19 @@ pub(super) fn gate(
                     store(&root, &path, &stored.snapshot(), &updated).map_err(|error| {
                         match error {
                             AdapterError::Conflict(_) => error,
-                            error => refusal(
-                                STRUCTURAL_EXCEPTION,
-                                format!(
-                                    "the use of a slot could not be saved, so the {} slot(s) the user allowed cannot be counted; nothing starts automatically until this file can be written: {} (cause: {})",
-                                    record.max_slots,
-                                    session.user_root.join(&path).display(),
-                                    error.message()
-                                ),
-                            ),
+                            error => {
+                                let (slots, error) = (record.max_slots, error.message());
+                                let file = session.user_root.join(&path);
+                                let file = file.display();
+                                refusal(
+                                    STRUCTURAL_EXCEPTION,
+                                    either(
+                                        korean,
+                                        format!("자리 사용을 저장하지 못해 사용자가 허용한 자리 {slots}개를 셀 수 없음. 이 파일에 쓸 수 있을 때까지 자동으로 시작하지 않음: {file} (원인: {error})"),
+                                        format!("the use of a slot could not be saved, so the {slots} slot(s) the user allowed cannot be counted; nothing starts automatically until this file can be written: {file} (cause: {error})"),
+                                    ),
+                                )
+                            }
                         }
                     })?;
                 }
@@ -426,10 +463,14 @@ pub(super) fn gate(
     }
 }
 
-fn unavailable(basis: &str) -> AdapterError {
+fn unavailable(basis: &str, korean: bool) -> AdapterError {
     refusal(
         STRUCTURALLY_UNAVAILABLE,
-        format!("this account has no usage limit to measure ({basis}), so automatic work starts nothing without the user's exception for this session. Fix: {GRANT_STEPS}"),
+        either(
+            korean,
+            format!("이 계정에는 잴 사용량 한도가 없어(근거: {basis}) 사용자가 이 세션에 예외를 허락하기 전에는 자동 작업을 시작하지 않음. 해결: {GRANT_STEPS_KO}"),
+            format!("this account has no usage limit to measure ({basis}), so automatic work starts nothing without the user's exception for this session. Fix: {GRANT_STEPS}"),
+        ),
     )
 }
 
@@ -563,7 +604,10 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
         _ => "ShowUsageException",
     };
     if !config.target_class.is_configured() {
-        return Ok(inactive_target_result(action_name));
+        let mut inactive = inactive_target_result(action_name);
+        let korean = super::speaks_korean(Some(&parsed.user_root));
+        (inactive.message, inactive.next_action) = super::blocked_words(&inactive, korean);
+        return Ok(inactive);
     }
     let host = parsed.host.clone().unwrap_or(config.primary_host.clone());
     let config = read_effective_config(&pinned, Some(&parsed.user_root), Some(&host))?;
@@ -637,8 +681,14 @@ fn not_eligible(
     config: &InstalledUsageConfig,
     verdict: &Verdict,
 ) -> ActionResult {
+    let korean = session.korean();
     let reason = match verdict {
-        Verdict::Measured => "this session has a usage measurement, so the usual rules apply; no exception is needed or given".to_owned(),
+        Verdict::Measured => either(
+            korean,
+            "이 세션에는 사용량 측정값이 있어 보통 규칙을 적용함. 예외는 필요 없고 주지도 않음",
+            "this session has a usage measurement, so the usual rules apply; no exception is needed or given",
+        )
+        .to_owned(),
         Verdict::Other { reason } => reason.clone(),
         Verdict::Structural { .. } => unreachable!("a structural verdict is eligible"),
     };
@@ -649,7 +699,14 @@ fn not_eligible(
         "blocked",
         NOT_ELIGIBLE,
         reason,
-        Some("use the measurement instead: the Hive plugin records one after a Claude response; check it with `hive usage status`".to_owned()),
+        Some(
+            either(
+                korean,
+                "예외 대신 측정값 쓰기. Claude가 답하면 Hive 플러그인이 측정값을 기록하며, `hive usage status` 명령으로 확인 가능",
+                "use the measurement instead: the Hive plugin records one after a Claude response; check it with `hive usage status`",
+            )
+            .to_owned(),
+        ),
         data,
     )
 }
@@ -660,7 +717,8 @@ fn grant(
     arguments: &Arguments,
 ) -> Result<ActionResult, AdapterError> {
     let preflight = session.preflight()?;
-    let verdict = verdict(&preflight);
+    let korean = session.korean();
+    let verdict = verdict(&preflight, korean);
     let Verdict::Structural { basis } = &verdict else {
         return Ok(not_eligible(
             "GrantUsageException",
@@ -685,12 +743,21 @@ fn grant(
             "GrantUsageException",
             "success",
             STRUCTURALLY_UNAVAILABLE,
-            format!(
-                "this account has no usage limit to measure; automatic work is refused until the user allows it. If allowed, this session may run up to {slots} automatic slot(s) for {hours} hour(s), and every report says \"{}\"",
-                report_label(&config.interface_language)
+            either(
+                korean,
+                format!(
+                    "이 계정에는 잴 사용량 한도가 없어 사용자가 허락하기 전에는 자동 작업을 거부함. 허락하면 이 세션에서 자동 작업 자리를 {hours}시간 동안 최대 {slots}개 쓸 수 있고, 모든 보고에 \"{}\" 표시",
+                    report_label(&config.interface_language)
+                ),
+                format!(
+                    "this account has no usage limit to measure; automatic work is refused until the user allows it. If allowed, this session may run up to {slots} automatic slot(s) for {hours} hour(s), and every report says \"{}\"",
+                    report_label(&config.interface_language)
+                ),
             ),
-            Some(format!(
-                "ask the user; only their explicit yes for this session counts (continuing, urgency or a goal text never does). Then: `hive usage exception grant --kind {KIND} --session-id <id> --process-id <pid> --confirm {confirm}`"
+            Some(either(
+                korean,
+                format!("사용자에게 묻기. 이 세션에 대한 분명한 승낙만 인정하며, 계속하라는 말, 급한 상황, 목표 문구는 승낙이 아님. 승낙한 뒤 실행할 명령: `hive usage exception grant --kind {KIND} --session-id <id> --process-id <pid> --confirm {confirm}`"),
+                format!("ask the user; only their explicit yes for this session counts (continuing, urgency or a goal text never does). Then: `hive usage exception grant --kind {KIND} --session-id <id> --process-id <pid> --confirm {confirm}`"),
             )),
             data,
         ));
@@ -730,10 +797,18 @@ fn grant(
         "GrantUsageException",
         "success",
         STRUCTURAL_EXCEPTION,
-        format!(
-            "{}: automatic work may use up to {slots} slot(s) in this session until unix {}; revoke with `hive usage exception revoke`",
-            report_label(&config.interface_language),
-            record.expires_at_unix_seconds
+        either(
+            korean,
+            format!(
+                "{}: 이 세션의 자동 작업은 {}까지 자리를 최대 {slots}개 쓸 수 있음. 취소 명령: `hive usage exception revoke`",
+                report_label(&config.interface_language),
+                crate::local_time::local_time(record.expires_at_unix_seconds)
+            ),
+            format!(
+                "{}: automatic work may use up to {slots} slot(s) in this session until unix {}; revoke with `hive usage exception revoke`",
+                report_label(&config.interface_language),
+                record.expires_at_unix_seconds
+            ),
         ),
         None,
         data,
@@ -769,11 +844,15 @@ fn revoke(
         "RevokeUsageException",
         "success",
         REVOKED,
-        if revoked {
-            "the exception is revoked; automatic work follows the usual rules again".to_owned()
-        } else {
-            "this session had no active exception; nothing changed".to_owned()
-        },
+        match (revoked, session.korean()) {
+            (true, true) => "예외를 취소함. 자동 작업에 다시 보통 규칙을 적용",
+            (true, false) => {
+                "the exception is revoked; automatic work follows the usual rules again"
+            }
+            (false, true) => "이 세션에는 켜진 예외가 없어 바뀐 것 없음",
+            (false, false) => "this session had no active exception; nothing changed",
+        }
+        .to_owned(),
         None,
         data,
     );
@@ -788,7 +867,8 @@ fn status(
     config: &InstalledUsageConfig,
 ) -> Result<ActionResult, AdapterError> {
     let preflight = session.preflight()?;
-    let verdict = verdict(&preflight);
+    let korean = session.korean();
+    let verdict = verdict(&preflight, korean);
     let root = PinnedTarget::open(&session.user_root)?;
     let path = record_path(&session.digest());
     let stored = load(&root, &path);
@@ -824,12 +904,22 @@ fn status(
                 "ShowUsageException",
                 "success",
                 STRUCTURAL_EXCEPTION,
-                format!(
-                    "{}: the exception allows up to {} automatic slot(s), {} used, until unix {}",
-                    report_label(&config.interface_language),
-                    record.max_slots,
-                    record.slot_tasks.len(),
-                    record.expires_at_unix_seconds
+                either(
+                    korean,
+                    format!(
+                        "{}: 예외로 자동 작업 자리를 {}까지 최대 {}개 허용하며 {}개를 씀",
+                        report_label(&config.interface_language),
+                        crate::local_time::local_time(record.expires_at_unix_seconds),
+                        record.max_slots,
+                        record.slot_tasks.len()
+                    ),
+                    format!(
+                        "{}: the exception allows up to {} automatic slot(s), {} used, until unix {}",
+                        report_label(&config.interface_language),
+                        record.max_slots,
+                        record.slot_tasks.len(),
+                        record.expires_at_unix_seconds
+                    ),
                 ),
                 None,
                 data,
@@ -841,8 +931,12 @@ fn status(
                 "ShowUsageException",
                 "blocked",
                 STRUCTURALLY_UNAVAILABLE,
-                format!("this account has no usage limit to measure ({basis}); automatic work starts nothing without the user's exception for this session"),
-                Some(GRANT_STEPS.to_owned()),
+                either(
+                    korean,
+                    format!("이 계정에는 잴 사용량 한도가 없음(근거: {basis}). 사용자가 이 세션에 예외를 허락하기 전에는 자동 작업을 시작하지 않음"),
+                    format!("this account has no usage limit to measure ({basis}); automatic work starts nothing without the user's exception for this session"),
+                ),
+                Some(grant_steps(korean).to_owned()),
                 data,
             ))
         }

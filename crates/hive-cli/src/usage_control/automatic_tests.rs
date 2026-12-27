@@ -373,7 +373,7 @@ fn permits_an_hour_past_expiry_are_pruned() {
     let path = fixture
         .project
         .path()
-        .join(permit_path(&old.permit_id).unwrap());
+        .join(permit_path(&old.permit_id, false).unwrap());
     let mut aged = old.clone();
     aged.expires_at_unix_seconds = now() - PRUNE_AFTER_SECONDS - 10;
     fs::write(&path, serde_json::to_vec(&aged).unwrap()).unwrap();
@@ -385,7 +385,7 @@ fn permits_an_hour_past_expiry_are_pruned() {
     assert!(fixture
         .project
         .path()
-        .join(permit_path(&current.permit_id).unwrap())
+        .join(permit_path(&current.permit_id, false).unwrap())
         .exists());
 }
 
@@ -577,7 +577,7 @@ fn a_session_value_from_another_folder_counts() {
 /// OV170-318: a check that cannot start automatic work says which answer it got and what next.
 #[test]
 fn an_unusable_check_names_its_reason_and_next_step() {
-    let refused = unusable_refusal(&super::super::inactive_target_result("CheckUsage"));
+    let refused = unusable_refusal(&super::super::inactive_target_result("CheckUsage"), false);
     let (code, reason) = refusal_parts(&refused).unwrap();
     assert_eq!(code, CHECK_NOT_USABLE);
     assert!(reason.contains("hive.usage-not-configured"), "{reason}");
@@ -798,9 +798,12 @@ fn an_unwritable_permit_never_stops_the_work_on_any_host() {
                 assert_eq!(data["warning_code"], PERMIT_UNSAVED, "{context}");
                 assert!(data["permit"].is_null(), "{context}");
                 assert!(answer.changed_paths.is_empty(), "{context}");
-                assert!(answer
-                    .message
-                    .contains("without `hive usage authorize consume`"));
+                let direct = if language == "ko" {
+                    "`hive usage authorize consume` 없이 바로 시작"
+                } else {
+                    "without `hive usage authorize consume`"
+                };
+                assert!(answer.message.contains(direct), "{context}");
                 let line = data["warning"].as_str().unwrap();
                 assert!(answer.message.contains(line), "{context}");
                 assert!(line.contains("usage-permits"), "{context}");
@@ -961,4 +964,154 @@ fn a_folder_without_hard_links_still_keeps_the_permit() {
     let own = owner(&fixture, &user, AutomaticKind::Slot, "work-1", SESSION, 1);
     let again = consume_automatic_permit(&own, id).unwrap_err();
     assert_eq!(refusal_parts(&again).unwrap().0, PERMIT_USED);
+}
+
+/// OV170-385: `authorize` and `consume` speak the saved language; their codes stay the same.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn every_authorize_answer_speaks_the_saved_language() {
+    use crate::human_output::has_hangul;
+    use hive_core::disk_floor::DiskSpace;
+    let answers = |language: &str| {
+        let fixture = fixture(None);
+        change_setup(&fixture, |config| {
+            config["interface_language"] = json!(language);
+        });
+        capture(fixture.project.path(), HEALTHY);
+        let ask = |kind, permit: Option<&str>| {
+            command(&fixture, fixture.project.path(), "claude", kind, permit)
+        };
+        let mut all: Vec<ActionResult> = AutomaticKind::ALL
+            .into_iter()
+            .map(|kind| ask(kind, None))
+            .collect();
+        let subagent = ask(AutomaticKind::Subagent, None);
+        let id = subagent.data.as_ref().unwrap()["permit"]["permit_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        all.push(ask(AutomaticKind::Slot, Some(&id)));
+        all.push(ask(AutomaticKind::Subagent, Some(&id)));
+        all.push(ask(AutomaticKind::Subagent, Some(&id)));
+        all.push(ask(AutomaticKind::Subagent, Some("x")));
+        let none = format!("sha256:{}", "0".repeat(64));
+        all.push(ask(AutomaticKind::Subagent, Some(&none)));
+        // Too late, and under another policy.
+        let user = fixture.user.path().to_path_buf();
+        let fresh = authorize(&fixture, AutomaticKind::Slot, "work-1").unwrap();
+        let fresh = fresh.permit.unwrap();
+        let own = owner(&fixture, &user, AutomaticKind::Slot, "work-1", SESSION, 1);
+        let korean = language == "ko";
+        let late = consume_at(&own, &fresh.permit_id, fresh.issued_at_unix_millis + 61_000);
+        all.push(refused("ConsumeUsagePermit", &late.unwrap_err(), korean).unwrap());
+        set_stop_percent(&fixture, 25);
+        all.push(ask(AutomaticKind::Slot, Some(&fresh.permit_id)));
+        for space in [
+            Ok(DiskSpace {
+                available_bytes: 9,
+                total_bytes: 100,
+            }),
+            Err("no drive".to_owned()),
+        ] {
+            crate::disk_space::set_fake(Some(space));
+            all.push(ask(AutomaticKind::Subagent, None));
+        }
+        crate::disk_space::set_fake(None);
+        capture(
+            fixture.project.path(),
+            &[("session", 300, 5.0, 60), ("weekly", 10_080, 80.0, 120)],
+        );
+        all.push(ask(AutomaticKind::Subagent, None));
+        capture_aged(fixture.project.path(), HEALTHY, 121);
+        all.push(ask(AutomaticKind::Subagent, None));
+        // A wrong option ends in the shared parser.
+        let root = fixture.user.path().display().to_string();
+        let words = ["authorize", "--kind", "x", "--user-root", &root].map(str::to_owned);
+        let error = run(&words[1..]).err().unwrap();
+        all.push(super::super::command_failure(
+            "AuthorizeAutomaticWork",
+            &error,
+            &words,
+        ));
+        all
+    };
+    let (english, korean) = (answers("en"), answers("ko"));
+    let codes = |all: &[ActionResult]| {
+        all.iter()
+            .map(|answer| (answer.code, answer.exit_code, answer.next_action.is_some()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(&english), codes(&korean));
+    for expected in [
+        AUTHORIZED,
+        CONSUMED,
+        PERMIT_MISMATCH,
+        PERMIT_USED,
+        PERMIT_UNKNOWN,
+        PERMIT_EXPIRED,
+        PERMIT_POLICY_CHANGED,
+        hive_core::disk_floor::DISK_FLOOR_CODE,
+        hive_core::disk_floor::DISK_UNMEASURED_CODE,
+        "hive.usage-auto-threshold",
+        "hive.invalid-input",
+    ] {
+        assert!(
+            english.iter().any(|answer| answer.code == expected),
+            "{expected} is not covered"
+        );
+    }
+    for (english, korean) in english.iter().zip(&korean) {
+        assert!(!has_hangul(&english.message), "{}", english.message);
+        assert!(has_hangul(&korean.message), "{}", korean.message);
+        assert!(!korean.message.contains("영문 원문"), "{}", korean.message);
+        assert!(!english.next_action.as_deref().is_some_and(has_hangul));
+        assert!(
+            korean.next_action.as_deref().is_none_or(has_hangul),
+            "{:?}",
+            korean.next_action
+        );
+    }
+    let subagent = AutomaticKind::ALL
+        .iter()
+        .position(|kind| *kind == AutomaticKind::Subagent)
+        .unwrap();
+    assert!(english[subagent]
+        .message
+        .starts_with("this subagent may start once within 60 seconds; spend the permit with"));
+    assert!(korean[subagent].message.starts_with(
+        "60초 안에 한 번 시작할 수 있음: 하위 에이전트(subagent). 시작하기 바로 전에"
+    ));
+}
+
+/// OV170-385: a check that starts nothing keeps its code and gets Korean words by it.
+#[test]
+fn a_check_that_starts_nothing_has_korean_words() {
+    let mut result = super::super::inactive_target_result("CheckUsage");
+    let (_, reason) = refusal_parts(&unusable_refusal(&result, true)).unwrap();
+    assert!(reason.contains("Hive 프로젝트가 아닌 폴더"), "{reason}");
+    assert!(reason.contains("다음 단계: "), "{reason}");
+    assert_eq!(blocked_words(&result, false).0, result.message);
+    result.code = super::super::POLICY_CHANGED;
+    let (message, next) = blocked_words(&result, true);
+    assert!(message.contains("사용량 설정이 바뀜"), "{message}");
+    assert!(next.unwrap().contains("hive usage check"));
+}
+
+/// OV170-385: how usage gets measured has Korean words on every host.
+#[test]
+fn the_next_step_without_a_measurement_has_korean_words_on_every_host() {
+    use crate::human_output::has_hangul;
+    let fixture = fixture(None);
+    let target = PinnedTarget::open_usage(fixture.project.path()).unwrap();
+    for host in ["claude", "codex", "antigravity"] {
+        let mut config =
+            read_effective_config(&target, Some(fixture.user.path()), Some("claude")).unwrap();
+        host.clone_into(&mut config.primary_host);
+        for language in ["en", "ko"] {
+            language.clone_into(&mut config.interface_language);
+            let next = super::super::missing_measurement_next_action(&config, &["session"]);
+            assert_eq!(has_hangul(&next), language == "ko", "{next}");
+            assert_eq!(next.contains("fallback-install"), host != "antigravity");
+        }
+    }
 }

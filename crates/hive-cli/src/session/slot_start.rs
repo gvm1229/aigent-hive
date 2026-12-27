@@ -425,7 +425,7 @@ fn judge(
     let mut missing = Missing::NoTicket;
     let mut damaged = None;
     for ticket in tickets(brief) {
-        match check_ticket(&record, Action::Verify, &ticket) {
+        match check_ticket(&record, Action::Verify, &ticket, false) {
             Ok(Ok((_, task))) if task.state == SlotState::Launching => {
                 return Ok(by_model(Some(&task)))
             }

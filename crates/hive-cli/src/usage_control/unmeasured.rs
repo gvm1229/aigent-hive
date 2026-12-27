@@ -309,7 +309,7 @@ const NO_TARGET: &str = "no-measurement-target";
 fn root_or_default(user_root: Option<&Path>) -> Option<PathBuf> {
     user_root
         .map(Path::to_path_buf)
-        .or_else(|| crate::user_install::resolve_user_root_path().ok())
+        .or_else(super::default_user_root)
 }
 
 fn cause_of(result: &ActionResult) -> Option<Cause> {

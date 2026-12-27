@@ -203,6 +203,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // identity.rs also checks the `--session` of `hive usage monitor`.
     (&["session.rs", "session"], &["session", "roster"], &["--allow-empty", "--git-dir",
        "--initial-branch=develop", "--is-ancestor", "--quiet", "--session", "--verify"]),
+    // bilingual.rs parses nothing but `--user-root`; it translates the errors of these parsers.
+    (&["bilingual.rs"], &["session", "usage"], &[]),
     // The overclock tests drive `hive session slot` commands too.
     (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),
     (&["storage.rs", "disk_space.rs"], &["storage", "prune"], &[]),

@@ -707,7 +707,7 @@ fn a_session_without_its_own_reading_uses_the_users_newest_one() {
 }
 
 /// Save `language` as the user's interface language.
-fn speak(repo: &Repo, language: &str) {
+pub(in crate::session) fn speak(repo: &Repo, language: &str) {
     let setup = repo.home.join(".hive/config/user-setup.yml");
     let text = fs::read_to_string(&setup).unwrap();
     let text = text.replace(
