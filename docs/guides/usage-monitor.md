@@ -430,7 +430,7 @@ hive usage monitor disable --user-root <사용자 폴더>
 | --- | --- | --- |
 | 자동 시작을 쓸 수 없는 컴퓨터(로그인 화면이 없는 Mac, systemd 사용자 세션이 없는 Linux 등) | `hive.usage-monitor-autostart-unavailable` | `hive setup --scope user --section usage` |
 | 실행한 Hive와 같은 버전으로 설치된 앱 없음 | `hive.usage-monitor-version-differs` | `hive update` |
-| 전에 시작한 켜기가 끝나지 않음 | `hive.usage-monitor-activation-unfinished` | `hive usage monitor disable` |
+| 전에 시작한 켜기의 중단 | `hive.usage-monitor-activation-unfinished` | `hive usage monitor disable` |
 | 이미 켜진 모니터 | `hive.usage-monitor-already-on` | `hive usage monitor status` |
 
 - `status`는 설정 활성 여부와 실제 실행·버전·측정 경로·실패를 따로 표시
