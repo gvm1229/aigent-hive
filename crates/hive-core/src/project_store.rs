@@ -262,7 +262,7 @@ pub fn read_stored<E>(
     }
     if has_conflict_markers(&text) {
         return Err(invalid(format!(
-            "{home} has Git conflict markers; run hive project sync --target ."
+            "{home} has Git conflict markers; run `hive project sync --target \"<project>\"`"
         )));
     }
     let contents = match entry.home {

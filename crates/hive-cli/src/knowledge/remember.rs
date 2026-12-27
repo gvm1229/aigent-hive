@@ -171,29 +171,38 @@ fn resolution_json(
     })
 }
 
+/// Every option of `hive knowledge remember`.
+const OPTIONS: &[&str] = &[
+    "--user-root",
+    "--request",
+    "--user-statement",
+    "--claim-key",
+    "--kind",
+    "--subject",
+    "--batch",
+    "--rule-conflict",
+    "--review-after",
+    "--expires-at",
+    "--alias",
+    "--pin",
+    "--scope",
+    "--target",
+    "--project",
+    "--keep-global",
+];
+
+/// Whether one fact on the command line has every option it needs. Nothing runs.
+#[cfg(test)]
+pub(super) fn check_arguments(arguments: &[String]) -> Result<(), WikiError> {
+    let options = parse_options(arguments, OPTIONS)?;
+    project_scope::parse_scope(optional(&options, "--scope"))?
+        .ok_or_else(|| WikiError::InvalidInput("remember requires --scope".to_owned()))?;
+    single_request(&options).map(drop)
+}
+
 #[allow(clippy::too_many_lines)]
 pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
-    let options = parse_options(
-        arguments,
-        &[
-            "--user-root",
-            "--request",
-            "--user-statement",
-            "--claim-key",
-            "--kind",
-            "--subject",
-            "--batch",
-            "--rule-conflict",
-            "--review-after",
-            "--expires-at",
-            "--alias",
-            "--pin",
-            "--scope",
-            "--target",
-            "--project",
-            "--keep-global",
-        ],
-    )?;
+    let options = parse_options(arguments, OPTIONS)?;
     let user_root = super::resolve_user_root_option(&options)?;
     if let Some(batch) = optional(&options, "--batch") {
         for (option, per_fact) in [

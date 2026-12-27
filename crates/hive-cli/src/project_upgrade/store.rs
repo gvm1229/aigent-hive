@@ -194,7 +194,7 @@ fn stored_in(snapshot: &Snapshot) -> Result<(Contents, Contents), UpdateError> {
             let lock = text(bytes, LOCK_PATH)?;
             if has_conflict_markers(&lock) {
                 return Err(UpdateError::Verification(format!(
-                    "{LOCK_PATH} has Git conflict markers; run hive project sync --target ."
+                    "{LOCK_PATH} has Git conflict markers; run `hive project sync --target \"<project>\"`"
                 )));
             }
             project_store::lock_contents(&lock).map_err(UpdateError::Verification)?
@@ -366,7 +366,7 @@ fn two_copies(paths: &[&str]) -> UpdateError {
     };
     UpdateError::Conflict(format!(
         "{} exist both as old files and inside {SETTINGS_PATH} or {LOCK_PATH} with different text; \
-         they hold {what}, so Hive changes nothing: delete the copy you do not want, then run hive project sync",
+         they hold {what}, so Hive changes nothing: delete the copy you do not want, then run `hive project sync --target \"<project>\"`",
         paths.join(", ")
     ))
 }
@@ -481,7 +481,7 @@ pub(super) fn record(dir: &Dir, range: Range) -> Result<Recorded, UpdateError> {
     if snapshot.settings.is_none() && !lock_stored.is_empty() && settings_contents.is_empty() {
         return Err(UpdateError::Conflict(format!(
             "{SETTINGS_PATH} is missing, but this project keeps its answers and approvals in it; \
-             restore it from Git (git checkout -- {SETTINGS_PATH}), then run hive project sync"
+             restore it from Git (git checkout -- {SETTINGS_PATH}), then run `hive project sync --target \"<project>\"`"
         )));
     }
     let ledger_text = lock_contents.get(super::BASE_PATH).ok_or_else(|| {
@@ -625,7 +625,7 @@ pub(super) fn choose_conflicted_lock(
             return Err(UpdateError::Conflict(format!(
                 "{LOCK_PATH} has Git conflict markers and both sides store different Hive records \
                  for the same version; keep one side with git checkout --ours or --theirs {LOCK_PATH}, \
-                 then run hive project sync"
+                 then run `hive project sync --target \"<project>\"`"
             )))
         }
     };

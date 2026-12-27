@@ -2539,6 +2539,14 @@ fn multi_host_failure(
     result
 }
 
+/// Whether the parser of `hive install` accepts the arguments. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    parse(arguments)
+        .map(drop)
+        .map_err(|error| error.message().to_owned())
+}
+
 fn parse(arguments: &[String]) -> Result<UserCommandArguments, InstallError> {
     let mut scope = None;
     let mut hosts = Vec::new();

@@ -44,7 +44,7 @@ const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
 mod pages;
 mod protection;
 mod reconfiguration;
-mod registry;
+pub(crate) mod registry;
 pub(crate) mod repair;
 pub(crate) mod repair_notice;
 mod skill_merge;
@@ -1400,7 +1400,7 @@ fn ensure_not_left_unfolded(target: &Dir, ledger: &BaseLedger) -> Result<(), Upd
         return Ok(());
     }
     Err(UpdateError::Unsupported(format!(
-        "an upgrade stopped part-way: the project settings are still in their old files and the installed record does not explain {}; run hive project repair",
+        "an upgrade stopped part-way: the project settings are still in their old files and the installed record does not explain {}; run `hive project repair --target \"<project>\"`",
         files.join(", ")
     )))
 }
@@ -1417,7 +1417,7 @@ fn ensure_not_partly_written(
         return Ok(());
     }
     Err(UpdateError::Unsupported(format!(
-        "an upgrade from {} stopped part-way: {} already hold(s) this Hive's text while the installed record does not; run hive project repair",
+        "an upgrade from {} stopped part-way: {} already hold(s) this Hive's text while the installed record does not; run `hive project repair --target \"<project>\"`",
         ledger_package(ledger),
         written.join(", ")
     )))
@@ -3805,7 +3805,7 @@ fn protected_review_result(
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(format!(
-            "review with hive project upgrade --target {} --dry-run, then rerun --apply --approve-protected {digest}",
+            "review with `hive project upgrade --target \"{0}\" --dry-run`, then run `hive project upgrade --target \"{0}\" --apply --approve-protected {digest}`",
             target.display()
         )),
         data: Some(json!({
@@ -3819,17 +3819,28 @@ fn protected_review_result(
     }
 }
 
-/// The recovery command needs `--target`: name this project, so the advice runs as printed.
-fn name_target(target: &Path, result: &mut ProjectResult) {
-    if let Some(next) = result.next_action.as_mut() {
-        *next = next.replace(
-            "hive project upgrade --recover",
-            &format!(
-                "hive project upgrade --target \"{}\" --recover",
-                target.display()
-            ),
-        );
+/// Whether the parser of `hive project <arguments>` accepts them. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    let text = |error: UpdateError| error.to_string();
+    match arguments.first().map(String::as_str) {
+        Some("sync") => sync::parse(&arguments[1..]).map(drop).map_err(text),
+        Some("repair") => repair::parse(&arguments[1..]).map(drop),
+        Some("registry") => registry::check_arguments(&arguments[1..]),
+        Some(action @ ("register" | "list")) => {
+            crate::project_catalog::check_arguments(action, &arguments[1..])
+        }
+        _ => parse(arguments).map(drop).map_err(text),
     }
+}
+
+/// Every project command needs `--target`. An error is built where the folder is not known and
+/// says `<project>`; name this project there, so the advice runs as printed.
+fn name_target(target: &Path, result: &mut ProjectResult) {
+    let target = target.display().to_string();
+    let named = |text: &mut String| *text = text.replace("<project>", &target);
+    named(&mut result.message);
+    result.next_action.iter_mut().for_each(named);
 }
 
 /// The Hive files the user deleted from the project that holds `folder`, for `hive doctor`.
@@ -3844,13 +3855,13 @@ pub(crate) fn deleted_files(folder: &Path) -> Vec<String> {
 fn failure(error: &UpdateError) -> ProjectResult {
     let message = error.to_string();
     let next_action = if matches!(error, UpdateError::RecoveryRequired(_)) {
-        Some("run hive project upgrade --recover".to_owned())
+        Some("run `hive project upgrade --target \"<project>\" --recover`".to_owned())
     } else {
         message
             .rsplit_once(CLAIMED_JOURNAL_LOCATOR_MARKER)
             .map(|(_, locator)| {
                 format!(
-                    "inspect retained claimed journal at {locator}, then retry hive project upgrade --recover"
+                    "inspect retained claimed journal at {locator}, then retry `hive project upgrade --target \"<project>\" --recover`"
                 )
             })
     };

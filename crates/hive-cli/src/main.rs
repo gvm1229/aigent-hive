@@ -144,6 +144,9 @@ USAGE:
     hive report preview|collect|export --help
     hive project register [--target <dir>] [--id <name>] [--alias <name>]... [--user-root <dir>] [--output json]
     hive project list [--user-root <dir>] [--output json]
+    hive project sync --target <dir> [--check|--apply] [--output json]
+    hive project sync --hook claude|codex|antigravity [--target <dir>|--stdin-json]
+    hive project registry rebuild --scan <folder> --user-root <home> [--confirm <approval-digest>] [--output json]
     hive project repair --target <dir> [--finish <decisions.json>] [--user-root <dir>] [--output json]
     hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--approve-protected <digest>] [--output json]
     hive session id [--host codex|claude|antigravity] [--output json]
@@ -151,7 +154,7 @@ USAGE:
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
     hive session recover --target <dir> [--output json]
     hive session slot status|takeover|claim|confirm-launch|verify|update|release --target <dir> [--output json] (hive session slot --help)
-    hive index rebuild --target <dir> [--output json]
+    hive index rebuild (--user-root <home>|--target <legacy-project>) [--output json]
     hive advanced route --request <json> [--output json]
     hive advanced prompt validate --request <input.json> --result <result.json> [--output json]
     hive advanced prompt approve --request <input.json> --result <result.json> --digest <sha256:...> --target-host codex|claude|antigravity --confirm-refined-prompt [--output json]
@@ -2653,8 +2656,10 @@ fn doctor() -> Result<(), String> {
     let summary = with_kept_files(summary, kept);
     let summary = with_damaged_records(summary, record_line);
     // Read-only: files in the knowledge folders that are not Hive knowledge (OV170-361).
-    let notes = user_install::resolve_user_root_path()
-        .map_or_else(|_| Vec::new(), |root| knowledge::left_out::found(&root));
+    let notes_root = user_install::resolve_user_root_path().ok();
+    let notes = notes_root
+        .as_deref()
+        .map_or_else(Vec::new, knowledge::left_out::found);
     let summary = with_left_out_notes(summary, &notes);
     let (code, message, next_action) = with_stalled_projects(summary, &stalled);
     emit_json_result(&ActionResult {
@@ -2681,7 +2686,7 @@ fn doctor() -> Result<(), String> {
             "deleted_project_files":project_upgrade::deleted_files(&current_directory),
             "damaged_install_records":
                 user_install::record_recovery::damaged_report(&damaged),
-            "left_out_notes":knowledge::left_out::report(&notes),
+            "left_out_notes":knowledge::left_out::report(&notes, notes_root.as_deref()),
             "user_edits":edits,"host_versions":host_versions}),
         ),
     });

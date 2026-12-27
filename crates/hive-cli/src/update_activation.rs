@@ -622,6 +622,12 @@ pub(crate) fn is_npm_installation(executable: &Path) -> bool {
     })
 }
 
+/// Whether the parser of `hive update` accepts the arguments. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    parse_arguments(arguments).map(drop)
+}
+
 fn parse_arguments(arguments: &[String]) -> Result<UpdateArguments, String> {
     let mut channel = UpdateChannel::Stable;
     let mut channel_seen = false;

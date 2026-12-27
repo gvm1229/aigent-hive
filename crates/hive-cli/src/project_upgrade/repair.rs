@@ -106,14 +106,9 @@ impl StallReason {
     }
 }
 
-/// The command that starts the repair of one project, quoted for a path with spaces.
+/// The command that starts the repair of one project.
 fn command(target: &Path) -> String {
-    let path = target.display().to_string();
-    if path.contains(char::is_whitespace) {
-        format!("hive project repair --target \"{path}\"")
-    } else {
-        format!("hive project repair --target {path}")
-    }
+    format!("hive project repair --target \"{}\"", target.display())
 }
 
 /// One stopped project for a report a person reads: what repairs it, and the command.
@@ -236,7 +231,7 @@ const WAITS: &str = "hive.project-repair-waits";
 /// Derived material, removed when the repair finishes.
 const MATERIALS: &str = ".hive/runtime/project-repair";
 const BACKUPS: &str = ".hive/backups/project-upgrade";
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Finish a project upgrade that stopped part-way and that Hive cannot finish alone.
 
 USAGE:
@@ -829,7 +824,7 @@ fn check(
         problem(
             None,
             "stale-repair-id",
-            "the project changed since the decisions were made: run hive project repair again, read the files it names and use its repair_id",
+            "the project changed since the decisions were made: run `hive project repair --target \"<project>\"` again, read the files it names and use its repair_id",
         );
         return Err(problems);
     }
@@ -938,6 +933,12 @@ fn content_problem(
 }
 
 fn refused(target: &Path, problems: &[Value]) -> ProjectResult {
+    let mut problems = problems.to_vec();
+    for problem in &mut problems {
+        if let Some(fix) = problem["fix"].as_str() {
+            problem["fix"] = json!(fix.replace("<project>", &target.display().to_string()));
+        }
+    }
     let named = problems
         .iter()
         .take(5)
@@ -1350,28 +1351,9 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let parsed = (|| {
-        let mut values: BTreeMap<&str, &String> = BTreeMap::new();
-        for pair in arguments.chunks(2) {
-            let option = pair[0].as_str();
-            if !matches!(option, "--target" | "--finish" | "--user-root" | "--output") {
-                return Err(format!("unknown project repair option: {option}"));
-            }
-            let value = pair
-                .get(1)
-                .ok_or_else(|| format!("missing value for {option}"))?;
-            if values.insert(option, value).is_some() {
-                return Err(format!("duplicate project repair option: {option}"));
-            }
-        }
-        if values.get("--output").is_some_and(|value| *value != "json") {
-            return Err("project repair requires --output json".to_owned());
-        }
-        let target = values.get("--target").ok_or("missing --target")?;
-        let path = |name: &str| values.get(name).map(PathBuf::from);
-        Ok((PathBuf::from(target), path("--finish"), path("--user-root")))
-    })();
-    let done = parsed
+    let parsed = parse(arguments);
+    let target = parsed.as_ref().ok().map(|(target, ..)| target.clone());
+    let mut done = parsed
         .map_err(UpdateError::Input)
         .and_then(|(target, decisions, user_root)| {
             execute(&target, decisions.as_deref(), user_root)
@@ -1381,6 +1363,34 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
             failed.action = ACTION;
             failed
         });
+    if let Some(target) = target {
+        super::name_target(&target, &mut done);
+    }
     super::emit(&done);
     ExitCode::from(done.exit_code)
+}
+
+/// The project, the decisions file and the user root.
+type RepairArguments = (PathBuf, Option<PathBuf>, Option<PathBuf>);
+
+pub(super) fn parse(arguments: &[String]) -> Result<RepairArguments, String> {
+    let mut values: BTreeMap<&str, &String> = BTreeMap::new();
+    for pair in arguments.chunks(2) {
+        let option = pair[0].as_str();
+        if !matches!(option, "--target" | "--finish" | "--user-root" | "--output") {
+            return Err(format!("unknown project repair option: {option}"));
+        }
+        let value = pair
+            .get(1)
+            .ok_or_else(|| format!("missing value for {option}"))?;
+        if values.insert(option, value).is_some() {
+            return Err(format!("duplicate project repair option: {option}"));
+        }
+    }
+    if values.get("--output").is_some_and(|value| *value != "json") {
+        return Err("project repair requires --output json".to_owned());
+    }
+    let target = values.get("--target").ok_or("missing --target")?;
+    let path = |name: &str| values.get(name).map(PathBuf::from);
+    Ok((PathBuf::from(target), path("--finish"), path("--user-root")))
 }

@@ -2132,9 +2132,10 @@ fn ensure_index_current(target: &Path) -> Result<String, WikiError> {
             ));
         }
         Ok(_) => {
-            return Err(WikiError::Verification(
-                "SQLite index is marked stale; run `hive index rebuild`".to_owned(),
-            ));
+            return Err(WikiError::Verification(format!(
+                "SQLite index is marked stale; run `hive index rebuild --target \"{}\"`",
+                target.display()
+            )));
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
@@ -2145,9 +2146,10 @@ fn ensure_index_current(target: &Path) -> Result<String, WikiError> {
     }
     let index = target.join(INDEX_RELATIVE);
     if !regular_file_exists(&index)? {
-        return Err(WikiError::Verification(
-            "SQLite index is missing; run `hive index rebuild`".to_owned(),
-        ));
+        return Err(WikiError::Verification(format!(
+            "SQLite index is missing; run `hive index rebuild --target \"{}\"`",
+            target.display()
+        )));
     }
     let pages = scan_pages(target)?;
     let raw = scan_raw(target)?;
