@@ -14,6 +14,7 @@ fn hive(host_variables: &[(&str, &str)], arguments: &[&str]) -> (i32, String) {
         "ANTIGRAVITY_ROOT_CONVERSATION_ID",
         "CLAUDE_CODE_SESSION_ID",
         "CLAUDE_PID",
+        "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
         "CODEX_THREAD_ID",
     ] {
         command.env_remove(name);

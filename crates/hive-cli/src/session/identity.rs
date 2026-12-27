@@ -24,6 +24,12 @@ const SESSION_VARIABLES: [(&str, &[&str]); 3] = [
     ),
 ];
 
+/// What the Codex app sets for its agents, whose shell tools inherit it. Public reports show the
+/// first value; the public source names both. A Codex in a terminal has none of its own, but one
+/// started below the app inherits this one, so it never decides alone (OV170-395).
+const CODEX_ORIGIN: &str = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE";
+const CODEX_APP_ORIGINS: [&str; 2] = ["Codex Desktop", "codex_work_desktop"];
+
 type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// The 8-4-4-4-12 hexadecimal form that all three hosts use for a session.
@@ -135,14 +141,21 @@ fn identify(
         .then(|| lookup("CLAUDE_PID")?.parse::<u32>().ok())
         .flatten()
         .filter(|process| *process > 0);
+    let owners = owners(programs, host);
     let process_id = own
         .or_else(|| {
             above
                 .iter()
-                .find(|process| program_host(&programs[process].name) == Some(host))
-                .copied()
+                .find(|process| {
+                    let name = &programs[process].name;
+                    program_host(name) == Some(host) || is_app(host, name)
+                })
+                .map(|process| owner_of(programs, host, *process))
         })
-        .or_else(|| only_agent(programs, host));
+        .or_else(|| match owners.as_slice() {
+            [owner] => Some(*owner),
+            _ => marked_app(programs, host, &owners, lookup),
+        });
     let mut data = json!({ "host": host, "session_id": session_id, "process_id": process_id });
     if process_id.is_none() {
         // Program names only: they show where the chain to the host ends.
@@ -150,6 +163,8 @@ fn identify(
             .iter()
             .map(|process| programs[process].name.as_str())
             .collect();
+        // Tells "none is visible" from "several are, and nothing tells them apart".
+        data["agents_running"] = json!(owners.len());
         let mut result = refused(
             "hive.session-process-unknown",
             format!("no {host} process above this command is visible, and no single one can be told apart"),
@@ -262,23 +277,76 @@ fn ancestors(programs: &HashMap<u32, Program>, process: u32) -> Vec<u32> {
     found
 }
 
-/// The one running agent of `host`, for a command whose chain to it has a gap: Git Bash on
+/// The program that stands for the session of `process`: the topmost one of an unbroken line of the
+/// host's own programs. For an agent in an app that is the app's main program, which lives as long
+/// as any of its conversations; for one in a terminal it is the agent. A command whose chain is
+/// whole and one whose chain has a gap both get their number here, so they agree (OV170-395).
+fn owner_of(programs: &HashMap<u32, Program>, host: &str, process: u32) -> u32 {
+    ancestors(programs, process)
+        .into_iter()
+        .take_while(|above| {
+            let name = &programs[above].name;
+            is_agent(host, name) || is_app(host, name)
+        })
+        .last()
+        .unwrap_or(process)
+}
+
+/// The owners of every running agent of `host`, for a command whose chain has a gap: Git Bash on
 /// Windows ends the program that an `exec` replaces, and the npm `hive` script starts with one
-/// (OV170-381). The session's agent is running, so when only one runs, it is that one. With two
-/// or more nothing tells them apart.
-fn only_agent(programs: &HashMap<u32, Program>, host: &str) -> Option<u32> {
-    let mut agents = programs
+/// (OV170-381). The session's agent is running, so when all share one owner, it is that one.
+fn owners(programs: &HashMap<u32, Program>, host: &str) -> Vec<u32> {
+    let mut owners: Vec<u32> = programs
         .iter()
         .filter(|(_, program)| is_agent(host, &program.name))
-        .map(|(process, _)| *process)
-        .filter(|process| {
-            // An agent's own helper has the same name.
-            let helper = parent_of(programs, *process)
-                .is_some_and(|parent| is_agent(host, &programs[&parent].name));
-            !helper && !started_by_hive(programs, *process)
-        });
-    let agent = agents.next()?;
-    agents.next().is_none().then_some(agent)
+        .map(|(process, _)| owner_of(programs, host, *process))
+        .filter(|owner| is_app(host, &programs[owner].name) || !started_by_hive(programs, *owner))
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+}
+
+/// The one Codex app among several owners, when the app's own variable reached this command and no
+/// other owner can have passed it on: each must descend from a program older than the app.
+fn marked_app(
+    programs: &HashMap<u32, Program>,
+    host: &str,
+    owners: &[u32],
+    lookup: Lookup,
+) -> Option<u32> {
+    if host != "codex" || !CODEX_APP_ORIGINS.contains(&lookup(CODEX_ORIGIN)?.as_str()) {
+        return None;
+    }
+    let mut apps = owners
+        .iter()
+        .filter(|owner| is_app(host, &programs[owner].name));
+    let app = *apps.next()?;
+    let started = programs[&app].started;
+    let outside = |owner: u32| {
+        let mut line = ancestors(programs, owner);
+        line.push(owner);
+        !line.contains(&app)
+            && line
+                .iter()
+                .any(|process| (1..started).contains(&programs[process].started))
+    };
+    (apps.next().is_none() && owners.iter().all(|owner| *owner == app || outside(*owner)))
+        .then_some(app)
+}
+
+/// Whether a program of this name is the host's app around its agents, window and helpers alike.
+/// Claude is absent for the reason given at `is_agent`.
+fn is_app(host: &str, name: &str) -> bool {
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    match host {
+        "codex" => ["ChatGPT", "Codex"].iter().any(|app| {
+            name.strip_prefix(app)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" Helper"))
+        }),
+        "antigravity" => name.to_ascii_lowercase().starts_with("antigravity"),
+        _ => false,
+    }
 }
 
 /// Whether a program of this name runs the agent itself. Case counts: the Codex app's window is
