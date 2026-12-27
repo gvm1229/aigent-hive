@@ -111,6 +111,12 @@ struct Arguments {
     old_formats: bool,
 }
 
+/// Whether the parser of `hive migration` accepts the arguments. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    parse(arguments).map(drop)
+}
+
 fn parse(arguments: &[String]) -> Result<Arguments, String> {
     let mut rest = arguments.iter().map(String::as_str);
     let old_formats = match rest.next() {

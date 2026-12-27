@@ -501,12 +501,53 @@ hive project upgrade: 프로젝트 Hive 지침 갱신
     hive project register [--target <dir>] [--id <name>] [--alias <name>]...
         [--user-root <dir>] [--output json]
     hive project list [--user-root <dir>] [--output json]
+    hive project sync --target <dir> [--check|--apply] [--output json]
+    hive project sync --hook claude|codex|antigravity [--target
+        <dir>|--stdin-json]
+    hive project registry rebuild --scan <folder> --user-root <home> [--confirm
+        <approval-digest>] [--output json]
     hive project repair --target <dir> [--finish <decisions.json>] [--user-root
         <dir>] [--output json]
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
         <skill>|--skill-merges <json> --approve-skill-merge <digest>]
         [--approve-protected <digest>] [--output json]
+
+=== hive project sync --help (ko)
+hive project sync: 프로젝트를 이 컴퓨터의 Hive에 맞춤
+
+프로젝트의 Hive 파일을 이 컴퓨터에 설치된 Hive 버전에 맞춤.
+사용자가 고친 내용은 보존하고 커밋은 하지 않음.
+바꿀 수 없는 사정이 있으면 파일을 그대로 두고 이유를 표시.
+지금 상태만 보려면 --check.
+
+필수 옵션
+  --target <dir>               맞출 프로젝트 폴더
+
+선택 옵션
+  --check                      바꾸지 않고 project.lock과 비교만
+  --apply                      맞추기 실행 (기본 동작)
+  --hook codex|claude|antigravity
+                               세션 시작 훅 전용. --check와 함께 불가
+  --stdin-json                 훅이 보낸 입력에서 폴더 읽기
+  --output json                기계용 JSON 출력
+
+종료 번호
+  0                            맞춤, 바꿀 것 없음 또는 이유를 알리고 보류
+  2                            옵션이나 설정 값이 잘못됨
+  3                            충돌 또는 멈춘 갱신 복구 필요
+  4                            지원하지 않는 상태
+  5                            맞지 않거나 확인 실패. 다음 행동 표시
+  10                           Hive 내부 오류
+
+예시
+  hive project sync --target .
+  hive project sync --target . --check
+
+전체 형식
+    hive project sync --target <dir> [--check|--apply] [--output json]
+    hive project sync --hook claude|codex|antigravity [--target
+        <dir>|--stdin-json]
 
 === hive --help (en)
 Aigent Hive: a local helper that adds rules, knowledge and safety to AI tools
@@ -1011,9 +1052,51 @@ Full syntax
     hive project register [--target <dir>] [--id <name>] [--alias <name>]...
         [--user-root <dir>] [--output json]
     hive project list [--user-root <dir>] [--output json]
+    hive project sync --target <dir> [--check|--apply] [--output json]
+    hive project sync --hook claude|codex|antigravity [--target
+        <dir>|--stdin-json]
+    hive project registry rebuild --scan <folder> --user-root <home> [--confirm
+        <approval-digest>] [--output json]
     hive project repair --target <dir> [--finish <decisions.json>] [--user-root
         <dir>] [--output json]
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
         <skill>|--skill-merges <json> --approve-skill-merge <digest>]
         [--approve-protected <digest>] [--output json]
+
+=== hive project sync --help (en)
+hive project sync: bring a project in step with this Hive
+
+Brings the project's Hive files to the Hive version on this computer.
+Your edits are kept and nothing is committed.
+When something stands in the way, files stay as they are and the reason is
+shown.
+Use --check to only look at the current state.
+
+Required options
+  --target <dir>               Project folder to bring in step
+
+Optional
+  --check                      Only compare with project.lock
+  --apply                      Bring in step (the default)
+  --hook codex|claude|antigravity
+                               For session start hooks only; not with --check
+  --stdin-json                 Read the folder from the hook input
+  --output json                Machine-readable JSON output
+
+Exit codes
+  0                            In step, or left as it is with the reason
+  2                            A wrong option or setting
+  3                            A conflict, or a stopped upgrade to recover
+  4                            A state Hive cannot handle
+  5                            Out of step or a failed check; shows what to do
+  10                           An internal Hive error
+
+Examples
+  hive project sync --target .
+  hive project sync --target . --check
+
+Full syntax
+    hive project sync --target <dir> [--check|--apply] [--output json]
+    hive project sync --hook claude|codex|antigravity [--target
+        <dir>|--stdin-json]

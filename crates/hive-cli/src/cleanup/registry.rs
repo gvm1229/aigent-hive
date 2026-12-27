@@ -307,7 +307,7 @@ pub(crate) fn register_scratch(
     }
     if path.join(".git").exists() {
         return Err(format!(
-            "{} holds a Git checkout; register a worktree with hive storage worktree register",
+            "{0} holds a Git checkout; register a worktree with `hive storage worktree register --path \"{0}\"`",
             path.display()
         ));
     }
@@ -452,6 +452,31 @@ fn parse(arguments: &[String], allowed: &[&str]) -> Result<Options, String> {
         }
     }
     Ok(options)
+}
+
+/// Whether `hive storage worktree|scratch <arguments>` has every option it needs. The command
+/// itself runs against an empty user root, where nothing but a wrong command line can say
+/// "requires" or "unsupported".
+#[cfg(test)]
+pub(crate) fn check_arguments(worktree: bool, arguments: &[String]) -> Result<(), String> {
+    let home = tempfile::tempdir().map_err(|error| error.to_string())?;
+    fs::create_dir(home.path().join(".hive")).map_err(|error| error.to_string())?;
+    let mut arguments = arguments.to_vec();
+    arguments.extend([
+        "--user-root".to_owned(),
+        home.path().to_string_lossy().into_owned(),
+    ]);
+    let run = if worktree {
+        worktree_command(&arguments)
+    } else {
+        scratch_command(&arguments)
+    };
+    match run {
+        Err(message) if message.contains("requires") || message.contains("unsupported") => {
+            Err(message)
+        }
+        _ => Ok(()),
+    }
 }
 
 fn user_root(options: &Options) -> Result<PathBuf, String> {

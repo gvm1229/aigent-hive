@@ -744,9 +744,15 @@ fn parse_host(text: &str) -> Option<Host> {
     Host::ALL.into_iter().find(|host| host.as_str() == text)
 }
 
+/// Whether the parser of `hive host` accepts the arguments. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    parse(arguments).map(drop)
+}
+
 fn parse(arguments: &[String]) -> Result<Arguments, String> {
     if arguments.first().map(String::as_str) != Some("update") {
-        return Err(format!("hive host accepts only update: {USAGE}"));
+        return Err(format!("only the update action exists: {USAGE}"));
     }
     let (mut host, mut mode, mut user_root) = (None, None, None);
     let mut rest = arguments[1..].iter();
@@ -829,7 +835,7 @@ fn execute(arguments: &Arguments, programs: &dyn Programs) -> ActionResult {
             "error",
             2,
             "hive.host-update-not-configured",
-            "global Hive setup is required first; run hive setup --scope user".to_owned(),
+            "global Hive setup is required first; run `hive setup --scope user`".to_owned(),
             json!({"host": host.as_str()}),
         );
     };

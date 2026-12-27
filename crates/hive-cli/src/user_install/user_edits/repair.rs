@@ -102,6 +102,14 @@ pub(in crate::user_install) struct Inspection {
     _lease: crate::user_install::setup_lock::SetupLease,
 }
 
+/// Whether the parser of `hive update repair` accepts the arguments. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    parse(arguments)
+        .map(drop)
+        .map_err(|error| error.message().to_owned())
+}
+
 fn parse(arguments: &[String]) -> Result<Request, InstallError> {
     let input = |message: String| InstallError::Input(message);
     let (mut root, mut request, mut finish) = (None, None, false);
@@ -501,7 +509,7 @@ fn check(inspection: &Inspection, decisions: Decisions) -> Result<Accepted, Vec<
         problem(
             None,
             "stale-repair-id",
-            "a file changed since the decisions were made: run hive update repair again, read the files it names and use its repair_id",
+            "a file changed since the decisions were made: run `hive update repair` again, read the files it names and use its repair_id",
         );
         return Err(problems);
     }

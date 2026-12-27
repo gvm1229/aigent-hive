@@ -95,7 +95,7 @@ fn rebuilt(root: &Dir) -> Value {
         }
         marker["hosts"][name(host)] = json!({
             "reason": "the note about a skipped refresh was damaged, so the refresh is done again",
-            "next": "run hive update",
+            "next": "run `hive update`",
             "installed_release": installed_release(root, host).ok().flatten(),
             "installed_package": installed_package(root, host),
             "attempted_at": null,

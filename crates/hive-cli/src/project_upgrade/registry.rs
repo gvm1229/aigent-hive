@@ -34,7 +34,7 @@ const MAX_HARNESS_BYTES: u64 = 64 * 1024;
 const MAX_GIT_FILE_BYTES: u64 = 4096;
 /// Folders that never hold a project root worth registering.
 const SKIPPED: &[&str] = &["node_modules", "target", "vendor", "dist", "build"];
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Rebuild the user project registry (~/.hive/config/projects.yml) from projects on disk.
 
 USAGE:
@@ -92,8 +92,25 @@ struct Merge {
     skipped: Vec<Value>,
 }
 
+/// The options `rebuild` reads.
+const REBUILD_OPTIONS: &[&str] = &["--scan", "--user-root", "--confirm"];
+
+#[cfg(test)]
+pub(super) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    let [action, rest @ ..] = arguments else {
+        return Err("project registry requires rebuild".to_owned());
+    };
+    if action != "rebuild" {
+        return Err(format!("unknown project registry command: {action}"));
+    }
+    let text = |error: crate::run::AdapterError| error.message().to_owned();
+    let options = parse_options(rest, REBUILD_OPTIONS).map_err(text)?;
+    required(&options, "--scan").map_err(text)?;
+    required(&options, "--user-root").map(drop).map_err(text)
+}
+
 fn rebuild(arguments: &[String]) -> Result<ActionResult, Box<ActionResult>> {
-    let options = parse_options(arguments, &["--scan", "--user-root", "--confirm"])
+    let options = parse_options(arguments, REBUILD_OPTIONS)
         .map_err(|error| refused(2, "hive.project-registry-refused", error.message()))?;
     let input = |name: &str| {
         required(&options, name)
@@ -165,7 +182,7 @@ fn rebuild(arguments: &[String]) -> Result<ActionResult, Box<ActionResult>> {
         );
         if !merge.added.is_empty() {
             result.next_action = Some(format!(
-                "Add them with `hive project registry rebuild --scan {} --user-root {} --confirm {approval_digest}`.",
+                "Add them with `hive project registry rebuild --scan \"{}\" --user-root \"{}\" --confirm {approval_digest}`.",
                 scan.display(),
                 user_root.display()
             ));

@@ -8,8 +8,23 @@ use serde_json::{json, Value};
 
 /// A result has a size budget, so it names this many files and counts the rest.
 const LISTED: usize = 5;
-/// What an agent may do. Changing or deleting the file is not on the list.
-const NEXT: &str = "Leave these files as they are. If the user wants one to be searchable, read it and record its facts with `hive knowledge remember`; a page whose Hive header broke can be repaired with the user's consent, then run `hive index rebuild`.";
+
+/// What an agent may do. Changing or deleting the file is not on the list. Every note, also one
+/// in an attached project folder, belongs to the index of the user root, so both commands name
+/// that folder and run as printed (OV170-390).
+fn next(user_root: Option<&std::path::Path>) -> String {
+    let root = user_root.map_or_else(
+        || "<home>".to_owned(),
+        |root| {
+            crate::disk_space::strip_verbatim(root)
+                .display()
+                .to_string()
+        },
+    );
+    format!(
+        "Leave these files as they are. If the user wants one to be searchable, read it and record its facts with `hive knowledge remember --user-root \"{root}\" --scope <global|project|both> --user-statement \"<fact>\" --claim-key <key> --subject <area/topic>`; a page whose Hive header broke can be repaired with the user's consent, then run `hive index rebuild --user-root \"{root}\"`."
+    )
+}
 
 /// Name what this command left out, or nothing when there was nothing.
 pub(crate) fn attach(korean: bool, message: &mut String, data: &mut Option<Value>) {
@@ -23,12 +38,12 @@ pub(crate) fn attach(korean: bool, message: &mut String, data: &mut Option<Value
     message.push(' ');
     message.push_str(&sentence(&notes, korean));
     if let Some(object) = data.get_or_insert_with(|| json!({})).as_object_mut() {
-        object.insert("left_out_notes".to_owned(), report(&notes));
+        object.insert("left_out_notes".to_owned(), report(&notes, None));
     }
 }
 
-/// Machine-readable form.
-pub(crate) fn report(notes: &[LeftOutNote]) -> Value {
+/// Machine-readable form. `user_root` is the folder the next step names, when it is known.
+pub(crate) fn report(notes: &[LeftOutNote], user_root: Option<&std::path::Path>) -> Value {
     json!({
         "count": notes.len(),
         "files": notes.iter().take(LISTED).map(|note| {
@@ -36,7 +51,7 @@ pub(crate) fn report(notes: &[LeftOutNote]) -> Value {
             entry["why"] = json!(note.reason.text(false));
             entry
         }).collect::<Vec<_>>(),
-        "next": NEXT,
+        "next": next(user_root),
     })
 }
 
