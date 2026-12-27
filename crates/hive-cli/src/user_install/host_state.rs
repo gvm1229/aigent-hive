@@ -1,12 +1,15 @@
 //! Internal host state implementation.
 
+use cap_std::fs::Dir;
+
 use super::{
-    env, expected_host_state_after, insert_regular_tree_file, installed_file_permissions,
-    persist_backup, probe_host_snapshot, read_optional_regular, read_optional_regular_tree,
+    authenticated_antigravity_stage_tree, env, expected_host_state_after, insert_regular_tree_file,
+    installed_file_permissions, persist_backup, portable, probe_host_snapshot,
+    read_installed_manifest, read_optional_regular, read_optional_regular_tree, read_optional_tree,
     render_codex_marketplace, sha256_digest, write_atomic_with_permissions, AntigravityHostState,
     AntigravityPluginState, ClaudeHostState, ClaudeMarketplaceState, ClaudePluginState,
     CodexHostState, CodexMarketplaceState, CodexPluginState, CommandOutput, CommandRunner,
-    HostMutation, HostStateSnapshot, HostTransitionPhase, InstallError, Path,
+    HostMutation, HostStateSnapshot, HostTransitionPhase, InstallError, Path, PathBuf,
     PendingHostTransition, QualifiedExecutable, RegularTree, UserArguments, UserBackupManifest,
     UserHost, UserPlan, ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE,
     COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT, MAX_USER_FILE_BYTES,
@@ -917,15 +920,156 @@ pub(super) fn validate_antigravity_prestate(
         {
             Ok(())
         }
-        (Some(_), None) => Err(InstallError::Conflict(
-            "Antigravity aigent-hive plugin is registered without its authenticated host stage"
-                .to_owned(),
-        )),
-        (Some(_), Some(_)) => Err(InstallError::Conflict(
-            "Antigravity aigent-hive host stage differs from its authenticated prior package"
-                .to_owned(),
-        )),
+        (Some(_), None) => Err(InstallError::Conflict(STAGE_MISSING.to_owned())),
+        (Some(expected), Some(observed)) => Err(InstallError::Conflict(format!(
+            "{STAGE_DIFFERS}: {}",
+            differing(expected, observed)
+        ))),
     }
+}
+
+const STAGE_MISSING: &str =
+    "Antigravity aigent-hive plugin is registered without its authenticated host stage";
+const STAGE_DIFFERS: &str =
+    "Antigravity aigent-hive host stage differs from its authenticated prior package";
+
+/// Up to three places where the two folders differ.
+fn differing(expected: &RegularTree, observed: &RegularTree) -> String {
+    let files = observed
+        .files
+        .iter()
+        .filter(|(path, bytes)| expected.files.get(*path) != Some(*bytes))
+        .map(|(path, _)| path);
+    let lost = expected
+        .files
+        .keys()
+        .filter(|path| !observed.files.contains_key(*path));
+    let folders = observed.directories.difference(&expected.directories);
+    files
+        .chain(lost)
+        .chain(folders)
+        .take(3)
+        .map(|path| portable(path))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What the install record says Antigravity's own copy holds, and what it holds. `None`: there is
+/// no copy, or no record of this layout to compare it with.
+type StageComparison = Option<(RegularTree, RegularTree, Vec<PathBuf>)>;
+
+fn compare_stage(root: &Dir) -> Result<StageComparison, InstallError> {
+    let host = UserHost::Antigravity;
+    let Some(manifest) =
+        read_installed_manifest(root, Path::new(".hive/install/antigravity.json"), host)?
+    else {
+        return Ok(None);
+    };
+    let source = format!("{ANTIGRAVITY_SOURCE_RELATIVE}/plugin.json");
+    if !manifest.entries.iter().any(|entry| entry.path == source) {
+        return Ok(None);
+    }
+    let Some((observed, other)) = read_optional_tree(root, Path::new(ANTIGRAVITY_STAGE_RELATIVE))?
+    else {
+        return Ok(None);
+    };
+    Ok(authenticated_antigravity_stage_tree(root, Some(&manifest))?
+        .map(|expected| (expected, observed, other)))
+}
+
+/// Whether Antigravity's own copy differs from the install record. Antigravity deletes the whole
+/// copy with its registration, so a removal first saves what is not Hive's (OV170-388).
+pub(super) fn stage_differs(root: &Dir) -> Result<bool, InstallError> {
+    Ok(
+        compare_stage(root)?.is_some_and(|(expected, observed, other)| {
+            let emptied =
+                observed.files.is_empty() && observed.directories.is_subset(&expected.directories);
+            !other.is_empty() || (observed != expected && !emptied)
+        }),
+    )
+}
+
+/// Whether the copy differs only by files of Hive that were changed or deleted.
+pub(super) fn stage_can_be_settled(root: &Dir) -> bool {
+    // Anything that cannot be compared keeps the installer's own refusal.
+    let Ok(Some((expected, observed, other))) = compare_stage(root) else {
+        return false;
+    };
+    other.is_empty()
+        && observed.files != expected.files
+        && observed.files.contains_key(Path::new("plugin.json"))
+        && observed
+            .files
+            .keys()
+            .all(|path| expected.files.contains_key(path))
+        && observed.directories.is_subset(&expected.directories)
+}
+
+/// A removal lists and saves every item of the copy by name and must not go through a link, so
+/// a copy it cannot list completely stops it before anything changes.
+pub(super) fn require_listable_stage(root: &Dir) -> Result<(), InstallError> {
+    let Some((tree, other)) = read_optional_tree(root, Path::new(ANTIGRAVITY_STAGE_RELATIVE))?
+    else {
+        return Ok(());
+    };
+    let unnamed = tree
+        .files
+        .keys()
+        .chain(&tree.directories)
+        .chain(&other)
+        .find(|path| path.to_str().is_none());
+    match unnamed {
+        None => Ok(()),
+        Some(path) => Err(InstallError::Conflict(format!(
+            "Antigravity plugin stage contains a name Hive cannot list: {}",
+            path.display()
+        ))),
+    }
+}
+
+/// What the user can do about a refusal that a repair of Hive does not end (OV170-388).
+pub(super) fn next_step(action: &str, message: &str, korean: bool) -> Option<String> {
+    let folder = format!("~/{ANTIGRAVITY_STAGE_RELATIVE}");
+    let starts = |text: &str| message.starts_with(text);
+    let (ko, en) = if starts(STAGE_DIFFERS)
+        || starts("Antigravity plugin stage contains")
+        || starts("Antigravity plugin stage exceeds")
+    {
+        (
+            format!("{folder} 폴더에서 Hive가 설치하지 않은 항목을 다른 폴더로 옮긴 뒤 같은 명령을 다시 실행하세요."),
+            format!("Move the items Hive did not install out of {folder}, then run the same command again."),
+        )
+    } else if starts("Antigravity plugin stage must be a no-follow directory") {
+        (
+            format!("{folder} 자리에 폴더가 아닌 링크나 파일이 있습니다. 다른 곳으로 옮기고 `agy plugin uninstall aigent-hive`를 실행한 뒤 같은 명령을 다시 실행하세요."),
+            format!("{folder} is a link or a file, not a folder. Move it elsewhere, run `agy plugin uninstall aigent-hive`, then run the same command again."),
+        )
+    } else if starts(STAGE_MISSING) {
+        (
+            "`agy plugin uninstall aigent-hive`를 실행한 뒤 같은 명령을 다시 실행하세요."
+                .to_owned(),
+            "Run `agy plugin uninstall aigent-hive`, then run the same command again.".to_owned(),
+        )
+    } else if action == "UninstallHiveUser"
+        && starts(
+            "user installation path must be a bounded no-follow regular file: .hive/marketplaces/",
+        )
+    {
+        (
+            "이 자리에 있는 폴더나 링크를 다른 곳으로 옮긴 뒤 같은 명령을 다시 실행하세요."
+                .to_owned(),
+            "Move the folder or link in that place elsewhere, then run the same command again."
+                .to_owned(),
+        )
+    } else if action == "UninstallHiveUser" && file_locked_or_busy(message) {
+        (
+            "Hive를 쓰는 앱을 모두 닫은 뒤 같은 명령을 다시 실행하세요.".to_owned(),
+            "Close every app that uses Hive, then run the same command again.".to_owned(),
+        )
+    } else {
+        return None;
+    };
+    Some(if korean { ko } else { en })
 }
 
 pub(super) fn validate_installed_host(

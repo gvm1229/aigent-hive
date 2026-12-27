@@ -3568,14 +3568,10 @@ fn execute(
         }
         recovered.extend(end_interrupted_replacement(arguments)?.1);
     }
-    if arguments.mode == UserMode::DryRun
-        && (has_open_transaction(arguments)?
-            || claim_recovery::waiting(&arguments.root_cap, arguments.host))
-    {
-        return recovery_dry_run(operation, arguments, runner, &INTERRUPTED_INSTALL);
-    }
-    if arguments.mode == UserMode::DryRun && knowledge_files::waiting(arguments) {
-        return recovery_dry_run(operation, arguments, runner, &BLOCKED_KNOWLEDGE);
+    if arguments.mode == UserMode::DryRun {
+        if let Some(planned) = recovery_before_install(arguments)? {
+            return recovery_dry_run(operation, arguments, runner, planned);
+        }
     }
     if record_recovery::damage(&arguments.root_cap, arguments.host).is_some() {
         match arguments.mode {
@@ -3685,12 +3681,37 @@ const BLOCKED_KNOWLEDGE: PlannedRecovery = PlannedRecovery {
     detail: "the item goes unchanged to .hive/backups/knowledge-notes/, and the result names it",
 };
 
+const APP_COPY: PlannedRecovery = PlannedRecovery {
+    code: "hive.user-install-dry-run-app-copy-planned",
+    name: "app-copy",
+    does: "first settles files changed in the plugin copy the app loads",
+    detail: "Hive keeps your version of each changed file in place and lists it, and puts deleted files back",
+};
+
 const OWN_FILES: PlannedRecovery = PlannedRecovery {
     code: "hive.user-install-dry-run-own-files-planned",
     name: "own-files",
     does: "saves files you made where new Hive files belong",
     detail: "Hive copies those files to its backup folder, installs its own files there and lists yours as waiting to be merged",
 };
+
+/// What an apply settles before it looks at the install itself. Reads only.
+fn recovery_before_install(
+    arguments: &UserArguments,
+) -> Result<Option<&'static PlannedRecovery>, InstallError> {
+    let (root, host) = (&arguments.root_cap, arguments.host);
+    if has_open_transaction(arguments)? || claim_recovery::waiting(root, host) {
+        return Ok(Some(&INTERRUPTED_INSTALL));
+    }
+    if knowledge_files::waiting(arguments) {
+        return Ok(Some(&BLOCKED_KNOWLEDGE));
+    }
+    // OV170-388: the user changed only the copy Antigravity loads.
+    let app_copy = host == UserHost::Antigravity
+        && record_recovery::damage(root, host).is_none()
+        && host_state::stage_can_be_settled(root);
+    Ok(app_copy.then_some(&APP_COPY))
+}
 
 /// A dry run changes nothing, so it only says what an apply will repair first.
 fn recovery_dry_run(
@@ -9799,7 +9820,11 @@ fn failure(action: &'static str, error: &InstallError) -> ActionResult {
         message: error.message().to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
-        next_action: None,
+        next_action: host_state::next_step(
+            action,
+            error.message(),
+            crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko,
+        ),
         data: None,
     }
 }
@@ -9912,6 +9937,24 @@ fn read_optional_regular_tree(
     root: &Dir,
     relative: &Path,
 ) -> Result<Option<RegularTree>, InstallError> {
+    let Some((tree, other)) = read_optional_tree(root, relative)? else {
+        return Ok(None);
+    };
+    match other.first() {
+        None => Ok(Some(tree)),
+        Some(entry) => Err(InstallError::Conflict(format!(
+            "Antigravity plugin stage contains a non-regular entry: {}",
+            entry.display()
+        ))),
+    }
+}
+
+/// The same, with the links, special files and oversized files beside the tree. They are never
+/// read or followed.
+fn read_optional_tree(
+    root: &Dir,
+    relative: &Path,
+) -> Result<Option<(RegularTree, Vec<PathBuf>)>, InstallError> {
     validate_relative(relative)?;
     let Some((parent, name)) = capability_parent(root, relative, false)? else {
         return Ok(None);
@@ -9934,9 +9977,17 @@ fn read_optional_regular_tree(
         ))
     })?;
     let mut tree = RegularTree::default();
+    let mut other = Vec::new();
     let mut total_bytes = 0_u64;
-    read_regular_tree(&directory, Path::new(""), 0, &mut tree, &mut total_bytes)?;
-    Ok(Some(tree))
+    read_regular_tree(
+        &directory,
+        Path::new(""),
+        0,
+        &mut tree,
+        &mut other,
+        &mut total_bytes,
+    )?;
+    Ok(Some((tree, other)))
 }
 
 fn read_regular_tree(
@@ -9944,6 +9995,7 @@ fn read_regular_tree(
     prefix: &Path,
     depth: usize,
     tree: &mut RegularTree,
+    other: &mut Vec<PathBuf>,
     total_bytes: &mut u64,
 ) -> Result<(), InstallError> {
     let entries = directory.entries().map_err(|error| {
@@ -9984,19 +10036,20 @@ fn read_regular_tree(
                     relative.display()
                 ))
             })?;
-            read_regular_tree(&child, &relative, depth + 1, tree, total_bytes)?;
+            read_regular_tree(&child, &relative, depth + 1, tree, other, total_bytes)?;
             continue;
         }
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err(InstallError::Conflict(format!(
-                "Antigravity plugin stage contains a non-regular entry: {}",
-                relative.display()
-            )));
-        }
-        if tree.files.len() >= MAX_ANTIGRAVITY_STAGE_FILES {
+        if tree.files.len() + other.len() >= MAX_ANTIGRAVITY_STAGE_FILES {
             return Err(InstallError::Conflict(format!(
                 "Antigravity plugin stage exceeds {MAX_ANTIGRAVITY_STAGE_FILES} files"
             )));
+        }
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.len() > MAX_USER_FILE_BYTES
+        {
+            other.push(relative);
+            continue;
         }
         let bytes = read_optional_regular(directory, Path::new(&name), MAX_USER_FILE_BYTES)?
             .ok_or_else(|| {

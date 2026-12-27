@@ -1,6 +1,7 @@
 //! OV170-324: one `hive uninstall` finishes over a damaged install record and an interrupted
 //! install, and deletes only what is proven to be Hive's.
 use super::*;
+use crate::user_setup::InterfaceLanguage;
 
 const NOTES: &[u8] = b"my notes\n";
 const BEFORE: &[u8] = b"My own rules.\r\n";
@@ -526,4 +527,263 @@ fn uninstall_changes_nothing_when_it_cannot_finish() {
     let before = everything(home);
     assert!(uninstall::run_for_test(home, "--confirm", &runner).is_err());
     assert_eq!(everything(home), before);
+}
+
+/// The folder of the copy an app loads.
+fn app_copy(home: &Path, host: UserHost) -> PathBuf {
+    match host {
+        UserHost::Antigravity => home.join(ANTIGRAVITY_STAGE_RELATIVE),
+        _ => home.join(format!(
+            ".{}/plugins/cache/aigent-hive/aigent-hive/{}",
+            host.as_str(),
+            env!("CARGO_PKG_VERSION")
+        )),
+    }
+}
+
+/// OV170-388: the record and Hive's folder are fine, but the user changed the copy an app loads.
+/// The apps drop that copy, and Antigravity's difference even stopped the removal.
+#[test]
+fn uninstall_keeps_a_change_made_only_in_the_copy_an_app_loads() {
+    let cases = EVERY_HOST.map(|host| vec![host]);
+    for hosts in cases.into_iter().chain([EVERY_HOST.to_vec()]) {
+        let (temporary, runner) = installed(&hosts);
+        let home = temporary.path();
+        let context = format!("{hosts:?}");
+        let edited = hosts
+            .iter()
+            .map(|host| {
+                let file = app_copy(home, *host).join(PRODUCT_UPDATE);
+                append(&file, &format!("{} line", host.as_str()))
+            })
+            .collect::<Vec<_>>();
+        let before = everything(home);
+        let preview = uninstall::run_for_test(home, "--dry-run", &runner)
+            .unwrap_or_else(|error| panic!("{context}: {}", error.message()));
+        assert_eq!(everything(home), before, "{context}");
+        let repairs = preview.data.expect("data")["preview"]["repairs"].clone();
+        let result = uninstall(home, &runner);
+        assert_removed(home, &hosts, &result, &context);
+        let files = everything(home);
+        let kept = &result.data.as_ref().expect("data")["record_recovery"];
+        for (index, host) in hosts.iter().enumerate() {
+            let file = plugin_file(*host, PRODUCT_UPDATE);
+            assert_eq!(repairs[index]["reason"], "changed-files", "{context}");
+            assert_eq!(repairs[index]["changed"], json!([file]), "{context}");
+            assert_eq!(
+                kept[index]["kept_as_user_changes"],
+                json!({"count": 1, "files": [file]}),
+                "{context}"
+            );
+            assert!(
+                holds(&files, user_edits::FOLDER, &edited[index]),
+                "{context}"
+            );
+        }
+        assert!(result.message.contains(user_edits::FOLDER), "{context}");
+        assert!(!home.join(".hive/quarantine").exists(), "{context}");
+    }
+}
+
+/// Whatever else sits in Antigravity's copy, the removal finishes and nothing of the user is
+/// deleted with that copy: its own files, and a folder or a link in the place of a file.
+#[test]
+fn uninstall_saves_what_antigravity_would_delete_with_its_copy() {
+    let host = UserHost::Antigravity;
+    for case in [
+        "missing",
+        "extra",
+        "file-folder",
+        "folder-file",
+        "empty",
+        "manifest",
+        "link",
+        "huge",
+    ] {
+        let (temporary, runner) = installed(&[host]);
+        let home = temporary.path();
+        let stage = home.join(ANTIGRAVITY_STAGE_RELATIVE);
+        let file = stage.join(PRODUCT_UPDATE);
+        let foreign = tempdir().expect("foreign folder");
+        let target = foreign.path().join("target.md");
+        fs::write(&target, NOTES).expect("foreign file");
+        let moved = match case {
+            "missing" => {
+                fs::remove_file(&file).expect("remove");
+                None
+            }
+            "extra" => {
+                fs::create_dir_all(stage.join("mine/deep")).expect("own folder");
+                fs::write(stage.join("mine/deep/notes.txt"), NOTES).expect("own file");
+                Some("mine/deep/notes.txt")
+            }
+            "file-folder" => {
+                fs::remove_file(&file).expect("remove");
+                fs::create_dir(&file).expect("folder");
+                fs::write(file.join("notes.txt"), NOTES).expect("own file");
+                Some("skills/product-update/SKILL.md/notes.txt")
+            }
+            "folder-file" => {
+                fs::remove_dir_all(stage.join("skills")).expect("remove");
+                fs::write(stage.join("skills"), NOTES).expect("own file");
+                Some("skills")
+            }
+            "empty" => {
+                fs::create_dir_all(stage.join("empty/deep")).expect("folder");
+                None
+            }
+            "manifest" => {
+                fs::remove_file(stage.join("plugin.json")).expect("remove");
+                None
+            }
+            "link" => {
+                fs::remove_file(&file).expect("remove");
+                // `mklink` takes no path with "/".
+                let link = file.components().collect::<PathBuf>();
+                crate::test_directory_link(foreign.path(), &link);
+                Some(PRODUCT_UPDATE)
+            }
+            _ => {
+                let huge = fs::File::create(&file).expect("huge file");
+                huge.set_len(MAX_USER_FILE_BYTES + 1).expect("size");
+                Some(PRODUCT_UPDATE)
+            }
+        };
+        let moved = moved.map(|path| format!("{ANTIGRAVITY_STAGE_RELATIVE}/{path}"));
+        let preview = uninstall::run_for_test(home, "--dry-run", &runner)
+            .unwrap_or_else(|error| panic!("{case}: {}", error.message()));
+        let repair = &preview.data.expect("data")["preview"]["repairs"][0];
+        let expected = moved.iter().cloned().collect::<Vec<_>>();
+        assert_eq!(repair["moved"], json!(expected), "{case}");
+        assert_eq!(repair["changed"], json!([]), "{case}");
+        let result = uninstall(home, &runner);
+        assert_removed(home, &[host], &result, case);
+        let entry = &result.data.as_ref().expect("data")["record_recovery"][0];
+        assert_eq!(
+            entry["moved_to_quarantine"]["files"],
+            json!(expected),
+            "{case}"
+        );
+        if let Some(path) = moved {
+            let folder = home.join(entry["quarantine"].as_str().expect("folder"));
+            assert!(fs::symlink_metadata(folder.join(&path)).is_ok(), "{case}");
+            if !matches!(case, "link" | "huge") {
+                assert_eq!(
+                    fs::read(folder.join(&path)).expect("moved"),
+                    NOTES,
+                    "{case}"
+                );
+            }
+        }
+        assert_eq!(fs::read(&target).expect("foreign file"), NOTES, "{case}");
+    }
+}
+
+/// A copy that Hive cannot inspect safely still stops the removal before the first write, with
+/// a step that ends the refusal, in both languages.
+#[test]
+fn a_refused_antigravity_copy_names_a_next_step_that_works() {
+    let host = UserHost::Antigravity;
+    for case in ["file", "link", "gone"] {
+        let foreign = tempdir().expect("foreign folder");
+        fs::write(foreign.path().join("notes.txt"), NOTES).expect("foreign file");
+        let (temporary, runner) = installed(&[host]);
+        let home = temporary.path();
+        let stage = home.join(ANTIGRAVITY_STAGE_RELATIVE);
+        fs::remove_dir_all(&stage).expect("copy");
+        if case == "file" {
+            fs::write(&stage, NOTES).expect("own file");
+        }
+        if case == "link" {
+            let link = stage.components().collect::<PathBuf>();
+            crate::test_directory_link(foreign.path(), &link);
+        }
+        let before = everything(home);
+        for flag in ["--dry-run", "--confirm"] {
+            let error = uninstall::run_for_test(home, flag, &runner)
+                .err()
+                .expect("refused");
+            let message = error.message();
+            for (korean, says) in [(true, "다시 실행하세요"), (false, "again")] {
+                let next = host_state::next_step("UninstallHiveUser", message, korean)
+                    .unwrap_or_else(|| panic!("{case}: {message}"));
+                assert!(
+                    next.contains("`agy plugin uninstall aigent-hive`"),
+                    "{next}"
+                );
+                assert!(next.contains(says), "{next}");
+            }
+            let shown = failure("UninstallHiveUser", &error);
+            let next = shown.next_action.clone().expect("next step");
+            let value = serde_json::to_value(&shown).expect("JSON");
+            for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+                let screen = crate::human_output::render(&value, language, "uninstall");
+                assert!(screen.contains(&next), "{screen}");
+                assert!(!screen.contains("--help"), "{screen}");
+            }
+        }
+        assert_eq!(everything(home), before, "{case}");
+        // The step itself.
+        if case != "gone" {
+            fs::rename(&stage, home.join("mine")).expect("moved elsewhere");
+        }
+        let agy = runner.qualify("agy").expect("agy");
+        let step = ["plugin", "uninstall", "aigent-hive"];
+        runner
+            .run(&agy, &step, COMMAND_TIMEOUT, COMMAND_OUTPUT_LIMIT)
+            .expect("the named command");
+        let result = uninstall(home, &runner);
+        assert_removed(home, &[host], &result, case);
+        let note = fs::read(foreign.path().join("notes.txt"));
+        assert_eq!(note.expect("foreign file"), NOTES, "{case}");
+    }
+}
+
+/// The preview of an install or update refused a changed copy that the apply settles.
+#[test]
+fn an_install_preview_does_not_refuse_a_changed_antigravity_copy() {
+    let host = UserHost::Antigravity;
+    for operation in [UserOperation::Install, UserOperation::Update] {
+        let (temporary, runner) = installed(&[host]);
+        let home = temporary.path();
+        let file = home.join(ANTIGRAVITY_STAGE_RELATIVE).join(PRODUCT_UPDATE);
+        let edited = append(&file, "my line");
+        let lost = home
+            .join(ANTIGRAVITY_STAGE_RELATIVE)
+            .join("skills/user-setup/SKILL.md");
+        fs::remove_file(&lost).expect("remove");
+        let run = |mode| {
+            let command = UserCommandArguments {
+                hosts: vec![host],
+                mode,
+                user_root: home.canonicalize().expect("canonical root"),
+            };
+            execute_command(operation, &command, &runner)
+        };
+        let before = everything(home);
+        let preview = run(UserMode::DryRun);
+        assert_eq!(preview.exit_code, 0, "{}", preview.message);
+        assert_eq!(everything(home), before);
+        let applied = run(UserMode::Apply);
+        assert_eq!(applied.exit_code, 0, "{}", applied.message);
+        assert_eq!(fs::read(&file).expect("edited copy"), edited);
+        assert!(lost.is_file());
+
+        // A file Hive did not install still stops both, named and with a step.
+        fs::write(
+            home.join(ANTIGRAVITY_STAGE_RELATIVE).join("my-notes.txt"),
+            NOTES,
+        )
+        .expect("own file");
+        for mode in [UserMode::DryRun, UserMode::Apply] {
+            let refused = run(mode);
+            assert_eq!(refused.exit_code, 3, "{}", refused.message);
+            assert!(
+                refused.message.contains("my-notes.txt"),
+                "{}",
+                refused.message
+            );
+            assert!(refused.next_action.is_some());
+        }
+    }
 }
