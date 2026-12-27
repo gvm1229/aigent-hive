@@ -11,16 +11,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::{
-    claim_name, claim_recovery, deactivation, find_all, host_uninstall_root, owned_path_exists,
-    pending_host, read_installed_manifest, read_optional_regular, record_recovery, recover,
-    selected_host, settle_open_transaction, transaction_journal_relative, user_edits, InstallError,
-    UserArguments, UserHost, UserMode, UserUninstallArguments, ANTIGRAVITY_SOURCE_RELATIVE,
-    ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES, USER_MARKER_START,
+    capability_parent, claim_name, claim_recovery, deactivation, find_all, host_state,
+    host_uninstall_root, owned_path_exists, pending_host, read_installed_manifest,
+    read_optional_regular, record_recovery, recover, selected_host, settle_open_transaction,
+    transaction_journal_relative, user_edits, InstallError, UserArguments, UserHost, UserMode,
+    UserUninstallArguments, ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE,
+    MAX_USER_FILE_BYTES, USER_MARKER_START,
 };
 use super::{entry, Entry};
 use crate::usage::CommandRunner;
@@ -28,7 +30,7 @@ use crate::ActionResult;
 
 const UNFINISHED: &str = "unfinished-install";
 const INTERRUPTED: &str = "interrupted-install";
-/// The record is fine, but a file it names is gone or was changed.
+/// The record is fine, but a file it names, or the app's copy of one, is gone or was changed.
 const CHANGED: &str = "changed-files";
 /// An update could not refresh the host and moved its older copy out of the way.
 const SET_ASIDE: &str = "set-aside-copy";
@@ -196,8 +198,22 @@ pub(super) fn attach(repairs: &[Repair], ko: bool, result: &mut ActionResult) {
         .collect::<Value>();
 }
 
+/// Whether the copy the app loads holds something that is not Hive's (OV170-388). The app drops
+/// that copy with its registration, so it is saved first.
+fn app_copy_differs(root: &Dir, host: UserHost) -> Result<bool, InstallError> {
+    match host {
+        UserHost::Antigravity => host_state::stage_differs(root),
+        _ => Ok(!user_edits::host_copies::changed_paths(root, host).is_empty()),
+    }
+}
+
 /// Why `host` cannot be removed as it is. Reads only. A record of a newer Hive is no damage.
-fn reason(root: &Dir, host: UserHost) -> Result<Option<&'static str>, InstallError> {
+/// `repaired`: [`apply`] just ran, so whatever the app's copy still holds is saved.
+fn reason(
+    root: &Dir,
+    host: UserHost,
+    repaired: bool,
+) -> Result<Option<&'static str>, InstallError> {
     let journal = transaction_journal_relative(host);
     let journal_claim = journal.with_file_name(claim_name(&journal));
     if record_recovery::exists(root, &journal) || record_recovery::exists(root, &journal_claim) {
@@ -220,7 +236,8 @@ fn reason(root: &Dir, host: UserHost) -> Result<Option<&'static str>, InstallErr
     if missing {
         return Ok(Some("missing"));
     }
-    Ok(user_edits::differs(root, host)?.then_some(CHANGED))
+    let changed = user_edits::differs(root, host)? || !repaired && app_copy_differs(root, host)?;
+    Ok(changed.then_some(CHANGED))
 }
 
 fn arguments(
@@ -243,18 +260,72 @@ fn arguments(
 pub(super) fn plan(
     target: &UserUninstallArguments,
     host: UserHost,
+    repaired: bool,
     runner: &impl CommandRunner,
 ) -> Result<Option<Repair>, InstallError> {
     let root = &target.root_cap;
-    let Some(reason) = reason(root, host)? else {
+    let Some(reason) = reason(root, host, repaired)? else {
         return Ok(None);
     };
+    if host == UserHost::Antigravity {
+        host_state::require_listable_stage(root)?;
+    }
     // The registration cannot be undone without the host's program, so nothing starts.
     deactivation::require_program(&arguments(target, host)?, runner)?;
-    let found = record_recovery::foresee(&target.user_root, root, host)?;
+    let mut found = record_recovery::foresee(&target.user_root, root, host)?;
+    add_changed(
+        &mut found,
+        user_edits::host_copies::changed_paths(root, host),
+    );
     let mut repair = Repair::new(host, reason, found);
     repair.away = pending_host::away(root, selected_host(host));
     Ok(Some(repair))
+}
+
+/// Names more files that the user changed.
+fn add_changed(found: &mut record_recovery::Foreseen, paths: Vec<String>) {
+    for path in paths {
+        if !found.changed.contains(&path) {
+            found.proven.retain(|proven| *proven != path);
+            found.changed.push(path);
+        }
+    }
+    found.changed.sort();
+}
+
+/// Moves what Hive never installed out of the copy Antigravity loads, before that copy is
+/// compared file by file: a link or a folder in the place of a file stops the comparison.
+fn clear_stage(
+    root: &Dir,
+    unknown: &[String],
+    quarantine: &Path,
+) -> Result<Vec<String>, InstallError> {
+    let mut moved = Vec::new();
+    for path in unknown {
+        if Path::new(path).starts_with(ANTIGRAVITY_STAGE_RELATIVE) {
+            claim_recovery::move_aside(root, Path::new(path), &quarantine.join(path))?;
+            moved.push(path.clone());
+        }
+    }
+    if let Some((parent, name)) =
+        capability_parent(root, Path::new(ANTIGRAVITY_STAGE_RELATIVE), false)?
+    {
+        if let Ok(stage) = parent.open_dir_nofollow(name) {
+            drop_empty_folders(&stage);
+        }
+    }
+    Ok(moved)
+}
+
+/// Removes folders that hold nothing. The system refuses to remove any other folder.
+fn drop_empty_folders(folder: &Dir) {
+    for entry in folder.entries().into_iter().flatten().flatten() {
+        if let Ok(child) = folder.open_dir_nofollow(entry.file_name()) {
+            drop_empty_folders(&child);
+            drop(child);
+            let _ = folder.remove_dir(entry.file_name());
+        }
+    }
 }
 
 /// Lists Hive's block in every guidance file the host may read. A lost record no longer says
@@ -311,6 +382,12 @@ pub(super) fn apply(
         for path in &shown.changed {
             keep_versions(root, path)?;
         }
+        let in_app_copy = user_edits::host_copies::changed_paths(root, host);
+        let cleared = if host == UserHost::Antigravity {
+            clear_stage(root, &shown.unknown, &quarantine)?
+        } else {
+            Vec::new()
+        };
         record_recovery::heal_for_removal(user_root, host, interrupted)?;
         user_edits::settle_host(root, host, true)?;
         user_edits::host_copies::keep(root, host)?;
@@ -318,17 +395,14 @@ pub(super) fn apply(
         for path in &found.changed {
             keep_versions(root, path)?;
         }
-        for path in shown.changed {
-            if !found.changed.contains(&path) {
-                found.proven.retain(|proven| *proven != path);
-                found.changed.push(path);
-            }
-        }
-        found.changed.sort();
+        add_changed(&mut found, shown.changed);
+        add_changed(&mut found, in_app_copy);
         let mut repair = Repair::new(host, reason, found);
         for path in &repair.moved {
             claim_recovery::move_aside(root, Path::new(path), &quarantine.join(path))?;
         }
+        repair.moved.extend(cleared);
+        repair.moved.sort();
         if !repair.moved.is_empty() {
             repair.quarantine = Some(super::portable(&quarantine));
         }

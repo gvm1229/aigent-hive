@@ -419,6 +419,19 @@ pub(in crate::user_install) fn keep(root: &Dir, host: UserHost) -> Result<(), In
     Ok(())
 }
 
+/// The installed files whose copy in the host's cache holds a change of the user that only
+/// [`keep`] would save (OV170-388). Reads only. A copy that cannot be read counts as unchanged:
+/// it belongs to the host, and Hive does not touch it.
+pub(in crate::user_install) fn changed_paths(root: &Dir, host: UserHost) -> Vec<String> {
+    unsettled(root, host)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(entry, _)| entry.path)
+        .collect()
+}
+
 /// At a session start: the same, so a change also survives when the user reinstalls the plugin
 /// with the host's own command. Nothing waits to be merged yet, and a problem is left to the
 /// next update, which reports it. It never waits: while another command holds the lock, the
