@@ -10,9 +10,9 @@ use super::{
     AntigravityPluginState, ClaudeHostState, ClaudeMarketplaceState, ClaudePluginState,
     CodexHostState, CodexMarketplaceState, CodexPluginState, CommandOutput, CommandRunner,
     HostMutation, HostStateSnapshot, HostTransitionPhase, InstallError, Path, PathBuf,
-    PendingHostTransition, QualifiedExecutable, RegularTree, UserArguments, UserBackupManifest,
-    UserHost, UserPlan, ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE,
-    COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT, MAX_USER_FILE_BYTES,
+    PendingHostTransition, PluginSwitch, QualifiedExecutable, RegularTree, UserArguments,
+    UserBackupManifest, UserHost, UserPlan, ANTIGRAVITY_SOURCE_RELATIVE,
+    ANTIGRAVITY_STAGE_RELATIVE, COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT, MAX_USER_FILE_BYTES,
 };
 
 pub(super) fn codex_compensation_command(mutation: HostMutation) -> &'static [&'static str] {
@@ -257,6 +257,7 @@ pub(super) fn parse_antigravity_plugin_state(
     first
         .map(|entry| {
             let source = entry.get("source").and_then(serde_json::Value::as_str);
+            let switch = entry.get("enabled").and_then(serde_json::Value::as_bool);
             let imported_at = entry.get("importedAt").and_then(serde_json::Value::as_str);
             let components = entry
                 .get("components")
@@ -272,7 +273,8 @@ pub(super) fn parse_antigravity_plugin_state(
                 (Some(source), Some(_), Some(components)) => Ok(AntigravityPluginState {
                     source: source.to_owned(),
                     components,
-                    enabled: true,
+                    enabled: switch.unwrap_or(true),
+                    switch_reported: switch.is_some(),
                 }),
                 _ => Err(InstallError::Verification(
                     "Antigravity aigent-hive plugin state omitted required fields".to_owned(),
@@ -322,6 +324,7 @@ fn parse_antigravity_installed_plugins(
         source: source.to_owned(),
         components,
         enabled,
+        switch_reported: true,
     }))
 }
 
@@ -330,6 +333,7 @@ pub(super) fn expected_antigravity_plugin_state() -> AntigravityPluginState {
         source: "antigravity".to_owned(),
         components: vec!["skills".to_owned(), "hooks".to_owned()],
         enabled: true,
+        switch_reported: true,
     }
 }
 
@@ -374,6 +378,7 @@ pub(super) fn legacy_antigravity_plugin_states() -> &'static [AntigravityPluginS
                 source: shape.source,
                 components: shape.components,
                 enabled: true,
+                switch_reported: true,
             })
             .collect()
     })
@@ -1077,10 +1082,12 @@ pub(super) fn validate_installed_host(
     plan: &UserPlan,
     executable: &QualifiedExecutable,
     runner: &impl CommandRunner,
-) -> Result<(), InstallError> {
+) -> Result<PluginSwitch, InstallError> {
     match arguments.host {
-        UserHost::Codex => validate_codex_activation(arguments, Some(executable), runner),
-        UserHost::Claude => validate_claude_activation(arguments, Some(executable), runner),
+        UserHost::Codex => validate_codex_activation(arguments, Some(executable), runner)
+            .map(|()| PluginSwitch::On),
+        UserHost::Claude => validate_claude_activation(arguments, Some(executable), runner)
+            .map(|()| PluginSwitch::On),
         UserHost::Antigravity => {
             validate_antigravity_activation(arguments, plan, Some(executable), runner)
         }
@@ -1092,26 +1099,30 @@ pub(super) fn validate_antigravity_activation(
     plan: &UserPlan,
     executable: Option<&QualifiedExecutable>,
     runner: &impl CommandRunner,
-) -> Result<(), InstallError> {
+) -> Result<PluginSwitch, InstallError> {
     if arguments.host != UserHost::Antigravity {
-        return Ok(());
+        return Ok(PluginSwitch::On);
     }
     let executable = executable.ok_or_else(|| {
         InstallError::Internal("qualified Antigravity executable is missing".to_owned())
     })?;
     let state = probe_antigravity_state(executable, runner)?;
     // The enabled flag is the user's; the transaction compares it with the state before.
-    if !state
+    let Some(plugin) = state
         .plugin
-        .as_ref()
-        .is_some_and(|plugin| plugin.same_shape(&expected_antigravity_plugin_state()))
-    {
+        .filter(|plugin| plugin.same_shape(&expected_antigravity_plugin_state()))
+    else {
         return Err(InstallError::Verification(
             "Antigravity structured state probe did not confirm activated aigent-hive state"
                 .to_owned(),
         ));
-    }
-    validate_antigravity_stage(arguments, plan)
+    };
+    validate_antigravity_stage(arguments, plan)?;
+    Ok(match (plugin.enabled, plugin.switch_reported) {
+        (false, _) => PluginSwitch::Off,
+        (true, true) => PluginSwitch::On,
+        (true, false) => PluginSwitch::Unreported,
+    })
 }
 
 pub(super) fn planned_antigravity_stage(plan: &UserPlan) -> RegularTree {
