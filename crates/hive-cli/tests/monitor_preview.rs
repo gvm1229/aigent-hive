@@ -1,5 +1,7 @@
-//! `hive usage monitor preview` names the switched-off settings that `enable` refuses
-//! (OV170-382). Every test uses a temporary home and never registers a monitor.
+//! `hive usage monitor preview` gives the reason instead of a fingerprint when `enable` would
+//! refuse (OV170-382, OV170-397). Every test uses a temporary home and never registers a
+//! monitor. A monitor that is already on needs its own program copy and activation record, so
+//! `usage_monitor/readiness.rs` covers that case.
 mod support;
 
 use serde_json::{json, Value};
@@ -28,19 +30,63 @@ fn home(language: &str, host: &str, monitor: bool, background: bool) -> tempfile
         .to_string(),
     )
     .unwrap();
+    install(home.path(), host, env!("CARGO_PKG_VERSION"));
     home
 }
 
+/// The record of an installed host app.
+fn install(home: &Path, host: &str, version: &str) {
+    let folder = home.join(".hive/install");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join(format!("{host}.json")),
+        json!({"product_version":version}).to_string(),
+    )
+    .unwrap();
+}
+
 fn run(home: &Path, arguments: &[&str]) -> std::process::Output {
-    support::hive()
+    command(home, arguments).output().unwrap()
+}
+
+fn command(home: &Path, arguments: &[&str]) -> std::process::Command {
+    let mut command = support::hive();
+    command
         .args(["usage", "monitor"])
         .args(arguments)
         .arg("--user-root")
         .arg(home)
         .env("HOME", home)
-        .env("USERPROFILE", home)
-        .output()
-        .unwrap()
+        .env("USERPROFILE", home);
+    // Linux runners have no systemd user session: a stand-in answers that there is one.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = home.join("bin");
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("systemctl");
+        if !program.exists() {
+            fs::write(&program, "#!/bin/sh\necho running\n").unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        command.env("PATH", format!("{}:/usr/bin:/bin", folder.display()));
+    }
+    command
+}
+
+/// Whether this computer can keep a monitor running. A Mac without a login screen (SSH, a
+/// sandbox) cannot, and the preview must then say so before any other reason; the tests in
+/// `usage_monitor/readiness.rs` cover the other answers there.
+fn autostart_available() -> bool {
+    let home = home("en", "codex", true, true);
+    let result = json_result(&run(home.path(), &["preview", "--output", "json"]));
+    let available = result["data"]["autostart"]["available"] == true;
+    if !available {
+        assert_eq!(std::env::consts::OS, "macos", "{result}");
+        assert_eq!(result["code"], "hive.usage-monitor-autostart-unavailable");
+        println!("not checked here, no launchd login session: {result}");
+    }
+    available
 }
 
 fn json_result(output: &std::process::Output) -> Value {
@@ -49,6 +95,9 @@ fn json_result(output: &std::process::Output) -> Value {
 
 #[test]
 fn a_preview_with_switched_off_settings_names_them_and_gives_no_fingerprint() {
+    if !autostart_available() {
+        return;
+    }
     for (language, first, names) in [
         (
             "ko",
@@ -107,6 +156,9 @@ fn a_preview_with_switched_off_settings_names_them_and_gives_no_fingerprint() {
 
 #[test]
 fn a_preview_with_the_settings_on_gives_the_fingerprint_for_every_host() {
+    if !autostart_available() {
+        return;
+    }
     for language in ["ko", "en"] {
         for host in ["claude", "codex", "antigravity"] {
             let on = home(language, host, true, true);
@@ -124,5 +176,94 @@ fn a_preview_with_the_settings_on_gives_the_fingerprint_for_every_host() {
             let result = json_result(&run(off.path(), &["preview", "--output", "json"]));
             assert_eq!(result["code"], "hive.usage-monitor-settings-off", "{host}");
         }
+    }
+}
+
+/// The preview gives `code`, the next step and no fingerprint, and `enable` still refuses.
+fn assert_refused(
+    preview: &std::process::Output,
+    enable: &std::process::Output,
+    language: &str,
+    (code, next): (&str, &str),
+) -> String {
+    let result = json_result(preview);
+    assert!(preview.status.success(), "{result}");
+    assert_eq!(result["code"], code, "{result}");
+    assert_eq!(result["next_action"], next);
+    assert!(result["data"].get("preview_digest").is_none(), "{result}");
+    let message = result["message"].as_str().unwrap().to_owned();
+    let hangul = message.chars().any(|c| ('가'..='힣').contains(&c));
+    assert_eq!(hangul, language == "ko", "{message}");
+
+    let refused = json_result(enable);
+    assert!(!enable.status.success());
+    assert_eq!(refused["code"], "hive.usage-monitor-failed");
+    // The preview keeps the exact text of the refusal, in English for every language.
+    let reason = if language == "ko" {
+        &refused["data"]["diagnostic"]["message_en"]
+    } else {
+        &refused["message"]
+    };
+    assert_eq!(&result["data"]["enable_refusal"], reason);
+    message
+}
+
+#[test]
+fn a_preview_with_another_installed_version_asks_for_the_update() {
+    if !autostart_available() {
+        return;
+    }
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for language in ["ko", "en"] {
+        for host in ["claude", "codex", "antigravity"] {
+            let home = home(language, host, true, true);
+            // The first command of a newer Hive updates an older installation by itself, so the
+            // difference that stays is an older Hive beside a newer installation.
+            install(home.path(), host, "99.0.0");
+            let message = assert_refused(
+                &run(home.path(), &["preview", "--output", "json"]),
+                &run(
+                    home.path(),
+                    &["enable", "--confirm", &digest, "--output", "json"],
+                ),
+                language,
+                ("hive.usage-monitor-version-differs", "hive update"),
+            );
+            assert!(message.contains(env!("CARGO_PKG_VERSION")), "{message}");
+            assert!(!home.path().join(".hive/runtime").exists());
+        }
+    }
+}
+
+/// Without a home folder neither launchd nor systemd can hold the monitor.
+#[cfg(unix)]
+#[test]
+fn a_preview_where_autostart_is_unavailable_gives_the_reason() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for (language, reason) in [
+        ("ko", "이 세션의 홈 폴더 또는 사용자 확인 불가"),
+        (
+            "en",
+            "the home folder or the user of this session is unknown",
+        ),
+    ] {
+        let home = home(language, "codex", true, true);
+        let without_home = |arguments: &[&str]| {
+            command(home.path(), arguments)
+                .env("HOME", "")
+                .output()
+                .unwrap()
+        };
+        let message = assert_refused(
+            &without_home(&["preview", "--output", "json"]),
+            &without_home(&["enable", "--confirm", &digest, "--output", "json"]),
+            language,
+            (
+                "hive.usage-monitor-autostart-unavailable",
+                "hive setup --scope user --section usage",
+            ),
+        );
+        assert!(message.contains(reason), "{message}");
+        assert!(!home.path().join(".hive/runtime").exists());
     }
 }
