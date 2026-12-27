@@ -14,8 +14,8 @@ use super::{
     process_liveness, Evidence, Liveness, Lock, SessionResult,
 };
 use crate::usage_control::{
-    authorize_automatic_dispatch, automatic_bundle, refusal_parts, reset_time, warn_unsaved,
-    AutomaticKind, AutomaticRequest, STRUCTURAL_EXCEPTION, USER_GO_AHEAD,
+    authorize_automatic_dispatch, automatic_bundle, refusal_parts, reset_time, speaks_korean,
+    warn_unsaved, AutomaticKind, AutomaticRequest, STRUCTURAL_EXCEPTION, USER_GO_AHEAD,
 };
 use crate::usage_monitor::session_choice::{self, ModelLimit, PacedLimit};
 use crate::usage_tools::reading::Limit;
@@ -1730,6 +1730,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         model: arguments.model.as_deref().unwrap_or_default(),
         difficulty: arguments.difficulty.as_deref(),
         now: record.now,
+        korean: speaks_korean(arguments.user_root.as_deref()),
     };
     // Checked before anything is reserved or spent. Only a review permit lets a tier 1 model
     // through, and the claim spends it together with the reservation (OV170-343).
@@ -1915,7 +1916,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         .as_ref()
         .map(|data| &data["auto"])
         .filter(|bundle| bundle["state"].is_string());
-    let report = bundle.map(auto_report);
+    let report = bundle.map(|bundle| auto_report(bundle, choice.korean));
     if let Some(bundle) = bundle {
         record.auto.replace(Some(dashboard::auto_snapshot(
             Some(bundle),
@@ -1932,15 +1933,8 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     // The structural exception is its own consent with its own number of slots.
     let exception = permit.usage_code == STRUCTURAL_EXCEPTION;
     if let Some(limit_now) = over_limit.filter(|_| exception || !pacing.may_go_on()) {
-        let why = if switch.is_some() {
-            "overclock is on, and the usage measurement is trusted for"
-        } else {
-            "the usage monitor allows"
-        };
-        let message = format!(
-            "{why} {limit_now} slots now and {occupied} are held; running workers keep their slots"
-        );
-        let next = "start nothing; wait until a slot is released or usage allows more";
+        let (message, next) =
+            slot_limit_words(limit_now, occupied, switch.is_some(), choice.korean);
         let code = "hive.slot-usage-limit";
         return Ok(with_end(
             if exception {
@@ -1971,24 +1965,20 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             (arguments.difficulty.clone(), false)
         }
         Some(AutoAdmission::TooLarge) => {
-            return Ok(with_end(pacing.refusal(
-                "hive.slot-task-too-large",
-                &format!(
-                    "the usage monitor allows small tasks only now and task {task_id} is not claimed with --size small"
-                ),
-                "split it into small tasks that merge on their own and claim those with --size small, or defer it and report the reason",
-                &with_report,
-            ), ended.as_ref()))
+            let (message, next) = too_large_words(task_id, choice.korean);
+            let code = "hive.slot-task-too-large";
+            return Ok(with_end(
+                pacing.refusal(code, &message, next, &with_report),
+                ended.as_ref(),
+            ));
         }
         Some(AutoAdmission::Deferred) => {
-            return Ok(with_end(pacing.refusal(
-                "hive.slot-task-deferred",
-                &format!(
-                    "the usage monitor lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"
-                ),
-                "defer it until usage allows the table's tier and report the reason",
-                &with_report,
-            ), ended.as_ref()))
+            let (message, next) = deferred_words(task_id, choice.korean);
+            let code = "hive.slot-task-deferred";
+            return Ok(with_end(
+                pacing.refusal(code, &message, next, &with_report),
+                ended.as_ref(),
+            ));
         }
     };
     let model_waived = match choice.own_limit(bundle, &with_report) {
@@ -2145,6 +2135,67 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     Ok(with_end(answer, ended.as_ref()))
 }
 
+/// The message and next step of `hive.slot-usage-limit`, in the saved language.
+fn slot_limit_words(
+    limit: u8,
+    occupied: u8,
+    overclock: bool,
+    korean: bool,
+) -> (String, &'static str) {
+    if korean {
+        let why = if overclock {
+            "overclock이 켜져 있지만 사용량 측정값으로 지금 쓸 수 있는 자리는"
+        } else {
+            "사용량 모니터가 지금 허용하는 자리는"
+        };
+        return (
+            format!("{why} {limit}개이고 {occupied}개를 사용 중. 실행 중인 작업자의 자리는 유지"),
+            "아무것도 시작하지 말고, 자리가 비거나 사용량이 더 허용할 때까지 기다리기",
+        );
+    }
+    let why = if overclock {
+        "overclock is on, and the usage measurement is trusted for"
+    } else {
+        "the usage monitor allows"
+    };
+    (
+        format!(
+            "{why} {limit} slots now and {occupied} are held; running workers keep their slots"
+        ),
+        "start nothing; wait until a slot is released or usage allows more",
+    )
+}
+
+/// The message and next step of `hive.slot-task-too-large`, in the saved language.
+fn too_large_words(task_id: &str, korean: bool) -> (String, &'static str) {
+    if korean {
+        (
+            format!("사용량 모니터가 지금은 작은 작업만 허용하는데 {task_id} 작업의 예약에 --size small이 없음"),
+            "따로 병합할 수 있는 작은 작업으로 나눠 --size small로 예약하거나, 작업을 미루고 이유를 보고하기",
+        )
+    } else {
+        (
+            format!("the usage monitor allows small tasks only now and task {task_id} is not claimed with --size small"),
+            "split it into small tasks that merge on their own and claim those with --size small, or defer it and report the reason",
+        )
+    }
+}
+
+/// The message and next step of `hive.slot-task-deferred`, in the saved language.
+fn deferred_words(task_id: &str, korean: bool) -> (String, &'static str) {
+    if korean {
+        (
+            format!("사용량 모니터가 지금 작업자의 모델 등급을 낮추는 중이라, 어려운 {task_id} 작업은 낮은 등급으로 실행하지 않고 미룸"),
+            "사용량이 원래 등급을 허용할 때까지 작업을 미루고 이유를 보고하기",
+        )
+    } else {
+        (
+            format!("the usage monitor lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"),
+            "defer it until usage allows the table's tier and report the reason",
+        )
+    }
+}
+
 /// The account limits behind the pacing refusals of one claim (`hive.slot-usage-limit`,
 /// `hive.slot-task-too-large`, `hive.slot-task-deferred`) and the user's word on them
 /// (OV170-334).
@@ -2233,34 +2284,49 @@ impl<'a> Pacing<'a> {
         otherwise: &str,
         with_report: &dyn Fn(String) -> String,
     ) -> SessionResult {
+        let korean = self.choice.korean;
         let limits = self
             .shown
             .iter()
             .map(|limit| {
-                format!(
-                    "{} limit ({}): {}% left, resets at {}",
-                    limit["limit"].as_str().unwrap_or("unknown"),
-                    limit["name"].as_str().unwrap_or_default(),
-                    limit["remaining_percent"],
-                    reset_time(limit["resets_at_unix_seconds"].as_u64(), false)
-                )
+                let length = limit["limit"].as_str().unwrap_or("unknown");
+                let name = limit["name"].as_str().unwrap_or_default();
+                let left = &limit["remaining_percent"];
+                let reset = reset_time(limit["resets_at_unix_seconds"].as_u64(), korean);
+                if korean {
+                    let length = match length {
+                        "5-hour" => "5시간 한도",
+                        "weekly" => "주간 한도",
+                        "30-day" => "30일 한도",
+                        _ => "기간을 모르는 한도",
+                    };
+                    let left = crate::usage_notice::percent(left.as_f64().unwrap_or_default());
+                    format!("{length}({name}) {left}% 남음, 초기화 시각 {reset}")
+                } else {
+                    format!("{length} limit ({name}): {left}% left, resets at {reset}")
+                }
             })
             .collect::<Vec<_>>()
             .join("; ");
-        let cause = if limits.is_empty() {
-            "no limit is low; this is the usage monitor's own maximum".to_owned()
-        } else {
-            format!("held back by the {limits}")
+        let message = match (limits.is_empty(), korean) {
+            (true, true) => {
+                format!("{message}. 부족한 한도는 없으며, 사용량 모니터 자체의 최댓값임")
+            }
+            (true, false) => {
+                format!("{message}; no limit is low; this is the usage monitor's own maximum")
+            }
+            (false, true) => format!("{message}. 시작을 막은 한도: {limits}"),
+            (false, false) => format!("{message}; held back by the {limits}"),
         };
         let used_up = self.held.iter().any(|limit| limit.used_up);
         let (host, session) = (self.choice.host, self.choice.session_id);
         let mut answer = refused(
             self.choice.action,
             code,
-            with_report(format!("{message}; {cause}")),
+            with_report(message),
             &format!(
                 "{otherwise}. {}",
-                session_choice::next_step(host, session, used_up, false)
+                session_choice::next_step(host, session, used_up, korean)
             ),
         );
         if let Some(data) = &mut answer.data {
@@ -2272,8 +2338,8 @@ impl<'a> Pacing<'a> {
 }
 
 /// The one line `auto` adds when it holds work back (design test 17): its state, reason code and
-/// next reset.
-fn auto_report(bundle: &Value) -> String {
+/// next reset, in the saved language.
+fn auto_report(bundle: &Value, korean: bool) -> String {
     let reset = bundle["wait"]["until_unix_seconds"].as_u64().or_else(|| {
         bundle["windows"]
             .as_array()?
@@ -2281,12 +2347,14 @@ fn auto_report(bundle: &Value) -> String {
             .filter_map(|window| window["resets_at_unix_seconds"].as_u64())
             .min()
     });
-    format!(
-        "usage auto state {} ({}); next reset {}",
-        bundle["state"].as_str().unwrap_or("unknown"),
-        bundle["reason_code"].as_str().unwrap_or("unknown"),
-        reset_time(reset, false)
-    )
+    let state = bundle["state"].as_str().unwrap_or("unknown");
+    let reason = bundle["reason_code"].as_str().unwrap_or("unknown");
+    let reset = reset_time(reset, korean);
+    if korean {
+        format!("사용량 auto 상태 {state}({reason}), 다음 초기화 시각 {reset}")
+    } else {
+        format!("usage auto state {state} ({reason}); next reset {reset}")
+    }
 }
 
 /// A worker's model as `claim` and `update --model` judge it: both use the same two rules
@@ -2301,6 +2369,8 @@ struct ModelChoice<'a> {
     model: &'a str,
     difficulty: Option<&'a str>,
     now: u64,
+    /// Whether the usage refusals speak Korean, the user's saved language (OV170-380).
+    korean: bool,
 }
 
 impl ModelChoice<'_> {
@@ -2353,22 +2423,34 @@ impl ModelChoice<'_> {
         if session_choice::model_may_start(self.user_root, self.session_id, &limit, self.now) {
             return Ok(true);
         }
-        let state = if limit.used_up {
-            "used up"
+        let model = self.model;
+        let reset = reset_time(Some(limit.resets_at), self.korean);
+        let message = match (limit.used_up, self.korean) {
+            (true, true) => {
+                format!("{model} 모델의 별도 한도를 다 씀. 초기화 시각: {reset}")
+            }
+            (false, true) => {
+                format!("{model} 모델의 별도 한도가 지금 빠듯함. 초기화 시각: {reset}")
+            }
+            (true, false) => {
+                format!("the own limit of model {model} is used up and resets at {reset}")
+            }
+            (false, false) => {
+                format!("the own limit of model {model} is tight now and resets at {reset}")
+            }
+        };
+        let otherwise = if self.korean {
+            "작업을 미루거나 다음으로 허용된 등급의 모델로 예약하기"
         } else {
-            "tight now"
+            "defer the task or claim it for the next allowed tier's model"
         };
         Err(Box::new(refused(
             self.action,
             "hive.slot-model-limit",
-            with_report(format!(
-                "the own limit of model {} is {state} and resets at {}",
-                self.model,
-                reset_time(Some(limit.resets_at), false)
-            )),
+            with_report(message),
             &format!(
-                "defer the task or claim it for the next allowed tier's model. {}",
-                session_choice::next_step(self.host, self.session_id, limit.used_up, false)
+                "{otherwise}. {}",
+                session_choice::next_step(self.host, self.session_id, limit.used_up, self.korean)
             ),
         )))
     }
@@ -2401,6 +2483,7 @@ fn changed_model_refusal(
         model,
         difficulty: task.difficulty.as_deref(),
         now: record.now,
+        korean: speaks_korean(user_root),
     };
     if let Some(refusal) = choice.top_tier() {
         return Ok(Some(refusal));
@@ -2416,7 +2499,9 @@ fn changed_model_refusal(
         run_id: None,
         account: None,
     });
-    let report = bundle.as_ref().map(auto_report);
+    let report = bundle
+        .as_ref()
+        .map(|bundle| auto_report(bundle, choice.korean));
     Ok(choice
         .own_limit(bundle.as_ref(), &|message| match &report {
             Some(report) => format!("{message}. {report}"),

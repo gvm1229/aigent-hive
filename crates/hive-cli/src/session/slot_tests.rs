@@ -706,6 +706,17 @@ fn a_session_without_its_own_reading_uses_the_users_newest_one() {
     }
 }
 
+/// Save `language` as the user's interface language.
+fn speak(repo: &Repo, language: &str) {
+    let setup = repo.home.join(".hive/config/user-setup.yml");
+    let text = fs::read_to_string(&setup).unwrap();
+    let text = text.replace(
+        "interface_language: en",
+        &format!("interface_language: {language}"),
+    );
+    fs::write(&setup, text).unwrap();
+}
+
 /// OV170-372: a held claim says when its limit resets, in the saved language.
 #[test]
 fn a_held_claim_speaks_the_saved_language_and_names_the_reset() {
@@ -714,13 +725,7 @@ fn a_held_claim_speaks_the_saved_language_and_names_the_reset() {
         ("ko", "5시간 한도가 10% 남아", "초기화 시각: 2"),
     ] {
         let repo = repo();
-        let setup = repo.home.join(".hive/config/user-setup.yml");
-        let text = fs::read_to_string(&setup).unwrap();
-        let text = text.replace(
-            "interface_language: en",
-            &format!("interface_language: {language}"),
-        );
-        fs::write(&setup, text).unwrap();
+        speak(&repo, language);
         repo.takeover(TEST_SESSION, 0, false);
         fs::remove_dir_all(repo.main.join(".hive/runtime/usage-readings")).unwrap();
         store_user_reading(&repo, 0, 10.0, 90.0);
@@ -1802,6 +1807,202 @@ fn the_three_pacing_refusals_follow_the_users_word() {
         assert_eq!(claimed["data"]["user_go_ahead"], true);
         assert_eq!(claimed["data"]["difficulty"], "standard");
         assert_eq!(claimed["data"]["difficulty_lowered"], false);
+    }
+}
+
+/// OV170-380: the three pacing refusals speak the saved language and name the reset; the English
+/// words stay as they were.
+#[test]
+fn the_three_pacing_refusals_speak_the_saved_language() {
+    let large = ["--size", "large", "--difficulty", "standard"];
+    let hard = ["--size", "small", "--difficulty", "standard", "--hard"];
+    let easy = ["--size", "small", "--difficulty", "standard"];
+    for (refusal, held, more, english, korean) in [
+        (
+            "hive.slot-task-too-large",
+            0,
+            &large[..],
+            (
+                "the usage monitor allows small tasks only now and task task is not claimed with --size small",
+                "split it into small tasks that merge on their own and claim those with --size small, or defer it and report the reason",
+            ),
+            (
+                "사용량 모니터가 지금은 작은 작업만 허용하는데 task 작업의 예약에 --size small이 없음",
+                "따로 병합할 수 있는 작은 작업으로 나눠 --size small로 예약하거나, 작업을 미루고 이유를 보고하기",
+            ),
+        ),
+        (
+            "hive.slot-task-deferred",
+            0,
+            &hard[..],
+            (
+                "the usage monitor lowers worker tiers now and task task is hard, so it is deferred instead of run a tier lower",
+                "defer it until usage allows the table's tier and report the reason",
+            ),
+            (
+                "사용량 모니터가 지금 작업자의 모델 등급을 낮추는 중이라, 어려운 task 작업은 낮은 등급으로 실행하지 않고 미룸",
+                "사용량이 원래 등급을 허용할 때까지 작업을 미루고 이유를 보고하기",
+            ),
+        ),
+        (
+            "hive.slot-usage-limit",
+            2,
+            &easy[..],
+            (
+                "the usage monitor allows 2 slots now and 2 are held; running workers keep their slots",
+                "start nothing; wait until a slot is released or usage allows more",
+            ),
+            (
+                "사용량 모니터가 지금 허용하는 자리는 2개이고 2개를 사용 중. 실행 중인 작업자의 자리는 유지",
+                "아무것도 시작하지 말고, 자리가 비거나 사용량이 더 허용할 때까지 기다리기",
+            ),
+        ),
+    ] {
+        for (language, (words, otherwise)) in [("en", english), ("ko", korean)] {
+            let repo = repo();
+            speak(&repo, language);
+            write_test_capture(&repo.main, SMALL_ONLY_TWO);
+            repo.takeover(TEST_SESSION, 0, false);
+            for index in 0..held {
+                small(&repo, &format!("s-{index}"), &[]);
+            }
+            let refused = repo.claim_from(&repo.main, 1, "task", more);
+            assert_eq!(code(&refused), refusal, "{refused}");
+            assert_eq!(refused["exit_code"], 3);
+            let data = &refused["data"];
+            let reset = data["held_by"][0]["resets_at_unix_seconds"].as_u64();
+            let reset = crate::discord::utc_time(reset.unwrap());
+            let ending = if language == "ko" {
+                format!(". 시작을 막은 한도: 5시간 한도(session) 35% 남음, 초기화 시각 {reset}. 사용량 auto 상태 small-only(hive.usage-auto-small-only), 다음 초기화 시각 {reset}")
+            } else {
+                format!("; held back by the 5-hour limit (session): 35.0% left, resets at {reset}. usage auto state small-only (hive.usage-auto-small-only); next reset {reset}")
+            };
+            assert_eq!(refused["message"], format!("{words}{ending}"));
+            let next = session_choice::next_step("claude", TEST_SESSION, false, language == "ko");
+            assert_eq!(refused["next_action"], format!("{otherwise}. {next}"));
+        }
+    }
+}
+
+/// OV170-380: a model's own limit speaks the saved language in `claim` and in `update --model`.
+#[test]
+fn a_model_limit_refusal_speaks_the_saved_language() {
+    for (language, used, state, next) in [
+        (
+            "en",
+            97,
+            "is tight now and resets at 2",
+            "defer the task or claim it for the next allowed tier's model. If the user",
+        ),
+        (
+            "en",
+            100,
+            "is used up and resets at 2",
+            "defer the task or claim it for the next allowed tier's model. Tell the user",
+        ),
+        (
+            "ko",
+            97,
+            "모델의 별도 한도가 지금 빠듯함. 초기화 시각: 2",
+            "작업을 미루거나 다음으로 허용된 등급의 모델로 예약하기. 사용자가",
+        ),
+        (
+            "ko",
+            100,
+            "모델의 별도 한도를 다 씀. 초기화 시각: 2",
+            "작업을 미루거나 다음으로 허용된 등급의 모델로 예약하기. 한도를",
+        ),
+    ] {
+        let repo = repo_with_sonnet_limit(used);
+        speak(&repo, language);
+        let home = repo.home.to_str().unwrap().to_owned();
+        let sonnet = ["--size", "large", "--model", "claude-sonnet-5-6"];
+        let claimed = repo.claim_from(&repo.main, 1, "s-1", &sonnet);
+        let other = repo.claim_from(&repo.main, 1, "o-1", &["--model", "claude-opus-5-5"]);
+        let change = ["--model", "claude-sonnet-5-6", "--user-root", &home];
+        let updated = repo.with_ticket("update", &other["data"]["ticket"], &change);
+        for refused in [claimed, updated] {
+            assert_eq!(code(&refused), "hive.slot-model-limit", "{refused}");
+            let message = refused["message"].as_str().unwrap();
+            assert!(message.contains(state), "{message}");
+            let report = if language == "ko" {
+                ". 사용량 auto 상태 "
+            } else {
+                ". usage auto state "
+            };
+            assert!(message.contains(report), "{message}");
+            assert!(
+                refused["next_action"].as_str().unwrap().starts_with(next),
+                "{refused}"
+            );
+        }
+    }
+}
+
+/// OV170-380: a reset the provider did not report is "unknown" in all four refusals, and the
+/// monitor's own maximum and the overclock wording speak the saved language too.
+#[test]
+fn a_refused_claim_says_when_the_reset_is_unknown() {
+    let far = hive_core::usage_policy::UNKNOWN_RESET_UNIX_SECONDS.unsigned_abs();
+    let bundle = json!({
+        "state": "small-only",
+        "reason_code": "hive.usage-auto-small-only",
+        "effective": {"large_task_floor": 0.5},
+        "windows": [{"name": "session", "length": "5-hour", "cadence": "short", "left": 0.355,
+            "resets_at_unix_seconds": far}],
+        "model_windows": [{"family": "sonnet", "pace": "tight",
+            "tight_until_unix_seconds": far, "used_up": false}],
+    });
+    let repo = repo();
+    for (korean, limit, own, report, maximum) in [
+        (
+            false,
+            "5-hour limit (session): 35.5% left, resets at unknown",
+            "is tight now and resets at unknown",
+            "next reset unknown",
+            "no limit is low",
+        ),
+        (
+            true,
+            "5시간 한도(session) 35.5% 남음, 초기화 시각 알 수 없음",
+            "초기화 시각: 알 수 없음",
+            "다음 초기화 시각 알 수 없음",
+            "부족한 한도는 없으며",
+        ),
+    ] {
+        let choice = ModelChoice {
+            action: Action::Claim,
+            target: &repo.main,
+            user_root: Some(&repo.home),
+            host: "claude",
+            session_id: TEST_SESSION,
+            model: "claude-sonnet-5-6",
+            difficulty: None,
+            now: *START,
+            korean,
+        };
+        let with_report = |message: String| format!("{message}. {}", auto_report(&bundle, korean));
+        let pacing = Pacing::new(&choice, Some(&bundle), true);
+        for (code, (words, next)) in [
+            (
+                "hive.slot-usage-limit",
+                slot_limit_words(2, 2, true, korean),
+            ),
+            ("hive.slot-task-too-large", too_large_words("t", korean)),
+            ("hive.slot-task-deferred", deferred_words("t", korean)),
+        ] {
+            let message = pacing.refusal(code, &words, next, &with_report).message;
+            assert!(message.starts_with(&words), "{message}");
+            assert!(message.contains(limit), "{message}");
+            assert!(message.ends_with(report), "{message}");
+        }
+        let refused = choice.own_limit(Some(&bundle), &with_report).unwrap_err();
+        assert!(refused.message.contains(own), "{}", refused.message);
+        assert!(refused.message.ends_with(report), "{}", refused.message);
+        let alone = Pacing::new(&choice, None, true).refusal("c", "m", "n", &with_report);
+        assert!(alone.message.contains(maximum), "{}", alone.message);
+        let (words, _) = slot_limit_words(2, 2, true, korean);
+        assert!(words.starts_with("overclock"), "{words}");
     }
 }
 
