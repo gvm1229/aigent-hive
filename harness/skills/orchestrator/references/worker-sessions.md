@@ -81,8 +81,10 @@ so it is the exception, for a user who asked for work to go on without them.
 
 ## Models
 
-- Tier means the `tier` number in the model table; a smaller number is a higher model. Tier 1 is for
-  the commanding session only. Local workers, cloud workers, the guide session and read-only helpers
+- Tier means the `tier` number in the model table; a smaller number is a higher model. Only the
+  commanding session may run on tier 1, and it does not have to: the user picks its model, and tier 2
+  is the default. Never ask for tier 1, and never write it as needed in a handoff or start prompt for
+  the next commanding session. Local workers, cloud workers, the guide session and read-only helpers
   run on what `hive roster models` answers, at tier 2 or lower. If it answers tier 1, start nothing
   for that role and tell the user.
 - The only exception: the one review round right before a stable release, when the project's own rules

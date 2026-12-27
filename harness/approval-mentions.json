@@ -656,6 +656,10 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "- Your model is the user's choice; the table's `orchestrator` answer is only the default. Tier 1 is allowed for you, never required: do not ask for it or switch to it."
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
       "text": "- Every brief also carries the question rule: never ask the user or open a question tool in the"
     },
     {

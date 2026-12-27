@@ -39,7 +39,7 @@ count above zero goes first, bold, with reasons. If nothing needs the user, send
   (key, token) pasted into chat. Decisions and worker questions stay here. If the host cannot start
   a session, write the guide to one file and give its path.
 ## 3. Models
-- Your model is the user's; if it differs from role `orchestrator` in the model table, say so once.
+- Your model is the user's choice; the table's `orchestrator` answer is only the default. Tier 1 is allowed for you, never required: do not ask for it or switch to it.
 - Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier 2 or
   lower, except a pre-stable review [with a permit](references/worker-sessions.md#pre-stable-review).
   Use no route that takes no model or may ignore it. Right after a start [check the model](references/worker-sessions.md#models).
