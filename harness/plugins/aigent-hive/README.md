@@ -74,8 +74,8 @@ When your message starts with `/aigent-hive:orchestrator` or `/orchestrator`, it
 `[orchestrator] ` before the session title. Claude Code tells the hook only a title that you or a
 hook set; without one, the title becomes the first line of your request (up to 60 characters) or
 the folder name. It changes nothing else, stores nothing, and any failure leaves the title as it is.
-The Claude desktop app keeps its own title, so there the `orchestrator` Skill asks the session to
-rename itself with the app's tool. Codex and Antigravity hooks cannot set a session name.
+The Claude desktop app keeps its own title, so there the answer of
+`hive session slot takeover` asks the session to rename itself with the app's tool. Codex and Antigravity hooks cannot set a session name.
 
 ## Antigravity plugin hooks (Antigravity 2.0/Chat, `agy` CLI, Antigravity IDE)
 

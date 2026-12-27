@@ -7,7 +7,8 @@
 //! failure print nothing. It never blocks or changes the prompt, reads no transcript, stores
 //! nothing and always exits 0. Codex and Antigravity hook outputs have no session-name field, so
 //! no such hook exists for them. The Claude desktop app writes its own title back; there the
-//! orchestrator Skill asks the session to rename itself with the app's tool.
+//! answer of `hive session slot takeover` asks the session to rename itself with the app's tool
+//! (`slot_title`, OV170-386).
 
 use std::io::Read;
 use std::process::ExitCode;

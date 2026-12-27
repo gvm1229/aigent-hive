@@ -58,6 +58,9 @@ pub(crate) mod permit;
 #[path = "slot_start.rs"]
 pub(crate) mod start;
 
+#[path = "slot_title.rs"]
+mod title;
+
 #[path = "slot_watch.rs"]
 mod watch;
 
@@ -1632,12 +1635,18 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
     let next_action = (!tickets.is_empty()).then(|| {
         "record the carried-over worktrees as \"transferred from <session> gen N\" in your session record before removing any, then reconcile each slot with host sessions, `git worktree list`, branches and pull requests".to_owned()
     });
+    // Said here because a rule that lives only in the Skill text was forgotten (OV170-386).
+    let title = title::step(
+        host,
+        crate::usage_control::in_claude_desktop_app(),
+        speaks_korean(arguments.user_root.as_deref()),
+    );
     Ok(result(
         Action::Takeover,
         "hive.slot-generation-taken",
         format!("this session owns generation {next} ({reason})"),
         changed,
-        next_action,
+        title.before(next_action),
         json!({
             "generation": next,
             "previous_generation": previous,
@@ -1646,6 +1655,7 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
             "tickets": tickets,
             "capacity": record.checkout.capacity(&limit),
             "worker_limit": limit.json(),
+            "session_title": title.json(),
         }),
     ))
 }
