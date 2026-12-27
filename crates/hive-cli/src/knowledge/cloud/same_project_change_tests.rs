@@ -1,0 +1,409 @@
+//! OV170-428: what can change after two computers met the same project, and what must not mix.
+
+use super::super::{choices, Computer};
+use super::{copy, exchange, git, pair, repository, APP};
+use crate::knowledge::cloud::cost::CloudProvider;
+use hive_wiki::bundle_io::BundlePublishMode;
+use hive_wiki::bundle_store::{export_bundle, import_bundle, BundleImportMode};
+use hive_wiki::cloud_sync::CloudItem;
+use hive_wiki::portable::{BundleLimits, BundleScope};
+use hive_wiki::shared::canonical_root;
+use hive_wiki::store::RagStore;
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const STARTER: &str = "https://github.com/org/starter.git";
+const BLOG: &str = "https://github.com/me/blog.git";
+
+fn address(folder: &Path, remote: &str) {
+    git(folder, &["remote", "set-url", "origin", remote]);
+}
+
+/// The project of `from` in another folder of `computer`.
+fn clone(computer: &Computer, from: &Path, place: &str, remote: Option<&str>) -> PathBuf {
+    let folder = computer.place("clones").join(place);
+    copy(from, &folder, remote);
+    canonical_root(&folder).unwrap()
+}
+
+/// One repository in two folders that share their knowledge.
+fn joined() -> (Computer, PathBuf, Computer, PathBuf) {
+    let (mut one, mut two) = pair();
+    let here = one.place("a/app");
+    repository(&here, "app", Some(APP));
+    one.set_up(&here);
+    one.note(&here, "build.tool", "The build uses zebrafish");
+    one.settle_down();
+    let there = clone(&two, &here, "app", Some(APP));
+    two.set_up(&there);
+    two.note(&there, "test.tool", "The tests use armadillo");
+    exchange(&mut one, &mut two);
+    assert_eq!(one.id_of(&here), two.id_of(&there));
+    assert_eq!(one.facts(&here), two.facts(&there));
+    (one, here, two, there)
+}
+
+/// Give the project in `folder` the identifier another project has, as one path on two
+/// computers does.
+fn same_path(computer: &Computer, folder: &Path, other: &Computer, theirs: &Path) {
+    let old = computer.collection(folder).unwrap();
+    let new = other.collection(theirs).unwrap();
+    for name in ["collections.yml", "projects.yml"] {
+        let file = computer.root.path().join(".hive/config").join(name);
+        let text = fs::read_to_string(&file).unwrap();
+        let text = text
+            .replace(&old.collection_id, &new.collection_id)
+            .replace(
+                old.source_project_id.as_ref().unwrap(),
+                new.source_project_id.as_ref().unwrap(),
+            );
+        fs::write(&file, text).unwrap();
+    }
+    RagStore::open(computer.root.path())
+        .unwrap()
+        .rebuild()
+        .unwrap();
+}
+
+/// Finding 1: the address of a template stays only as long as the folder has it.
+#[test]
+fn an_address_the_folder_no_longer_has_joins_nothing() {
+    let (mut one, mut two) = pair();
+    let blog = one.place("a/blog");
+    repository(&blog, "starter", Some(STARTER));
+    one.set_up(&blog);
+    one.note(&blog, "blog.tool", "The blog uses zebrafish");
+    one.settle_down();
+    address(&blog, BLOG);
+    one.settle_down();
+    let shop = clone(&two, &blog, "shop", Some(STARTER));
+    two.set_up(&shop);
+    two.note(&shop, "shop.tool", "The shop uses armadillo");
+    exchange(&mut one, &mut two);
+    assert!(!two.finds(&shop, "zebrafish") && !one.finds(&blog, "armadillo"));
+    two.answer(false);
+    exchange(&mut one, &mut two);
+    assert!(!two.finds(&shop, "zebrafish") && !one.finds(&blog, "armadillo"));
+    // The new address proves the project.
+    let clone = clone(&two, &blog, "blog", Some(BLOG));
+    two.set_up(&clone);
+    exchange(&mut one, &mut two);
+    assert!(two.finds(&clone, "zebrafish") && !two.finds(&shop, "zebrafish"));
+    assert!(!one.questions() && !two.questions());
+}
+
+#[test]
+fn a_changed_address_stops_the_sharing_until_the_answer() {
+    for same in [true, false] {
+        let (mut one, here, mut two, there) = joined();
+        address(&there, BLOG);
+        two.note(&there, "new.tool", "The new part uses walrus");
+        one.note(&here, "old.tool", "The old part uses pelican");
+        exchange(&mut one, &mut two);
+        assert!(!one.finds(&here, "walrus") && !two.finds(&there, "pelican"));
+        two.answer(same);
+        exchange(&mut one, &mut two);
+        assert_eq!(one.finds(&here, "walrus"), same);
+        assert_eq!(two.finds(&there, "pelican"), same);
+        assert!(two.finds(&there, "armadillo") && two.finds(&there, "walrus"));
+        assert!(one.finds(&here, "zebrafish") && one.finds(&here, "pelican"));
+        assert_eq!(one.finds(&here, "armadillo"), same);
+        assert_eq!(two.finds(&there, "zebrafish"), same);
+        assert!(!one.questions() && !two.questions());
+    }
+}
+
+/// Finding 2: what one cloud confirmed says nothing about another one.
+#[test]
+fn the_same_path_in_another_cloud_is_asked_again() {
+    let mut one = Computer::new();
+    one.connect("neon");
+    let here = one.place("a/app");
+    repository(&here, "app", Some(APP));
+    one.set_up(&here);
+    one.note(&here, "build.tool", "The build uses zebrafish");
+    one.settle_down();
+
+    let mut two = Computer::new();
+    two.connect("neon");
+    let there = two.place("b/app");
+    repository(&there, "blog", Some(BLOG));
+    two.set_up(&there);
+    same_path(&two, &there, &one, &here);
+    two.note(&there, "test.tool", "The tests use armadillo");
+    two.settle_down();
+    two.settle_down();
+    assert_eq!(two.run("disconnect").code, "hive.cloud-disconnected");
+    let mut two = two.sign_in_like(&one);
+    let mut screen = two.join("neon");
+    while two.records().connection().is_none() {
+        screen = two.choose(&screen, 0);
+    }
+    let sent = two.run("sync --local-only upload");
+    assert_eq!(
+        sent.code, "hive.cloud-synced",
+        "{} {}",
+        screen.message, sent.message
+    );
+    exchange(&mut one, &mut two);
+    assert!(!two.finds(&there, "zebrafish") && !one.finds(&here, "armadillo"));
+    two.answer(false);
+    exchange(&mut one, &mut two);
+    assert!(!two.finds(&there, "zebrafish") && !one.finds(&here, "armadillo"));
+    assert!(two.finds(&there, "armadillo") && one.finds(&here, "zebrafish"));
+}
+
+/// Finding 3: a lost project list does not undo the connection.
+#[test]
+fn registering_again_keeps_the_shared_project() {
+    for listed in [false, true] {
+        let (mut one, here, mut two, there) = joined();
+        let list = two.root.path().join(".hive/config/projects.yml");
+        fs::remove_file(&list).unwrap();
+        if listed {
+            // Something looked at the projects in between, so no folder is attached any more.
+            hive_wiki::shared::ensure_project_registry(two.root.path()).unwrap();
+            let store = RagStore::open(two.root.path()).unwrap();
+            hive_wiki::shared::sync_current_project_registry(two.root.path(), &store).unwrap();
+        }
+        two.set_up(&there);
+        assert_eq!(two.id_of(&there), one.id_of(&here));
+        assert!(two.finds(&there, "zebrafish"));
+        two.note(&there, "new.tool", "The new part uses walrus");
+        exchange(&mut one, &mut two);
+        assert!(one.finds(&here, "walrus"));
+    }
+}
+
+/// Finding 3: knowledge without a record of its project waits, and everything else goes on.
+#[test]
+fn knowledge_of_an_unknown_project_stops_nobody() {
+    let (mut one, here, mut two, there) = joined();
+    let lonely = one.place("c/lonely");
+    one.set_up(&lonely);
+    one.note(&lonely, "lonely.tool", "The lonely one uses walrus");
+    let id = one.id_of(&lonely);
+    one.settle_down();
+    let database = one.world.database(CloudProvider::Neon);
+    let path = format!(".hive/portable/collections/{id}/collection.json");
+    let record: CloudItem = database.borrow_mut().items.remove(&path).unwrap();
+    one.note(&here, "more.tool", "One more uses pelican");
+    one.settle_down();
+    two.settle_down();
+    assert!(two.finds(&there, "pelican"));
+    // The record comes later.
+    {
+        let mut database = database.borrow_mut();
+        database.version += 1;
+        let version = database.version;
+        database.items.insert(path, CloudItem { version, ..record });
+    }
+    two.settle_down();
+    let store = RagStore::open(two.root.path()).unwrap();
+    assert_eq!(store.load_collection_claims(&id).unwrap().len(), 1);
+}
+
+fn export(computer: &Computer, name: &str) -> PathBuf {
+    let file = computer.root.path().join(name);
+    export_bundle(
+        computer.root.path(),
+        BundleScope::AllPortable,
+        &file,
+        &BundlePublishMode::CreateOnly,
+        BundleLimits::default(),
+    )
+    .unwrap();
+    file
+}
+
+/// Findings 4 and 5: bundles know nothing about the connection.
+#[test]
+fn export_and_import_work_before_and_after_the_connection() {
+    let (mut one, mut two) = pair();
+    let here = one.place("a/app");
+    repository(&here, "app", Some(APP));
+    one.set_up(&here);
+    one.note(&here, "build.tool", "The build uses zebrafish");
+    let early = export(&one, "early.hivekb");
+    one.settle_down();
+    let there = clone(&two, &here, "app", Some(APP));
+    two.set_up(&there);
+    two.note(&there, "test.tool", "The tests use armadillo");
+    let theirs = export(&two, "theirs.hivekb");
+    exchange(&mut one, &mut two);
+
+    let import = |computer: &Computer, file: &Path| {
+        let mode = BundleImportMode::Apply;
+        import_bundle(computer.root.path(), file, mode, BundleLimits::default()).unwrap();
+    };
+    for (computer, folder) in [(&one, &here), (&two, &there)] {
+        let late = export(computer, "late.hivekb");
+        let facts = computer.facts(folder);
+        import(computer, &early);
+        import(computer, &theirs);
+        import(computer, &late);
+        assert_eq!(computer.facts(folder), facts);
+        let bytes = fs::read(&late).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("zz-hive-"));
+    }
+    exchange(&mut one, &mut two);
+    assert_eq!(one.facts(&here).len(), 2);
+    assert_eq!(one.facts(&here), two.facts(&there));
+    assert!(!one.questions() && !two.questions());
+}
+
+/// Finding 6: a connection that was wrong ends on every computer and stays ended.
+#[test]
+fn separated_projects_stay_apart_and_keep_their_own_facts() {
+    for leaving in [true, false] {
+        let (mut one, here, mut two, there) = joined();
+        one.note(&here, "late.one", "Late one uses pelican");
+        two.note(&there, "late.two", "Late two uses walrus");
+        exchange(&mut one, &mut two);
+        let folder = if leaving { &there } else { &here };
+        let computer = if leaving { &mut two } else { &mut one };
+        let line = format!("separate --target {}", folder.display());
+        let screen = computer.run(&line);
+        assert_eq!(
+            screen.code, "hive.cloud-separate-question",
+            "{}",
+            screen.message
+        );
+        assert!(screen.message.contains("2 facts"), "{}", screen.message);
+        // The folder of a test has no blank, so the quotes can go.
+        let command = choices(&screen)[1].clone().unwrap().replace('"', "");
+        let done = computer.run(command.strip_prefix("hive knowledge cloud ").unwrap());
+        assert_eq!(done.code, "hive.cloud-separated", "{}", done.message);
+        exchange(&mut one, &mut two);
+        for _ in 0..2 {
+            assert!(one.finds(&here, "zebrafish") && one.finds(&here, "pelican"));
+            assert!(two.finds(&there, "armadillo") && two.finds(&there, "walrus"));
+            assert!(!one.finds(&here, "armadillo") && !one.finds(&here, "walrus"));
+            assert!(!two.finds(&there, "zebrafish") && !two.finds(&there, "pelican"));
+            assert!(!one.questions() && !two.questions());
+            one.set_up(&here);
+            two.set_up(&there);
+            exchange(&mut one, &mut two);
+        }
+    }
+}
+
+/// Finding 7: an older Hive reads this file strictly.
+#[test]
+fn an_older_hive_can_read_the_saved_state() {
+    let (one, _, two, _) = joined();
+    for computer in [&one, &two] {
+        let file = computer.root.path().join(".hive/runtime/cloud/state.json");
+        let state: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        let known = [
+            "base",
+            "collections",
+            "conflicts",
+            "deferred",
+            "divergent",
+            "held",
+            "last_version",
+            "schema_version",
+        ];
+        for name in state["state"].as_object().unwrap().keys() {
+            assert!(known.contains(&name.as_str()), "{name}");
+        }
+    }
+}
+
+/// Found by random orders: two clones on one computer cannot share one collection, so a third
+/// computer that moves from one to the other must leave the facts of the first one there.
+#[test]
+fn a_project_that_moves_on_leaves_the_facts_of_the_others() {
+    let (mut one, mut two) = pair();
+    let mut clones = Vec::<PathBuf>::new();
+    for place in ["a", "b"] {
+        let folder = one.place(place).join("app");
+        match clones.first() {
+            None => repository(&folder, "app", Some(APP)),
+            Some(first) => copy(first, &folder, Some(BLOG)),
+        }
+        let folder = canonical_root(&folder).unwrap();
+        one.set_up(&folder);
+        clones.push(folder);
+    }
+    one.note(&clones[0], "first.tool", "The first uses zebrafish");
+    one.note(&clones[1], "second.tool", "The second uses walrus");
+    one.settle_down();
+    let there = clone(&two, &clones[0], "app", Some(APP));
+    two.set_up(&there);
+    two.note(&there, "test.tool", "The tests use armadillo");
+    exchange(&mut one, &mut two);
+    assert!(two.finds(&there, "zebrafish"));
+    // The address changes, and the user connects the folder with the other clone as well.
+    address(&there, BLOG);
+    two.settle_down();
+    two.answer(true);
+    exchange(&mut one, &mut two);
+    for _ in 0..3 {
+        if two.questions() {
+            two.answer(true);
+        }
+        if one.questions() {
+            one.answer(true);
+        }
+        exchange(&mut one, &mut two);
+    }
+    assert!(one.finds(&clones[0], "zebrafish") && one.finds(&clones[1], "walrus"));
+    assert!(two.finds(&there, "armadillo"));
+}
+
+/// Found by random orders: a folder that vanished while its project was in doubt.
+#[test]
+fn a_folder_that_vanishes_in_doubt_takes_nothing_from_the_others() {
+    let (mut one, here, mut two, there) = joined();
+    address(&there, BLOG);
+    two.settle_down();
+    two.note(&there, "new.tool", "The new part uses walrus");
+    fs::rename(&there, there.with_file_name("gone")).unwrap();
+    exchange(&mut one, &mut two);
+    assert!(one.finds(&here, "zebrafish") && one.finds(&here, "armadillo"));
+    assert!(!one.finds(&here, "walrus"));
+    // The fact nobody else has is still on this computer.
+    let store = RagStore::open(two.root.path()).unwrap();
+    let kept = two.registry().iter().any(|record| {
+        let claims = store.load_collection_claims(&record.collection_id).unwrap();
+        claims
+            .iter()
+            .any(|claim| claim.normalized_fact.contains("walrus"))
+    });
+    assert!(kept);
+}
+
+/// Found by random orders: one computer says no while another one, not knowing it, says yes.
+#[test]
+fn an_answer_another_computer_overtook_is_asked_again() {
+    let (mut one, mut two) = pair();
+    let (here, there) = (one.place("a/notes"), two.place("b/notes"));
+    one.set_up(&here);
+    one.note(&here, "one.tool", "The first notes mention zebrafish");
+    two.set_up(&there);
+    two.note(&there, "two.tool", "The second notes mention armadillo");
+    exchange(&mut one, &mut two);
+    // The one that does not move hears of the other answer only after the connection.
+    let one_moves = two.id_of(&there) < one.id_of(&here);
+    let (stays, moves) = if one_moves {
+        (&mut two, &mut one)
+    } else {
+        (&mut one, &mut two)
+    };
+    stays.answer(false);
+    moves.answer(true);
+    moves.settle_down();
+    exchange(&mut one, &mut two);
+    assert!(!one.finds(&here, "armadillo") || !two.finds(&there, "zebrafish"));
+    let asked = if one_moves { &mut two } else { &mut one };
+    asked.answer(false);
+    exchange(&mut one, &mut two);
+    two.note(&there, "new.tool", "The new notes mention walrus");
+    exchange(&mut one, &mut two);
+    assert!(one.finds(&here, "zebrafish") && two.finds(&there, "armadillo"));
+    assert!(!one.finds(&here, "walrus"));
+    assert!(!one.questions() && !two.questions());
+}

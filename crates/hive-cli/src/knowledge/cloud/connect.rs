@@ -23,6 +23,7 @@ use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage}
 use hive_wiki::bundle_store::cloud_apply::{sync_cloud_local, CloudSyncMode, CloudSyncRequest};
 use hive_wiki::cloud_sync::{CloudPolicy, CloudState};
 use hive_wiki::collection::USER_ROOT_COLLECTION_ID;
+use hive_wiki::project_link::CloudProjects;
 use hive_wiki::WikiError;
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -552,6 +553,8 @@ fn counts(job: &Job<'_>) -> Result<Counts, WikiError> {
             pulled: &[],
             decisions: &BTreeMap::new(),
             policy: CloudPolicy::default(),
+            projects: &CloudProjects::default(),
+            complete: false,
         },
         CloudSyncMode::Preview,
     )?;

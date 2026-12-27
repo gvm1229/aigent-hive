@@ -6,9 +6,10 @@ use super::auto;
 use super::computers::{self, Removal, Removed};
 use super::connect::{connect, ConnectOptions, Connected};
 use super::cost::{CloudProvider, PROJECT_NAME};
-use super::job::{Job, Stop};
+use super::job::{question, Choice, Job, Stop};
 use super::questions;
 use super::record::{AddressAnswer, Connection, JoinAnswer, MergeAnswer, PlanPage, Records};
+use super::same_project::{self, Separated};
 use super::settings::{self, Request};
 use super::sync_run::{sync, unsent, LocalOnly, SyncOptions, SyncReport};
 use super::world::{RealWorld, World};
@@ -33,6 +34,7 @@ const CONFLICTS: &str = "ShowCloudConflicts";
 const RESOLVE: &str = "ResolveCloudConflict";
 const AUTO: &str = "SetCloudAutoSync";
 const SETTINGS: &str = "SyncCloudSettings";
+const SEPARATE: &str = "SeparateCloudProject";
 /// How long a command of the user waits for another one. A sync in the background mostly ends
 /// within seconds. Tests hold the lock on purpose and need not wait that long.
 const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -49,6 +51,7 @@ pub(super) enum Command {
     RemoveComputer,
     Conflicts,
     Resolve,
+    Separate,
     Settings,
     /// `on` or `off` follows.
     Auto,
@@ -67,6 +70,7 @@ impl Command {
             "remove-computer" => Self::RemoveComputer,
             "conflicts" => Self::Conflicts,
             "resolve" => Self::Resolve,
+            "separate" => Self::Separate,
             "settings" => Self::Settings,
             "auto" => Self::Auto,
             auto::WORKER => Self::Worker,
@@ -83,6 +87,7 @@ impl Command {
             Self::AddComputer | Self::RemoveComputer => COMPUTERS,
             Self::Conflicts => CONFLICTS,
             Self::Resolve => RESOLVE,
+            Self::Separate => SEPARATE,
             Self::Settings => SETTINGS,
             Self::Auto => AUTO,
             Self::Worker => auto::WORKER,
@@ -121,6 +126,7 @@ impl Command {
             ],
             Self::RemoveComputer => &["--user-root", "--computer", "--confirm", "--key-replaced"],
             Self::Resolve => &["--user-root", "--id", "--answer"],
+            Self::Separate => &["--user-root", "--target", "--confirm"],
             Self::Settings => &[
                 "--user-root",
                 "--apply",
@@ -144,7 +150,7 @@ pub(crate) fn run(arguments: &[String]) -> KnowledgeResult {
         return failure(
             STATUS,
             &WikiError::InvalidInput(
-                "knowledge cloud takes connect, status, sync, disconnect, add-computer, remove-computer, settings, auto, conflicts or resolve"
+                "knowledge cloud takes connect, status, sync, disconnect, add-computer, remove-computer, settings, auto, conflicts, resolve or separate"
                     .to_owned(),
             ),
         );
@@ -223,7 +229,12 @@ fn start(
         lifetime::today(),
         &mut world,
     );
-    if result.exit_code == 0 && matches!(command, Command::Resolve | Command::Auto) {
+    if result.exit_code == 0
+        && matches!(
+            command,
+            Command::Resolve | Command::Separate | Command::Auto
+        )
+    {
         auto::start(&user_root);
     }
     result
@@ -273,6 +284,7 @@ pub(super) fn run_in(
         Command::RemoveComputer => run_remove_computer(&mut job, &options),
         Command::Conflicts => run_conflicts(&job),
         Command::Resolve => run_resolve(&mut job, &options),
+        Command::Separate => run_separate(&mut job, &options),
         Command::Settings => run_settings(&mut job, &options),
         Command::Auto => run_auto(&job, switch),
         Command::Worker => {
@@ -850,6 +862,116 @@ fn run_resolve(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResu
             )
         })
     })
+}
+
+/// End a wrong connection of a project folder with a project of another computer.
+fn run_separate(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult, Stop> {
+    let target = PathBuf::from(required(options, "--target")?);
+    let confirmed = yes(options, "--confirm")?;
+    ensure_converted(job)?;
+    let work = |job: &mut Job<'_>| {
+        // A connection can also end after the cloud was disconnected.
+        let cloud = job.saved()?;
+        same_project::separate(job, cloud.as_ref(), &target, confirmed)
+    };
+    let ko = job.language == InterfaceLanguage::Ko;
+    let parts = |(own, others, unknown): (usize, usize, usize)| {
+        let mut lines = vec![if ko {
+            format!("- 이 폴더에서 기록한 지식 {own}개: 이 폴더의 프로젝트로 이동. 다른 컴퓨터의 프로젝트에서는 다음 동기화 때 사라집니다.")
+        } else {
+            format!("- {own} facts recorded in this folder: they move to the project of this folder. The next sync takes them out of the project of the other computers.")
+        }];
+        lines.push(if ko {
+            format!("- 다른 컴퓨터에서 기록한 지식 {others}개: 다른 컴퓨터의 프로젝트에만 남습니다.")
+        } else {
+            format!("- {others} facts recorded on other computers: they stay only in the project of the other computers.")
+        });
+        if unknown > 0 {
+            lines.push(if ko {
+                format!("- 어느 쪽에서 기록했는지 알 수 없거나 양쪽이 함께 고친 지식 {unknown}개: 양쪽에 모두 남깁니다. 필요 없는 쪽에서 잊게 할 수 있습니다.")
+            } else {
+                format!("- {unknown} facts whose origin is not known, or that both sides changed: both projects keep them. You can forget them where they do not belong.")
+            });
+        }
+        lines.push(job_line(ko).to_owned());
+        lines.join("\n")
+    };
+    match locked(job, work)? {
+        Separated::NotShared => Ok(done(
+            SEPARATE,
+            "hive.cloud-project-not-shared",
+            job.say(
+                "이 폴더의 프로젝트는 다른 컴퓨터와 지식을 함께 쓰고 있지 않습니다. 바뀐 것은 없습니다.",
+                "The project in this folder shares no knowledge with another computer. Nothing changed.",
+            ),
+            Vec::new(),
+            json!({ "items": [] }),
+        )),
+        Separated::Ask { name, facts } => {
+            let text = if ko {
+                format!("프로젝트 `{name}`을(를) 다른 컴퓨터의 프로젝트와 분리할까요? 분리하면 서로 다른 프로젝트로 보고 다시 묻지 않습니다.\n{}", parts(facts))
+            } else {
+                format!("Separate the project `{name}` from the project of your other computers? Hive then treats them as different projects and does not ask again.\n{}", parts(facts))
+            };
+            let folder = format!("\"{}\"", target.display());
+            let choices = vec![
+                Choice {
+                    label: job
+                        .say("그대로 함께 쓰기", "Keep sharing the knowledge")
+                        .to_owned(),
+                    command: None,
+                },
+                Choice {
+                    label: job
+                        .say("백업한 뒤 분리하기", "Back up and separate")
+                        .to_owned(),
+                    command: Some(
+                        job.command("separate", &[("--target", &folder), ("--confirm", "yes")]),
+                    ),
+                },
+            ];
+            Err(question("hive.cloud-separate-question", text, choices))
+        }
+        Separated::Done {
+            name,
+            facts,
+            backups,
+        } => {
+            let mut text = if ko {
+                format!("프로젝트 `{name}`을(를) 다른 컴퓨터의 프로젝트와 분리했습니다. 다음 동기화 때 다른 컴퓨터에도 적용됩니다.\n{}", parts(facts))
+            } else {
+                format!("The project `{name}` is separate from the project of your other computers now. The next sync tells them.\n{}", parts(facts))
+            };
+            if job.records.auto_off() {
+                text.push_str(job.say(
+                    "\n자동 동기화가 꺼져 있으니 `hive knowledge cloud sync`를 실행하세요.",
+                    "\nAutomatic sync is off, so run `hive knowledge cloud sync`.",
+                ));
+            }
+            let (own, others, unknown) = facts;
+            Ok(done(
+                SEPARATE,
+                "hive.cloud-separated",
+                &text,
+                backups.clone(),
+                json!({
+                    "moved": own,
+                    "left": others,
+                    "copied": unknown,
+                    "backups": backups,
+                    "items": [{ "target": name, "outcome": "done" }],
+                }),
+            ))
+        }
+    }
+}
+
+const fn job_line(ko: bool) -> &'static str {
+    if ko {
+        "- 프로젝트 폴더 안의 위키 문서: 폴더에 있는 그대로 양쪽에 남습니다."
+    } else {
+        "- Wiki pages inside the project folder: both sides keep what they have."
+    }
 }
 
 /// The result of a question about a setting; the other questions go on after it.

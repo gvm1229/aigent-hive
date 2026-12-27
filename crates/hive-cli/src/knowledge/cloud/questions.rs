@@ -4,13 +4,14 @@
 use super::job::{question, Choice, Job, Stop};
 use super::same_project;
 use super::settings;
-use super::sync_run::{apply, back_up, SyncReport};
+use super::sync_run::{apply, back_up, Pulled, SyncReport};
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::{
     cloud_decisions, cloud_questions, settle_same_topic, CloudAnswer, CloudQuestion,
     CloudQuestionKind, CloudQuestionSide,
 };
 use hive_wiki::cloud_sync::CloudPolicy;
+use hive_wiki::project_link::CloudProjects;
 use std::fmt::Write as _;
 
 /// Longer page texts are cut on the screen; nothing is cut in the knowledge.
@@ -45,6 +46,9 @@ pub(super) fn screen(job: &Job<'_>, asked: &CloudQuestion, count: usize) -> Stop
         (CloudQuestionKind::OtherPlace, false) => format!("Two computers keep the knowledge `{name}` in different projects. Use the place this computer chose everywhere? For the other place, answer the same question on the other computer."),
         (CloudQuestionKind::ForgottenPage, true) => format!("다른 컴퓨터에서 잊기로 한 문서(`{name}`)를 이 컴퓨터에서는 쓰고 있습니다. 계속 쓸까요?"),
         (CloudQuestionKind::ForgottenPage, false) => format!("Another computer chose to forget `{name}`, but this one still uses it. Keep using it?"),
+        // One identifier, but the folder here is new to it, or its address or history changed.
+        (CloudQuestionKind::SameProject, true) if asked.cloud.text.is_none() => format!("이 컴퓨터의 프로젝트 `{name}`이(가) 다른 컴퓨터에서 쓰는 프로젝트와 같은 것인가요? 클라우드에는 같은 프로젝트로 적혀 있지만, 이 폴더의 저장소 주소나 Git 기록으로는 확인되지 않습니다. 주소를 바꿨거나 다른 저장소일 수 있습니다. 답할 때까지 이 프로젝트의 지식은 주고받지 않습니다. 같다고 답하면 지식을 함께 쓰고, 다르다고 답하면 이 폴더에서 기록한 지식만 이 프로젝트에 남겨 따로 보관합니다."),
+        (CloudQuestionKind::SameProject, false) if asked.cloud.text.is_none() => format!("Is the project `{name}` on this computer the same one you use on another computer? The cloud lists it as the same project, but the repository address or the Git history of this folder does not confirm it. The address may have changed, or it is another repository. Until you answer, no knowledge of this project is sent or received. If you say yes, both computers share it. If you say no, this project keeps only what was recorded in this folder and stays separate."),
         (CloudQuestionKind::SameProject, true) => format!("이 컴퓨터의 프로젝트 `{name}`이(가) 다른 컴퓨터에서 쓰는 프로젝트와 같은 것인가요? 폴더 이름이나 Git의 첫 기록은 맞지만, 저장소 주소로는 같은 프로젝트인지 확인하지 못했습니다. 같다고 답하면 두 컴퓨터가 이 프로젝트의 지식을 함께 쓰고, 다르다고 답하면 따로 보관합니다."),
         (CloudQuestionKind::SameProject, false) => format!("Is the project `{name}` on this computer the same one you use on another computer? The folder name or the first Git commit matches, but the repository address does not prove it. If you say yes, both computers share the knowledge of this project. If you say no, it stays separate."),
     };
@@ -231,7 +235,12 @@ pub(super) fn settle(
         allow_mass_delete: true,
         ..CloudPolicy::default()
     };
-    let outcome = apply(job, &state, &[], policy, &decisions, &mut report)?;
+    let nothing = Pulled {
+        items: &[],
+        complete: false,
+        projects: &CloudProjects::default(),
+    };
+    let outcome = apply(job, &state, &nothing, policy, &decisions, &mut report)?;
     job.records.save_state(cloud, &outcome.state)?;
     Ok(report)
 }

@@ -665,7 +665,10 @@ impl Computer {
 
     /// A computer with a finished first setup and no knowledge.
     fn empty() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        Self::empty_in(tempfile::tempdir().unwrap())
+    }
+
+    fn empty_in(root: tempfile::TempDir) -> Self {
         fs::create_dir_all(root.path().join(".hive/config")).unwrap();
         fs::write(root.path().join(".hive/config/user-setup.yml"), SETUP).unwrap();
         Self {
@@ -677,12 +680,16 @@ impl Computer {
 
     /// Sign this computer in to the account of `other`. Nothing else is shared.
     fn sign_in_like(mut self, other: &Self) -> Self {
+        self.use_account_of(other);
+        self
+    }
+
+    fn use_account_of(&mut self, other: &Self) {
         self.world.databases.clone_from(&other.world.databases);
         self.world.more.clone_from(&other.world.more);
         self.world.access = Rc::clone(&other.world.access);
         self.world.projects.clone_from(&other.world.projects);
         self.world.cluster = other.world.cluster;
-        self
     }
 
     fn records(&self) -> Records {

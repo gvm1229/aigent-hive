@@ -18,10 +18,11 @@ use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
 use crate::user_install::backup::location;
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_apply::{
-    cloud_local_files, cloud_pull_from, sync_cloud_local, CloudSyncMode, CloudSyncOutcome,
-    CloudSyncRequest,
+    cloud_local_files, cloud_pull_from, cloud_waiting_ended, sync_cloud_local, CloudSyncMode,
+    CloudSyncOutcome, CloudSyncRequest, CloudUpload,
 };
 use hive_wiki::cloud_sync::{CloudDecision, CloudItem, CloudPolicy, CloudState};
+use hive_wiki::project_link::CloudProjects;
 use hive_wiki::WikiError;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -101,6 +102,8 @@ pub(super) fn unsent(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usiz
             allow_mass_delete: true,
             ..CloudPolicy::default()
         },
+        projects: &CloudProjects::default(),
+        complete: false,
     };
     sync_cloud_local(job.user_root, &request, CloudSyncMode::Preview)
         .map(|outcome| outcome.uploads.len())
@@ -176,9 +179,11 @@ fn sync_once(
     let known = job.records.settings(cloud);
     let mut reread = known.as_ref().is_none_or(|known| known.reread);
     let mut shared = known.unwrap_or_default();
-    same_project::prepare(job, &state, probe.last_version == 0)?;
+    let mut here = same_project::prepare(job, cloud, &connection.computer_id, &state)?;
     // Connecting projects changes what there is to compare, so it adds one round.
-    for round in 0..=ROUNDS {
+    // So does a project that became certain.
+    let mut connected = false;
+    for _ in 0..ROUNDS + 3 {
         let since = if reread {
             0
         } else {
@@ -188,7 +193,13 @@ fn sync_once(
         reread = false;
         let settings_version = shared.receive(&mut pulled);
         job.records.save_settings(cloud, &shared)?;
-        let mut outcome = apply(job, &state, &pulled, policy, &decisions, &mut report)?;
+        let changes = Pulled {
+            items: &pulled,
+            complete: since == 0,
+            projects: &here.projects,
+        };
+        let mut outcome = apply(job, &state, &changes, policy, &decisions, &mut report)?;
+        let mut received = std::mem::take(&mut outcome.received);
         if policy.prefer_cloud {
             let old = replaced_by_cloud(job.user_root, &outcome.state)?;
             if !old.is_empty() {
@@ -199,13 +210,27 @@ fn sync_once(
                     ..policy
                 };
                 let state = outcome.state;
-                outcome = apply(job, &state, &[], answered, &use_cloud, &mut report)?;
+                let nothing = Pulled {
+                    items: &[],
+                    complete: false,
+                    projects: &here.projects,
+                };
+                outcome = apply(job, &state, &nothing, answered, &use_cloud, &mut report)?;
+                received.append(&mut outcome.received);
             }
         }
         state = outcome.state;
         state.last_version = state.last_version.max(settings_version.unwrap_or(0));
         job.records.save_state(cloud, &state)?;
-        if round == 0 && same_project::connect(job, &state, &mut report)? {
+        here.received(job, cloud, &received)?;
+        if here.merge_twins(job, cloud, &received)? {
+            continue;
+        }
+        let moved = !connected && {
+            connected = true;
+            same_project::connect(job, cloud, &mut state, &mut here, &mut report)?
+        };
+        if moved || cloud_waiting_ended(job.user_root, &state)? {
             state.compare_all();
             job.records.save_state(cloud, &state)?;
             continue;
@@ -217,19 +242,33 @@ fn sync_once(
             break;
         }
         let records = job.records.clone();
-        let sent = push_all::<Sending>(store.as_mut(), &outcome.uploads, &mut state, |state| {
-            records.save_state(cloud, state).map_err(Sending::Local)
-        });
-        let sent = match sent {
-            Ok(sent) => sent,
-            Err(Sending::Local(error)) => return Err(error.into()),
-            Err(Sending::Cloud(error)) => {
-                return Err(problem(job, error));
-            }
+        let mut push = |uploads: &[CloudUpload]| {
+            let sent = push_all::<Sending>(store.as_mut(), uploads, &mut state, |state| {
+                records.save_state(cloud, state).map_err(Sending::Local)
+            });
+            sent.map_err(|error| match error {
+                Sending::Local(error) => Stop::from(error),
+                Sending::Cloud(error) => problem(job, error),
+            })
         };
-        report.sent += sent.stored;
-        report.waiting = sent.conflicts.len();
-        if sent.conflicts.is_empty() {
+        // Knowledge follows only after the cloud agreed on whose project it is.
+        let (records_first, files): (Vec<_>, Vec<_>) = outcome
+            .uploads
+            .into_iter()
+            .partition(CloudUpload::is_record);
+        let first = push(&records_first)?;
+        let open = |upload: &CloudUpload| {
+            let same = |other: &&CloudUpload| other.collection_id == upload.collection_id;
+            records_first
+                .iter()
+                .find(same)
+                .is_some_and(|record| first.conflicts.contains(&record.path))
+        };
+        let (held_back, files): (Vec<_>, Vec<_>) = files.into_iter().partition(open);
+        let sent = push(&files)?;
+        report.sent += first.stored + sent.stored;
+        report.waiting = first.conflicts.len() + sent.conflicts.len() + held_back.len();
+        if report.waiting == 0 {
             break;
         }
         if pulled.is_empty() {
@@ -474,22 +513,32 @@ fn key_missing(job: &Job<'_>, provider: CloudProvider) -> Stop {
     }
 }
 
+/// Cloud changes, and what this computer knows about its own projects.
+pub(super) struct Pulled<'a> {
+    pub(super) items: &'a [CloudItem],
+    /// Everything the cloud has, not only the latest changes.
+    pub(super) complete: bool,
+    pub(super) projects: &'a CloudProjects,
+}
+
 /// Write the received changes here. Files that will go away, and files that differ and follow
 /// the cloud in a first sync, are copied to the backup folder between the preview and the real
 /// run.
 pub(super) fn apply(
     job: &Job<'_>,
     state: &CloudState,
-    pulled: &[CloudItem],
+    pulled: &Pulled<'_>,
     policy: CloudPolicy,
     decisions: &BTreeMap<String, CloudDecision>,
     report: &mut SyncReport,
 ) -> Result<CloudSyncOutcome, Stop> {
     let request = CloudSyncRequest {
         state,
-        pulled,
+        pulled: pulled.items,
         decisions,
         policy,
+        projects: pulled.projects,
+        complete: pulled.complete,
     };
     let preview = sync_cloud_local(job.user_root, &request, CloudSyncMode::Preview)?;
     let mut leaving = preview.deleted.clone();

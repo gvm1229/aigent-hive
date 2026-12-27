@@ -15,8 +15,17 @@ const MAX_ROOTS: usize = 8;
 /// Hosts whose repository names ignore upper and lower case.
 const FOLDING_HOSTS: [&str; 3] = ["github.com", "gitlab.com", "bitbucket.org"];
 
-/// What can be said about the project in `folder`.
-pub(crate) fn evidence(folder: &Path) -> ProjectEvidence {
+/// What Git says about the history around a folder.
+enum History {
+    /// First commits, and the folder inside its repository.
+    Known(BTreeSet<String>, String),
+    /// No repository, no commit, a shallow copy, or a folder Git does not track.
+    None,
+}
+
+/// What can be said about the project in `folder`. `None` when Git does not answer, which says
+/// nothing about the project.
+pub(crate) fn evidence(folder: &Path) -> Option<ProjectEvidence> {
     let name = folder.file_name().map(|name| {
         let name = composed(&name.to_string_lossy().to_lowercase());
         digest(&["name", &name])
@@ -25,8 +34,8 @@ pub(crate) fn evidence(folder: &Path) -> ProjectEvidence {
         name,
         ..ProjectEvidence::default()
     };
-    let Some((roots, inside)) = history(folder) else {
-        return found;
+    let History::Known(roots, inside) = history(folder)? else {
+        return Some(found);
     };
     let remote = git(folder, &["remote", "get-url", "origin"])
         .and_then(|address| normalized_remote(address.trim()));
@@ -36,28 +45,40 @@ pub(crate) fn evidence(folder: &Path) -> ProjectEvidence {
             found.keys.insert(digest(&["key", root, remote, &inside]));
         }
     }
-    found
+    Some(found)
 }
 
-/// First commits, and the folder inside its repository. A shallow copy does not know its first
-/// commit, and a folder that Git does not track says nothing about the repository around it.
-fn history(folder: &Path) -> Option<(BTreeSet<String>, String)> {
-    folder
+/// A shallow copy does not know its first commit, and a folder that Git does not track says
+/// nothing about the repository around it.
+fn history(folder: &Path) -> Option<History> {
+    if folder
         .ancestors()
-        .find(|above| above.join(".git").symlink_metadata().is_ok())?;
+        .all(|above| above.join(".git").symlink_metadata().is_err())
+    {
+        return Some(History::None);
+    }
     let place = git(
         folder,
         &["rev-parse", "--is-shallow-repository", "--show-prefix"],
     )?;
     let mut lines = place.lines();
-    if lines.next()?.trim() != "false" {
-        return None;
-    }
+    let shallow = lines.next()?.trim() != "false";
     let inside = lines.next().unwrap_or("").trim_end_matches('/').to_owned();
-    if !inside.is_empty() {
-        git(folder, &["rev-parse", "--verify", "--quiet", "HEAD:./"])?;
+    if shallow || git(folder, &["rev-parse", "--verify", "--quiet", "HEAD:./"]).is_none() {
+        return Some(History::None);
     }
-    let roots = git(folder, &["rev-list", "--max-parents=0", "HEAD"])?;
+    // Also the other branches: one without a common history, such as a branch for a website,
+    // can be checked out for a while.
+    let roots = git(
+        folder,
+        &[
+            "rev-list",
+            "--max-parents=0",
+            "HEAD",
+            "--branches",
+            "--remotes=origin",
+        ],
+    )?;
     let mut roots = roots
         .lines()
         .map(str::trim)
@@ -68,7 +89,10 @@ fn history(folder: &Path) -> Option<(BTreeSet<String>, String)> {
         .collect::<Vec<_>>();
     roots.sort();
     roots.truncate(MAX_ROOTS);
-    (!roots.is_empty()).then(|| (roots.into_iter().collect(), inside))
+    if roots.is_empty() {
+        return Some(History::None);
+    }
+    Some(History::Known(roots.into_iter().collect(), inside))
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Option<String> {

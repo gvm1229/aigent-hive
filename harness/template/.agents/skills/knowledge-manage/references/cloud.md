@@ -90,6 +90,17 @@ Hive settles by itself whatever has one safe answer. The rest needs the user:
 
 Never choose for the user, also in autonomous work: keep the question for the end of the stage.
 
+## Two projects that share knowledge by mistake
+
+The same Git repository on two computers shares its knowledge without a question; anything less
+certain comes up in `conflicts`. When the user says that a shared project is really another one:
+
+1. Run `hive knowledge cloud separate --target <project folder> --output json` on the computer whose
+   folder should leave. It changes nothing yet.
+2. Ask `message` as one choice question with every line about what goes where. Hive cannot always
+   tell who recorded a fact; both projects keep those.
+3. Run the `command` of the chosen answer. `hive.cloud-project-not-shared`: nothing to separate.
+
 ## Settings of another computer
 
 Settings that follow the user travel with the knowledge: language, profile, persona, Skills, usage

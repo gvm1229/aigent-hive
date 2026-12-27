@@ -164,6 +164,13 @@ impl Computer {
         assert_eq!(done.code, "hive.cloud-conflict-settled", "{}", done.message);
     }
 
+    /// The two collections of the first question about a project, the own one first.
+    fn open_question(&self) -> (String, String) {
+        let cloud = self.cloud().unwrap();
+        let state = self.records().state(&cloud);
+        super::super::same_project::first_open(self.root.path(), &state).unwrap()
+    }
+
     fn questions(&mut self) -> bool {
         self.run("conflicts").code != "hive.cloud-no-conflicts"
     }
@@ -598,3 +605,8 @@ fn copies_of_a_template_without_a_hive_folder_stay_apart_until_the_answer() {
     exchange(&mut one, &mut two);
     assert_eq!(two.id_of(&clone), one.id_of(&here));
 }
+
+#[path = "same_project_change_tests.rs"]
+mod change;
+#[path = "same_project_random_tests.rs"]
+mod random;

@@ -340,9 +340,10 @@ fn drop_unproven(registry: &CollectionRegistry, folder: &Path, matches: &mut Vec
     if !matches.iter().any(|id| foreign(id).is_some()) {
         return false;
     }
-    let keys = crate::knowledge::project_evidence(folder).keys;
+    let keys =
+        crate::knowledge::project_evidence(folder).map_or_else(BTreeSet::new, |found| found.keys);
     let known = matches.len();
-    matches.retain(|id| foreign(id).is_none_or(|links| !links.evidence.keys.is_disjoint(&keys)));
+    matches.retain(|id| foreign(id).is_none_or(|links| links.has_key(&keys)));
     let apart = matches.len() < known;
     let proven = matches
         .iter()

@@ -5,6 +5,8 @@
 //! `computers.json` is the list of computers of the last sync and `setup.json` the answer to
 //! the first setup question about other computers (OV170-281). `settings.json` holds the shared
 //! settings as of the last sync (OV170-283).
+//! `projects.json` is what this computer knows about its own project folders (OV170-428). It
+//! stays after a disconnect, and an older Hive neither reads nor changes it.
 //! None of them holds a key, a password or the name of this computer.
 
 use super::cost::CloudProvider;
@@ -12,7 +14,8 @@ use super::settings::SettingsState;
 use super::store::Computer;
 use crate::knowledge::optimize_apply::write_json;
 use crate::user_setup::CloudWikiPreferences;
-use hive_wiki::cloud_sync::CloudState;
+use hive_wiki::cloud_sync::{CloudItem, CloudState};
+use hive_wiki::project_link::ConfirmedProject;
 use hive_wiki::WikiError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -31,6 +34,7 @@ const SETUP: &str = "setup.json";
 const LOCK: &str = "work.lock";
 const AUTO: &str = "auto.json";
 const SETTINGS: &str = "settings.json";
+const PROJECTS: &str = "projects.json";
 /// Its presence turns the automatic sync off, so a damaged record never turns it on again.
 const AUTO_OFF: &str = "auto-off";
 const REQUEST: &str = "sync-requested";
@@ -226,6 +230,90 @@ struct SavedState {
     state: CloudState,
 }
 
+/// Where the claims of one collection with a folder here came from. Every claim that is not
+/// named was recorded in the folder here.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct Origin {
+    /// Claims other computers recorded.
+    #[serde(default)]
+    pub(super) theirs: BTreeSet<String>,
+    /// Claims whose place of origin is not known, or that both recorded.
+    #[serde(default)]
+    pub(super) unknown: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct ProjectNotes {
+    /// The name of this computer in the collection records, and the ones it had before.
+    #[serde(default)]
+    pub(super) member: String,
+    #[serde(default)]
+    pub(super) earlier: BTreeSet<String>,
+    #[serde(default)]
+    pub(super) origins: BTreeMap<String, Origin>,
+    #[serde(default)]
+    cloud: Option<ProjectsOfCloud>,
+}
+
+/// What belongs to one database: another one can use the same names for other projects.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+struct ProjectsOfCloud {
+    provider: CloudProvider,
+    target: String,
+    /// The state these records belong to. An older Hive moves on without them.
+    #[serde(default)]
+    last_version: u64,
+    #[serde(default)]
+    records: BTreeMap<String, CloudItem>,
+    #[serde(default)]
+    waiting: BTreeSet<String>,
+    #[serde(default)]
+    confirmed: BTreeMap<String, ConfirmedProject>,
+}
+
+impl ProjectNotes {
+    fn cloud(&self, saved: &CloudWikiPreferences) -> Option<&ProjectsOfCloud> {
+        let known = self.cloud.as_ref()?;
+        (known.provider == saved.provider && known.target == saved.target).then_some(known)
+    }
+
+    fn cloud_mut(&mut self, saved: &CloudWikiPreferences) -> &mut ProjectsOfCloud {
+        if self.cloud(saved).is_none() {
+            self.cloud = None;
+        }
+        self.cloud.get_or_insert_with(|| ProjectsOfCloud {
+            provider: saved.provider,
+            target: saved.target.clone(),
+            last_version: 0,
+            records: BTreeMap::new(),
+            waiting: BTreeSet::new(),
+            confirmed: BTreeMap::new(),
+        })
+    }
+
+    /// Collections of this database that were confirmed for a folder here.
+    pub(super) fn confirmed(
+        &self,
+        saved: &CloudWikiPreferences,
+    ) -> BTreeMap<String, ConfirmedProject> {
+        self.cloud(saved)
+            .map_or_else(BTreeMap::new, |known| known.confirmed.clone())
+    }
+
+    pub(super) fn confirm(
+        &mut self,
+        saved: &CloudWikiPreferences,
+        collection: &str,
+        answer: Option<ConfirmedProject>,
+    ) {
+        let known = &mut self.cloud_mut(saved).confirmed;
+        match answer {
+            Some(answer) => known.insert(collection.to_owned(), answer),
+            None => known.remove(collection),
+        };
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct SavedComputers {
     provider: CloudProvider,
@@ -396,7 +484,26 @@ impl Records {
     pub(super) fn state(&self, saved: &CloudWikiPreferences) -> CloudState {
         self.read::<SavedState>(STATE)
             .filter(|state| state.provider == saved.provider && state.target == saved.target)
-            .map_or_else(CloudState::default, |state| state.state)
+            .map_or_else(CloudState::default, |state| {
+                let mut state = state.state;
+                let notes = self.projects();
+                if let Some(known) = notes
+                    .cloud(saved)
+                    .filter(|known| known.last_version == state.last_version)
+                {
+                    state.records.clone_from(&known.records);
+                    state.waiting.clone_from(&known.waiting);
+                }
+                state
+            })
+    }
+
+    pub(super) fn projects(&self) -> ProjectNotes {
+        self.read(PROJECTS).unwrap_or_default()
+    }
+
+    pub(super) fn save_projects(&self, notes: &ProjectNotes) -> Result<(), WikiError> {
+        write_json(&self.folder.join(PROJECTS), notes, "cloud projects")
     }
 
     pub(super) fn save_state(
@@ -409,7 +516,17 @@ impl Records {
             target: saved.target.clone(),
             state: state.clone(),
         };
-        write_json(&self.folder.join(STATE), &saved, "cloud state")
+        write_json(&self.folder.join(STATE), &saved, "cloud state")?;
+        let mut notes = self.projects();
+        let place = CloudWikiPreferences {
+            provider: saved.provider,
+            target: saved.target,
+        };
+        let known = notes.cloud_mut(&place);
+        known.last_version = state.last_version;
+        known.records.clone_from(&state.records);
+        known.waiting.clone_from(&state.waiting);
+        self.save_projects(&notes)
     }
 
     /// Forget what both sides agreed on, not what the user decided to keep only here. The next
@@ -517,10 +634,17 @@ impl Records {
     }
 
     /// Forget everything about the connection on this computer. The answer of the first setup
-    /// stays, so nobody is asked twice.
+    /// and what is known about the project folders stay, so nobody is asked twice.
     pub(super) fn clear(&self) -> Result<(), WikiError> {
         for name in [AUTO, AUTO_OFF, REQUEST, SETTINGS] {
             self.remove(name)?;
+        }
+        let mut notes = self.projects();
+        if let Some(known) = &mut notes.cloud {
+            known.last_version = 0;
+            known.records.clear();
+            known.waiting.clear();
+            self.save_projects(&notes)?;
         }
         self.remove(STATE)?;
         self.remove(COMPUTERS)?;

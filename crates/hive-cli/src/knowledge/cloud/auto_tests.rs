@@ -156,12 +156,13 @@ fn sb16_turned_off_means_no_sync_until_it_is_turned_on() {
     let before = sent(&computer);
     computer.run("background");
     assert_eq!(sent(&computer), before + 1);
-    // Disconnecting forgets all of it.
+    // Disconnecting forgets all of it. What is known about the project folders stays.
     computer.run("auto off");
     computer.run("disconnect");
     let left = fs::read_dir(computer.root.path().join(".hive/runtime/cloud")).unwrap();
-    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(left, ["work.lock"]);
+    let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    left.sort();
+    assert_eq!(left, ["projects.json", "work.lock"]);
 }
 
 #[test]

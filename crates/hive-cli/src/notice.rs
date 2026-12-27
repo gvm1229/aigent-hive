@@ -180,6 +180,7 @@ fn words(action: &str) -> Option<&'static Words> {
         | "DisconnectCloudKnowledge"
         | "ManageCloudComputers"
         | "ResolveCloudConflict"
+        | "SeparateCloudProject"
         | "SyncCloudSettings"
         | "SetCloudAutoSync" => &CLOUD,
         "PruneStorage" => &PRUNE,
