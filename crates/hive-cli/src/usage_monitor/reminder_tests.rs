@@ -224,14 +224,16 @@ fn ui_2_a_turned_off_or_unselected_reminder_is_silent() {
         assert_eq!(say(home.path(), NOW), None, "{reminder}");
         assert!(!home.path().join(RECORDS).exists());
     }
-    // Without a saved choice only Claude Code gets it.
+    // Without a saved choice every selected app gets it (OV170-441).
     let home = home_with("en", "");
     for tool in ["claude", "codex", "antigravity"] {
         store(home.path(), tool, NOW, 2.0, 90.0);
     }
-    let spoken =
-        EVENTS.map(|event| decide(event, &input(SESSION, None), home.path(), NOW).is_some());
-    assert_eq!(spoken, [true, false, false]);
+    let spoken = EVENTS.map(|event| {
+        let session = event.tool().as_str();
+        decide(event, &input(session, None), home.path(), NOW).is_some()
+    });
+    assert_eq!(spoken, [true, true, true]);
 }
 
 #[test]
@@ -451,15 +453,139 @@ fn ui_6_status_says_it_is_a_request_and_not_yet_confirmed() {
     assert_eq!(claude["state"], "on");
     assert_eq!(
         status_line(&claude, true).unwrap(),
-        "마무리 알림: 켜짐(남은 20%에 줄이기, 3%에 마무리, 소진 뒤 유료 사용 확인). AI 에이전트에게 하는 부탁이며 보장이 아님. 실제 효과는 아직 미확인"
+        "마무리 알림: 켜짐(남은 20%에 줄이기, 3%에 마무리, 소진 뒤 유료 사용 확인). AI 에이전트에게 하는 부탁이며 보장이 아님"
     );
     assert_eq!(
         status_line(&claude, false).unwrap(),
-        "wrap-up reminder: on (slow down at 20% left, wrap up at 3%, ask about paid usage once used up). A request to the AI agent, not a guarantee; the effect is not confirmed yet"
+        "wrap-up reminder: on (slow down at 20% left, wrap up at 3%, ask about paid usage once used up). A request to the AI agent, not a guarantee"
     );
-    for tool in [SelectedHost::Codex, SelectedHost::Antigravity] {
-        assert_eq!(status(&config, tool)["state"], "not-available-yet");
+    // The other two apps say what has to be there first and that nobody saw the effect yet.
+    for (tool, ko, en) in [
+        (
+            SelectedHost::Codex,
+            "`/hooks`에서 Hive 훅을 허락",
+            "approve the Hive hooks in Codex",
+        ),
+        (
+            SelectedHost::Antigravity,
+            "Antigravity CLI가 15분 안에",
+            "the Antigravity CLI measured",
+        ),
+    ] {
+        let status = status(&config, tool);
+        assert_eq!(status["state"], "on");
+        let (korean, english) = (
+            status_line(&status, true).unwrap(),
+            status_line(&status, false).unwrap(),
+        );
+        assert!(
+            korean.contains(ko) && korean.contains("보장이 아님. 실제 효과는 아직 미확인"),
+            "{korean}"
+        );
+        assert!(
+            english.contains(en)
+                && english.contains("not a guarantee; the effect is not confirmed yet"),
+            "{english}"
+        );
     }
+    let off = home_with("ko", "  wrap_up_reminder:\n    apps: [claude]\n");
+    let config = load_config(off.path()).unwrap();
+    assert_eq!(status(&config, SelectedHost::Codex)["state"], "off");
+}
+
+fn parsed(value: &Value) -> HookInput {
+    serde_json::from_str(&value.to_string()).unwrap()
+}
+
+/// OV170-441: the input of Codex 0.180.0 (`PostToolUseCommandInput`). A subagent keeps the
+/// session id of its parent and adds `agent_id`.
+#[test]
+fn codex_is_asked_once_per_stage_and_its_subagents_apart() {
+    let home = every_app("en");
+    let home = home.path();
+    let input = |agent: Option<&str>| {
+        let mut input = json!({"session_id": SESSION, "turn_id": "1", "transcript_path": null,
+            "cwd": "C:/work", "hook_event_name": "PostToolUse", "model": "gpt-6.1-terra",
+            "permission_mode": "default", "tool_name": "Bash", "tool_use_id": "call_1",
+            "tool_input": {"command": "ls"}, "tool_response": "a"});
+        if let Some(agent) = agent {
+            input["agent_id"] = json!(agent);
+            input["agent_type"] = json!("worker");
+        }
+        parsed(&input)
+    };
+    let say = |agent: Option<&str>, now: u64| {
+        decide(Event::CodexPostToolUse, &input(agent), home, now)
+            .map(|answer| answer["hookSpecificOutput"]["additionalContext"].to_string())
+    };
+    assert_eq!(say(None, NOW), None, "no measurement");
+    store(home, "claude", NOW, 0.0, 0.0);
+    assert_eq!(say(None, NOW), None, "another app's value");
+    store(home, "codex", NOW - 901, 2.0, 90.0);
+    assert_eq!(say(None, NOW), None, "an old value");
+    store(home, "codex", NOW, 60.0, 90.0);
+    assert_eq!(say(None, NOW), None, "enough left");
+    store(home, "codex", NOW + 1, 15.0, 90.0);
+    let sub = say(Some("agent-1"), NOW + 1).unwrap();
+    assert!(sub.contains("this subagent"), "{sub}");
+    let main = say(None, NOW + 1).unwrap();
+    assert!(
+        main.contains("The Codex 5-hour limit has 15% left"),
+        "{main}"
+    );
+    assert!(
+        main.contains(&format!("continue --session {SESSION} --host codex")),
+        "{main}"
+    );
+    assert_eq!(say(None, NOW + 2), None);
+    assert_eq!(say(Some("agent-1"), NOW + 2), None);
+    store(home, "codex", NOW + 3, 2.0, 90.0);
+    assert!(say(None, NOW + 3).unwrap().contains("handoff note"));
+    continue_session(home, SESSION, "codex", false, NOW + 4).unwrap();
+    assert_eq!(say(None, NOW + 3 + REPEAT_SECONDS), None);
+}
+
+/// OV170-441: Antigravity runs the hook before every model call, the first one included.
+#[test]
+fn antigravity_is_asked_only_while_work_is_under_way_and_about_its_own_models() {
+    let home = every_app("en");
+    let home = home.path();
+    let say = |conversation: &str, call: u64, model: &str, now: u64| {
+        let input = parsed(&json!({"invocationNum": call, "initialNumSteps": 10,
+            "hookEventName": "PreInvocation", "conversationId": conversation,
+            "rootConversationId": conversation, "workspacePaths": ["C:/work"],
+            "cwd": "C:/work", "modelName": model, "lastUserInput": "go"}));
+        decide(Event::AntigravityPreInvocation, &input, home, now)
+            .map(|answer| answer["injectSteps"][0]["systemMessage"]["systemMessage"].to_string())
+    };
+    let gemini = "gemini-3.6-flash-medium";
+    assert_eq!(say("a", 1, gemini, NOW), None, "no measurement");
+    let mut reading = ToolReading::new("antigravity", "test", NOW).with_limit(
+        Limit::FiveHour,
+        2.0,
+        FIVE_HOUR_RESET,
+    );
+    reading.pools.insert("five-hour".into(), "3p".into());
+    assert!(reading::write(home, &reading, NOW).unwrap());
+    assert_eq!(
+        say("a", 0, "claude-opus", NOW),
+        None,
+        "the user has just spoken"
+    );
+    assert_eq!(say("a", 1, gemini, NOW), None, "the quota of other models");
+    let said = say("a", 1, "claude-opus", NOW).unwrap();
+    assert!(
+        said.contains("Antigravity 5-hour limit has 2% left"),
+        "{said}"
+    );
+    assert!(
+        said.contains("continue --session a --host antigravity"),
+        "{said}"
+    );
+    assert_eq!(say("a", 2, "claude-opus", NOW + 1), None);
+    // A name that tells nothing is not a reason for silence.
+    assert!(say("b", 1, "model-12", NOW).is_some());
+    assert_eq!(say("c", 1, "claude-opus", NOW + 901), None, "an old value");
 }
 
 #[test]

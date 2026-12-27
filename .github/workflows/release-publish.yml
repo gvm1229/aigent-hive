@@ -148,7 +148,7 @@ jobs:
             echo "::error file=$release_notes::required release notes are missing for product version $PRODUCT_VERSION"
             exit 1
           fi
-          scripts/check-release-version.sh "$PRODUCT_VERSION"
+          scripts/check-release-version.sh "$PRODUCT_VERSION" --source-only
           python3 scripts/check-release-notes.py \
             --version "$PRODUCT_VERSION" \
             --path "$release_notes"
@@ -343,6 +343,16 @@ jobs:
           verify_identity \
             "dist/aigent-hive-$PRODUCT_VERSION-x86_64-pc-windows-msvc.zip" \
             "dist/aigent-hive-win32-x64-$PACKAGE_VERSION.tgz" hive.exe
+      # Asks the attested program itself. This job compiled a development hive here before (OV170-443).
+      - name: Require the version and release date from the published Linux program
+        run: |
+          mkdir "$RUNNER_TEMP/version-program" "$RUNNER_TEMP/version-home"
+          tar -xzf "dist/aigent-hive-$PRODUCT_VERSION-x86_64-unknown-linux-musl.tar.gz" \
+            -C "$RUNNER_TEMP/version-program"
+          HOME="$RUNNER_TEMP/version-home" scripts/check-release-version.sh "$PRODUCT_VERSION" \
+            --binary "$RUNNER_TEMP/version-program/aigent-hive-$PRODUCT_VERSION-x86_64-unknown-linux-musl/hive" \
+            --package-version "$PACKAGE_VERSION" \
+            --release-date "$(jq -r .release_date dist/release-candidate.json)"
       - name: Verify stable local integrity bundle and candidate identity
         if: ${{ inputs.channel == 'stable' }}
         env:

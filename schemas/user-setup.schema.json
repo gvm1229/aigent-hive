@@ -750,7 +750,7 @@
           "uniqueItems": true,
           "maxItems": 3,
           "items": { "enum": ["codex", "claude", "antigravity"] },
-          "default": ["claude"]
+          "default": ["claude", "codex", "antigravity"]
         }
       }
     },

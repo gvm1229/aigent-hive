@@ -22,6 +22,9 @@ use hive_core::review_permit::{
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "slot_permit_shell.rs"]
+mod shell;
+
 /// The gate names in a use record.
 pub(super) const HOOK: &str = "start-hook";
 pub(super) const CLAIM: &str = "slot-claim";
@@ -217,23 +220,29 @@ pub(crate) fn permit_problem(
 
 /// A shell command that would record a permit, as the hook sees it before a subagent runs it.
 /// A subagent has the session ID of its parent, so only the hook can tell the two apart.
+/// The words alone also stand in file names and texts, so a command that clearly only reads
+/// passes (OV170-398).
 pub(crate) fn subagent_refusal(input: &Value, korean: bool) -> Option<String> {
-    if !matches!(
-        input["tool_name"].as_str(),
-        Some("Bash" | "PowerShell" | "mcp__terminal__run_in_terminal")
-    ) || input["agent_id"].as_str().is_none_or(str::is_empty)
-    {
+    // The terminal panel may run any shell, so its text is never judged as reading.
+    let powershell = match input["tool_name"].as_str()? {
+        "Bash" => Some(false),
+        "PowerShell" => Some(true),
+        "mcp__terminal__run_in_terminal" => None,
+        _ => return None,
+    };
+    if input["agent_id"].as_str().is_none_or(str::is_empty) {
         return None;
     }
-    let words: Vec<&str> = input["tool_input"]["command"]
-        .as_str()?
+    let command = input["tool_input"]["command"].as_str()?;
+    let words: Vec<&str> = command
         .split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '-')
         .filter(|word| !word.is_empty())
         .collect();
-    words
+    let named = words
         .windows(3)
-        .any(|words| words == ["session", "slot", "permit"])
-        .then(|| refusal(&PermitProblem::NotOwner, korean))
+        .any(|words| words == ["session", "slot", "permit"]);
+    let reads = powershell.is_some_and(|powershell| shell::only_reads(command, powershell));
+    (named && !reads).then(|| refusal(&PermitProblem::NotOwner, korean))
 }
 
 /// Whether this command runs for a worker: its shell belongs to another session, or its folder

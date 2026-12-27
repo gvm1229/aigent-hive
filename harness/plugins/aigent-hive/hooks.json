@@ -27,6 +27,11 @@
         "type": "command",
         "command": "hive knowledge prompt-context --host antigravity --stdin-json",
         "timeout": 10
+      },
+      {
+        "type": "command",
+        "command": "hive usage monitor remind --host antigravity --event PreInvocation --stdin-json",
+        "timeout": 10
       }
     ],
     "PreToolUse": [

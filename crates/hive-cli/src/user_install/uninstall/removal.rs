@@ -7,6 +7,7 @@ use super::super::{
     write_atomic, InstallError, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
 use super::{digest, in_use, preview, remaining, repair, tree, verify, Preview, MONITOR_VOLATILE};
+use crate::disk_space::shell_quote;
 use crate::usage::{CommandRunner, SystemCommandRunner};
 use crate::ActionResult;
 use hive_core::sha256_digest;
@@ -402,14 +403,14 @@ fn resume_command(user_root: &Path, id: &str, helper: bool) -> Result<String, In
         format!(
             "{}{}",
             if cfg!(windows) { "& " } else { "" },
-            quote(&user_root.join(helper_path(id)?))
+            shell_quote(&user_root.join(helper_path(id)?))
         )
     } else {
         "hive".into()
     };
     Ok(format!(
         "{program} uninstall --user-root {} --resume {id}",
-        quote(user_root)
+        shell_quote(user_root)
     ))
 }
 
@@ -473,18 +474,6 @@ pub(crate) fn unfinished_notice(user_root: &Path, ko: bool) -> Option<String> {
         let reason = reason.map_or_else(String::new, |reason| format!(" Cause: {reason}."));
         format!("Aigent Hive: the last removal could not delete the Hive program file: {program}.{reason} Close apps that use Hive and finish with this command: {command}")
     })
-}
-
-fn quote(path: &Path) -> String {
-    let value = path.to_string_lossy();
-    format!(
-        "'{}'",
-        if cfg!(windows) {
-            value.replace('\'', "''")
-        } else {
-            value.replace('\'', "'\"'\"'")
-        }
-    )
 }
 
 fn apply(
