@@ -606,12 +606,16 @@ class VectorRuntimeContract(unittest.TestCase):
             self.assertEqual(second["embedded"], 65)
             self.assertEqual(initialize.call_count, 2)
             request["expected_database_digest"] = second["database_digest"]
-            unchanged = WORKER.build(request)
+            # Only the first build tests the budget of one second. These two test the cache, so their
+            # clock stands still: on a busy runner restoring 129 rows once took longer (OV170-430).
+            with patch.object(WORKER.time, "monotonic", return_value=0.0):
+                unchanged = WORKER.build(request)
             self.assertEqual(unchanged["embedded"], 0)
             self.assertEqual(initialize.call_count, 2)
             self.assertEqual(unchanged["database_digest"], second["database_digest"])
             request["chunks"][0] = {**chunks[0], "text":"updated synthetic text", "digest":"sha256:"+"f"*64}
-            updated = WORKER.build(request)
+            with patch.object(WORKER.time, "monotonic", return_value=0.0):
+                updated = WORKER.build(request)
             self.assertTrue(updated["complete"])
             self.assertEqual(updated["embedded"], 1)
             request["expected_database_digest"] = updated["database_digest"]

@@ -40,6 +40,8 @@ jobs:
     outputs:
       quick: ${{ steps.classify.outputs.quick }}
       compile: ${{ steps.classify.outputs.compile }}
+      documentation: ${{ steps.classify.outputs.documentation }}
+      monitor: ${{ steps.classify.outputs.monitor }}
       conformance: ${{ steps.classify.outputs.conformance }}
       windows: ${{ steps.classify.outputs.windows }}
       macos: ${{ steps.classify.outputs.macos }}
@@ -83,7 +85,7 @@ jobs:
         run: python3 scripts/check-plan-state.py --summary >> "$GITHUB_STEP_SUMMARY"
 
   quick:
-    # The only checks of an ordinary pull request. The worker runs the related tests itself
+    # The only checks of an ordinary pull request (`monitor` runs beside it for one feature). The worker runs the related tests itself
     # (scripts/test-lanes.py --related); the full run of `develop` runs every test.
     name: Fast checks
     needs: changes
@@ -99,6 +101,17 @@ jobs:
           components: clippy,rustfmt
       # The first parent of the merge commit is the base branch.
       - run: python3 scripts/dev-check.py quick --base HEAD^1
+      # The modules of the documentation lane that read a changed file. They need no `hive` and take
+      # seconds; before OV170-430 only the full run found, for example, the name of a removed feature.
+      - if: needs.changes.outputs.documentation != ''
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - if: needs.changes.outputs.documentation != ''
+        name: Run the related documentation tests
+        run: |
+          python -m pip install --disable-pip-version-check --quiet "$(grep '^PyYAML==' requirements-conformance.txt)"
+          python scripts/test-lanes.py --jobs 4 --modules ${{ needs.changes.outputs.documentation }}
       # The shared key names the cache that the job `rust` saves on a push.
       - if: needs.changes.outputs.compile == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -107,6 +120,33 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - if: needs.changes.outputs.compile == 'true'
         run: cargo check --workspace --all-targets --all-features --locked
+
+  monitor:
+    # A change of the usage monitor can break its check with the real systemd user session, which
+    # takes three minutes and needs `hive`. So it runs beside the fast checks, never inside them,
+    # and only for a pull request that changes the monitor or the check itself (OV170-430). The full
+    # run has the same step in the Linux integration job.
+    name: Usage monitor (Linux)
+    needs: changes
+    if: needs.changes.outputs.monitor == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-16
+        with:
+          toolchain: stable
+      # The shared key names the cache that the job `build` saves on a push.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: build
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Build conformance CLI
+        run: cargo build --bin hive --all-features --locked
+      - name: Qualify the usage monitor with the real systemd user session
+        run: python tests/fixtures/interactive-cli/unix-monitor-ci.py real
 
   build:
     # One build of the conformance `hive` for the nine Linux conformance jobs. They
@@ -619,6 +659,7 @@ jobs:
     needs:
       - changes
       - quick
+      - monitor
       - build
       - rust
       - conformance
@@ -632,6 +673,7 @@ jobs:
     env:
       CHANGES: ${{ needs.changes.result }}
       QUICK: ${{ needs.changes.outputs.quick }} ${{ needs.quick.result }}
+      MONITOR: ${{ needs.changes.outputs.monitor }} ${{ needs.monitor.result }}
       BUILD: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.build.result }}
       RUST: ${{ needs.changes.outputs.rust != '[]' }} ${{ needs.rust.result }}
       CONFORMANCE: ${{ needs.changes.outputs.conformance != '[]' }} ${{ needs.conformance.result }}
@@ -648,7 +690,7 @@ jobs:
           status=0
           echo "classification: $CHANGES"
           test "$CHANGES" = success || status=1
-          for job in QUICK BUILD RUST CONFORMANCE CONFORMANCE_WINDOWS MACOS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
+          for job in QUICK MONITOR BUILD RUST CONFORMANCE CONFORMANCE_WINDOWS MACOS COPIER PLATFORM_SMOKE PLATFORM_UNIT TRANSFER; do
             case "${!job}" in
               "true success"|"false skipped") echo "pass $job (selected, result): ${!job}" ;;
               *) echo "FAIL $job (selected, result): ${!job}"; status=1 ;;
@@ -658,8 +700,8 @@ jobs:
 
   # Pull requests run only fast checks, so a failed full run of `develop` must not stay unseen.
   # A run that a newer push cancelled reports nothing.
-  # It keeps one issue open until the newest `develop` commit passes, and release.yml refuses
-  # a test build of a commit whose full run did not pass.
+  # It keeps one issue open until the newest `develop` commit passes, and release-publish.yml
+  # refuses to publish a test of a commit whose full run did not pass.
   develop-full-run:
     name: Report the develop full run
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}

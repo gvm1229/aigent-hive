@@ -134,7 +134,8 @@ The split into two session roles is permanent.
     `autonomous-workflow` (maintainer, 2026-12-26):
     [no new session in this turn](../../skills/orchestrator/references/worker-sessions.md#no-new-session-in-this-turn).
 - Tests before the report (maintainer, 2026-12-24, OV170-301): a pull request into `develop` runs
-  no test on GitHub, so each worker, local or cloud, tests its own change before it reports:
+  on GitHub only fast checks, the documentation tests of the changed files and, for a usage monitor
+  change, its Linux check, so each worker, local or cloud, tests its own change before it reports:
   - Run `python scripts/test-lanes.py --related --base origin/develop </dev/null`. It runs the
     linked Python modules and the Rust tests of the changed crates.
   - Copy its `related:` lines into the report: the result, the OS and each test that did not run.
@@ -179,8 +180,17 @@ The split into two session roles is permanent.
   is tracked in an open issue or PR that names it, and name the item to the user with its link
   (maintainer, 2026-12-18). Reason: a session was once called finished while its report showed a
   failed check.
-- Merge one PR at a time onto the latest `develop`. Update the next branch before its merge by
-  merging `develop` into it ([Parallel work and conflicts](#parallel-work-and-conflicts)).
+- Merge reviewed PRs into `develop` as one batch, then merge and push nothing more until the full run
+  of that newest commit has ended (maintainer, 2026-12-28, OV170-430):
+  - Each PR keeps its own merge commit, so one faulty PR can be reverted alone. A PR that is not
+    ready or still conflicts waits for the next batch
+    ([Parallel work and conflicts](#parallel-work-and-conflicts)).
+  - Prepare the next batch locally while the run goes. A failed run gets its fix, or the revert of
+    the PR that caused it, in the next batch.
+  - A numbered test candidate may build beside the full run of the same commit; publication needs
+    both to pass ([Ci and candidates](ci-and-candidates.md)). A push cancels that run.
+  - Reason: a push for each PR cancelled 32 of 40 full runs on 2026-12-27, so most merges had no
+    proof.
 - Never poll CI. A worker or loop never ends a turn while CI or another long job still runs
   unless a wake-up is armed: one background command that blocks until the job ends, such as
   `gh pr checks <PR> --watch --interval 60; gh pr checks <PR>`, so its end wakes the session. On
