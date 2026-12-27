@@ -92,6 +92,6 @@ mod tests {
         note_skipped("b");
         note_skipped("a");
         assert_eq!(take_skipped(), ["a", "b"]);
-        assert!(take_skipped().is_empty());
+        assert_eq!(take_skipped(), Vec::<&str>::new());
     }
 }

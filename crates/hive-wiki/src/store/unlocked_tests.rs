@@ -71,8 +71,8 @@ fn an_unusable_index_is_built_in_memory_and_nothing_is_written() {
 #[test]
 fn an_interrupted_write_is_read_from_markdown_but_a_running_one_is_waited_for() {
     let (root, writer) = store();
-    let writes = [(PathBuf::from("collections/user-root/x.md"), b"x".to_vec())];
-    let journal = writer.begin_external_canonical_mutation(&writes).unwrap();
+    let planned = [(PathBuf::from("collections/user-root/x.md"), b"x".to_vec())];
+    let journal = writer.begin_external_canonical_mutation(&planned).unwrap();
     // Nobody holds the lock: the writer stopped, and Markdown is the truth.
     let stopped = reader(root.path());
     assert_eq!(stopped.ensure_index_ready().unwrap(), IndexReadiness::Ready);
