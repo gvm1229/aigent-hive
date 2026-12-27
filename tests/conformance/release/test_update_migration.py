@@ -181,6 +181,11 @@ PY
     return installer, commands
 
 
+# Stops a hung PowerShell, not a slow one: on a busy GitHub Windows runner these two tests took
+# 24 to over 30 seconds (runs 51988888412, 52060849470 and 52066950161).
+POWERSHELL_HANG_SECONDS = 120
+
+
 class Phase6StaticContracts(unittest.TestCase):
     def test_ci_uses_risk_tiers_without_cancelling_publication(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
@@ -2131,7 +2136,8 @@ Write-Output 'prior test-build version accepted; mismatch and exit failure refus
                     result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-File", str(script),
                                              "-Installer", str(ROOT / "scripts/install.ps1"), "-Binary", str(binary),
                                              "-Receipt", str(work / "install-receipt.json")],
-                                            cwd=work, env=environment, input=b"", capture_output=True, timeout=30,
+                                            cwd=work, env=environment, input=b"", capture_output=True,
+                                            timeout=POWERSHELL_HANG_SECONDS,
                                             creationflags=subprocess.CREATE_NO_WINDOW)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn(b"encoding restored", result.stdout)
@@ -2217,7 +2223,8 @@ Write-Output 'native UTF-8 version accepted; mismatch and exit failure refused; 
                 with self.subTest(shell=shell.name):
                     result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-File", str(script),
                                              "-Installer", str(ROOT / "scripts/install.ps1"), "-Binary", str(binary)],
-                                            cwd=work, env=environment, input=b"", capture_output=True, timeout=30,
+                                            cwd=work, env=environment, input=b"", capture_output=True,
+                                            timeout=POWERSHELL_HANG_SECONDS,
                                             creationflags=subprocess.CREATE_NO_WINDOW)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn(b"encoding restored", result.stdout)
