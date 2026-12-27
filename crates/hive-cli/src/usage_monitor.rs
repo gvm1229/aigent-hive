@@ -6,6 +6,7 @@ mod interrupted;
 mod os;
 mod platform;
 mod preferences;
+mod readiness;
 pub(crate) mod refusal;
 pub(crate) mod reminder;
 pub(crate) mod review;
@@ -403,16 +404,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     }
     let result = parse_and_run(args);
     let mut result = match result {
-        Ok(data) if data["settings_off"].is_array() => {
-            preview_with_settings_off(data, crate::human_output::language())
-        }
-        Ok(data) => response(
-            "success",
-            0,
-            "hive.usage-monitor-complete",
-            "usage monitor command completed",
-            Some(data),
-        ),
+        Ok(result) => result,
         Err(e) => failed(&e, None),
     };
     if result.exit_code == 0
@@ -453,47 +445,65 @@ fn response(
     }
 }
 
-/// A preview that `enable` would refuse: it names the settings to turn on first (OV170-382).
-fn preview_with_settings_off(
-    data: Value,
+/// `hive usage monitor preview`: the fingerprint to approve, or why `enable` would refuse it.
+fn run_preview(
+    root: &PinnedTarget,
+    autostart: &os::Autostart,
     language: crate::user_setup::InterfaceLanguage,
-) -> ActionResult {
-    let ko = language == crate::user_setup::InterfaceLanguage::Ko;
-    let names = data["settings_off"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|key| {
-            let name = match (key == preferences::MONITOR, ko) {
-                (true, true) => "사용량 모니터",
-                (true, false) => "Usage monitor",
-                (false, true) => "백그라운드 측정",
-                (false, false) => "Background measurement",
-            };
-            format!("{name}({key})")
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let message = if ko {
-        format!(
-            "지금은 백그라운드 측정을 켤 수 없습니다. 먼저 설정에서 꺼진 항목을 켜 주세요: {names}"
-        )
-    } else {
-        format!("Background measurement cannot be turned on yet. First turn on in setup: {names}")
+) -> Result<ActionResult, AdapterError> {
+    // Halfway through a replacement the saved choice is not the user's.
+    let _control = root
+        .requested_path()
+        .join(BASE)
+        .join("control.lock")
+        .is_file()
+        .then(|| existing_lock(root, "control.lock"))
+        .transpose()?;
+    let binding = activation::Binding::capture(root)?;
+    let mut view = preview_with(root, &binding, autostart)?;
+    // The same questions in the same order as `enable` (OV170-397).
+    let refusal = match readiness::autostart(autostart) {
+        Some(refusal) => Some(refusal),
+        None => readiness::installation(root)?,
+    }
+    .or_else(|| {
+        let approval = view["preview_digest"].as_str().unwrap_or_default();
+        readiness::earlier_activation(activation::peek(root).as_ref(), approval)
+    })
+    .or_else(|| readiness::selection(&binding));
+    let Some(refusal) = refusal else {
+        return Ok(completed(view));
     };
+    // `enable` would refuse, so there is nothing to approve yet.
+    if let Some(fields) = view.as_object_mut() {
+        fields.remove("preview_digest");
+    }
+    view["enable_refusal"] = json!(refusal.error().message());
+    if let readiness::Refusal::SettingsOff(off) = &refusal {
+        view["settings_off"] = json!(off);
+    }
     let mut result = response(
         "success",
         0,
-        "hive.usage-monitor-settings-off",
-        &message,
-        Some(data),
+        refusal.code(),
+        &refusal.message(language),
+        Some(view),
     );
-    result.next_action = Some("hive setup --scope user --section usage".to_owned());
-    result
+    result.next_action = Some(refusal.next_action().to_owned());
+    Ok(result)
 }
 
-fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
+fn completed(data: Value) -> ActionResult {
+    response(
+        "success",
+        0,
+        "hive.usage-monitor-complete",
+        "usage monitor command completed",
+        Some(data),
+    )
+}
+
+fn parse_and_run(args: &[String]) -> Result<ActionResult, AdapterError> {
     let action = args.first().map_or("", String::as_str);
     if !matches!(action, "preview" | "enable" | "disable" | "run") {
         return Err(AdapterError::Input(HELP.into()));
@@ -506,28 +516,12 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
     root.read_required(Path::new(".hive/config/user-setup.yml"), 65536)?;
     match action {
         "preview" => upgrade::when_free(|| {
-            // Halfway through a replacement the saved choice is not the user's.
-            let _control = root
-                .requested_path()
-                .join(BASE)
-                .join("control.lock")
-                .is_file()
-                .then(|| existing_lock(&root, "control.lock"))
-                .transpose()?;
-            let mut view = preview(root.requested_path())?;
-            let off = preferences::switched_off(&root)?;
-            if !off.is_empty() {
-                // `enable` refuses these settings, so there is nothing to approve yet.
-                if let Some(fields) = view.as_object_mut() {
-                    fields.remove("preview_digest");
-                }
-                view["settings_off"] = json!(off);
-            }
-            Ok(view)
+            run_preview(&root, &os::autostart(), crate::human_output::language())
         }),
-        "enable" => upgrade::when_free(|| enable(&root, confirm.as_deref().unwrap_or_default())),
-        "disable" => upgrade::when_free(|| disable(&root)),
-        "run" => controller(&root),
+        "enable" => upgrade::when_free(|| enable(&root, confirm.as_deref().unwrap_or_default()))
+            .map(completed),
+        "disable" => upgrade::when_free(|| disable(&root)).map(completed),
+        "run" => controller(&root).map(completed),
         _ => unreachable!(),
     }
 }
@@ -868,8 +862,14 @@ fn preview_bound(
     pinned: &PinnedTarget,
     binding: &activation::Binding,
 ) -> Result<Value, AdapterError> {
+    preview_with(pinned, binding, &os::autostart())
+}
+fn preview_with(
+    pinned: &PinnedTarget,
+    binding: &activation::Binding,
+    autostart: &os::Autostart,
+) -> Result<Value, AdapterError> {
     let mut config = configuration(pinned.requested_path())?;
-    let autostart = os::autostart();
     let available = require_supported_os().is_ok() && autostart.available;
     config.enabled = available;
     let changed = if available {
@@ -909,17 +909,6 @@ fn require_supported_os() -> Result<(), AdapterError> {
     }
 }
 
-/// Refuse a new registration, with the reason, where nothing can keep the monitor running.
-fn require_autostart() -> Result<(), AdapterError> {
-    require_supported_os()?;
-    match os::autostart().reason {
-        None => Ok(()),
-        Some(reason) => Err(AdapterError::Unsupported(format!(
-            "{}{reason}",
-            refusal::ENABLE_UNAVAILABLE
-        ))),
-    }
-}
 fn require_desktop_inspection(inspection: &Value) -> Result<(), AdapterError> {
     if inspection["available"] == true && inspection["app_count"].as_u64().is_some() {
         Ok(())

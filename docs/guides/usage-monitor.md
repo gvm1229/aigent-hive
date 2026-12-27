@@ -424,6 +424,15 @@ hive usage monitor disable --user-root <사용자 폴더>
 ```
 
 - 켜기에는 미리 보기의 정확한 지문 필요. 설치나 갱신만으로 새로 켜지 않으며 기존 선택은 유지. 설정의 사용량 모니터나 백그라운드 측정이 꺼져 있으면 미리 보기의 코드는 `hive.usage-monitor-settings-off`. 지문 대신 꺼진 항목과 설정 명령(`hive setup --scope user --section usage`) 표시
+- 켜기가 거부될 다른 상황에서도 미리 보기는 지문 대신 이유와 다음 명령을 표시
+
+| 상황 | 미리 보기의 코드 | 다음 명령 |
+| --- | --- | --- |
+| 자동 시작을 쓸 수 없는 컴퓨터(로그인 화면이 없는 Mac, systemd 사용자 세션이 없는 Linux 등) | `hive.usage-monitor-autostart-unavailable` | `hive setup --scope user --section usage` |
+| 실행한 Hive와 같은 버전으로 설치된 앱 없음 | `hive.usage-monitor-version-differs` | `hive update` |
+| 전에 시작한 켜기의 중단 | `hive.usage-monitor-activation-unfinished` | `hive usage monitor disable` |
+| 이미 켜진 모니터 | `hive.usage-monitor-already-on` | `hive usage monitor status` |
+
 - `status`는 설정 활성 여부와 실제 실행·버전·측정 경로·실패를 따로 표시
 - `disable`은 Hive의 예약 작업만 제거. 측정 기록과 실행 파일은 보존
 

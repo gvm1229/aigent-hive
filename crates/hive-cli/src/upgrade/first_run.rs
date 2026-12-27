@@ -1090,6 +1090,16 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Option<Ou
         let result = crate::user_setup::first_run_update(root);
         if result.exit_code == 0 {
             outcome.user_updated = true;
+            // Told once and recorded as told, so this run has to show it (OV170-402).
+            for line in result
+                .data
+                .iter()
+                .filter_map(|data| data["host_version_notice"].as_array())
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+            {
+                eprintln!("{line}");
+            }
         } else {
             outcome.user_failure = Some(result.message);
         }

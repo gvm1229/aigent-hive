@@ -34,7 +34,7 @@ RECORDED["crates/hive-render/src/lib.rs"] = {"(u64, u64, u64) = (0, 8, 0)"}
 TOLD = re.compile(rf"(?:Claude Code|desktop app|Codex|agy) \(?({VERSION})(?= or later|\)|;)|\(({VERSION}) or later\)")
 TOLD_FILES = ("crates/hive-cli/src/usage_control.rs", "crates/hive-cli/src/user_setup/claude_statusline.rs")
 
-FAKE = '''import pathlib, sys
+FAKE = '''import json, os, pathlib, sys, time
 here = pathlib.Path(__file__).parent
 version = here / "version.txt"
 if sys.argv[1:] == ["--version"]:
@@ -46,6 +46,19 @@ elif sys.argv[1:] == ["update"]:
         print("EBUSY: codex is in use", file=sys.stderr)
         sys.exit(7)
     version.write_text((here / "next.txt").read_text())
+elif sys.argv[1:] == ["app-server", "--stdio"] and (here / "hooks.json").exists():
+    for line in sys.stdin:
+        request = json.loads(line)
+        if "id" not in request:
+            continue
+        if request["method"] == "hooks/list":
+            (here / "asked.txt").write_text(os.environ.get("CODEX_HOME", ""))
+            if (here / "silent").exists():
+                time.sleep(30)
+            result = json.loads((here / "hooks.json").read_text(encoding="utf-8"))
+        else:
+            result = {}
+        print(json.dumps({"id": request["id"], "result": result}), flush=True)
 else:
     sys.exit(9)
 '''
@@ -137,7 +150,7 @@ class HostUpdateCommandTests(Phase1CliTestCase):
         kept = {name: value for name, value in os.environ.items()
                 if name.upper() in {"SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR"}}
         system = [str(Path(os.environ["SYSTEMROOT"]) / "System32")] if os.name == "nt" else ["/usr/bin", "/bin"]
-        kept.update(HOME=str(self.root), USERPROFILE=str(self.root),
+        kept.update(HOME=str(self.root), USERPROFILE=str(self.root), HIVE_USAGE_TEST_TIMEOUT_MS="5000",
                     PATH=os.pathsep.join([str(self.host), *system]))
         return subprocess.run([str(self.hive_binary), *arguments], input=stdin, env=kept,
                               cwd=self.root, capture_output=True, text=True, encoding="utf-8",
@@ -187,6 +200,35 @@ class HostUpdateCommandTests(Phase1CliTestCase):
         self.assertIn("hive host update --host <codex> --confirm", first)
         self.assertNotIn("0.147.0", self.hive(*start, stdin=event).stdout)
         self.assertEqual(self.updates(), 0)
+
+    def test_the_doctor_says_when_codex_holds_back_the_hooks(self) -> None:
+        self.version("0.180.0", "0.180.0")
+        answer = json.loads((REPOSITORY_ROOT / "tests/fixtures/codex-hooks/0.180.0-untrusted.json")
+                            .read_text(encoding="utf-8"))
+        def doctor(status: str | None) -> dict:
+            for hook in answer["data"][0]["hooks"]:
+                hook["trustStatus"] = status
+            (self.host / "hooks.json").write_text(json.dumps(answer), encoding="utf-8")
+            output = self.hive("doctor", "--output", "json")
+            self.assertEqual(output.returncode, 0, output.stderr)
+            return json.loads(output.stdout)
+
+        self.assertEqual(doctor("modified")["data"]["codex_hooks"], {"state": "absent"})
+        self.assertFalse((self.host / "asked.txt").exists(), "Codex must not start without the plugin")
+        (self.root / ".codex/plugins/cache/aigent-hive").mkdir(parents=True)
+        held = doctor("modified")
+        self.assertEqual(held["code"], "hive.doctor-codex-hooks-held")
+        self.assertEqual(held["data"]["codex_hooks"], {"state": "awaiting-user-approval", "hooks": 3})
+        self.assertIn("`/hooks`", held["next_action"])
+        self.assertNotIn("bypass", json.dumps(held))
+        if os.name == "nt":
+            self.assertEqual(Path((self.host / "asked.txt").read_text()), self.root / ".codex")
+        self.assertIn("멈춰 두었고", self.hive("doctor").stdout)
+        self.assertEqual(doctor("trusted")["code"], "hive.doctor-complete")
+        self.assertEqual(doctor(None)["data"]["codex_hooks"], {"state": "unknown"})
+        (self.host / "silent").write_text("")
+        self.assertEqual(doctor("trusted")["data"]["codex_hooks"], {"state": "unknown"})
+        self.assertEqual(list((self.root / ".codex").iterdir()), [self.root / ".codex/plugins"])
 
 
 if __name__ == "__main__":
