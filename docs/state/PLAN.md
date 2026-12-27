@@ -1,6 +1,6 @@
 # Aigent Hive 활성 계획
 
-> Revision: 542
+> Revision: 543
 > 기준일: 2026-12-28
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
@@ -12,7 +12,7 @@
 
 ## 목표와 결정
 
-- [믿고 맡기기](../plans/active/0.17.0-trusted-workflow.md): 앱 기능 우선, 작업 방식 설정, `hive loop` 삭제. 지킬 약속은 [목표 문서](../architecture/trusted-workflow.md)
+- [믿고 맡기기](../plans/active/0.17.0-trusted-workflow.md): 앱 기능 우선, 작업 방식 설정, `hive loop` 삭제. 지킬 약속은 [목표 문서](../architecture/trusted-workflow.md)(2026-12-28 문구 승인)
 - [자율 루프](../plans/active/0.17.0-autonomous-loop.md): 삭제 예정인 루프의 기록과 0.16.0에서 넘어온 항목
 - [하위 기능 역할 재배치](../plans/active/0.17.0-subfunctions-realign.md): Apollon(지식)⇄Demeter(글쓰기), 웹 디자인 담당 Aphrodite와 동봉 디자인 묶음
 - [자율 진행·정리 Skill·브라우저](../plans/active/0.17.0-skills-browser.md): `autonomous-workflow`, `ai-slop-cleaner`, 브라우저 선택, 상류 원본 동기화
