@@ -30,7 +30,8 @@ class IsolatedHome(unittest.TestCase):
         for name in isolated_home.FOLDERS:
             self.assertTrue(Path(variables[name]).is_relative_to(self.home), name)
             self.assertTrue(Path(variables[name]).is_dir(), name)
-        self.assertNotIn("CODEX_HOME", variables)
+        # Without the variable, Codex on Windows uses the real `~/.codex` (OV170-402).
+        self.assertEqual(Path(variables["CODEX_HOME"]), self.home / ".codex")
         self.assertEqual(variables[isolated_home.FENCE], str(self.base))
 
     def test_a_half_finished_isolation_stops_instead_of_using_the_real_folder(self) -> None:

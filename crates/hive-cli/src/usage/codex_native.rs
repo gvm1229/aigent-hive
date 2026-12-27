@@ -6,8 +6,10 @@ use super::{
 use hive_core::host_requirements::{minimum, Host, HostFeature, HostVersion, Surface};
 use hive_core::sha256_digest;
 use hive_core::usage_policy::{RecoverySignal, UNKNOWN_RESET_UNIX_SECONDS};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -240,21 +242,83 @@ fn exchange_with_timeout(
     executable: &super::QualifiedExecutable,
     timeout: Duration,
 ) -> Result<(Value, Value), SensorError> {
-    let mut child = app_server_command(executable).spawn().map_err(|error| {
+    let (answers, finished) = exchange(
+        app_server_command(executable),
+        &[
+            ("account/read", serde_json::json!({"refreshToken": false})),
+            ("account/rateLimits/read", Value::Null),
+        ],
+        command_timeout(timeout),
+    )?;
+    finished?;
+    let mut answers = answers?.into_iter();
+    match (answers.next(), answers.next()) {
+        (Some(account), Some(limits)) => Ok((account, limits)),
+        _ => Err(SensorError::Failed),
+    }
+}
+
+/// OV170-402: what Codex itself says about every hook it knows, trust included. The request only
+/// reads; no call here approves a hook. `codex_home` replaces the Codex folder of this process.
+pub(crate) fn hooks_list(
+    codex_home: Option<&Path>,
+    folder: &Path,
+    timeout: Duration,
+) -> Result<Value, SensorError> {
+    let executable = qualify_program("codex")?;
+    let mut command = app_server_command(&executable);
+    command.stderr(Stdio::null());
+    if let Some(home) = codex_home {
+        command.env("CODEX_HOME", home);
+    }
+    // A slow goodbye of the program does not change what it answered.
+    let (answers, _finished) = exchange(
+        command,
+        &[("hooks/list", serde_json::json!({"cwds": [folder]}))],
+        command_timeout(timeout),
+    )?;
+    answers?.pop().ok_or(SensorError::Failed)
+}
+
+type Answers = Result<Vec<Value>, SensorError>;
+
+/// One short app-server session: the answers in order, and how the program ended.
+///
+/// Codex starts `git` for its own plugin list and does not wait for it. On Windows that process
+/// keeps the output of this command open, so a caller would wait for it: it ends with Codex.
+fn exchange(
+    command: Command,
+    requests: &[(&str, Value)],
+    timeout: Duration,
+) -> Result<(Answers, Result<(), SensorError>), SensorError> {
+    let mut command = CommandWrap::from(command);
+    #[cfg(windows)]
+    {
+        // The job replaces the flags of the command, so the hidden window is asked for here.
+        #[allow(clippy::default_trait_access)]
+        let mut flags = process_wrap::std::CreationFlags(Default::default());
+        flags.0 .0 = 0x0800_0000;
+        command.wrap(flags);
+        command.wrap(process_wrap::std::JobObject);
+    }
+    #[cfg(unix)]
+    command.wrap(process_wrap::std::ProcessGroup::leader());
+    let mut child = command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             SensorError::Unavailable
         } else {
             SensorError::Failed
         }
     })?;
-    let mut stdin = child.stdin.take().ok_or(SensorError::Failed)?;
-    let stdout = child.stdout.take().ok_or(SensorError::Failed)?;
-    let stderr = child.stderr.take().ok_or(SensorError::Failed)?;
+    let mut stdin = child.stdin().take().ok_or(SensorError::Failed)?;
+    let stdout = child.stdout().take().ok_or(SensorError::Failed)?;
     let responses = spawn_jsonl_reader(stdout, OUTPUT_LIMIT);
-    let stderr_reader = super::spawn_bounded_reader(stderr, OUTPUT_LIMIT);
+    let stderr_reader = child
+        .stderr()
+        .take()
+        .map(|stderr| super::spawn_bounded_reader(stderr, OUTPUT_LIMIT));
     let started = Instant::now();
-    let timeout = command_timeout(timeout);
-    let result = (|| {
+    let answers = (|| {
         send(
             &mut stdin,
             &serde_json::json!({
@@ -274,32 +338,23 @@ fn exchange_with_timeout(
             &mut stdin,
             &serde_json::json!({"method": "initialized", "params": {}}),
         )?;
-        send(
-            &mut stdin,
-            &serde_json::json!({
-                "method": "account/read",
-                "id": 2,
-                "params": {"refreshToken": false},
-            }),
-        )?;
-        let account = await_response(&responses, 2, started, timeout)?;
-        send(
-            &mut stdin,
-            &serde_json::json!({
-                "method": "account/rateLimits/read",
-                "id": 3,
-                "params": null,
-            }),
-        )?;
-        let limits = await_response(&responses, 3, started, timeout)?;
-        Ok((account, limits))
+        let mut answers = Vec::new();
+        for (id, (method, params)) in (2_u64..).zip(requests) {
+            send(
+                &mut stdin,
+                &serde_json::json!({"method": method, "id": id, "params": params}),
+            )?;
+            answers.push(await_response(&responses, id, started, timeout)?);
+        }
+        Ok(answers)
     })();
     drop(stdin);
-    let finish_result = finish_child(&mut child, started, timeout);
-    let stderr_result = super::receive_output(&stderr_reader, started, timeout);
-    finish_result?;
-    let _stderr = stderr_result?;
-    result
+    let ended = finish_child(child.as_mut(), started, timeout);
+    let _ = child.start_kill();
+    let stderr_result = stderr_reader.map_or(Ok(()), |reader| {
+        super::receive_output(&reader, started, timeout).map(drop)
+    });
+    Ok((answers, ended.and(stderr_result)))
 }
 
 fn send(stdin: &mut ChildStdin, value: &Value) -> Result<(), SensorError> {
@@ -308,7 +363,11 @@ fn send(stdin: &mut ChildStdin, value: &Value) -> Result<(), SensorError> {
     stdin.flush().map_err(|_| SensorError::Failed)
 }
 
-fn finish_child(child: &mut Child, started: Instant, timeout: Duration) -> Result<(), SensorError> {
+fn finish_child(
+    child: &mut dyn ChildWrapper,
+    started: Instant,
+    timeout: Duration,
+) -> Result<(), SensorError> {
     let graceful_deadline = Duration::from_secs(2);
     let wait_started = Instant::now();
     loop {
@@ -321,12 +380,12 @@ fn finish_child(child: &mut Child, started: Instant, timeout: Duration) -> Resul
                 thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
-                let _ = child.kill();
+                let _ = child.start_kill();
                 let _ = child.wait();
                 return Err(SensorError::Timeout);
             }
             Err(_) => {
-                let _ = child.kill();
+                let _ = child.start_kill();
                 let _ = child.wait();
                 return Err(SensorError::Failed);
             }
