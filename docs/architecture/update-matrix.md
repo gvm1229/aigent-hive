@@ -185,7 +185,7 @@
 
 - 쉬운 요약: GitHub의 Apple silicon 실행기가 부족해 macOS 칸이 시작도 못 하고 취소되는 때를 위한 두 번째 실행 장소. 유지관리자의 Mac에서 Tart로 만든 macOS 15 가상 머신을 칸마다 새로 복제해 쓰고 바로 삭제
 - 결정(유지관리자, 2026-12-28): Intel 실행기는 Apple silicon을 증명하지 못해 제외. 가상 머신은 Mac 세션이 준비
-- 지금 상태: 측정 전. [`local-vm.json`](../../scripts/update-matrix/local-vm.json)의 `state`가 `not-measured`인 동안 모든 컴퓨터에서 거부
+- 지금 상태: 측정 완료(2026-12-28, macOS 15.7.7), GitHub과의 비교 전. [`local-vm.json`](../../scripts/update-matrix/local-vm.json)에 비교 결과가 저장되기 전에는 합친 판정 불가. `state`가 `not-measured`이면 모든 컴퓨터에서 거부
 
 ### 실행 조건
 
@@ -211,17 +211,18 @@
 
 ### 가상 머신 준비와 측정
 
-1. macOS 15 Tart 이미지에 전용 사용자 `hivematrix` 추가, 자동 로그인 설정, 그 사용자로 Tart guest agent 실행
-2. `/opt/hive-matrix/bin`에 위 버전의 `node`, `npm`, `python3` 연결
-3. 측정(읽기 전용, 계정 이름과 일련번호 출력 없음)
+1. 여유 20 GiB 확보: 기본 50 GB 이미지는 여유 18 GiB라 가상 디스크를 60 GB로 확대. 전용 사용자를 만들기 전에 이미지의 원래 관리자 계정으로 `diskutil repairDisk`, `diskutil apfs resizeContainer` 실행. 기준값 하향 금지
+2. macOS 15 Tart 이미지에 전용 사용자 `hivematrix` 추가, 자동 로그인 설정, 그 사용자로 Tart guest agent 실행
+3. `/opt/hive-matrix/bin`에 위 버전의 `node`, `npm`, `python3` 연결
+4. 측정(읽기 전용, 계정 이름과 일련번호 출력 없음)
 
    ```bash
    tart exec -i <가상 머신> /usr/bin/env -i HOME=/Users/hivematrix PATH=/opt/hive-matrix/bin:/usr/bin:/bin:/usr/sbin:/sbin /opt/hive-matrix/bin/python3 - probe < scripts/update-matrix/place.py > vm.json
    python3 scripts/update-matrix/place.py probe > real-mac.json
    ```
 
-4. 두 결과 저장: `python scripts/update-matrix/place.py record --vm vm.json --real-mac real-mac.json`. 바뀐 `local-vm.json`은 PR로 병합
-5. 이미지를 바꾸면 측정과 비교를 처음부터 다시 실행
+5. 두 결과 저장: `python scripts/update-matrix/place.py record --vm vm.json --real-mac real-mac.json`. 바뀐 `local-vm.json`은 PR로 병합
+6. 이미지를 바꾸면 측정과 비교를 처음부터 다시 실행
 
 ### 실행
 
@@ -235,7 +236,8 @@ python3 scripts/update-matrix/local_vm.py --commit <GitHub 실행의 커밋> --p
 - 강제 종료(`kill -9`)나 정전 뒤에는 `hive-matrix-` 복제본이 남을 가능성. 다음 실행이 그 이름을 적고 거부하므로 `tart delete <이름>`으로 삭제
 - 동시에 최대 둘(Apple 사용권), 기본 하나(메모리 16 GB). 이미 켜진 다른 가상 머신도 수에 포함
 - GitHub 실행기 등록, 토큰 전달, 폴더 공유 없음
-- 알고 받아들인 위험: Tart 기본 네트워크를 쓰므로 가상 머신 안의 프로그램이 Mac과 같은 네트워크의 다른 장치에 접속 가능
+- 알고 받아들인 위험: Tart 기본 네트워크를 쓰므로 가상 머신 안의 프로그램이 Mac과 같은 네트워크의 다른 장치에 접속 가능.
+- 알려진 차이: 가상 머신 이미지는 SIP이 꺼진 상태. 실제 Mac의 기본값과 다르므로 비교 결과가 다르면 먼저 확인
 
 ### 쓰기 전 비교
 
