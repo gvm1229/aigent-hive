@@ -2795,7 +2795,8 @@ fn with_damaged_records(
 }
 
 /// A stopped project comes before the rest of the summary. JSON is read by an agent, which
-/// repairs it; a person in a terminal learns that an agent session will.
+/// repairs it; the text says to a person that an agent session will, and names the command for an
+/// agent that ran `hive doctor` without `--output json` (OV170-409).
 fn with_stalled_projects(
     summary: (&'static str, String, Option<String>),
     stalled: &[project_upgrade::repair_notice::StalledProject],
@@ -2805,15 +2806,14 @@ fn with_stalled_projects(
         return summary;
     }
     let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
-    let line = if human_output::machine() {
-        agent_line
-    } else {
-        person_line
-    };
+    let person = !human_output::machine();
     let (_, message, next) = summary;
     let lines = stalled
         .iter()
-        .map(|project| line(project, korean))
+        .flat_map(|project| {
+            let state = person.then(|| person_line(project, korean));
+            state.into_iter().chain([agent_line(project, korean)])
+        })
         .chain(next)
         .collect::<Vec<_>>();
     (
