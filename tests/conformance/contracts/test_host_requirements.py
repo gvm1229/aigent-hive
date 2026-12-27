@@ -53,7 +53,7 @@ else:
 
 def product_code(text: str) -> str:
     """The source without comments and without what follows its test module."""
-    text = re.split(r"\n#\[cfg\(test\)\]\n(?:#\[path[^\n]*\n)?mod \w*tests\b", text)[0]
+    text = re.split(r"\n#\[cfg\(test\)\]\n(?:#\[path[^\n]*\n)?(?:pub(?:\(\w+\))? )?mod \w*tests\b", text)[0]
     return re.sub(r"^\s*//.*$", "", text, flags=re.MULTILINE)
 
 
@@ -84,8 +84,9 @@ class HostRequirementTableTests(Phase1CliTestCase):
         ):
             self.assertEqual(len(limits_outside_the_table("new.rs", text)), 1, text)
         self.assertEqual(limits_outside_the_table("new.rs", '// minimum_version: "2.1.163"'), [])
-        self.assertEqual(limits_outside_the_table(
-            "new.rs", '\n#[cfg(test)]\nmod tests {\nminimum_version: "2.1.163"'), [])
+        for visibility in ("", "pub ", "pub(crate) "):
+            self.assertEqual(limits_outside_the_table("new.rs",
+                f'\n#[cfg(test)]\n{visibility}mod tests {{\nminimum_version: "2.1.163"'), [])
 
     def test_versions_told_to_the_user_are_in_the_table(self) -> None:
         table = {".".join(match) for match in re.findall(
