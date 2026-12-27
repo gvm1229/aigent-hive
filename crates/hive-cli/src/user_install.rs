@@ -3960,10 +3960,12 @@ fn execute_planned(
             Ok(result)
         }
         UserMode::Validate => {
-            if !plan.changed_paths.is_empty() {
+            let drifted = drifted_paths(plan);
+            if !drifted.is_empty() {
                 return Err(InstallError::Verification(format!(
-                    "user installation drift detected at {} path(s)",
-                    plan.changed_paths.len()
+                    "{DRIFT_DETECTED} at {} path(s): {}",
+                    drifted.len(),
+                    record_recovery::names(&drifted, false)
                 )));
             }
             let executable = qualify_host(arguments, plan, runner)?;
@@ -3994,6 +3996,40 @@ fn execute_planned(
         UserMode::Apply => execute_apply(operation, arguments, runner, plan),
         UserMode::Recover => unreachable!("recovery returns before plan construction"),
     }
+}
+
+/// How a check names Hive files that no longer hold what Hive installs.
+const DRIFT_DETECTED: &str = "user installation drift detected";
+
+/// The paths an apply would really change. The install record also holds the digest of whole
+/// files the user shares with Hive, such as `~/.claude/CLAUDE.md`. A line the user wrote outside
+/// the Hive block changes only that digest, which is not drift (OV170-424).
+fn drifted_paths(plan: &UserPlan) -> Vec<&String> {
+    let record = portable(&plan.manifest_relative);
+    let record_is_current = || {
+        let installed = plan
+            .expected_before
+            .get(&plan.manifest_relative)?
+            .as_ref()?;
+        let planned = &plan.files.get(&plan.manifest_relative)?.bytes;
+        Some(without_shared_digests(installed)? == without_shared_digests(planned)?)
+    };
+    plan.changed_paths
+        .iter()
+        .filter(|path| **path != record || record_is_current() != Some(true))
+        .collect()
+}
+
+/// An install record without what changes with the user's own text in a shared file.
+fn without_shared_digests(record: &[u8]) -> Option<Vec<u8>> {
+    let mut record = serde_json::from_slice::<UserOwnershipManifest>(record).ok()?;
+    record.plan_digest.clear();
+    for entry in &mut record.entries {
+        if !is_managed_ownership(&entry.ownership) {
+            entry.digest.clear();
+        }
+    }
+    json_line(&record).ok()
 }
 
 fn requires_preserving_reinstall(error: &InstallError) -> bool {
@@ -10684,6 +10720,7 @@ fn unix_seconds() -> Result<u64, InstallError> {
 pub(crate) mod tests {
     use super::*;
 
+    mod check_drift;
     mod knowledge_notes;
     mod own_files;
     mod plugin_damage;
