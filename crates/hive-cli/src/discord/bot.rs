@@ -1,9 +1,8 @@
-//! Discord bot REST calls for autonomous-loop decision requests (OV170-005).
+//! Discord bot REST calls for messages answered by a reaction (OV170-005).
 //!
 //! Four calls only: create a message, add a reaction, list the users of one reaction on one
 //! message, and edit that message. No gateway connection and no channel-message read, so a
-//! plain message in the channel can never become an answer. Polling is driven by the host's own
-//! loop; Hive never waits.
+//! plain message in the channel can never become an answer. The caller decides how long to poll.
 //!
 //! The token comes from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable (the one Hive
 //! bot for every Discord purpose), at the moment of the call. It is never stored, printed, logged or added to a result or report, and
@@ -89,7 +88,7 @@ pub(crate) fn bot_user_id_from_token(token: &str) -> Option<String> {
         .ok()?;
     String::from_utf8(bytes)
         .ok()
-        .filter(|id| hive_core::loop_decision::valid_snowflake(id))
+        .filter(|id| hive_core::discord_decision::valid_snowflake(id))
 }
 
 /// Real Discord REST client.
@@ -107,7 +106,7 @@ impl std::fmt::Debug for RestBot {
 /// Read and shape-check the token in `environment_name` without calling Discord.
 pub(crate) fn token_from_env(environment_name: &str) -> Result<String, BotError> {
     let token = std::env::var(environment_name).map_err(|_| BotError::MissingToken)?;
-    if hive_core::loop_decision::plausible_bot_token(token.trim()) {
+    if hive_core::discord_decision::plausible_bot_token(token.trim()) {
         Ok(token.trim().to_owned())
     } else {
         Err(BotError::InvalidToken)
@@ -159,7 +158,7 @@ pub(crate) fn encode_emoji(emoji: &str) -> String {
 }
 
 fn digits(value: &str) -> Result<&str, BotError> {
-    if hive_core::loop_decision::valid_snowflake(value) {
+    if hive_core::discord_decision::valid_snowflake(value) {
         Ok(value)
     } else {
         Err(BotError::InvalidResponse)
@@ -204,7 +203,7 @@ impl DiscordBot for RestBot {
         let value = read_json(&mut response)?;
         value["id"]
             .as_str()
-            .filter(|id| hive_core::loop_decision::valid_snowflake(id))
+            .filter(|id| hive_core::discord_decision::valid_snowflake(id))
             .map(str::to_owned)
             .ok_or(BotError::InvalidResponse)
     }
@@ -258,7 +257,7 @@ impl DiscordBot for RestBot {
             let ids: Vec<String> = page
                 .iter()
                 .filter_map(|user| user["id"].as_str())
-                .filter(|id| hive_core::loop_decision::valid_snowflake(id))
+                .filter(|id| hive_core::discord_decision::valid_snowflake(id))
                 .map(str::to_owned)
                 .collect();
             let full = page.len() == REACTION_PAGE;

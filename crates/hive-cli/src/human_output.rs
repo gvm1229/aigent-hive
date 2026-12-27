@@ -274,6 +274,13 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     {
         write!(output, "\n{note}").expect("formatting a String");
     }
+    // Deleted Hive files that this command put back are named (OV170-425).
+    if let Some(note) = data["restored_files"]["note"]
+        .as_str()
+        .filter(|note| !output.contains(note))
+    {
+        write!(output, "\n{note}").expect("formatting a String");
+    }
     // A takeover with a title step says it as the next step; without one it says why (OV170-386).
     let title = &data["session_title"];
     if let Some(note) = title["note"].as_str().filter(|_| title["step"] == "none") {
@@ -818,6 +825,9 @@ fn next_ko(next: &str) -> String {
     }
     if has_hangul(next) {
         return next.into();
+    }
+    if let Some(korean) = crate::refusal_next::korean(next) {
+        return korean;
     }
     let commands: Vec<_> = next
         .split('`')

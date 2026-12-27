@@ -16,6 +16,7 @@
 //! `git-worktree` and its main repository. Hive still works inside such folders; only the shared
 //! knowledge registry leaves them out.
 use crate::run::{parse_options, required};
+use crate::user_setup::InterfaceLanguage;
 use crate::{emit_action_result, ActionResult};
 use hive_core::sha256_digest;
 use hive_wiki::shared::{
@@ -47,9 +48,29 @@ changed or removed. Without --confirm nothing changes; the preview prints the ap
 With the exact digest the current registry is first copied to hive-backups/.
 ";
 
+const USAGE_KO: &str = "\
+디스크의 프로젝트로 사용자 프로젝트 목록(~/.hive/config/projects.yml)을 다시 채움.
+
+USAGE:
+    hive project registry rebuild --scan <folder> --user-root <home> [--confirm <approval-digest>] [--output json]
+
+지정한 폴더와 세 단계 아래까지 .hive/config/harness.toml을 검색. 심볼릭 링크와 숨김
+폴더는 건너뜀. Git 연결 worktree는 추가하지 않고 skipped에 git-worktree 이유로 표시.
+찾은 프로젝트를 추가만 하며 기존 항목의 변경·삭제 없음. --confirm이 없으면 변경
+없이 미리 보기와 승인 digest 표시. 그 digest를 그대로 주면 현재 목록을
+hive-backups/에 먼저 복사.
+";
+
+pub(crate) fn usage(language: InterfaceLanguage) -> &'static str {
+    match language {
+        InterfaceLanguage::Ko => USAGE_KO,
+        InterfaceLanguage::En => USAGE,
+    }
+}
+
 pub(super) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty() || arguments.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{USAGE}");
+        print!("{}", usage(crate::human_output::language()));
         return ExitCode::SUCCESS;
     }
     let result = match arguments.first().map(String::as_str) {

@@ -21,6 +21,7 @@
 //! A change in the copy a host made for itself counts like a change in the plugin folder
 //! ([`host_copies`], OV170-315).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -851,6 +852,7 @@ pub(super) fn settle_hosts(
     root: &Dir,
     hosts: &[UserHost],
 ) -> Result<Settled, InstallError> {
+    note_missing(user_root);
     let mut settled = Settled::default();
     knowledge_files::clear_installed(root)?;
     settled
@@ -1069,6 +1071,75 @@ fn attach_waiting(user_root: &Path, language: InterfaceLanguage, result: &mut Ac
         Some(next) => format!("{next}; {line}"),
         None => line,
     });
+}
+
+thread_local! {
+    /// The user root and the Hive files missing there before this command first changed a host.
+    static MISSING: RefCell<Option<(PathBuf, Vec<String>)>> = const { RefCell::new(None) };
+}
+
+/// Remember which files of the install records are not on disk, before a command that puts them
+/// back. Only the first call of a command looks. A host whose plugin copy Hive itself set aside
+/// is left out: nothing was deleted there.
+pub(super) fn note_missing(user_root: &Path) {
+    if MISSING.with_borrow(Option::is_some) {
+        return;
+    }
+    let Ok(root) = super::open_user_root_for_setup(user_root) else {
+        return;
+    };
+    let set_aside = super::pending_host::pending(user_root);
+    let mut files = BTreeSet::new();
+    for host in HOSTS {
+        if set_aside
+            .iter()
+            .any(|(pending, _)| pending.as_str() == host.as_str())
+        {
+            continue;
+        }
+        let manifest = super::read_installed_manifest(&root, &manifest_relative(host), host);
+        let Ok(Some(manifest)) = manifest else {
+            continue;
+        };
+        let found = drifted(&root, &manifest).unwrap_or_default();
+        files.extend(
+            found
+                .into_iter()
+                .filter(|(_, drift)| matches!(drift, Drift::Missing))
+                .map(|(entry, _)| entry.path),
+        );
+    }
+    MISSING.set(Some((user_root.to_path_buf(), files.into_iter().collect())));
+}
+
+/// Name the missing files that are back when the command reports (OV170-425).
+pub(crate) fn attach_restored(result: &mut ActionResult) {
+    const SHOWN: usize = 5;
+    let Some((user_root, mut restored)) = MISSING.take() else {
+        return;
+    };
+    restored.retain(|path| user_root.join(path).is_file());
+    if restored.is_empty() {
+        return;
+    }
+    let korean = crate::human_output::language() == InterfaceLanguage::Ko;
+    let named = restored[..restored.len().min(SHOWN)].join(", ");
+    let count = restored.len();
+    let note = match (korean, count.saturating_sub(SHOWN)) {
+        (true, 0) => format!("없던 Hive 파일 {count}개를 다시 만듦: {named}."),
+        (true, more) => format!("없던 Hive 파일 {count}개를 다시 만듦: {named} 외 {more}개."),
+        (false, 0) => format!("Put back {count} missing Hive file(s): {named}."),
+        (false, more) => {
+            format!("Put back {count} missing Hive file(s): {named} and {more} more.")
+        }
+    };
+    if !result.message.ends_with(['.', '!', '?']) {
+        result.message.push('.');
+    }
+    result.message.push(' ');
+    result.message.push_str(&note);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["restored_files"] = json!({"files": restored, "note": note});
 }
 
 pub(crate) fn report_at(user_root: &Path) -> Option<Value> {

@@ -414,51 +414,6 @@ fn quorum(arguments: &JudgeArguments) -> Result<ActionResult, AdapterError> {
     })
 }
 
-/// Re-evaluate an externally authenticated quorum for one exact loop subject.
-///
-/// The loop adapter owns no signer and writes no judge state.  It only binds a
-/// pre-existing, digest-addressed request to the active loop evidence before
-/// accepting a terminal Judge result.
-pub(crate) fn verify_authenticated_loop_quorum(
-    target: &PinnedTarget,
-    request_path: &Path,
-    trust_root_path: &Path,
-    expected_subject_id: &str,
-) -> Result<(), AdapterError> {
-    let evaluation = evaluate_quorum(target, request_path, Some(trust_root_path))?;
-    if evaluation.authentication != "ed25519"
-        || !evaluation.authenticated
-        || evaluation.aggregate.status != AggregateStatus::Pass
-    {
-        return Err(AdapterError::Verification(
-            "judge loop quorum is not an authenticated PASS".to_owned(),
-        ));
-    }
-
-    let request_bytes = target.read_required(request_path, MAX_QUORUM_DOCUMENT_BYTES)?;
-    let request = parse_json_bytes::<QuorumRequest>(
-        &request_bytes,
-        QUORUM_REQUEST_SCHEMA,
-        "judge quorum request",
-    )?;
-    if request.schema_version != 2 {
-        return Err(AdapterError::Verification(
-            "judge loop quorum must use authenticated request version 2".to_owned(),
-        ));
-    }
-    let mut total_bytes = request_bytes.len();
-    let package_bytes = read_target_document(target, &request.package, &mut total_bytes)?;
-    let package = JudgePackage::parse_json(&package_bytes).map_err(|_| {
-        AdapterError::Verification("judge loop quorum package is invalid".to_owned())
-    })?;
-    if package.subject_id != expected_subject_id {
-        return Err(AdapterError::Verification(
-            "judge loop quorum subject is not bound to this evidence".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_lines)]
 fn evaluate_quorum(
     target: &PinnedTarget,

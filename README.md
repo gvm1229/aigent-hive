@@ -164,7 +164,7 @@ Hive works with Gemini Antigravity in a narrower way than with Codex and Claude 
   or the Antigravity app yourself, just like the other apps, and Hive reads the usage numbers that
   Antigravity sends on its own.
 - **What Hive never does with Antigravity:** start it or steer it by itself. That means no handing
-  it a task as a worker, no using it to review or judge another app's work, no autonomous loops,
+  it a task as a worker, no using it to review or judge another app's work,
   and no automatic restarts. Codex and Claude Code can do these jobs because their own official
   command-line and hook features allow it.
 - **Why:** Google's [Antigravity terms](https://antigravity.google/terms) (read 2026-12-17)
@@ -187,7 +187,7 @@ terms unless the terms say so.
 | Call | What the terms say | What Hive does |
 | --- | --- | --- |
 | `claude -p` (Claude Code's non-interactive mode) on your Claude subscription, started by Hive or by another app | Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) (section 3) forbid access by bots, scripts or other automated means unless you use an API key or Anthropic explicitly allows it. The [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance) says subscription sign-in is for ordinary use of Claude Code, that products built on Claude should use API keys, and that Anthropic may enforce this without notice. Neither page clearly allows or forbids this call | Held back until the terms clearly allow it |
-| Hive starting `agy` or the Antigravity app as a worker, reviewer or loop | Google's [Antigravity terms](https://antigravity.google/terms) (section 6) allow running the unmodified Antigravity CLI in headless mode, also from another tool. They forbid using Antigravity sign-in tokens in other software, turning Antigravity into a model proxy, and sharing one plan between people. Breaking them can suspend your Antigravity access | Not used: Hive has not yet tested the allowed use, and the maintainer keeps it off until then |
+| Hive starting `agy` or the Antigravity app as a worker or reviewer | Google's [Antigravity terms](https://antigravity.google/terms) (section 6) allow running the unmodified Antigravity CLI in headless mode, also from another tool. They forbid using Antigravity sign-in tokens in other software, turning Antigravity into a model proxy, and sharing one plan between people. Breaking them can suspend your Antigravity access | Not used: Hive has not yet tested the allowed use, and the maintainer keeps it off until then |
 | Reading or reusing an app's sign-in token or credential file | Anthropic's legal page forbids tools that collect, store or pass on Claude sign-in tokens. Antigravity terms section 6(a) forbid using its tokens in other software. OpenAI's [Codex sign-in guide](https://learn.chatgpt.com/docs/auth) says to treat `~/.codex/auth.json` like a password | Never |
 
 From 0.17.0, Hive uses another provider only when three checks pass right before each use: you

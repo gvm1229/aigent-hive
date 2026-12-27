@@ -410,7 +410,7 @@ const PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS: &[&str] = &[
     // 0.17.0-test.29
     "sha256:3c896ba5e4b273ac4bc924dd6bb93bcf081f302149c298cf39147536bb8cbdf0",
     // 0.17.0-test.39
-    "sha256:ea14216c87d873ba0ad396445c60189e03290c3e7041750e979f0e3185bbf496",
+    "sha256:c2b3de2cabc55103ac9bd29e2cc28ed9ba1afac5f07f093f5d4efcdb575ef3c9",
 ];
 const USER_070_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
 
@@ -1754,6 +1754,9 @@ fn configured_host(
             arguments.host.as_str()
         ));
         return Ok(result);
+    }
+    if mode == UserMode::Apply {
+        user_edits::note_missing(&arguments.user_root);
     }
     // An apply ends an open transaction itself and then goes on (OV170-337).
     let result = execute(UserOperation::Install, &arguments, runner)?;
@@ -5487,9 +5490,9 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig, host: UserHost) -> S
     }
     // OV170-188: the disk floor every new automatic work passes.
     rules.push_str(if ko {
-        "- 새 자동 작업(작업자 자리·루프 반복·이어 하는 실행) 전 디스크 여유 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
+        "- 새 자동 작업(작업자 자리·이어 하는 실행) 전 디스크 여유 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
     } else {
-        "- Before new automatic work (worker slot, loop iteration, resumed run), check free disk space: Hive refuses it while the work folder's or user root's drive has less than 10% of its size free or cannot be measured (`hive.disk-floor`, `hive.disk-unmeasured`). Work the user asks for directly only gets a notice; running work goes on. See `hive storage`.\n"
+        "- Before new automatic work (worker slot, resumed run), check free disk space: Hive refuses it while the work folder's or user root's drive has less than 10% of its size free or cannot be measured (`hive.disk-floor`, `hive.disk-unmeasured`). Work the user asks for directly only gets a notice; running work goes on. See `hive storage`.\n"
     });
     rules.push_str(if ko {
         "- `.hive/`가 없는 프로젝트에서는 사용자가 요청하지 않는 한 프로젝트용 Hive 설정·실행 명령 사용과 설치 권유 금지. 지식 조회·기록과 갱신 확인 같은 사용자 범위 작업만 수행.\n- 다른 도구·하네스의 설정·훅·지침 파일은 사용자가 요청하지 않는 한 변경 금지.\n"
@@ -14233,6 +14236,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// OV170-432: the disk line of 0.17.0-test.38 named the removed Hive loop. The markers, not
+    /// the words, make a block Hive's, so an update replaces it and keeps the user's bytes.
+    #[test]
+    fn test38_guidance_that_names_the_removed_loop_is_replaced() {
+        use crate::user_setup::InterfaceLanguage;
+        for (language, new, old) in [
+            (
+                InterfaceLanguage::Ko,
+                "작업자 자리·이어 하는 실행)",
+                "작업자 자리·루프 반복·이어 하는 실행)",
+            ),
+            (
+                InterfaceLanguage::En,
+                "(worker slot, resumed run)",
+                "(worker slot, loop iteration, resumed run)",
+            ),
+        ] {
+            for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
+                let block = render_user_guidance(host, Some(&operational_config(language)), false);
+                let text = std::str::from_utf8(&block).expect("UTF-8");
+                assert_eq!(text.matches(new).count(), 1);
+                let released = format!("before\n{}after\n", text.replace(new, old));
+                let expected = format!("before\n{text}after\n");
+                assert_eq!(
+                    merge_user_marker(released.as_bytes(), &block),
+                    expected.as_bytes()
+                );
+            }
+        }
+    }
+
     #[test]
     fn pending_global_feature_question_renders_a_setup_required_gate() {
         let guidance =
@@ -16849,6 +16883,36 @@ pub(crate) mod tests {
             )
             .expect("update after a deletion");
             assert!(skill.is_file());
+        }
+    }
+
+    /// OV170-425: an update that puts deleted Hive files back names them, once.
+    #[test]
+    fn an_update_names_the_deleted_files_it_puts_back() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            write_operational_setup(temporary.path(), &[host.as_str()]);
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let relative = format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/skills/product-update/SKILL.md",
+                host.as_str()
+            );
+            fs::remove_file(temporary.path().join(&relative)).expect("user deletion");
+            let root = open_user_root(temporary.path()).expect("root");
+            user_edits::settle(temporary.path(), &root).expect("settle");
+            let mut result = execute(
+                UserOperation::Update,
+                &args(temporary.path(), host, UserMode::Apply),
+                &StatefulHostRunner::new(temporary.path(), HostSabotage::None),
+            )
+            .expect("update after a deletion");
+            user_edits::attach_restored(&mut result);
+            assert!(result.message.contains(&relative), "{}", result.message);
+            let restored = &result.data.as_ref().expect("data")["restored_files"];
+            assert_eq!(restored["files"], json!([relative]));
+            let message = result.message.clone();
+            user_edits::attach_restored(&mut result);
+            assert_eq!(result.message, message);
         }
     }
 
