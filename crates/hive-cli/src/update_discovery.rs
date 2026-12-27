@@ -263,12 +263,32 @@ fn check_installed(
     let mut desired = serde_json_canonicalizer::to_vec(&state)
         .map_err(|error| format!("cannot serialize update-check state: {error}"))?;
     desired.push(b'\n');
-    super::user_install::replace_user_setup_file(
+    let recorded = super::user_install::replace_user_setup_file(
         &root,
         relative,
         existing.as_deref(),
         Some(&desired),
-    )?;
+    );
+    if let Err(error) = recorded {
+        // The answer is known; only the record that spaces the checks is missing (OV170-396).
+        if super::unwritable::refusal(&arguments.user_root).is_none() {
+            return Err(error);
+        }
+        hive_core::write_access::note_skipped("update-check-record");
+        let code = if target.newer {
+            "hive.update-available"
+        } else {
+            "hive.update-check-current"
+        };
+        return Ok(compared(
+            code,
+            None,
+            installed,
+            &target,
+            Vec::new(),
+            Vec::new(),
+        ));
+    }
     Ok(compared(
         if target.newer {
             "hive.update-available"
@@ -493,6 +513,25 @@ mod tests {
         assert_eq!(second.code, "hive.update-available");
         assert_eq!(second.changed_paths, [UPDATE_CHECK_STATE_RELATIVE]);
         assert_eq!(second.next_action.as_deref(), Some("after the user approves this update, run `hive update --non-interactive --confirm`; in their own terminal the user runs `hive update`"));
+    }
+
+    /// OV170-396: the answer does not depend on writing down when it was asked.
+    #[test]
+    fn a_check_that_cannot_be_recorded_still_answers_and_says_so() {
+        let temporary = user_root(true);
+        let Some(denied) = crate::deny::Denied::new(temporary.path()) else {
+            return;
+        };
+        let result = check(&arguments(&temporary), 1_000, &tags("99.0.0", None));
+        drop(denied);
+        let result = result.expect("answer");
+        assert_eq!(result.code, "hive.update-available");
+        assert!(result.changed_paths.is_empty() && result.evidence.is_empty());
+        assert_eq!(
+            hive_core::write_access::take_skipped(),
+            ["update-check-record"]
+        );
+        assert!(!temporary.path().join(UPDATE_CHECK_STATE_RELATIVE).exists());
     }
 
     #[test]

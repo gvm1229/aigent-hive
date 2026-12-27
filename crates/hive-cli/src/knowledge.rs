@@ -59,7 +59,7 @@ use hive_wiki::rag::{
 };
 use hive_wiki::scan::{validate_claims, ReviewedClaim, ScanInventory};
 use hive_wiki::shared::{
-    ensure_project_registry, load_project_registry, query_shared_filtered, rebuild_shared_index,
+    ensure_project_registry, load_project_registry, query_store_filtered, rebuild_shared_index,
     validate_shared_index, SHARED_INDEX_RELATIVE,
 };
 use hive_wiki::store::{
@@ -404,12 +404,35 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
             ),
         };
     index_state::annotate(&mut result);
+    explain_refused_write(arguments, &mut result);
     let cloud = after_knowledge_write(arguments, &mut result);
     emit(&result);
     if let Some(line) = cloud.filter(|_| !crate::human_output::machine()) {
         println!("\n{line}");
     }
     ExitCode::from(result.exit_code)
+}
+
+/// Name a failed write to a user root this process may only read (OV170-396). The lock reports it
+/// as an I/O error, or on Windows as a lock it waited for in vain.
+fn explain_refused_write(arguments: &[String], result: &mut KnowledgeResult) {
+    let waited_in_vain = result.code == "hive.knowledge-conflict"
+        && WikiError::Conflict(result.message.clone()).is_lock_timeout();
+    let refused = result.code == "hive.knowledge-io-error"
+        && crate::unwritable::names_refusal(&result.message);
+    if !waited_in_vain && !refused {
+        return;
+    }
+    if let Some(error) = crate::unwritable::refusal_for(arguments) {
+        result.status = "error";
+        result.exit_code = 10;
+        result.code = crate::unwritable::CODE;
+        result.message = format!(
+            "Hive may not write its data folder here: {error}. The step that failed: {}",
+            result.message
+        );
+        result.next_action = Some(crate::unwritable::text());
+    }
 }
 
 /// A command that wrote knowledge starts the optional cloud sync in the background (OV170-275).
@@ -4598,7 +4621,7 @@ fn shared_lint_target(target: &Path, user_root: &Path) -> Result<SharedMutationT
     })
 }
 
-/// [`query_shared_filtered`] that repairs a damaged index first when the query fails.
+/// [`query_store_filtered`] that repairs a damaged index first when the query fails.
 fn query_index(
     user_root: &Path,
     current_project: Option<&Path>,
@@ -4607,8 +4630,17 @@ fn query_index(
     category: Option<&str>,
     limit: usize,
 ) -> Result<Vec<hive_wiki::shared::SharedQueryHit>, WikiError> {
-    index_state::search(&RagStore::open(user_root)?, || {
-        query_shared_filtered(user_root, current_project, text, tag, category, limit)
+    let store = RagStore::open(user_root)?;
+    index_state::search(&store, || {
+        query_store_filtered(
+            &store,
+            user_root,
+            current_project,
+            text,
+            tag,
+            category,
+            limit,
+        )
     })?
     .ok_or_else(|| WikiError::Verification("the knowledge query did not run".to_owned()))
 }

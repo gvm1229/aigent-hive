@@ -1,11 +1,68 @@
 //! Read-only roster and host-reported capability inspection.
 use crate::run::{parse_options, read_explicit_file, required};
-use hive_core::roster::{CapabilityReport, Roster};
+use hive_core::roster::{CapabilityReport, LoadError, Roster};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "hive roster [check --role <name> --capabilities <host-report.json>] --target <dir> --user-root <home> [--output json]\n       hive roster check --role <name> --from-host <claude|codex|antigravity> [--capabilities <host-report.json>] --target <dir> --user-root <home> [--output json]\n       hive roster models --help\n";
+
+/// Why a roster command has no answer (OV170-396). An agent reads "unsupported" as "this Hive has
+/// no such thing", so a file the system refused or a damaged one never gets that word.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Failed {
+    /// The request itself cannot be answered.
+    Request(String),
+    /// A roster or model table file is damaged.
+    Damaged(String),
+    /// The system did not let Hive read or write a file.
+    Io(String),
+}
+
+impl From<String> for Failed {
+    fn from(message: String) -> Self {
+        Self::Request(message)
+    }
+}
+
+impl From<LoadError> for Failed {
+    fn from(error: LoadError) -> Self {
+        match error {
+            LoadError::Io(message) => Self::Io(message),
+            LoadError::Invalid(message) => Self::Damaged(message),
+        }
+    }
+}
+
+impl Failed {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Request(message) | Self::Damaged(message) | Self::Io(message) => message,
+        }
+    }
+
+    /// The result; `request` is the status and code for a request that cannot be answered.
+    pub(crate) fn result(&self, request: (&str, &str)) -> Value {
+        let (status, code, next) = match self {
+            Self::Request(_) => (request.0, request.1, None),
+            Self::Damaged(_) => (
+                "error",
+                "hive.roster-invalid",
+                Some("repair or remove the named file, then run this command again; until then no model was chosen, so start nothing on a guessed or inherited one"),
+            ),
+            Self::Io(_) => (
+                "error",
+                "hive.roster-io-error",
+                Some("let Hive read the named file (a sandbox or folder permissions may refuse it), then run this command again; until then no model was chosen, so start nothing on a guessed or inherited one"),
+            ),
+        };
+        let mut value = json!({"status": status, "code": code, "message": self.message()});
+        if let Some(next) = next {
+            value["next_action"] = json!(next);
+        }
+        value
+    }
+}
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|s| s == "models") {
@@ -23,7 +80,8 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            let value = json!({"status":"unsupported","code":"hive.roster-unsupported","message":error,"enabled":false});
+            let mut value = error.result(("unsupported", "hive.roster-unsupported"));
+            value["enabled"] = json!(false);
             if !crate::human_output::emit_if_human(&value) {
                 println!("{value}");
             }
@@ -49,7 +107,7 @@ pub(crate) fn attach_notices(data: &mut Option<Value>, notices: &[String]) {
     }
 }
 
-fn execute(arguments: &[String]) -> Result<Value, String> {
+fn execute(arguments: &[String]) -> Result<Value, Failed> {
     let check = arguments.first().is_some_and(|s| s == "check");
     let options = parse_options(
         if check { &arguments[1..] } else { arguments },
@@ -64,7 +122,7 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
     .map_err(|e| e.message().to_owned())?;
     let target = required(&options, "--target").map_err(|e| e.message().to_owned())?;
     let user = required(&options, "--user-root").map_err(|e| e.message().to_owned())?;
-    let roster = Roster::load(Path::new(user), Path::new(target))?;
+    let roster = Roster::load_checked(Path::new(user), Path::new(target))?;
     if !check {
         return Ok(json!({"roster":roster,"notices":roster.notices,"enabled":false}));
     }
@@ -83,11 +141,12 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
             option("--capabilities"),
             Path::new(user),
             Path::new(target),
-        );
+        )
+        .map_err(Failed::from);
     }
     let report_path = required(&options, "--capabilities").map_err(|e| e.message().to_owned())?;
     let bytes = read_explicit_file(Path::new(report_path), 1024 * 1024)
-        .map_err(|e| e.message().to_owned())?;
+        .map_err(|e| Failed::Io(e.message().to_owned()))?;
     let report = CapabilityReport::from_json_bytes(&bytes)?;
     roster.check(role, &report)?;
     Ok(
@@ -457,7 +516,10 @@ mod tests {
         for bad in ["[none, codex]", "[gemini]", "[antigravity]"] {
             std::fs::write(&answers, format!("available_providers: {bad}\n")).unwrap();
             let error = execute(&args("claude")).unwrap_err();
-            assert!(error.contains("available_providers"), "{bad}: {error}");
+            assert!(
+                error.message().contains("available_providers"),
+                "{bad}: {error:?}"
+            );
         }
     }
 

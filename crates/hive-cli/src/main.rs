@@ -29,6 +29,9 @@ mod browser;
 mod cleanup;
 mod cli_help;
 mod custom_agent_cli;
+#[cfg(test)]
+#[path = "../tests/support/deny.rs"]
+mod deny;
 mod design;
 mod discord;
 mod disk_space;
@@ -59,6 +62,7 @@ mod source_wiki;
 mod storage;
 mod sub_functions;
 mod summon;
+mod unwritable;
 mod update;
 mod update_activation;
 mod update_advice;
@@ -224,7 +228,7 @@ const PROMPT_REFINEMENT_RESULT_SCHEMA: &str =
     include_str!("../../../schemas/prompt-refinement-result.schema.json");
 const MAX_CONTRACT_BYTES: u64 = 1024 * 1024;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct ActionResult {
     schema_version: u32,
     action: &'static str,
@@ -239,7 +243,7 @@ struct ActionResult {
     data: Option<serde_json::Value>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Evidence {
     kind: &'static str,
     locator: String,
@@ -1886,7 +1890,17 @@ fn logical_action_name(action: LogicalAction) -> &'static str {
 }
 
 fn emit_action_result(result: &ActionResult) -> ExitCode {
-    emit_json_result(result);
+    let refused = (result.exit_code != 0 && result.next_action.is_none())
+        .then(|| unwritable::next_step(&result.message))
+        .flatten();
+    if let Some(next) = refused {
+        emit_json_result(&ActionResult {
+            next_action: Some(next),
+            ..result.clone()
+        });
+    } else {
+        emit_json_result(result);
+    }
     if result.exit_code != 0 {
         crate::human_output::diagnostic(&result.message);
     }

@@ -394,8 +394,16 @@ fn ensure_project_registry_on_root(
     root: &Dir,
     inspect_projects: bool,
 ) -> Result<ProjectRegistryOutcome, WikiError> {
-    let _lock = crate::CapabilityKnowledgeLock::acquire(root)?;
-    let prior = crate::read_capability_optional(root, Path::new(PROJECT_REGISTRY_RELATIVE))?;
+    // A process that may not write only reads the list (OV170-396).
+    let read_only = crate::store::unlocked::write_refusal(user_root).is_some();
+    let read = || crate::read_capability_optional(root, Path::new(PROJECT_REGISTRY_RELATIVE));
+    let (_lock, prior) = if read_only {
+        let store = RagStore::open(user_root)?;
+        (None, store.unlocked(read)?)
+    } else {
+        let lock = crate::CapabilityKnowledgeLock::acquire(root)?;
+        (Some(lock), read()?)
+    };
     if let Some(bytes) = prior.as_deref() {
         let registry = if inspect_projects {
             validate_project_registry_bytes(user_root, bytes)?
@@ -416,6 +424,13 @@ fn ensure_project_registry_on_root(
         .map_err(|error| WikiError::Io(format!("cannot encode project registry: {error}")))?
         .into_bytes();
     let registry_digest = sha256_digest(&bytes);
+    if read_only {
+        return Ok(ProjectRegistryOutcome {
+            changed_paths: Vec::new(),
+            project_count: 0,
+            registry_digest,
+        });
+    }
     let mut snapshots = [crate::CapabilityFileSnapshot::capture(
         root,
         Path::new(PROJECT_REGISTRY_RELATIVE),
@@ -709,7 +724,10 @@ pub fn validate_shared_derived_state_absent(user_root: &Path) -> Result<(), Wiki
     validate_absolute_root(user_root, "user root")?;
     let root = Dir::open_ambient_dir(user_root, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open user root: {error}")))?;
-    let _lock = crate::CapabilityKnowledgeLock::acquire(&root)?;
+    let _lock = match crate::store::unlocked::write_refusal(user_root) {
+        Some(_) => None,
+        None => Some(crate::CapabilityKnowledgeLock::acquire(&root)?),
+    };
     for relative in SHARED_DERIVED_RELATIVES {
         let Some((parent, name)) = crate::capability_parent(&root, Path::new(relative), false)?
         else {
@@ -985,6 +1003,33 @@ pub fn query_shared_filtered(
     category: Option<&str>,
     limit: usize,
 ) -> Result<Vec<SharedQueryHit>, WikiError> {
+    let store = RagStore::open(user_root)?;
+    query_store_filtered(
+        &store,
+        user_root,
+        current_project,
+        text,
+        tag,
+        category,
+        limit,
+    )
+}
+
+/// [`query_shared_filtered`] through a store the caller opened, so an index that store built in
+/// memory answers (OV170-396).
+///
+/// # Errors
+///
+/// Same as [`query_shared_filtered`].
+pub fn query_store_filtered(
+    store: &RagStore,
+    user_root: &Path,
+    current_project: Option<&Path>,
+    text: Option<&str>,
+    tag: Option<&str>,
+    category: Option<&str>,
+    limit: usize,
+) -> Result<Vec<SharedQueryHit>, WikiError> {
     if text.is_none() && tag.is_none() && category.is_none() {
         return Err(WikiError::InvalidInput(
             "query requires --text, --tag, or --category".to_owned(),
@@ -999,7 +1044,6 @@ pub fn query_shared_filtered(
     let current_id = current_project
         .map(|path| registered_project_id(&registry, path))
         .transpose()?;
-    let store = RagStore::open(user_root)?;
     let hits = store.query_wiki_pages(&WikiPageQueryRequest {
         current_project_id: current_id.clone(),
         text: text.map(str::to_owned),

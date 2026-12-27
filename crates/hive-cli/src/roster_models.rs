@@ -6,6 +6,7 @@
 //! records why. The built-in defaults answer only when no verified table was ever received or
 //! the table is more than 14 days past its expiry.
 
+use crate::roster::Failed;
 use crate::run::{optional, parse_options, required};
 use hive_core::model_table::select::{self, Request, DIFFICULTIES, ROLES};
 use hive_core::model_table::store::{
@@ -110,10 +111,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     let transport = HttpsTransport::new(Duration::from_secs(FETCH_TIMEOUT_SECONDS));
     match execute(arguments, root.as_ref(), &transport, now) {
         Ok((value, code)) => emit(&value, code),
-        Err(message) => emit(
-            &json!({"status":"unsupported","code":"hive.roster-unsupported","message":message}),
-            2,
-        ),
+        Err(error) => emit(&error.result(("error", "hive.invalid-input")), 2),
     }
 }
 
@@ -135,7 +133,7 @@ pub(crate) fn execute(
     root: Option<&TrustRoot>,
     transport: &dyn Transport,
     now: i64,
-) -> Result<(Value, u8), String> {
+) -> Result<(Value, u8), Failed> {
     let force = arguments.iter().any(|a| a == "--refresh");
     let rest: Vec<String> = arguments
         .iter()
@@ -164,12 +162,10 @@ pub(crate) fn execute(
     let difficulty = optional(&options, "--difficulty");
     let session_model = optional(&options, "--session-model");
     if session_model.is_some() && role.is_none() {
-        return Err("--session-model needs --role".to_owned());
+        return Err("--session-model needs --role".to_owned().into());
     }
     if pre_stable_review && (role != Some("advisor") || session_model.is_none()) {
-        return Err(format!(
-            "{PRE_STABLE_REVIEW} needs --role advisor and --session-model"
-        ));
+        return Err(format!("{PRE_STABLE_REVIEW} needs --role advisor and --session-model").into());
     }
     let review_permit = optional(&options, "--review-permit");
     let product_version = optional(&options, "--product-version");
@@ -178,9 +174,10 @@ pub(crate) fn execute(
     {
         return Err(format!(
             "--review-permit and --product-version go together, with {PRE_STABLE_REVIEW}"
-        ));
+        )
+        .into());
     }
-    let roster = Roster::load(Path::new(user), Path::new(target))?;
+    let roster = Roster::load_checked(Path::new(user), Path::new(target))?;
     let mut notices: Vec<String> = roster.notices.clone();
     let mode = roster.model_table.refresh.unwrap_or_default();
 
@@ -198,7 +195,8 @@ pub(crate) fn execute(
                 root,
             };
             let (loaded, usage, refresh) =
-                refresh_and_load(&store, transport, mode, force, now, &mut notices)?;
+                refresh_and_load(&store, transport, mode, force, now, &mut notices)
+                    .map_err(Failed::Io)?;
             (Some((loaded, usage)), refresh)
         }
     };
@@ -333,6 +331,13 @@ fn refresh_and_load(
             }
             RefreshResult::Locked => {
                 json!({"status":"locked","reason":"another Hive process is refreshing the table"})
+            }
+            RefreshResult::NotWritable { reason } => {
+                notices.push(format!(
+                    "the model table was not refreshed ({reason}); answering from the last stored table or the built-in defaults. {}",
+                    hive_core::write_access::NEXT_STEP
+                ));
+                json!({"status":"not-writable","reason":reason})
             }
         };
         loaded = store.load()?;
@@ -516,7 +521,7 @@ fn cached_tables(_user_root: &Path, _now: i64) -> Result<Tables, String> {
 pub(crate) fn ask_without_table(arguments: &[&str], now: i64) -> Result<(Value, u8), String> {
     let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
     let transport = HttpsTransport::new(Duration::ZERO);
-    execute(&arguments, None, &transport, now)
+    execute(&arguments, None, &transport, now).map_err(|error| error.message().to_owned())
 }
 
 /// The host and model ID of every built-in model of `tier`.

@@ -187,7 +187,7 @@ fn the_pre_stable_review_flag_is_for_an_inheriting_advisor_only() {
             "--pre-stable-review",
         ],
     ] {
-        assert!(run(more).unwrap_err().contains("--role advisor"));
+        assert!(run(more).unwrap_err().message().contains("--role advisor"));
     }
 }
 

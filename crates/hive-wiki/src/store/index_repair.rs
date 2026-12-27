@@ -84,13 +84,17 @@ pub(super) enum Repair {
 
 impl RagStore {
     /// Make the index usable without asking: build it again from canonical Markdown when a file
-    /// is damaged, missing, from another schema, or left by an interrupted write.
+    /// is damaged, missing, from another schema, or left by an interrupted write. A process that
+    /// may not write here gets the same index in memory, for reads through this store only.
     ///
     /// # Errors
     ///
     /// Returns an error when the store lock is held, a canonical file is malformed, or an
     /// interrupted write reached only some of its canonical files.
     pub fn ensure_index_ready(&self) -> Result<IndexReadiness, WikiError> {
+        if self.read_only().is_some() {
+            return self.ready_in_memory();
+        }
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
         self.refuse_foreign_index()?;
         if self.load_registry_optional()?.is_none() {

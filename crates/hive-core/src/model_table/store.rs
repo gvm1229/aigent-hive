@@ -12,6 +12,12 @@
 //! into place. Each move is one rename. A later load repairs any step that was cut short, and
 //! every read verifies the cached bytes again, so an interrupted refresh never leaves an
 //! unverified table in use.
+//!
+//! A read that gets no lock, because another process holds it or because this process may not
+//! write under the user root (OV170-396), repairs nothing. Files of two tables never pass the
+//! signature and digest checks, so it reads again until one whole table is there.
+
+use crate::write_access;
 
 use super::{
     package_version, parse_day, parse_package_version, Accepted, PackageFiles, Rejected, TrustRoot,
@@ -22,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Cache folder, relative to the user root.
 pub const CACHE_ROOT: &str = ".hive/cache/model-tiers";
@@ -34,6 +41,9 @@ const PREVIOUS: &str = "previous";
 const LOCK: &str = ".lock";
 /// A lock older than this is left over from a stopped process.
 const STALE_LOCK_SECONDS: u64 = 60;
+/// How long a read without the lock waits for another process to finish its cache swap.
+const SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
+const SETTLE_PAUSE: Duration = Duration::from_millis(10);
 /// Refresh when the last success is older than this.
 pub const REFRESH_AFTER_SECONDS: i64 = 24 * 60 * 60;
 /// No automatic retry this soon after a failed attempt.
@@ -166,6 +176,10 @@ pub enum RefreshResult {
     },
     /// Another process holds the refresh lock; nothing was fetched.
     Locked,
+    /// This process may not write the cache, so nothing was fetched.
+    NotWritable {
+        reason: String,
+    },
 }
 
 /// The table to answer from, after load.
@@ -205,6 +219,16 @@ fn checkpoint(_step: Step) -> Result<(), String> {
     Ok(())
 }
 
+/// What came of asking for the refresh lock.
+enum Lease {
+    /// Held until the guard drops.
+    Held(#[allow(dead_code)] LockGuard),
+    /// Another process holds it.
+    Busy,
+    /// This process may not write the cache folder.
+    Refused(String),
+}
+
 struct LockGuard(PathBuf);
 
 impl Drop for LockGuard {
@@ -230,9 +254,14 @@ impl Store<'_> {
         Ok(self.guard(CACHE_ROOT)?.join(name))
     }
 
-    fn lock(&self) -> Result<Option<LockGuard>, String> {
-        let path = self.cache(LOCK)?;
-        fs::create_dir_all(self.guard(CACHE_ROOT)?).map_err(|e| e.to_string())?;
+    fn lock(&self) -> Result<Lease, String> {
+        let folder = self.guard(CACHE_ROOT)?;
+        let path = folder.join(LOCK);
+        let refused = |error: &std::io::Error| Lease::Refused(format!("{CACHE_ROOT}: {error}"));
+        match fs::create_dir_all(&folder) {
+            Err(e) if write_access::is_refusal(&e) => return Ok(refused(&e)),
+            result => result.map_err(|e| e.to_string())?,
+        }
         for _ in 0..2 {
             match fs::OpenOptions::new()
                 .write(true)
@@ -241,7 +270,7 @@ impl Store<'_> {
             {
                 Ok(mut file) => {
                     let _ = writeln!(file, "{}", std::process::id());
-                    return Ok(Some(LockGuard(path)));
+                    return Ok(Lease::Held(LockGuard(path)));
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                     let stale = fs::metadata(&path)
@@ -250,14 +279,25 @@ impl Store<'_> {
                         .and_then(|t| t.elapsed().ok())
                         .is_some_and(|age| age.as_secs() > STALE_LOCK_SECONDS);
                     if !stale {
-                        return Ok(None);
+                        return Ok(Lease::Busy);
                     }
-                    let _ = fs::remove_file(&path);
+                    if let Err(e) = fs::remove_file(&path) {
+                        if write_access::is_refusal(&e) {
+                            return Ok(refused(&e));
+                        }
+                    }
+                }
+                // Windows also says "access denied" while a released lock file disappears.
+                Err(e) if write_access::is_refusal(&e) => {
+                    return Ok(match write_access::refusal(&folder) {
+                        Some(e) => refused(&e),
+                        None => Lease::Busy,
+                    });
                 }
                 Err(e) => return Err(format!("model table lock: {e}")),
             }
         }
-        Ok(None)
+        Ok(Lease::Busy)
     }
 
     /// Read the trust state. A missing file gives `None`; a damaged one too, with a notice.
@@ -351,8 +391,28 @@ impl Store<'_> {
     /// Unsafe paths or file-system errors other than a missing file.
     pub fn load(&self) -> Result<Loaded, String> {
         match self.lock()? {
-            Some(_guard) => self.load_locked(true),
-            None => self.load_locked(false),
+            Lease::Held(_guard) => self.load_locked(true),
+            Lease::Busy | Lease::Refused(_) => self.load_unlocked(),
+        }
+    }
+
+    /// Read without the lock. A table that verifies is whole. Anything else is the answer only
+    /// when no swap ran meanwhile: the lock file is absent and the state, written last, is the
+    /// same before and after.
+    pub(crate) fn load_unlocked(&self) -> Result<Loaded, String> {
+        let started = Instant::now();
+        let lock = self.cache(LOCK)?;
+        let state = self.guard(TRUST_STATE_PATH)?;
+        loop {
+            let before = fs::read(&state).ok();
+            let loaded = self.load_locked(false);
+            if loaded.as_ref().is_ok_and(|loaded| loaded.table.is_some())
+                || (!lock.exists() && fs::read(&state).ok() == before)
+                || started.elapsed() >= SETTLE_TIMEOUT
+            {
+                return loaded;
+            }
+            std::thread::sleep(SETTLE_PAUSE);
         }
     }
 
@@ -441,9 +501,10 @@ impl Store<'_> {
                 loaded.table = Some(verified);
             }
             Err(reason) => {
+                let done = if repair { "discarded" } else { "ignored" };
                 loaded
                     .notices
-                    .push(format!("discarded the cached model table: {reason}"));
+                    .push(format!("{done} the cached model table: {reason}"));
                 if repair {
                     Self::remove_dir(&current)?;
                 }
@@ -458,8 +519,10 @@ impl Store<'_> {
     /// # Errors
     /// Unsafe paths or file-system errors while recording the state.
     pub fn refresh(&self, transport: &dyn Transport, now: i64) -> Result<RefreshResult, String> {
-        let Some(_guard) = self.lock()? else {
-            return Ok(RefreshResult::Locked);
+        let _guard = match self.lock()? {
+            Lease::Held(guard) => guard,
+            Lease::Busy => return Ok(RefreshResult::Locked),
+            Lease::Refused(reason) => return Ok(RefreshResult::NotWritable { reason }),
         };
         let mut loaded = self.load_locked(true)?;
         loaded.state.last_attempt_unix = Some(now);
@@ -577,7 +640,7 @@ impl Store<'_> {
         if state.expiry_notice_day == Some(today) {
             return Ok(false);
         }
-        let Some(_guard) = self.lock()? else {
+        let Lease::Held(_guard) = self.lock()? else {
             return Ok(true);
         };
         state.expiry_notice_day = Some(today);

@@ -1,6 +1,7 @@
 //! Persistent canonical store for the disposable collection RAG projection.
 
 mod freshness;
+pub(crate) mod unlocked;
 
 use crate::collection::{
     derive_collection_id, CollectionKind, CollectionRecord, CollectionRegistry,
@@ -33,6 +34,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// User-root-local collection registry.
@@ -277,6 +279,10 @@ struct RagTrustBinding {
 pub struct RagStore {
     root_path: PathBuf,
     root: Dir,
+    /// Why this process may not write here, once asked (OV170-396).
+    refusal: OnceLock<Option<String>>,
+    /// The index built from Markdown when the stored one is unusable and cannot be replaced.
+    memory: OnceLock<unlocked::MemoryIndex>,
 }
 
 struct UserSetupIndexScope {
@@ -357,7 +363,7 @@ impl RagStore {
     pub fn open(user_root: &Path) -> Result<Self, WikiError> {
         let root_path = crate::shared::canonical_root(user_root)?;
         let root = pin_absolute_directory(&root_path, "user root")?;
-        Ok(Self { root_path, root })
+        Ok(Self::from_pinned(root_path, root))
     }
 
     /// Open the same directory already pinned by a setup or installation operation.
@@ -382,16 +388,21 @@ impl RagStore {
                 "user root changed before index preparation".into(),
             ));
         }
-        Ok(Self {
-            root_path: live.root_path,
-            root: expected
+        Ok(Self::from_pinned(
+            live.root_path,
+            expected
                 .try_clone()
                 .map_err(|error| WikiError::Io(error.to_string()))?,
-        })
+        ))
     }
 
     pub(crate) fn from_pinned(root_path: PathBuf, root: Dir) -> Self {
-        Self { root_path, root }
+        Self {
+            root_path,
+            root,
+            refusal: OnceLock::new(),
+            memory: OnceLock::new(),
+        }
     }
 
     /// Load the strict local collection registry without scanning collection content.
@@ -551,6 +562,16 @@ impl RagStore {
         })?;
         let projects =
             crate::shared::validate_project_registry_bytes(&self.root_path, encoded.as_bytes())?;
+        if self.read_only().is_some() {
+            return self.unlocked(|| {
+                let prior = self.load_registry_optional()?;
+                let current = self.synchronize_project_collections(&projects, prior.clone())?;
+                if prior != Some(current) {
+                    hive_core::write_access::note_skipped(unlocked::CATALOG);
+                }
+                self.commit_in_use()
+            });
+        }
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
         self.reject_dirty_mutation()?;
         // A caller may hold a project list read before another registration. Compare it with
@@ -1741,6 +1762,9 @@ impl RagStore {
     ///
     /// Returns an error when the journal path is unsafe or cannot be inspected.
     pub fn is_dirty(&self) -> Result<bool, WikiError> {
+        if self.read_only().is_some() {
+            return self.unlocked(|| Ok(!matches!(self.journal(), Journal::None)));
+        }
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
         Ok(!matches!(self.journal(), Journal::None))
     }
@@ -1759,31 +1783,9 @@ impl RagStore {
         &self,
         request: &crate::rag::WikiPageQueryRequest,
     ) -> Result<Vec<crate::rag::WikiPageQueryHit>, WikiError> {
-        self.preflight_initialized_snapshot()?;
-        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
-        if read_bounded_optional(
-            &self.root,
-            Path::new(RAG_DIRTY_RELATIVE),
-            MAX_DIRTY_BYTES,
-            "RAG dirty journal",
-        )?
-        .is_some()
-        {
-            return Err(WikiError::Verification(
-                "RAG store is dirty; rebuild from canonical sources before querying Wiki pages"
-                    .to_owned(),
-            ));
-        }
-        let registry = self.load_registry()?;
-        let manifest = self.load_manifest_required()?;
-        let sqlite_bytes = read_bounded_required(
-            &self.root,
-            Path::new(SHARED_INDEX_RELATIVE),
-            MAX_SERIALIZED_INDEX_BYTES,
-            "RAG SQLite index",
-        )?;
-        crate::rag::query_wiki_pages_serialized(&sqlite_bytes, &manifest, &registry, request)
-            .map_err(rag_error)
+        self.read_snapshot(|bytes, manifest, registry| {
+            crate::rag::query_wiki_pages_serialized(bytes, manifest, registry, request)
+        })
     }
 
     /// Retrieve from serialized `SQLite` plus the manifest without scanning Markdown.
@@ -1793,7 +1795,7 @@ impl RagStore {
     /// Returns an error when derived state is missing, dirty, stale, corrupt, or the
     /// request violates scope, visibility, query, top-k, or byte-budget constraints.
     pub fn retrieve(&self, request: &RetrievalRequest) -> Result<RetrievalResult, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             retrieve_serialized(bytes, manifest, registry, request)
         })
     }
@@ -2100,7 +2102,7 @@ impl RagStore {
         expected_manifest_digest: &str,
         matches: &[crate::rag::SemanticMatch],
     ) -> Result<RetrievalResult, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             if manifest.logical_digest != expected_manifest_digest {
                 return Err(RagError::RepairRequired(
                     "semantic generation is stale".to_owned(),
@@ -2122,7 +2124,7 @@ impl RagStore {
         &self,
         request: &RetrievalRequest,
     ) -> Result<Vec<crate::rag::SemanticPartition>, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             crate::rag::semantic_partitions_serialized(bytes, manifest, registry, request)
         })
     }
@@ -2135,7 +2137,7 @@ impl RagStore {
         &self,
         request: &RetrievalRequest,
     ) -> Result<crate::rag::SemanticSearchPlan, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             Ok(crate::rag::SemanticSearchPlan {
                 manifest_digest: manifest.logical_digest.clone(),
                 partitions: crate::rag::semantic_partition_states_serialized(
@@ -2153,7 +2155,7 @@ impl RagStore {
         &self,
         request: &RetrievalRequest,
     ) -> Result<SemanticQueryFrame<'_>, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             crate::rag::validate_retrieval_request(request)?;
             let prepared =
                 crate::rag::PreparedRagIndex::from_serialized(bytes, manifest, registry)?;
@@ -2180,7 +2182,7 @@ impl RagStore {
         &self,
         request: &RetrievalRequest,
     ) -> Result<RetrievalResult, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             // Fetch extra candidates so fresh results can fill places left by stale ones.
             let mut wider = request.clone();
             wider.top_k = request.top_k.saturating_mul(3).clamp(request.top_k, 100);
@@ -2204,7 +2206,7 @@ impl RagStore {
         request: &RetrievalRequest,
         policy: &crate::rag::RelevancePolicy,
     ) -> Result<RetrievalResult, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             // Same widening as `checked_retrieve`: fresh results fill places left by stale ones.
             let mut wider = request.clone();
             wider.top_k = request.top_k.saturating_mul(3).clamp(request.top_k, 100);
@@ -2231,7 +2233,7 @@ impl RagStore {
         expected: &str,
         matches: &[crate::rag::SemanticMatch],
     ) -> Result<RetrievalResult, WikiError> {
-        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+        self.read_snapshot(|bytes, manifest, registry| {
             if manifest.logical_digest != expected {
                 return Err(RagError::RepairRequired(
                     "retrieval generation changed during semantic search".to_owned(),
@@ -2496,6 +2498,14 @@ impl RagStore {
     ) -> Result<T, WikiError> {
         self.preflight_initialized_snapshot()?;
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.read_index(operation)
+    }
+
+    /// The caller holds the lock or proves afterwards that nothing changed.
+    fn read_index<T>(
+        &self,
+        operation: impl FnOnce(&[u8], &GenerationManifest, &CollectionRegistry) -> Result<T, RagError>,
+    ) -> Result<T, WikiError> {
         if read_bounded_optional(
             &self.root,
             Path::new(RAG_DIRTY_RELATIVE),
@@ -2557,7 +2567,17 @@ impl RagStore {
         ledger_relative: &Path,
     ) -> Result<Option<ExternalIndexSnapshot>, WikiError> {
         validate_external_ledger_relative(ledger_relative)?;
+        if self.read_only().is_some() {
+            return self.unlocked(|| self.read_external_index(ledger_relative));
+        }
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.read_external_index(ledger_relative)
+    }
+
+    fn read_external_index(
+        &self,
+        ledger_relative: &Path,
+    ) -> Result<Option<ExternalIndexSnapshot>, WikiError> {
         if read_bounded_optional(
             &self.root,
             Path::new(RAG_DIRTY_RELATIVE),
@@ -2757,6 +2777,9 @@ impl RagStore {
     /// Returns a repair-required verification error when the registry, manifest, or `SQLite`
     /// bytes are missing, stale, corrupt, or use the legacy shared-index schema.
     pub fn validate_current(&self) -> Result<StoreCommit, WikiError> {
+        if self.read_only().is_some() {
+            return self.unlocked(|| self.reject_journal().and_then(|()| self.current_commit()));
+        }
         let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
         self.reject_journal()?;
         self.current_commit()
