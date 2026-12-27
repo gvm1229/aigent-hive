@@ -132,7 +132,7 @@ Claude 데스크톱 앱에서 AI가 옮겨 적은 사용량에 걸리는 제한(
 
 ## `hive-loop-engineering` 계보
 
-`hive-loop-engineering` → current `engineer-run` → product `verified-workflow`(0.10.0–0.16.x) → `autonomous-workflow`(0.17.0). 반복 상태 기계는 `hive loop`·`hive orchestration` CLI에 유지
+`hive-loop-engineering` → current `engineer-run` → product `verified-workflow`(0.10.0–0.16.x) → `autonomous-workflow`(0.17.0). Hive의 반복 상태 명령은 0.17.0에서 삭제, 반복은 앱의 `/goal`이나 `autonomous-workflow` Skill. `hive orchestration` CLI는 유지
 
 ## `0.10.0` 이름 이관
 

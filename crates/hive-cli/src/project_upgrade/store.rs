@@ -357,6 +357,30 @@ pub(super) fn unfold(dir: &Dir) -> Result<Option<Snapshot>, UpdateError> {
     Ok(Some(snapshot))
 }
 
+/// The refusal [`record`] and [`unfold`] give for a setting held twice with different text,
+/// without moving anything. A record that cannot be read is left to the other checks.
+pub(super) fn refuse_two_copies(dir: &Dir) -> Result<(), UpdateError> {
+    let snapshot = snapshot(dir)?;
+    let Ok((settings, lock)) = stored_in(&snapshot) else {
+        return Ok(());
+    };
+    let differing: Vec<&str> = snapshot
+        .files
+        .iter()
+        .filter(|(path, bytes)| {
+            let stored = settings.get(path).or_else(|| lock.get(path));
+            matches!((bytes, stored), (Some(bytes), Some(stored))
+                if lf(path, Some(bytes)).as_deref() != Some(stored.as_bytes()))
+        })
+        .map(|(path, _)| *path)
+        .collect();
+    if differing.is_empty() {
+        Ok(())
+    } else {
+        Err(two_copies(&differing))
+    }
+}
+
 fn two_copies(paths: &[&str]) -> UpdateError {
     let protected: Vec<&str> = paths
         .iter()
@@ -373,7 +397,7 @@ fn two_copies(paths: &[&str]) -> UpdateError {
     };
     UpdateError::Conflict(format!(
         "{} exist both as old files and inside {SETTINGS_PATH} or {LOCK_PATH} with different text; \
-         they hold {what}, so Hive changes nothing: delete the copy you do not want, then run `hive project sync --target \"<project>\"`",
+         they hold {what}, so Hive changes nothing: move the old file out of .hive/ to keep it as your copy, commit that, then run `hive project sync --target \"<project>\"`",
         paths.join(", ")
     ))
 }

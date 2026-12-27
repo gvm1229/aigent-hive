@@ -346,7 +346,7 @@ pub(super) struct Checks<'a> {
     pub(super) renew: Option<u32>,
 }
 
-/// Whether the `--task` work is finished: its finished slot record, or a stopped loop.
+/// Whether the `--task` work is finished: its finished slot record.
 fn task_done(record: &Record<'_>, task_id: &str) -> Result<Option<String>, String> {
     Ok(match record.find_task(task_id)? {
         TaskRecord::Done(done) if done.outcome == Outcome::Done => Some(format!(
@@ -358,13 +358,10 @@ fn task_done(record: &Record<'_>, task_id: &str) -> Result<Option<String>, Strin
             "{}/done/index.jsonl records {task_id}",
             record.checkout.ledger()
         )),
-        TaskRecord::Reserved(_) | TaskRecord::Done(_) | TaskRecord::Trimmed(_) => None,
-        TaskRecord::Unknown => {
-            match crate::autonomous_loop::loop_finished(&record.checkout.target, task_id) {
-                Some(true) => Some(format!("autonomous loop {task_id} stopped")),
-                Some(false) | None => None,
-            }
-        }
+        TaskRecord::Reserved(_)
+        | TaskRecord::Done(_)
+        | TaskRecord::Trimmed(_)
+        | TaskRecord::Unknown => None,
     })
 }
 
@@ -1027,33 +1024,18 @@ fn unusable_task(
             ),
             running,
         ),
-        TaskRecord::Unknown => {
-            match crate::autonomous_loop::loop_finished(&record.checkout.target, task_id) {
-                Some(false) => return Ok(None),
-                Some(true) => (
-                    either(
-                        korean,
-                        format!("자율 루프 {task_id}은(는) 이미 멈춤"),
-                        format!("autonomous loop {task_id} already stopped"),
-                    ),
-                    running,
-                ),
-                None => (
-                    either(
-                        korean,
-                        format!("{task_id} 작업은 자리 기록에도 자율 루프에도 없음"),
-                        format!(
-                            "task {task_id} is neither in the slot record nor an autonomous loop"
-                        ),
-                    ),
-                    either(
-                        korean,
-                        "자리 기록이나 `hive loop status`에 나오는 작업을 적거나 --task를 빼기",
-                        "name a task the slot record or `hive loop status` knows, or leave out --task",
-                    ),
-                ),
-            }
-        }
+        TaskRecord::Unknown => (
+            either(
+                korean,
+                format!("{task_id} 작업은 자리 기록에 없음"),
+                format!("task {task_id} is not in the slot record"),
+            ),
+            either(
+                korean,
+                "자리 기록에 나오는 작업을 적거나 --task를 빼기",
+                "name a task the slot record knows, or leave out --task",
+            ),
+        ),
     };
     Ok(Some(refused(
         Action::On,

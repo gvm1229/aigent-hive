@@ -23,8 +23,6 @@ pub(crate) struct AutoView {
     pub(crate) settings: AutoSettings,
     /// Long limits: the stricter of the `auto` weekly floor and the user's weekly threshold.
     pub(crate) floor: WeeklyFloor,
-    /// The `auto` weekly floor alone, before a threshold raised it.
-    pub(crate) auto_floor: WeeklyFloor,
     /// The user's 5-hour threshold; `None` when it is unchecked or the check is off.
     pub(crate) five_hour_threshold: Option<u8>,
     /// The user's answer to "does this host's plan have a 5-hour limit", when given.
@@ -32,8 +30,6 @@ pub(crate) struct AutoView {
     pub(crate) relayed_max_slots: u8,
     /// Off when the user switched usage advice off (OV170-298).
     pub(crate) advice: bool,
-    /// Off when the user switched the automatic work limit off.
-    pub(crate) automatic_limit: bool,
 }
 
 impl AutoView {
@@ -53,12 +49,10 @@ impl AutoView {
                 },
                 _ => auto_floor,
             },
-            auto_floor,
             five_hour_threshold: threshold,
             five_hour_limit: None,
             relayed_max_slots: DEFAULT_RELAYED_MAX_SLOTS,
             advice: true,
-            automatic_limit: true,
         }
     }
 
@@ -71,14 +65,12 @@ impl AutoView {
         Self {
             settings: prefs.auto_settings(host),
             floor: prefs.weekly_floor(host, project_raise),
-            auto_floor: prefs.auto_weekly_floor(host),
             five_hour_threshold: prefs.five_hour_threshold(host, five_hour_raise),
             five_hour_limit: prefs.host_windows.iter().find_map(|(selected, windows)| {
                 (selected.as_str() == host).then_some(windows.five_hour_limit)
             }),
             relayed_max_slots: prefs.relayed_max_slots.unwrap_or(DEFAULT_RELAYED_MAX_SLOTS),
             advice: prefs.advice_on(),
-            automatic_limit: prefs.automatic_limit_on(),
         }
     }
 
@@ -326,11 +318,11 @@ pub(crate) fn bundle(
     }
 }
 
-/// How a session outside an autonomous loop resumes after `wait-reset` (OV170-167, plan
+/// How a session resumes after `wait-reset` (OV170-167, plan
 /// test 22). Only the official paths: Claude continues at the next wake-up of an open `/loop`
 /// or scheduled task, else reports the reset time and ends its turn; Codex and other hosts are
 /// only told. Never a polling wake-up, a non-interactive Claude call or screen control.
-pub(crate) fn wait_reset_guidance(host: &str, until: u64, korean: bool) -> String {
+fn wait_reset_guidance(host: &str, until: u64, korean: bool) -> String {
     let at = crate::local_time::local_time(until);
     match (host, korean) {
         ("claude", true) => format!(

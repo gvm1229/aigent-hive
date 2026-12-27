@@ -391,7 +391,6 @@ fn a_malformed_session_id_is_refused_where_a_session_is_named() {
     for command in [
         "session close --session-id old",
         "session slot release --session-id old",
-        "loop status --session old",
     ] {
         assert_eq!(malformed_option(&words(command)), None);
     }

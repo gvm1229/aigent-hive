@@ -9,7 +9,7 @@ use super::interactive::{self, Conversation, Flow};
 use super::terminal::{Reply, Terminal};
 use crate::user_setup::progress_store::ProgressStore;
 use crate::user_setup::SetupError;
-use hive_core::loop_decision::DEFAULT_DECISION_TIMEOUT_SECONDS;
+use hive_core::discord_decision::DEFAULT_DECISION_TIMEOUT_SECONDS;
 use hive_core::setup::{Choice, InputKind, LocalizedText, Question};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -54,8 +54,8 @@ fn present(question: &Question, current: Option<u64>) -> Question {
         "How long at most should a decision question wait for its answer?",
     );
     presented.help = text(
-        "이 시간이 지나도 답이 없으면 앞에서 고른 '답이 없을 때' 동작을 적용. 반복 작업의 scorecard에 더 짧은 시간이 있으면 그 시간 사용.",
-        "When this time passes without an answer, the choice from \"When nobody answers\" applies. A loop whose scorecard sets a shorter time uses that.",
+        "이 시간이 지나도 답이 없으면 앞에서 고른 '답이 없을 때' 동작을 적용.",
+        "When this time passes without an answer, the choice from \"When nobody answers\" applies.",
     );
     let mut options: Vec<Choice> = PRESETS
         .iter()

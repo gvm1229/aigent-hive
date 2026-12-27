@@ -6,7 +6,7 @@ pub(crate) use auto_mode::tests::{
     capture as write_test_capture, source_capture as write_test_source_capture,
     SESSION as TEST_SESSION,
 };
-pub(crate) use auto_mode::{reset_time, wait_reset_guidance, AutoView};
+pub(crate) use auto_mode::{reset_time, AutoView};
 #[cfg(test)]
 pub(crate) use automatic::tests::{Refused, NO_NEW_FILE};
 pub(crate) use automatic::{
@@ -338,8 +338,10 @@ fn dispatch_binding_digest(
     )
 }
 
-/// Revalidate persisted session authority without another sensor call or runtime mutation.
-pub(crate) fn current_dispatch_binding(
+/// Recompute the binding of a saved session without another sensor call or runtime mutation, to
+/// compare it with the one a preflight returned.
+#[cfg(test)]
+fn current_dispatch_binding(
     target: &PinnedTarget,
     host: &str,
     session_id: &str,
@@ -3152,24 +3154,6 @@ pub(crate) fn read_installed_config(
             AdapterError::Safety("installed .hive/config/harness.toml is required".to_owned())
         })?;
     parse_installed_config(bytes)
-}
-
-/// The policy an autonomous loop applies for `host` (OV170-167); `None` when the folder has no
-/// usage policy or the user switched the check off.
-pub(crate) fn loop_usage_policy(
-    target: &PinnedTarget,
-    user_root: Option<&Path>,
-    host: &str,
-) -> Result<Option<AutoView>, AdapterError> {
-    let config = read_effective_config(target, user_root, Some(host))?;
-    if !config.target_class.is_configured()
-        || config.preflight_disabled()
-        || config.monitor_disabled()
-        || !config.auto_view.automatic_limit
-    {
-        return Ok(None);
-    }
-    Ok(Some(config.auto_view))
 }
 
 /// The host a folder that is not a Hive project is judged for: the named one, or the only

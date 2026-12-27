@@ -199,7 +199,7 @@ Hive 직접 근거:
 - [실행 소유권](../../../../.agents/directives/02-architecture.md)
 - [정책 개선 후보 검토](../../../architecture/policy-rule-inventory.md)
 - [실제 검토 코드](../../../../crates/hive-cli/src/run/policy_review.rs): 첫 설명의 “자동 정책 학습 없음”, 결과의 authorizes_mutation=false
-- [반복 실행 자료형](../../../../crates/hive-core/src/loop_graph.rs)
+- 반복 실행 자료형: `crates/hive-core/src/loop_graph.rs`(0.17.0에서 삭제)
 - [독립 판정 계약](../../../../docs/architecture/judge-trust-boundary.md)
 - [지식 기록 스킬](../../../../harness/skills/knowledge-capture/SKILL.md)
 

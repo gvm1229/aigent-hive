@@ -18,7 +18,7 @@ pub(crate) mod token;
 
 use super::{emit_action_result, ActionResult};
 pub(crate) use crate::user_setup::DiscordCategory;
-pub(crate) use hive_core::loop_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
+pub(crate) use hive_core::discord_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -45,10 +45,10 @@ the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive ne
 asks for a variable name. Channel IDs are plain IDs, not secrets.
 
 Message categories: usage-monitor (reached thresholds, usage resets and runs held
-back at a threshold), loop (autonomous-loop status), decision (questions answered
-by an emoji reaction) and mediation (hive msg notices). Each category goes to the
-channel you chose for it in setup, otherwise to the default channel. A loop whose
-scorecard sets decision_channel.channel_id sends its decisions there.
+back at a threshold), decision (questions answered by an emoji reaction), mediation
+(hive msg notices) and orchestrator (the worker slot dashboard). Each category goes to
+the channel you chose for it in setup, otherwise to the default channel. loop is the
+channel an older setup may still hold; only the dashboard follows it.
 test --category sends a test notice along that category's saved route.
 
 Interactive setup lists the text channels the bot can see by name (read-only
@@ -59,28 +59,22 @@ Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
 unsupported by decision (OV170-192): forwarding Discord text with `codex queue
 --resume` or `codex exec resume` would make Hive start a Codex turn from untrusted
-remote text, and Hive starts no host or worker. Decision questions are answered by
-a reaction (`hive loop ask|answer`); Codex's own remote features stay the user's.
+remote text, and Hive starts no host or worker. Codex's own remote features stay the
+user's.
 
-Autonomous-loop decision requests (`hive loop ask|answer`) read one answer only as
-a reaction by an allowed user on the request's own message. bot-check checks the
-token's shape in HIVE_DISCORD_BOT_TOKEN locally; it never calls Discord and never
-prints the token.
+bot-check checks the token's shape in HIVE_DISCORD_BOT_TOKEN locally; it never calls
+Discord and never prints the token.
 
-register learns who answers those decision questions: the bot posts one message in the
+register learns who answers decision questions: the bot posts one message in the
 saved decision channel (else the default channel, or --channel-id), adds a check-mark
 reaction and waits up to --timeout seconds (default 120, 10 to 600) for the first person
 who is not the bot to press it. That user ID is saved as
-usage_monitor.discord.allowed_user_ids, which a loop uses when its scorecard lists no
-decision_channel.allowed_user_ids. Someone else in the channel could press first, so the
-found ID is always shown. With no saved channel it refuses before calling Discord.
+usage_monitor.discord.allowed_user_ids. Someone else in the channel could press first, so
+the found ID is always shown. With no saved channel it refuses before calling Discord.
 
 Setup also saves what a decision question does when nobody answers in time
 (usage_monitor.discord.no_reply_mode: auto, manual or independent) and the longest wait
-(usage_monitor.discord.decision_wait_seconds, 60 to 86400, default 1800). With manual,
-all loop work holds until the answer; hive loop wait watches the message without a
-model, and hive loop resume continues a loop paused by the deadline with the answer
-given in the AI agent session. See hive loop --help.
+(usage_monitor.discord.decision_wait_seconds, 60 to 86400, default 1800).
 ";
 
 /// The line that starts every Hive Discord message, so consecutive messages are easy to tell
@@ -360,11 +354,6 @@ impl NotificationOutcome {
 pub(crate) struct DiscordRoutes {
     pub(crate) enabled: bool,
     channels: BTreeMap<DiscordCategory, String>,
-    /// Saved people whose reactions answer decision questions (OV170-074).
-    allowed_user_ids: Vec<String>,
-    /// Saved no-reply mode and longest waiting time for decision questions (OV170-075).
-    no_reply_mode: Option<hive_core::loop_decision::NoReplyMode>,
-    decision_wait_seconds: Option<u64>,
 }
 
 impl DiscordRoutes {
@@ -379,28 +368,6 @@ impl DiscordRoutes {
                         .map(|id| (category, id.to_owned()))
                 })
                 .collect(),
-            allowed_user_ids: discord.allowed_user_ids.clone(),
-            no_reply_mode: discord.no_reply_mode,
-            decision_wait_seconds: discord.decision_wait_seconds,
-        }
-    }
-
-    /// The saved no-reply mode for decision questions, only while Discord notices are on.
-    pub(crate) fn no_reply_mode(&self) -> Option<hive_core::loop_decision::NoReplyMode> {
-        self.no_reply_mode.filter(|_| self.enabled)
-    }
-
-    /// The saved longest waiting time for decision questions, only while Discord notices are on.
-    pub(crate) fn decision_wait_seconds(&self) -> Option<u64> {
-        self.decision_wait_seconds.filter(|_| self.enabled)
-    }
-
-    /// The saved people who answer decision questions, only while Discord notices are on.
-    pub(crate) fn allowed_users(&self) -> &[String] {
-        if self.enabled {
-            &self.allowed_user_ids
-        } else {
-            &[]
         }
     }
 
@@ -429,7 +396,7 @@ pub(crate) fn saved_routes(user_root: &Path) -> Result<DiscordRoutes, String> {
 
 /// A Discord channel ID: a plain snowflake, never a secret.
 pub(crate) fn valid_channel_id(value: &str) -> bool {
-    hive_core::loop_decision::valid_snowflake(value)
+    hive_core::discord_decision::valid_snowflake(value)
 }
 
 /// Return the explicit host boundary for Discord-originated continuation.
@@ -974,7 +941,7 @@ fn inbound_result(host: &str) -> ActionResult {
             "unsupported",
             4,
             "hive.discord-inbound-unsupported",
-            "Codex Discord inbound session continuation is unsupported by decision: forwarding Discord text with `codex queue --resume` or `codex exec resume` would make Hive start a Codex turn from untrusted remote text, and Hive starts no host or worker; answer decision questions by reaction (`hive loop ask|answer`)",
+            "Codex Discord inbound session continuation is unsupported by decision: forwarding Discord text with `codex queue --resume` or `codex exec resume` would make Hive start a Codex turn from untrusted remote text, and Hive starts no host or worker",
             "none",
         ),
         "antigravity" => (
@@ -1001,7 +968,6 @@ fn inbound_result(host: &str) -> ActionResult {
             "owner": owner,
             "outbound_notification_only": true,
             "decision": if host == "codex" { Some("not-adopted") } else { None },
-            "alternative": if host == "codex" { Some("hive loop ask|answer") } else { None },
         })),
     }
 }
@@ -1140,7 +1106,7 @@ where
         return NotificationOutcome::MissingBotToken;
     };
     let token = token.trim();
-    if !hive_core::loop_decision::plausible_bot_token(token) {
+    if !hive_core::discord_decision::plausible_bot_token(token) {
         return NotificationOutcome::InvalidBotToken;
     }
     // Every message on this path starts with the one separator line and stays in the limit.
@@ -1331,8 +1297,8 @@ pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bot, content_payload, parse_register, register, register_result, saved_routes, separated,
-        DiscordPayload, RegisterArguments, MAX_MESSAGE_CHARS, MESSAGE_SEPARATOR,
+        bot, content_payload, parse_register, register, register_result, separated, DiscordPayload,
+        RegisterArguments, MAX_MESSAGE_CHARS, MESSAGE_SEPARATOR,
     };
     use super::{
         bot_check_result, default_message_fields, deliver_payload, display_project_name,
@@ -1947,8 +1913,14 @@ mod tests {
         assert!(result
             .changed_paths
             .contains(&".hive/config/user-setup.yml".to_owned()));
-        let routes = saved_routes(root.path()).unwrap();
-        assert_eq!(routes.allowed_users(), [register::tests::PERSON]);
+        let opened = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        let saved = crate::user_setup::load_operational_config(&opened)
+            .unwrap()
+            .unwrap()
+            .usage_monitor
+            .discord;
+        assert!(saved.enabled);
+        assert_eq!(saved.allowed_user_ids, [register::tests::PERSON]);
         let line = crate::notice::json_line(&result, "discord").unwrap();
         let value: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(value["actor"], "Eileithyia");
@@ -2019,7 +1991,9 @@ mod tests {
         assert!(!result.message.contains("yet"), "{}", result.message);
         let data = result.data.expect("data");
         assert_eq!(data["decision"], "not-adopted");
-        assert_eq!(data["alternative"], "hive loop ask|answer");
+        // `hive loop` was removed in 0.17.0 (OV170-432), so nothing may name it as a way out.
+        assert!(!result.message.contains("hive loop"), "{}", result.message);
+        assert!(data.get("alternative").is_none());
         assert_eq!(data["outbound_notification_only"], true);
         assert!(inbound_result("claude").data.expect("data")["decision"].is_null());
     }

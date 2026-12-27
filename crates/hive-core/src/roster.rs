@@ -23,9 +23,6 @@ pub const TABLE: &str = "sub_functions";
 /// Load notice for a roster that still uses the old table name.
 pub const LEGACY_TABLE_NOTICE: &str = "roster.toml uses the old [gods] table; it is read as [sub_functions]. `hive update` renames it in the user roster and `hive project sync --target <project>` in the project roster";
 
-/// The provider policy key for autonomous loops.
-pub const LOOP_KEY: &str = "autonomous_loop";
-
 /// Whether roster text has the old `[gods]` table at the top level.
 #[must_use]
 pub fn has_legacy_table(text: &str) -> bool {
@@ -94,14 +91,14 @@ pub struct Workspace {
 #[serde(default, deny_unknown_fields)]
 pub struct Provider {
     pub minimum_version: Option<String>,
-    /// Whether autonomous loops may use this provider (OV170-005). Unset means allow.
+    /// Whether the removed `hive loop` could use this provider (OV170-005). Nothing acts on it
+    /// since 0.17.0 (OV170-432); a roster that still names it stays valid and keeps its bytes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autonomous_loop: Option<LoopPolicy>,
     pub roles: BTreeMap<String, Role>,
 }
 
-/// Per-provider autonomous-loop policy: `autonomous_loop = "deny"` gives the provider zero loop
-/// work.
+/// The value of `autonomous_loop` in a roster.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LoopPolicy {
@@ -491,15 +488,6 @@ impl Roster {
         Some((entry.model.clone()?, entry.effort.clone()?))
     }
 
-    /// Whether autonomous loops may give work to `provider`; only `"deny"` refuses.
-    #[must_use]
-    pub fn autonomous_loop_allowed(&self, provider: &str) -> bool {
-        self.providers
-            .get(provider)
-            .and_then(|provider| provider.autonomous_loop)
-            != Some(LoopPolicy::Deny)
-    }
-
     fn validate(&self) -> Result<(), String> {
         if let Some(provider) = self.workspace.provider.as_deref() {
             crate::automation_terms::refuse_automated(provider)?;
@@ -667,47 +655,48 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// OV170-432: rosters written for the removed `hive loop` are still read as before.
     #[test]
-    fn loop_policy_merges_and_only_deny_refuses() {
+    fn a_saved_loop_policy_is_still_read_and_merged() {
         let user = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         for root in [user.path(), project.path()] {
             fs::create_dir(root.join(".hive")).unwrap();
         }
-        assert!(Roster::load(user.path(), project.path())
-            .unwrap()
-            .autonomous_loop_allowed("codex"));
-        fs::write(
-            user.path().join(".hive/roster.toml"),
-            "[providers.codex]\nautonomous_loop = \"deny\"\n[providers.claude]\nautonomous_loop = \"allow\"\n",
-        )
-        .unwrap();
-        let roster = Roster::load(user.path(), project.path()).unwrap();
-        assert!(!roster.autonomous_loop_allowed("codex"));
-        assert!(roster.autonomous_loop_allowed("claude"));
+        let policy = |provider: &str| {
+            Roster::load(user.path(), project.path())
+                .unwrap()
+                .providers
+                .get(provider)
+                .and_then(|provider| provider.autonomous_loop)
+        };
+        assert_eq!(policy("codex"), None);
+        let saved = "[providers.codex]\nautonomous_loop = \"deny\"\n[providers.claude]\nautonomous_loop = \"allow\"\n";
+        let user_roster = user.path().join(".hive/roster.toml");
+        fs::write(&user_roster, saved).unwrap();
+        assert_eq!(policy("codex"), Some(LoopPolicy::Deny));
+        assert_eq!(policy("claude"), Some(LoopPolicy::Allow));
         // The project layer overrides the user layer; an unknown value is refused.
+        let project_roster = project.path().join(".hive/roster.toml");
         fs::write(
-            project.path().join(".hive/roster.toml"),
+            &project_roster,
             "[providers.codex]\nautonomous_loop = \"allow\"\n",
         )
         .unwrap();
-        assert!(Roster::load(user.path(), project.path())
-            .unwrap()
-            .autonomous_loop_allowed("codex"));
+        assert_eq!(policy("codex"), Some(LoopPolicy::Allow));
         fs::write(
-            project.path().join(".hive/roster.toml"),
+            &project_roster,
+            "[providers.claude]\nautonomous_loop = \"deny\"\n",
+        )
+        .unwrap();
+        assert_eq!(policy("claude"), Some(LoopPolicy::Deny));
+        assert_eq!(fs::read_to_string(&user_roster).unwrap(), saved);
+        fs::write(
+            &project_roster,
             "[providers.codex]\nautonomous_loop = \"maybe\"\n",
         )
         .unwrap();
         assert!(Roster::load(user.path(), project.path()).is_err());
-        fs::write(
-            project.path().join(".hive/roster.toml"),
-            "[providers.claude]\nautonomous_loop = \"deny\"\n",
-        )
-        .unwrap();
-        assert!(!Roster::load(user.path(), project.path())
-            .unwrap()
-            .autonomous_loop_allowed("claude"));
     }
     #[test]
     fn roster_merge_reload_and_defaults() {

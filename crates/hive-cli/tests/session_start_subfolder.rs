@@ -134,3 +134,49 @@ fn the_repair_command_of_a_session_below_the_root_is_a_plain_path() {
         );
     }
 }
+
+/// OV170-425: in a folder without `.hive/`, the Codex start hook names a stopped usage monitor
+/// like the Claude workspace hook, the only other place that says it there.
+#[test]
+fn codex_names_a_stopped_monitor_in_a_folder_without_hive() {
+    let base =
+        tempfile::tempdir_in(hive_core::normalize_platform_root(&std::env::temp_dir())).unwrap();
+    let root = hive_core::normalize_platform_root(&base.path().canonicalize().unwrap());
+    let (home, folder) = (root.join("home"), root.join("plain"));
+    let monitor = home.join(".hive/runtime/usage-monitor");
+    fs::create_dir_all(&monitor).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    let config = json!({"schema_version": 1, "enabled": true, "version": "0.17.0",
+        "executable": base.path().join("hive"), "executable_digest": "none",
+        "task_name": "HiveUsageTest", "arguments": ""});
+    fs::write(monitor.join("config.json"), config.to_string()).unwrap();
+    fs::create_dir_all(home.join(".hive/config")).unwrap();
+    fs::write(home.join(".hive/config/user-setup.yml"), "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {}\n").unwrap();
+    let shown = |arguments: &[&str]| {
+        let mut child = support::hive()
+            .args(arguments)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env_remove("HIVE_PROJECT_SYNC")
+            .current_dir(&folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = json!({"session_id": "s-1", "cwd": &folder,
+            "hook_event_name": "SessionStart", "source": "startup"});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let claude = shown(&["workspace", "hook", "session-start", "--stdin-json"]);
+    assert!(claude.contains("HiveUsageTest"), "{claude}");
+    let codex = shown(&["project", "sync", "--hook", "codex", "--stdin-json"]);
+    assert!(codex.contains("HiveUsageTest"), "{codex}");
+}

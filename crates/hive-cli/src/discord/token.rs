@@ -56,7 +56,7 @@ impl std::fmt::Debug for Found {
 /// the shape of a bot token), `not-set`, `no-shell`, `shell-timed-out` or `shell-failed`.
 pub(crate) fn state(result: &Result<Found, Missing>) -> &'static str {
     match result {
-        Ok(found) if !hive_core::loop_decision::plausible_bot_token(found.value.trim()) => {
+        Ok(found) if !hive_core::discord_decision::plausible_bot_token(found.value.trim()) => {
             "invalid"
         }
         Ok(found) => match found.source {
