@@ -1204,6 +1204,10 @@ fn a_fresh_terminal_quick_setup_has_no_project_upgrade() {
         hive_core::project_store::read_project_settings(target.path())
             .contains_key(".hive/config/project-base.json")
     );
+    // OV170-383: the notice counts `changed_paths`, so the list and the data's count agree.
+    let data = result.data.as_ref().unwrap();
+    assert_ne!(result.changed_paths, Vec::<String>::new());
+    assert_eq!(data["changed_file_count"], result.changed_paths.len());
     assert_no_old_layout(target.path());
     let plugin =
         crate::user_install::validated_project_plugin_files(root.path()).unwrap_or_default();

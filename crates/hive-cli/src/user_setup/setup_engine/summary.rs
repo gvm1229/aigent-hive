@@ -391,6 +391,69 @@ mod tests {
         assert!(data["pending"].get("answers").is_none());
     }
 
+    /// OV170-383: `--summary` leaves the changed paths out but keeps their count, and the
+    /// notice says that count in both languages and output forms.
+    #[test]
+    fn the_notice_of_a_summary_counts_the_omitted_changed_paths() {
+        use crate::user_setup::InterfaceLanguage::{En, Ko};
+        for (action, code) in [
+            ("SetupHiveUser", "hive.user-setup-complete"),
+            ("SetupHarness", "hive.setup-complete"),
+            ("SetupHarness", "hive.project-setup-complete"),
+        ] {
+            for count in [0, 2, 20] {
+                // The second size exceeds the budget, so only the reduced data is left.
+                for steps in ["verified".to_owned(), "x".repeat(9000)] {
+                    let full = ActionResult {
+                        schema_version: 1,
+                        action,
+                        status: "success",
+                        exit_code: 0,
+                        code,
+                        message: "done".into(),
+                        changed_paths: (0..count).map(|n| format!("f{n}.md")).collect(),
+                        evidence: vec![],
+                        next_action: None,
+                        data: Some(json!({ "steps": steps })),
+                    };
+                    let summary = compact(full, true);
+                    assert_eq!(summary.changed_paths, Vec::<String>::new());
+                    let mut value = serde_json::to_value(&summary).unwrap();
+                    assert_eq!(value["data"]["changed_path_count"], count);
+                    assert!(crate::notice::decorate(&mut value, "setup"));
+                    assert_eq!(crate::notice::reports_nothing(&value), count == 0);
+                    let ko = crate::notice::render(&value, Ko).unwrap();
+                    let en = crate::notice::render(&value, En).unwrap();
+                    if count == 0 {
+                        assert!(ko.contains("바뀐 파일 없음"), "{ko}");
+                        assert!(en.contains("no file changes"), "{en}");
+                        continue;
+                    }
+                    assert!(
+                        ko.starts_with(&format!("Eileithyia 호출 · 파일 변경 {count}개\n"))
+                            && ko.ends_with(&format!("\n결과: 변경 {count}, 건너뜀 0")),
+                        "{ko}"
+                    );
+                    assert!(
+                        en.starts_with(&format!("Eileithyia called · change files: {count}\n"))
+                            && en.ends_with(&format!("\nResult: changed {count}, skipped 0")),
+                        "{en}"
+                    );
+                    let line = crate::notice::json_line(&summary, "setup").unwrap();
+                    let line: Value = serde_json::from_str(&line).unwrap();
+                    for key in ["notice", "notice_markdown", "notice_alert_markdown"] {
+                        let text = line[key].as_str().unwrap();
+                        assert!(
+                            text.contains(&format!("changed {count}, "))
+                                || text.contains(&format!("변경 {count}, ")),
+                            "{key}: {text}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_large_current_answer_is_explicitly_omitted_from_one_localized_question() {
         let q = super::super::catalog()
