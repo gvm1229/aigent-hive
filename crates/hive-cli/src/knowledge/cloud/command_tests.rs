@@ -116,6 +116,14 @@ impl Link {
     }
 }
 
+thread_local! {
+    /// How many calls that send still work before the internet ends once, and whether the last one
+    /// arrives although its answer gets lost.
+    static END: Cell<Option<(usize, bool)>> = const { Cell::new(None) };
+    /// Something another computer does right before the next call that sends.
+    static BEFORE_PUSH: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+}
+
 impl CloudStore for Link {
     fn probe(&mut self) -> Result<CloudProbe, CloudError> {
         self.allowed()?;
@@ -128,8 +136,20 @@ impl CloudStore for Link {
 
     fn push(&mut self, items: &[CloudUpload]) -> Result<Vec<PushOutcome>, CloudError> {
         self.allowed()?;
+        let before = BEFORE_PUSH.with(|before| before.borrow_mut().take());
+        if let Some(mut before) = before {
+            before();
+        }
+        let end = END.get();
+        END.set(match end {
+            Some((0, _)) | None => None,
+            Some((left, arrives)) => Some((left - 1, arrives)),
+        });
+        if end == Some((0, false)) {
+            return Err(CloudError::Offline);
+        }
         let mut database = self.database.borrow_mut();
-        Ok(items
+        let outcomes = items
             .iter()
             .map(|item| {
                 let known = database
@@ -154,7 +174,11 @@ impl CloudStore for Link {
                 );
                 PushOutcome::Stored(version)
             })
-            .collect())
+            .collect();
+        if end == Some((0, true)) {
+            return Err(CloudError::Offline);
+        }
+        Ok(outcomes)
     }
 
     fn pull(&mut self, since: u64) -> Result<Vec<CloudItem>, CloudError> {

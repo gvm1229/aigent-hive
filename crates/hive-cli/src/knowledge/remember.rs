@@ -421,6 +421,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         SUBJECT_SUGGESTION_LIMIT,
     );
     let (committed, pending) = store.apply_remember_plans_or_defer(std::slice::from_ref(&plan))?;
+    super::cloud::recorded_here(&user_root, std::slice::from_ref(&plan));
     super::index_state::note_recorded(pending);
     let graph_update = super::semantic_graph::after_capture(
         &user_root,
@@ -880,6 +881,7 @@ fn run_remember_batch(
         }
     }
     let (committed, pending) = store.apply_remember_plans_or_defer(&plans)?;
+    super::cloud::recorded_here(user_root, &plans);
     super::index_state::note_recorded(pending);
     let changed = plans
         .iter()

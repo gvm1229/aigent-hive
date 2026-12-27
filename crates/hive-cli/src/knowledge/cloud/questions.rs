@@ -47,8 +47,8 @@ pub(super) fn screen(job: &Job<'_>, asked: &CloudQuestion, count: usize) -> Stop
         (CloudQuestionKind::ForgottenPage, true) => format!("다른 컴퓨터에서 잊기로 한 문서(`{name}`)를 이 컴퓨터에서는 쓰고 있습니다. 계속 쓸까요?"),
         (CloudQuestionKind::ForgottenPage, false) => format!("Another computer chose to forget `{name}`, but this one still uses it. Keep using it?"),
         // One identifier, but the folder here is new to it, or its address or history changed.
-        (CloudQuestionKind::SameProject, true) if asked.cloud.text.is_none() => format!("이 컴퓨터의 프로젝트 `{name}`이(가) 다른 컴퓨터에서 쓰는 프로젝트와 같은 것인가요? 클라우드에는 같은 프로젝트로 적혀 있지만, 이 폴더의 저장소 주소나 Git 기록으로는 확인되지 않습니다. 주소를 바꿨거나 다른 저장소일 수 있습니다. 답할 때까지 이 프로젝트의 지식은 주고받지 않습니다. 같다고 답하면 지식을 함께 쓰고, 다르다고 답하면 이 폴더에서 기록한 지식만 이 프로젝트에 남겨 따로 보관합니다."),
-        (CloudQuestionKind::SameProject, false) if asked.cloud.text.is_none() => format!("Is the project `{name}` on this computer the same one you use on another computer? The cloud lists it as the same project, but the repository address or the Git history of this folder does not confirm it. The address may have changed, or it is another repository. Until you answer, no knowledge of this project is sent or received. If you say yes, both computers share it. If you say no, this project keeps only what was recorded in this folder and stays separate."),
+        (CloudQuestionKind::SameName, true) => format!("이 컴퓨터의 프로젝트 `{name}`이(가) 다른 컴퓨터에서 쓰는 프로젝트와 같은 것인가요? 클라우드에는 같은 프로젝트로 적혀 있지만, 이 폴더의 저장소 주소나 Git 기록으로는 확인되지 않습니다. 주소를 바꿨거나 다른 저장소일 수 있습니다. 답할 때까지 이 프로젝트의 지식은 주고받지 않습니다. 같다고 답하면 지식을 함께 쓰고, 다르다고 답하면 따로 보관합니다. 그때 다른 컴퓨터에서 받은 지식은 그쪽에만 남고, 기록한 곳을 모르는 지식은 양쪽에 남습니다."),
+        (CloudQuestionKind::SameName, false) => format!("Is the project `{name}` on this computer the same one you use on another computer? The cloud lists it as the same project, but the repository address or the Git history of this folder does not confirm it. The address may have changed, or it is another repository. Until you answer, no knowledge of this project is sent or received. If you say yes, both computers share it. If you say no, it stays separate: knowledge received from another computer stays only there, and knowledge whose origin is not known stays in both."),
         (CloudQuestionKind::SameProject, true) => format!("이 컴퓨터의 프로젝트 `{name}`이(가) 다른 컴퓨터에서 쓰는 프로젝트와 같은 것인가요? 폴더 이름이나 Git의 첫 기록은 맞지만, 저장소 주소로는 같은 프로젝트인지 확인하지 못했습니다. 같다고 답하면 두 컴퓨터가 이 프로젝트의 지식을 함께 쓰고, 다르다고 답하면 따로 보관합니다."),
         (CloudQuestionKind::SameProject, false) => format!("Is the project `{name}` on this computer the same one you use on another computer? The folder name or the first Git commit matches, but the repository address does not prove it. If you say yes, both computers share the knowledge of this project. If you say no, it stays separate."),
     };
@@ -62,13 +62,11 @@ pub(super) fn screen(job: &Job<'_>, asked: &CloudQuestion, count: usize) -> Stop
             job.say("이 컴퓨터", "This computer"),
             side(&asked.here, ko)
         ));
-        if asked.kind != CloudQuestionKind::SameProject || asked.cloud.text.is_some() {
-            lines.push(format!(
-                "- {}: {}",
-                job.say("클라우드(다른 컴퓨터)", "Cloud (another computer)"),
-                side(&asked.cloud, ko)
-            ));
-        }
+        lines.push(format!(
+            "- {}: {}",
+            job.say("클라우드(다른 컴퓨터)", "Cloud (another computer)"),
+            side(&asked.cloud, ko)
+        ));
     }
     lines.push(
         job.say(
@@ -129,7 +127,7 @@ fn recommended(asked: &CloudQuestion) -> Option<CloudAnswer> {
         CloudQuestionKind::BothChanged => has(CloudAnswer::Both),
         CloudQuestionKind::DeletedHere => Some(CloudAnswer::Cloud),
         // Only the user knows.
-        CloudQuestionKind::SameProject => None,
+        CloudQuestionKind::SameProject | CloudQuestionKind::SameName => None,
         _ => Some(CloudAnswer::ThisComputer),
     }
 }
@@ -152,14 +150,22 @@ fn label(asked: &CloudQuestion, answer: CloudAnswer, ko: bool) -> &'static str {
         (CloudQuestionKind::OtherPlace, _, false) => "Use the place of this computer",
         (CloudQuestionKind::ForgottenPage, _, true) => "계속 쓰기",
         (CloudQuestionKind::ForgottenPage, _, false) => "Keep using it",
-        (CloudQuestionKind::SameProject, CloudAnswer::Cloud, true) => {
-            "같은 프로젝트: 지식을 함께 쓰기"
+        (
+            CloudQuestionKind::SameProject | CloudQuestionKind::SameName,
+            CloudAnswer::Cloud,
+            true,
+        ) => "같은 프로젝트: 지식을 함께 쓰기",
+        (
+            CloudQuestionKind::SameProject | CloudQuestionKind::SameName,
+            CloudAnswer::Cloud,
+            false,
+        ) => "The same project: share its knowledge",
+        (CloudQuestionKind::SameProject | CloudQuestionKind::SameName, _, true) => {
+            "다른 프로젝트: 지식을 따로 두기"
         }
-        (CloudQuestionKind::SameProject, CloudAnswer::Cloud, false) => {
-            "The same project: share its knowledge"
+        (CloudQuestionKind::SameProject | CloudQuestionKind::SameName, _, false) => {
+            "Another project: keep them separate"
         }
-        (CloudQuestionKind::SameProject, _, true) => "다른 프로젝트: 지식을 따로 두기",
-        (CloudQuestionKind::SameProject, _, false) => "Another project: keep them separate",
         (_, CloudAnswer::ThisComputer, true) => "이 컴퓨터의 내용 쓰기",
         (_, CloudAnswer::ThisComputer, false) => "Use this computer's",
         (_, CloudAnswer::Cloud, true) => "클라우드의 내용 쓰기",
@@ -213,7 +219,10 @@ pub(super) fn settle(
     asked: &CloudQuestion,
     answer: CloudAnswer,
 ) -> Result<SyncReport, Stop> {
-    if asked.kind == CloudQuestionKind::SameProject {
+    if matches!(
+        asked.kind,
+        CloudQuestionKind::SameProject | CloudQuestionKind::SameName
+    ) {
         return same_project::settle(job, cloud, asked, answer);
     }
     let mut report = SyncReport::default();
@@ -240,7 +249,15 @@ pub(super) fn settle(
         complete: false,
         projects: &CloudProjects::default(),
     };
-    let outcome = apply(job, &state, &nothing, policy, &decisions, &mut report)?;
+    let outcome = apply(
+        job,
+        cloud,
+        &state,
+        &nothing,
+        policy,
+        &decisions,
+        &mut report,
+    )?;
     job.records.save_state(cloud, &outcome.state)?;
     Ok(report)
 }

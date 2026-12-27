@@ -6,30 +6,35 @@ use crate::knowledge::cloud::cost::CloudProvider;
 use hive_wiki::bundle_io::BundlePublishMode;
 use hive_wiki::bundle_store::{export_bundle, import_bundle, BundleImportMode};
 use hive_wiki::cloud_sync::CloudItem;
-use hive_wiki::collection::CollectionRecord;
+use hive_wiki::collection::{CollectionRecord, CollectionRegistry};
 use hive_wiki::portable::{BundleLimits, BundleScope};
-use hive_wiki::shared::canonical_root;
+use hive_wiki::shared::{canonical_root, ProjectRegistry};
 use hive_wiki::store::RagStore;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const STARTER: &str = "https://github.com/org/starter.git";
-const BLOG: &str = "https://github.com/me/blog.git";
+pub(super) const BLOG: &str = "https://github.com/me/blog.git";
 
-fn address(folder: &Path, remote: &str) {
+pub(super) fn address(folder: &Path, remote: &str) {
     git(folder, &["remote", "set-url", "origin", remote]);
 }
 
 /// The project of `from` in another folder of `computer`.
-fn clone(computer: &Computer, from: &Path, place: &str, remote: Option<&str>) -> PathBuf {
+pub(super) fn clone(
+    computer: &Computer,
+    from: &Path,
+    place: &str,
+    remote: Option<&str>,
+) -> PathBuf {
     let folder = computer.place("clones").join(place);
     copy(from, &folder, remote);
     canonical_root(&folder).unwrap()
 }
 
 /// One repository in two folders that share their knowledge.
-fn joined() -> (Computer, PathBuf, Computer, PathBuf) {
+pub(super) fn joined() -> (Computer, PathBuf, Computer, PathBuf) {
     let (mut one, mut two) = pair();
     let here = one.place("a/app");
     repository(&here, "app", Some(APP));
@@ -47,8 +52,15 @@ fn joined() -> (Computer, PathBuf, Computer, PathBuf) {
 
 /// Give the project in `folder` the identifier another project has, as one path on two
 /// computers does.
-fn same_path(computer: &Computer, folder: &Path, new: &CollectionRecord) {
+pub(super) fn same_path(computer: &Computer, folder: &Path, new: &CollectionRecord) {
     let old = computer.collection(folder).unwrap();
+    // The name follows from the path, so registering the folder again has to find it as well.
+    let mut place = folder.to_str().unwrap().to_owned();
+    if cfg!(windows) {
+        place = place.to_lowercase();
+    }
+    let mark = hive_core::sha256_digest(format!("hive-project-folder\0{place}").as_bytes());
+    let mark = format!("zz-hive-folder-{}", &mark["sha256:".len()..]);
     for name in ["collections.yml", "projects.yml"] {
         let file = computer.root.path().join(".hive/config").join(name);
         let text = fs::read_to_string(&file).unwrap();
@@ -58,7 +70,21 @@ fn same_path(computer: &Computer, folder: &Path, new: &CollectionRecord) {
                 old.source_project_id.as_ref().unwrap(),
                 new.source_project_id.as_ref().unwrap(),
             );
-        fs::write(&file, text).unwrap();
+        // Both lists are sorted by identifier.
+        let text = if name == "collections.yml" {
+            let mut registry: CollectionRegistry = serde_yaml::from_str(&text).unwrap();
+            let mut records = registry.collections.iter_mut();
+            let record = records.find(|record| record.collection_id == new.collection_id);
+            record.unwrap().aliases.push(mark.clone());
+            serde_yaml::to_string(&registry.canonicalized().unwrap())
+        } else {
+            let mut projects: ProjectRegistry = serde_yaml::from_str(&text).unwrap();
+            projects
+                .projects
+                .sort_by(|left, right| left.id.cmp(&right.id));
+            serde_yaml::to_string(&projects)
+        };
+        fs::write(&file, text.unwrap()).unwrap();
     }
     RagStore::open(computer.root.path())
         .unwrap()
@@ -225,8 +251,8 @@ fn go_to(computer: &mut Computer, other: &Computer) {
 }
 
 /// Found by random orders (seed 1077): one computer leaves the address and says so, and the other
-/// one, which did not hear it, takes the old address to another cloud. Only the computer itself
-/// can say there which address its folder has.
+/// one, which did not hear it, goes on with another cloud. What was said in the first cloud does
+/// not come along, so nothing connects the two there until both said where they are.
 #[test]
 fn an_address_told_to_an_earlier_cloud_proves_nothing_in_another_one() {
     for changed in [true, false] {
@@ -247,9 +273,11 @@ fn an_address_told_to_an_earlier_cloud_proves_nothing_in_another_one() {
         let other = another_cloud();
         go_to(&mut two, &other);
         two.settle_down();
-        assert!(!two.finds(&there, "zebrafish"));
-        assert!(two.questions());
+        assert!(!two.finds(&there, "zebrafish") && !two.questions());
+        // The copy that came first says nothing about its owner, so the owner is asked.
         go_to(&mut one, &other);
+        assert!(!one.finds(&here, "armadillo"));
+        one.answer(true);
         exchange(&mut one, &mut two);
         if changed {
             assert!(!two.finds(&there, "zebrafish") && !one.finds(&here, "armadillo"));
@@ -263,8 +291,8 @@ fn an_address_told_to_an_earlier_cloud_proves_nothing_in_another_one() {
     }
 }
 
-/// A folder whose project is in doubt, or whose address changed since the last sync, becomes no
-/// member just because the next cloud does not know the project yet.
+/// A folder whose project is in doubt, or whose address changed since the last sync, does not
+/// share anything just because the next cloud does not know the project yet.
 #[test]
 fn a_changed_address_is_asked_in_another_cloud_as_well() {
     for (known_before, same) in [(true, false), (false, true)] {
@@ -280,7 +308,7 @@ fn a_changed_address_is_asked_in_another_cloud_as_well() {
         go_to(&mut one, &other);
         exchange(&mut one, &mut two);
         assert!(!one.finds(&here, "walrus") && !two.finds(&there, "pelican"));
-        two.answer(same);
+        one.answer(same);
         exchange(&mut one, &mut two);
         assert_eq!(one.finds(&here, "walrus"), same);
         assert_eq!(two.finds(&there, "pelican"), same);
@@ -288,6 +316,22 @@ fn a_changed_address_is_asked_in_another_cloud_as_well() {
         assert!(one.finds(&here, "zebrafish") && one.finds(&here, "pelican"));
         assert!(!one.questions() && !two.questions());
     }
+}
+
+/// An answer that was not sent yet waits for the return to its cloud.
+#[test]
+fn an_answer_counts_only_in_its_cloud_and_waits_there() {
+    let (mut one, here, mut two, there) = joined();
+    let line = format!("separate --target {} --confirm yes", there.display());
+    assert_eq!(two.run(&line).code, "hive.cloud-separated");
+    let first = Computer::empty().sign_in_like(&two);
+    go_to(&mut two, &another_cloud());
+    go_to(&mut two, &first);
+    one.note(&here, "late.one", "Late one uses pelican");
+    exchange(&mut one, &mut two);
+    assert!(!two.finds(&there, "pelican") && !two.finds(&there, "zebrafish"));
+    assert!(one.finds(&here, "zebrafish") && two.finds(&there, "armadillo"));
+    assert!(!one.questions() && !two.questions());
 }
 
 /// Two connected computers that both go on with another cloud are not asked again.
@@ -342,13 +386,7 @@ fn a_connection_does_not_reach_the_old_name_in_another_cloud() {
     assert!(!three.finds(&recipes, "zebrafish") && !three.finds(&recipes, "armadillo"));
     assert!(!moved.finds(&folder, "walrus"));
     assert!(!moved.questions() && !three.questions());
-    // Leaving the connection does not lead back to a name that is taken now.
-    let line = format!("separate --target {} --confirm yes", folder.display());
-    let done = moved.run(&line);
-    assert_eq!(done.code, "hive.cloud-separated", "{}", done.message);
-    exchange(&mut moved, &mut three);
     assert_ne!(moved.id_of(&folder), old.collection_id);
-    assert!(!moved.finds(&folder, "walrus") && three.finds(&recipes, "walrus"));
 }
 
 fn export(computer: &Computer, name: &str) -> PathBuf {

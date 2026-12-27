@@ -11,7 +11,7 @@ use super::cost::{
 };
 use super::job::{question, AddressFor, Choice, Job, Stop};
 use super::local_only::{kept, replaced_by_cloud};
-use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
+use super::record::{cloud_mark, AddressAnswer, Connection, MergeAnswer, PlanPage};
 use super::same_project;
 use super::settings;
 use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
@@ -22,10 +22,11 @@ use hive_wiki::bundle_store::cloud_apply::{
     CloudSyncOutcome, CloudSyncRequest, CloudUpload,
 };
 use hive_wiki::cloud_sync::{CloudDecision, CloudItem, CloudPolicy, CloudState};
+use hive_wiki::collection::USER_ROOT_COLLECTION_ID;
 use hive_wiki::project_link::CloudProjects;
 use hive_wiki::WikiError;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::time::Duration;
 
@@ -66,6 +67,8 @@ pub(super) struct SyncReport {
     pub(super) conflicts: Vec<String>,
     pub(super) waiting: usize,
     pub(super) withheld: Vec<String>,
+    /// Projects whose record in the cloud cannot be read.
+    pub(super) damaged: BTreeSet<String>,
     pub(super) without_folder: usize,
     pub(super) notices: Vec<String>,
     /// The notices the automatic sync passes on, with a name that stays the same while the
@@ -198,7 +201,15 @@ fn sync_once(
             complete: since == 0,
             projects: &here.projects,
         };
-        let mut outcome = apply(job, &state, &changes, policy, &decisions, &mut report)?;
+        let mut outcome = apply(
+            job,
+            cloud,
+            &state,
+            &changes,
+            policy,
+            &decisions,
+            &mut report,
+        )?;
         let mut received = std::mem::take(&mut outcome.received);
         if policy.prefer_cloud {
             let old = replaced_by_cloud(job.user_root, &outcome.state)?;
@@ -215,15 +226,22 @@ fn sync_once(
                     complete: false,
                     projects: &here.projects,
                 };
-                outcome = apply(job, &state, &nothing, answered, &use_cloud, &mut report)?;
+                outcome = apply(
+                    job,
+                    cloud,
+                    &state,
+                    &nothing,
+                    answered,
+                    &use_cloud,
+                    &mut report,
+                )?;
                 received.append(&mut outcome.received);
             }
         }
         state = outcome.state;
         state.last_version = state.last_version.max(settings_version.unwrap_or(0));
         job.records.save_state(cloud, &state)?;
-        here.received(job, cloud, &received)?;
-        if here.merge_twins(job, cloud, &received)? {
+        if here.merge_twins(job, &received)? {
             continue;
         }
         let moved = !connected && {
@@ -235,6 +253,7 @@ fn sync_once(
             job.records.save_state(cloud, &state)?;
             continue;
         }
+        report.damaged = outcome.damaged;
         report.withheld = outcome.withheld;
         report.without_folder = outcome.without_folder;
         report.waiting = outcome.uploads.len();
@@ -277,6 +296,7 @@ fn sync_once(
             job.records.save_state(cloud, &state)?;
         }
     }
+    same_project::note_damaged(job, &mut report)?;
     let may_send = room.uploads_allowed();
     settings::exchange(job, store.as_mut(), cloud, shared, may_send, &mut report)?;
     report.conflicts = state.conflicts.keys().cloned().collect();
@@ -526,6 +546,7 @@ pub(super) struct Pulled<'a> {
 /// run.
 pub(super) fn apply(
     job: &Job<'_>,
+    cloud: &CloudWikiPreferences,
     state: &CloudState,
     pulled: &Pulled<'_>,
     policy: CloudPolicy,
@@ -548,6 +569,16 @@ pub(super) fn apply(
     }
     if !preview.mass_delete && !leaving.is_empty() {
         report.backups.push(back_up(job, &leaving)?);
+    }
+    if !preview.mass_delete {
+        // Before the files: a run that ends in between must not leave a claim of another computer
+        // that looks like one of this computer. That holds also for a claim both changed.
+        let claims = preview
+            .written
+            .iter()
+            .filter_map(|path| project_claim(path));
+        let claims = claims.map(|(_, claim)| claim);
+        job.records.note_received(&cloud_mark(cloud), claims)?;
     }
     let outcome = if preview.mass_delete {
         preview
@@ -585,6 +616,14 @@ pub(super) fn apply(
     report.written.extend(outcome.written.iter().cloned());
     report.deleted.extend(outcome.deleted.iter().cloned());
     Ok(outcome)
+}
+
+/// Collection and identifier of a project's claim in a portable path.
+pub(super) fn project_claim(path: &str) -> Option<(&str, &str)> {
+    let (folder, file) = path.split_once("/Claims/")?;
+    let collection = folder.rsplit('/').next()?;
+    let claim = file.strip_suffix(".md")?;
+    (collection != USER_ROOT_COLLECTION_ID).then_some((collection, claim))
 }
 
 pub(super) fn back_up(job: &Job<'_>, paths: &[String]) -> Result<String, WikiError> {

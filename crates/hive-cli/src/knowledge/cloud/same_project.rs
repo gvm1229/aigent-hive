@@ -8,8 +8,8 @@
 
 use super::job::{Job, Stop};
 use super::project_identity::evidence;
-use super::record::{Origin, ProjectNotes};
-use super::sync_run::{back_up, SyncReport};
+use super::record::{cloud_mark, Origin, ProjectNotes};
+use super::sync_run::{back_up, project_claim, SyncReport};
 use crate::user_setup::{CloudWikiPreferences, InterfaceLanguage};
 use hive_core::sha256_digest;
 use hive_wiki::bundle_store::cloud_apply::cloud_claim_paths;
@@ -21,8 +21,8 @@ use hive_wiki::collection::{
     CollectionKind, CollectionRecord, CollectionRegistry, CollectionState,
 };
 use hive_wiki::project_link::{
-    claim_id_in, listed_projects, refused, relation, same_project, CloudProjects, ConfirmedProject,
-    ProjectAnswer, ProjectEvidence, ProjectLinks, ProjectRelation,
+    claim_id_in, enter_cloud, listed_projects, CloudProjects, ConfirmedProject, ProjectAnswer,
+    ProjectEvidence, ProjectIndex, ProjectLinks, ProjectRelation,
 };
 use hive_wiki::rag::{is_retired, RagVisibility};
 use hive_wiki::shared::{usable_registered_root, ProjectRegistry};
@@ -30,6 +30,7 @@ use hive_wiki::store::{RagStore, COLLECTION_REGISTRY_RELATIVE};
 use hive_wiki::WikiError;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Facts shown so the user can recognize the project of the other computer.
@@ -70,6 +71,7 @@ impl Here {
     fn read(job: &Job<'_>, cloud: Option<&CloudWikiPreferences>) -> Self {
         let notes = job.records.projects();
         let projects = CloudProjects {
+            cloud: cloud.map_or_else(String::new, cloud_mark),
             member: notes.member.clone(),
             earlier: notes.earlier.clone(),
             evidence: BTreeMap::new(),
@@ -80,8 +82,7 @@ impl Here {
     }
 
     fn rename(&mut self, computer_id: &str) {
-        let digest = sha256_digest(format!("hive-project-member\0{computer_id}").as_bytes());
-        let member = digest["sha256:".len()..][..16].to_owned();
+        let member = member_name(computer_id);
         if self.notes.member != member {
             let before = std::mem::replace(&mut self.notes.member, member.clone());
             if !before.is_empty() {
@@ -157,7 +158,7 @@ impl Here {
         let mut notes = job.records.projects();
         notes.member.clone_from(&self.notes.member);
         notes.earlier.clone_from(&self.notes.earlier);
-        notes.origins.clone_from(&self.notes.origins);
+        notes.links.clone_from(&self.notes.links);
         if let Some(cloud) = cloud {
             let before = notes.confirmed(cloud);
             for id in before.keys().chain(self.projects.confirmed.keys()) {
@@ -170,64 +171,49 @@ impl Here {
         Ok(())
     }
 
-    /// Remember which facts other computers recorded.
-    pub(super) fn received(
-        &mut self,
-        job: &Job<'_>,
-        cloud: &CloudWikiPreferences,
-        paths: &[String],
-    ) -> Result<(), WikiError> {
-        for path in paths {
-            let Some((folder, file)) = path.split_once("/Claims/") else {
-                continue;
-            };
-            let collection = folder.rsplit('/').next().unwrap_or_default();
-            if let (Some(origin), Some(id)) = (
-                self.notes.origins.get_mut(collection),
-                file.strip_suffix(".md"),
-            ) {
-                if !origin.unknown.contains(id) {
-                    origin.theirs.insert(id.to_owned());
-                }
-            }
-        }
-        self.save(job, Some(cloud))
-    }
-
     /// Keep one copy of a fact that reached a project here on two ways. Returns whether one went
     /// away, so the comparison has to run again.
     pub(super) fn merge_twins(
         &mut self,
         job: &Job<'_>,
-        cloud: &CloudWikiPreferences,
         received: &[String],
     ) -> Result<bool, WikiError> {
-        let arrived = received
+        let mut arrived = received
             .iter()
-            .filter_map(|path| path.split_once("/Claims/")?.0.rsplit('/').next())
-            .filter(|collection| self.notes.origins.contains_key(*collection))
+            .filter_map(|path| Some(project_claim(path)?.0))
             .collect::<BTreeSet<_>>();
         let Some(store) = store(job.user_root)?.filter(|_| !arrived.is_empty()) else {
             return Ok(false);
         };
+        let registry = store.load_registry()?;
+        arrived.retain(|id| {
+            let mut records = registry.collections.iter();
+            records.any(|record| record.collection_id == **id && folder(record).is_some())
+        });
         let mut changed = false;
         for collection in arrived {
+            let twins = store.twin_claims(collection)?;
+            if twins.is_empty() {
+                continue;
+            }
+            // First, so the one that stays never counts as recorded by one side alone.
+            let origins = job.records.origins(&self.projects.cloud);
+            let differ = |(old, kept): &(&String, &String)| origins.of(old) != origins.of(kept);
+            let both = twins.iter().filter(differ);
+            let both = both.map(|(_, kept)| kept.clone()).collect();
+            job.records.doubt_origins(&self.projects.cloud, &both)?;
             let gone = store.merge_twin_claims(collection)?;
             changed |= !gone.is_empty();
-            self.projects.merged.extend(gone.keys().cloned());
-            if let Some(origin) = self.notes.origins.get_mut(collection) {
-                for (old, kept) in gone {
-                    let theirs = origin.theirs.remove(&old);
-                    if origin.unknown.remove(&old) || theirs != origin.theirs.contains(&kept) {
-                        origin.theirs.remove(&kept);
-                        origin.unknown.insert(kept);
-                    }
-                }
-            }
+            self.projects.merged.extend(gone.into_keys());
         }
-        self.save(job, Some(cloud))?;
         Ok(changed)
     }
+}
+
+/// The name of a computer in the collection records. It tells nothing about the computer.
+fn member_name(computer_id: &str) -> String {
+    let digest = sha256_digest(format!("hive-project-member\0{computer_id}").as_bytes());
+    digest["sha256:".len()..][..16].to_owned()
 }
 
 /// The part of a cloud record that is needed here.
@@ -255,7 +241,16 @@ pub(super) fn prepare(
         here.save(job, Some(cloud))?;
         return Ok(here);
     };
-    let registry = store.load_registry()?;
+    let mark = here.projects.cloud.clone();
+    let mut registry = store.load_registry()?;
+    let before = registry.clone();
+    enter_cloud(&mut registry, &mark, &mut here.notes.links);
+    if registry != before {
+        // Saved first: the marks of the other cloud must not get lost in between.
+        here.save(job, Some(cloud))?;
+        let mut saved = here.notes.links.clone();
+        store.update_project_links(|registry| enter_cloud(registry, &mark, &mut saved))?;
+    }
     let projects = listed_projects(job.user_root)?;
     let mut marks = BTreeMap::new();
     for record in registry.collections.iter().filter(|one| is_project(one)) {
@@ -266,13 +261,6 @@ pub(super) fn prepare(
             links.here = true;
             links.elsewhere = false;
             links.moved = false;
-            if !here.notes.origins.contains_key(id) {
-                let mut origin = Origin::default();
-                if !here.projects.others(&before).is_empty() {
-                    origin.unknown = claim_ids(&store, id)?;
-                }
-                here.notes.origins.insert(id.clone(), origin);
-            }
         } else if !links.here && !links.moved && belongs_elsewhere(record, &projects) {
             links.elsewhere = true;
         }
@@ -326,40 +314,85 @@ impl Overview {
         let mut records = self.registry.collections.iter();
         records.find(|record| record.collection_id == id)
     }
+}
 
-    /// Projects the cloud has. Other projects of this computer never take part.
-    fn shared<'a>(&'a self, state: &CloudState, own: &str) -> Vec<&'a CollectionRecord> {
-        self.registry
-            .collections
-            .iter()
-            .filter(|record| {
-                let id = &record.collection_id;
-                is_project(record)
-                    && state.collections.contains(id)
-                    && !state.divergent.contains(id)
-                    && !record.explicitly_detached
-                    && (id == own || {
-                        // A moved one carries what was said about it.
-                        let links = ProjectLinks::of(record);
-                        links.elsewhere || links.moved
-                    })
-            })
-            .collect()
+/// The projects of a registry, and which of them a project here can be compared with.
+struct Projects<'a> {
+    index: ProjectIndex<'a>,
+    /// Projects of other computers that the cloud has. Other projects of this computer never
+    /// take part.
+    foreign: Vec<bool>,
+}
+
+impl<'a> Projects<'a> {
+    fn new(registry: &'a CollectionRegistry, state: &CloudState) -> Self {
+        let index = ProjectIndex::new(&registry.collections);
+        let foreign = index.places().map(|at| {
+            let (record, links) = (index.record(at), index.links(at));
+            let id = &record.collection_id;
+            state.collections.contains(id)
+                && !state.divergent.contains(id)
+                && !record.explicitly_detached
+                // A moved one carries what was said about it.
+                && (links.elsewhere || links.moved)
+        });
+        Self {
+            foreign: foreign.collect(),
+            index,
+        }
+    }
+
+    fn id(&self, at: usize) -> &'a str {
+        &self.index.record(at).collection_id
     }
 
     /// The collection every computer uses for this project: the first one of those in the
     /// cloud that some computer still uses, so all pick the same without talking to each other.
-    fn target<'a>(&'a self, state: &CloudState, own: &'a CollectionRecord) -> Option<&'a str> {
-        let shared = self.shared(state, &own.collection_id);
-        same_project(&shared, own)
+    fn target(&self, state: &CloudState, own: &str) -> Option<&'a str> {
+        let own = self.index.find(own)?;
+        self.index
+            .same_project(own, &|at| self.foreign[at])
             .into_iter()
-            .filter(|record| {
-                state.collections.contains(&record.collection_id)
-                    && (record.collection_id == own.collection_id
-                        || ProjectLinks::of(record).is_used())
+            .filter(|at| {
+                state.collections.contains(self.id(*at))
+                    && (*at == own || !self.index.links(*at).members.is_empty())
             })
-            .map(|record| record.collection_id.as_str())
+            .map(|at| self.id(at))
             .min()
+    }
+
+    /// Projects of other computers that could be the one here, one of each group.
+    fn unsure(&self, own: &str) -> Vec<&'a str> {
+        let Some(own) = self.index.find(own) else {
+            return Vec::new();
+        };
+        let mine = self.index.same_project(own, &|at| self.foreign[at]);
+        let other = |at: usize| self.foreign[at] && !mine.contains(&at);
+        let near = mine.iter().flat_map(|one| self.index.related(*one));
+        let near = near.filter(|at| other(*at)).collect::<BTreeSet<_>>();
+        let mut seen = BTreeSet::new();
+        let mut found = Vec::new();
+        for at in near {
+            if seen.contains(&at) {
+                continue;
+            }
+            // Several collections can already be one project; one question covers them.
+            let group = self.index.same_project(at, &other);
+            seen.extend(group.iter().copied());
+            let pairs = || {
+                mine.iter()
+                    .flat_map(|one| group.iter().map(move |other| (*one, *other)))
+            };
+            if pairs().any(|(one, other)| self.index.refused(one, other)) {
+                continue;
+            }
+            // Equal evidence that did not connect them fits more than one project.
+            let related = pairs().filter(|(one, other)| {
+                self.index.relation(*one, *other) != ProjectRelation::Different
+            });
+            found.extend(related.map(|(_, other)| self.id(other)).min());
+        }
+        found
     }
 }
 
@@ -375,15 +408,16 @@ pub(super) fn connect(
     let Some(store) = store(job.user_root)? else {
         return Ok(false);
     };
-    let mut changed = set_aside(&store, state, here)?;
+    let mut changed = set_aside(job, &store, state, here)?;
     changed |= follow(&store, state)?;
     let mut moves = mapped(job, &store.load_registry()?)?;
     let overview = Overview::read(&store)?;
+    let known = Projects::new(&overview.registry, state);
     for id in overview.here.keys() {
-        let Some(own) = overview.find(id).filter(|_| !state.divergent.contains(id)) else {
+        if state.divergent.contains(id) {
             continue;
-        };
-        if let Some(target) = overview.target(state, own).filter(|target| target != id) {
+        }
+        if let Some(target) = known.target(state, id).filter(|target| target != id) {
             let taken = overview.here.contains_key(target)
                 || moves.iter().any(|(from, to)| from == id || to == target);
             if !taken {
@@ -396,7 +430,7 @@ pub(super) fn connect(
         let place = overview.here.get(from).or_else(|| overview.here.get(to));
         let place = place.cloned().unwrap_or_default();
         keep_copy(job, from, report)?;
-        if let Err(error) = join(&store, here, from, to) {
+        if let Err(error) = join(job, &store, here, from, to) {
             if error.is_lock_timeout() {
                 return Err(error.into());
             }
@@ -443,19 +477,22 @@ pub(super) fn connect(
     Ok(changed)
 }
 
-/// Move the folder of `from` and its facts, and note where the facts came from.
-fn join(store: &RagStore, here: &mut Here, from: &str, to: &str) -> Result<(), WikiError> {
+/// Move the folder of `from` and its facts. What proves the origin of a fact goes along.
+fn join(
+    job: &Job<'_>,
+    store: &RagStore,
+    here: &mut Here,
+    from: &str,
+    to: &str,
+) -> Result<(), WikiError> {
+    let cloud = &here.projects.cloud;
+    let origins = job.records.origins(cloud);
     let ours = claim_ids(store, from)?;
     let theirs = claim_ids(store, to)?;
-    let before = here.notes.origins.get(from).cloned();
-    let before = before.unwrap_or_else(|| Origin {
-        unknown: ours.clone(),
-        ..Origin::default()
-    });
-    // Facts of other computers stay in the old collection as well: one of them can still use it,
-    // also when its folder is in doubt now and the cloud does not name it.
-    let both = before.theirs.union(&before.unknown).cloned().collect();
-    // Facts both recorded are kept once, under the name the shared project has for them.
+    // Only what was recorded here leaves the old collection. Another computer can still use it for
+    // everything else, also when its folder is in doubt now and the cloud does not name it.
+    let mut both = ours.clone();
+    both.retain(|id| origins.of(id) != Some(Origin::Here));
     let words = |collection: &str| {
         let claims = store.load_collection_claims(collection)?;
         let current = claims.into_iter().filter(|claim| !is_retired(claim));
@@ -466,23 +503,26 @@ fn join(store: &RagStore, here: &mut Here, from: &str, to: &str) -> Result<(), W
         )
     };
     let (mine, other) = (words(from)?, words(to)?);
-    let moved = |ids: &BTreeSet<String>| {
-        ids.iter()
-            .map(|id| claim_id_in(to, id))
-            .collect::<BTreeSet<_>>()
-    };
-    let mut origin = Origin {
-        unknown: moved(&ours).intersection(&theirs).cloned().collect(),
-        theirs,
-    };
-    let twins = other.iter().filter(|(fact, _)| mine.contains_key(*fact));
-    origin.unknown.extend(twins.map(|(_, id)| id.clone()));
-    origin.unknown.extend(moved(&before.unknown));
-    origin.theirs.extend(moved(&before.theirs));
-    origin.theirs.retain(|id| !origin.unknown.contains(id));
+    let renamed = ours
+        .iter()
+        .map(|id| (id.clone(), claim_id_in(to, id)))
+        .collect::<BTreeMap<_, _>>();
+    // Facts both recorded are kept once, under the name the shared project has for them.
+    let twins = mine
+        .iter()
+        .filter_map(|(fact, id)| Some((id, other.get(fact)?)))
+        .collect::<Vec<_>>();
+    let shared = twins
+        .iter()
+        .filter(|(id, kept)| origins.of(id) != origins.of(kept))
+        .map(|(_, kept)| (*kept).clone())
+        .chain(renamed.values().filter(|id| theirs.contains(*id)).cloned())
+        .collect();
+    job.records.carry_origins(cloud, &renamed)?;
+    job.records.doubt_origins(cloud, &shared)?;
     store.join_project(from, to, &both)?;
-    here.notes.origins.remove(from);
-    here.notes.origins.insert(to.to_owned(), origin);
+    let merged = twins.into_iter().map(|(id, _)| id.clone());
+    here.projects.merged.extend(merged);
     Ok(())
 }
 
@@ -495,7 +535,12 @@ fn in_cloud(state: &CloudState, collection: &str, claim: &str) -> bool {
 
 /// Collections the cloud uses for something else, without a folder here that could tell more:
 /// what is here gets a name of its own, and the cloud's project can come.
-fn set_aside(store: &RagStore, state: &mut CloudState, here: &mut Here) -> Result<bool, WikiError> {
+fn set_aside(
+    job: &Job<'_>,
+    store: &RagStore,
+    state: &mut CloudState,
+    here: &Here,
+) -> Result<bool, WikiError> {
     let registry = store.load_registry()?;
     let mut changed = false;
     for record in registry.collections.iter().filter(|one| is_project(one)) {
@@ -505,11 +550,16 @@ fn set_aside(store: &RagStore, state: &mut CloudState, here: &mut Here) -> Resul
         }
         // What the cloud has under this name stays there for the computers that use it.
         let mut stay = claim_ids(store, id)?;
+        let mut moves = stay.clone();
         stay.retain(|claim| in_cloud(state, id, claim));
+        moves.retain(|claim| !stay.contains(claim));
         let new = store.set_project_aside(id, &stay)?;
-        if let Some(origin) = here.notes.origins.remove(id) {
-            here.notes.origins.insert(new, origin);
-        }
+        let renamed = moves.into_iter().map(|claim| {
+            let there = claim_id_in(&new, &claim);
+            (claim, there)
+        });
+        let cloud = &here.projects.cloud;
+        job.records.carry_origins(cloud, &renamed.collect())?;
         state.divergent.remove(id);
         changed = true;
     }
@@ -601,59 +651,22 @@ impl Open {
 }
 
 fn open(overview: &Overview, state: &CloudState) -> Vec<Open> {
+    let known = Projects::new(&overview.registry, state);
     let mut open = Vec::new();
     for (id, folder) in &overview.here {
-        let Some(own) = overview.find(id) else {
-            continue;
-        };
-        let mut ask = |other: &str| {
-            open.push(Open {
-                own: id.clone(),
-                other: other.to_owned(),
-                folder: folder.clone(),
-            });
-        };
-        if state.divergent.contains(id) {
+        let others = if !state.divergent.contains(id) {
+            known.unsure(id)
+        } else if state.records.contains_key(id) {
             // The same ID, but nothing proves the same project any more.
-            if state.records.contains_key(id) {
-                ask(id);
-            }
-            continue;
-        }
-        let shared = overview.shared(state, id);
-        let mine = same_project(&shared, own);
-        let mut seen = mine
-            .iter()
-            .map(|one| one.collection_id.clone())
-            .collect::<BTreeSet<_>>();
-        let others = shared
-            .iter()
-            .copied()
-            .filter(|record| !seen.contains(&record.collection_id))
-            .collect::<Vec<_>>();
-        for record in &others {
-            if seen.contains(&record.collection_id) {
-                continue;
-            }
-            // Several collections can already be one project; one question covers them.
-            let group = same_project(&others, record);
-            seen.extend(group.iter().map(|one| one.collection_id.clone()));
-            let pairs = || {
-                mine.iter()
-                    .flat_map(|one| group.iter().map(move |other| (*one, *other)))
-            };
-            if pairs().any(|(one, other)| refused(one, other)) {
-                continue;
-            }
-            // Equal evidence that did not connect them fits more than one project.
-            let related = pairs()
-                .filter(|(one, other)| relation(one, other) != ProjectRelation::Different)
-                .map(|(_, other)| &other.collection_id)
-                .min();
-            if let Some(other) = related {
-                ask(other);
-            }
-        }
+            vec![id.as_str()]
+        } else {
+            Vec::new()
+        };
+        open.extend(others.into_iter().map(|other| Open {
+            own: id.clone(),
+            other: other.to_owned(),
+            folder: folder.clone(),
+        }));
     }
     open
 }
@@ -680,26 +693,65 @@ pub(super) fn waiting(
         .into_iter()
         .map(|asked| {
             // Facts of the other computer are not here while the same ID is in doubt.
-            let theirs = if asked.own == asked.other {
-                None
+            let same_name = asked.own == asked.other;
+            let theirs = if same_name {
+                other_computers(job, cloud, &state, &asked.own)
             } else {
-                Some(sample(job, &store, &asked.other)?)
+                sample(job, &store, &asked.other, None)?
             };
             Ok(CloudQuestion {
                 id: asked.id(),
-                kind: CloudQuestionKind::SameProject,
+                kind: if same_name {
+                    CloudQuestionKind::SameName
+                } else {
+                    CloudQuestionKind::SameProject
+                },
                 name: short_name(&asked.folder),
                 here: side(format!(
                     "{} · {}",
                     asked.folder.display(),
-                    sample(job, &store, &asked.own)?
+                    sample(job, &store, &asked.own, Some(&cloud_mark(cloud)))?
                 )),
-                cloud: theirs.map_or_else(CloudQuestionSide::default, side),
+                cloud: side(theirs),
                 answers: vec![CloudAnswer::Cloud, CloudAnswer::ThisComputer],
                 paths: Vec::new(),
             })
         })
         .collect()
+}
+
+/// The computers that use a project, as the list of computers names them.
+fn other_computers(
+    job: &Job<'_>,
+    cloud: &CloudWikiPreferences,
+    state: &CloudState,
+    collection: &str,
+) -> String {
+    let record = state.records.get(collection);
+    let record = record.and_then(|item| serde_json::from_str::<CloudRecord>(&item.content).ok());
+    let members = record.map_or_else(BTreeMap::new, |record| {
+        ProjectLinks::from_aliases(&record.aliases).members
+    });
+    let own = job.records.projects().member;
+    let names = job
+        .records
+        .computers(cloud)
+        .iter()
+        .filter(|computer| {
+            let name = member_name(&computer.computer_id);
+            name != own && members.contains_key(&name)
+        })
+        .map(|computer| super::computers::label(computer, job.language))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return job
+            .say(
+                "이 프로젝트의 지식을 올린 다른 컴퓨터",
+                "another computer that sent knowledge of this project",
+            )
+            .to_owned();
+    }
+    names.join(", ")
 }
 
 fn side(text: String) -> CloudQuestionSide {
@@ -709,14 +761,39 @@ fn side(text: String) -> CloudQuestionSide {
     }
 }
 
-fn sample(job: &Job<'_>, store: &RagStore, collection: &str) -> Result<String, WikiError> {
+/// How much a collection knows, with a few facts. For a project here (`cloud`), only facts that
+/// were recorded here are shown as such.
+fn sample(
+    job: &Job<'_>,
+    store: &RagStore,
+    collection: &str,
+    cloud: Option<&str>,
+) -> Result<String, WikiError> {
     let claims = store.load_collection_claims(collection)?;
-    let current: Vec<_> = claims.iter().filter(|claim| !is_retired(claim)).collect();
-    let mut text = if job.language == InterfaceLanguage::Ko {
+    let mut current: Vec<_> = claims.iter().filter(|claim| !is_retired(claim)).collect();
+    let ko = job.language == InterfaceLanguage::Ko;
+    let mut text = if ko {
         format!("지식 {}개", current.len())
     } else {
         format!("{} facts", current.len())
     };
+    if let Some(cloud) = cloud {
+        let origins = job.records.origins(cloud);
+        let count = |origin| {
+            let ids = current.iter().map(|claim| &claim.claim_id);
+            ids.filter(|id| origins.of(id) == origin).count()
+        };
+        let (received, unknown) = (count(Some(Origin::Elsewhere)), count(None));
+        current.retain(|claim| origins.of(&claim.claim_id) == Some(Origin::Here));
+        if received + unknown > 0 {
+            let here = current.len();
+            let _ = if ko {
+                write!(text, "(이 컴퓨터에서 기록 {here}개, 다른 컴퓨터에서 받음 {received}개, 기록한 곳 모름 {unknown}개)")
+            } else {
+                write!(text, " ({here} recorded on this computer, {received} received from another one, {unknown} of unknown origin)")
+            };
+        }
+    }
     let shown = current
         .iter()
         .filter(|claim| claim.visibility != RagVisibility::Confidential)
@@ -734,6 +811,34 @@ fn sample(job: &Job<'_>, store: &RagStore, collection: &str) -> Result<String, W
     Ok(text)
 }
 
+/// Name the projects whose record in the cloud is damaged. Everything else is in step.
+pub(super) fn note_damaged(job: &Job<'_>, report: &mut SyncReport) -> Result<(), WikiError> {
+    if report.damaged.is_empty() {
+        return Ok(());
+    }
+    let registry = match store(job.user_root)? {
+        Some(store) => store.load_registry()?.collections,
+        None => Vec::new(),
+    };
+    let name = |id: &String| {
+        let record = registry.iter().find(|record| record.collection_id == *id);
+        let folder = record.and_then(|record| record.local_locator.as_deref());
+        folder.map_or_else(|| id.clone(), |folder| short_name(Path::new(folder)))
+    };
+    let names = report.damaged.iter().map(name).collect::<Vec<_>>();
+    let (count, names) = (names.len(), names.join(", "));
+    let text = if job.language == InterfaceLanguage::Ko {
+        format!("클라우드에 있는 프로젝트 기록 {count}개가 손상되어 그 프로젝트의 지식만 주고받지 않았습니다. 나머지는 맞췄습니다: {names}")
+    } else {
+        format!("The record of {count} projects in the cloud is damaged, so Hive left out only their knowledge. Everything else is in step: {names}")
+    };
+    report
+        .problems
+        .push(("hive.cloud-project-damaged", text.clone()));
+    report.notices.push(text);
+    Ok(())
+}
+
 /// Take the folder of `own` out of a project it shares, or never shared although the names are
 /// equal. Returns the collection it has now.
 fn leave(
@@ -745,10 +850,16 @@ fn leave(
     report: &mut SyncReport,
 ) -> Result<String, Stop> {
     keep_copy(job, own, report)?;
-    let (stay, both) = parts(store, here, own)?;
+    let (stay, both) = parts(job, store, here, own)?;
+    let mut moves = claim_ids(store, own)?;
+    moves.retain(|id| !stay.contains(id) && !both.contains(id));
     let new = store.separate_project(own, &stay, &both, &here.projects)?;
-    here.notes.origins.remove(own);
-    here.notes.origins.insert(new.clone(), Origin::default());
+    let renamed = moves.into_iter().map(|id| {
+        let there = claim_id_in(&new, &id);
+        (id, there)
+    });
+    let mark = here.projects.cloud.clone();
+    job.records.carry_origins(&mark, &renamed.collect())?;
     if let Some(now) = here.projects.evidence.remove(own) {
         here.projects.evidence.insert(new.clone(), now);
     }
@@ -768,14 +879,25 @@ fn leave(
 
 /// The facts that stay in the shared project, and those whose origin nobody knows.
 fn parts(
+    job: &Job<'_>,
     store: &RagStore,
     here: &Here,
     own: &str,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), WikiError> {
-    Ok(match here.notes.origins.get(own) {
-        Some(origin) => (origin.theirs.clone(), origin.unknown.clone()),
-        None => (BTreeSet::new(), claim_ids(store, own)?),
-    })
+    let origins = job.records.origins(&here.projects.cloud);
+    let (mut stay, mut both) = (BTreeSet::new(), BTreeSet::new());
+    for id in claim_ids(store, own)? {
+        match origins.of(&id) {
+            Some(Origin::Here) => {}
+            Some(Origin::Elsewhere) => {
+                stay.insert(id);
+            }
+            None => {
+                both.insert(id);
+            }
+        }
+    }
+    Ok((stay, both))
 }
 
 /// `hive knowledge cloud separate`: end a connection of two projects that was wrong.
@@ -802,11 +924,15 @@ pub(super) fn separate(
         return Ok(Separated::NotShared);
     };
     let links = ProjectLinks::of(own);
+    // After a disconnect, the marks here still are about the last cloud.
+    if let (None, Some(last)) = (cloud, &links.cloud) {
+        here.projects.cloud.clone_from(last);
+    }
     if links.from.is_none() && here.projects.others(&links).is_empty() {
         return Ok(Separated::NotShared);
     }
     let own = own.collection_id.clone();
-    let (stay, both) = parts(&store, &here, &own)?;
+    let (stay, both) = parts(job, &store, &here, &own)?;
     let facts = store.preview_separation(&own, &stay, &both)?;
     if !confirmed {
         return Ok(Separated::Ask {

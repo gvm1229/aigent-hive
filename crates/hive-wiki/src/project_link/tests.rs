@@ -23,6 +23,10 @@ fn record(seed: &str, aliases: &[&str]) -> CollectionRecord {
 const ONE: &str = "1111111111111111";
 const TWO: &str = "2222222222222222";
 
+fn relation(left: &CollectionRecord, right: &CollectionRecord) -> ProjectRelation {
+    ProjectIndex::new([left, right]).relation(0, 1)
+}
+
 /// `k1 r1 n1`: key, root and name, each by one digit.
 fn found(text: &str) -> ProjectEvidence {
     let mut evidence = ProjectEvidence::default();
@@ -111,10 +115,11 @@ fn a_third_project_never_bridges_two_that_are_apart() {
         .map(|record| record.collection_id.clone())
         .collect::<Vec<_>>();
     let group = |registry: &CollectionRegistry, start: usize| {
-        let all = registry.collections.iter().collect::<Vec<_>>();
-        let mut found = same_project(&all, &registry.collections[start])
+        let index = ProjectIndex::new(&registry.collections);
+        let mut found = index
+            .same_project(start, &|_| true)
             .into_iter()
-            .map(|record| record.collection_id.clone())
+            .map(|at| index.record(at).collection_id.clone())
             .collect::<Vec<_>>();
         found.sort();
         found
@@ -181,45 +186,6 @@ fn a_folder_belongs_to_a_cloud_project_only_with_proof_or_an_answer() {
     assert!(me("k1 r1").in_doubt(id, &copied, Some(&found("k1 r1")), true, false));
 }
 
-/// Another cloud heard of this computer only from somebody else.
-#[test]
-fn what_an_earlier_cloud_heard_leads_to_a_question_at_most() {
-    let mut brought = with("a", &[(ONE, "k1 r1")]);
-    let two = CloudProjects {
-        member: TWO.to_owned(),
-        ..CloudProjects::default()
-    };
-    let mut links = ProjectLinks::of(&brought);
-    two.carry("a", &mut links);
-    links.write(&mut brought);
-    assert_eq!(ProjectLinks::of(&brought), links);
-    assert!(links.members.is_empty() && links.is_used() && !links.has_key(&found("k1").keys));
-    let folder = with("b", &[(TWO, "k1 r1")]);
-    assert_eq!(relation(&brought, &folder), ProjectRelation::Unsure);
-    assert_eq!(relation(&folder, &brought), ProjectRelation::Unsure);
-    let now = |member: &str, evidence: &str| CloudProjects {
-        member: member.to_owned(),
-        evidence: BTreeMap::from([("a".to_owned(), found(evidence))]),
-        ..CloudProjects::default()
-    };
-    assert!(now(TWO, "k1 r1").in_doubt("a", &links, None, false, false));
-    // The computer itself recognizes its project, and from then on its word is proof.
-    let one = now(ONE, "k1 r1");
-    assert!(!one.in_doubt("a", &links, None, false, false));
-    // A folder that cannot be read now says nothing new.
-    let away = CloudProjects {
-        evidence: BTreeMap::new(),
-        ..one.clone()
-    };
-    let before = links.clone();
-    away.sign("a", &mut links, true);
-    assert_eq!(links, before);
-    one.sign("a", &mut links, true);
-    assert!(links.carried.is_empty());
-    links.write(&mut brought);
-    assert_eq!(relation(&brought, &folder), ProjectRelation::Same);
-}
-
 #[test]
 fn marks_of_this_computer_never_travel() {
     let marks = ProjectLinks {
@@ -228,11 +194,80 @@ fn marks_of_this_computer_never_travel() {
         moved: true,
         from: Some(record("b", &[]).collection_id),
         folder: Some("1".repeat(64)),
+        cloud: Some("2".repeat(64)),
         ..ProjectLinks::default()
     };
-    assert_eq!(marks.aliases().len(), 5);
+    assert_eq!(marks.aliases().len(), 6);
     assert!(marks.aliases().iter().all(|alias| !may_travel(alias)));
-    assert_eq!(arrived(marks.aliases()), [ELSEWHERE]);
+    assert_eq!(arrived(marks.aliases(), ""), [ELSEWHERE]);
+}
+
+/// What one cloud said waits for the return to it and never shows up in another one.
+#[test]
+fn every_cloud_keeps_its_own_marks() {
+    let (first, second) = ("1".repeat(64), "2".repeat(64));
+    let other = record("b", &[]).collection_id;
+    let mut known = with("a", &[(TWO, "k1 r1")]);
+    let mut links = ProjectLinks::of(&known);
+    links.cloud = Some(first.clone());
+    links.here = true;
+    links.folder = Some("3".repeat(64));
+    links.from = Some(other.clone());
+    links.left.insert(ONE.to_owned(), 2);
+    links
+        .answers
+        .insert(other.clone(), (3, ProjectAnswer::Different));
+    links.write(&mut known);
+    let mut registry = CollectionRegistry {
+        schema_version: COLLECTION_SCHEMA_VERSION,
+        collections: vec![known],
+    };
+    let mut saved = SavedLinks::new();
+    enter_cloud(&mut registry, &second, &mut saved);
+    let alone = ProjectLinks {
+        here: true,
+        folder: links.folder.clone(),
+        cloud: Some(second.clone()),
+        ..ProjectLinks::default()
+    };
+    assert_eq!(ProjectLinks::of(&registry.collections[0]), alone);
+    enter_cloud(&mut registry, &first, &mut saved);
+    assert_eq!(ProjectLinks::of(&registry.collections[0]), links);
+    enter_cloud(&mut registry, &second, &mut saved);
+    assert_eq!(ProjectLinks::of(&registry.collections[0]), alone);
+}
+
+/// The number of comparisons grows with the projects, not with their square.
+#[test]
+fn many_projects_are_compared_only_with_their_likes() {
+    let digest = |text: String| sha256_digest(text.as_bytes())["sha256:".len()..].to_owned();
+    let count = |projects: usize| {
+        let mut records = Vec::new();
+        for number in 0..projects {
+            // Each one on two computers, with the same address.
+            for (member, seed) in [(ONE, "a"), (TWO, "b")] {
+                let mut record = record(&format!("{seed}{number}"), &[]);
+                let evidence = ProjectEvidence {
+                    keys: BTreeSet::from([digest(format!("k{number}"))]),
+                    roots: BTreeSet::from([digest(format!("r{number}"))]),
+                    name: Some(digest(format!("n{number}"))),
+                };
+                let mut links = ProjectLinks::default();
+                links.members.insert(member.to_owned(), evidence);
+                links.write(&mut record);
+                records.push(record);
+            }
+        }
+        let index = ProjectIndex::new(&records);
+        for at in index.places() {
+            assert_eq!(index.same_project(at, &|_| true).len(), 2);
+            assert_eq!(index.related(at).len(), 1);
+        }
+        index.compared()
+    };
+    let (few, many) = (count(20), count(200));
+    assert_eq!(many, few * 10);
+    assert!(many <= 200 * 2 * 8, "{many}");
 }
 
 /// The cloud is untrusted input, and a newer Hive may write marks this one does not know.

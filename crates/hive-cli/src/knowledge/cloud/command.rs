@@ -19,6 +19,8 @@ use crate::knowledge::{
 };
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
+use hive_wiki::collection::USER_ROOT_COLLECTION_ID;
+use hive_wiki::rag::{RememberDisposition, RememberPlan};
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -1473,6 +1475,7 @@ fn synced(
         "waiting": report.waiting,
         "conflicts": report.conflicts,
         "withheld": report.withheld,
+        "damaged": report.damaged,
         "without_folder": report.without_folder,
         "held": report.held,
         "questions": report.questions,
@@ -1710,6 +1713,24 @@ pub(crate) fn save_join_answer(user_root: &Path, answer: JoinAnswer) -> Result<(
 /// The knowledge here was put back to an older state, so the last sync says nothing about it.
 pub(crate) fn compare_again(user_root: &Path) {
     Records::new(user_root).compare_again();
+}
+
+/// The connected cloud, in the form the marks of project records name it.
+pub(crate) fn cloud_in_use(user_root: &Path) -> Option<String> {
+    let wiki = crate::user_setup::operational_wiki_preferences(user_root).ok()?;
+    wiki.cloud.as_ref().map(super::record::cloud_mark)
+}
+
+/// Remember which claims this computer recorded itself. Without that note they count as unknown,
+/// which loses nothing, so a failure stops nobody.
+pub(crate) fn recorded_here(user_root: &Path, plans: &[RememberPlan]) {
+    let new = plans
+        .iter()
+        .filter(|plan| plan.disposition != RememberDisposition::Noop)
+        .filter_map(|plan| plan.new_claim.as_ref())
+        .filter(|claim| claim.collection_id != USER_ROOT_COLLECTION_ID)
+        .map(|claim| claim.claim_id.as_str());
+    let _ = Records::new(user_root).note_recorded(new);
 }
 
 /// Whether a cloud copy could be offered here (OV170-284): Hive keeps Markdown knowledge,

@@ -50,8 +50,8 @@ mod world;
 
 pub(crate) use auto::{after_write, session_start};
 pub(crate) use command::{
-    compare_again, copy_possible, human, join_answer, pending_join, run, run_join,
-    save_join_answer, setup_offer,
+    cloud_in_use, compare_again, copy_possible, human, join_answer, pending_join, recorded_here,
+    run, run_join, save_join_answer, setup_offer,
 };
 pub(crate) use cost::CloudProvider;
 pub(crate) use project_identity::evidence as project_evidence;

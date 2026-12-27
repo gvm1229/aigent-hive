@@ -328,7 +328,12 @@ fn same_root(registry: &CollectionRegistry, root: &str) -> Vec<String> {
 /// Leave out projects of another computer that only share the first commit, as forks and copies
 /// do. The same address proves the project; otherwise the next cloud sync asks. Returns whether
 /// one was left out.
-fn drop_unproven(registry: &CollectionRegistry, folder: &Path, matches: &mut Vec<String>) -> bool {
+fn drop_unproven(
+    user_root: &Path,
+    registry: &CollectionRegistry,
+    folder: &Path,
+    matches: &mut Vec<String>,
+) -> bool {
     let foreign = |id: &String| {
         registry
             .collections
@@ -343,7 +348,11 @@ fn drop_unproven(registry: &CollectionRegistry, folder: &Path, matches: &mut Vec
     let keys =
         crate::knowledge::project_evidence(folder).map_or_else(BTreeSet::new, |found| found.keys);
     let known = matches.len();
-    matches.retain(|id| foreign(id).is_none_or(|links| links.has_key(&keys)));
+    // What another cloud said proves nothing.
+    let cloud = crate::knowledge::cloud_in_use(user_root);
+    let proven =
+        |links: ProjectLinks| cloud.is_some() && links.cloud == cloud && links.has_key(&keys);
+    matches.retain(|id| foreign(id).is_none_or(proven));
     let apart = matches.len() < known;
     let proven = matches
         .iter()
@@ -569,7 +578,7 @@ fn resolve(
     let mut matches = root
         .as_deref()
         .map_or_else(Vec::new, |root| same_root(registry, root));
-    let apart = drop_unproven(registry, folder, &mut matches);
+    let apart = drop_unproven(store.root_path(), registry, folder, &mut matches);
     if let [only] = matches.as_slice() {
         let record = registry
             .collections

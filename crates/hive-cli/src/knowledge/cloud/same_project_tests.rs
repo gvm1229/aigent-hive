@@ -294,8 +294,12 @@ fn projects_from_before_are_joined_once_without_losing_or_doubling_a_fact() {
     assert!(screen.message.contains("both.other"), "{}", screen.message);
 }
 
-/// The cloud and the files as 0.17.0-test.37 leaves them: no marks and no kept records.
+/// The cloud and the files as 0.17.0-test.38 leaves them: no marks, no kept records and nothing
+/// that tells where a fact was recorded.
 fn age(computer: &Computer) {
+    for name in ["projects.json", "recorded-here"] {
+        let _ = fs::remove_file(computer.root.path().join(".hive/runtime/cloud").join(name));
+    }
     let store = RagStore::open(computer.root.path()).unwrap();
     store
         .update_project_links(|registry| {
@@ -310,6 +314,24 @@ fn age(computer: &Computer) {
     fs::write(&file, state.to_string()).unwrap();
 }
 
+/// The records in the cloud as an older Hive writes them.
+fn age_cloud(computer: &Computer) {
+    let database = computer.world.database(CloudProvider::Neon);
+    for item in database
+        .borrow_mut()
+        .items
+        .values_mut()
+        .filter(|item| item.path.ends_with("collection.json"))
+    {
+        if let Ok(mut record) = serde_json::from_str::<Value>(&item.content) {
+            let aliases = record["aliases"].as_array_mut().unwrap();
+            aliases.retain(|alias| !is_link_alias(alias.as_str().unwrap()));
+            item.content = record.to_string();
+            item.sha256 = hive_core::sha256_digest(item.content.as_bytes());
+        }
+    }
+}
+
 #[test]
 fn an_older_computer_is_not_disturbed_and_joins_after_its_update() {
     let (mut one, mut two) = pair();
@@ -319,22 +341,7 @@ fn an_older_computer_is_not_disturbed_and_joins_after_its_update() {
     one.note(&here, "build.tool", "The build uses zebrafish");
     one.settle_down();
     age(&one);
-    {
-        let database = one.world.database(CloudProvider::Neon);
-        for item in database
-            .borrow_mut()
-            .items
-            .values_mut()
-            .filter(|item| item.path.ends_with("collection.json"))
-        {
-            if let Ok(mut record) = serde_json::from_str::<Value>(&item.content) {
-                let aliases = record["aliases"].as_array_mut().unwrap();
-                aliases.retain(|alias| !is_link_alias(alias.as_str().unwrap()));
-                item.content = record.to_string();
-                item.sha256 = hive_core::sha256_digest(item.content.as_bytes());
-            }
-        }
-    }
+    age_cloud(&one);
     let there = two.place("b").join("app");
     copy(&here, &there, Some(APP));
     let there = hive_wiki::shared::canonical_root(&there).unwrap();
@@ -608,5 +615,7 @@ fn copies_of_a_template_without_a_hive_folder_stay_apart_until_the_answer() {
 
 #[path = "same_project_change_tests.rs"]
 mod change;
+#[path = "same_project_origin_tests.rs"]
+mod origin;
 #[path = "same_project_random_tests.rs"]
 mod random;

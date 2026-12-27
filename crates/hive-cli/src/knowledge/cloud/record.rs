@@ -6,7 +6,8 @@
 //! the first setup question about other computers (OV170-281). `settings.json` holds the shared
 //! settings as of the last sync (OV170-283).
 //! `projects.json` is what this computer knows about its own project folders (OV170-428). It
-//! stays after a disconnect, and an older Hive neither reads nor changes it.
+//! stays after a disconnect, and an older Hive neither reads nor changes it. `recorded-here`
+//! names the claims this computer recorded itself, one per line.
 //! None of them holds a key, a password or the name of this computer.
 
 use super::cost::CloudProvider;
@@ -15,13 +16,13 @@ use super::store::Computer;
 use crate::knowledge::optimize_apply::write_json;
 use crate::user_setup::CloudWikiPreferences;
 use hive_wiki::cloud_sync::{CloudItem, CloudState};
-use hive_wiki::project_link::ConfirmedProject;
+use hive_wiki::project_link::{ConfirmedProject, SavedLinks};
 use hive_wiki::WikiError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,7 @@ const LOCK: &str = "work.lock";
 const AUTO: &str = "auto.json";
 const SETTINGS: &str = "settings.json";
 const PROJECTS: &str = "projects.json";
+const RECORDED: &str = "recorded-here";
 /// Its presence turns the automatic sync off, so a damaged record never turns it on again.
 const AUTO_OFF: &str = "auto-off";
 const REQUEST: &str = "sync-requested";
@@ -230,16 +232,35 @@ struct SavedState {
     state: CloudState,
 }
 
-/// Where the claims of one collection with a folder here came from. Every claim that is not
-/// named was recorded in the folder here.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(super) struct Origin {
-    /// Claims other computers recorded.
-    #[serde(default)]
-    pub(super) theirs: BTreeSet<String>,
-    /// Claims whose place of origin is not known, or that both recorded.
-    #[serde(default)]
-    pub(super) unknown: BTreeSet<String>,
+/// Where a claim was recorded, as far as there is proof. Without proof it is unknown, and then no
+/// project ever loses it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Origin {
+    Here,
+    /// Another computer sent it over the present cloud.
+    Elsewhere,
+}
+
+/// What proves the origin of claims.
+#[derive(Default)]
+pub(super) struct Origins {
+    recorded: BTreeSet<String>,
+    received: BTreeMap<String, BTreeSet<String>>,
+    cloud: String,
+}
+
+impl Origins {
+    /// `None`: unknown. Also a claim with proof for both, such as one that two computers changed.
+    pub(super) fn of(&self, claim: &str) -> Option<Origin> {
+        let received = || self.received.values().any(|claims| claims.contains(claim));
+        if self.recorded.contains(claim) {
+            return (!received()).then_some(Origin::Here);
+        }
+        let known = self.received.get(&self.cloud);
+        known
+            .is_some_and(|claims| claims.contains(claim))
+            .then_some(Origin::Elsewhere)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -249,17 +270,16 @@ pub(super) struct ProjectNotes {
     pub(super) member: String,
     #[serde(default)]
     pub(super) earlier: BTreeSet<String>,
+    /// The connections of each cloud that is not in use now.
     #[serde(default)]
-    pub(super) origins: BTreeMap<String, Origin>,
+    pub(super) links: SavedLinks,
     #[serde(default)]
-    cloud: Option<ProjectsOfCloud>,
+    clouds: BTreeMap<String, ProjectsOfCloud>,
 }
 
 /// What belongs to one database: another one can use the same names for other projects.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 struct ProjectsOfCloud {
-    provider: CloudProvider,
-    target: String,
     /// The state these records belong to. An older Hive moves on without them.
     #[serde(default)]
     last_version: u64,
@@ -269,26 +289,24 @@ struct ProjectsOfCloud {
     waiting: BTreeSet<String>,
     #[serde(default)]
     confirmed: BTreeMap<String, ConfirmedProject>,
+    /// Claims that arrived from other computers.
+    #[serde(default)]
+    received: BTreeSet<String>,
+}
+
+/// One database of one service, as a digest.
+pub(super) fn cloud_mark(saved: &CloudWikiPreferences) -> String {
+    let place = format!("hive-cloud\0{}\0{}", saved.provider.as_str(), saved.target);
+    hive_core::sha256_digest(place.as_bytes())["sha256:".len()..].to_owned()
 }
 
 impl ProjectNotes {
     fn cloud(&self, saved: &CloudWikiPreferences) -> Option<&ProjectsOfCloud> {
-        let known = self.cloud.as_ref()?;
-        (known.provider == saved.provider && known.target == saved.target).then_some(known)
+        self.clouds.get(&cloud_mark(saved))
     }
 
     fn cloud_mut(&mut self, saved: &CloudWikiPreferences) -> &mut ProjectsOfCloud {
-        if self.cloud(saved).is_none() {
-            self.cloud = None;
-        }
-        self.cloud.get_or_insert_with(|| ProjectsOfCloud {
-            provider: saved.provider,
-            target: saved.target.clone(),
-            last_version: 0,
-            records: BTreeMap::new(),
-            waiting: BTreeSet::new(),
-            confirmed: BTreeMap::new(),
-        })
+        self.clouds.entry(cloud_mark(saved)).or_default()
     }
 
     /// Collections of this database that were confirmed for a folder here.
@@ -506,6 +524,86 @@ impl Records {
         write_json(&self.folder.join(PROJECTS), notes, "cloud projects")
     }
 
+    /// Remember that this computer recorded these claims itself. Only added to, so two sessions
+    /// never undo each other.
+    pub(super) fn note_recorded<'a>(
+        &self,
+        claims: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), WikiError> {
+        let mut text = String::new();
+        for claim in claims {
+            text.push_str(claim);
+            text.push('\n');
+        }
+        if text.is_empty() {
+            return Ok(());
+        }
+        let problem = |error: std::io::Error| WikiError::Io(format!("cannot note claims: {error}"));
+        fs::create_dir_all(&self.folder).map_err(problem)?;
+        let mut options = fs::OpenOptions::new();
+        let file = options.create(true).append(true);
+        let mut file = file.open(self.folder.join(RECORDED)).map_err(problem)?;
+        file.write_all(text.as_bytes()).map_err(problem)
+    }
+
+    /// Remember that these claims came from other computers over this cloud (`cloud_mark`).
+    pub(super) fn note_received<'a>(
+        &self,
+        cloud: &str,
+        claims: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), WikiError> {
+        let mut notes = self.projects();
+        let known = notes.clouds.entry(cloud.to_owned()).or_default();
+        let before = known.received.len();
+        known.received.extend(claims.into_iter().map(str::to_owned));
+        if known.received.len() == before {
+            return Ok(());
+        }
+        self.save_projects(&notes)
+    }
+
+    pub(super) fn origins(&self, cloud: &str) -> Origins {
+        let recorded = fs::read_to_string(self.folder.join(RECORDED)).unwrap_or_default();
+        let clouds = self.projects().clouds;
+        Origins {
+            recorded: recorded.lines().map(str::to_owned).collect(),
+            received: clouds
+                .into_iter()
+                .map(|(cloud, known)| (cloud, known.received))
+                .collect(),
+            cloud: cloud.to_owned(),
+        }
+    }
+
+    /// Claims that got another identifier in another collection keep what proves their origin.
+    pub(super) fn carry_origins(
+        &self,
+        cloud: &str,
+        renamed: &BTreeMap<String, String>,
+    ) -> Result<(), WikiError> {
+        let origins = self.origins(cloud);
+        let of = |wanted: Origin| {
+            let named = renamed.iter();
+            named
+                .filter(|(old, _)| origins.of(old) == Some(wanted))
+                .map(|(_, new)| new.as_str())
+                .collect::<Vec<_>>()
+        };
+        self.note_recorded(of(Origin::Here))?;
+        self.note_received(cloud, of(Origin::Elsewhere))
+    }
+
+    /// Nobody can tell any more which computer recorded these claims, in no cloud.
+    pub(super) fn doubt_origins(
+        &self,
+        cloud: &str,
+        claims: &BTreeSet<String>,
+    ) -> Result<(), WikiError> {
+        let names = || claims.iter().map(String::as_str);
+        self.note_received(cloud, names())?;
+        self.note_recorded(names())
+    }
+
     pub(super) fn save_state(
         &self,
         saved: &CloudWikiPreferences,
@@ -640,10 +738,12 @@ impl Records {
             self.remove(name)?;
         }
         let mut notes = self.projects();
-        if let Some(known) = &mut notes.cloud {
-            known.last_version = 0;
-            known.records.clear();
-            known.waiting.clear();
+        if !notes.clouds.is_empty() {
+            for known in notes.clouds.values_mut() {
+                known.last_version = 0;
+                known.records.clear();
+                known.waiting.clear();
+            }
             self.save_projects(&notes)?;
         }
         self.remove(STATE)?;

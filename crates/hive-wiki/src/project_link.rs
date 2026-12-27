@@ -5,6 +5,9 @@
 //! record: an older Hive keeps aliases it does not know, so it can neither fail on them nor
 //! lose them. This module reads and compares them and moves a project into the collection it
 //! shares with the other computers. It runs no Git and opens no connection.
+//!
+//! Everything about a connection belongs to one cloud. A record here tells which one, and
+//! [`enter_cloud`] puts it away before another cloud is compared.
 
 use crate::collection::{
     derive_collection_id, CollectionKind, CollectionRecord, CollectionRegistry, CollectionState,
@@ -16,6 +19,7 @@ use crate::store::{RagStore, COLLECTION_REGISTRY_RELATIVE};
 use crate::{CapabilityKnowledgeLock, WikiError};
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -23,9 +27,6 @@ use std::path::{Path, PathBuf};
 const PREFIX: &str = "zz-hive-";
 /// A computer with a folder of this project, followed by what identifies that folder.
 const MEMBER: &str = "zz-hive-at-";
-/// The same, but told by a computer that brought the project from another cloud. The computer
-/// itself never said it in this cloud and may have another address by now.
-const CARRIED: &str = "zz-hive-was-";
 /// A computer whose user took its folder out of this project.
 const LEFT: &str = "zz-hive-out-";
 /// What the user or an earlier connection says about another collection.
@@ -42,7 +43,11 @@ const MOVED: &str = "zz-hive-moved";
 const FROM: &str = "zz-hive-from-";
 /// The folder that used this collection last, as a digest of its path.
 const FOLDER: &str = "zz-hive-folder-";
+/// The cloud that the marks of this record are about, as a digest. Only [`HERE`],
+/// [`ELSEWHERE`] and [`FOLDER`] say nothing about a cloud.
+const CLOUD: &str = "zz-hive-cloud-";
 const LOCAL_MARKS: [&str; 3] = [HERE, ELSEWHERE, MOVED];
+const LOCAL_PREFIXES: [&str; 3] = [FROM, FOLDER, CLOUD];
 const COLLECTION_PREFIX: &str = "collection-";
 
 /// Whether Hive wrote this alias to recognize a project. People never see or type one.
@@ -53,7 +58,10 @@ pub fn is_link_alias(alias: &str) -> bool {
 
 /// Whether an alias may leave this computer.
 pub(crate) fn may_travel(alias: &str) -> bool {
-    !LOCAL_MARKS.contains(&alias) && !alias.starts_with(FROM) && !alias.starts_with(FOLDER)
+    !LOCAL_MARKS.contains(&alias)
+        && !LOCAL_PREFIXES
+            .iter()
+            .any(|prefix| alias.starts_with(prefix))
 }
 
 /// What identifies one project folder, as digests.
@@ -122,9 +130,6 @@ pub enum ProjectAnswer {
 pub struct ProjectLinks {
     /// The computers with a folder of this project.
     pub members: BTreeMap<String, ProjectEvidence>,
-    /// Computers of another cloud with a folder of this project. This proves nothing here, so it
-    /// only leads to a question, and each of them recognizes itself by it.
-    pub carried: BTreeMap<String, ProjectEvidence>,
     /// Computers that left, with the number of the latest time.
     pub left: BTreeMap<String, u32>,
     /// Statements about other collections, each with its number.
@@ -139,6 +144,8 @@ pub struct ProjectLinks {
     pub from: Option<String>,
     /// See [`FOLDER`].
     folder: Option<String>,
+    /// See [`CLOUD`].
+    pub cloud: Option<String>,
     /// Marks of a newer Hive.
     unknown: BTreeSet<String>,
 }
@@ -187,9 +194,7 @@ impl ProjectLinks {
             ELSEWHERE => self.elsewhere = true,
             MOVED => self.moved = true,
             _ => {
-                let member = alias.strip_prefix(MEMBER).map(|rest| (rest, true));
-                let carried = || Some((alias.strip_prefix(CARRIED)?, false));
-                if let Some((rest, told_here)) = member.or_else(carried) {
+                if let Some(rest) = alias.strip_prefix(MEMBER) {
                     let (member, value) = rest.split_at_checked(16)?;
                     if !is_hex(member, 16) {
                         return None;
@@ -203,12 +208,7 @@ impl ProjectLinks {
                             Some((kind, digest.to_owned()))
                         }
                     };
-                    let list = if told_here {
-                        &mut self.members
-                    } else {
-                        &mut self.carried
-                    };
-                    let known = list.entry(member.to_owned()).or_default();
+                    let known = self.members.entry(member.to_owned()).or_default();
                     match value {
                         Some(("-k", digest)) => {
                             known.keys.insert(digest);
@@ -231,6 +231,9 @@ impl ProjectLinks {
                 } else if let Some(digest) = alias.strip_prefix(FOLDER) {
                     is_hex(digest, 64).then_some(())?;
                     self.folder = Some(digest.to_owned());
+                } else if let Some(digest) = alias.strip_prefix(CLOUD) {
+                    is_hex(digest, 64).then_some(())?;
+                    self.cloud = Some(digest.to_owned());
                 } else {
                     let (answer, rest) = [
                         (SAME, ProjectAnswer::Same),
@@ -256,15 +259,26 @@ impl ProjectLinks {
 
     fn aliases(&self) -> Vec<String> {
         let mut aliases = Vec::new();
-        let members = self.members.iter().map(|one| (MEMBER, one));
-        let carried = self.carried.iter().map(|one| (CARRIED, one));
-        for (prefix, (member, evidence)) in members.chain(carried) {
-            let start = format!("{prefix}{member}");
-            let keys = evidence.keys.iter().map(|key| format!("{start}-k{key}"));
-            let roots = evidence.roots.iter().map(|root| format!("{start}-r{root}"));
-            let name = evidence.name.iter().map(|name| format!("{start}-n{name}"));
-            aliases.extend(keys.chain(roots).chain(name));
-            aliases.push(start);
+        for (member, evidence) in &self.members {
+            aliases.push(format!("{MEMBER}{member}"));
+            aliases.extend(
+                evidence
+                    .keys
+                    .iter()
+                    .map(|key| format!("{MEMBER}{member}-k{key}")),
+            );
+            aliases.extend(
+                evidence
+                    .roots
+                    .iter()
+                    .map(|root| format!("{MEMBER}{member}-r{root}")),
+            );
+            aliases.extend(
+                evidence
+                    .name
+                    .iter()
+                    .map(|name| format!("{MEMBER}{member}-n{name}")),
+            );
         }
         for (member, number) in &self.left {
             aliases.push(format!("{LEFT}{member}-{number}"));
@@ -289,6 +303,7 @@ impl ProjectLinks {
         }
         aliases.extend(self.from.iter().map(|from| format!("{FROM}{}", bare(from))));
         aliases.extend(self.folder.iter().map(|folder| format!("{FOLDER}{folder}")));
+        aliases.extend(self.cloud.iter().map(|cloud| format!("{CLOUD}{cloud}")));
         aliases.extend(self.unknown.iter().cloned());
         aliases
     }
@@ -303,23 +318,28 @@ impl ProjectLinks {
         aliases.extend(self.aliases());
     }
 
+    /// Take away everything that is about one cloud.
+    fn split_cloud(&mut self) -> Self {
+        let alone = Self {
+            here: self.here,
+            elsewhere: self.elsewhere,
+            folder: self.folder.take(),
+            ..Self::default()
+        };
+        let about = std::mem::replace(self, alone);
+        Self {
+            here: false,
+            elsewhere: false,
+            ..about
+        }
+    }
+
     /// Whether some folder of this project has one of these addresses with its history.
     #[must_use]
     pub fn has_key(&self, keys: &BTreeSet<String>) -> bool {
         self.members
             .values()
             .any(|known| !known.keys.is_disjoint(keys))
-    }
-
-    /// Every computer with a folder of this project, also those of another cloud.
-    fn everyone(&self) -> impl Iterator<Item = (&String, &ProjectEvidence)> {
-        self.members.iter().chain(&self.carried)
-    }
-
-    /// Whether some computer has, or had in another cloud, a folder of this project.
-    #[must_use]
-    pub fn is_used(&self) -> bool {
-        self.everyone().next().is_some()
     }
 
     /// Say something about `other` that counts from now on.
@@ -342,6 +362,335 @@ impl ProjectLinks {
             let known = self.left.entry(member.clone()).or_default();
             *known = (*known).max(*number);
         }
+    }
+}
+
+/// What this computer knows about its connections in every cloud it is not using now: the marks
+/// of each collection by cloud.
+pub type SavedLinks = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+
+fn is_project(record: &CollectionRecord) -> bool {
+    matches!(
+        record.kind,
+        CollectionKind::RegisteredProject | CollectionKind::Directory
+    )
+}
+
+/// Put the marks of other clouds away into `saved` and bring back those of `cloud`. What was
+/// said, proven or connected in one cloud never counts in another one, because its names can mean
+/// other projects there and its computers can be others. Save `saved` before the registry.
+pub fn enter_cloud(registry: &mut CollectionRegistry, cloud: &str, saved: &mut SavedLinks) {
+    let records = registry.collections.iter_mut();
+    for record in records.filter(|record| is_project(record)) {
+        let mut links = ProjectLinks::of(record);
+        if links.cloud.as_deref() == Some(cloud) {
+            continue;
+        }
+        let id = &record.collection_id;
+        let mut before = links.split_cloud();
+        if let Some(old) = before.cloud.take() {
+            let known = saved.entry(old).or_default();
+            if let Some(earlier) = known.get(id) {
+                // A backup can bring back an older record.
+                before.hear_all(&ProjectLinks::read(earlier));
+            }
+            known.insert(id.clone(), before.aliases());
+        }
+        let back = saved.get(cloud).and_then(|known| known.get(id));
+        let back = back.map_or_else(ProjectLinks::default, |aliases| ProjectLinks::read(aliases));
+        ProjectLinks {
+            moved: back.moved && !links.here,
+            here: links.here,
+            elsewhere: links.elsewhere,
+            folder: links.folder,
+            cloud: Some(cloud.to_owned()),
+            ..back
+        }
+        .write(record);
+    }
+}
+
+/// The project records of a registry, read once, with what can connect two of them. Every
+/// comparison looks only at records that have something in common.
+pub struct ProjectIndex<'a> {
+    records: Vec<&'a CollectionRecord>,
+    links: Vec<ProjectLinks>,
+    places: BTreeMap<&'a str, usize>,
+    /// Records by address, by history and by folder name.
+    keys: BTreeMap<String, Vec<usize>>,
+    roots: BTreeMap<String, Vec<usize>>,
+    names: BTreeMap<String, Vec<usize>>,
+    /// Records with a statement about each other.
+    stated: Vec<BTreeSet<usize>>,
+    compared: Cell<usize>,
+}
+
+impl<'a> ProjectIndex<'a> {
+    /// Read every project of `records`.
+    #[must_use]
+    pub fn new(records: impl IntoIterator<Item = &'a CollectionRecord>) -> Self {
+        let records = records
+            .into_iter()
+            .filter(|record| is_project(record))
+            .collect::<Vec<_>>();
+        let links = records
+            .iter()
+            .map(|record| ProjectLinks::of(record))
+            .collect::<Vec<_>>();
+        let places = records
+            .iter()
+            .enumerate()
+            .map(|(at, record)| (record.collection_id.as_str(), at))
+            .collect::<BTreeMap<_, _>>();
+        let mut stated = vec![BTreeSet::new(); records.len()];
+        let (mut keys, mut roots, mut names) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        for (at, known) in links.iter().enumerate() {
+            for other in known.answers.keys() {
+                if let Some(other) = places.get(other.as_str()).filter(|other| **other != at) {
+                    stated[at].insert(*other);
+                    stated[*other].insert(at);
+                }
+            }
+            for evidence in known.members.values() {
+                for (marks, list) in [
+                    (&evidence.keys, &mut keys),
+                    (&evidence.roots, &mut roots),
+                    (&evidence.name.iter().cloned().collect(), &mut names),
+                ] {
+                    for mark in marks {
+                        let list: &mut Vec<usize> = list.entry(mark.clone()).or_default();
+                        if list.last() != Some(&at) {
+                            list.push(at);
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            records,
+            links,
+            places,
+            keys,
+            roots,
+            names,
+            stated,
+            compared: Cell::new(0),
+        }
+    }
+
+    /// The place of a collection in this index.
+    #[must_use]
+    pub fn find(&self, id: &str) -> Option<usize> {
+        self.places.get(id).copied()
+    }
+
+    /// Every place, in the order of the registry.
+    pub fn places(&self) -> std::ops::Range<usize> {
+        0..self.records.len()
+    }
+
+    /// The record at a place.
+    #[must_use]
+    pub fn record(&self, at: usize) -> &'a CollectionRecord {
+        self.records[at]
+    }
+
+    /// The marks of the record at a place.
+    #[must_use]
+    pub fn links(&self, at: usize) -> &ProjectLinks {
+        &self.links[at]
+    }
+
+    /// How many pairs were compared, for tests: time is no measure on a busy computer.
+    #[must_use]
+    pub fn compared(&self) -> usize {
+        self.compared.get()
+    }
+
+    /// The latest statement about two collections, from either record.
+    fn said(&self, left: usize, right: usize) -> Option<(u32, ProjectAnswer)> {
+        let about = |one: usize, other: usize| {
+            let id = &self.records[other].collection_id;
+            self.links[one].answers.get(id).copied()
+        };
+        self.compared.set(self.compared.get() + 1);
+        about(left, right).max(about(right, left))
+    }
+
+    /// Compare two different collections.
+    #[must_use]
+    pub fn relation(&self, left: usize, right: usize) -> ProjectRelation {
+        if self.records[left].kind != self.records[right].kind {
+            return ProjectRelation::Different;
+        }
+        match self.said(left, right) {
+            Some((_, ProjectAnswer::Same)) => return ProjectRelation::Same,
+            Some((_, ProjectAnswer::Ask)) => return ProjectRelation::Unsure,
+            Some((_, ProjectAnswer::Different)) => return ProjectRelation::Different,
+            None => {}
+        }
+        let pairs = || {
+            let theirs = &self.links[right].members;
+            self.links[left]
+                .members
+                .values()
+                .flat_map(move |mine| theirs.values().map(move |other| (mine, other)))
+        };
+        if pairs().any(|(mine, other)| mine.shares_key(other)) {
+            return ProjectRelation::Same;
+        }
+        let close = pairs().any(|(mine, other)| {
+            let one_without_history = mine.roots.is_empty() || other.roots.is_empty();
+            let same_name = mine.name.is_some() && mine.name == other.name;
+            !mine.roots.is_disjoint(&other.roots) || (one_without_history && same_name)
+        });
+        if close {
+            ProjectRelation::Unsure
+        } else {
+            ProjectRelation::Different
+        }
+    }
+
+    /// Whether something was said about two collections that keeps them apart, at least for now.
+    fn kept_apart(&self, left: usize, right: usize) -> bool {
+        let said = self.said(left, right);
+        said.is_some_and(|(_, answer)| answer != ProjectAnswer::Same)
+    }
+
+    /// Whether the latest statement calls two collections different projects.
+    #[must_use]
+    pub fn refused(&self, left: usize, right: usize) -> bool {
+        matches!(self.said(left, right), Some((_, ProjectAnswer::Different)))
+    }
+
+    fn sharing<'b>(
+        &'b self,
+        at: usize,
+        list: &'b BTreeMap<String, Vec<usize>>,
+        marks: fn(&ProjectEvidence) -> Vec<&String>,
+    ) -> impl Iterator<Item = usize> + 'b {
+        self.links[at]
+            .members
+            .values()
+            .flat_map(marks)
+            .filter_map(|mark| list.get(mark))
+            .flatten()
+            .copied()
+            .filter(move |other| *other != at)
+    }
+
+    /// Records that could be certainly the same project as the one at `at`.
+    fn close(&self, at: usize) -> BTreeSet<usize> {
+        self.sharing(at, &self.keys, |evidence| evidence.keys.iter().collect())
+            .chain(self.stated[at].iter().copied())
+            .collect()
+    }
+
+    /// Every record that has anything in common with the one at `at`. All others are different
+    /// projects.
+    #[must_use]
+    pub fn related(&self, at: usize) -> BTreeSet<usize> {
+        let mut found = self.close(at);
+        found.extend(self.sharing(at, &self.roots, |evidence| evidence.roots.iter().collect()));
+        found.extend(self.sharing(at, &self.names, |evidence| evidence.name.iter().collect()));
+        found
+    }
+
+    /// Collections that statements call one project. None of them is kept apart from another one.
+    fn stated_group(&self, start: usize, allowed: &dyn Fn(usize) -> bool) -> Vec<usize> {
+        let mut group = vec![start];
+        let mut next = 0;
+        while next < group.len() {
+            let from = group[next];
+            next += 1;
+            for other in &self.stated[from] {
+                if allowed(*other)
+                    && matches!(self.said(from, *other), Some((_, ProjectAnswer::Same)))
+                    && group
+                        .iter()
+                        .all(|one| one != other && !self.kept_apart(*one, *other))
+                {
+                    group.push(*other);
+                }
+            }
+        }
+        group
+    }
+
+    /// Every collection that is certainly the same project as `start`, itself included. Only
+    /// those that are `allowed` take part.
+    ///
+    /// Statements come first. Equal evidence connects two of these groups only when it fits no
+    /// other group that is kept apart from one of them: then one repository belongs to two
+    /// projects, and only the user can tell which one is meant. Every computer finds the same
+    /// groups.
+    #[must_use]
+    pub fn same_project(&self, start: usize, allowed: &dyn Fn(usize) -> bool) -> Vec<usize> {
+        // Nothing outside of these can connect with `start`, not even over others.
+        let mut reach = BTreeSet::from([start]);
+        let mut next = vec![start];
+        while let Some(at) = next.pop() {
+            for other in self.close(at) {
+                if allowed(other) && reach.insert(other) {
+                    next.push(other);
+                }
+            }
+        }
+        let mut groups = vec![self.stated_group(start, allowed)];
+        for at in &reach {
+            if !groups.iter().flatten().any(|known| known == at) {
+                let free = |one: usize| {
+                    allowed(one) && !groups.iter().flatten().any(|known| *known == one)
+                };
+                groups.push(self.stated_group(*at, &free));
+            }
+        }
+        let any = |one: usize, other: usize, test: &dyn Fn(usize, usize) -> bool| {
+            let pairs = |left: &usize| groups[other].iter().any(|right| test(*left, *right));
+            groups[one].iter().any(pairs)
+        };
+        let count = groups.len();
+        let mut apart = vec![vec![false; count]; count];
+        let mut close = vec![vec![false; count]; count];
+        for one in 0..count {
+            for other in one + 1..count {
+                let kept_apart = any(one, other, &|left, right| self.kept_apart(left, right));
+                let same = !kept_apart
+                    && any(one, other, &|left, right| {
+                        self.relation(left, right) == ProjectRelation::Same
+                    });
+                (apart[one][other], apart[other][one]) = (kept_apart, kept_apart);
+                (close[one][other], close[other][one]) = (same, same);
+            }
+        }
+        let connects = |one: usize, other: usize| {
+            close[one][other]
+                && (0..count).all(|third| {
+                    !(close[one][third] && apart[third][other]
+                        || close[other][third] && apart[third][one])
+                })
+        };
+        let mut found = vec![0];
+        let mut next = 0;
+        while next < found.len() {
+            let from = found[next];
+            next += 1;
+            for other in 0..count {
+                if !found.contains(&other) && connects(from, other) {
+                    found.push(other);
+                }
+            }
+        }
+        let contradiction = found
+            .iter()
+            .any(|one| found.iter().any(|other| apart[*one][*other]));
+        if contradiction {
+            found.truncate(1);
+        }
+        found
+            .into_iter()
+            .flat_map(|at| groups[at].clone())
+            .collect()
     }
 }
 
@@ -374,157 +723,11 @@ pub fn state(registry: &mut CollectionRegistry, own: &str, other: &str, answer: 
     }
 }
 
-/// Compare two different collections.
-#[must_use]
-pub fn relation(left: &CollectionRecord, right: &CollectionRecord) -> ProjectRelation {
-    if left.kind != right.kind {
-        return ProjectRelation::Different;
-    }
-    match stated(left, right) {
-        Some((_, ProjectAnswer::Same)) => return ProjectRelation::Same,
-        Some((_, ProjectAnswer::Ask)) => return ProjectRelation::Unsure,
-        Some((_, ProjectAnswer::Different)) => return ProjectRelation::Different,
-        None => {}
-    }
-    let (a, b) = (ProjectLinks::of(left), ProjectLinks::of(right));
-    // Only what a computer said in this cloud is proof.
-    if a.members.values().any(|mine| b.has_key(&mine.keys)) {
-        return ProjectRelation::Same;
-    }
-    let mut pairs = a
-        .everyone()
-        .flat_map(|(_, mine)| b.everyone().map(move |(_, other)| (mine, other)));
-    let close = pairs.any(|(mine, other)| {
-        let one_without_history = mine.roots.is_empty() || other.roots.is_empty();
-        let same_name = mine.name.is_some() && mine.name == other.name;
-        mine.shares_key(other)
-            || !mine.roots.is_disjoint(&other.roots)
-            || (one_without_history && same_name)
-    });
-    if close {
-        ProjectRelation::Unsure
-    } else {
-        ProjectRelation::Different
-    }
-}
-
-/// Whether something was said about two collections that keeps them apart, at least for now.
-#[must_use]
-pub fn kept_apart(left: &CollectionRecord, right: &CollectionRecord) -> bool {
-    stated(left, right).is_some_and(|(_, answer)| answer != ProjectAnswer::Same)
-}
-
-/// Whether the latest statement calls two collections different projects.
-#[must_use]
-pub fn refused(left: &CollectionRecord, right: &CollectionRecord) -> bool {
-    matches!(stated(left, right), Some((_, ProjectAnswer::Different)))
-}
-
-/// Collections that statements call one project. None of them is kept apart from another one.
-fn stated_group<'a>(
-    records: &[&'a CollectionRecord],
-    start: &'a CollectionRecord,
-) -> Vec<&'a CollectionRecord> {
-    let mut group = vec![start];
-    let mut next = 0;
-    while next < group.len() {
-        let from = group[next];
-        next += 1;
-        for record in records {
-            if matches!(stated(from, record), Some((_, ProjectAnswer::Same)))
-                && group.iter().all(|one| {
-                    one.collection_id != record.collection_id && !kept_apart(one, record)
-                })
-            {
-                group.push(record);
-            }
-        }
-    }
-    group
-}
-
-/// Every collection that is certainly the same project as `start`, itself included.
-///
-/// Statements come first. Equal evidence connects two of these groups only when it fits no other
-/// group that is kept apart from one of them: then one repository belongs to two projects, and
-/// only the user can tell which one is meant. Every computer finds the same groups.
-#[must_use]
-pub fn same_project<'a>(
-    records: &[&'a CollectionRecord],
-    start: &'a CollectionRecord,
-) -> Vec<&'a CollectionRecord> {
-    let mut groups = vec![stated_group(records, start)];
-    for record in records {
-        let known = |group: &Vec<&CollectionRecord>| {
-            group
-                .iter()
-                .any(|one| one.collection_id == record.collection_id)
-        };
-        if !groups.iter().any(known) {
-            let left = records
-                .iter()
-                .copied()
-                .filter(|one| {
-                    !groups
-                        .iter()
-                        .flatten()
-                        .any(|known: &&CollectionRecord| known.collection_id == one.collection_id)
-                })
-                .collect::<Vec<_>>();
-            groups.push(stated_group(&left, record));
-        }
-    }
-    let any =
-        |one: usize, other: usize, test: &dyn Fn(&CollectionRecord, &CollectionRecord) -> bool| {
-            groups[one]
-                .iter()
-                .any(|left| groups[other].iter().any(|right| test(left, right)))
-        };
-    let count = groups.len();
-    let mut apart = vec![vec![false; count]; count];
-    let mut close = vec![vec![false; count]; count];
-    for one in 0..count {
-        for other in (0..count).filter(|other| *other != one) {
-            apart[one][other] = any(one, other, &kept_apart);
-            close[one][other] = !apart[one][other]
-                && any(one, other, &|left, right| {
-                    relation(left, right) == ProjectRelation::Same
-                });
-        }
-    }
-    let connects = |one: usize, other: usize| {
-        close[one][other]
-            && (0..count).all(|third| {
-                !(close[one][third] && apart[third][other]
-                    || close[other][third] && apart[third][one])
-            })
-    };
-    let mut found = vec![0];
-    let mut next = 0;
-    while next < found.len() {
-        let from = found[next];
-        next += 1;
-        for other in 0..count {
-            if !found.contains(&other) && connects(from, other) {
-                found.push(other);
-            }
-        }
-    }
-    let contradiction = found
-        .iter()
-        .any(|one| found.iter().any(|other| apart[*one][*other]));
-    if contradiction {
-        found.truncate(1);
-    }
-    found
-        .into_iter()
-        .flat_map(|at| groups[at].clone())
-        .collect()
-}
-
 /// What one computer knows about its own project folders during a comparison with one cloud.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CloudProjects {
+    /// The cloud that is compared, as in [`ProjectLinks::cloud`].
+    pub cloud: String,
     /// This computer in the collection records. Empty: write nothing about it.
     pub member: String,
     /// Names this computer had in earlier connections.
@@ -553,11 +756,9 @@ impl CloudProjects {
     }
 
     pub(crate) fn mine(&self, links: &ProjectLinks) -> Option<ProjectEvidence> {
-        let find = |list: &BTreeMap<String, ProjectEvidence>| {
-            let earlier = || self.earlier.iter().find_map(|name| list.get(name));
-            list.get(&self.member).or_else(earlier).cloned()
-        };
-        find(&links.members).or_else(|| find(&links.carried))
+        let own = links.members.get(&self.member);
+        let earlier = || self.earlier.iter().find_map(|name| links.members.get(name));
+        own.or_else(earlier).cloned()
     }
 
     /// What identified the folder here when this record was written.
@@ -573,11 +774,11 @@ impl CloudProjects {
         own.map(|(_, number)| *number).max().unwrap_or(0)
     }
 
-    /// The other computers with a folder of this project, also those of another cloud.
+    /// The other computers with a folder of this project.
     #[must_use]
     pub fn others<'a>(&self, links: &'a ProjectLinks) -> Vec<&'a ProjectEvidence> {
-        links
-            .everyone()
+        let members = links.members.iter();
+        members
             .filter(|(member, _)| !self.is_me(member))
             .map(|(_, evidence)| evidence)
             .collect()
@@ -589,35 +790,12 @@ impl CloudProjects {
             return;
         }
         let before = self.mine(links);
-        let told_here = links.members.keys().any(|member| self.is_me(member));
         links.members.retain(|member, _| !self.is_me(member));
-        links.carried.retain(|member, _| !self.is_me(member));
-        if !belongs {
-            return;
-        }
-        let member = self.member.clone();
-        match (self.evidence.get(id), before) {
-            // The folder cannot be read now, so this cloud hears nothing new about it.
-            (None, Some(before)) if !told_here => links.carried.insert(member, before),
-            (now, before) => {
-                let now = now.cloned().or(before);
-                links.members.insert(member, now.unwrap_or_default())
-            }
-        };
-    }
-
-    /// The cloud does not have this project yet. What the other computers said in an earlier
-    /// cloud goes along, but only they can say it here.
-    pub(crate) fn carry(&self, id: &str, links: &mut ProjectLinks) {
-        for (member, evidence) in std::mem::take(&mut links.members) {
-            // A folder here that cannot be read now has nothing new to say either.
-            let told_here = self.is_me(&member) && self.evidence.contains_key(id);
-            let list = if told_here {
-                &mut links.members
-            } else {
-                &mut links.carried
-            };
-            list.insert(member, evidence);
+        if belongs {
+            let now = self.evidence.get(id).cloned().or(before);
+            links
+                .members
+                .insert(self.member.clone(), now.unwrap_or_default());
         }
     }
 
@@ -634,10 +812,6 @@ impl CloudProjects {
     ) -> bool {
         let mine = self.mine(cloud);
         let others = self.others(cloud);
-        let proven = |now: &ProjectEvidence| {
-            let mut told_here = cloud.members.iter();
-            told_here.any(|(member, other)| !self.is_me(member) && other.shares_key(now))
-        };
         let Some(now) = self.evidence.get(id) else {
             // The folder cannot be read now, so nothing new can be concluded.
             return mine.is_none() && (apart || !agreed);
@@ -654,10 +828,14 @@ impl CloudProjects {
             Some(mine) => {
                 // Another computer with a copy of this user folder writes under the same name.
                 let foreign = last.is_some_and(|last| *last != mine) && mine != *now;
-                foreign || !(mine.still(now, &others) || proven(now))
+                foreign
+                    || !(mine.still(now, &others)
+                        || others.iter().any(|other| other.shares_key(now)))
             }
+            // Another computer can have brought what it knew in an earlier cloud, and another
+            // folder can have the same path. Nobody says so here, so only the user can.
             None if others.is_empty() => apart || !agreed,
-            None => !proven(now),
+            None => !others.iter().any(|other| other.shares_key(now)),
         }
     }
 }
@@ -700,7 +878,6 @@ pub(crate) fn overtaken(
 pub(crate) fn learn(record: &mut CollectionRecord, cloud: &ProjectLinks) {
     let mut links = ProjectLinks::of(record);
     links.members.clone_from(&cloud.members);
-    links.carried.clone_from(&cloud.carried);
     links.unknown.clone_from(&cloud.unknown);
     links.hear_all(cloud);
     links.write(record);
@@ -708,44 +885,10 @@ pub(crate) fn learn(record: &mut CollectionRecord, cloud: &ProjectLinks) {
 
 /// Whether a copy of another computer's project here is the project the cloud has.
 pub(crate) fn familiar(record: &CollectionRecord, cloud: &ProjectLinks) -> bool {
-    let known = ProjectLinks::of(record);
-    let same_folder = cloud.everyone().any(|(member, evidence)| {
-        known
-            .everyone()
-            .any(|(name, one)| (name, one) == (member, evidence) || one.shares_key(evidence))
-    });
-    // A project that moved has no folder any more, but both know where it went.
-    same_folder
-        || known.answers.iter().any(|(other, said)| {
-            said.1 == ProjectAnswer::Same && cloud.answers.get(other) == Some(said)
-        })
-}
-
-/// The cloud uses the name `id` for a project that nothing connects with the one known here under
-/// it. What called that one the same as others was not about the project of the cloud.
-/// `empty`: neither a folder nor knowledge here is left under the name.
-pub(crate) fn forget_sameness(registry: &mut CollectionRegistry, id: &str, empty: bool) {
-    for record in &mut registry.collections {
-        let mut links = ProjectLinks::of(record);
-        if record.collection_id == id {
-            if !empty {
-                continue;
-            }
-            links = ProjectLinks {
-                elsewhere: true,
-                ..ProjectLinks::default()
-            };
-        } else {
-            let said = links.answers.get(id);
-            if said.is_some_and(|(_, answer)| *answer == ProjectAnswer::Same) {
-                links.answers.remove(id);
-            }
-            links.from = links.from.filter(|from| from != id);
-        }
-        if links != ProjectLinks::of(record) {
-            links.write(record);
-        }
-    }
+    let known = ProjectLinks::of(record).members;
+    cloud.members.iter().any(|(member, evidence)| {
+        known.get(member) == Some(evidence) || known.values().any(|one| one.shares_key(evidence))
+    })
 }
 
 /// The aliases of a cloud record together with what is known here.
@@ -770,13 +913,16 @@ pub(crate) fn joined_aliases(
     aliases
 }
 
-/// Aliases of a record that arrived from another computer.
-pub(crate) fn arrived(aliases: Vec<String>) -> Vec<String> {
+/// Aliases of a record that arrived from another computer over `cloud`.
+pub(crate) fn arrived(aliases: Vec<String>, cloud: &str) -> Vec<String> {
     let mut aliases = aliases
         .into_iter()
         .filter(|alias| may_travel(alias))
         .collect::<Vec<_>>();
     aliases.push(ELSEWHERE.to_owned());
+    if !cloud.is_empty() {
+        aliases.push(format!("{CLOUD}{cloud}"));
+    }
     aliases
 }
 
@@ -793,18 +939,12 @@ fn folder_mark(folder: &str) -> String {
 /// The way of a project that moved: the collections after `id`, up to that of a folder here.
 /// Empty when it did not move or nobody here uses it.
 pub(crate) fn goes_on_in(registry: &CollectionRegistry, id: &str) -> Vec<String> {
-    let used = |record: &CollectionRecord| {
-        let links = ProjectLinks::of(record);
-        links.here && !links.moved
-    };
-    let all = registry.collections.iter().collect::<Vec<_>>();
-    let Some(start) = all.iter().copied().find(|one| one.collection_id == id) else {
+    let index = ProjectIndex::new(&registry.collections);
+    let used = |at: usize| index.links(at).here && !index.links(at).moved;
+    let Some(start) = index.find(id).filter(|start| !used(*start)) else {
         return Vec::new();
     };
-    if used(start) {
-        return Vec::new();
-    }
-    let group = stated_group(&all, start);
+    let group = index.stated_group(start, &|_| true);
     let mut ways = vec![(start, Vec::new())];
     let mut next = 0;
     while next < ways.len() {
@@ -813,15 +953,13 @@ pub(crate) fn goes_on_in(registry: &CollectionRegistry, id: &str) -> Vec<String>
         if used(from) {
             return way;
         }
-        for record in &group {
-            if matches!(stated(from, record), Some((_, ProjectAnswer::Same)))
-                && ways
-                    .iter()
-                    .all(|(one, _)| one.collection_id != record.collection_id)
+        for at in &group {
+            if matches!(index.said(from, *at), Some((_, ProjectAnswer::Same)))
+                && ways.iter().all(|(one, _)| one != at)
             {
                 let mut way = way.clone();
-                way.push(record.collection_id.clone());
-                ways.push((*record, way));
+                way.push(index.record(*at).collection_id.clone());
+                ways.push((*at, way));
             }
         }
     }
@@ -1141,13 +1279,13 @@ impl RagStore {
         if old.here {
             // What the other computers say is about their project, not about what moves.
             old.members.clear();
-            old.carried.clear();
             old.answers.clear();
         }
         let to = change.own_place(from, None)?;
         change.set(&to, &old)?;
         let gone = ProjectLinks {
             elsewhere: true,
+            cloud: old.cloud.clone(),
             ..ProjectLinks::default()
         };
         change.set(from, &gone)?;
@@ -1196,24 +1334,30 @@ impl RagStore {
     ) -> Result<BTreeMap<String, String>, WikiError> {
         let _lock = CapabilityKnowledgeLock::acquire(self.root())?;
         self.reject_dirty_mutation()?;
-        let Some(registry) = self.load_registry_optional()? else {
-            return Ok(BTreeMap::new());
-        };
-        let mut claims =
-            self.load_claims_for_collection(&registry, &BTreeSet::new(), Some(collection))?;
-        claims.sort_by(|left, right| left.claim_id.cmp(&right.claim_id));
-        let mut gone = BTreeMap::new();
-        for (at, claim) in claims.iter().enumerate() {
-            if let Some(first) = claims[..at].iter().find(|known| same_fact(known, claim)) {
-                gone.insert(claim.claim_id.clone(), first.claim_id.clone());
-            }
-        }
+        let gone = self.twin_claims(collection)?;
         if !gone.is_empty() {
             let writes = gone
                 .keys()
                 .map(|id| (PathBuf::from(claim_locator(collection, id)), Vec::new()))
                 .collect();
             self.commit_canonical_writes_locked(writes)?;
+        }
+        Ok(gone)
+    }
+
+    /// What [`Self::merge_twin_claims`] would do.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unreadable registry or claim.
+    pub fn twin_claims(&self, collection: &str) -> Result<BTreeMap<String, String>, WikiError> {
+        let mut claims = self.load_collection_claims(collection)?;
+        claims.sort_by(|left, right| left.claim_id.cmp(&right.claim_id));
+        let mut gone = BTreeMap::new();
+        for (at, claim) in claims.iter().enumerate() {
+            if let Some(first) = claims[..at].iter().find(|known| same_fact(known, claim)) {
+                gone.insert(claim.claim_id.clone(), first.claim_id.clone());
+            }
         }
         Ok(gone)
     }
@@ -1498,6 +1642,8 @@ impl Relocation {
             new_links.elsewhere = false;
         }
         new_links.moved = false;
+        // The place can be new; what is said about it from now on is about the same cloud.
+        new_links.cloud = new_links.cloud.or_else(|| old_links.cloud.clone());
         if let Some(folder) = &folder {
             new_links.folder = Some(folder_mark(folder));
         }

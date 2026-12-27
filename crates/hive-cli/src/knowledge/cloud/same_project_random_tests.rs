@@ -5,9 +5,11 @@
 //! `HIVE_RANDOM_SEEDS=100` tries that many orders per test, `HIVE_RANDOM_FIRST=7` starts at one.
 
 use super::super::super::project_identity::evidence;
-use super::super::{choices, Computer};
-use super::{copy, git, repository};
+use super::super::{choices, Computer, END};
+use super::change::same_path;
+use super::{age, copy, git, repository};
 use crate::knowledge::KnowledgeResult;
+use hive_wiki::collection::CollectionRecord;
 use hive_wiki::shared::canonical_root;
 use hive_wiki::store::RagStore;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,11 +47,26 @@ struct Folder {
     told: BTreeSet<String>,
     /// Hive still knows it.
     listed: bool,
+    /// What Hive called it first, which follows from its path.
+    first: CollectionRecord,
+}
+
+/// How far a sync gets.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Reach {
+    End,
+    /// The internet ends at one of the calls that send.
+    Cut,
+    /// Hive ends after the files were written, before it noted anything about them. An older Hive
+    /// that syncs once in the same user folder leaves the same.
+    Files,
 }
 
 /// These became different projects: a user said so, or nothing proves the opposite any more.
 struct Cut {
     said: bool,
+    /// The cloud where that happened. It says nothing about another one.
+    cloud: usize,
     step: usize,
     one: usize,
     others: Vec<usize>,
@@ -64,6 +81,11 @@ struct World {
     /// Folders that may know each other's facts.
     linked: Vec<BTreeSet<usize>>,
     cuts: Vec<Cut>,
+    /// Folders that a cloud was given proof or an answer for, by cloud.
+    proven: BTreeSet<(usize, usize, usize)>,
+    /// Folders whose project had a name in a cloud, by cloud and name. An answer about the name
+    /// means their project, also after it went on under another name.
+    named: BTreeSet<(usize, String, usize)>,
     saved: BTreeMap<usize, (tempfile::TempDir, usize)>,
     step: usize,
     log: String,
@@ -114,6 +136,8 @@ impl World {
             folders: Vec::new(),
             linked: Vec::new(),
             cuts: Vec::new(),
+            proven: BTreeSet::new(),
+            named: BTreeSet::new(),
             saved: BTreeMap::new(),
             step: 0,
             log: String::new(),
@@ -142,6 +166,22 @@ impl World {
         }
     }
 
+    /// Whether proof or answers in this cloud connect two folders, also over others.
+    fn connected(&self, cloud: usize, one: usize, other: usize) -> bool {
+        let mut found = BTreeSet::from([one]);
+        loop {
+            let near = self.proven.iter().filter(|(place, left, right)| {
+                *place == cloud && found.contains(left) != found.contains(right)
+            });
+            let near = near.flat_map(|(_, left, right)| [*left, *right]);
+            let near = near.collect::<Vec<_>>();
+            if near.is_empty() {
+                return found.contains(&other);
+            }
+            found.extend(near);
+        }
+    }
+
     fn pick(&mut self) -> Option<usize> {
         let listed: Vec<_> = (0..self.folders.len())
             .filter(|at| self.folders[*at].listed)
@@ -151,7 +191,9 @@ impl World {
 
     fn add(&mut self, computer: usize, path: PathBuf) -> usize {
         self.computers[computer].set_up(&path);
+        let first = self.computers[computer].collection(&path).unwrap();
         self.folders.push(Folder {
+            first,
             computer,
             path,
             facts: Vec::new(),
@@ -204,7 +246,37 @@ impl World {
         let path = canonical_root(&path).unwrap();
         let folder = self.add(computer, path);
         self.say(&format!("folder {folder} on {computer} ({name}): {text}"));
+        if self.dice.roll(4) == 0 {
+            self.take_same_path(folder);
+        }
         self.note(folder);
+    }
+
+    /// The folder has the path of a folder on another computer, so Hive gives both one name.
+    fn take_same_path(&mut self, folder: usize) {
+        let computer = self.folders[folder].computer;
+        let known: BTreeSet<_> = self.computers[computer]
+            .registry()
+            .into_iter()
+            .map(|record| record.collection_id)
+            .collect();
+        let others: Vec<_> = (0..self.folders.len())
+            .filter(|at| self.folders[*at].computer != computer)
+            // Hive takes another name when it already knows this one.
+            .filter(|at| !known.contains(&self.folders[*at].first.collection_id))
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        let other = others[self.dice.roll(others.len())];
+        let first = self.folders[other].first.clone();
+        same_path(
+            &self.computers[computer],
+            &self.folders[folder].path,
+            &first,
+        );
+        self.folders[folder].first = first;
+        self.say(&format!("folder {folder} has the same path as {other}"));
     }
 
     fn note(&mut self, folder: usize) {
@@ -245,6 +317,10 @@ impl World {
     }
 
     fn sync(&mut self, computer: usize) -> usize {
+        self.sync_until(computer, Reach::End)
+    }
+
+    fn sync_until(&mut self, computer: usize, reach: Reach) -> usize {
         let cloud = self.clouds[computer];
         let here: Vec<_> = (0..self.folders.len())
             .filter(|at| self.folders[*at].computer == computer && self.folders[*at].listed)
@@ -252,14 +328,26 @@ impl World {
         for folder in here {
             let keys = self.keys(folder);
             for other in 0..self.folders.len() {
-                if !self.folders[other].synced[cloud].is_disjoint(&keys) {
+                if other != folder && !self.folders[other].synced[cloud].is_disjoint(&keys) {
                     self.link(folder, other);
+                    self.proven.insert((cloud, folder, other));
                 }
             }
             self.note_change(folder, cloud, &keys);
-            self.folders[folder].told.clone_from(&keys);
-            self.folders[folder].synced[cloud] = keys;
+            let one = &mut self.folders[folder];
+            one.told.clone_from(&keys);
+            if reach == Reach::End {
+                one.synced[cloud] = keys;
+            } else {
+                // Perhaps the cloud did not hear it.
+                one.synced[cloud].extend(keys);
+            }
         }
+        self.pause_cuts(computer);
+        if reach != Reach::End {
+            return self.end_early(computer, reach);
+        }
+        let before = self.names_on(computer);
         let mut result = self.computers[computer].run("sync");
         for _ in 0..3 {
             match result.code {
@@ -281,8 +369,107 @@ impl World {
             result.code
         ));
         assert_eq!(result.exit_code, 0, "{}\n{}", result.message, self.log);
+        self.note_names(computer, &before);
         self.check();
         usize::try_from(sent).unwrap()
+    }
+
+    fn names_on(&self, computer: usize) -> Vec<(usize, String)> {
+        let here = (0..self.folders.len()).filter(|at| self.folders[*at].computer == computer);
+        here.filter_map(|at| Some((at, self.collection(at)?)))
+            .collect()
+    }
+
+    /// The cloud names this computer in the project of a folder, or the folder just went on from
+    /// one name to another one.
+    fn note_names(&mut self, computer: usize, before: &[(usize, String)]) {
+        let cloud = self.clouds[computer];
+        let one = &self.computers[computer];
+        let member = one.records().projects().member;
+        let database = one
+            .world
+            .database(crate::knowledge::cloud::cost::CloudProvider::Neon);
+        let after = self.names_on(computer);
+        let mut named = Vec::new();
+        for (folder, name) in &after {
+            let path = format!(".hive/portable/collections/{name}/collection.json");
+            let database = database.borrow();
+            let text = database.items.get(&path).map(|item| item.content.as_str());
+            if text.is_some_and(|text| text.contains(&format!("zz-hive-at-{member}"))) {
+                named.push((cloud, name.clone(), *folder));
+            }
+        }
+        for (folder, old) in before {
+            if after.iter().any(|(at, name)| at == folder && name != old) {
+                named.push((cloud, old.clone(), *folder));
+            }
+        }
+        self.named.extend(named);
+    }
+
+    /// Another cloud knows nothing of a cut. What is proven there can be shared as long as the
+    /// computer uses it.
+    fn pause_cuts(&mut self, computer: usize) {
+        let cloud = self.clouds[computer];
+        let paused: Vec<_> = (0..self.cuts.len())
+            .filter(|at| {
+                let cut = &self.cuts[*at];
+                let mut folders = cut.others.iter().chain([&cut.one]);
+                cut.cloud != cloud
+                    && folders.any(|at| self.folders[*at].computer == computer)
+                    && cut
+                        .others
+                        .iter()
+                        .any(|other| self.connected(cloud, cut.one, *other))
+            })
+            .collect();
+        for at in paused {
+            self.cuts[at].step = self.step;
+        }
+    }
+
+    fn end_early(&mut self, computer: usize, reach: Reach) -> usize {
+        let folder = self.computers[computer]
+            .root
+            .path()
+            .join(".hive/runtime/cloud");
+        let notes = ["state.json", "projects.json"].map(|name| folder.join(name));
+        let before = notes.clone().map(|file| fs::read(file).ok());
+        let calls = if reach == Reach::Cut {
+            self.dice.roll(3)
+        } else {
+            0
+        };
+        let arrives = reach == Reach::Cut && self.dice.roll(2) == 0;
+        END.set(Some((calls, arrives)));
+        let result = self.computers[computer].run("sync");
+        END.set(None);
+        if reach == Reach::Files {
+            for (file, bytes) in notes.iter().zip(before) {
+                match bytes {
+                    Some(bytes) => fs::write(file, bytes).unwrap(),
+                    None => drop(fs::remove_file(file)),
+                }
+            }
+        }
+        let how = if reach == Reach::Files {
+            "after the files".to_owned()
+        } else {
+            format!("at call {calls}, arrived: {arrives}")
+        };
+        self.say(&format!(
+            "computer {computer} syncs and ends {how}: {}",
+            result.code
+        ));
+        self.check();
+        0
+    }
+
+    /// The computer comes from an older Hive: nothing here tells about connections or origins.
+    fn grow_old(&mut self, computer: usize) {
+        self.sync(computer);
+        age(&self.computers[computer]);
+        self.say(&format!("computer {computer} comes from an older Hive"));
     }
 
     /// A folder with another address shares nothing new until the address or an answer proves it.
@@ -290,8 +477,9 @@ impl World {
         let proven = |other: &Folder| !other.synced[cloud].is_disjoint(keys);
         for other in 0..self.folders.len() {
             if other != folder && proven(&self.folders[other]) {
-                self.cuts
-                    .retain(|cut| cut.said || (cut.one != folder && cut.one != other));
+                self.cuts.retain(|cut| {
+                    cut.said || cut.cloud != cloud || (cut.one != folder && cut.one != other)
+                });
             }
         }
         let before = &self.folders[folder].told;
@@ -301,11 +489,20 @@ impl World {
         if before.is_empty() || !before.is_disjoint(keys) {
             return;
         }
+        // What connected it before counts nowhere any more.
+        let here = |other: &Folder| proven(other).then_some(cloud);
+        let kept = |(place, one, other): &(usize, usize, usize)| {
+            (*one != folder && *other != folder)
+                || here(&self.folders[one + other - folder]) == Some(*place)
+        };
+        let kept = self.proven.iter().filter(|edge| kept(edge)).copied();
+        self.proven = kept.collect();
         let mut others = self.members(&collection);
         others.retain(|other| *other != folder);
         if !others.is_empty() && !others.iter().any(|other| proven(&self.folders[*other])) {
             self.cuts.push(Cut {
                 said: false,
+                cloud,
                 step: self.step,
                 one: folder,
                 others,
@@ -372,9 +569,14 @@ impl World {
             self.cuts
                 .retain(|cut| !meant(&cut.one) && !cut.others.iter().any(meant));
             // Everyone who ever had facts in that collection is meant.
+            let cloud = self.clouds[computer];
             for at in 0..self.folders.len() {
-                if self.known(&other, at) || others.contains(&at) {
+                let near = self.clouds[self.folders[at].computer] == cloud;
+                let named = self.named.contains(&(cloud, other.clone(), at));
+                let meant = named || self.known(cloud, &other, at) || near && others.contains(&at);
+                if at != mine && meant {
                     self.link(mine, at);
+                    self.proven.insert((cloud, mine, at));
                 }
             }
         } else {
@@ -383,14 +585,16 @@ impl World {
         true
     }
 
-    /// Whether the collection holds a fact of this folder on any computer or in a cloud.
-    fn known(&self, collection: &str, folder: usize) -> bool {
+    /// Whether the collection holds a fact of this folder in a cloud or on a computer that uses it.
+    fn known(&self, cloud: usize, collection: &str, folder: usize) -> bool {
         let words: Vec<_> = self.folders[folder]
             .facts
             .iter()
             .map(|(word, _)| word)
             .collect();
-        self.computers.iter().any(|computer| {
+        let users = self.computers.iter().zip(&self.clouds);
+        let mut users = users.filter(|(_, uses)| **uses == cloud);
+        users.any(|(computer, _)| {
             let store = RagStore::open(computer.root.path()).unwrap();
             let claims = store.load_collection_claims(collection).unwrap_or_default();
             claims.iter().any(|claim| {
@@ -414,6 +618,7 @@ impl World {
         let others = others.into_iter().filter(|other| *other != one).collect();
         self.cuts.push(Cut {
             said: true,
+            cloud: self.clouds[self.folders[one].computer],
             step: self.step,
             one,
             others,
@@ -494,11 +699,14 @@ impl World {
     }
 
     fn connect(&mut self, computer: usize) {
+        let before = self.names_on(computer);
         let one = &mut self.computers[computer];
         let mut screen = one.join("neon");
         while one.records().connection().is_none() {
             screen = one.choose(&screen, 0);
         }
+        // Connecting already syncs once.
+        self.note_names(computer, &before);
         self.sync(computer);
     }
 
@@ -614,7 +822,7 @@ impl World {
             return self.new_folder();
         }
         self.report();
-        match self.dice.roll(40) {
+        match self.dice.roll(48) {
             0..=2 if self.folders.len() < 7 => self.new_folder(),
             3..=8 => {
                 if let Some(folder) = self.pick() {
@@ -646,6 +854,14 @@ impl World {
             23 => self.save(computer),
             24 => self.restore(computer),
             25 => self.set_up_again(computer),
+            40..=41 => self.change_cloud(computer),
+            42..=43 => {
+                self.sync_until(computer, Reach::Cut);
+            }
+            44..=45 => {
+                self.sync_until(computer, Reach::Files);
+            }
+            46 => self.grow_old(computer),
             _ => {
                 self.sync(computer);
             }

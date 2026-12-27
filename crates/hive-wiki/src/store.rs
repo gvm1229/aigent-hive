@@ -296,7 +296,9 @@ impl RagStore {
         &self.root
     }
 
-    pub(crate) fn root_path(&self) -> &Path {
+    /// The user root this store belongs to.
+    #[must_use]
+    pub fn root_path(&self) -> &Path {
         &self.root_path
     }
 }

@@ -38,6 +38,8 @@ pub enum CloudQuestionKind {
     ForgottenPage,
     /// A project here may be a project of another computer.
     SameProject,
+    /// A project of another computer has the name of one here, which proves nothing.
+    SameName,
 }
 
 /// An answer the user can give.
