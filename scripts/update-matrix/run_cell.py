@@ -14,7 +14,8 @@ candidate registry, runs the update path, and checks the result:
   command refreshes it once the host is usable again (upgrade contract U6)
 - only the 0.17.0 structure remains in the user root and in every registered project
 
-Real public binaries run here, so execution is refused outside a GitHub-hosted runner.
+Real public binaries run here, so execution is refused outside a GitHub-hosted runner or, with
+`--place local-vm`, a proven disposable macOS virtual machine (place.py).
 How to run and read results: docs/architecture/update-matrix.md.
 """
 
@@ -37,6 +38,7 @@ sys.path.insert(0, str(HERE))
 import agent_replay  # noqa: E402
 import identity  # noqa: E402
 import matrix  # noqa: E402
+import place  # noqa: E402
 import registry as local_registry  # noqa: E402
 import stale_state  # noqa: E402
 import structure  # noqa: E402
@@ -107,6 +109,12 @@ class Cell:
         self.tag = "latest" if args.registry == "verdaccio" else "test"
         self.registry_url = local_registry.URL if args.registry == "verdaccio" else PUBLIC
         self.candidate: dict = {}
+
+    def tool_versions(self) -> dict:
+        def version(*command):
+            return subprocess.run([str(self.node), *map(str, command), "--version"], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+        return {"node": version(), "npm": version(self.npm_js), "python": platform.python_version()}
 
     # ---- environment -------------------------------------------------------------------
     def environment(self, work: Path) -> dict:
@@ -624,6 +632,9 @@ def main(argv=None) -> int:
     parser.add_argument("--work", type=Path)
     parser.add_argument("--npm-cache", type=Path)
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--place", choices=place.KINDS, default=place.GITHUB,
+                        help="local-vm: a fresh clone started by local_vm.py; refused on every other machine")
+    parser.add_argument("--clone-nonce", help="one-time value of the clone (local-vm only)")
     parser.add_argument("--plan-only", action="store_true", help="print planned runs; run nothing")
     args = parser.parse_args(argv)
     if not (matrix.STABLE.match(args.product_version) and
@@ -633,18 +644,30 @@ def main(argv=None) -> int:
     if args.plan_only:
         print(json.dumps([run.id for run in runs], indent=2))
         return 0
-    if not (os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"):
-        parser.error("the update matrix runs real public binaries and needs a GitHub-hosted runner")
-    runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+    try:
+        if args.place == place.LOCAL_VM:
+            if args.os != "macos" or args.registry != "public-test":
+                parser.error("--place local-vm runs only macOS cells of the public-test registry")
+            where = place.require_local_vm({"nonce": args.clone_nonce, "os": args.os, "version": args.version,
+                                            "package_version": args.package_version})
+            os.environ["PATH"] = f"{place.TOOLS}:{place.SYSTEM_PATH}"
+            allowed, label = Path(place.VM_HOME, place.RUN_FOLDER).resolve(), "the run folder of the clone"
+        else:
+            where = place.require_github()
+            allowed, label = Path(os.environ["RUNNER_TEMP"]).resolve(), "RUNNER_TEMP"
+    except place.Refused as error:
+        parser.error(f"the update matrix runs real public binaries and needs a GitHub-hosted runner or a "
+                     f"disposable macOS virtual machine; {error}")
     for name in ("work", "npm_cache", "receipt"):
         value = getattr(args, name)
-        if value is None or not value.resolve().is_relative_to(runner_temp):
-            parser.error(f"--{name.replace('_', '-')} must be inside RUNNER_TEMP")
+        if value is None or not value.resolve().is_relative_to(allowed):
+            parser.error(f"--{name.replace('_', '-')} must be inside {label}")
     args.work = args.work.resolve()
     if args.work.exists():
         parser.error("--work must not exist yet")
     args.work.mkdir(parents=True)
     cell = Cell(args)
+    where.setdefault("tools", cell.tool_versions())
     records = []
     registry_context = None
     if args.registry == "verdaccio":
@@ -689,7 +712,7 @@ def main(argv=None) -> int:
             registry_context.__exit__(None, None, None)
     verdict = ("pass" if records and not problems and all(r["status"] in {"pass", "not-applicable"} for r in records)
                else "fail")
-    receipt = {"schema_version": 2, "scope": args.scope, "registry": args.registry, "os": args.os,
+    receipt = {"schema_version": 3, "place": where, "scope": args.scope, "registry": args.registry, "os": args.os,
                "platform_package": cell.platform_package, "version": args.version,
                "bundle": matrix.bundle(args.version), "package_version": args.package_version,
                "product_version": args.product_version, "candidate": candidate, "problems": problems,

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "state": "not-measured",
+  "pins": {
+    "source_run": "52126482772",
+    "os_major": "15",
+    "node": "v24.24.0",
+    "npm": "11.21.3",
+    "python": "3.13.17",
+    "min_free_gib": 20
+  },
+  "vm": null,
+  "real_mac": null,
+  "comparison": null
+}
