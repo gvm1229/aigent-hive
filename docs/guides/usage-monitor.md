@@ -513,9 +513,9 @@ launchd와 systemd는 셸 설정 파일을 읽지 않고 모니터를 시작. �
 | Windows | 계정의 환경 변수 편집 | 모니터의 다음 시작(예: 다음 로그인) |
 | macOS·Linux | zsh `~/.zprofile`, bash `~/.bash_profile`이나 `~/.profile`의 `export` 줄. fish는 `~/.config/fish/config.fish`의 `set -gx` 줄 | 다음 알림. 모니터를 다시 시작할 필요 없음 |
 
-- 찾는 때: 모니터가 시작할 때 1회(상태 표시용)와 알림을 보낼 때마다. 토큰은 메모리에만 두고 파일·로그·명령 인자·출력에 기록 없음
+- 찾는 때: 모니터의 시작 때 1회(상태 표시용)와 알림마다 1회. 토큰은 메모리에만 보관. 파일·로그·명령 인자·출력의 기록 0건
 - 환경 변수가 우선: `launchctl setenv`나 systemd의 `environment.d`로 넣은 값이 있으면 셸 실행 없음. 그 값의 변경은 모니터의 다음 시작부터 적용
-- 못 찾은 경우: 토큰 없음으로 처리하고 그 알림은 전송하지 않음. `hive usage monitor status`의 "모니터가 쓰는 Discord 봇 토큰" 줄과 `state.discord_token.result`에 이유 표시
+- 못 찾은 경우: 토큰 없음으로 처리, 그 알림은 전송 제외. `hive usage monitor status`의 "모니터가 쓰는 Discord 봇 토큰" 줄과 `state.discord_token.result`에 이유 표시
 
 | `result` | 뜻 |
 | --- | --- |
@@ -523,8 +523,8 @@ launchd와 systemd는 셸 설정 파일을 읽지 않고 모니터를 시작. �
 | `invalid` | 값이 있지만 봇 토큰 형식이 아님 |
 | `not-set` | 두 곳 모두에 없음. `export` 없이 넣은 값도 포함 |
 | `no-shell` | 실행할 로그인 셸 없음 |
-| `shell-timed-out` | 셸이 10초 안에 답하지 않음 |
-| `shell-failed` | 셸이 답하기 전에 끝남 |
+| `shell-timed-out` | 10초 안에 셸의 답 없음 |
+| `shell-failed` | 답 없이 셸 종료 |
 
 - 느리거나 다른 프로그램으로 넘어가는 셸 설정: `HIVE_READING_PROFILE`이 있을 때 그 부분을 건너뛰면 해결. Hive가 이 질문을 할 때만 `1`로 설정
 - 모니터가 아닌 Hive 명령과 호스트 훅: 자기 환경 변수만 확인. 셸 실행 없음
