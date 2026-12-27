@@ -181,8 +181,10 @@ PY
     return installer, commands
 
 
-# Stops a hung PowerShell, not a slow one: on a busy GitHub Windows runner these two tests took
-# 24 to over 30 seconds (runs 51988888412, 52060849470 and 52066950161).
+# Stops a hung PowerShell. These two tests took 24 to over 30 seconds on GitHub Windows runners
+# (runs 51988888412, 52060849470 and 52066950161): with a fresh user folder PowerShell 5.1 has no
+# module cache, so its first cmdlet read every module of the runner image. Their scripts therefore
+# import the two built-in modules by path, which searches nothing (OV170-430).
 POWERSHELL_HANG_SECONDS = 120
 
 
@@ -221,7 +223,7 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "quick", "build", "rust", "conformance", "conformance-windows", "macos", "copier",
+            ["changes", "quick", "monitor", "build", "rust", "conformance", "conformance-windows", "macos", "copier",
              "platform-smoke", "platform-unit", "transfer-consume"],
         )
         self.assertIn("--require-cross-os", str(jobs["transfer-consume"]["steps"]))
@@ -2088,6 +2090,7 @@ public static class VersionFixture {
             script = work / "check.ps1"
             script.write_text(r'''param([string]$Installer,[string]$Binary,[string]$Receipt)
 $ErrorActionPreference='Stop'
+foreach($module in @('Utility','Management')){Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.$module\Microsoft.PowerShell.$module.psd1")}
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Installer,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'installer syntax differs'}
@@ -2175,6 +2178,7 @@ public static class VersionFixture {
             script = work / "check.ps1"
             script.write_text(r'''param([string]$Installer,[string]$Binary)
 $ErrorActionPreference='Stop'
+foreach($module in @('Utility','Management')){Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.$module\Microsoft.PowerShell.$module.psd1")}
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Installer,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'installer syntax differs'}
