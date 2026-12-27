@@ -867,6 +867,9 @@ fn inspect(target: &Path) -> Result<Checked, UpdateError> {
         PackageRelation::Newer => issues.push(LockIssue::NewerPackage { recorded, current }),
         PackageRelation::Same => {}
     }
+    if sync_reaches_the_records(target, &ledger, settings.as_deref()) {
+        store::refuse_two_copies(&dir)?;
+    }
     let states = file_states(&dir, &ledger)?;
     let mut deleted = Vec::new();
     for (path, state) in &states {
@@ -898,6 +901,27 @@ fn inspect(target: &Path) -> Result<Checked, UpdateError> {
         message: messages.join("; "),
         next: next_step(target, &dir, &ledger, settings.as_deref(), &issues)?,
     })
+}
+
+/// Whether a sync would get as far as writing the records: the same waits and version gates as
+/// [`sync_with`]. Only then does `--check` report what that write refuses (OV170-425).
+fn sync_reaches_the_records(target: &Path, ledger: &BaseLedger, settings: Option<&str>) -> bool {
+    let (Some(recorded), Some(global)) = (
+        version(&ledger.product_version),
+        version(env!("CARGO_PKG_VERSION")),
+    ) else {
+        return false;
+    };
+    let range = match settings {
+        Some(text) => parse_settings(text).ok(),
+        None => Some(Range::of(recorded)),
+    };
+    let managed: Vec<String> = ledger.files.iter().map(|file| file.path.clone()).collect();
+    package_relation(ledger, env!("HIVE_PACKAGE_VERSION")) != PackageRelation::Newer
+        && range.is_some_and(|range| {
+            matches!(gate(range, recorded, global), Gate::Current | Gate::Upgrade)
+        })
+        && skip_reason(target, &managed).is_none()
 }
 
 /// OV170-037: the one gate shared with `project upgrade --apply`. `None` means the plan may
@@ -2294,10 +2318,24 @@ const NOTICE_HISTORY: usize = 16;
 
 fn one_line(text: &str) -> String {
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() > 200 {
-        format!("{}…", flat.chars().take(199).collect::<String>())
-    } else {
+    if flat.chars().count() <= 200 {
+        return flat;
+    }
+    let mut cut = flat
+        .char_indices()
+        .nth(199)
+        .map_or(flat.len(), |(at, _)| at);
+    // A command in backticks is never cut: it stays whole, past the limit (OV170-425).
+    if flat[..cut].matches('`').count() % 2 == 1 {
+        cut = match flat[cut..].find('`') {
+            Some(end) => cut + end + 1,
+            None => flat[..cut].rfind('`').unwrap_or(cut),
+        };
+    }
+    if cut == flat.len() {
         flat
+    } else {
+        format!("{}…", &flat[..cut])
     }
 }
 
@@ -2618,9 +2656,11 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 None => println!("{{}}"),
             },
             // Codex has no workspace hook, so only this one can give the usage advice (OV170-403)
-            // or name a skipped or old host here.
+            // or name a stopped monitor or a skipped or old host here. The session workspace rules
+            // of the Claude workspace hook stay out: Codex has no such hook or pre-tool guard.
             Hook::Codex => {
                 let lines = [
+                    usage_monitor_line(),
                     usage_advice_line(parsed.hook, parsed.session.as_deref()),
                     skipped_host_line(),
                     host_version_line(),
