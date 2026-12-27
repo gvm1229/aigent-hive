@@ -39,6 +39,14 @@ pub(crate) fn prepare(request: &SetupRequest<'_>) -> Result<PreparedSetup, Rende
             tree.remove(Path::new(&report.path));
         }
     }
+    // A record of preserved edits that stays as it is, is in no plan. Without it the staged tree
+    // has the edits and nothing that names them, so validation refused them (OV170-410).
+    let receipts = super::OVERRIDES_PATH;
+    if !plan.final_files.contains_key(receipts) {
+        if let Some(bytes) = read_full_optional(&target, Path::new(receipts)).map_err(as_render)? {
+            tree.insert(receipts.into(), bytes);
+        }
+    }
     for (path, bytes) in &plan.final_files {
         if let Some(bytes) = bytes {
             tree.insert(path.into(), bytes.clone());
@@ -277,6 +285,54 @@ mod tests {
                 .unwrap()
                 .contains("interface_language = \"ko\"")
         );
+    }
+
+    /// OV170-410: the first setup after a user's edit records it; every later one must still
+    /// accept that record, also when a setting changed.
+    #[test]
+    fn a_recorded_edit_never_stops_a_later_setup() {
+        let user = crate::test_tempdir();
+        let target = crate::test_tempdir();
+        let global = global(user.path());
+        let (answers, caps) = fixtures();
+        let initial = SetupRequest {
+            target: target.path(),
+            answers: &answers,
+            capabilities: &caps,
+            mode: hive_render::SetupMode::Apply,
+            reconfigure_roles: BTreeSet::new(),
+            global_preferences: Some(global),
+        };
+        hive_render::execute_setup(&initial).unwrap();
+        let skill = target.path().join(".agents/skills/ship/SKILL.md");
+        let mut mine = fs::read(&skill).unwrap();
+        mine.extend_from_slice(b"\nUser-local addition.\n");
+        fs::write(&skill, &mine).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(target.path()).unwrap();
+        let changed = user.path().join("requested.yml");
+        for name in ["first name", "second name"] {
+            let mut value: Value = serde_yaml::from_slice(&fs::read(&answers).unwrap()).unwrap();
+            value["project_name"] = json!(name);
+            fs::write(&changed, serde_json::to_vec(&value).unwrap()).unwrap();
+            let request = SetupRequest {
+                target: target.path(),
+                answers: &changed,
+                capabilities: &caps,
+                mode: hive_render::SetupMode::Apply,
+                reconfigure_roles: BTreeSet::new(),
+                global_preferences: initial.global_preferences.clone(),
+            };
+            for change in prepare(&request).unwrap().changes {
+                crate::user_install::replace_user_setup_file(
+                    &cap,
+                    &change.path,
+                    change.before.as_deref(),
+                    change.after.as_deref(),
+                )
+                .unwrap();
+            }
+            assert_eq!(fs::read(&skill).unwrap(), mine);
+        }
     }
 
     #[test]

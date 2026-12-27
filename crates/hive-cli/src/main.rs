@@ -2664,7 +2664,7 @@ fn doctor() -> Result<(), String> {
         .as_deref()
         .map_or_else(Vec::new, user_install::record_recovery::damaged);
     let record_line = records.as_deref().and_then(|root| {
-        user_install::record_recovery::notice(
+        user_install::record_recovery::doctor_notice(
             root,
             &damaged,
             human_output::language() == user_setup::InterfaceLanguage::Ko,

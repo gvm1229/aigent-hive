@@ -15879,6 +15879,55 @@ pub(crate) mod tests {
         }
     }
 
+    /// OV170-410: the hosts share most content. When the list is rebuilt, the saved original of
+    /// one host's change never makes another host's untouched file the user's.
+    #[test]
+    fn a_rebuilt_list_never_names_an_untouched_file() {
+        let temporary = tempdir().expect("tempdir");
+        let home = temporary.path();
+        write_operational_setup(home, &["codex", "claude", "antigravity"]);
+        let runner = EveryHostRunner::new(home);
+        apply_to(home, UserOperation::Install, &EVERY_HOST, &runner);
+        let skill = |host| home.join(plugin_file(host, PRODUCT_UPDATE));
+        let shipped = fs::read(skill(UserHost::Codex)).expect("shipped");
+        // As if an earlier numbered test had installed other content, which no table lists.
+        let old = [shipped.as_slice(), b"a line of an earlier test build\n"].concat();
+        for host in EVERY_HOST {
+            assert_eq!(fs::read(skill(host)).expect("Skill"), shipped);
+            fs::write(skill(host), &old).expect("old content");
+            let folder = home.join(format!(".hive/backups/user-install/{}", host.as_str()));
+            for backup in fs::read_dir(folder).expect("backups").flatten() {
+                let path = backup.path().join("manifest.json");
+                let text = fs::read_to_string(&path).expect("backup manifest");
+                let text = text.replace(&sha256_digest(&shipped), &sha256_digest(&old));
+                fs::write(&path, text).expect("backup of the earlier build");
+            }
+            let root = open_user_root(home).expect("root");
+            let relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
+            let mut record = read_installed_manifest(&root, &relative, host)
+                .expect("readable record")
+                .expect("record");
+            for entry in &mut record.entries {
+                if entry.path == plugin_file(host, PRODUCT_UPDATE) {
+                    entry.digest = sha256_digest(&old);
+                }
+            }
+            record.plan_digest = user_edits::plan_digest(&record);
+            fs::write(home.join(relative), json_line(&record).expect("JSON")).expect("record");
+        }
+        let mine = append(&skill(UserHost::Codex), "mine");
+        let root = open_user_root(home).expect("root");
+        user_edits::settle(home, &root).expect("list the change");
+        fs::write(home.join(user_edits::RECORD), b"{{{ damaged").expect("damaged list");
+        user_edits::list_repair::heal(home, &root)
+            .expect("rebuild")
+            .expect("a damaged list");
+        let listed = user_edits::report(&root).expect("waiting changes");
+        assert_eq!(listed["count"], 1, "{listed}");
+        assert_eq!(listed["files"][0]["host"], "codex", "{listed}");
+        assert_eq!(fs::read(skill(UserHost::Codex)).expect("Skill"), mine);
+    }
+
     /// A write that stopped half-way leaves the old record in a claim folder and none in place.
     #[test]
     fn a_record_write_that_was_cut_off_is_finished_by_the_next_install() {
@@ -15945,6 +15994,13 @@ pub(crate) mod tests {
         assert!(line(true, true).contains("hive install --scope user --hosts codex --apply"));
         assert!(line(true, true).contains("사용자에게 실행을 부탁하지 마세요"));
         assert!(!line(true, false).contains("hive install"));
+        // OV170-410: the text of `hive doctor` keeps the command for an agent.
+        let text =
+            record_recovery::doctor_notice(home, &record_recovery::damaged(home), true, false)
+                .expect("notice");
+        assert!(text.starts_with(&line(true, false)), "{text}");
+        assert!(text.contains("hive install --scope user --hosts codex --apply"));
+        assert!(user_edits::repair::next_line(home, true).contains("hive update repair"));
         assert!(pending_host::notice(home, true)
             .is_some_and(|notice| notice.contains(&line(true, true))));
 
