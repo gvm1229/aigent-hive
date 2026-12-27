@@ -264,7 +264,9 @@ struct Computer {
 impl Computer {
     fn new() -> Self {
         let computer = Self {
-            folder: tempfile::tempdir().expect("folder"),
+            // macOS names its temporary folder through the link `/var`, which Hive refuses.
+            folder: tempfile::tempdir_in(hive_core::normalize_platform_root(&std::env::temp_dir()))
+                .expect("folder"),
         };
         for name in [
             "home/.hive/config",
