@@ -657,8 +657,8 @@ fn apply<R: BufRead, W: Write>(
                 prepared,
             )
         });
-    let outcome = record_settings(options, outcome)?;
-    Ok(report(
+    let changed = record_settings(options, outcome)?;
+    let mut result = report(
         "success",
         0,
         "hive.project-setup-complete",
@@ -667,8 +667,10 @@ fn apply<R: BufRead, W: Write>(
             "프로젝트 설정 적용·검증 완료",
             "Project settings applied and verified",
         ],
-        Some(json!({"changed_file_count":outcome.len(),"model_calls":0,"host":facts})),
-    ))
+        Some(json!({"changed_file_count":changed.len(),"model_calls":0,"host":facts})),
+    );
+    result.changed_paths = changed;
+    Ok(result)
 }
 
 fn unfold_settings(options: &Options) -> Result<(), SetupError> {
@@ -740,9 +742,9 @@ fn finish_existing_apply(
         let _lease = crate::user_install::lock_user_setup(&root).map_err(SetupError::Conflict)?;
         unfold_settings(options)?;
         let applied = activation::apply(&confirmed, store, progress, global, None);
-        record_settings(options, applied)?;
+        let changed = record_settings(options, applied)?;
         ProgressStore::open(&options.root, Some(&options.target))?.record_completion(progress)?;
-        return Ok(report(
+        let mut result = report(
             "success",
             0,
             "hive.project-setup-complete",
@@ -752,7 +754,9 @@ fn finish_existing_apply(
                 "Remaining project settings applied and verified",
             ],
             Some(json!({"model_calls":0,"resumed":true})),
-        ));
+        );
+        result.changed_paths = changed;
+        return Ok(result);
     }
     store.projection_binding(progress, None)?;
     let (answers, caps, facts) = prepare_files(options, &progress.answers)?;

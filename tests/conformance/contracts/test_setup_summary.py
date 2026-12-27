@@ -18,6 +18,38 @@ class SetupSummaryConformance(Phase1CliTestCase):
             else:
                 self.assertEqual(actual[key], value, key)
 
+    def assert_notice_counts(self, result, count):
+        """The notice names the changed files the result counts (OV170-383)."""
+        self.assertGreater(count, 0)
+        for key in ("notice", "notice_markdown", "notice_alert_markdown"):
+            self.assertRegex(result[key], rf"(변경|changed) {count}, ", key)
+            self.assertNotRegex(result[key], "바뀐 파일 없음|no file changes", key)
+
+    def test_a_summary_notice_counts_the_same_changed_files_as_the_full_result(self):
+        config = self.setup_user_root / ".hive/config/user-setup.yml"
+        for language in ("ko", "en"):
+            settings = read_yaml(config)
+            settings["interface_language"] = language
+            write_yaml(config, settings)
+            for host in ("claude", "codex", "antigravity"):
+                with self.subTest(language=language, host=host):
+                    notices = []
+                    for flags in ((), ("--summary",)):
+                        target = self.work_root / f"{language}-{host}-{len(flags)}"
+                        target.mkdir()
+                        patch = self.work_root / "notice.json"
+                        patch.write_text(json.dumps({"schema_version": 1, "kind": "hive.setup-answer-patch",
+                            "answers": {"setup_mode": "expedited", "project_name": "notice",
+                                "project_kind": "general", "primary_host": host}}), encoding="utf-8")
+                        process, result = self.run_reported_command("--target", target, "--user-root",
+                            self.setup_user_root, "--answers", patch, "--input-channel", "agent",
+                            "--apply", *flags)
+                        self.assertEqual(process.returncode, 0, process.stdout)
+                        count = result["data"]["changed_path_count"] if flags else len(result["changed_paths"])
+                        self.assert_notice_counts(result, count)
+                        notices.append(result["notice"])
+                    self.assertEqual(notices[0], notices[1])
+
     def test_recorded_model_project_choices_remain_a_real_cli_regression_gate(self):
         choices = json.loads((REPOSITORY_ROOT / "tests/fixtures/interactive-cli/model-fixed-choices.json").read_text(encoding="utf-8"))["project-quick"]
         config = self.setup_user_root / ".hive/config/user-setup.yml"
@@ -93,6 +125,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
         invoke("--answers", patch, "--input-channel", "agent", "--dry-run", limit=65536)
         self.assertEqual(snapshot_tree(root), before)
         result = invoke("--answers", patch, "--input-channel", "agent", "--apply", "--summary")
+        self.assert_notice_counts(result, result["data"]["changed_path_count"])
         self.assertTrue(result["data"]["completion_verified"])
         config = root / ".hive/config/user-setup.yml"
         stored = read_yaml(config)
@@ -297,6 +330,7 @@ class SetupSummaryConformance(Phase1CliTestCase):
         pending = read_yaml(progress_files[0])
         patch.unlink()
         resumed = self.setup_result("--target", target, "--resume", "--non-interactive", "--summary")
+        self.assert_notice_counts(resumed, resumed["data"]["changed_path_count"])
         self.assertTrue(resumed["data"]["completion_verified"])
         final = read_yaml(progress_files[0])
         self.assertEqual(final["operation_id"], pending["operation_id"])
