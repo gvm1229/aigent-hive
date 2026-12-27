@@ -46,6 +46,7 @@
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204,229–236,238–239,359` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228,241,305,307,362` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105,110,113–117,248,252,260,351,354,357–358,376,394` | 갱신 실패 안내·계획 밖 작업 등록 |
+| [0.17.0-update-leftovers.md](../plans/active/0.17.0-update-leftovers.md) | `OV170-421,423–424` | 갱신 뒤 남는 파일과 설치 검사 |
 | [0.17.0-rule-scope.md](../plans/active/0.17.0-rule-scope.md) | `OV170-106–108,242` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-loop-resume-rename.md](../plans/active/0.17.0-loop-resume-rename.md) | `OV170-111–112,377` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](../plans/active/0.17.0-orchestrator-source.md) | `OV170-150–152,182,233,237` | orchestrator 소스 Skill과 지침 |
