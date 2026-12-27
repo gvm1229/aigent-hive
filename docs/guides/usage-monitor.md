@@ -127,7 +127,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 
 ### 마무리 알림(OV170-258)
 
-한도를 다 쓰기 전에 Hive가 AI 에이전트에게 작업을 줄이고 마무리해 달라고 부탁하는 글. 앱의 공식 훅으로 글만 전달하며 도구와 요청은 그대로 동작. **부탁이며 보장이 아님.** AI 에이전트가 따르지 않을 수 있고, 실제 앱에서의 효과는 세 앱 모두 아직 미확인.
+한도를 다 쓰기 전에 Hive가 AI 에이전트에게 작업을 줄이고 마무리해 달라고 부탁하는 글. Claude Code, Codex, Antigravity의 공식 훅으로 글만 전달하며 도구와 요청은 그대로 동작. **부탁이며 보장이 아님.** AI 에이전트가 따르지 않을 가능성 있음. 실제 효과는 Claude Code의 세션 10회 중 10회에서 확인, Codex와 Antigravity는 아직 미확인.
 
 | 단계 | 때(기본값) | 부탁 | 반복 |
 | --- | --- | --- | --- |
@@ -140,7 +140,15 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 - 하위 에이전트: 결과만 돌려주고 끝내 달라는 부탁으로 변경
 - 쓰는 값: 15분 이내 측정값, 또는 초기화 전의 다 쓴 값. 값이 없거나 오래되면 알림 0건
 - 유료 사용 표시: 유료 사용이 켜졌다고 확인된 때만 "쓰이는 중", 모르면 "쓰일 수 있음". 꺼졌다고 확인되면 3단계 대신 2단계
-- 앱: 지금은 Claude Code만. Codex와 Antigravity는 훅 등록 전이라 전달 0건
+- 앱: 저장한 선택이 없으면 고른 세 앱 모두(OV170-441). 이전 시험판에서 Claude Code만 저장했으면 그 선택 유지, 아래 설정 명령으로 추가
+
+| 앱 | 전달하는 때 | 전달하지 않는 곳 |
+| --- | --- | --- |
+| Claude Code | 도구 묶음이 끝날 때 | 사용량 값이 없는 세션 |
+| Codex | 도구 하나가 끝날 때. Codex의 `/hooks`나 `Settings > Hooks`에서 Hive 훅을 허락한 뒤에만 | 허락 전, 웹 검색처럼 Codex가 훅을 실행하지 않는 도구만 쓰는 동안. 백그라운드 측정이나 `hive usage monitor status --refresh`가 15분 안에 잰 값이 없는 때. Windows에서 데스크톱 앱 없이 CLI만 쓰면 자동 측정이 없어 이 경우에 해당 |
+| Antigravity | 한 턴의 두 번째 모델 호출부터, 호출 직전 | 앱과 IDE. 두 곳은 사용량 값을 Hive에 넘기지 않으므로, 같은 계정의 Antigravity CLI가 15분 안에 잰 값이 있을 때만 전달. 지금 쓰는 모델과 다른 묶음(Gemini, 그 밖의 모델)의 값도 제외 |
+
+- Codex의 기다림: 도구가 끝날 때마다 훅 실행. 이 PC의 측정값은 Windows PowerShell 5.1에서 약 0.25초, PowerShell 7에서 약 0.4초이며 대부분 셸을 시작하는 시간
 - 바꾸기: `hive setup --scope user --section usage`. 저장 위치 `usage_monitor.wrap_up_reminder`(`early_enabled`, `paid_enabled`, `slow_down_remaining_percent`, `wrap_up_remaining_percent`, `apps`)
 - 끄기: 설정 질문, 또는 환경 변수 `HIVE_WRAP_UP_REMINDER=off`. 사용량 모니터 전체를 끄면 함께 중단
 - 확인: `hive usage monitor status`의 마무리 알림 줄
@@ -398,7 +406,7 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 | Codex 모델별 한도(`rateLimitsByLimitId`의 `codex` 외 묶음) | 측정 가능(OV170-178). 모델별 판정에 사용(OV170-168) | 묶음마다 `limitName`·`normalModelSlug`와 창. 이 PC의 Plus 계정에는 `codex` 묶음만 와서 실제 모양은 미확인(OV170-185) |
 | Codex gateway 계정(`individualLimit`) | 측정 가능(OV170-176). 상한이 `unlimited`이고 다른 창이 없으면 측정 대상 없음 | `individualLimit`의 남은 비율·초기화 시각, 정지 신호 `spendControlReached`. 실제 계정 응답은 미확인(OV170-185) |
 | Antigravity `agy usage --json` | 0.17.0 미사용 | 1.5.32에서 1회 실측(2026-12-17): 대화 없이 4개 묶음의 남은 비율·초기화 시각을 줌. 출력에 계정·대화 값이 없어 측정 원천으로 넣지 않음([OV170-181](../research/overhaul/OV170-181.md)) |
-| Antigravity IDE | 미확인 | 사람이 여는 IDE 대화에서 확인 예정(OV170-186) |
+| Antigravity 앱 | Hive는 측정 불가 | 앱 사용은 `agy usage --json`에 보임(2026-12-26 확인). 계정·대화 값이 없어 측정 원천에서 제외. IDE 확장의 별도 실행은 미확인([OV170-186](../research/overhaul/0.17.0-closures-2026-12-28.md)) |
 | 한 세션 안 하위 에이전트 각각의 문맥 사용량 | 미확인 | 공식 필드를 찾지 못함 |
 
 확인한 경로(2026-12-16, Windows 11 PC):

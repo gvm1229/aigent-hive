@@ -1,4 +1,6 @@
-use super::{holds_absolute_path, private_name, replace_block, Work, BLOCK_END, BLOCK_START};
+use super::{
+    holds_absolute_path, private_name, publishable, replace_block, Work, BLOCK_END, BLOCK_START,
+};
 
 #[test]
 fn porcelain_entries_keep_names_with_spaces_and_skip_hive_files() {
@@ -58,6 +60,40 @@ fn private_paths_and_names_are_recognized_without_catching_plain_words() {
         assert!(private_name(name), "{name}");
     }
     assert!(!private_name("src/keyboard.rs"));
+}
+
+/// OV170-398: a long task name has letters, digits and enough variety to look like a random key.
+#[test]
+fn a_task_name_is_no_secret_and_real_secrets_stay_out() {
+    for text in [
+        "OV170-232-uninstall-check",
+        "ov170-232-uninstall-check",
+        "OV170-400-test39-install-windows",
+        "OV170-398-read-commands-in-a-sandbox-2",
+        "docs: OV170-232-uninstall-check, PROJ-1234-login-page-redesign 정리",
+    ] {
+        assert!(publishable(text), "{text}");
+    }
+    let random = ["q7Zk2Lm9", "Xw4Rt8Vb", "n3Hc6Yd1"].concat();
+    for text in [
+        random.clone(),
+        format!("OV170-232-{random}"),
+        format!("OV170-232-uninstall-check {random}"),
+        format!("OV170-232-uninstall-check-{random}"),
+        "OV170-232-q7zk2-lm9xw-4rt8v-bn3hc".to_owned(),
+        format!("{}-1234-uninstall-check-word", "sk"),
+        format!("{}-1234567890-uninstall-check", "xoxb"),
+        format!("{}_{random}", "ghp"),
+        "password: OV170-232-uninstall-check".to_owned(),
+        "token=OV170-232-uninstall-check".to_owned(),
+        "the password is OV170-232-uninstall-check".to_owned(),
+        "OV170-232-uninstall-check /Users/a/b".to_owned(),
+        "/Users/a/OV170-232-uninstall-check".to_owned(),
+        "C:\\work\\OV170-232-uninstall-check".to_owned(),
+        "~/OV170-232-uninstall-check".to_owned(),
+    ] {
+        assert!(!publishable(&text), "{text}");
+    }
 }
 
 #[test]

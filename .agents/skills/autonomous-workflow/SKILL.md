@@ -12,10 +12,12 @@ and ask your questions.
 
 ## Before starting: check the request
 
-This check wins over every rule below. Accept the request as is when it makes sense. When a point
-is doubtful, ask whether the user really means it or meant something else. When the goal is
-unclear, keep asking until it is clear, and offer two to four candidate goals as options. Start
-right away any part that does not depend on the answer. Ask only about meaning: once it is clear,
+This check wins over every rule below and covers every later message too. Accept the request as is
+when it makes sense. When a point is doubtful, ask whether the user really means it or meant
+something else. Words that seem to reverse an earlier decision of the user are never "obvious":
+before changing anything ask at once, showing both, whether to change it, keep it or make an
+exception just this time. When the goal is unclear, keep asking until it is clear, and offer two to
+four candidate goals as options. Do right away any part that does not depend on the answer. Ask only about meaning: once it is clear,
 never ask permission for an action that no instruction marks as needing approval.
 
 ## Rules
@@ -34,7 +36,7 @@ never ask permission for an action that no instruction marks as needing approval
      if one exists, and keep doing everything that does not depend on the answer.
    - **A serious blocker: ask now.** Only a blocker that stops all later work counts. One blocked
      step or branch does not. The question tool halts the whole session until the user answers, so
-     mid-stage call it for nothing else.
+     mid-stage call it only for this and the request check above.
 
    **Check yourself right before every question.** If one option is clear enough to mark
    "(Recommended)", can be undone and is not approval-required, it is a decision, not a question:
@@ -56,8 +58,9 @@ never ask permission for an action that no instruction marks as needing approval
    Show the log and the questions once, not every turn. If they stay unanswered, ask again only
    after the user next writes. A worker session puts both in its report to the commanding session
    instead. It sends a serious blocker there at once and never asks the user itself.
-   Never end with steps for the user to run that you could run: only steps needing the user's own
-   credentials, login or 2FA, or a physical action or GUI you cannot drive go to the user.
+   Never end with steps for the user to run that you could run or that a guard refused: only steps
+   needing the user's own credentials, login or 2FA, or a physical action or GUI you cannot drive
+   go to the user.
 5. **Ask only through the host's question tool.** Every question, at any moment, goes through Claude
    Code `AskUserQuestion`, Codex `request_user_input` or Antigravity `ask_question`; no setting
    turns this off. A question written as closing text, or placed only in a host's end-of-turn

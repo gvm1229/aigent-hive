@@ -4,6 +4,26 @@
       "cwd": "C:\\fixture\\home",
       "hooks": [
         {
+          "key": "aigent-hive@aigent-hive:plugin.json#hooks[0]:post_tool_use:0:0",
+          "eventName": "postToolUse",
+          "handlerType": "command",
+          "command": "cmd /d /c \"hive usage monitor remind --host codex --event PostToolUse --stdin-json || exit 0\"",
+          "async": false,
+          "matcher": null,
+          "timeoutSec": 10,
+          "statusMessage": null,
+          "additionalContextLimit": null,
+          "sourcePath": "C:\\fixture\\codex\\plugins\\cache\\aigent-hive\\aigent-hive\\0.17.0\\.codex-plugin\\plugin.json",
+          "source": "plugin",
+          "pluginId": "aigent-hive@aigent-hive",
+          "environmentId": null,
+          "displayOrder": 0,
+          "enabled": true,
+          "isManaged": false,
+          "currentHash": "sha256:feea8e9d23eb5831643b490fa37748ec7db04e78cedc9f39c93cc41c86cfb327/sha256:2e5cde98845f63d59058fbe1043e5228899c2cd465b83a43af9184ac647425a4",
+          "trustStatus": "untrusted"
+        },
+        {
           "key": "aigent-hive@aigent-hive:plugin.json#hooks[0]:session_start:0:0",
           "eventName": "sessionStart",
           "handlerType": "command",
@@ -17,10 +37,10 @@
           "source": "plugin",
           "pluginId": "aigent-hive@aigent-hive",
           "environmentId": null,
-          "displayOrder": 0,
+          "displayOrder": 1,
           "enabled": true,
           "isManaged": false,
-          "currentHash": "sha256:12ad724bd68694f3d4d25c2187a13b0a8d1bce35429a14168dc97e6f10fe3605/sha256:3bef2ec4eaa0e2c9d4532a22b2ddb1009e127d1a8e41111fc9d3b701d48df563",
+          "currentHash": "sha256:12ad724bd68694f3d4d25c2187a13b0a8d1bce35429a14168dc97e6f10fe3605/sha256:2e5cde98845f63d59058fbe1043e5228899c2cd465b83a43af9184ac647425a4",
           "trustStatus": "untrusted"
         },
         {
@@ -37,10 +57,10 @@
           "source": "plugin",
           "pluginId": "aigent-hive@aigent-hive",
           "environmentId": null,
-          "displayOrder": 1,
+          "displayOrder": 2,
           "enabled": true,
           "isManaged": false,
-          "currentHash": "sha256:7c7ecd096e07ed1410e91e5fbdf23a3c3dada06e66af22678ec2191380138626/sha256:3bef2ec4eaa0e2c9d4532a22b2ddb1009e127d1a8e41111fc9d3b701d48df563",
+          "currentHash": "sha256:7c7ecd096e07ed1410e91e5fbdf23a3c3dada06e66af22678ec2191380138626/sha256:2e5cde98845f63d59058fbe1043e5228899c2cd465b83a43af9184ac647425a4",
           "trustStatus": "untrusted"
         },
         {
@@ -57,10 +77,10 @@
           "source": "plugin",
           "pluginId": "aigent-hive@aigent-hive",
           "environmentId": null,
-          "displayOrder": 2,
+          "displayOrder": 3,
           "enabled": true,
           "isManaged": false,
-          "currentHash": "sha256:ce5b2f819461c489743ce2e72f2eb8525c31cb77d4832114aa962c430f35b835/sha256:3bef2ec4eaa0e2c9d4532a22b2ddb1009e127d1a8e41111fc9d3b701d48df563",
+          "currentHash": "sha256:ce5b2f819461c489743ce2e72f2eb8525c31cb77d4832114aa962c430f35b835/sha256:2e5cde98845f63d59058fbe1043e5228899c2cd465b83a43af9184ac647425a4",
           "trustStatus": "untrusted"
         }
       ],
