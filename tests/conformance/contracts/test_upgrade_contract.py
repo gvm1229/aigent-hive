@@ -1356,7 +1356,12 @@ def no_read_permission(root: Path, *relatives: str, stuck: bool = False):
 
     def grant(path: Path) -> None:
         if os.name == "nt":
-            subprocess.run(["icacls", str(path), "/remove:d", "*S-1-1-0"], check=True, capture_output=True)
+            allow = ["icacls", str(path), "/remove:d", "*S-1-1-0"]
+            if subprocess.run(allow, check=False, capture_output=True).returncode != 0:
+                # Denied (R) also hides the permissions from everyone but the owner. On a GitHub
+                # runner the owner is the group of administrators, so take the file over first.
+                subprocess.run(["takeown", "/F", str(path)], check=True, capture_output=True)
+                subprocess.run(allow, check=True, capture_output=True)
         else:
             path.chmod(modes.get(path, 0o600) if path.stat().st_mode & 0o777 == 0 else path.stat().st_mode & 0o777)
 

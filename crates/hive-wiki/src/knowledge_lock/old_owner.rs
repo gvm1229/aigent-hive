@@ -2,6 +2,8 @@
 //!
 //! Versions up to 0.13.1 keep neither a kernel lock nor an open file, and their marker names no
 //! process. The running programs are the only proof that its writer is gone.
+#[cfg(feature = "test-programs")]
+use std::cell::Cell;
 use std::time::{SystemTime, UNIX_EPOCH};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -43,9 +45,54 @@ struct Program {
     usage: bool,
 }
 
+#[cfg(feature = "test-programs")]
+thread_local! {
+    static LISTED: Cell<Option<&'static [(&'static str, u64)]>> = const { Cell::new(None) };
+}
+
+/// Tests name the other programs, each with its start in Unix seconds, so that this thread does
+/// not read the ones of the computer. This command and the first process are always listed.
+#[cfg(feature = "test-programs")]
+pub fn list_other_programs(others: &'static [(&'static str, u64)]) {
+    LISTED.set(Some(others));
+}
+
+#[cfg(feature = "test-programs")]
+fn listed(others: &[(&str, u64)]) -> Vec<Program> {
+    let this = std::process::id();
+    let mut pid = 1_u32;
+    [("init", 1), ("this-command", u64::MAX)]
+        .iter()
+        .chain(others)
+        .map(|&(name, started)| {
+            let number = match name {
+                "init" => 1,
+                "this-command" => this,
+                _ => {
+                    pid += 1;
+                    // Never the number of this command.
+                    pid + u32::from(pid >= this)
+                }
+            };
+            Program {
+                pid: number,
+                parent: None,
+                name: name.to_owned(),
+                started,
+                usage: false,
+            }
+        })
+        .collect()
+}
+
 /// Look at the running programs now. The caller must have seen the marker before this call and
 /// must check afterwards that it is still the same one.
 pub(super) fn look(written: Option<SystemTime>) -> Owner {
+    #[cfg(feature = "test-programs")]
+    if let Some(others) = LISTED.get() {
+        let written = written.and_then(seconds);
+        return judge(&listed(others), std::process::id(), true, written);
+    }
     let mut system = System::new();
     let kind = ProcessRefreshKind::nothing().without_tasks();
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
@@ -91,9 +138,18 @@ fn seconds(time: SystemTime) -> Option<u64> {
     Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
-/// The program is always called `hive`; its temporary copies start with `hive-`.
+/// Every name a Hive runs under (OV170-444): `hive` from each installer and package, `hive-…`
+/// for the monitor copy, the update helper and `hive-old.exe`, `.hive-…` for a staged or set
+/// aside program, and the package's own name. Linux shows only 15 letters, which the prefixes
+/// cover. A name that only contains `hive`, such as `ArchiveService`, is another program.
 fn is_hive(name: &str) -> bool {
-    name.to_ascii_lowercase().contains("hive")
+    let name = name.to_ascii_lowercase();
+    // Linux names a replaced program `hive (deleted)`.
+    let name = name.strip_suffix(" (deleted)").unwrap_or(&name);
+    matches!(name, "hive" | "hive.exe")
+        || ["hive-", ".hive-", "aigent-hive"]
+            .iter()
+            .any(|start| name.starts_with(start))
 }
 
 fn judge(programs: &[Program], this: u32, sees_all: bool, written: Option<u64>) -> Owner {
@@ -205,12 +261,44 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_only_contains_the_letters_is_not_a_hive() {
+        for name in [
+            "ArchiveService",
+            "Archive Utility",
+            "The Unarchiver",
+            "archiver",
+            "beehive",
+            "hived",
+        ] {
+            let other = with(program(40, 1, name, WRITTEN - 900));
+            assert_eq!(
+                judge(&other, 30, true, Some(WRITTEN)),
+                Owner::Gone,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_hive_older_than_the_marker_is_the_owner() {
         for name in [
             "hive",
             "hive.exe",
             "HIVE.EXE",
+            "hive (deleted)",
             "hive-direct-update-helper.exe",
+            "hive-0.17.0-test.39-0123456789abcdef.exe",
+            "hive-old.exe",
+            "hive-claude-usage-capture",
+            ".hive-install.a1B2c3",
+            ".hive-replace-backup-0123456789abcdef0123456789abcdef",
+            "aigent-hive",
+            // The first 15 letters, as Linux shows them.
+            "hive-direct-upd",
+            "hive-0.13.1-012",
+            ".hive-install.a",
+            ".hive-replace-b",
+            "hive-claude-usa",
         ] {
             for started in [WRITTEN - 900, WRITTEN] {
                 assert_eq!(

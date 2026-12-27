@@ -8,6 +8,8 @@ pub mod collection;
 pub mod graph;
 mod knowledge_lock;
 pub mod left_out;
+#[cfg(feature = "test-programs")]
+pub use knowledge_lock::list_other_programs;
 use knowledge_lock::CapabilityKnowledgeLock;
 pub use knowledge_lock::{take_set_aside_locks, wait_for_earlier_hive};
 pub mod graphify;
