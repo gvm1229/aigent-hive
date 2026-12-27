@@ -37,7 +37,7 @@ mod token_accounting;
 mod unmeasured;
 mod user_reading;
 pub(crate) use unmeasured::{
-    after_setup as unmeasured_after_setup, calling_claude_session, can_relay,
+    after_setup as unmeasured_after_setup, calling_claude_session, can_relay, speaks_korean,
 };
 #[cfg(test)]
 pub(crate) use unmeasured::{from_shell, ClaudeShell};

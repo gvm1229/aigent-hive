@@ -330,7 +330,7 @@ pub(super) fn unmeasurable(result: &ActionResult) -> bool {
 }
 
 /// Whether the user's setup asks for Korean.
-pub(super) fn speaks_korean(user_root: Option<&Path>) -> bool {
+pub(crate) fn speaks_korean(user_root: Option<&Path>) -> bool {
     root_or_default(user_root)
         .and_then(|root| load_config(&root))
         .is_some_and(|config| korean(&config))
