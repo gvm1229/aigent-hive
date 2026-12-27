@@ -253,6 +253,8 @@ fn follow(language: InterfaceLanguage) {
     let mut shared = walk.computer();
     shared.remember("editor", dark);
     shared.connect("supabase");
+    let changed = "hive knowledge cloud connect --provider supabase --password-changed yes";
+    walk.copy(&mut shared, changed, CONNECTED);
     let mut other = walk.computer().sign_in_like(&shared);
     let screen = walk.copy(&mut other, "hive setup --join supabase", CONFIRM);
     walk.pick(&mut other, &screen, 1, CONNECTED);

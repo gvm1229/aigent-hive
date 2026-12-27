@@ -100,6 +100,7 @@ impl Command {
                 "--plan",
                 "--address",
                 "--key-file",
+                "--password-changed",
                 "--merge",
                 "--confirm",
             ],
@@ -404,6 +405,7 @@ fn run_connect(
         plan: choice::<PlanPage>(options, "--plan", "free, pro-spend-cap, team or unknown")?,
         address: address(options)?,
         key_file: yes(options, "--key-file")?,
+        password_changed: yes(options, "--password-changed")?,
         confirm: text("--confirm"),
     };
     ensure_converted(job)?;
@@ -421,9 +423,9 @@ fn run_connect(
         let name = cloud.provider.name();
         let ko = job.language == InterfaceLanguage::Ko;
         let head = if ko {
-            format!("{name}에 연결했습니다.")
+            format!("{name}에 연결했습니다. 지식은 이 컴퓨터와 {name}에 함께 보관합니다. 원본은 이 컴퓨터의 파일이라 인터넷 없이도 씁니다.")
         } else {
-            format!("Connected to {name}.")
+            format!("Connected to {name}. Your knowledge is kept on this computer and in {name} together. The files here stay the original and work offline.")
         };
         let password_was_visible = connection.password_was_visible;
         let first = sync(job, &mut connection, &cloud, &SyncOptions::default());
@@ -449,7 +451,9 @@ fn run_connect(
                     return Err(local_only::ask(job, &with_items(&result), &entries));
                 }
                 if password_was_visible {
-                    result.message = format!("{}\n{}", result.message, visible_password(job));
+                    let (text, next) = visible_password(job, &cloud.target);
+                    result.message = format!("{}\n{text}", result.message);
+                    result.next_action = result.next_action.or(Some(next));
                 }
                 if new && !job.join {
                     let (guide, commands) = computers::guide(job, cloud.provider);
@@ -709,7 +713,7 @@ fn disconnect(job: &mut Job<'_>) -> Result<KnowledgeResult, Stop> {
         for (provider, target) in &places {
             let name = job.key_name(*provider, target);
             let removed = job.world.keys(key_file).remove(&name);
-            removed.map_err(|error| job.key_problem(error))?;
+            removed.map_err(|error| job.key_problem(*provider, error))?;
         }
         job.world
             .remove_mongodb_program()
@@ -1070,6 +1074,9 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
             }.to_owned());
             lines.push(if ko { format!("- 요금제를 마지막으로 확인한 날짜: {plan}") } else { format!("- Plan last checked: {plan}") });
             lines.push(if ko { format!("- 마지막 동기화 때 쓴 저장 공간: {used}MB") } else { format!("- Storage used at the last sync: {used} MB") });
+            if known.password_was_visible {
+                lines.push(visible_password(job, &cloud.target).0);
+            }
         }
     }
     let own = connection.as_ref().map(|known| known.computer_id.as_str());
@@ -1134,12 +1141,24 @@ fn held(job: &Job<'_>, cloud: &CloudWikiPreferences) -> usize {
     local_only::kept(job.user_root, &state).map_or(state.held.len(), |kept| kept.len())
 }
 
-/// Said when Hive could not replace the password of a new project.
-fn visible_password(job: &Job<'_>) -> &'static str {
-    job.say(
-        "주의: 새 프로젝트의 데이터베이스 비밀번호를 아직 바꾸지 못했습니다. 프로젝트를 만드는 동안 이 컴퓨터의 다른 프로그램이 볼 수 있던 값입니다. `hive knowledge cloud connect --provider supabase`를 다시 실행하면 Hive가 다시 바꿉니다. Supabase 웹 화면의 데이터베이스 설정에서 직접 바꿔도 됩니다.",
-        "Note: Hive has not replaced the database password of the new project yet. Other programs on this computer could see it while the project was created. Run `hive knowledge cloud connect --provider supabase` again to let Hive replace it, or reset it yourself in the database settings on the Supabase website.",
-    )
+/// Said until the user reset the password that was visible while the project was created, with
+/// the next step for the agent. No program may do it: Supabase lets the role Hive has change no
+/// password (`42501`), its official program has no command for it, and the web address for it
+/// needs the account sign-in, which Hive never reads (ADR-0033).
+fn visible_password(job: &Job<'_>, project: &str) -> (String, String) {
+    let page = format!("https://supabase.com/dashboard/project/{project}/database/settings");
+    let provider = CloudProvider::Supabase.as_str();
+    let command = job.command(
+        "connect",
+        &[("--provider", provider), ("--password-changed", "yes")],
+    );
+    let text = if job.language == InterfaceLanguage::Ko {
+        format!("직접 할 일 하나: 새 Supabase 프로젝트의 데이터베이스 비밀번호를 바꿔 주세요. 프로젝트를 만드는 동안 이 컴퓨터의 다른 프로그램이 볼 수 있던 값인데, Supabase는 이 비밀번호를 웹 화면에서만 바꾸게 합니다.\n- 바꾸는 곳: {page} 의 데이터베이스 비밀번호(Database password) 항목\n- Hive는 이 비밀번호를 쓰지 않습니다. 바꿔도 연결은 그대로이고, 새 비밀번호를 Hive나 대화에 알려 줄 필요가 없습니다\n- 바꾼 뒤: `{command}`를 실행하면 이 안내를 끝냅니다")
+    } else {
+        format!("One thing only you can do: reset the database password of the new Supabase project. Other programs on this computer could see it while the project was created, and Supabase lets you change it only on its website.\n- Where: the Database password section of {page}\n- Hive does not use this password. The connection keeps working after the change, and nobody needs the new one: never paste it into Hive or a chat\n- After that: run `{command}`, and Hive stops telling you")
+    };
+    let next = format!("Show the user the whole message. Only the user resets this password, on the website; never ask for it. Run `{command}` only after the user said that it is done.");
+    (text, next)
 }
 
 /// For `status`: the settings that follow only this computer.
@@ -1283,6 +1302,9 @@ fn synced(
                 .to_owned(),
         );
     }
+    if !report.withheld.is_empty() {
+        lines.push(withheld_line(job, &report.withheld));
+    }
     if !report.backups.is_empty() {
         let places = report.backups.join(", ");
         lines.push(if ko {
@@ -1340,6 +1362,37 @@ fn synced(
     KnowledgeResult {
         next_action: next,
         ..done(action, code, &lines.join("\n"), changed_paths, data)
+    }
+}
+
+/// Which files stay here, and what lets them go up. Only the user changes their own text.
+fn withheld_line(job: &Job<'_>, paths: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let names = paths.iter().take(SHOWN);
+    let names = names.map(|path| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        // A recorded fact has a file name of 70 random letters.
+        match name.char_indices().nth(40) {
+            Some(_) => format!("{}…", name.chars().take(16).collect::<String>()),
+            None => name.to_owned(),
+        }
+    });
+    let names = names.collect::<Vec<_>>().join(", ");
+    let more = paths.len().saturating_sub(SHOWN);
+    if job.language == InterfaceLanguage::Ko {
+        let more = if more > 0 {
+            format!(" 외 {more}개")
+        } else {
+            String::new()
+        };
+        format!("올리지 않은 파일: {names}{more}. 비밀번호처럼 보이는 글이나 컴퓨터의 폴더 위치가 적혀 있어 이 컴퓨터에만 둡니다. Hive는 이 글을 고치지 않습니다. 그 부분을 지우면 다음 동기화 때 올립니다.")
+    } else {
+        let more = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        format!("Files not sent: {names}{more}. They hold text that looks like a password, or a folder of a computer, so they stay only here. Hive does not change that text. Remove that part, and the next sync sends them.")
     }
 }
 
@@ -1482,7 +1535,7 @@ pub(crate) fn setup_offer(
         "id": "off",
         "recommended": false,
         "command": connected.map(|_| "hive knowledge cloud disconnect --user-root <home>"),
-        "effect": "default; knowledge stays on this computer only and everything keeps working",
+        "effect": "default; knowledge is kept on this computer only and everything keeps working",
     })];
     choices.extend(CloudProvider::ALL.iter().map(|provider| {
         json!({
@@ -1493,9 +1546,9 @@ pub(crate) fn setup_offer(
                 provider.as_str()
             ),
             "effect": match provider {
-                CloudProvider::Neon => "free copy in Neon; sign in once through a link, nothing to install by hand",
-                CloudProvider::Mongodb => "free copy in MongoDB Atlas; needs its program, and each new internet address must be allowed",
-                CloudProvider::Supabase => "free copy in Supabase; sign in from a terminal, and an unused project pauses after a week",
+                CloudProvider::Neon => "kept on this computer and in Neon together, free; the local files stay the original and work offline; sign in once through a link, nothing to install by hand",
+                CloudProvider::Mongodb => "kept on this computer and in MongoDB Atlas together, free; the local files stay the original and work offline; needs its program, and each new internet address must be allowed",
+                CloudProvider::Supabase => "kept on this computer and in Supabase together, free; the local files stay the original and work offline; sign in from a terminal, and an unused project pauses after a week",
             },
         })
     }));
@@ -1510,14 +1563,14 @@ pub(crate) fn setup_offer(
                     "question_pending": connected.is_none() && other.is_none(),
                     "answer": other.map(JoinAnswer::as_str),
                     "command": "hive setup --join --user-root <home>",
-                    "effect": "use the knowledge another computer already keeps in a cloud; creates no new project",
+                    "effect": "kept on this computer and in the cloud another computer already uses, together; the local files stay the original and work offline; creates no new project",
                 },
             }),
         );
     }
     connected.is_none().then_some(match language {
-        InterfaceLanguage::Ko => "지식을 무료 클라우드에도 보관해 여러 컴퓨터에서 쓰려면 `hive knowledge cloud connect --provider neon`을 실행하세요. 선택 사항입니다.",
-        InterfaceLanguage::En => "To keep a free cloud copy of your knowledge for several computers, run `hive knowledge cloud connect --provider neon`. This is optional.",
+        InterfaceLanguage::Ko => "지식을 이 컴퓨터와 무료 클라우드에 함께 보관해 여러 컴퓨터에서 쓰려면 `hive knowledge cloud connect --provider neon`을 실행하세요. 원본은 이 컴퓨터의 파일입니다. 선택 사항입니다.",
+        InterfaceLanguage::En => "To keep your knowledge on this computer and in a free cloud together, for several computers, run `hive knowledge cloud connect --provider neon`. The files here stay the original. This is optional.",
     })
 }
 

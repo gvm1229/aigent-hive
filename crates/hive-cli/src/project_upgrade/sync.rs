@@ -2502,9 +2502,15 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 Some(line) => println!("{}", antigravity_session_start_output(&line)),
                 None => println!("{{}}"),
             },
-            // Codex has no workspace hook, so only this one can name a skipped or old host here.
+            // Codex has no workspace hook, so only this one can give the usage advice (OV170-403)
+            // or name a skipped or old host here.
             Hook::Codex => {
-                let lines = [skipped_host_line(), host_version_line(), cloud_line()];
+                let lines = [
+                    usage_advice_line(parsed.hook, parsed.session.as_deref()),
+                    skipped_host_line(),
+                    host_version_line(),
+                    cloud_line(),
+                ];
                 let lines = lines.into_iter().flatten().collect::<Vec<_>>();
                 print_start(Hook::Codex, (!lines.is_empty()).then(|| lines.join("\n")));
             }

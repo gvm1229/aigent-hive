@@ -54,6 +54,28 @@ fn the_other_reasons_are_told_apart() {
     assert_eq!(why(""), CliFailure::Other(None));
 }
 
+/// What `npx` prints when it never starts the program: npm 9 and npm 10 for a new Windows user
+/// without `%APPDATA%\npm`, and npm 11 without a registry.
+#[test]
+fn npm_that_never_started_the_program_is_told_apart() {
+    for start in ["npm ERR!", "npm error"] {
+        let printed = format!(
+            "{start} code ENOENT\n{start} syscall lstat\n{start} path C:\\Users\\someone\\AppData\\Roaming\\npm\n{start} errno -4058\n{start} enoent ENOENT: no such file or directory, lstat 'C:\\Users\\someone\\AppData\\Roaming\\npm'\n"
+        );
+        assert_eq!(why(&printed), CliFailure::NpmFolderMissing);
+    }
+    let offline = "npm error code ENOTFOUND\r\nnpm error syscall getaddrinfo\r\n";
+    assert_eq!(why(offline), CliFailure::Unreachable);
+    let denied = why("npm error code EACCES\nnpm error syscall mkdir\n");
+    assert_eq!(denied, CliFailure::Npm("EACCES".to_owned()));
+    assert!(denied.is_refusal());
+    // Only npm's own short names may reach a screen.
+    assert_eq!(
+        why("npm error code C:\\Users\\someone\n"),
+        CliFailure::Other(None)
+    );
+}
+
 #[test]
 fn only_a_plain_name_leaves_the_output() {
     for code in ["Home of Kim", "a@b.example", "Hv7-abc", &"x".repeat(65)] {
