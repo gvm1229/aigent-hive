@@ -50,7 +50,11 @@ class RefusingProxy:
             with connection:
                 connection.settimeout(5)
                 try:
-                    self.asked.append(connection.recv(4096).split(b"\r\n")[0].decode(errors="replace"))
+                    # The program sends the request in small pieces; one read may hold only "CONNECT ".
+                    request = b""
+                    while b"\r\n\r\n" not in request and (piece := connection.recv(4096)):
+                        request += piece
+                    self.asked.append(request.split(b"\r\n")[0].decode(errors="replace"))
                     connection.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 except OSError:
                     pass
