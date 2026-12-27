@@ -264,6 +264,11 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     {
         write!(output, "\nDiscord: {note}").expect("formatting a String");
     }
+    // A takeover with a title step says it as the next step; without one it says why (OV170-386).
+    let title = &data["session_title"];
+    if let Some(note) = title["note"].as_str().filter(|_| title["step"] == "none") {
+        write!(output, "\n{note}").expect("formatting a String");
+    }
     // `hive doctor` always shows every host version and what each feature needs (OV170-248).
     for line in data["host_versions"]["lines"]
         .as_array()
