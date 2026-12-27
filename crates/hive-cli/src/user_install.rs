@@ -1959,6 +1959,7 @@ fn finish_settled(
         language == crate::user_setup::InterfaceLanguage::Ko,
         &mut result,
     );
+    backup::skipped::attach_closed_guide(&command.user_root, language, &mut result);
     user_edits::attach(&command.user_root, language, &mut result);
     result
 }
@@ -4849,6 +4850,9 @@ fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, I
         )
         .map_err(|error| InstallError::Conflict(error.message().to_owned()))?
     };
+    // Nothing needs the guide, so one that stays closed keeps its old content and the rest is
+    // installed. The result and `hive doctor` name it (OV170-423).
+    files.retain(|relative, _| !backup::skipped::closed_guide(&arguments.root_cap, relative));
     let mut expected_before =
         snapshot_operation_paths(&arguments.root_cap, &files, &retired_files)?;
     for change in &deferred_projection.changes {
@@ -4986,16 +4990,14 @@ fn validate_prior_ownership(
                 .collect::<BTreeMap<_, _>>()
         });
     for (relative, planned) in files {
-        if read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?.is_none() {
-            continue;
-        }
-        let path = portable(relative);
         if matches!(
             planned.ownership,
             "shared-marker" | "shared-migration-state" | "canonical-data-protected"
-        ) {
+        ) || read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?.is_none()
+        {
             continue;
         }
+        let path = portable(relative);
         let Some(entry) = authenticated_entries.get(path.as_str()) else {
             let prefix = if adoption.is_some() {
                 format!("{NOT_ADOPTABLE}: ")
@@ -5753,7 +5755,11 @@ fn seed_root_knowledge(
 ) -> Result<(), InstallError> {
     for (relative, seed, replaceable) in ROOT_KNOWLEDGE_SEEDS {
         let relative = PathBuf::from(relative);
-        let bytes = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?
+        let installed = match read_optional_regular(root, &relative, MAX_USER_FILE_BYTES) {
+            Err(_) if backup::skipped::closed_guide(root, &relative) => None,
+            installed => installed?,
+        };
+        let bytes = installed
             .filter(|bytes| !replaceable.contains(&sha256_digest(bytes).as_str()))
             .unwrap_or_else(|| seed.to_vec());
         files.insert(

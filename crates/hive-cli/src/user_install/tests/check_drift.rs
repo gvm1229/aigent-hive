@@ -110,3 +110,27 @@ fn real_drift_names_its_path_and_the_step_that_ends_it() {
         }
     }
 }
+
+/// OV170-423: an install goes on without a guide it may neither read nor move, and says so.
+#[test]
+fn an_install_past_a_stuck_guide_names_it() {
+    let (temporary, runner) = installed(&[UserHost::Claude]);
+    let home = temporary.path();
+    let guide = home.join(backup::skipped::DISCORD_GUIDE);
+    fs::create_dir_all(guide.parent().expect("folder")).expect("folder");
+    fs::write(&guide, b"old guide").expect("guide");
+    let Some(denied) = backup::skipped::NoRead::stuck(&guide) else {
+        return;
+    };
+    let result = run(
+        home,
+        UserOperation::Install,
+        &[UserHost::Claude],
+        UserMode::Apply,
+        &runner,
+    );
+    assert_eq!(result.exit_code, 0, "{}", result.message);
+    assert!(result.message.contains(backup::skipped::DISCORD_GUIDE));
+    drop(denied);
+    assert_eq!(fs::read(&guide).expect("guide"), b"old guide");
+}

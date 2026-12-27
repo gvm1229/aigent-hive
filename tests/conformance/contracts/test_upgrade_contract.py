@@ -1347,9 +1347,11 @@ class DamagedUserProjectionRecordHeals(HistoricalHandoffRuns):
 
 
 @contextlib.contextmanager
-def no_read_permission(root: Path, *relatives: str):
+def no_read_permission(root: Path, *relatives: str, stuck: bool = False):
     """Takes the permission to read files away and gives it back wherever Hive moved them, so the
-    disposable folder can be deleted."""
+    disposable folder can be deleted. A `stuck` file cannot be moved either: Windows denies (R),
+    other systems also close its folder for changes."""
+    folders = {(root / relative).parent for relative in relatives} if stuck and os.name != "nt" else set()
     modes = {root / relative: (root / relative).stat().st_mode & 0o777 for relative in relatives}
 
     def grant(path: Path) -> None:
@@ -1362,15 +1364,19 @@ def no_read_permission(root: Path, *relatives: str):
         for relative in relatives:
             if os.name == "nt":
                 # Everyone, by its language-neutral name; RD is the right to read the data.
-                subprocess.run(["icacls", str(root / relative), "/deny", "*S-1-1-0:(RD)"], check=True,
-                               capture_output=True)
+                subprocess.run(["icacls", str(root / relative), "/deny",
+                                f"*S-1-1-0:({'R' if stuck else 'RD'})"], check=True, capture_output=True)
             else:
                 (root / relative).chmod(0)
+        for folder in folders:
+            folder.chmod(0o500)
         yield
     finally:
+        for folder in folders:
+            folder.chmod(0o700)
         moved = [path for path in (root / ".hive/quarantine").rglob("*") if path.is_file()]
         for path in [root / relative for relative in relatives] + moved:
-            if path.exists():
+            if stuck or path.exists():
                 grant(path)
 
 
@@ -1410,6 +1416,41 @@ class UnreadableRecordNeverStopsTheUpdate(HistoricalHandoffRuns):
                 code, result = self.run_form(self.UPDATE, root, terminal=False)
                 self.assertEqual((code, result["status"]), (0, "success"), result)
                 self.assertNotIn("backup_skipped", result["data"])
+
+    def test_a_stuck_file_stops_only_an_update_that_needs_it(self) -> None:
+        """OV170-423: `(R)` on Windows refuses reading and moving a file."""
+        root = self.installed_root("stuck")
+        others = lambda: {  # noqa: E731
+            path.relative_to(root).as_posix(): path.read_bytes()
+            for folder in (".hive/config", ".hive/install", ".claude", ".codex")
+            for path in (root / folder).rglob("*") if path.is_file() and path.suffix != ".lock"}
+        old = (root / GUIDE).read_bytes()
+        with no_read_permission(root, GUIDE, stuck=True):
+            for _ in range(2):
+                code, result = self.run_form(self.UPDATE, root, terminal=False)
+                self.assertEqual((code, result["status"]), (0, "success"), result)
+                [left] = result["data"]["backup_skipped"]
+                self.assertEqual((left["path"], left["moved_to"]), (GUIDE, None))
+                self.assertIn("os error", left["move_error"])
+                self.assertIn(GUIDE, result["message"])
+                _, doctor = self.run_form(["doctor", "--output", "json"], root, terminal=False)
+                self.assertEqual(doctor["data"]["unreadable_files"], [GUIDE])
+                self.assertIn(GUIDE, doctor["next_action"])
+        _, doctor = self.run_form(["doctor", "--output", "json"], root, terminal=False)
+        self.assertEqual(doctor["data"]["unreadable_files"], [])
+        self.assertEqual((root / GUIDE).read_bytes(), old)
+        for relative in (USER_PROJECTION, ".hive/install/codex.json"):
+            with self.subTest(file=relative):
+                before = others()
+                with no_read_permission(root, relative, stuck=True):
+                    code, result = self.run_form(self.UPDATE, root, terminal=False)
+                    self.assertNotEqual(code, 0, result)
+                    self.assertIn(relative, result["next_action"])
+                    self.assertRegex(result["next_action"], "permission|권한")
+                self.assertEqual(others(), before)
+        code, result = self.run_form(self.UPDATE, root, terminal=False)
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertNotIn("backup_skipped", result["data"])
 
     def test_a_user_file_is_never_set_aside(self) -> None:
         root = self.installed_root("no-permission-user")

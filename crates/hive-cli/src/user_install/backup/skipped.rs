@@ -3,12 +3,25 @@
 //! A record that Hive derives and this account may not read never stops the update: it moves,
 //! unread, to `.hive/quarantine/`, and the update writes a new one. The result names every file
 //! that is not in the backup. A user's file without read permission still stops the update.
-use super::{portable, set_aside_unread, Dir, InstallError};
+//!
+//! A record that cannot be moved either stays as it is (OV170-423). The update goes on without
+//! the few it does not need ([`OPTIONAL`]) and stops before any change for every other one.
+use super::{portable, read_optional_regular, set_aside_unread, Dir, InstallError, FILE_LIMIT};
 use crate::user_setup::InterfaceLanguage;
 use crate::ActionResult;
 use serde::Serialize;
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Hive's guide page. Hive writes it again when it is missing.
+pub(crate) const DISCORD_GUIDE: &str = ".hive/guides/discord-usage-notifications.html";
+
+/// Records that an update neither needs to read nor has to replace.
+const OPTIONAL: &[&str] = &[
+    DISCORD_GUIDE,
+    ".hive/config/project-base.json",
+    ".hive/config/update-state.json",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -45,7 +58,7 @@ impl Skipped {
 
 /// Whether the system refused access. A file that another process holds open is a different
 /// error ([`crate::user_install::file_locked_or_busy`]) and ends by itself.
-fn access_denied(message: &str) -> bool {
+pub(crate) fn access_denied(message: &str) -> bool {
     let codes: &[&str] = if cfg!(windows) {
         &["(os error 5)"]
     } else {
@@ -57,6 +70,12 @@ fn access_denied(message: &str) -> bool {
 /// Whether a regular file was found but may not be read.
 pub(super) fn unreadable(error: &InstallError) -> bool {
     matches!(error, InstallError::Internal(_)) && access_denied(error.message())
+}
+
+/// Whether `relative` is the guide and this account may not read it.
+pub(in crate::user_install) fn closed_guide(root: &Dir, relative: &Path) -> bool {
+    relative == Path::new(DISCORD_GUIDE)
+        && read_optional_regular(root, relative, FILE_LIMIT).is_err_and(|error| unreadable(&error))
 }
 
 /// The file or folder under the user root that a failure names as closed to this account.
@@ -74,17 +93,70 @@ pub(crate) fn denied_path(message: &str) -> Option<String> {
         .filter(|path| path.starts_with('.'))
 }
 
-/// Moves every record that may not be read out of the way. One that cannot be moved stays.
-pub(super) fn set_aside(root: &Dir, skipped: &mut [Skipped]) {
+/// Moves every record that may not be read out of the way. One that cannot be moved stays. When
+/// the update needs that one, the others go back, so the refusal changed nothing.
+pub(super) fn set_aside(root: &Dir, skipped: &mut [Skipped]) -> Result<(), InstallError> {
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     for file in skipped
         .iter_mut()
         .filter(|file| file.reason == Why::NoPermission)
     {
-        match set_aside_unread(root, Path::new(&file.path)) {
-            Ok(target) => file.moved_to = target.map(|target| portable(&target)),
-            Err(error) => file.move_error = Some(error.message().to_owned()),
+        let path = PathBuf::from(&file.path);
+        match set_aside_unread(root, &path) {
+            Ok(target) => {
+                file.moved_to = target.as_deref().map(portable);
+                moved.extend(target.map(|target| (path, target)));
+            }
+            Err(error) if OPTIONAL.contains(&file.path.as_str()) => {
+                file.move_error = Some(error.message().to_owned());
+            }
+            Err(error) => {
+                let mut kept = String::new();
+                for (path, target) in moved.iter().rev() {
+                    if super::move_unread(root, target, path).is_err() {
+                        kept = format!("{kept}; {} is now {}", portable(path), portable(target));
+                    }
+                }
+                let kept = if kept.is_empty() {
+                    "; nothing was changed"
+                } else {
+                    kept.as_str()
+                };
+                return Err(error.with_suffix(kept));
+            }
         }
     }
+    Ok(())
+}
+
+/// The Hive files under the user root that this account may not read. Reads only.
+pub(crate) fn denied_files(user_root: &Path) -> Vec<String> {
+    let Ok((_, root)) = super::open_canonical_user_root(user_root) else {
+        return Vec::new();
+    };
+    let mut paths = super::standard_paths(&root).unwrap_or_default();
+    paths.extend([crate::user_setup::USER_PROGRESS, DISCORD_GUIDE].map(PathBuf::from));
+    paths
+        .iter()
+        .filter(|path| path.starts_with(".hive"))
+        .filter(|path| {
+            read_optional_regular(&root, path, FILE_LIMIT).is_err_and(|error| unreadable(&error))
+        })
+        .map(|path| portable(path))
+        .collect()
+}
+
+/// What `hive doctor` says about [`denied_files`].
+pub(crate) fn denied_line(files: &[String], korean: bool) -> Option<String> {
+    if files.is_empty() {
+        return None;
+    }
+    let files = files.join(", ");
+    Some(if korean {
+        format!("이 계정이 읽을 수 없는 Hive 파일: {files}. 이 계정에 읽기·쓰기 권한을 준 뒤 `hive update` 실행(Hive는 권한을 바꾸지 않음)")
+    } else {
+        format!("Hive files this account may not read: {files}. Give this account permission to read and write them, then run `hive update`; Hive does not change permissions")
+    })
 }
 
 fn sentence(skipped: &[Skipped], korean: bool) -> String {
@@ -92,9 +164,13 @@ fn sentence(skipped: &[Skipped], korean: bool) -> String {
         skipped
             .iter()
             .filter(|file| wanted(file))
-            .map(|file| match &file.moved_to {
-                Some(target) => format!("{} → {target}", file.path),
-                None => file.path.clone(),
+            .map(|file| match (&file.moved_to, &file.move_error) {
+                (Some(target), _) => format!("{} → {target}", file.path),
+                (None, Some(error)) => {
+                    let reason = error.rsplit(": ").next().unwrap_or(error);
+                    format!("{} ({reason})", file.path)
+                }
+                (None, None) => file.path.clone(),
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -111,7 +187,7 @@ fn sentence(skipped: &[Skipped], korean: bool) -> String {
             ),
             (
                 stayed,
-                "읽을 권한이 없는 Hive 기록이며 옮길 수도 없어 제자리에 둠",
+                "읽을 수도 옮길 수도 없어 갱신하지 못하고 예전 내용 그대로 둔 Hive 파일. 이 계정에 읽기·쓰기 권한을 준 뒤 `hive update`를 다시 실행하면 갱신됨",
             ),
             (linked, "링크이거나 너무 큰 파일"),
             (busy, "다른 앱이 사용 중인 파일"),
@@ -124,7 +200,7 @@ fn sentence(skipped: &[Skipped], korean: bool) -> String {
             ),
             (
                 stayed,
-                "Hive records this account may neither read nor move, left in place",
+                "Hive files this account may neither read nor move, so they keep their old content; give this account permission to read and write them, then run `hive update` again",
             ),
             (linked, "links or files that are too large"),
             (busy, "files another app is using"),
@@ -140,6 +216,21 @@ fn sentence(skipped: &[Skipped], korean: bool) -> String {
         format!("갱신 전 백업에 넣지 못한 파일이 있습니다. {list}.")
     } else {
         format!("The backup made before this update does not hold every file. {list}.")
+    }
+}
+
+/// Says that a direct install left the guide as it was, which an update already says itself.
+pub(in crate::user_install) fn attach_closed_guide(
+    user_root: &Path,
+    language: InterfaceLanguage,
+    result: &mut ActionResult,
+) {
+    let closed: Vec<String> = denied_files(user_root)
+        .into_iter()
+        .filter(|path| path == DISCORD_GUIDE)
+        .collect();
+    if let Some(line) = denied_line(&closed, language == InterfaceLanguage::Ko) {
+        result.message = format!("{}. {line}.", result.message.trim_end_matches('.'));
     }
 }
 
@@ -161,13 +252,30 @@ pub(crate) fn attach(skipped: &[Skipped], language: InterfaceLanguage, result: &
 /// Takes the permission to read a file away for one test and gives it back when dropped, so the
 /// temporary folder can be deleted.
 #[cfg(test)]
-pub(crate) struct NoRead(std::path::PathBuf);
+pub(crate) struct NoRead {
+    path: PathBuf,
+    /// Windows: `icacls` right to deny. Unix: whether the folder is closed for changes too.
+    rights: &'static str,
+}
 
 #[cfg(test)]
 impl NoRead {
     /// Nothing when this account reads the file anyway, as root does on Unix.
     pub(crate) fn new(path: &Path) -> Option<Self> {
-        let guard = Self(path.to_path_buf());
+        Self::deny(path, "RD")
+    }
+
+    /// The file can be neither read nor moved, as on Windows after `icacls /deny …:(R)`. On
+    /// Unix the folder is closed for changes, so give the file one of its own.
+    pub(crate) fn stuck(path: &Path) -> Option<Self> {
+        Self::deny(path, "R")
+    }
+
+    fn deny(path: &Path, rights: &'static str) -> Option<Self> {
+        let guard = Self {
+            path: path.to_path_buf(),
+            rights,
+        };
         guard.set(true);
         assert!(path.symlink_metadata().is_ok(), "{}", path.display());
         if std::fs::read(path).is_ok() {
@@ -181,14 +289,15 @@ impl NoRead {
 
     #[cfg(windows)]
     fn set(&self, denied: bool) {
-        // `*S-1-1-0` is Everyone on every display language; RD is the right to read the data.
-        let entry: &[&str] = if denied {
-            &["/deny", "*S-1-1-0:(RD)"]
+        // `*S-1-1-0` is Everyone on every display language; RD is the right to read the data
+        // and R also holds the rights that a rename needs.
+        let entry = if denied {
+            ["/deny".to_owned(), format!("*S-1-1-0:({})", self.rights)]
         } else {
-            &["/remove:d", "*S-1-1-0"]
+            ["/remove:d".to_owned(), "*S-1-1-0".to_owned()]
         };
         let output = std::process::Command::new("icacls")
-            .arg(&self.0)
+            .arg(&self.path)
             .args(entry)
             .output()
             .expect("icacls");
@@ -198,22 +307,33 @@ impl NoRead {
     #[cfg(unix)]
     fn set(&self, denied: bool) {
         use std::os::unix::fs::PermissionsExt;
-        let mode = if denied { 0o000 } else { 0o600 };
-        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        let set = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        };
+        let folder = self.path.parent().filter(|_| self.rights == "R");
+        if let Some(folder) = folder.filter(|_| !denied) {
+            set(folder, 0o700);
+        }
+        set(&self.path, if denied { 0o000 } else { 0o600 });
+        if let Some(folder) = folder.filter(|_| denied) {
+            set(folder, 0o500);
+        }
     }
 
     /// Gives the permission back at the place the file was moved to.
     pub(crate) fn moved_to(&mut self, path: std::path::PathBuf) {
-        self.0 = path;
+        self.path = path;
     }
 }
 
 #[cfg(test)]
 impl Drop for NoRead {
     fn drop(&mut self) {
-        if self.0.exists() && !std::thread::panicking() {
+        // Windows may hide a stuck file from `exists`, and it never moved.
+        let there = self.rights == "R" || self.path.exists();
+        if there && !std::thread::panicking() {
             self.set(false);
-        } else if self.0.exists() {
+        } else if there {
             // A second panic would abort: restore without asserting.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.set(false)));
         }
