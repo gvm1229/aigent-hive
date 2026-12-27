@@ -37,14 +37,15 @@ pub(crate) fn stalled_projects(folder: &Path, user_root: Option<&Path>) -> Vec<S
 /// JSON output lists the files to decide; the human output does not.
 fn command(project: &StalledProject) -> String {
     format!(
-        "`hive project repair --target \"{}\" --output json`",
-        project.root.display()
+        "`hive project repair --target {} --output json`",
+        super::command_target(&project.root)
     )
 }
 
 /// For a person in a terminal.
 pub(crate) fn person_line(project: &StalledProject, korean: bool) -> String {
-    let root = project.root.display();
+    let root = super::plain_root(&project.root);
+    let root = root.display();
     if korean {
         format!("Aigent Hive: 프로젝트 {root}의 Hive 갱신이 중간에 멈췄습니다. 이 프로젝트에서 AI 에이전트 세션을 열면 에이전트가 자동으로 고칩니다")
     } else {
@@ -134,7 +135,7 @@ mod tests {
             assert!(!person.contains('\n'), "{person}");
             let agent = agent_line(&project, korean);
             let command = format!(
-                "`hive project repair --target \"{}\" --output json`",
+                "`hive project repair --target '{}' --output json`",
                 work.path().display()
             );
             assert!(agent.contains(&command), "{agent}");

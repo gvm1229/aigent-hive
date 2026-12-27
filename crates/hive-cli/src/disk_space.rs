@@ -88,6 +88,19 @@ fn resolved(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// One single-quoted argument of a printed command, for `PowerShell` on Windows and `sh` elsewhere.
+pub(crate) fn shell_quote(path: &Path) -> String {
+    let value = path.to_string_lossy();
+    format!(
+        "'{}'",
+        if cfg!(windows) {
+            value.replace('\'', "''")
+        } else {
+            value.replace('\'', "'\"'\"'")
+        }
+    )
+}
+
 pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     text.strip_prefix(r"\\?\")
