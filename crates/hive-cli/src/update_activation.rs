@@ -898,13 +898,8 @@ fn update_flow_with_projection_channel(
     // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
     // stops the new program from being installed; the saved hosts are read after it.
     let installed_owner = rescue.as_ref().unwrap_or(&owner);
-    write_prompt(
-        output,
-        context.language,
-        installed_owner,
-        &target,
-        !selection.confirmed,
-    )?;
+    let asks = !selection.confirmed;
+    write_prompt(output, context.language, installed_owner, &target, asks)?;
     if !selection.confirmed {
         // Nobody waits while a person reads the question.
         context.turn.release();
