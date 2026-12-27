@@ -5,7 +5,7 @@ topic_slug: judge-verification
 language: ko
 counterpart: ../en/judge-verification.md
 title: "Judge verification 경계"
-summary: "루프 terminal evidence 수용 전 외부 서명 Ed25519 Judge quorum 재검증."
+summary: "외부 서명 Ed25519 Judge quorum의 검증 경계."
 tags: [judge, security, verification]
 aliases: ["Ed25519 judge quorum"]
 sources:
@@ -21,7 +21,6 @@ status: active
 # Judge verification 경계
 
 Hive 범위: bounded evidence package와 외부 서명 assignment·verdict·critical human approval 검증.
-Private key·signing·agent 실행 비소유. 루프 Judge verifier의 필수 결합: v2 quorum request digest,
-외부 보호 trust root, exact run·revision·node·attempt·evidence ID. Hive의 evidence 수용 조건:
-Ed25519 quorum 재검증 뒤 authenticated PASS와 동일 subject 확인. Completion 권한 제외 대상:
-단순 authentication flag, unsigned request, 바뀐 request bytes, target 안 trust root.
+Private key·signing·agent 실행 비소유. PASS 인정 조건: v2 quorum request와
+외부 보호 trust root의 Ed25519 quorum 검증 통과. Completion 권한 제외 대상: 단순
+authentication flag, unsigned request, 바뀐 request bytes, target 안 trust root.

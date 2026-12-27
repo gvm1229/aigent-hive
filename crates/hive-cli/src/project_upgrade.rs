@@ -318,13 +318,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                         return Err(UpdateError::Conflict("Codex plugin changed after the project cleanup preview; no project files changed".to_owned()));
                     }
                 }
-                let mut applied =
-                    apply_retiring_leftover_claims(&target_dir, &target, &plan, user_root.as_deref())?;
-                for path in record_settings(&target_dir)? {
-                    if !applied.changed_paths.contains(&path) {
-                        applied.changed_paths.push(path);
-                    }
-                }
+                let applied = apply_and_record(&target_dir, &target, &plan, user_root.as_deref())?;
                 // Project catalog entry and card (derived); never fails the refresh.
                 if let Some(root) = user_root.as_deref() {
                     crate::project_catalog::after_project_change(root, &target);
@@ -354,6 +348,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             result.message.push_str(pages::TRACKED_NOTICE);
         }
         name_target(Path::new(target), &mut result);
+        settle_next(Path::new(target), &mut result);
         repair::point_to_repair(Path::new(target), &mut result);
     }
     emit(&result);
@@ -1979,6 +1974,40 @@ fn apply(target: &Dir, plan: &UpgradePlan) -> Result<ProjectResult, UpdateError>
         }
     }
     result
+}
+
+/// Apply a reviewed plan and move the settings back into `project.toml`/`project.lock`.
+fn apply_and_record(
+    target_dir: &Dir,
+    target: &Path,
+    plan: &UpgradePlan,
+    user_root: Option<&Path>,
+) -> Result<ProjectResult, UpdateError> {
+    // Settings move back to their old files and out again around the write, so the steps below
+    // also name files that end up as they were, or that never exist. Name real changes only.
+    let read = |path: &str| std::fs::read(target.join(path)).ok();
+    let before: BTreeMap<String, Option<Vec<u8>>> = plan
+        .changed_paths
+        .iter()
+        .map(String::as_str)
+        .chain(
+            hive_core::project_store::STORED
+                .iter()
+                .map(|entry| entry.path),
+        )
+        .chain([sync::PROJECT_TOML, sync::PROJECT_LOCK])
+        .map(|path| (path.to_owned(), read(path)))
+        .collect();
+    let mut applied = apply_retiring_leftover_claims(target_dir, target, plan, user_root)?;
+    for path in record_settings(target_dir)? {
+        if !applied.changed_paths.contains(&path) {
+            applied.changed_paths.push(path);
+        }
+    }
+    applied
+        .changed_paths
+        .retain(|path| before.get(path).is_none_or(|bytes| *bytes != read(path)));
+    Ok(applied)
 }
 
 /// Give moved settings back their old files before a writer that only knows old paths (project
@@ -3916,6 +3945,14 @@ fn name_target(target: &Path, result: &mut ProjectResult) {
     let named = |text: &mut String| *text = text.replace("<project>", &target);
     named(&mut result.message);
     result.next_action.iter_mut().for_each(named);
+}
+
+/// Give a refusal that only says its action in the message a `next_action` (OV170-425).
+fn settle_next(target: &Path, result: &mut ProjectResult) {
+    if result.status != "success" {
+        let target = plain_root(target).display().to_string();
+        crate::refusal_next::project(&mut result.message, &mut result.next_action, &target);
+    }
 }
 
 /// A project root as a person or a command reads it: no Windows `\\?\` form, which a root found
@@ -6590,6 +6627,148 @@ mod tests {
         assert!(error.contains("your answers or approvals"), "{error}");
         assert!(store::unfold(&cap).is_err());
         assert_eq!(snapshot(&root), before, "differing copies move nothing");
+    }
+
+    /// OV170-425: a setting left in its old file next to its new place, with different text, is
+    /// refused by `--check` exactly as by the sync itself.
+    #[test]
+    fn check_refuses_two_copies_of_a_setting_as_sync_does() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        fs::write(
+            root.join(".hive/config/role-seeds.yml"),
+            b"schema_version: 1\n# an old copy\n",
+        )
+        .unwrap();
+        commit_all(&root);
+        let refused = sync::sync(&root).unwrap_err();
+        assert!(matches!(refused, UpdateError::Conflict(_)), "{refused}");
+        let checked = sync::check(&root).unwrap_err();
+        assert!(matches!(checked, UpdateError::Conflict(_)), "{checked}");
+        assert_eq!(checked.to_string(), refused.to_string());
+    }
+
+    /// OV170-425: a deleted project.toml in a long folder name keeps the named command whole in
+    /// the session start line.
+    #[test]
+    fn a_long_session_start_line_never_cuts_a_command() {
+        let temporary = tempdir().unwrap();
+        let root = temporary
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("긴 작업 폴더 이름 with spaces ".repeat(3).trim_end());
+        fs::create_dir_all(&root).unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        fs::remove_file(root.join(sync::PROJECT_TOML)).unwrap();
+        commit_all(&root);
+        let mut failed = failure(&sync::sync(&root).unwrap_err());
+        name_target(&root, &mut failed);
+        // The advice names the folder without the Windows `\\?\` form of a resolved path.
+        let shown = plain_root(&root);
+        let command = format!("`hive project sync --target \"{}\"`", shown.display());
+        assert!(failed.message.contains(&command), "{}", failed.message);
+        let line = sync::hook_notice(&failed).2.unwrap();
+        assert_eq!(line.matches('`').count() % 2, 0, "{line}");
+        assert!(line.contains(&command), "{line}");
+    }
+
+    /// OV170-425: the refusals of a real project name one next step and say it once.
+    #[test]
+    fn a_refused_project_names_its_next_step() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        let refused = || {
+            let mut failed = failure(&sync::sync(&root).unwrap_err());
+            name_target(&root, &mut failed);
+            settle_next(&root, &mut failed);
+            (failed.message, failed.next_action.unwrap_or_default())
+        };
+        let settings = fs::read_to_string(root.join(sync::PROJECT_TOML)).unwrap();
+        for (broken, step) in [
+            (None, "restore .hive/project.toml from Git"),
+            (
+                Some(format!("{settings}<<<<<<< a\n=======\n>>>>>>> b\n")),
+                "resolve the Git conflict markers",
+            ),
+        ] {
+            match broken {
+                Some(text) => fs::write(root.join(sync::PROJECT_TOML), text).unwrap(),
+                None => fs::remove_file(root.join(sync::PROJECT_TOML)).unwrap(),
+            }
+            commit_all(&root);
+            let (message, next) = refused();
+            assert!(next.starts_with(step), "{next}");
+            assert!(next.contains("hive project sync --target"), "{next}");
+            assert!(!message.contains("hive project sync"), "{message}");
+        }
+        fs::write(root.join(sync::PROJECT_TOML), settings).unwrap();
+        fs::write(
+            root.join(".hive/config/role-seeds.yml"),
+            b"schema_version: 1\n# an old copy\n",
+        )
+        .unwrap();
+        commit_all(&root);
+        let (message, next) = refused();
+        assert!(
+            next.starts_with("move the old file out of .hive/"),
+            "{next}"
+        );
+        assert!(!message.contains("then run"), "{message}");
+        // Following the step settles it.
+        fs::rename(
+            root.join(".hive/config/role-seeds.yml"),
+            root.join("role-seeds.copy.yml"),
+        )
+        .unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+    }
+
+    /// OV170-425: without Git, `upgrade --apply` names only files it really changed.
+    #[test]
+    fn upgrade_apply_without_git_names_only_changed_files() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        record_settings(&cap).unwrap();
+        mark_base_from_package(&root, &format!("{}-test.1", env!("CARGO_PKG_VERSION")));
+        record_settings(&cap).unwrap();
+        let before = snapshot(&root);
+        let plan = prepare_with_plugin(&cap, &empty).unwrap();
+        let applied = apply_and_record(&cap, &root, &plan, None).unwrap();
+        let after = snapshot(&root);
+        assert_ne!(applied.changed_paths, Vec::<String>::new());
+        for path in &applied.changed_paths {
+            assert_ne!(
+                before.get(Path::new(path)),
+                after.get(Path::new(path)),
+                "{path} did not change: {:?}",
+                applied.changed_paths
+            );
+        }
     }
 
     /// OV170-036: a conflicted lock that stores the base keeps the newer side; equal versions

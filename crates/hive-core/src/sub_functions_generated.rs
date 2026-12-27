@@ -40,7 +40,7 @@ pub const SUB_FUNCTIONS: &[SubFunction] = &[
         description_en: "(hephaistos) Implements a saved plan and cleans up the resulting code. Use only when the user names hephaistos, 헤파이스토스, Hephaestus.",
         description_ko: "(hephaistos) 저장한 계획을 구현하고 결과 코드를 정리. 사용자가 hephaistos, 헤파이스토스, Hephaestus 중 하나를 부를 때만 사용.",
         aliases: &["Hephaestus"],
-        commands: &["role", "agent", "run", "loop"],
+        commands: &["role", "agent", "run"],
     },
     SubFunction {
         name: "apollon",

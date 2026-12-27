@@ -12,7 +12,6 @@ sources:
   - "repo:docs/archive/plans/verified-workflow-0.10.0.md#sha256:6b2ee66b721493ad6c69f2f22d56ed16a6b47886e7609a4be42bff9aea768c57"
   - "repo:docs/decisions/ADR-0020-0.10.0-product-scope.md#sha256:ad9cb8515b898f2af4e7f196fcb5e9d147dede8f61b35df7987a79de511eaf56"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
-  - "repo:scripts/accept-verified-workflow.py#sha256:865acd5559cdd53cb1affd18e3018418b6e148dc989ca5a8f766e2abac4f58a5"
 links: [host-neutral-continuation, v0-10-product-scope]
 reviewed_revision: "git:c06e1d0e8077c4fb0a20bb209c2580570454f354"
 status: active
@@ -27,4 +26,4 @@ canonical run creation, intentional failure then successful retry, a separate ho
 receipt, fresh-process/session recovery, and terminal cancellation in one receipt. It proves CLI
 process recovery, not a Codex desktop restart, and gives no quorum authority to one Judge receipt.
 
-0.17.0: the product Skill became `autonomous-workflow`. The old name routes to it with `renamed_from`; the loop state machine stays in the `hive loop` CLI.
+0.17.0: the product Skill became `autonomous-workflow`. The old name routes to it with `renamed_from`; repeat work with the app's `/goal` or this Skill.

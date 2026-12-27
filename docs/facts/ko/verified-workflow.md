@@ -12,7 +12,6 @@ sources:
   - "repo:docs/archive/plans/verified-workflow-0.10.0.md#sha256:6b2ee66b721493ad6c69f2f22d56ed16a6b47886e7609a4be42bff9aea768c57"
   - "repo:docs/decisions/ADR-0020-0.10.0-product-scope.md#sha256:ad9cb8515b898f2af4e7f196fcb5e9d147dede8f61b35df7987a79de511eaf56"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
-  - "repo:scripts/accept-verified-workflow.py#sha256:865acd5559cdd53cb1affd18e3018418b6e148dc989ca5a8f766e2abac4f58a5"
 links: [host-neutral-continuation, v0-10-product-scope]
 reviewed_revision: "git:c06e1d0e8077c4fb0a20bb209c2580570454f354"
 status: active
@@ -27,4 +26,4 @@ retry·별도 host-owned Judge receipt·새 process/session 복구·terminal 취
 검증. 증명 범위는 CLI process 복구이며 Codex desktop 재시작과 단일 Judge의 인증 quorum
 완료 권한은 제외.
 
-0.17.0: 제품 Skill은 `autonomous-workflow`로 교체. 옛 이름 호출은 새 이름과 `renamed_from`으로 route, 반복 상태 기계는 `hive loop` CLI에 유지.
+0.17.0: 제품 Skill은 `autonomous-workflow`로 교체. 옛 이름 호출은 새 이름과 `renamed_from`으로 route, 반복은 앱의 `/goal`이나 이 Skill 사용.

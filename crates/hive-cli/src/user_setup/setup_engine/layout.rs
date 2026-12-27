@@ -334,7 +334,6 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
             "Discord 사용량 모니터 채널",
             "Discord usage-monitor channel",
         ),
-        "discord-channel-loop" => ("Discord 반복 작업 채널", "Discord loop channel"),
         "discord-channel-decision" => ("Discord 결정 질문 채널", "Discord decision channel"),
         "discord-channel-mediation" => ("Discord 팀 중재 채널", "Discord mediation channel"),
         "discord-channel-orchestrator" => {

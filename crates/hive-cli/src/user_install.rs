@@ -410,7 +410,7 @@ const PUBLISHED_DISCORD_USAGE_GUIDE_DIGESTS: &[&str] = &[
     // 0.17.0-test.29
     "sha256:3c896ba5e4b273ac4bc924dd6bb93bcf081f302149c298cf39147536bb8cbdf0",
     // 0.17.0-test.39
-    "sha256:ea14216c87d873ba0ad396445c60189e03290c3e7041750e979f0e3185bbf496",
+    "sha256:c2b3de2cabc55103ac9bd29e2cc28ed9ba1afac5f07f093f5d4efcdb575ef3c9",
 ];
 const USER_070_SETUP_REVIEW: &[u8] = b"schema_version: 1\nsource_version: 0.7.0\nsetup_required: true\nwiki_markdown_preserved: true\nlegacy_skill_projection: all-built-ins\n";
 
@@ -1754,6 +1754,9 @@ fn configured_host(
             arguments.host.as_str()
         ));
         return Ok(result);
+    }
+    if mode == UserMode::Apply {
+        user_edits::note_missing(&arguments.user_root);
     }
     // An apply ends an open transaction itself and then goes on (OV170-337).
     let result = execute(UserOperation::Install, &arguments, runner)?;
@@ -16849,6 +16852,36 @@ pub(crate) mod tests {
             )
             .expect("update after a deletion");
             assert!(skill.is_file());
+        }
+    }
+
+    /// OV170-425: an update that puts deleted Hive files back names them, once.
+    #[test]
+    fn an_update_names_the_deleted_files_it_puts_back() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            write_operational_setup(temporary.path(), &[host.as_str()]);
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let relative = format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/skills/product-update/SKILL.md",
+                host.as_str()
+            );
+            fs::remove_file(temporary.path().join(&relative)).expect("user deletion");
+            let root = open_user_root(temporary.path()).expect("root");
+            user_edits::settle(temporary.path(), &root).expect("settle");
+            let mut result = execute(
+                UserOperation::Update,
+                &args(temporary.path(), host, UserMode::Apply),
+                &StatefulHostRunner::new(temporary.path(), HostSabotage::None),
+            )
+            .expect("update after a deletion");
+            user_edits::attach_restored(&mut result);
+            assert!(result.message.contains(&relative), "{}", result.message);
+            let restored = &result.data.as_ref().expect("data")["restored_files"];
+            assert_eq!(restored["files"], json!([relative]));
+            let message = result.message.clone();
+            user_edits::attach_restored(&mut result);
+            assert_eq!(result.message, message);
         }
     }
 
