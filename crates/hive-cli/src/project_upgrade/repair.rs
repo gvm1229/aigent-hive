@@ -31,6 +31,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::user_setup::InterfaceLanguage;
+
 /// Result code of a project that needs the repair.
 pub(crate) const NEEDED: &str = "hive.project-repair-needed";
 
@@ -262,6 +264,27 @@ where to read its content before the upgrade, from this Hive and now. The decisi
 completes the upgrade or puts every file back. While Hive files hold uncommitted changes of
 yours, the repair waits and changes nothing, as `hive project sync` does.
 ";
+
+const USAGE_KO: &str = "\
+멈춘 프로젝트 갱신 중 Hive가 혼자 끝낼 수 없는 것을 마무리.
+
+USAGE:
+    hive project repair --target <folder> [--finish <decisions.json>] [--user-root <home>] [--output json]
+
+--finish가 없으면 프로젝트 파일 변경 없음. 결과에 갱신이 멈춘 이유와, 파일마다
+갱신 전 내용·이 Hive의 내용·현재 내용을 읽을 위치 표시. 결정 파일 형식:
+{\"repair_id\": \"...\", \"files\": [{\"path\": \"...\", \"take\": \"current|incoming|merged\",
+\"content\": \"...\"}]}. content는 merged에만 사용. --finish는 프로젝트를 먼저 백업한 뒤
+갱신을 끝내거나 모든 파일을 되돌림. Hive 파일에 커밋하지 않은 변경이 있으면
+`hive project sync`처럼 아무것도 바꾸지 않고 대기.
+";
+
+pub(crate) fn usage(language: InterfaceLanguage) -> &'static str {
+    match language {
+        InterfaceLanguage::Ko => USAGE_KO,
+        InterfaceLanguage::En => USAGE,
+    }
+}
 
 /// One file that needs a decision.
 struct Item {

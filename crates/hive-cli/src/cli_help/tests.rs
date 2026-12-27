@@ -364,6 +364,9 @@ fn all_help(language: InterfaceLanguage) -> Vec<(String, String)> {
         vec!["usage", "--help"],
         vec!["project", "upgrade", "--help"],
         vec!["project", "sync", "--help"],
+        vec!["project", "register", "--help"],
+        vec!["project", "list", "--help"],
+        vec!["storage", "--help"],
     ] {
         let arguments: Vec<String> = arguments.into_iter().map(str::to_owned).collect();
         let text = help_request(&arguments, language)
@@ -706,5 +709,71 @@ fn project_actions_and_index_rebuild_describe_themselves() {
     let index = crate::family_usage_lines("index").join("\n");
     for option in find("index").unwrap().options {
         assert!(index.contains(option), "{option}: {index}");
+    }
+}
+
+fn help_of(line: &str, language: InterfaceLanguage) -> String {
+    let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+    help_request(&words, language).unwrap_or_else(|| panic!("{line} has no help"))
+}
+
+/// OV170-425: `register` and `list` showed the screen of `project upgrade`.
+#[test]
+fn project_register_and_list_show_their_own_help() {
+    for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+        for action in ["register", "list"] {
+            let text = help_of(&format!("project {action} --help"), language);
+            let title = format!("hive project {action}: ");
+            assert!(text.starts_with(&title), "{text}");
+            for other in ["--scan", "--skill-merges", "hive project upgrade"] {
+                assert!(!text.contains(other), "{other}: {text}");
+            }
+        }
+        let list = help_of("project list --help", language);
+        assert!(!list.contains("--alias"), "{list}");
+    }
+}
+
+/// OV170-425: the help of `repair` and `registry` was English in both languages.
+#[test]
+fn project_repair_and_registry_help_has_a_korean_screen() {
+    for (action, words) in [
+        ("repair", "멈춘 프로젝트 갱신"),
+        ("registry", "프로젝트 목록"),
+    ] {
+        let line = format!("project {action} --help");
+        let ko = help_of(&line, InterfaceLanguage::Ko);
+        let en = help_of(&line, InterfaceLanguage::En);
+        assert!(ko.contains(words), "{ko}");
+        assert!(en.is_ascii(), "{en}");
+        let syntax = |text: &str| syntax_lines(text, &format!("hive project {action}"));
+        let registry = syntax_lines(&en, "hive project registry rebuild");
+        assert_eq!(syntax(&ko), syntax(&en));
+        assert_eq!(syntax_lines(&ko, "hive project registry rebuild"), registry);
+        for text in [ko, en] {
+            for line in text.lines() {
+                assert!(width(line) <= COLUMNS, "{line}");
+            }
+        }
+    }
+}
+
+/// OV170-425: `hive storage --help` named neither `home` nor `worktree` nor `scratch`.
+#[test]
+fn storage_help_describes_every_action_and_option() {
+    let entry = find("storage").unwrap();
+    for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+        let text = help_of("storage --help", language);
+        for action in entry.subcommands {
+            let row = format!("  {action} ");
+            assert!(
+                text.lines().any(|line| line.starts_with(&row)),
+                "{action}: {text}"
+            );
+        }
+        for option in entry.options {
+            assert!(text.contains(option), "{option}: {text}");
+        }
+        assert_eq!(help_of("storage worktree --help", language), text);
     }
 }
