@@ -16,8 +16,8 @@ the structural exception), the disk floor and measured model limits still
 apply. Start it only when the user
 asks.
 --for takes <number>m or <number>h, from 10m to 24h (default 4h); other
-values are refused, never shortened. --task names a slot record task or
-an autonomous loop that is still running.
+values are refused, never shortened. --task names a slot record task that
+is still running.
 It ends at the first of: the task done (or, without --task, the
 orchestrator's generation ending), off, free disk space below 10% of the
 drive, the automatic work limit, the time limit, no lease renewal for 30
