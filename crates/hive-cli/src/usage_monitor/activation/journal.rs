@@ -16,7 +16,7 @@ const LIMIT: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub(super) enum Phase {
+pub(in crate::usage_monitor) enum Phase {
     Prepared,
     BinaryStaged,
     Pausing,
@@ -33,7 +33,7 @@ pub(super) enum Phase {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Record {
+pub(in crate::usage_monitor) struct Record {
     pub schema_version: u8,
     pub operation_id: String,
     pub approval: String,
@@ -45,6 +45,23 @@ pub(super) struct Record {
     pub completed_at: Option<u64>,
     pub state_before_digest: Option<String>,
     pub prepared_state: Option<Vec<u8>>,
+}
+
+impl Record {
+    pub fn unfinished(&self) -> bool {
+        !matches!(self.phase, Phase::Complete | Phase::Cancelled)
+    }
+}
+
+/// The saved activation without finishing an interrupted write. A record this build cannot read
+/// counts as none: `enable` sets it aside.
+pub(in crate::usage_monitor) fn peek(root: &PinnedTarget) -> Option<Record> {
+    let store = Store {
+        root,
+        expected: None,
+    };
+    let bytes = store.read(PATH, LIMIT).ok().flatten()?;
+    store.parse_record(&bytes).ok()
 }
 
 #[derive(Deserialize, Serialize)]

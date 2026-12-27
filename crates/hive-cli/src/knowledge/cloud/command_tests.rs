@@ -218,6 +218,10 @@ impl CloudStore for Link {
     }
 }
 
+/// A stored key that the credential store cannot read, and one that is no key any more.
+const UNREADABLE: &str = "unreadable";
+const GARBLED: &str = "garbled";
+
 #[derive(Default)]
 struct Keys(RefCell<BTreeMap<String, String>>);
 
@@ -240,7 +244,10 @@ impl CredentialStore for KeyView<'_> {
     }
     fn load(&self, name: &CredentialName) -> Result<Option<Secret>, CredentialError> {
         let keys = self.keys.0.borrow();
-        Ok(keys.get(&format!("{name:?}")).cloned().map(Secret::new))
+        match keys.get(&format!("{name:?}")).cloned() {
+            Some(key) if key == UNREADABLE => Err(CredentialError::Invalid),
+            key => Ok(key.map(Secret::new)),
+        }
     }
     fn remove(&self, name: &CredentialName) -> Result<(), CredentialError> {
         self.keys.0.borrow_mut().remove(&format!("{name:?}"));
@@ -269,9 +276,10 @@ pub(super) struct Fake {
     refuse_creation: Option<CliFailure>,
     /// The database passwords that were command arguments, in order.
     passwords: Vec<String>,
-    /// The new project still has the last of them.
-    password_in_use: bool,
-    keep_password: bool,
+    /// How often Hive tried to change the database password with SQL.
+    refused_changes: usize,
+    /// Why no official program answers, for example because npm could not start it.
+    broken_cli: Option<CliFailure>,
     /// Identifier of the next project, whose address answers again.
     renewed: Option<&'static str>,
     pub(super) refuse_link: Rc<Cell<Option<CloudError>>>,
@@ -311,8 +319,8 @@ impl Fake {
             lose_answer: false,
             refuse_creation: None,
             passwords: Vec::new(),
-            password_in_use: false,
-            keep_password: false,
+            refused_changes: 0,
+            broken_cli: None,
             renewed: None,
             refuse_link: Rc::default(),
             addresses: Vec::new(),
@@ -404,6 +412,9 @@ impl World for Fake {
         }
         self.inputs
             .extend(input.map(|input| input.expose().to_owned()));
+        if let Some(failure) = &self.broken_cli {
+            return Err(failure.clone());
+        }
         if !self.signed_in {
             return Err(CliFailure::Other(None));
         }
@@ -432,7 +443,6 @@ impl World for Fake {
                     if command.database_password().is_none() {
                         return Err(CliFailure::WrongCall);
                     }
-                    self.password_in_use = true;
                 }
                 let id = match provider {
                     CloudProvider::Supabase => "abcdefghijklmnopqrst",
@@ -470,12 +480,10 @@ impl World for Fake {
             ("db", "query") => {
                 let (_, file) = line.split_once("--file ").unwrap();
                 let sql = fs::read_to_string(file.strip_suffix(" --yes").unwrap()).unwrap();
-                if sql.contains("alter role postgres password") {
-                    if self.keep_password {
-                        return Err(CliFailure::Other(None));
-                    }
-                    self.password_in_use = false;
-                    return Ok(Secret::new("{}".to_owned()));
+                if sql.contains("alter role postgres") {
+                    // 42501: Only superusers can alter privileged roles.
+                    self.refused_changes += 1;
+                    return Err(CliFailure::Other(None));
                 }
                 let database = self.database(provider);
                 database.borrow_mut().installed = true;
@@ -548,6 +556,12 @@ impl World for Fake {
         key: Secret,
         computer_id: &str,
     ) -> Result<Box<dyn CloudStore>, CloudError> {
+        if key.expose() == GARBLED {
+            return Err(match provider {
+                CloudProvider::Neon => CloudError::InvalidTarget,
+                _ => CloudError::Unauthorized,
+            });
+        }
         assert!(SECRETS.iter().any(|secret| key.expose().contains(secret)));
         assert_eq!(computer_id.len(), 16);
         self.opened += 1;
@@ -1333,5 +1347,7 @@ mod computers_tests;
 mod guide_tests;
 #[path = "real_service_tests.rs"]
 mod real_service_tests;
+#[path = "same_project_tests.rs"]
+mod same_project_tests;
 #[path = "upgrade_tests.rs"]
 mod upgrade_tests;

@@ -105,7 +105,7 @@ fn sb29_a_second_computer_joins_with_nothing_but_a_sign_in() {
             "{}",
             screen.message
         );
-        assert!(screen.message.contains("of your other computer"));
+        assert!(screen.message.contains("your other computer already uses"));
         if name != "mongodb" {
             // Atlas shows nothing before there is a database user.
             let facts = "last sync 2026-12-25, 2 pieces of knowledge";

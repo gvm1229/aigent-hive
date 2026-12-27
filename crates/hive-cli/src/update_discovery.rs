@@ -1,3 +1,4 @@
+use super::unwritable::{note_unsaved_check, UnsavedCheck};
 use super::{emit_action_result, ActionResult, Evidence};
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -197,6 +198,10 @@ fn check_installed(
     }
 
     let relative = Path::new(UPDATE_CHECK_STATE_RELATIVE);
+    let interrupted = interrupted_record(&root, relative);
+    if let Some(place) = &interrupted {
+        note_unsaved_check(UnsavedCheck::Interrupted(place.clone()));
+    }
     let existing = super::user_install::read_user_setup_file(&root, relative, MAX_STATE_BYTES)?;
     let state = existing
         .as_deref()
@@ -263,18 +268,26 @@ fn check_installed(
     let mut desired = serde_json_canonicalizer::to_vec(&state)
         .map_err(|error| format!("cannot serialize update-check state: {error}"))?;
     desired.push(b'\n');
-    let recorded = super::user_install::replace_user_setup_file(
-        &root,
-        relative,
-        existing.as_deref(),
-        Some(&desired),
-    );
-    if let Err(error) = recorded {
-        // The answer is known; only the record that spaces the checks is missing (OV170-396).
-        if super::unwritable::refusal(&arguments.user_root).is_none() {
-            return Err(error);
-        }
-        hive_core::write_access::note_skipped("update-check-record");
+    // The answer is known; only the record that spaces the checks may be missing (OV170-396,
+    // OV170-414). What a cut-off update left is never touched here.
+    let saved = interrupted.is_none()
+        && match super::user_install::replace_user_setup_file(
+            &root,
+            relative,
+            existing.as_deref(),
+            Some(&desired),
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                if super::unwritable::refusal(&arguments.user_root).is_some() {
+                    hive_core::write_access::note_skipped(super::unwritable::CHECK_RECORD);
+                } else {
+                    note_unsaved_check(UnsavedCheck::Failed(error));
+                }
+                false
+            }
+        };
+    if !saved {
         let code = if target.newer {
             "hive.update-available"
         } else {
@@ -305,6 +318,14 @@ fn check_installed(
             digest: sha256_digest(&desired),
         }],
     ))
+}
+
+/// What a cut-off replacement of the record left. Another check that is saving its record right
+/// now holds the same folder for a moment, so only one that stays counts.
+fn interrupted_record(root: &cap_std::fs::Dir, relative: &Path) -> Option<String> {
+    super::user_install::interrupted_replacement(root, relative)?;
+    std::thread::sleep(Duration::from_millis(200));
+    super::user_install::interrupted_replacement(root, relative)
 }
 
 /// The command that installs `target`: test releases need the explicit test channel.
@@ -532,6 +553,57 @@ mod tests {
             ["update-check-record"]
         );
         assert!(!temporary.path().join(UPDATE_CHECK_STATE_RELATIVE).exists());
+    }
+
+    /// OV170-414: a check stays a check, also when an earlier write was cut off. The commands that
+    /// write refuse that place as before, and their repair still ends the files it owns.
+    #[test]
+    fn a_check_beside_a_cut_off_record_answers_and_leaves_the_repair_to_writes() {
+        let temporary = user_root(true);
+        let arguments = arguments(&temporary);
+        let runtime = temporary.path().join(".hive/runtime");
+        let relative = Path::new(UPDATE_CHECK_STATE_RELATIVE);
+        let claim = runtime.join(crate::user_install::claim_name(relative));
+        fs::create_dir_all(&claim).expect("claim");
+        fs::write(claim.join("claimed.bin"), b"old").expect("old record");
+        let record = |now| {
+            format!(
+                r#"{{"installed_version":"0.7.0","last_success_unix":{now},"latest_version":"0.7.0","schema_version":2}}"#
+            )
+        };
+        for (record, code) in [
+            (None, "hive.update-available"),
+            (Some(record(1)), "hive.update-available"),
+            (Some(record(999_999)), "hive.update-check-throttled"),
+        ] {
+            if let Some(record) = &record {
+                fs::write(runtime.join("update-check.json"), record).expect("record");
+            }
+            let client = tags("0.8.0", None);
+            let result = check_installed(&arguments, 1_000_000, &client, "0.7.0").expect("answer");
+            assert_eq!(result.code, code);
+            assert!(result.changed_paths.is_empty() && result.evidence.is_empty());
+            let note = crate::unwritable::take().expect("note");
+            assert!(note["interrupted_update"]
+                .as_str()
+                .unwrap()
+                .ends_with("claimed.bin"));
+            assert_eq!(fs::read(claim.join("claimed.bin")).unwrap(), b"old");
+            assert_eq!(fs::read_dir(&claim).unwrap().count(), 1);
+            let now = fs::read_to_string(runtime.join("update-check.json")).ok();
+            assert_eq!(now, record);
+
+            let root = crate::user_install::open_user_root_for_setup(temporary.path()).unwrap();
+            let error = crate::user_install::replace_user_setup_file(
+                &root,
+                relative,
+                now.as_deref().map(str::as_bytes),
+                Some(b"new"),
+            )
+            .expect_err("a write still refuses");
+            assert!(error.contains("requires recovery"), "{error}");
+            assert_eq!(fs::read(claim.join("claimed.bin")).unwrap(), b"old");
+        }
     }
 
     #[test]

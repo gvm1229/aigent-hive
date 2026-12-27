@@ -1,0 +1,71 @@
+{
+  "data": [
+    {
+      "cwd": "C:\\fixture\\home",
+      "hooks": [
+        {
+          "key": "aigent-hive@aigent-hive:plugin.json#hooks[0]:session_start:0:0",
+          "eventName": "sessionStart",
+          "handlerType": "command",
+          "command": "hive project sync --hook codex --stdin-json",
+          "async": false,
+          "matcher": null,
+          "timeoutSec": 60,
+          "statusMessage": null,
+          "additionalContextLimit": null,
+          "sourcePath": "C:\\fixture\\codex\\plugins\\cache\\aigent-hive\\aigent-hive\\0.17.0\\.codex-plugin\\plugin.json",
+          "source": "plugin",
+          "pluginId": "aigent-hive@aigent-hive",
+          "environmentId": null,
+          "displayOrder": 0,
+          "enabled": true,
+          "isManaged": false,
+          "currentHash": "sha256:12ad724bd68694f3d4d25c2187a13b0a8d1bce35429a14168dc97e6f10fe3605/sha256:3bef2ec4eaa0e2c9d4532a22b2ddb1009e127d1a8e41111fc9d3b701d48df563",
+          "trustStatus": "untrusted"
+        },
+        {
+          "key": "aigent-hive@aigent-hive:plugin.json#hooks[0]:session_start:1:0",
+          "eventName": "sessionStart",
+          "handlerType": "command",
+          "command": "hive run auto-handoff hook --host codex --event SessionStart --stdin-json",
+          "async": false,
+          "matcher": null,
+          "timeoutSec": 10,
+          "statusMessage": null,
+          "additionalContextLimit": null,
+          "sourcePath": "C:\\fixture\\codex\\plugins\\cache\\aigent-hive\\aigent-hive\\0.17.0\\.codex-plugin\\plugin.json",
+          "source": "plugin",
+          "pluginId": "aigent-hive@aigent-hive",
+          "environmentId": null,
+          "displayOrder": 1,
+          "enabled": true,
+          "isManaged": false,
+          "currentHash": "sha256:7c7ecd096e07ed1410e91e5fbdf23a3c3dada06e66af22678ec2191380138626/sha256:3bef2ec4eaa0e2c9d4532a22b2ddb1009e127d1a8e41111fc9d3b701d48df563",
+          "trustStatus": "untrusted"
+        },
+        {
+          "key": "aigent-hive@aigent-hive:plugin.json#hooks[0]:stop:0:0",
+          "eventName": "stop",
+          "handlerType": "command",
+          "command": "hive run auto-handoff hook --host codex --event Stop --stdin-json",
+          "async": false,
+          "matcher": null,
+          "timeoutSec": 10,
+          "statusMessage": null,
+          "additionalContextLimit": null,
+          "sourcePath": "C:\\fixture\\codex\\plugins\\cache\\aigent-hive\\aigent-hive\\0.17.0\\.codex-plugin\\plugin.json",
+          "source": "plugin",
+          "pluginId": "aigent-hive@aigent-hive",
+          "environmentId": null,
+          "displayOrder": 2,
+          "enabled": true,
+          "isManaged": false,
+          "currentHash": "sha256:ce5b2f819461c489743ce2e72f2eb8525c31cb77d4832114aa962c430f35b835/sha256:3bef2ec4eaa0e2c9d4532a22b2ddb1009e127d1a8e41111fc9d3b701d48df563",
+          "trustStatus": "untrusted"
+        }
+      ],
+      "warnings": [],
+      "errors": []
+    }
+  ]
+}

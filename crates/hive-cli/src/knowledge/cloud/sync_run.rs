@@ -12,6 +12,7 @@ use super::cost::{
 use super::job::{question, AddressFor, Choice, Job, Stop};
 use super::local_only::{kept, replaced_by_cloud};
 use super::record::{AddressAnswer, Connection, MergeAnswer, PlanPage};
+use super::same_project;
 use super::settings;
 use super::store::{pull_all, push_all, CloudError, CloudProbe, CloudStore};
 use crate::user_install::backup::location;
@@ -175,7 +176,9 @@ fn sync_once(
     let known = job.records.settings(cloud);
     let mut reread = known.as_ref().is_none_or(|known| known.reread);
     let mut shared = known.unwrap_or_default();
-    for _ in 0..ROUNDS {
+    same_project::prepare(job, &state, probe.last_version == 0)?;
+    // Connecting projects changes what there is to compare, so it adds one round.
+    for round in 0..=ROUNDS {
         let since = if reread {
             0
         } else {
@@ -202,6 +205,11 @@ fn sync_once(
         state = outcome.state;
         state.last_version = state.last_version.max(settings_version.unwrap_or(0));
         job.records.save_state(cloud, &state)?;
+        if round == 0 && same_project::connect(job, &state, &mut report)? {
+            state.compare_all();
+            job.records.save_state(cloud, &state)?;
+            continue;
+        }
         report.withheld = outcome.withheld;
         report.without_folder = outcome.without_folder;
         report.waiting = outcome.uploads.len();
@@ -416,13 +424,17 @@ pub(super) fn open(
         }
         let name = job.key_name(provider, &cloud.target);
         let key = job.world.keys(connection.key_file).load(&name);
-        let Some(key) = key.map_err(|error| job.key_problem(error))? else {
+        let Some(key) = key.map_err(|error| job.key_problem(provider, error))? else {
             return Err(key_missing(job, provider));
         };
         let mut store = job
             .world
             .open(provider, &cloud.target, key, &connection.computer_id)
-            .map_err(|error| job.cloud_problem(provider, error))?;
+            .map_err(|error| match error {
+                // Nothing was sent yet, so this is about the form of the stored key.
+                CloudError::InvalidTarget | CloudError::Unauthorized => job.key_damaged(provider),
+                error => job.cloud_problem(provider, error),
+            })?;
         match store.probe().and_then(CloudProbe::ensure_supported) {
             Ok(probe) => return Ok((store, probe)),
             Err(CloudError::AddressNotAllowed) if !registered => {

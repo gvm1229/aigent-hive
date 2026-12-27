@@ -6,14 +6,15 @@
 use super::store;
 use super::{
     apply, ensure_pinned_consumer_target, failure, ledger_package, open_target_capability,
-    package_relation, prepare_with_reviewed_skills, protection::protection_for, read_base_ledger,
+    package_relation, prepare_project, protection::protection_for, read_base_ledger,
     read_bounded_optional, read_mergeable, BaseLedger, PackageRelation, ProjectEvidence,
     ProjectResult, BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES, MAX_LOCK_BYTES, OVERRIDES_PATH,
 };
 use crate::user_setup::SelectedHost;
 use cap_std::fs::Dir;
+use hive_core::held_file;
 use hive_core::held_lock::write_shared_file;
-use hive_core::project_store::{toml_string, Contents, Home, STORED};
+use hive_core::project_store::{toml_string, Contents, Home, ANSWERS_PATH, STORED};
 use hive_core::sha256_digest;
 use hive_update::UpdateError;
 use serde::Deserialize;
@@ -523,7 +524,7 @@ fn read_text(dir: &Dir, relative: &str) -> Result<Option<String>, UpdateError> {
 fn write_text(dir: &Dir, relative: &str, text: &str) -> Result<(), UpdateError> {
     let temporary = format!("{relative}.tmp-sync");
     write_shared_file(dir, Path::new(&temporary), text.as_bytes())
-        .and_then(|()| dir.rename(&temporary, dir, relative))
+        .and_then(|()| held_file::wait_for(relative, || dir.rename(&temporary, dir, relative)))
         .map_err(|error| {
             let _ = dir.remove_file(&temporary);
             UpdateError::Internal(format!("could not write {relative}: {error}"))
@@ -548,6 +549,19 @@ pub(super) fn git(target: &Path, arguments: &[&str]) -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// The exact bytes the last commit holds for a project file.
+pub(super) fn committed_bytes(target: &Path, path: &str) -> Option<Vec<u8>> {
+    let output = crate::user_install::git_command()
+        .arg("-C")
+        .arg(target)
+        .args(["show", &format!("HEAD:./{path}")])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout)
 }
 
 /// The Hive records and settings whose uncommitted changes make a sync wait, besides the managed
@@ -943,6 +957,7 @@ pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
 
 /// `sync` as the given running package; tests use it to act as another package of this product.
 pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, UpdateError> {
+    super::repair::remove_leftover_materials(target);
     sync_with(target, to_package, None, false, Found::AsLeft)
 }
 
@@ -976,8 +991,9 @@ pub(crate) enum FirstRun {
 
 /// What the first run sees in one project: its base ledger and whether it is already in this
 /// Hive's structure (settings present, no old settings file, recorded version not older).
-/// `None` only when this product's own version cannot be read.
-fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
+/// `None` when this product's own version cannot be read, an error when another program keeps one of
+/// the records open: a record that is only held is not unreadable, and must not start a rebuild.
+fn first_run_state(target: &Path) -> Option<Result<(Option<BaseLedger>, bool), String>> {
     let global = version(env!("CARGO_PKG_VERSION"))?;
     let inspected = (|| {
         let dir = open_target_capability(target)?;
@@ -989,6 +1005,12 @@ fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
             .and_then(|lock| version(&lock.hive_version));
         Ok::<_, UpdateError>((ledger, settings.is_some(), lock))
     })();
+    if let Err(error) = &inspected {
+        let error = error.to_string();
+        if error.contains(held_file::HELD) {
+            return Some(Err(error));
+        }
+    }
     let old_files = STORED
         .iter()
         .any(|entry| std::fs::symlink_metadata(target.join(entry.path)).is_ok());
@@ -1002,7 +1024,7 @@ fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
         && lock_present
         && !old_files
         && recorded.is_some_and(|recorded| recorded >= global);
-    Some((ledger, current))
+    Some(Ok((ledger, current)))
 }
 
 /// OV170-089: a Hive project that still needs the first-run conversion. Lets leftover old
@@ -1035,12 +1057,15 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
     if merge_in_progress(target) {
         return FirstRun::WaitsForMerge;
     }
-    let (Some(global), Some((ledger, current))) =
-        (version(env!("CARGO_PKG_VERSION")), first_run_state(target))
+    let (Some(global), Some(state)) = (version(env!("CARGO_PKG_VERSION")), first_run_state(target))
     else {
         return FirstRun::Failed {
             reason: "product version is invalid".to_owned(),
         };
+    };
+    let (ledger, current) = match state {
+        Ok(state) => state,
+        Err(reason) => return FirstRun::Failed { reason },
     };
     if current {
         return FirstRun::Current;
@@ -1243,7 +1268,7 @@ pub(super) fn back_up_project(
             if let Some(parent) = copy.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::copy(&source, &copy)?;
+            held_file::wait_for(&path, || std::fs::copy(&source, &copy))?;
         }
     }
     Ok(destination)
@@ -1388,8 +1413,12 @@ fn render_fresh_in(
     std::fs::write(settings.join("user-setup.yml"), user_settings)
         .map_err(|error| error.to_string())?;
     // An upgrade can stop while it holds the answers file in its claim folder (OV170-307).
-    let saved = std::fs::read(target.join(".hive/setup-answers.yml"))
-        .ok()
+    let answers = target.join(ANSWERS_PATH);
+    let saved = match held_file::wait_for(ANSWERS_PATH, || std::fs::read(&answers)) {
+        Err(error) if error.to_string().contains(held_file::HELD) => return Err(error.to_string()),
+        read => read.ok(),
+    };
+    let saved = saved
         .or_else(|| super::repair::claimed_answers(target))
         .map(|saved| at_least_global_threshold(saved, &scratch_path));
     let mut attempts = Vec::new();
@@ -1486,39 +1515,52 @@ pub(super) fn relative_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Old base ledger entries as (portable path, recorded digest); empty when unreadable.
-fn old_ledger_digests(target: &Path) -> std::collections::BTreeMap<String, String> {
-    std::fs::read(target.join(BASE_PATH))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+/// Old base ledger entries as (portable path, recorded digest); empty without a readable record.
+fn old_ledger_digests(target: &Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let ledger = read_file(target, BASE_PATH)?
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let entry = |file: &Value| {
+        Some((
+            file["path"].as_str()?.to_owned(),
+            file["content_digest"].as_str()?.to_owned(),
+        ))
+    };
+    Ok(ledger
         .and_then(|ledger| {
-            ledger["files"].as_array().map(|files| {
-                files
+            Some(
+                ledger["files"]
+                    .as_array()?
                     .iter()
-                    .filter_map(|file| {
-                        Some((
-                            file["path"].as_str()?.to_owned(),
-                            file["content_digest"].as_str()?.to_owned(),
-                        ))
-                    })
-                    .collect()
-            })
+                    .filter_map(entry)
+                    .collect(),
+            )
         })
-        .unwrap_or_default()
+        .unwrap_or_default())
+}
+
+/// The bytes of a project file; `None` when there is none. Taking a file that cannot be read for a
+/// changed one would keep its older Hive text for good (OV170-407).
+fn read_file(target: &Path, path: &str) -> Result<Option<Vec<u8>>, String> {
+    match held_file::wait_for(path, || std::fs::read(target.join(path))) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.to_string().contains(held_file::HELD) => Err(error.to_string()),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Returns whether shared Skill copies were on their way back.
 fn merge_fresh(target: &Path, stage: &Path) -> Result<bool, String> {
-    let old = old_ledger_digests(target);
+    let old = old_ledger_digests(target)?;
     // The old base records LF digests; a `core.autocrlf=true` checkout of an unchanged Hive file
     // holds the same text with CRLF line ends (#407 defect 10).
-    let untouched_hive_file = |portable: &str| {
-        old.get(portable).is_some_and(|digest| {
-            std::fs::read(target.join(portable)).is_ok_and(|bytes| {
-                &sha256_digest(&bytes) == digest
-                    || &sha256_digest(&super::lf_line_ends(bytes)) == digest
-            })
-        })
+    let untouched_hive_file = |portable: &str| -> Result<bool, String> {
+        let Some(digest) = old.get(portable) else {
+            return Ok(false);
+        };
+        Ok(read_file(target, portable)?.is_some_and(|bytes| {
+            &sha256_digest(&bytes) == digest
+                || &sha256_digest(&super::lf_line_ends(bytes)) == digest
+        }))
     };
     let mut fresh: std::collections::BTreeMap<String, PathBuf> = relative_files(stage)
         .into_iter()
@@ -1531,7 +1573,7 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<bool, String> {
     for (portable, relative) in &fresh {
         let destination = target.join(relative);
         let exists = std::fs::symlink_metadata(&destination).is_ok();
-        let take_fresh = portable == BASE_PATH || !exists || untouched_hive_file(portable);
+        let take_fresh = portable == BASE_PATH || !exists || untouched_hive_file(portable)?;
         if take_fresh {
             if let Some(parent) = destination.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -1543,18 +1585,21 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<bool, String> {
                 // equal to it take this project's own bytes, every other file stays.
                 let bytes = std::fs::read(stage.join(relative))
                     .map_err(|error| format!("{portable}: {error}"))?;
-                std::fs::write(&destination, untrusted_base(&bytes)?)
+                let base = untrusted_base(&bytes)?;
+                held_file::wait_for(portable, || std::fs::write(&destination, &base))
                     .map_err(|error| format!("{portable}: {error}"))?;
                 continue;
             }
-            std::fs::copy(stage.join(relative), &destination)
-                .map_err(|error| format!("{portable}: {error}"))?;
+            held_file::wait_for(portable, || {
+                std::fs::copy(stage.join(relative), &destination)
+            })
+            .map_err(|error| format!("{portable}: {error}"))?;
         }
     }
     // Hive files the old base listed, unchanged by anyone, that this Hive no longer writes.
     for portable in old.keys() {
-        if !fresh_set.contains(portable) && untouched_hive_file(portable) {
-            std::fs::remove_file(target.join(portable))
+        if !fresh_set.contains(portable) && untouched_hive_file(portable)? {
+            held_file::wait_for(portable, || std::fs::remove_file(target.join(portable)))
                 .map_err(|error| format!("{portable}: {error}"))?;
         }
     }
@@ -1635,7 +1680,9 @@ impl Rollback {
             let bytes = if names_only(&file) {
                 None
             } else {
-                Some(std::fs::read(self.target.join(&file))?)
+                Some(held_file::wait_for(file.display(), || {
+                    std::fs::read(self.target.join(&file))
+                })?)
             };
             self.files.insert(file, bytes);
         }
@@ -1645,7 +1692,7 @@ impl Rollback {
 
     /// Keep one file's exact bytes even inside a [`NAMES_ONLY`] folder (OV170-307).
     pub(super) fn hold(&mut self, file: &str) -> std::io::Result<()> {
-        match std::fs::read(self.target.join(file)) {
+        match held_file::wait_for(file, || std::fs::read(self.target.join(file))) {
             Ok(bytes) => {
                 self.files.insert(PathBuf::from(file), Some(bytes));
                 Ok(())
@@ -1655,13 +1702,44 @@ impl Rollback {
         }
     }
 
-    /// Put every covered file back to its bytes, remove files and folders added since.
+    /// The covered files whose bytes changed, came or went since, in path order.
+    pub(super) fn changed(&self) -> Vec<String> {
+        let mut paths = std::collections::BTreeSet::new();
+        for root in &self.roots {
+            let (now, _) = walk(&self.target, root).unwrap_or_default();
+            paths.extend(now.into_iter().filter(|file| {
+                !names_only(file)
+                    && self.files.get(file).is_none_or(|before| {
+                        std::fs::read(self.target.join(file)).ok().as_ref() != before.as_ref()
+                    })
+            }));
+        }
+        paths.extend(
+            self.files
+                .keys()
+                .filter(|file| {
+                    !names_only(file) && std::fs::symlink_metadata(self.target.join(file)).is_err()
+                })
+                .cloned(),
+        );
+        paths
+            .iter()
+            .map(|file| file.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    /// Put every covered file back to its bytes, remove files and folders added since. One file that
+    /// cannot be put back does not keep the others from it; the error names each.
     pub(super) fn restore(&self) -> std::io::Result<()> {
+        let mut failed = Vec::new();
         for root in &self.roots {
             let (files, folders) = walk(&self.target, root)?;
             for file in files {
                 if !self.files.contains_key(&file) {
-                    std::fs::remove_file(self.target.join(&file))?;
+                    let removed = held_file::wait_for(file.display(), || {
+                        std::fs::remove_file(self.target.join(&file))
+                    });
+                    failed.extend(removed.err().map(|error| error.to_string()));
                 }
             }
             let mut added: Vec<PathBuf> = folders
@@ -1678,14 +1756,22 @@ impl Rollback {
                 continue;
             };
             let path = self.target.join(file);
-            if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
+            let restored = held_file::wait_for(file.display(), || {
+                if std::fs::read(&path).ok().as_deref() == Some(bytes.as_slice()) {
+                    return Ok(());
+                }
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                std::fs::write(&path, bytes)?;
-            }
+                std::fs::write(&path, bytes)
+            });
+            failed.extend(restored.err().map(|error| error.to_string()));
         }
-        Ok(())
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(failed.join("; ")))
+        }
     }
 }
 
@@ -1729,7 +1815,9 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), std::io::Error> {
             }
             copy_tree(&entry.path(), &destination.join(&name))?;
         } else if kind.is_file() {
-            std::fs::copy(entry.path(), destination.join(&name))?;
+            held_file::wait_for(entry.path().display(), || {
+                std::fs::copy(entry.path(), destination.join(&name))
+            })?;
         }
     }
     Ok(())
@@ -1994,6 +2082,7 @@ pub(super) fn sync_with(
         }
     }
     let mut changed = Vec::new();
+    let (mut kept_retired, mut brought_forward) = (Vec::new(), Vec::new());
     if gate(range, recorded, global_version) == Gate::Upgrade
         || package_changed
         || super::left_unfolded(&dir)
@@ -2001,12 +2090,14 @@ pub(super) fn sync_with(
     {
         let restored = (found == Found::JustSettled { copies: true })
             .then(hive_render::skill_delivery::VerifiedPlugins::default);
-        let mut plan = prepare_with_reviewed_skills(&dir, restored.as_ref(), None)?;
+        let mut plan = prepare_project(target, &dir, restored.as_ref(), None, convert_anyway)?;
         if convert_anyway {
             keep_user_bytes(&dir, &mut plan)?;
         } else if let Some(review) = gate_review(&plan, target, data) {
             return Ok(review);
         }
+        kept_retired = super::kept_retired_files(&plan);
+        brought_forward.clone_from(&plan.brought_forward);
         if !plan.changed_paths.is_empty() {
             let applied = apply(&dir, &plan)?;
             changed.extend(applied.changed_paths);
@@ -2095,11 +2186,32 @@ pub(super) fn sync_with(
         "hive.project-sync-recorded"
     };
     let mut message = format!("project Hive matches global Hive {to_package}");
+    // A file this Hive no longer has is in no record; it is the user's own now.
+    let unrecorded: Vec<String> = unrecorded
+        .into_iter()
+        .filter(|path| !kept_retired.contains(path))
+        .collect();
     if applied_any && !unrecorded.is_empty() {
         write!(
             message,
             "; recorded local edits to {} in {PROJECT_LOCK}: commit it with the project",
             unrecorded.join(", ")
+        )
+        .expect("formatting a String");
+    }
+    if !kept_retired.is_empty() {
+        write!(
+            message,
+            "; Hive no longer has {}, but you edited it, so your copy stays",
+            kept_retired.join(", ")
+        )
+        .expect("formatting a String");
+    }
+    if !brought_forward.is_empty() {
+        write!(
+            message,
+            "; brought {} file(s) forward that an earlier repair had left in older Hive text",
+            brought_forward.len()
         )
         .expect("formatting a String");
     }
@@ -2149,7 +2261,8 @@ pub(super) fn sync_with(
     }
     let mut extra = json!({"lock_recomputed": recomputed, "created": created,
         "moved_settings": moved, "renamed_settings": renamed_settings,
-        "deleted_files": deleted});
+        "deleted_files": deleted, "kept_retired_files": kept_retired,
+        "brought_forward": brought_forward});
     if !moved.is_empty() {
         extra["migration_guide"] = crate::migration::project_pointer("4.5");
     } else if !renamed_settings.is_empty() {
@@ -2502,9 +2615,15 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
                 Some(line) => println!("{}", antigravity_session_start_output(&line)),
                 None => println!("{{}}"),
             },
-            // Codex has no workspace hook, so only this one can name a skipped or old host here.
+            // Codex has no workspace hook, so only this one can give the usage advice (OV170-403)
+            // or name a skipped or old host here.
             Hook::Codex => {
-                let lines = [skipped_host_line(), host_version_line(), cloud_line()];
+                let lines = [
+                    usage_advice_line(parsed.hook, parsed.session.as_deref()),
+                    skipped_host_line(),
+                    host_version_line(),
+                    cloud_line(),
+                ];
                 let lines = lines.into_iter().flatten().collect::<Vec<_>>();
                 print_start(Hook::Codex, (!lines.is_empty()).then(|| lines.join("\n")));
             }
@@ -2991,6 +3110,7 @@ mod tests {
         )
         .unwrap();
         let mut plan = super::super::UpgradePlan {
+            brought_forward: Vec::new(),
             source_version: "0.16.1".to_owned(),
             source_snapshot_digest: None,
             target_version: "0.17.0".to_owned(),

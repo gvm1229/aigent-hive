@@ -424,6 +424,15 @@ hive usage monitor disable --user-root <사용자 폴더>
 ```
 
 - 켜기에는 미리 보기의 정확한 지문 필요. 설치나 갱신만으로 새로 켜지 않으며 기존 선택은 유지. 설정의 사용량 모니터나 백그라운드 측정이 꺼져 있으면 미리 보기의 코드는 `hive.usage-monitor-settings-off`. 지문 대신 꺼진 항목과 설정 명령(`hive setup --scope user --section usage`) 표시
+- 켜기가 거부될 다른 상황에서도 미리 보기는 지문 대신 이유와 다음 명령을 표시
+
+| 상황 | 미리 보기의 코드 | 다음 명령 |
+| --- | --- | --- |
+| 자동 시작을 쓸 수 없는 컴퓨터(로그인 화면이 없는 Mac, systemd 사용자 세션이 없는 Linux 등) | `hive.usage-monitor-autostart-unavailable` | `hive setup --scope user --section usage` |
+| 실행한 Hive와 같은 버전으로 설치된 앱 없음 | `hive.usage-monitor-version-differs` | `hive update` |
+| 전에 시작한 켜기의 중단 | `hive.usage-monitor-activation-unfinished` | `hive usage monitor disable` |
+| 이미 켜진 모니터 | `hive.usage-monitor-already-on` | `hive usage monitor status` |
+
 - `status`는 설정 활성 여부와 실제 실행·버전·측정 경로·실패를 따로 표시
 - `disable`은 Hive의 예약 작업만 제거. 측정 기록과 실행 파일은 보존
 
@@ -453,7 +462,7 @@ hive usage monitor disable --user-root <사용자 폴더>
   ▶️ 시키신 일은 계속 진행
   ```
 - 전송은 별도 스레드의 제한 시간 있는 요청. 백그라운드 측정의 지연 없음
-- Discord 미설정·전송 실패: 도구별 알림 기록 `.hive/runtime/usage-readings/tools/notices.json`의 `outcome`에 결과 저장
+- Discord 미설정·전송 실패: 도구별 알림 기록 `.hive/runtime/usage-readings/tools/notices.json`의 `outcome`에 결과 저장. 켜 두었는데 봇 토큰, 보낼 채널, 답할 사람 가운데 빈 값이 있으면 `hive doctor`와 사용자 설정 완료 결과가 빈 값과 채우는 방법 표시(OV170-416, JSON은 `data.discord_missing.values`). 토큰은 존재 여부만 확인, 값 표시 금지
 - 저장된 알림 선택 `usage_monitor.popup_enabled`는 Discord 알림 요청으로 해석. Discord 사용량 알림을 켜 두면 이 선택 없이도 전송
 - Windows 예약 작업: `conhost.exe --headless`로 백그라운드 측정을 창 없이 시작. `hive update`가 옛 `powershell.exe -WindowStyle Hidden` 예약 작업을 정확히 지우고 새 방식으로 등록
 - 옛 백그라운드 측정 사본 교체: 성공한 모든 갱신(`hive update`, 설정 갱신 완료)과 `npm install -g` 뒤 첫 일반 명령이 저장된 백그라운드 측정 버전이 지금 프로그램보다 낮으면 같은 절차(소유 확인·실행 파일 배치·예약 작업 교체·정상 관측 확인)로 교체. 고른 호스트와 무관, 같은 버전의 호스트 설치 기록 하나 필요. 읽기 전용 명령(`--check`·`--help`·`--version`, `doctor`, `check-target`, `knowledge prompt-context`)과 훅은 제외, 더 낮은 프로그램으로의 교체 없음, 실패 뒤 10분 재시도 대기. `hive doctor`의 `data.usage_monitor`와 `hive usage monitor status`의 `program_version`·`monitor_version_matches`로 버전 확인

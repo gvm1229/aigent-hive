@@ -86,7 +86,7 @@ pub(super) struct Copies {
 
 /// The plugin folder Hive installs for a host that keeps its copy in a cache, and that cache.
 /// The cache holds one folder per version, named by the host.
-const fn cache_of(host: UserHost) -> Option<(&'static str, &'static str)> {
+pub(super) const fn cache_of(host: UserHost) -> Option<(&'static str, &'static str)> {
     match host {
         UserHost::Claude => Some((
             ".hive/marketplaces/claude/plugins/aigent-hive",
@@ -152,6 +152,13 @@ fn cache_copy(root: &Dir, host: UserHost) -> Result<Option<Copy>, InstallError> 
         folder,
         current: false,
     }))
+}
+
+/// The folder with the host's copy of the installed version.
+pub(super) fn current_folder(root: &Dir, host: UserHost) -> Result<Option<String>, InstallError> {
+    Ok(cache_copy(root, host)?
+        .filter(|copy| copy.current)
+        .map(|copy| copy.folder))
 }
 
 /// Whether the host's copy of a file is only old, so it never replaces a newer version. `seen` is
@@ -346,6 +353,7 @@ fn caught_up(root: &Dir, host: UserHost) -> Option<Digests> {
 /// After an install registered `host` again: the host copied the plugin folder. The caller holds
 /// the setup lock. A failure only means that the next settle notes it.
 pub(in crate::user_install) fn note_new_copy(root: &Dir, host: UserHost) {
+    super::saved::note_new_copy(root);
     if let Some(noted) = caught_up(root, host) {
         let _ = store_seen(root, host, noted);
     }
@@ -410,13 +418,13 @@ fn unsettled(root: &Dir, host: UserHost) -> Result<Option<Vec<SecondVersion>>, I
     changed(root, &manifest, &load(root)).map(|(found, _)| (!found.is_empty()).then_some(found))
 }
 
-/// Before Hive registers `host` again: settle a change that exists only in the host's cache. The
-/// caller holds the setup lock.
+/// Before Hive registers `host` again: settle a change that exists only in the host's cache, and
+/// save the files the user added there. The caller holds the setup lock.
 pub(in crate::user_install) fn keep(root: &Dir, host: UserHost) -> Result<(), InstallError> {
     if unsettled(root, host)?.is_some() {
         super::settle_host(root, host, false)?;
     }
-    Ok(())
+    super::saved::save_added(root, host)
 }
 
 /// The installed files whose copy in the host's cache holds a change of the user that only
@@ -430,6 +438,24 @@ pub(in crate::user_install) fn changed_paths(root: &Dir, host: UserHost) -> Vec<
         .into_iter()
         .map(|(entry, _)| entry.path)
         .collect()
+}
+
+/// The same for every host: Antigravity's own folder counts too. Reads only.
+pub(super) fn paths_changed_in_copy(root: &Dir, host: UserHost) -> Vec<String> {
+    if host != UserHost::Antigravity {
+        return changed_paths(root, host);
+    }
+    if waits(root, host) {
+        return Vec::new();
+    }
+    read_installed_manifest(root, &manifest_relative(host), host)
+        .ok()
+        .flatten()
+        .filter(|manifest| manifest.plan_digest == plan_digest(manifest))
+        .and_then(|manifest| changed(root, &manifest, &load(root)).ok())
+        .map_or_else(Vec::new, |(found, _)| {
+            found.into_iter().map(|(entry, _)| entry.path).collect()
+        })
 }
 
 /// At a session start: the same, so a change also survives when the user reinstalls the plugin
@@ -465,6 +491,6 @@ pub(crate) fn keep_at_session_start(user_root: &Path) {
         if !loadable(&root, &changes) {
             continue;
         }
-        let _ = keep(&root, host);
+        let _ = super::settle_host(&root, host, false);
     }
 }

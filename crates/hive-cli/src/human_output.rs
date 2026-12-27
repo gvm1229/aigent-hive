@@ -267,6 +267,13 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     {
         write!(output, "\nDiscord: {note}").expect("formatting a String");
     }
+    // A finished setup names what Discord still needs (OV170-416).
+    if let Some(note) = data["discord_missing"]["note"]
+        .as_str()
+        .filter(|note| !output.contains(note))
+    {
+        write!(output, "\n{note}").expect("formatting a String");
+    }
     // A takeover with a title step says it as the next step; without one it says why (OV170-386).
     let title = &data["session_title"];
     if let Some(note) = title["note"].as_str().filter(|_| title["step"] == "none") {
@@ -1108,6 +1115,12 @@ pub(crate) fn machine() -> bool {
 
 pub(crate) fn language() -> InterfaceLanguage {
     OPTIONS.with(|options| options.borrow().language)
+}
+
+/// Go on in the language the user just chose. The one from the start is that of the settings
+/// before this command, which a first setup does not have yet.
+pub(crate) fn use_language(language: InterfaceLanguage) {
+    OPTIONS.with(|options| options.borrow_mut().language = language);
 }
 
 pub(crate) fn emit_version(text: &str) {

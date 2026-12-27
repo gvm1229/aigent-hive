@@ -5,7 +5,7 @@ use remember::run_remember;
 mod cloud;
 pub(crate) use cloud::{
     compare_again as cloud_compare_again, copy_possible as cloud_copy_possible,
-    human as cloud_human, join_answer, pending_join, save_join_answer,
+    human as cloud_human, join_answer, pending_join, project_evidence, save_join_answer,
     session_start as cloud_session_start, setup_offer as cloud_offer, CloudProvider, JoinAnswer,
 };
 mod host_memory;
@@ -110,7 +110,7 @@ USAGE:
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]   (undoes an apply, adopt or rehome)
     hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
     hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
-    hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root <dir>] [--organization <id>] [--project <id>] [--region <region>] [--plan free|pro-spend-cap|team|unknown] [--address always|this-place|seven-days] [--key-file yes] [--merge cloud|one-by-one] [--confirm <code>] [--output json]   (run it again after each step; the result names the next one)
+    hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root <dir>] [--organization <id>] [--project <id>] [--region <region>] [--plan free|pro-spend-cap|team|unknown] [--address always|this-place|seven-days] [--key-file yes] [--password-changed yes] [--merge cloud|one-by-one] [--confirm <code>] [--output json]   (run it again after each step; the result names the next one)
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address always|this-place|seven-days] [--allow-mass-delete yes] [--local-only upload|keep|delete] [--output json]
     hive knowledge cloud add-computer [--user-root <dir>] [--output json]   (shows what to do on the other computer; holds nothing secret)

@@ -6,8 +6,11 @@
 //! [`CloudUpload::accepted`]. Every step can be repeated after a crash.
 //!
 //! Unlike a bundle, sync carries confidential claims and pages: the user chose to send all that
-//! the search index holds. Credentials and machine-bound absolute paths still never leave.
+//! the search index holds. Credentials and machine-bound absolute paths still never leave: a
+//! file whose text names a folder of the user is compared and received like any other, but its
+//! own content is not sent (`cloud_folders`).
 
+use super::cloud_folders::OwnFolders;
 use super::{
     activate_import, canonical_suppression_bytes, checked_portable_claim, checked_portable_page,
     claim_has_absolute_locator, collect_export_claims, collect_export_suppression,
@@ -26,6 +29,9 @@ use crate::collection::{
     CollectionRecord, CollectionRegistry, CollectionState, USER_ROOT_COLLECTION_ID,
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
+use crate::project_link::{
+    arrived, learn, may_travel, relation, uncertain_twin, ProjectLinks, ProjectRelation,
+};
 use crate::rag::{claim_digest, render_claim_markdown, AssertionStatus, CanonicalClaim};
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
@@ -80,6 +86,17 @@ impl CloudUpload {
     pub fn accepted(&self, state: &mut CloudState, version: u64) {
         if is_record_path(&self.path) {
             state.collections.insert(self.collection_id.clone());
+            state.records.insert(
+                self.collection_id.clone(),
+                CloudItem {
+                    path: self.path.clone(),
+                    collection_id: self.collection_id.clone(),
+                    content: self.content.clone(),
+                    sha256: self.sha256.clone(),
+                    version,
+                    deleted: self.deleted,
+                },
+            );
         } else {
             let digest = (!self.deleted).then_some(self.sha256.as_str());
             state.record_upload(&self.path, version, digest);
@@ -141,6 +158,22 @@ pub fn cloud_local_files(
     let mut files = LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.files;
     files.retain(|path, _| paths.contains(path));
     Ok(files)
+}
+
+/// Portable paths of the claims of one collection here.
+///
+/// # Errors
+///
+/// The same as [`cloud_local_files`].
+pub fn cloud_claim_paths(user_root: &Path, collection: &str) -> Result<Vec<String>, WikiError> {
+    let root_path = crate::shared::canonical_root(user_root)?;
+    let root = pin_absolute_directory(&root_path, "user root")?;
+    let registry = load_registry(&root_path, &root)?.registry;
+    let files = LocalFiles::read(&visible_roots(&root, &registry)?, &registry)?.files;
+    Ok(files
+        .into_keys()
+        .filter(|path| portable_parts(path) == Some((collection, "Claims")))
+        .collect())
 }
 
 /// Portable paths of the pages below `wiki` (a portable folder) that `ledger` calls forgotten
@@ -237,12 +270,21 @@ pub fn sync_cloud_local(
         mass_delete: false,
         canonical_mutation: false,
     };
-    if !request.policy.allow_mass_delete && plan.is_mass_delete(digests.len(), request.state) {
+    let moved = moved_paths(&plan, &records.registry);
+    if !request.policy.allow_mass_delete
+        && plan.is_mass_delete(digests.len(), request.state, &|path| moved.contains(path))
+    {
         outcome.mass_delete = true;
         return Ok(outcome);
     }
 
     let mut changes = Changes::resolve(&mut plan, &local, request)?;
+    let folders = OwnFolders::new(&root_path, &loaded.registry);
+    for path in changes.keep_folders_here(&folders) {
+        if !outcome.withheld.contains(&path) {
+            outcome.withheld.push(path);
+        }
+    }
     changes.stop_duplicate_claims(&mut plan, &local);
     let targets = Targets::new(&records.registry, roots);
     let writes = changes.writes(&mut plan, &targets, &local)?;
@@ -254,6 +296,7 @@ pub fn sync_cloud_local(
         .fold(outcome.state.last_version, u64::max);
     outcome.state.collections.clone_from(&records.in_cloud);
     outcome.state.divergent.clone_from(&records.divergent);
+    outcome.state.records.clone_from(&records.cloud);
     outcome.without_folder = plan
         .steps
         .iter()
@@ -261,7 +304,9 @@ pub fn sync_cloud_local(
             **step == CloudStep::Skip
                 && plan.cloud.contains_key(*path)
                 && portable_parts(path).is_some_and(|(collection, _)| {
-                    records.knows(collection) && targets.index(collection).is_none()
+                    records.knows(collection)
+                        && targets.index(collection).is_none()
+                        && !records.has_moved(collection)
                 })
         })
         .count();
@@ -279,7 +324,7 @@ pub fn sync_cloud_local(
     let new_registry = registry_bytes(&records.registry)?;
     // A new computer has no registry file yet, and the search index needs one.
     let first_files = loaded.bytes.is_none() && !writes.is_empty();
-    if (!records.added.is_empty() || first_files)
+    if (!records.added.is_empty() || records.learned || first_files)
         && loaded.bytes.as_deref() != Some(new_registry.as_slice())
     {
         writes.insert(
@@ -313,6 +358,38 @@ pub fn sync_cloud_local(
         outcome.canonical_mutation = true;
     }
     Ok(outcome)
+}
+
+/// Deletions that only follow a project into the collection it shares with other computers.
+fn moved_paths(plan: &CloudPlan, registry: &CollectionRegistry) -> BTreeSet<String> {
+    let staying = plan
+        .steps
+        .iter()
+        .filter(|(_, step)| {
+            matches!(
+                step,
+                CloudStep::Settled
+                    | CloudStep::Record
+                    | CloudStep::Download
+                    | CloudStep::Upload { .. }
+            )
+        })
+        .filter_map(|(path, _)| claim_id(path))
+        .collect::<BTreeSet<_>>();
+    let left = registry
+        .collections
+        .iter()
+        .filter(|known| ProjectLinks::of(known).moved)
+        .map(|known| known.collection_id.as_str())
+        .collect::<BTreeSet<_>>();
+    plan.steps
+        .keys()
+        .filter(|path| {
+            claim_id(path).is_some_and(|id| staying.contains(id))
+                || portable_parts(path).is_some_and(|(collection, _)| left.contains(collection))
+        })
+        .cloned()
+        .collect()
 }
 
 fn is_record_path(path: &str) -> bool {
@@ -429,7 +506,8 @@ impl LocalFiles {
     }
 }
 
-/// Collection records travel as one small file each and are only ever added.
+/// Collection records travel as one small file each. They are added, and later only gain what
+/// tells the same project on another computer (`project_link`).
 struct RecordMerge {
     registry: CollectionRegistry,
     /// Collections this run adds here.
@@ -437,6 +515,10 @@ struct RecordMerge {
     /// Same ID, different project: nothing of it may be mixed.
     divergent: BTreeSet<String>,
     in_cloud: BTreeSet<String>,
+    /// Records as the cloud has them.
+    cloud: BTreeMap<String, CloudItem>,
+    /// A record here gained something from the cloud.
+    learned: bool,
     uploads: Vec<CloudUpload>,
 }
 
@@ -447,6 +529,8 @@ impl RecordMerge {
             added: BTreeSet::new(),
             divergent: request.state.divergent.clone(),
             in_cloud: request.state.collections.clone(),
+            cloud: request.state.records.clone(),
+            learned: false,
             uploads: Vec::new(),
         };
         for item in request
@@ -468,16 +552,29 @@ impl RecordMerge {
                 ));
             }
             merge.in_cloud.insert(record.collection_id.clone());
-            match local
+            merge
+                .cloud
+                .insert(record.collection_id.clone(), item.clone());
+            let first = !request.state.collections.contains(&record.collection_id);
+            match merge
+                .registry
                 .collections
-                .iter()
+                .iter_mut()
                 .find(|known| known.collection_id == record.collection_id)
             {
                 Some(known)
                     if known.kind == record.kind
                         && known.source_project_id == record.source_project_id =>
                 {
-                    merge.divergent.remove(&record.collection_id);
+                    // The same folder path on two computers gives the same ID to projects that
+                    // may have nothing in common.
+                    let open = first || merge.divergent.contains(&record.collection_id);
+                    if open && uncertain_twin(known, &record.aliases) {
+                        merge.divergent.insert(record.collection_id);
+                    } else {
+                        merge.learned |= learn(known, &record.aliases);
+                        merge.divergent.remove(&record.collection_id);
+                    }
                 }
                 Some(_) => {
                     merge.divergent.insert(record.collection_id);
@@ -488,7 +585,7 @@ impl RecordMerge {
                         collection_id: record.collection_id,
                         kind: record.kind,
                         state: CollectionState::Detached,
-                        aliases: record.aliases,
+                        aliases: arrived(record.aliases),
                         local_locator: None,
                         source_project_id: record.source_project_id,
                         default_visibility: record.default_visibility,
@@ -502,35 +599,79 @@ impl RecordMerge {
             .registry
             .canonicalized()
             .map_err(|error| WikiError::Conflict(error.to_string()))?;
-        for collection in &local.collections {
+        merge.collect_uploads()?;
+        Ok(merge)
+    }
+
+    /// Records the cloud does not have, or that gained something here.
+    fn collect_uploads(&mut self) -> Result<(), WikiError> {
+        for collection in &self.registry.collections {
             let id = &collection.collection_id;
-            if id == USER_ROOT_COLLECTION_ID || merge.in_cloud.contains(id) {
+            if id == USER_ROOT_COLLECTION_ID || self.divergent.contains(id) {
                 continue;
             }
-            let record = PortableCollectionRecord {
-                collection_id: id.clone(),
-                kind: collection.kind,
-                aliases: collection
+            let (record, base_version) = if self.in_cloud.contains(id) {
+                let Some(known) = self.cloud.get(id) else {
+                    continue;
+                };
+                let mut record: PortableCollectionRecord = serde_json::from_str(&known.content)
+                    .map_err(|error| {
+                        WikiError::Verification(format!("invalid cloud collection record: {error}"))
+                    })?;
+                let mut news = collection.clone();
+                news.aliases.clone_from(&record.aliases);
+                if !learn(&mut news, &collection.aliases) {
+                    continue;
+                }
+                record.aliases = news.aliases;
+                (record, known.version)
+            } else if ProjectLinks::of(collection).moved {
+                // No other computer ever saw it, and its knowledge is in the shared project.
+                continue;
+            } else {
+                let aliases = collection
                     .aliases
                     .iter()
-                    .filter(|alias| !is_absolute_like(alias))
+                    .filter(|alias| !is_absolute_like(alias) && may_travel(alias))
                     .cloned()
-                    .collect(),
-                source_project_id: collection.source_project_id.clone(),
-                default_visibility: collection.default_visibility,
+                    .collect();
+                let record = PortableCollectionRecord {
+                    collection_id: id.clone(),
+                    kind: collection.kind,
+                    aliases,
+                    source_project_id: collection.source_project_id.clone(),
+                    default_visibility: collection.default_visibility,
+                };
+                (record, 0)
             };
             let content = serde_json::to_string(&record)
                 .map_err(|error| WikiError::Io(format!("cannot write record: {error}")))?;
-            merge.uploads.push(CloudUpload {
+            self.uploads.push(CloudUpload {
                 path: record_path(id),
                 collection_id: id.clone(),
                 sha256: sha256_digest(content.as_bytes()),
                 content,
-                base_version: 0,
+                base_version,
                 deleted: false,
             });
         }
-        Ok(merge)
+        Ok(())
+    }
+
+    /// Whether a folder here is the same project under another collection.
+    fn has_moved(&self, collection: &str) -> bool {
+        let find = |id: &str| {
+            let mut records = self.registry.collections.iter();
+            records.find(|known| known.collection_id == id)
+        };
+        find(collection).is_some_and(|record| {
+            ProjectLinks::of(record).moved
+                || self.registry.collections.iter().any(|other| {
+                    other.collection_id != record.collection_id
+                        && other.state == CollectionState::Attached
+                        && relation(other, record) == ProjectRelation::Same
+                })
+        })
     }
 
     fn knows(&self, collection: &str) -> bool {
@@ -838,6 +979,20 @@ impl Changes {
             },
         );
         Ok(())
+    }
+
+    /// Send no text that names a folder of the user, and return the paths that stay here. The
+    /// next comparison finds them again, so they go up once the text no longer names one.
+    fn keep_folders_here(&mut self, folders: &OwnFolders) -> Vec<String> {
+        let mut kept = Vec::new();
+        for (path, change) in &mut self.0 {
+            let sent = change.upload.as_ref().and_then(|(bytes, _)| bytes.as_ref());
+            if sent.is_some_and(|bytes| folders.named_in(bytes)) {
+                change.upload = None;
+                kept.push(path.clone());
+            }
+        }
+        kept
     }
 
     fn conflict(&mut self, plan: &mut CloudPlan, path: &str, kind: CloudConflictKind) {

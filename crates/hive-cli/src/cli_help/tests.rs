@@ -176,7 +176,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
      &["knowledge", "source-wiki", "index"],
      // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
      // `--join` belongs to `hive setup`, which calls into knowledge/cloud/command.rs.
-     &["--join", "--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
+     // The Git arguments of knowledge/cloud/project_identity.rs are on it too.
+     &["--is-shallow-repository", "--max-parents=0", "--quiet", "--show-prefix", "--verify",
+       "--join", "--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
        "--comment", "--db-password", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
@@ -221,6 +223,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "--depth", "--origin", "--output", "--output-document", "--target-directory"]),
     // `--host-update-ask` and `--scope` belong to `hive setup`, which calls into this file.
     (&["host_update.rs", "host_update_tests.rs"], &["host", "setup"], &[]),
+    // Parses nothing: it reads Codex's answer about Hive's hooks.
+    (&["codex_hook_trust.rs", "codex_hook_trust_tests.rs"], &[], &[]),
     (&["summon.rs"], &["summon"], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.

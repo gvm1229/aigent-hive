@@ -38,6 +38,10 @@ pub(super) enum CliFailure {
     SignedOut,
     /// The account has as many free projects as it may have.
     FreeProjectsUsed,
+    /// `npx` stopped before the program started: the folder of npm's global programs is missing.
+    NpmFolderMissing,
+    /// `npx` stopped before the program started, with npm's own name of the reason.
+    Npm(String),
     /// Anything else, with the name the program gives the error.
     Other(Option<String>),
 }
@@ -49,8 +53,42 @@ impl CliFailure {
     }
 }
 
+/// npm's own reason when `npx` could not start the program: `npm error code ENOENT`, or
+/// `npm ERR! code ENOENT` before npm 10. A program that ran and failed prints no such line.
+fn npm_failure(printed: &str) -> Option<CliFailure> {
+    let said = |line: &str| {
+        let line = line.trim();
+        line.strip_prefix("npm error ")
+            .or_else(|| line.strip_prefix("npm ERR! "))
+            .map(str::to_owned)
+    };
+    let lines: Vec<_> = printed.lines().filter_map(said).collect();
+    let code = lines.iter().find_map(|line| line.strip_prefix("code "))?;
+    Some(match code.trim() {
+        // npm looks at its global folder first, and a new Windows user has none yet. The path
+        // names the user, so it is not passed on.
+        "ENOENT" if lines.iter().any(|line| line.trim() == "syscall lstat") => {
+            CliFailure::NpmFolderMissing
+        }
+        "ENOTFOUND" | "EAI_AGAIN" | "ETIMEDOUT" | "ESOCKETTIMEDOUT" | "ECONNREFUSED"
+        | "ECONNRESET" | "ENETUNREACH" | "ERR_SOCKET_TIMEOUT" => CliFailure::Unreachable,
+        code if code.len() <= 32
+            && !code.is_empty()
+            && code
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_') =>
+        {
+            CliFailure::Npm(code.to_owned())
+        }
+        _ => return None,
+    })
+}
+
 /// Find out why a program failed from what it printed.
 pub(super) fn failure(printed: &Secret) -> CliFailure {
+    if let Some(failure) = npm_failure(printed.expose()) {
+        return failure;
+    }
     // Supabase prints one JSON object: {"_tag":"Error","error":{"code":…,"message":…}}.
     let name = printed
         .expose()
@@ -190,6 +228,16 @@ pub(super) struct Listed {
     pub(super) organization: Option<String>,
     pub(super) region: Option<String>,
     pub(super) status: Option<String>,
+}
+
+impl Listed {
+    /// Only Supabase tells in its list that a project is paused.
+    pub(super) fn is_paused(&self) -> bool {
+        matches!(
+            self.status.as_deref(),
+            Some("INACTIVE" | "PAUSED" | "PAUSING")
+        )
+    }
 }
 
 /// Read a JSON list, bare or inside one object. `None` when it is not such a list.

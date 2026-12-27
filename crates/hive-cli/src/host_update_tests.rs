@@ -595,3 +595,19 @@ fn a_launcher_runs_with_a_fixed_argument_and_no_input() {
     );
     assert_eq!(launcher("codex"), None, "tests never reach a real host");
 }
+
+/// OV170-402: an answered version question replaces its own lines and keeps the hook notice.
+#[test]
+fn the_codex_hook_notice_survives_the_version_answer() {
+    let hooks = "Aigent Hive: Codex ... `/hooks`".to_owned();
+    let mut result = result();
+    carry(&mut result, &hooks, true);
+    assert!(result.message.contains("`/hooks`"));
+    add(&mut result, &["updated".to_owned()]);
+    let message = result.message.clone();
+    carry(&mut result, &hooks, false);
+    carry(&mut result, &hooks, false);
+    assert_eq!(result.message, message);
+    let data = result.data.unwrap();
+    assert_eq!(data["host_version_notice"], json!(["updated", hooks]));
+}
