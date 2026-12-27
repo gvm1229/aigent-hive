@@ -107,10 +107,13 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-conformance.txt
       - if: needs.changes.outputs.documentation != ''
         name: Run the related documentation tests
         run: |
-          python -m pip install --disable-pip-version-check --quiet "$(grep '^PyYAML==' requirements-conformance.txt)"
+          # The same packages as in the full run: a module may import any of them through a helper.
+          python -m pip install --disable-pip-version-check --quiet -r requirements-conformance.txt
           python scripts/test-lanes.py --jobs 4 --modules ${{ needs.changes.outputs.documentation }}
       # The shared key names the cache that the job `rust` saves on a push.
       - if: needs.changes.outputs.compile == 'true'
@@ -123,7 +126,7 @@ jobs:
 
   monitor:
     # A change of the usage monitor can break its check with the real systemd user session, which
-    # takes three minutes and needs `hive`. So it runs beside the fast checks, never inside them,
+    # takes three to four minutes and needs `hive`. So it runs beside the fast checks, never inside them,
     # and only for a pull request that changes the monitor or the check itself (OV170-430). The full
     # run has the same step in the Linux integration job.
     name: Usage monitor (Linux)

@@ -1,7 +1,7 @@
 //! OV170-402: Codex runs a plugin's hooks only while the user's approval matches the plugin.
 //!
 //! The approval covers every file of the plugin, so each Hive update ends it: Codex then skips
-//! Hive's session notices and automatic handoff and says nothing outside its own hook screens.
+//! Hive's session notices, automatic handoff and wrap-up reminder (OV170-441) and says nothing outside its own hook screens.
 //! Hive asks Codex for the state (`hooks/list` of `codex app-server`) and tells the user where to
 //! approve. The approval is the user's decision: Hive never writes it, never bypasses it and
 //! never asks an agent to give it. A state Codex does not tell counts as unknown, not as approved.
@@ -36,8 +36,8 @@ impl Trust {
     pub(crate) fn line(&self, korean: bool) -> Option<String> {
         match (self, korean) {
             (Self::Absent | Self::Trusted, _) => None,
-            (Self::Held { hooks, .. }, true) => Some(format!("Aigent Hive: Codex가 Hive의 자동 알림과 자동 인계(훅 {hooks}개)를 멈춰 두고 사용자의 허락을 기다립니다. Hive 파일이 바뀔 때마다 Codex가 다시 묻기 때문이며, 허락 전에는 Codex에서 두 기능이 작동하지 않습니다. 허락은 사용자만 할 수 있습니다. 터미널: `codex`를 열고 `/hooks`에서 `aigent-hive` 훅을 읽어 본 뒤 `t` 키. 앱: 입력창의 `Review hooks` 또는 `Settings > Hooks`")),
-            (Self::Held { hooks, .. }, false) => Some(format!("Aigent Hive: Codex holds back Hive's automatic notices and handoff ({hooks} hooks) until you approve them. Codex asks again whenever Hive's files change; until then neither works in Codex. Only you can approve. Terminal: open `codex`, enter `/hooks`, read the `aigent-hive` hooks and press `t`. App: `Review hooks` in the composer, or `Settings > Hooks`")),
+            (Self::Held { hooks, .. }, true) => Some(format!("Aigent Hive: Codex가 Hive의 자동 알림, 자동 인계, 마무리 알림(훅 {hooks}개)를 멈춰 두고 사용자의 허락을 기다립니다. Hive 파일이 바뀔 때마다 Codex가 다시 묻기 때문이며, 허락 전에는 Codex에서 세 기능이 작동하지 않습니다. 허락은 사용자만 할 수 있습니다. 터미널: `codex`를 열고 `/hooks`에서 `aigent-hive` 훅을 읽어 본 뒤 `t` 키. 앱: 입력창의 `Review hooks` 또는 `Settings > Hooks`")),
+            (Self::Held { hooks, .. }, false) => Some(format!("Aigent Hive: Codex holds back Hive's automatic notices, handoff and wrap-up reminder ({hooks} hooks) until you approve them. Codex asks again whenever Hive's files change; until then none of them works in Codex. Only you can approve. Terminal: open `codex`, enter `/hooks`, read the `aigent-hive` hooks and press `t`. App: `Review hooks` in the composer, or `Settings > Hooks`")),
             (Self::Unknown, true) => Some("Aigent Hive: Codex가 Hive의 자동 알림을 실행하는지 확인하지 못했습니다. Codex 터미널의 `/hooks`나 앱의 `Settings > Hooks`에서 `aigent-hive` 훅이 허락을 기다리는지 볼 수 있습니다".to_owned()),
             (Self::Unknown, false) => Some("Aigent Hive: could not check whether Codex runs Hive's automatic notices. See `/hooks` in the Codex terminal or `Settings > Hooks` in the app for `aigent-hive` hooks that wait for approval".to_owned()),
         }

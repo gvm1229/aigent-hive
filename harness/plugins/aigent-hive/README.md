@@ -114,19 +114,21 @@ missing reading lets it start. You decide last: tell the agent to go ahead, and
 `hive usage monitor set --automatic-limit off` ends the refusals, `--advice off` the notices. The hook stores no prompt or tool input and
 reads no credential. To stop it, set `HIVE_USAGE_MONITOR_HOOK=off` or disable the plugin.
 
-## Wrap-up reminder (Claude Code)
+## Wrap-up reminder
 
-The Claude Code manifest registers one `PostToolBatch` hook:
-`hive usage monitor remind --host claude --event PostToolBatch --stdin-json`. When a stored usage
+Each host's manifest registers one hook that runs `hive usage monitor remind`: `PostToolBatch` in
+Claude Code, `PostToolUse` in Codex and `PreInvocation` in Antigravity. When a stored usage
 reading reaches a stage the user chose (by default 20% left, 3% left, and used up while work goes
 on), it adds one text for the agent: slow down, save and end the turn, or stop and ask about paid
-usage. It is a request, not a guarantee, and its effect in real sessions is not confirmed yet. The
+usage. It is a request, not a guarantee; its effect is confirmed in real Claude Code sessions only.
+Codex runs it only after you approve Hive's hooks (`/hooks`). The Antigravity app and IDE hand Hive no
+usage value, so there it speaks only while the Antigravity CLI measured one in the last 15 minutes. The
 hook only adds text: tools, prompts and turns keep working, and any failure answers `{}`. A
 missing or old reading adds nothing. When the user says to go on,
 `hive usage monitor continue --session <id>` keeps the session quiet until its limit resets.
 The sure way to spend nothing is to turn off paid usage in the account (Claude: Settings > Usage).
 Change it with `hive setup --scope user --section usage`; to stop it, set
-`HIVE_WRAP_UP_REMINDER=off`. Codex and Antigravity do not have this hook yet.
+`HIVE_WRAP_UP_REMINDER=off`.
 
 ## Message hook setup
 

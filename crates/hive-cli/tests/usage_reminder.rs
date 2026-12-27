@@ -16,7 +16,7 @@ fn home(remaining: f64) -> tempfile::TempDir {
     fs::create_dir_all(home.path().join(".hive/config")).unwrap();
     fs::write(
         home.path().join(".hive/config/user-setup.yml"),
-        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n",
+        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\n  - codex\n  - antigravity\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n",
     )
     .unwrap();
     let now = SystemTime::now()
@@ -25,15 +25,17 @@ fn home(remaining: f64) -> tempfile::TempDir {
         .as_secs();
     let tools = home.path().join(".hive/runtime/usage-readings/tools");
     fs::create_dir_all(&tools).unwrap();
-    fs::write(
-        tools.join("claude.json"),
-        json!({"schema_version": 1, "tool": "claude", "source": "test",
-            "observed_at_unix_seconds": now,
-            "limits": {"five-hour": {"remaining_percent": remaining,
-                "resets_at_unix_seconds": now + 3600}}})
-        .to_string(),
-    )
-    .unwrap();
+    for tool in ["claude", "codex", "antigravity"] {
+        fs::write(
+            tools.join(format!("{tool}.json")),
+            json!({"schema_version": 1, "tool": tool, "source": "test",
+                "observed_at_unix_seconds": now,
+                "limits": {"five-hour": {"remaining_percent": remaining,
+                    "resets_at_unix_seconds": now + 3600}}})
+            .to_string(),
+        )
+        .unwrap();
+    }
     home
 }
 
@@ -92,6 +94,53 @@ fn ui_7_the_hook_answers_within_200_ms() {
     }
     println!("spoken {spoken:?}\nquiet {quiet:?}");
     assert!(spoken.iter().min().unwrap() < &LIMIT, "{spoken:?}");
+    assert!(quiet.iter().min().unwrap() < &LIMIT, "{quiet:?}");
+}
+
+/// OV170-441: the registered commands of the other two apps, with the input those apps send.
+#[test]
+fn codex_and_antigravity_answer_as_fast_and_only_once() {
+    let home = home(2.0);
+    let mut quiet = Vec::new();
+    for run in 0..8 {
+        let session = format!("codex-{run}");
+        let conversation = format!("antigravity-{run}");
+        let codex = json!({"session_id": session, "hook_event_name": "PostToolUse",
+            "tool_name": "Bash", "tool_use_id": "t", "tool_input": {}, "tool_response": "x"});
+        let antigravity = json!({"conversationId": conversation, "rootConversationId": conversation,
+            "hookEventName": "PreInvocation", "invocationNum": 1});
+        for (host, event, input, text) in [
+            (
+                "codex",
+                "PostToolUse",
+                codex,
+                "/hookSpecificOutput/additionalContext",
+            ),
+            (
+                "antigravity",
+                "PreInvocation",
+                antigravity,
+                "/injectSteps/0/systemMessage/systemMessage",
+            ),
+        ] {
+            let arguments = ["--host", host, "--event", event, "--stdin-json"];
+            let input = input.to_string().into_bytes();
+            let (answer, _) = hook(home.path(), &arguments, &input);
+            assert!(
+                answer.pointer(text).is_some_and(Value::is_string),
+                "{host} {answer}"
+            );
+            let (answer, elapsed) = hook(home.path(), &arguments, &input);
+            assert_eq!(answer, json!({}), "{host}");
+            quiet.push(elapsed);
+            assert_eq!(
+                hook(home.path(), &arguments, b"not json").0,
+                json!({}),
+                "{host}"
+            );
+        }
+    }
+    println!("quiet {quiet:?}");
     assert!(quiet.iter().min().unwrap() < &LIMIT, "{quiet:?}");
 }
 

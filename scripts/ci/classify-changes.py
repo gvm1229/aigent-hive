@@ -166,11 +166,11 @@ WINDOWS_MODULES = (
 )
 # The steps of scripts/mac-local-checks.py that each macOS job runs. `shard` divides only the Rust
 # unit tests. The steps `update-bridge` and `workspace-folders` repeat a part of `unit-tests`.
+# Three jobs: with the two macOS builds of a candidate they fill the five places (OV170-443).
 MACOS_CHECKS = [
     {"checks": "clippy build-cli contracts", "shard": "1/1"},
-    {"checks": "unit-tests", "shard": "1/3"},
-    {"checks": "unit-tests", "shard": "2/3"},
-    {"checks": "unit-tests", "shard": "3/3"},
+    {"checks": "unit-tests", "shard": "1/2"},
+    {"checks": "unit-tests", "shard": "2/2"},
 ]
 # The packages of the Windows unit test job.
 UNIT_PACKAGES = ("hive-core", "hive-render", "hive-update", "hive-cli")

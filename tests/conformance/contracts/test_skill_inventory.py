@@ -700,7 +700,7 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)
 
-    def test_wrap_up_reminder_hook_only_adds_text_and_is_registered_for_claude_only(self) -> None:
+    def test_wrap_up_reminder_hook_only_adds_text_and_is_registered_for_all_three_hosts(self) -> None:
         # Documented exception (docs/architecture/hook-consent.md, OV170-258).
         plugin = REPOSITORY_ROOT / "harness/plugins/aigent-hive"
         manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
@@ -709,10 +709,21 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             manifest["hooks"]["PostToolBatch"],
             [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}],
         )
-        # Codex and Antigravity follow only after the real check of the previous app.
-        for other in (".codex-plugin/plugin.json", "hooks.json"):
-            with self.subTest(other=other):
-                self.assertNotIn("monitor remind", (plugin / other).read_text(encoding="utf-8"))
+        # OV170-441. Exit code 2 of a Codex `PostToolUse` hook replaces the tool result, so the
+        # command always ends with 0. Codex on Windows starts hooks in PowerShell, and Windows
+        # PowerShell has no `||`; `cmd` has it and starts faster than npm's PowerShell shim.
+        codex = json.loads((plugin / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
+        command = "hive usage monitor remind --host codex --event PostToolUse --stdin-json || exit 0"
+        self.assertEqual(
+            codex["hooks"]["hooks"]["PostToolUse"],
+            [{"hooks": [{"type": "command", "command": command,
+                         "commandWindows": f'cmd /d /c "{command}"', "timeout": 10}]}],
+        )
+        antigravity = json.loads((plugin / "hooks.json").read_text(encoding="utf-8"))["aigent-hive"]
+        command = "hive usage monitor remind --host antigravity --event PreInvocation --stdin-json"
+        self.assertEqual(
+            antigravity["PreInvocation"][-1], {"type": "command", "command": command, "timeout": 10}
+        )
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_monitor/reminder.rs").read_text(encoding="utf-8")
         self.assertIn("HIVE_WRAP_UP_REMINDER", text)
         for forbidden in (
@@ -776,9 +787,10 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         for forbidden in ('"agy"', '"claude").arg', '"codex").arg', '"gemini"', "Command::new(\"hive\")"):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)
-        # The only process the hook starts is Git, through the shared isolated Git helper.
+        # The only process the hook starts is Git, through the shared isolated Git helper: once for
+        # text answers and once for the exact bytes of a committed file (OV170-408).
         self.assertEqual(text.count("Command::new("), 0)
-        self.assertEqual(text.count("crate::user_install::git_command()"), 1)
+        self.assertEqual(text.count("crate::user_install::git_command()"), 2)
 
     def test_workspace_hooks_are_bounded_and_move_nothing(self) -> None:
         # Documented exception (docs/architecture/hook-consent.md, OV170-048/049).

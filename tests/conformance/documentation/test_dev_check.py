@@ -43,7 +43,7 @@ class DevCheckTest(unittest.TestCase):
         )
         self.assertEqual(
             workflow.count("-r requirements-conformance.txt"),
-            5,
+            6,
         )
         for pin in (
             "copier==9.17.0",

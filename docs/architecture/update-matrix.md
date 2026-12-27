@@ -127,7 +127,7 @@
   - 판정 요약에 시작 방식(`push`·`workflow_dispatch`), 요청 커밋, 요청 파일 sha256, 실행 시도 번호 기록. 정식판 관문의 기대 integrity 검사는 시작 방식과 무관하게 동일
   - push 실행의 저장소 비밀값 사용: 없음
   - 판정을 기록한 뒤 그 브랜치 삭제(`git push origin --delete test/update-matrix-run/<이름>`)
-- 로컬 확인: `python scripts/update-matrix/matrix.py plan --scope nightly --registry public-test`로 계획만 출력. `run_cell.py --plan-only`로 작업 하나의 실행 목록 출력. 실제 실행은 GitHub 호스트 실행기 밖에서 거부(실제 공개 실행 파일이 사용자 루트·예약 작업을 건드릴 수 있어서)
+- 로컬 확인: `python scripts/update-matrix/matrix.py plan --scope nightly --registry public-test`로 계획만 출력. `run_cell.py --plan-only`로 작업 하나의 실행 목록 출력. 실제 실행은 GitHub 호스트 실행기와 일회용 macOS 가상 머신(11장) 밖에서 거부(실제 공개 실행 파일이 사용자 루트·예약 작업을 건드릴 수 있어서). GitHub의 환경 변수를 복사한 컴퓨터도 계정 기록 확인에서 거부
 
 ## 7. 결과 읽기
 
@@ -149,6 +149,7 @@
   - 세 운영체제 작업이 같은 시각에 함께 취소: 같은 PR의 새 푸시가 `ci.yml` 동시성 그룹으로 옛 실행을 끊은 것. 의도된 동작. 이 행렬 작업 파일은 `cancel-in-progress: false`
   - 대처: 작업 파일·기준 변경 없이 `gh run rerun <실행 번호> --failed`로 영수증 없는 작업과 판정 작업만 다시 실행. PR CI의 `Protected merge gate`도 같은 방법
   - 영수증 없는 작업은 계속 실패로 셈(완화 금지). `stable-full`은 macOS 다시 실행 시간 여유 필요
+  - 실행기를 한 번도 받지 못한 macOS 칸은 로컬 가상 머신의 영수증으로 채우기 가능(11장)
 - 다시 실행 확인(2026-12-08, push 실행 47932570980·47934420966, Linux, 후보 0.17.0-test.14)
   - 작업 하나만 다시 실행한 경우: 판정 작업이 1차 시도에서 남은 다른 작업의 영수증도 함께 내려받기
   - 첫 문제: 다시 실행한 작업이 같은 이름 묶음을 하나 더 올려, 어느 영수증이 쓰일지 불확정
@@ -179,3 +180,88 @@
   - 0.17.0에 도달하면 묶음 A 증명 완료
   - 실패: 그 오류가 README 구조 줄(`npx` 갱신 명령)로 사용자를 이끄는지 확인, 출시 기록에 알려진 한계로 기록(0.9.x 코드는 수정 불가)
 - 게시 차단 여부: 차단 없음, 증거 기록만
+
+## 11. 로컬 macOS 가상 머신(OV170-442)
+
+- 쉬운 요약: GitHub의 Apple silicon 실행기가 부족해 macOS 칸이 시작도 못 하고 취소되는 때를 위한 두 번째 실행 장소. 유지관리자의 Mac에서 Tart로 만든 macOS 15 가상 머신을 칸마다 새로 복제해 쓰고 바로 삭제
+- 결정(유지관리자, 2026-12-28): Intel 실행기는 Apple silicon을 증명하지 못해 제외. 가상 머신은 Mac 세션이 준비
+- 지금 상태: 측정 완료(2026-12-28, macOS 15.7.7), GitHub과의 비교 전. [`local-vm.json`](../../scripts/update-matrix/local-vm.json)에 비교 결과가 저장되기 전에는 합친 판정 불가. `state`가 `not-measured`이면 모든 컴퓨터에서 거부
+
+### 실행 조건
+
+`run_cell.py --place local-vm`은 아래 조건을 모두 확인하고, 하나라도 어긋나거나 읽지 못하면 그 이름을 적고 거부([`place.py`](../../scripts/update-matrix/place.py)).
+
+| 조건 | 내용 |
+| --- | --- |
+| `measured` | 가상 머신과 실제 Mac의 측정값이 모두 있고, 모델 이름을 포함해 서로 다른 값 |
+| `platform` | Apple silicon의 macOS |
+| `virtual-machine` | `kern.hv_vmm_present`가 1. GitHub 실행기도 가상 머신일 수 있어 이 값만으로는 증명 불가 |
+| `hardware` | 모델, CPU 이름, 제조사, 가상 장치 이름이 측정값과 일치 |
+| `os-version` | 측정한 macOS 버전과 일치 |
+| `tools` | Node v24.24.0, npm 11.21.3, Python 3.13.17(GitHub 실행 52126482772의 버전) |
+| `dedicated-user` | 계정 기록과 `HOME`이 모두 전용 사용자 `hivematrix`, `/Users/hivematrix` |
+| `accounts` | 사람용 계정 수가 측정값과 일치 |
+| `no-github-variables` | GitHub Actions의 환경 변수 없음 |
+| `no-credential-variables` | 토큰·비밀번호 이름의 환경 변수 없음 |
+| `no-shared-folders` | 공유 폴더와 외부 볼륨 없음 |
+| `clean-home` | 사용자 폴더에 Hive·Claude·Codex·Gemini 데이터, 로그인 정보, 낯선 항목 없음 |
+| `no-host-apps` | Claude·Codex·ChatGPT·Antigravity·Gemini 앱 없음 |
+| `free-disk` | 여유 20 GiB 이상 |
+| `clone-marker` | 이 실행을 위해 복제본이 켜진 뒤 만든 일회용 표시. 칸·패키지·일회용 값의 일치 필요, 한 번 쓰면 재사용 불가 |
+
+### 가상 머신 준비와 측정
+
+1. 여유 20 GiB 확보: 기본 50 GB 이미지는 여유 18 GiB라 가상 디스크를 60 GB로 확대. 전용 사용자를 만들기 전에 이미지의 원래 관리자 계정으로 `diskutil repairDisk`, `diskutil apfs resizeContainer` 실행. 기준값 하향 금지
+2. macOS 15 Tart 이미지에 전용 사용자 `hivematrix` 추가, 자동 로그인 설정, 그 사용자로 Tart guest agent 실행
+3. `/opt/hive-matrix/bin`에 위 버전의 `node`, `npm`, `python3` 연결
+4. 측정(읽기 전용, 계정 이름과 일련번호 출력 없음)
+
+   ```bash
+   tart exec -i <가상 머신> /usr/bin/env -i HOME=/Users/hivematrix PATH=/opt/hive-matrix/bin:/usr/bin:/bin:/usr/sbin:/sbin /opt/hive-matrix/bin/python3 - probe < scripts/update-matrix/place.py > vm.json
+   python3 scripts/update-matrix/place.py probe > real-mac.json
+   ```
+
+5. 두 결과 저장: `python scripts/update-matrix/place.py record --vm vm.json --real-mac real-mac.json`. 바뀐 `local-vm.json`은 PR로 병합
+6. 이미지를 바꾸면 측정과 비교를 처음부터 다시 실행
+
+### 실행
+
+```bash
+python3 scripts/update-matrix/local_vm.py --commit <GitHub 실행의 커밋> --package-version 0.17.0-test.N \
+  --cells 0.11.0 --base-image <이미지> --output <새 폴더>
+```
+
+- `--commit`은 GitHub 실행의 head 커밋 40자리. 이 컴퓨터에 없으면 `git fetch origin <커밋>`
+- 칸마다 새 복제본 하나. 커밋의 파일을 넣고 영수증과 기록만 꺼낸 뒤, 실패나 Ctrl-C 뒤에도 복제본 삭제. 삭제 실패는 이름과 함께 보고
+- 강제 종료(`kill -9`)나 정전 뒤에는 `hive-matrix-` 복제본이 남을 가능성. 다음 실행이 그 이름을 적고 거부하므로 `tart delete <이름>`으로 삭제
+- 동시에 최대 둘(Apple 사용권), 기본 하나(메모리 16 GB). 이미 켜진 다른 가상 머신도 수에 포함
+- GitHub 실행기 등록, 토큰 전달, 폴더 공유 없음
+- 알고 받아들인 위험: Tart 기본 네트워크를 쓰므로 가상 머신 안의 프로그램이 Mac과 같은 네트워크의 다른 장치에 접속 가능.
+- 알려진 차이: 가상 머신 이미지는 SIP이 꺼진 상태. 실제 Mac의 기본값과 다르므로 비교 결과가 다르면 먼저 확인
+
+### 쓰기 전 비교
+
+GitHub에서 통과한 두 칸(직전 시험판 칸과 0.13.1)을 가상 머신에서도 실행해 실행마다 결과가 같은지 확인. 기준은 GitHub 실행 52126482772, 후보 0.17.0-test.38. npm `test` 태그가 이미 다음 시험판이면 그 시험판의 GitHub 실행 사용.
+
+```bash
+python3 scripts/update-matrix/local_vm.py --commit <측정값이 들어간 커밋> --package-version 0.17.0-test.38 \
+  --cells 0.17.0-test.37,0.13.1 --base-image <이미지> --output <비교 폴더>
+python scripts/update-matrix/joined.py compare --run-id 52126482772 --local <비교 폴더> --out <새 폴더> --record
+```
+
+- 같으면 `--record`가 결과를 `local-vm.json`에 저장. 이 기록 없이는 합친 판정 불가
+
+### 합친 판정과 정식판 규칙
+
+```bash
+python scripts/update-matrix/joined.py verdict --run-id <GitHub 실행> --local <출력 폴더> --out <새 폴더> \
+  --expected-integrity <출시 영수증의 sha512>
+```
+
+- 규칙: 로컬 영수증은 GitHub이 실행기 부족으로 한 번도 시작하지 못한 macOS 칸에만 사용. 정식판 관문(`stable-full`)도 같은 규칙이며 예외 없음
+- 사람의 확인 방법: 판정 글의 작업 링크를 모두 열어, 모든 시도가 `cancelled`이고 단계가 0개이며 `The job was not acquired by Runner of type hosted even after multiple attempts`가 적혀 있는지 확인
+- GitHub에서 한 번이라도 시작한 칸은 통과·실패와 관계없이 교체 불가. 로컬에서 실패한 칸을 다시 실행했으면 앞의 실패 영수증도 보관하고 기록에 명시
+- 두 쪽의 커밋, 행렬 도구, 범위, 패키지 바이트의 완전한 일치 필요. 실행 수와 합격 기준은 7장 그대로
+- 중복, 누락, 실패, 다른 패키지의 영수증은 실패
+- GitHub의 `Update matrix verdict` 작업은 빠진 칸을 계속 실패로 판정. 로컬 영수증만 넣은 일반 판정(`aggregate.py`)도 실패
+- 로컬 영수증이 증명하지 않는 것: GitHub이 보증하는 실행 출처. 유지관리자의 Mac에서 만든 파일이라 GitHub의 기록으로 되짚을 수 없고, 그 Mac을 쓰는 사람을 믿는 만큼만 유효

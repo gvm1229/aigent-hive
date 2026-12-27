@@ -288,6 +288,148 @@ fn the_hook_stops_a_subagent_that_would_record_a_permit() {
     assert_eq!(answer(&input), json!({}));
 }
 
+/// Whether the hook refuses this shell command to a subagent.
+fn refused_to_subagent(repo: &Repo, tool: &str, command: &str) -> bool {
+    let mut input = call(repo, tool, &json!({ "command": command }));
+    input["agent_id"] = json!("a-1");
+    let answer = crate::usage_tools::hook_answer(&input, &repo.home, *START);
+    answer["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .is_some_and(|reason| reason.contains("hive.review-permit-not-owner"))
+}
+
+/// OV170-398: the words of the permit command inside a file name or a text run nothing.
+#[test]
+fn a_subagent_may_read_files_and_texts_that_name_the_permit_command() {
+    let repo = commanded();
+    let file = "crates/hive-cli/src/session/slot_permit.rs";
+    for command in [
+        format!("cat {file}"),
+        format!("sed -n 1,80p {file}"),
+        format!("sed -n '20p' {file} | head -5"),
+        format!("cd /repo && wc -l {file} 2>/dev/null; ls -la {file} 2>&1"),
+        format!("git log --oneline -5 -- {file}"),
+        format!("git -C /repo diff origin/develop -- {file} | head -40"),
+        format!("git --no-pager show HEAD:{file} > /dev/null"),
+        format!("git add {file}"),
+        format!("find crates -path '*{file}' -type f | sort -u"),
+        "cargo test -p hive-cli session::slot::permit".to_owned(),
+        "grep -rn 'hive session slot permit' docs crates".to_owned(),
+        "grep -rn \"session slot permit\\|takeover\" docs | cut -c1-200 | uniq -c".to_owned(),
+        "rg -n 'a; hive session slot permit $(x)' docs".to_owned(),
+        "echo 'hive session slot permit'".to_owned(),
+        "hive source-wiki query --target . --language ko --text 'session slot permit 규칙'"
+            .to_owned(),
+        "cat 문서/session/slot/permit.md\n\nls".to_owned(),
+    ] {
+        assert!(!refused_to_subagent(&repo, "Bash", &command), "{command}");
+    }
+    for command in [
+        "Get-Content crates\\hive-cli\\src\\session\\slot_permit.rs | Select-Object -First 5",
+        "Select-String -Path docs/a.md -Pattern 'hive session slot permit'",
+    ] {
+        assert!(
+            !refused_to_subagent(&repo, "PowerShell", command),
+            "{command}"
+        );
+    }
+}
+
+/// Every form that runs the command, or that may run it, stays refused.
+#[test]
+fn a_subagent_still_cannot_run_the_permit_command_in_any_form() {
+    let repo = commanded();
+    let run = "hive session slot permit";
+    let bash = [
+        run.to_owned(),
+        format!("{run} --help"),
+        "/usr/local/bin/hive session slot permit --target .".to_owned(),
+        // Quotes and line breaks.
+        "hive 'session' \"slot\" permit".to_owned(),
+        "'hive' session slot 'permit'".to_owned(),
+        "hive session \\\n  slot permit".to_owned(),
+        // Variables and substitutions.
+        "H=hive; $H session slot permit".to_owned(),
+        format!("C='{run}'; $C"),
+        format!("X=1 {run}"),
+        format!("echo \"$({run})\""),
+        format!("cat `{run}`"),
+        format!("cat <({run})"),
+        format!("cat <<EOF\n$({run})\nEOF"),
+        // Another program that runs the text.
+        format!("sh -c '{run}'"),
+        format!("bash -lc \"{run}\""),
+        format!("eval '{run}'"),
+        format!("env {run}"),
+        format!("command {run}"),
+        format!("python3 -c 'import os; os.system(\"{run}\")'"),
+        "echo session slot permit | xargs hive".to_owned(),
+        format!("echo '{run}' | sh"),
+        format!("echo '{run}' > run.sh; sh run.sh"),
+        format!("echo '{run}' > run.sh"),
+        format!("echo '{run}' | tee run.sh"),
+        // Several commands.
+        format!("cat a.md; {run}"),
+        format!("cat a.md && {run}"),
+        format!("cat a.md || {run}"),
+        format!("cat a.md | {run}"),
+        format!("cat a.md & {run}"),
+        format!("cat a.md\n{run}"),
+        format!("({run})"),
+        format!("{{ {run}; }}"),
+        format!("if true; then {run}; fi"),
+        // Readers that can start or write something else.
+        format!("rg --pre '{run}' x"),
+        format!("git grep -nO'{run}' x"),
+        format!("git grep --open-files-in-pager='{run}' x"),
+        format!("git -c alias.x='!{run}' x"),
+        format!("git log --output=run.sh --format='{run}'"),
+        format!("find . -exec {run} +"),
+        format!("sed -n '1e {run}' a.md"),
+        format!("sed -n 1p a.md -e '1e {run}'"),
+        format!("sort --compress-program='{run}' a.md"),
+        format!("cargo test --config 'build.rustc-wrapper=\"{run}\"'"),
+        "cargo run -- session slot permit".to_owned(),
+        // Nothing Hive can judge.
+        format!("cat 'a.md {run}"),
+        format!("cat a.md # {run}"),
+        format!("printf -v 'a[$({run})]' x"),
+        format!("cat* {run}"),
+    ];
+    for command in &bash {
+        assert!(refused_to_subagent(&repo, "Bash", command), "{command}");
+        assert!(
+            refused_to_subagent(&repo, "PowerShell", command),
+            "{command}"
+        );
+        assert!(
+            refused_to_subagent(&repo, "mcp__terminal__run_in_terminal", command),
+            "{command}"
+        );
+    }
+    for command in [
+        format!("& {run}"),
+        format!("Invoke-Expression '{run}'"),
+        format!("echo 'a\u{2019}; {run}; echo \u{2018}b'"),
+        format!("cat @'\n a' \n'@; {run}; echo '"),
+        format!("git grep 'x\" -O\"{run}\" \"'"),
+        format!("git grep 'a b\\' 'c -O{run}'"),
+        format!("cat a.md\u{a0}; {run}"),
+    ] {
+        assert!(
+            refused_to_subagent(&repo, "PowerShell", &command),
+            "{command}"
+        );
+    }
+    // The shell of the terminal panel is unknown, so its text is never judged.
+    let read = format!("grep '{run}' docs");
+    assert!(refused_to_subagent(
+        &repo,
+        "mcp__terminal__run_in_terminal",
+        &read
+    ));
+}
+
 #[test]
 fn of_starts_at_the_same_moment_one_wins() {
     let repo = commanded();

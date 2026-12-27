@@ -485,15 +485,15 @@ questions:
     default: true
     when: [{"key":"/usage_monitor/monitor_enabled","equals":true}]
   - id: usage-wrap-up-apps
-    revision: 1
+    revision: 2
     scope: "user"
     section: "usage"
     key: "/usage_monitor/wrap_up_reminder/apps"
     input: "list"
     prompt: {"ko":"마무리 알림을 받을 앱을 쉼표로 나눠 골라 주세요.","en":"Choose the apps that get the wrap-up reminder, separated by commas."}
-    help: {"ko":"지금은 Claude Code에만 전달. Codex와 Antigravity는 골라도 아직 전달되지 않음. 실제 효과는 세 앱 모두 아직 미확인.","en":"Only Claude Code gets it now. Codex and Antigravity get nothing yet, even when chosen. The real effect is not confirmed for any app yet."}
-    default: ["claude"]
-    options: [{"value":"claude","label":{"ko":"Claude Code","en":"Claude Code"}},{"value":"codex","label":{"ko":"Codex(아직 전달 안 됨)","en":"Codex (not delivered yet)"}},{"value":"antigravity","label":{"ko":"Antigravity(아직 전달 안 됨)","en":"Antigravity (not delivered yet)"}}]
+    help: {"ko":"세 앱 모두 부탁이며 보장이 아님. Codex는 `/hooks`에서 Hive 훅을 허락한 뒤에만, Antigravity는 Antigravity CLI가 15분 안에 잰 값이 있을 때만 전달. 실제 효과는 Claude Code에서만 확인.","en":"A request in all three apps, not a guarantee. Codex delivers it only after you approve the Hive hooks in `/hooks`; Antigravity only while a value its CLI measured in the last 15 minutes exists. The effect is confirmed for Claude Code only."}
+    default: ["claude","codex","antigravity"]
+    options: [{"value":"claude","label":{"ko":"Claude Code","en":"Claude Code"}},{"value":"codex","label":{"ko":"Codex","en":"Codex"}},{"value":"antigravity","label":{"ko":"Antigravity","en":"Antigravity"}}]
     minimum: 1
     maximum: 3
     when: [{"key":"/usage_monitor/monitor_enabled","equals":true}]

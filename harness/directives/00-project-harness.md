@@ -75,8 +75,9 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   a GUI you cannot drive), or an approval-required action. Ask for that approval right away as a
   choice question, then do the step yourself; never park it in a plan or notes. In autonomous work
   ask when nothing else is left to do alone, or at once if it blocks all later work. A step a
-  safety check refused is no exception: never bypass the check; name the cause and ask once how to
-  fix it for good. If permissions or the command changed since, try again before calling it blocked.
+  safety check refused is no exception: never bypass the check or offer "you run it" in any option;
+  name the rule that refused and its file, then ask once, recommending the lasting fix that you make
+  once approved. If permissions or the command changed since, try again before calling it blocked.
   A step waiting only for a merge is your own follow-up.
 - Before marking a whole Goal or task `blocked`, require no independent agent-owned criterion.
   Keep a partial host, fixture, test, stale-reference, or evidence failure attached to its criterion
