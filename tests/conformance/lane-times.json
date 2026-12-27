@@ -98,6 +98,7 @@
     "tests.conformance.release.test_test_release_gate": 1.0,
     "tests.conformance.release.test_update_discovery": 0.2,
     "tests.conformance.release.test_update_matrix": 0.7,
+    "tests.conformance.release.test_update_matrix_local_vm": 12.0,
     "tests.conformance.release.test_update_migration": 6.4,
     "tests.conformance.release.test_vector_runtime_acceptance": 1.3,
     "tests.conformance.security.test_ownership_hostile": 5.2,

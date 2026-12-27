@@ -280,10 +280,6 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "ask once how to fix it for good. If permissions or the command changed since, try again before"
-    },
-    {
-      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
     },
     {
@@ -532,15 +528,19 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "is doubtful, ask whether the user really means it or meant something else. When the goal is"
+      "text": "when it makes sense. When a point is doubtful, ask whether the user really means it or meant"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "unclear, keep asking until it is clear, and offer two to four candidate goals as options. Start"
+      "text": "before changing anything ask at once, showing both, whether to change it, keep it or make an"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "right away any part that does not depend on the answer. Ask only about meaning: once it is clear,"
+      "text": "exception just this time. When the goal is unclear, keep asking until it is clear, and offer two to"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "four candidate goals as options. Do right away any part that does not depend on the answer. Ask only about meaning: once it is clear,"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",

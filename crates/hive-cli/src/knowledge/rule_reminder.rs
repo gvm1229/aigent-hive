@@ -31,8 +31,8 @@ pub(super) enum ReminderHost {
     Antigravity,
 }
 
-const QUESTION_EN: &str = "Hive rule reminder before this question: offer selectable options (fixed rule). Ask for approval only for an action an instruction marks as needing approval, and then always ask, except the repeats below (never a stable release); otherwise proceed without asking and report. Only while the `autonomous-workflow` Skill is active: a question halts the whole session, so mid-stage ask only about a blocker of all later work; if the recommended option is clear, reversible and not approval-required, or this repeats an action the user already approved in this session (same purpose and target, no higher risk), decide and log it; save the rest for the end of the stage. Make the question self-contained: what is decided, why it matters and what each option does, never only a number, file or earlier message the user must look up.";
-const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동은 아래 승인 반복 말고는 반드시 질문(정식판 출시는 항상). 그 밖에는 묻지 않고 진행한 뒤 보고. `autonomous-workflow` Skill이 켜진 동안에만: 질문은 세션 전체를 멈추므로 단계 도중에는 모든 뒷일을 막는 걸림돌만 질문; 권장안이 분명하고 되돌릴 수 있으며 승인이 필요 없거나 이 세션에서 이미 승인받은 일의 반복(같은 목적·대상, 위험 증가 없음)이면 정한 뒤 기록, 나머지는 단계 끝에 질문. 질문은 그 자체로 이해되게: 무엇을·왜 정하는지와 선택지마다 결과를 적고, 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
+const QUESTION_EN: &str = "Hive rule reminder before this question: offer selectable options (fixed rule). Ask for approval only for an action an instruction marks as needing approval, and then always ask, except the repeats below (never a stable release); otherwise proceed without asking and report. Only while the `autonomous-workflow` Skill is active: a question halts the whole session, so mid-stage ask only about a blocker of all later work or a seeming reversal of an earlier user decision; if the recommended option is clear, reversible and not approval-required, or this repeats an action the user already approved in this session (same purpose and target, no higher risk), decide and log it; save the rest for the end. Make the question self-contained: what is decided, why it matters and what each option does, never only a number, file or earlier message to look up.";
+const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 아래 승인 반복 말고는 반드시 질문(정식판 출시는 항상). 그 밖은 묻지 않고 진행 후 보고. `autonomous-workflow` Skill이 켜진 동안에만: 질문은 세션 전체를 멈추므로 도중에는 모든 뒷일을 막는 걸림돌과 이전 결정을 뒤집는 듯한 말만 질문; 권장안이 분명하고 되돌릴 수 있으며 승인이 필요 없거나 이 세션에서 이미 승인받은 일의 반복(같은 목적·대상, 위험 증가 없음)이면 정한 뒤 기록, 나머지는 끝에 질문. 질문은 그 자체로 이해되게: 무엇을·왜 정하는지와 선택지마다 결과를 적고, 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
 const COMPACT_EN: &str = " This session was compacted; reread the always-on rules before deciding, and when the current unit of work is done, suggest starting a new session.";
 const COMPACT_KO: &str = " 이 세션은 압축을 거침: 결정 전에 항상 지킬 규칙을 다시 확인하고, 지금 단락의 일이 끝나면 새 세션 시작을 권장.";
 /// The saved response language (OV170-242); shown first so a shortened context keeps it.
@@ -530,6 +530,8 @@ mod tests {
         assert!(text.contains("self-contained"));
         // OV170-327: only while the Skill is active, autonomous work decides clear choices and repeats of an approved action.
         assert!(text.contains("Only while the `autonomous-workflow` Skill is active:"));
+        // OV170-426: a possible reversal of an earlier user decision is asked mid-stage too.
+        assert!(text.contains("a seeming reversal of an earlier user decision"));
         assert!(text.contains("clear, reversible and not approval-required"));
         assert!(text.contains("repeats an action the user already approved in this session"));
         assert!(!text.contains("compacted"));
@@ -542,6 +544,7 @@ mod tests {
         let text = context(&rule_reminder(&input, ReminderLanguage::Ko).expect("reminder"));
         assert!(text.contains("승인 필요로 적힌 행동만"));
         assert!(text.contains("`autonomous-workflow` Skill이 켜진 동안에만:"));
+        assert!(text.contains("이전 결정을 뒤집는 듯한 말만 질문"));
         assert!(text.contains("이미 승인받은 일의 반복"));
         assert!(text.contains("새 세션 시작을 권장"));
     }

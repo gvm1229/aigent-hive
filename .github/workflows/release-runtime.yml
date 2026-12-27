@@ -143,8 +143,9 @@ jobs:
         run: |
           version=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
           release_date=$(awk -F'"' '/^release-date = "/ { print $2; exit }' Cargo.toml)
-          scripts/check-release-version.sh "$version"
+          scripts/check-release-version.sh "$version" --source-only
           cargo build --release --locked --target "$TARGET" --bin hive
+          scripts/check-release-version.sh "$version" --binary "target/$TARGET/release/hive"
           printf 'VERSION=%s\n' "$version" >>"$GITHUB_ENV"
           printf 'RELEASE_DATE=%s\n' "$release_date" >>"$GITHUB_ENV"
       - name: Build the optional MongoDB program as the release does
@@ -272,8 +273,9 @@ jobs:
         run: |
           version=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
           release_date=$(awk -F'"' '/^release-date = "/ { print $2; exit }' Cargo.toml)
-          scripts/check-release-version.sh "$version"
+          scripts/check-release-version.sh "$version" --source-only
           cargo build --release --locked --target "$TARGET" --bin hive
+          scripts/check-release-version.sh "$version" --binary "target/$TARGET/release/hive"
           printf 'VERSION=%s\n' "$version" >>"$GITHUB_ENV"
           printf 'RELEASE_DATE=%s\n' "$release_date" >>"$GITHUB_ENV"
       - name: Build the optional MongoDB program as the release does
@@ -407,13 +409,17 @@ jobs:
             throw "workspace release date is unavailable"
           }
           $releaseDate = $releaseDateMatch.Groups[1].Value
-          bash scripts/check-release-version.sh $version
+          bash scripts/check-release-version.sh $version --source-only
           if ($LASTEXITCODE -ne 0) {
             throw "product version parity check failed"
           }
           cargo build --release --locked --target $env:TARGET --bin hive
           if ($LASTEXITCODE -ne 0) {
             throw "locked native release build failed"
+          }
+          bash scripts/check-release-version.sh $version --binary "target/$env:TARGET/release/hive.exe"
+          if ($LASTEXITCODE -ne 0) {
+            throw "the built program reports another version"
           }
           "VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "RELEASE_DATE=$releaseDate" |
