@@ -95,8 +95,10 @@ small record in `~/.hive/runtime/handoffs/`, and checkpoints the project's activ
 there is one. The next session in that folder gets the record as data at `SessionStart`.
 The record holds Git facts and an optional note the agent saved with
 `hive run auto-handoff save`; never conversation text, tool output, secrets or absolute paths.
-A failure never blocks the turn: one short notice per session. Codex asks you once to trust the
-new hooks; until then it saves nothing. To stop it, set `HIVE_AUTO_HANDOFF=off` or disable the
+A failure never blocks the turn: one short notice per session. Codex runs
+these hooks only after you approve them (`/hooks` in the terminal, **Settings > Hooks** in the
+app), and asks again after each Hive update, because its approval covers every file of the plugin;
+until then it saves nothing. `hive doctor` shows whether Codex is waiting. To stop it, set `HIVE_AUTO_HANDOFF=off` or disable the
 plugin. Read a record with `hive run auto-handoff show --target <project> [--all]`.
 
 ## Usage monitor hook (Claude Code)

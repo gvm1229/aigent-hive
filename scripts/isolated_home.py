@@ -27,11 +27,14 @@ FOLDERS = {
     "XDG_DATA_HOME": ".local/share",
     "XDG_STATE_HOME": ".local/state",
     "XDG_CACHE_HOME": ".cache",
+    # Codex on Windows asks the system for the home folder and ignores USERPROFILE, so without
+    # this variable it uses the real `~/.codex` (OV170-402).
+    "CODEX_HOME": ".codex",
     "NPM_CONFIG_PREFIX": "npm-prefix",
     "NPM_CONFIG_CACHE": "npm-cache",
 }
 # Without these variables each host program uses its folder inside the disposable home.
-REMOVED = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "NPM_CONFIG_USERCONFIG",
+REMOVED = ("CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "NPM_CONFIG_USERCONFIG",
            "NPM_CONFIG_GLOBALCONFIG")
 # What an installation or an update writes and ordinary use of Hive and the hosts does not.
 WATCHED = (

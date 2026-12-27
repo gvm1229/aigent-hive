@@ -221,6 +221,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "--depth", "--origin", "--output", "--output-document", "--target-directory"]),
     // `--host-update-ask` and `--scope` belong to `hive setup`, which calls into this file.
     (&["host_update.rs", "host_update_tests.rs"], &["host", "setup"], &[]),
+    // Parses nothing: it reads Codex's answer about Hive's hooks.
+    (&["codex_hook_trust.rs", "codex_hook_trust_tests.rs"], &[], &[]),
     (&["summon.rs"], &["summon"], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.
