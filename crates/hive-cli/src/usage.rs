@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod codex_native;
-pub(crate) use codex_native::MonitorSensor;
+pub(crate) use codex_native::{hooks_list as codex_hooks_list, MonitorSensor};
 
 const CODEXBAR_VERSION: &str = "0.45.2";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
