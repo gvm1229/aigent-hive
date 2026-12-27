@@ -3,6 +3,7 @@
 
 use super::{emit, failure, parse_host, SessionResult};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::process::ExitCode;
 
 const HINT: &str = "run hive session id for the exact numbers of this session; never list the environment, it can hold secrets";
@@ -69,7 +70,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         Ok(host) => identify(
             host.as_deref(),
             &|name| std::env::var(name).ok(),
-            &ancestors(),
+            &programs(),
+            std::process::id(),
         ),
         Err(message) => {
             let mut result = failure(message, "hive.invalid-input", "error", 2);
@@ -95,9 +97,17 @@ fn parse(arguments: &[String]) -> Result<Option<String>, String> {
     Ok(host)
 }
 
-/// `ancestors` lists the programs above this command, the nearest first.
-fn identify(host: Option<&str>, lookup: Lookup, ancestors: &[(u32, String)]) -> SessionResult {
-    let nearest = ancestors.iter().find_map(|(_, name)| program_host(name));
+/// `programs` lists what runs on this computer, `this` command included.
+fn identify(
+    host: Option<&str>,
+    lookup: Lookup,
+    programs: &HashMap<u32, Program>,
+    this: u32,
+) -> SessionResult {
+    let above = ancestors(programs, this);
+    let nearest = above
+        .iter()
+        .find_map(|process| program_host(&programs[process].name));
     let Some(host) = host.or(nearest).or_else(|| only_named_host(lookup)) else {
         return refused(
             "hive.session-host-unknown",
@@ -116,20 +126,27 @@ fn identify(host: Option<&str>, lookup: Lookup, ancestors: &[(u32, String)]) -> 
         .then(|| lookup("CLAUDE_PID")?.parse::<u32>().ok())
         .flatten()
         .filter(|process| *process > 0);
-    let process_id = own.or_else(|| {
-        ancestors
-            .iter()
-            .find(|(_, name)| program_host(name) == Some(host))
-            .map(|(process, _)| *process)
-    });
-    let data = Some(json!({ "host": host, "session_id": session_id, "process_id": process_id }));
+    let process_id = own
+        .or_else(|| {
+            above
+                .iter()
+                .find(|process| program_host(&programs[process].name) == Some(host))
+                .copied()
+        })
+        .or_else(|| only_agent(programs, host));
+    let mut data = json!({ "host": host, "session_id": session_id, "process_id": process_id });
     if process_id.is_none() {
+        // Program names only: they show where the chain to the host ends.
+        data["programs_above"] = above
+            .iter()
+            .map(|process| programs[process].name.as_str())
+            .collect();
         let mut result = refused(
             "hive.session-process-unknown",
-            format!("the {host} process above this command is not visible"),
-            "use the session id where no --process-id is needed; never guess a process id",
+            format!("no {host} process above this command is visible, and no single one can be told apart"),
+            "run hive session id again as a command of its own in the host's shell tool (PowerShell on Windows), not inside Git Bash, a script or a background job; then use its process id, and never guess one",
         );
-        result.data = data;
+        result.data = Some(data);
         return result;
     }
     SessionResult {
@@ -142,7 +159,7 @@ fn identify(host: Option<&str>, lookup: Lookup, ancestors: &[(u32, String)]) -> 
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: None,
-        data,
+        data: Some(data),
     }
 }
 
@@ -205,9 +222,84 @@ fn program_host(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The programs above this command, the nearest first.
-fn ancestors() -> Vec<(u32, String)> {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+/// One running program. `started` is zero when the system does not tell.
+struct Program {
+    name: String,
+    parent: Option<u32>,
+    started: u64,
+}
+
+/// The running program that started `process`.
+fn parent_of(programs: &HashMap<u32, Program>, process: u32) -> Option<u32> {
+    let child = programs.get(&process)?;
+    let parent = child.parent?;
+    let started = programs.get(&parent)?.started;
+    // A parent that started later took over the number of an ended one. An unknown time on either
+    // side says nothing: Windows hides it for a program of another user.
+    (started == 0 || child.started == 0 || started <= child.started).then_some(parent)
+}
+
+/// The programs above `process`, the nearest first.
+fn ancestors(programs: &HashMap<u32, Program>, process: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut child = process;
+    while let Some(parent) = parent_of(programs, child) {
+        if parent == process || found.len() == 64 || found.contains(&parent) {
+            break;
+        }
+        found.push(parent);
+        child = parent;
+    }
+    found
+}
+
+/// The one running agent of `host`, for a command whose chain to it has a gap: Git Bash on
+/// Windows ends the program that an `exec` replaces, and the npm `hive` script starts with one
+/// (OV170-381). The session's agent is running, so when only one runs, it is that one. With two
+/// or more nothing tells them apart.
+fn only_agent(programs: &HashMap<u32, Program>, host: &str) -> Option<u32> {
+    let mut agents = programs
+        .iter()
+        .filter(|(_, program)| is_agent(host, &program.name))
+        .map(|(process, _)| *process)
+        .filter(|process| {
+            // An agent's own helper has the same name.
+            let helper = parent_of(programs, *process)
+                .is_some_and(|parent| is_agent(host, &programs[&parent].name));
+            !helper && !started_by_hive(programs, *process)
+        });
+    let agent = agents.next()?;
+    agents.next().is_none().then_some(agent)
+}
+
+/// Whether a program of this name runs the agent itself. Case counts: the Codex app's window is
+/// `Codex.exe`, its agent `codex.exe`. Claude is absent, because its desktop app gives its window
+/// and every session one name; it names its process in `CLAUDE_PID` instead.
+fn is_agent(host: &str, name: &str) -> bool {
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    match host {
+        "codex" => name == "codex",
+        "antigravity" => name == "agy" || name.starts_with("language_server"),
+        _ => false,
+    }
+}
+
+/// Hive's usage monitor asks a Codex of its own, directly or through the npm script.
+fn started_by_hive(programs: &HashMap<u32, Program>, process: u32) -> bool {
+    ancestors(programs, process)
+        .iter()
+        .map(|above| programs[above].name.to_ascii_lowercase())
+        .find(|name| {
+            !matches!(
+                name.strip_suffix(".exe").unwrap_or(name),
+                "node" | "cmd" | "sh"
+            )
+        })
+        .is_some_and(|name| name.starts_with("hive"))
+}
+
+fn programs() -> HashMap<u32, Program> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
     let mut system = System::new();
     system.refresh_processes_specifics(
@@ -215,22 +307,18 @@ fn ancestors() -> Vec<(u32, String)> {
         true,
         ProcessRefreshKind::nothing().without_tasks(),
     );
-    let mut found: Vec<(u32, String)> = Vec::new();
-    let mut child = system.process(Pid::from_u32(std::process::id()));
-    while let Some(parent) = child.and_then(|child| {
-        // A parent that started later took over the number of an ended one.
-        system
-            .process(child.parent()?)
-            .filter(|parent| parent.start_time() <= child.start_time())
-    }) {
-        let process = parent.pid().as_u32();
-        if found.len() == 64 || found.iter().any(|(seen, _)| *seen == process) {
-            break;
-        }
-        found.push((process, parent.name().to_string_lossy().into_owned()));
-        child = Some(parent);
-    }
-    found
+    system
+        .processes()
+        .iter()
+        .map(|(process, program)| {
+            let program = Program {
+                name: program.name().to_string_lossy().into_owned(),
+                parent: program.parent().map(sysinfo::Pid::as_u32),
+                started: program.start_time(),
+            };
+            (process.as_u32(), program)
+        })
+        .collect()
 }
 
 #[cfg(test)]
