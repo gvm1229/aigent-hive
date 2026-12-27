@@ -2765,14 +2765,25 @@ fn with_discord(
         return (code, message, next_action);
     };
     let line = missing.line(human_output::language() == user_setup::InterfaceLanguage::Ko);
+    let (own, finding) = if missing.any_empty() {
+        (
+            "hive.doctor-discord-incomplete",
+            "values it needs are empty",
+        )
+    } else {
+        (
+            "hive.doctor-discord-unchecked",
+            "Hive could not check whether there is a bot token",
+        )
+    };
     let code = if next_action.is_none() && !message.contains("Aigent Hive:") {
-        "hive.doctor-discord-incomplete"
+        own
     } else {
         code
     };
     (
         code,
-        format!("{message}; Discord is on, but values it needs are empty"),
+        format!("{message}; Discord is on, but {finding}"),
         Some(next_action.map_or_else(|| line.clone(), |next| format!("{next}; {line}"))),
     )
 }
@@ -3107,6 +3118,10 @@ mod tests {
         let quiet = ("hive.doctor-complete", "ok".to_owned(), None);
         assert_eq!(super::with_discord(quiet.clone(), None), quiet);
         let missing = crate::discord::missing::all_missing();
+        let unchecked = crate::discord::missing::unchecked_token();
+        let (code, message, _) = super::with_discord(quiet.clone(), Some(unchecked));
+        assert_eq!(code, "hive.doctor-discord-unchecked");
+        assert!(!message.contains("empty"), "{message}");
         let (code, _, next) = super::with_discord(quiet, Some(missing));
         assert_eq!(code, "hive.doctor-discord-incomplete");
         assert!(next.unwrap().contains("hive discord register"));

@@ -2,9 +2,10 @@
 //!
 //! The one place is the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable. launchd and systemd
 //! start the background usage monitor without reading a shell profile, so on macOS and Linux a
-//! token that stands only in the profile is missing there. The monitor, and only the monitor,
-//! then asks the user's own login shell for that one variable, at the moment of each notice: a
-//! token added or changed later is used by the next notice, without a restart.
+//! token that stands only in the profile is missing there. The monitor then asks the user's own
+//! login shell for that one variable, at the moment of each notice: a token added or changed later
+//! is used by the next notice, without a restart. `hive doctor` and a finished setup look the same
+//! way while Discord is on. No hook and no session start asks a shell.
 //!
 //! The value travels through the shell's output pipe into memory and nowhere else. It is never
 //! put into this process's environment, an argument, a file, a log or a message. The profile's
@@ -68,7 +69,7 @@ pub(crate) fn state(result: &Result<Found, Missing>) -> &'static str {
     }
 }
 
-/// One sentence about a [`state`] name, for `hive usage monitor status`.
+/// One sentence about a [`state`] name, for `hive usage monitor status` and `hive doctor`.
 pub(crate) fn describe(state: &str, korean: bool) -> &'static str {
     match (state, korean) {
         ("environment", true) => "환경 변수에서 찾음",
@@ -81,12 +82,14 @@ pub(crate) fn describe(state: &str, korean: bool) -> &'static str {
         ("not-set", false) => {
             "missing: neither the environment nor your login shell has HIVE_DISCORD_BOT_TOKEN"
         }
-        ("no-shell", true) => "없음. 물어볼 로그인 셸을 찾지 못함",
-        ("no-shell", false) => "missing: no login shell to ask was found",
-        ("shell-timed-out", true) => "없음. 로그인 셸이 10초 안에 답하지 않음",
-        ("shell-timed-out", false) => "missing: your login shell did not answer within 10 seconds",
-        ("shell-failed", true) => "없음. 로그인 셸이 답하기 전에 끝남",
-        ("shell-failed", false) => "missing: your login shell ended before it answered",
+        ("no-shell", true) => "확인하지 못함. 물어볼 로그인 셸을 찾지 못함",
+        ("no-shell", false) => "not checked: no login shell to ask was found",
+        ("shell-timed-out", true) => "확인하지 못함. 로그인 셸이 10초 안에 답하지 않음",
+        ("shell-timed-out", false) => {
+            "not checked: your login shell did not answer within 10 seconds"
+        }
+        ("shell-failed", true) => "확인하지 못함. 로그인 셸이 답하기 전에 끝남",
+        ("shell-failed", false) => "not checked: your login shell ended before it answered",
         (_, true) => "확인하지 못함",
         (_, false) => "not checked",
     }
@@ -135,8 +138,8 @@ static BACKGROUND: AtomicBool = AtomicBool::new(false);
 /// The latest lookup of the background monitor, by its [`state`] name.
 static LATEST: Mutex<Option<&'static str>> = Mutex::new(None);
 
-/// From here on this process looks for the token as the background monitor does. Every other
-/// Hive command reads its own environment only and never starts a shell.
+/// From here on this process sends with the token the background monitor finds. Every other
+/// Hive command sends with its own environment only.
 pub(crate) fn act_as_background_monitor() {
     BACKGROUND.store(true, Ordering::Relaxed);
 }
@@ -175,11 +178,17 @@ mod login_shell {
 
     /// A profile that loads many tools can take seconds; a longer wait only delays the notice.
     const TIMEOUT: Duration = Duration::from_secs(10);
+    /// Set for the shell while Hive asks it.
+    const READING: &str = "HIVE_READING_PROFILE";
     /// More output than this is a broken profile.
     const MAX_OUTPUT: usize = 1024 * 1024;
 
     #[cfg_attr(test, allow(dead_code))]
     pub(super) fn ask() -> Result<Option<String>, Missing> {
+        // A profile that itself runs `hive doctor` must not start the next shell without end.
+        if std::env::var_os(READING).is_some() {
+            return Err(Missing::ShellFailed);
+        }
         let absolute = |name: &str| {
             std::env::var_os(name)
                 .map(PathBuf::from)
@@ -215,7 +224,7 @@ mod login_shell {
             // An empty value of this process must not hide or replace the profile's.
             .env_remove(BOT_TOKEN_ENV)
             // Lets a profile skip slow or interactive parts for this question.
-            .env("HIVE_READING_PROFILE", "1")
+            .env(READING, "1")
             .env("TERM", "dumb")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
