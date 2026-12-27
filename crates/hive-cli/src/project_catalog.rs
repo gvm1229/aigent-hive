@@ -20,6 +20,7 @@ use hive_wiki::collection::{
     CollectionRegistry, CollectionState, CollectionVisibility, COLLECTION_SCHEMA_VERSION,
     MAX_CATALOG_ALIASES,
 };
+use hive_wiki::project_link::{is_link_alias, ProjectLinks};
 use hive_wiki::shared::{canonical_root, PROJECT_REGISTRY_RELATIVE};
 use hive_wiki::store::{CollectionRegistration, RagStore, COLLECTION_REGISTRY_RELATIVE};
 use serde_json::{json, Value};
@@ -211,7 +212,7 @@ fn is_project(record: &CollectionRecord) -> bool {
     matches!(
         record.kind,
         CollectionKind::RegisteredProject | CollectionKind::Directory
-    )
+    ) && !ProjectLinks::of(record).moved
 }
 
 /// Every folder of a project: its attached locator first, then recorded worktrees and copies.
@@ -233,7 +234,9 @@ fn user_aliases(record: &CollectionRecord) -> Vec<String> {
     record
         .aliases
         .iter()
-        .filter(|alias| record.source_project_id.as_deref() != Some(alias.as_str()))
+        .filter(|alias| {
+            record.source_project_id.as_deref() != Some(alias.as_str()) && !is_link_alias(alias)
+        })
         .cloned()
         .collect()
 }
@@ -320,6 +323,44 @@ fn same_root(registry: &CollectionRegistry, root: &str) -> Vec<String> {
         })
         .map(|record| record.collection_id.clone())
         .collect()
+}
+
+/// Leave out projects of another computer that only share the first commit, as forks and copies
+/// do. The same address proves the project; otherwise the next cloud sync asks. Returns whether
+/// one was left out.
+fn drop_unproven(registry: &CollectionRegistry, folder: &Path, matches: &mut Vec<String>) -> bool {
+    let foreign = |id: &String| {
+        registry
+            .collections
+            .iter()
+            .find(|record| &record.collection_id == id)
+            .map(ProjectLinks::of)
+            .filter(|links| links.elsewhere)
+    };
+    if !matches.iter().any(|id| foreign(id).is_some()) {
+        return false;
+    }
+    let keys = crate::knowledge::project_evidence(folder).keys;
+    let known = matches.len();
+    matches.retain(|id| foreign(id).is_none_or(|links| !links.evidence.keys.is_disjoint(&keys)));
+    let apart = matches.len() < known;
+    let proven = matches
+        .iter()
+        .filter(|id| foreign(id).is_some())
+        .cloned()
+        .collect::<Vec<_>>();
+    if proven.len() == 1 {
+        // The address decides also when a fork with the same first commit is here.
+        *matches = proven;
+    }
+    apart
+}
+
+/// The plain first commit already names the project of the other computer.
+fn separate_seed(root: &str) -> String {
+    let moment = format!("{:?}{}", std::time::SystemTime::now(), std::process::id());
+    let digest = hive_core::sha256_digest(moment.as_bytes());
+    format!("{root}-{}", &digest["sha256:".len()..][..16])
 }
 
 fn candidates(registry: &CollectionRegistry, ids: &[String]) -> Value {
@@ -524,9 +565,10 @@ fn resolve(
         return create(store, registry, folder, id, options, "user-id");
     }
     let root = root_commit(folder);
-    let matches = root
+    let mut matches = root
         .as_deref()
         .map_or_else(Vec::new, |root| same_root(registry, root));
+    let apart = drop_unproven(registry, folder, &mut matches);
     if let [only] = matches.as_slice() {
         let record = registry
             .collections
@@ -568,7 +610,8 @@ fn resolve(
             json!({"folder": folder, "root_commit": root, "candidates": candidates(registry, &matches)}),
         ));
     }
-    create(store, registry, folder, &root, options, "git-root-commit")
+    let seed = if apart { separate_seed(&root) } else { root };
+    create(store, registry, folder, &seed, options, "git-root-commit")
 }
 
 fn add_to(
