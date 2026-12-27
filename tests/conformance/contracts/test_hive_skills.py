@@ -414,12 +414,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 # OV170-266: a background command, not the model, looks for new sessions.
                 "keep a background `hive session slot watch` armed: it looks every 60 seconds without model use",
                 "run `--once` each pass",
-                # OV170-263 (OT-6): the desktop app keeps its own title, so the session renames itself.
-                "If the app can rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "
-                '"self"`), put `[orchestrator] ` before your own title once. A short name for the work may follow, '
-                "but keep that mark first",
+                # OV170-263 (OT-6), OV170-386: the desktop app keeps its own title, so the takeover's
+                # answer tells the session to rename itself; the Skill points at that answer.
+                "The answer of `takeover` (section 5) says what to do about your session title (`next_action`, "
+                "`data.session_title`): in the Claude desktop app put `[orchestrator] ` first with the tool it "
+                "names, before any other step. A short name for the work may follow",
+                "Run `status`, then `takeover`, and do the title step in its answer at once",
                 # OV170-333: a name the user set changes only with the app's approval.
-                "The app asks the user before replacing a name they set; if refused, never retry. No rename tool: do nothing",
+                "The app asks the user before replacing a name they set; if refused, never retry",
                 # OV170-247: the Claude hook refuses a worker start without a ticket; claim and retry.
                 "A worker's brief must carry its ticket; one that writes nothing, the line `hive-slot: read-only`",
                 "refuses a start with neither (`hive.slot-ticket-required`): claim, add the ticket, start again",

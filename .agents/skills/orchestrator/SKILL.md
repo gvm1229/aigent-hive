@@ -11,10 +11,10 @@ here; if not, work alone. One task stays one agent. With no launch tool or a pol
 say why: a hidden fallback skips the checks. Codex commands only with host subagent support. Antigravity
 works alone and reports `terms-unverified` until that is checked. Workers run as local sessions on this
 computer (Claude Code desktop `start_session` with a local target, Codex subagents): never a cloud session,
-cloud scheduled task or cloud-agent issue; the user calls `orchestrator-cloud` for those. If the app can
-rename sessions (`mcp__ccd_session_mgmt__set_session_title`, `session_id: "self"`), put `[orchestrator] `
-before your own title once. A short name for the work may follow, but keep that mark first. The app asks
-the user before replacing a name they set; if refused, never retry. No rename tool: do nothing.
+cloud scheduled task or cloud-agent issue; the user calls `orchestrator-cloud` for those. The answer of
+`takeover` (section 5) says what to do about your session title (`next_action`, `data.session_title`): in
+the Claude desktop app put `[orchestrator] ` first with the tool it names, before any other step. A short
+name for the work may follow. The app asks the user before replacing a name they set; if refused, never retry.
 ## 2. What you do yourself
 Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the
 user, fix a few lines in one file. Workers handle large documents: all share your context. End every
@@ -66,7 +66,7 @@ the project's token-budget and isolation rules: own worktree, branch and build o
   approval-required step goes in its report as a choice question; post-merge steps are yours.
 ## 5. Slots and ledger
 - Start: `hive session slot` (see `--help`) keeps one record for all worktrees. `hive session id`
-  gives your session and process ids; never list the environment. Run `status`, then `takeover`. Replace a previous owner (`--previous-owner-ended`) only once the host list shows it
+  gives your session and process ids; never list the environment. Run `status`, then `takeover`, and do the title step in its answer at once. Replace a previous owner (`--previous-owner-ended`) only once the host list shows it
   ended, or the user moved command here and it confirmed it stopped commanding; then send its
   workers their new tickets. Refused takeover: work alone. Refused ticket or newer generation: stop.
 - Other sessions: at start and each loop pass, compare `status` with host sessions, `git worktree

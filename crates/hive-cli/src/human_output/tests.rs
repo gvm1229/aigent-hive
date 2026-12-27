@@ -85,6 +85,20 @@ fn a_setup_preview_names_the_dashboard_channel_once() {
     assert_eq!(screen.matches(note).count(), 1, "{screen}");
 }
 
+/// OV170-386: a takeover's title note shows once, as the next step or as "nothing to do".
+#[test]
+fn a_takeover_says_once_what_to_do_about_the_title() {
+    let note = "세션 제목 안내";
+    for (step, next) in [("set-now", json!(note)), ("none", serde_json::Value::Null)] {
+        let value = json!({"action":"SlotTakeover","status":"success","exit_code":0,
+            "code":"hive.slot-generation-taken","message":"this session owns generation 1",
+            "changed_paths":[],"next_action":next,
+            "data":{"session_title":{"step":step,"note":note}}});
+        let screen = render(&value, InterfaceLanguage::Ko, "session");
+        assert_eq!(screen.matches(note).count(), 1, "{screen}");
+    }
+}
+
 #[test]
 fn threshold_shows_before_after_direction_and_recheck_without_changing_receipt() {
     for (before, after, verb) in [(30, 10, "lowered"), (10, 40, "raised"), (10, 10, "already")] {

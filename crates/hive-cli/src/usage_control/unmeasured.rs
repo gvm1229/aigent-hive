@@ -199,6 +199,11 @@ pub(crate) fn calling_claude_session() -> Option<String> {
 /// Whether the agent of this shell has the desktop app's `get_usage` tool, so a relay can be
 /// suggested to it.
 pub(crate) fn can_relay() -> bool {
+    in_claude_desktop_app()
+}
+
+/// Whether this command runs in a session of the Claude desktop app.
+pub(crate) fn in_claude_desktop_app() -> bool {
     calling_shell().is_some_and(|shell| shell.desktop)
 }
 
