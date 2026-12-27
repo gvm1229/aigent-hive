@@ -7,7 +7,7 @@
 //! never read. The token is read by the caller's bot and never appears in a result or error.
 
 use super::bot::{BotError, DiscordBot};
-use hive_core::loop_decision::APPROVE_EMOJI;
+use hive_core::discord_decision::APPROVE_EMOJI;
 use std::time::Duration;
 
 /// How often the reaction is read while waiting.
@@ -37,7 +37,7 @@ impl RegisterError {
 
     /// One plain line for a person, in the interface language.
     pub(crate) fn describe(self, korean: bool) -> String {
-        let token = hive_core::loop_decision::DISCORD_BOT_TOKEN_ENV;
+        let token = hive_core::discord_decision::DISCORD_BOT_TOKEN_ENV;
         match (self, korean) {
             (Self::TimedOut, true) => "제한 시간 안에 ✅ 반응이 없어 등록하지 않았습니다.".into(),
             (Self::TimedOut, false) => {

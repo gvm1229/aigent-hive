@@ -883,7 +883,7 @@ mod tests {
         let config = user_setup::parse_and_validate_config(&merged).unwrap();
         assert_eq!(
             config.usage_monitor.discord.no_reply_mode,
-            Some(hive_core::loop_decision::NoReplyMode::Manual)
+            Some(hive_core::discord_decision::NoReplyMode::Manual)
         );
         assert_eq!(
             config.usage_monitor.discord.decision_wait_seconds,
