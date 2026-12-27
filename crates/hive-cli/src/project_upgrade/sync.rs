@@ -2386,9 +2386,9 @@ pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<Str
             )
         }
         "hive.project-sync-needs-review" => once(if ko {
-            format!("Eileithyia 호출 · 프로젝트 Hive {from} → {to}: 겹치는 수정이나 답변·승인 파일 변경이 있어 바꾸지 않음. `hive project upgrade --target . --dry-run`으로 확인, 승인은 사용자만. 안내: `hive migration guide` 4.6")
+            format!("Eileithyia 호출 · 프로젝트 Hive {from} → {to}: 겹치는 수정이나 답변·승인 파일 변경이 있어 바꾸지 않음. `hive project upgrade --target <project> --dry-run`으로 확인, 승인은 사용자만. 안내: `hive migration guide` 4.6")
         } else {
-            format!("Eileithyia called · project Hive {from} → {to}: overlapping edits or changed answer/approval files, nothing changed. Review with `hive project upgrade --target . --dry-run`; only the user approves. Guide: `hive migration guide` section 4.6")
+            format!("Eileithyia called · project Hive {from} → {to}: overlapping edits or changed answer/approval files, nothing changed. Review with `hive project upgrade --target <project> --dry-run`; only the user approves. Guide: `hive migration guide` section 4.6")
         }),
         "hive.project-sync-older-hive" => once(if ko {
             format!("Eileithyia 호출 · 전역 Hive {to}가 이 프로젝트의 {from}보다 오래되어 파일을 바꾸지 않음")
@@ -2435,16 +2435,16 @@ pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<Str
             let key = format!("{code}:{}", sha256_digest(message.as_bytes()));
             let (ko_next, en_next) = match code {
                 "hive.update-recovery-required" => (
-                    "`hive project upgrade --target . --recover`로 복구",
-                    "recover with `hive project upgrade --target . --recover`",
+                    "`hive project upgrade --target <project> --recover`로 복구",
+                    "recover with `hive project upgrade --target <project> --recover`",
                 ),
                 "hive.update-invalid-input" => (
-                    "고친 뒤 `hive project sync --target .` 실행",
-                    "fix it, then run `hive project sync --target .`",
+                    "고친 뒤 `hive project sync --target <project>` 실행",
+                    "fix it, then run `hive project sync --target <project>`",
                 ),
                 _ => (
-                    "자세한 내용은 `hive project sync --target .`",
-                    "details: `hive project sync --target .`",
+                    "자세한 내용은 `hive project sync --target <project>`",
+                    "details: `hive project sync --target <project>`",
                 ),
             };
             let line = if ko {
@@ -2491,7 +2491,7 @@ fn remember_notice(target: &Path, key: &str) {
 /// The line this session start shows, after the repeat rule.
 pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<String> {
     let (repeat, key, line) = hook_notice(result);
-    match repeat {
+    let line = match repeat {
         Repeat::Quiet => None,
         Repeat::Every => line,
         Repeat::Once => {
@@ -2501,7 +2501,9 @@ pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<Stri
             remember_notice(target, &key);
             line
         }
-    }
+    };
+    // `.` is the wrong folder in a session below the project root (OV170-400).
+    line.map(|line| line.replace("<project>", &super::command_target(target)))
 }
 
 /// A usage monitor that is not running or cannot measure, named at every session start until it
