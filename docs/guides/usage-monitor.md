@@ -127,7 +127,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 
 ### 마무리 알림(OV170-258)
 
-한도를 다 쓰기 전에 Hive가 AI 에이전트에게 작업을 줄이고 마무리해 달라고 부탁하는 글. Claude Code, Codex, Antigravity의 공식 훅으로 글만 전달하며 도구와 요청은 그대로 동작. **부탁이며 보장이 아님.** AI 에이전트가 따르지 않을 수 있음. 실제 효과는 Claude Code의 세션 10회 중 10회에서 확인, Codex와 Antigravity는 아직 미확인.
+한도를 다 쓰기 전에 Hive가 AI 에이전트에게 작업을 줄이고 마무리해 달라고 부탁하는 글. Claude Code, Codex, Antigravity의 공식 훅으로 글만 전달하며 도구와 요청은 그대로 동작. **부탁이며 보장이 아님.** AI 에이전트가 따르지 않을 가능성 있음. 실제 효과는 Claude Code의 세션 10회 중 10회에서 확인, Codex와 Antigravity는 아직 미확인.
 
 | 단계 | 때(기본값) | 부탁 | 반복 |
 | --- | --- | --- | --- |
