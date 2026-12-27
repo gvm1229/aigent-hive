@@ -36,10 +36,9 @@ pub(crate) fn stalled_projects(folder: &Path, user_root: Option<&Path>) -> Vec<S
 
 /// JSON output lists the files to decide; the human output does not.
 fn command(project: &StalledProject) -> String {
-    format!(
-        "`hive project repair --target {} --output json`",
-        super::command_target(&project.root)
-    )
+    // `command_target` adds the quotes, so the path is filled in as the session notice does it.
+    "`hive project repair --target <project> --output json`"
+        .replace("<project>", &super::command_target(&project.root))
 }
 
 /// For a person in a terminal.
