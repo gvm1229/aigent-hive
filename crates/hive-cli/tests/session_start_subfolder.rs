@@ -12,7 +12,9 @@ const HOSTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// A Git project whose folder names hold spaces, and a folder two levels down in it.
 fn project(damaged: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let base = tempfile::tempdir().unwrap();
+    // macOS names its temporary folder through the link `/var`, which Hive refuses.
+    let base =
+        tempfile::tempdir_in(hive_core::normalize_platform_root(&std::env::temp_dir())).unwrap();
     let root = base.path().join("my $project");
     let below = root.join("sub folder").join("deeper");
     fs::create_dir_all(&below).unwrap();
