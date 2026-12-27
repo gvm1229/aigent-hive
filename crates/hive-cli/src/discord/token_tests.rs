@@ -112,6 +112,41 @@ mod shell {
         );
     }
 
+    /// OV170-418: what a sandbox holds back must not read as "there is no token".
+    #[test]
+    fn an_empty_answer_counts_only_from_a_shell_that_could_look() {
+        // The profile and the marks work, but no other program starts.
+        let folder = crate::test_tempdir();
+        let program = folder.path().join("shell");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\neval \"$(printf '%s' \"$4\" | sed 's|/usr/bin/env|/nonexistent/env|g')\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            ask_with(&program, Some(folder.path()), LONG),
+            Err(Missing::ShellFailed)
+        );
+
+        // A profile file that this user may not read. The superuser reads every file.
+        let folder = crate::test_tempdir();
+        let closed = folder.path().join(".zshenv");
+        std::fs::write(&closed, "").unwrap();
+        let asked = |profile: &str| {
+            let program = shell(folder.path(), profile);
+            ask_with(&program, Some(folder.path()), LONG)
+        };
+        assert_eq!(asked(""), Ok(None));
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&closed).is_err() {
+            assert_eq!(asked(""), Err(Missing::ShellFailed));
+            let token = fake_token();
+            let export = format!("export HIVE_DISCORD_BOT_TOKEN={token}");
+            assert_eq!(asked(&export), Ok(Some(token)));
+        }
+    }
+
     /// A program that the profile leaves running holds the output open; the answer does not wait.
     #[test]
     fn a_program_left_running_by_the_profile_does_not_delay_the_answer() {

@@ -31,7 +31,8 @@ pub(crate) enum Missing {
     /// This user has no shell program that could be asked.
     NoShell,
     ShellTimedOut,
-    /// The shell could not be started or ended before it answered.
+    /// The shell could not be started, ended before it answered or, as in a sandbox, could not
+    /// read its profile or start `printenv`.
     ShellFailed,
 }
 
@@ -88,8 +89,10 @@ pub(crate) fn describe(state: &str, korean: bool) -> &'static str {
         ("shell-timed-out", false) => {
             "not checked: your login shell did not answer within 10 seconds"
         }
-        ("shell-failed", true) => "확인하지 못함. 로그인 셸이 답하기 전에 끝남",
-        ("shell-failed", false) => "not checked: your login shell ended before it answered",
+        ("shell-failed", true) => "확인하지 못함. 로그인 셸이 설정을 읽거나 답하지 못함",
+        ("shell-failed", false) => {
+            "not checked: your login shell could not read its profile or did not answer"
+        }
         (_, true) => "확인하지 못함",
         (_, false) => "not checked",
     }
@@ -180,6 +183,8 @@ mod login_shell {
     const TIMEOUT: Duration = Duration::from_secs(10);
     /// Set for the shell while Hive asks it.
     const READING: &str = "HIVE_READING_PROFILE";
+    /// Carries this one call's proof that the shell can start `printenv`.
+    const PROOF: &str = "HIVE_READING_PROOF";
     /// More output than this is a broken profile.
     const MAX_OUTPUT: usize = 1024 * 1024;
 
@@ -203,6 +208,28 @@ mod login_shell {
         ask_with(&shell, absolute("HOME").as_deref(), TIMEOUT)
     }
 
+    /// Whether a profile file is there that this process may not read, as in a sandbox. The shell
+    /// skips it with a message only, so its answer "no such variable" proves nothing. The files are
+    /// opened, never read.
+    fn unreadable_profile(home: &Path) -> bool {
+        [
+            ".zshenv",
+            ".zprofile",
+            ".zshrc",
+            ".zlogin",
+            ".bash_profile",
+            ".bash_login",
+            ".bashrc",
+            ".profile",
+            ".config/fish/config.fish",
+        ]
+        .iter()
+        .any(|file| {
+            std::fs::File::open(home.join(file))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+        })
+    }
+
     /// Start `shell` as a new terminal does (login and interactive, so every usual profile file
     /// counts), let it print the one variable between two marks and end it.
     pub(super) fn ask_with(
@@ -214,13 +241,18 @@ mod login_shell {
             return Err(Missing::NoShell);
         }
         let (begin, end) = marks();
+        let proof = format!("{begin}-proof");
         let mut command = Command::new(shell);
         command
             .args(["-i", "-l", "-c"])
-            // `printenv` works the same from every shell and sees exported variables only.
+            // `printenv` works the same from every shell and sees exported variables only. The
+            // second one prints a variable that is always there: without its line the shell could
+            // not start the program, as in a sandbox, and an empty answer proves nothing.
             .arg(format!(
-                "echo {begin}; /usr/bin/env printenv {BOT_TOKEN_ENV} || true; echo {end}"
+                "echo {begin}; /usr/bin/env printenv {BOT_TOKEN_ENV} || true; \
+                 /usr/bin/env printenv {PROOF} || true; echo {end}"
             ))
+            .env(PROOF, &proof)
             // An empty value of this process must not hide or replace the profile's.
             .env_remove(BOT_TOKEN_ENV)
             // Lets a profile skip slow or interactive parts for this question.
@@ -243,13 +275,16 @@ mod login_shell {
             .map_or(Err(Missing::ShellFailed), |output| {
                 let (send, receive) = mpsc::sync_channel(1);
                 std::thread::spawn(move || {
-                    let _ = send.send(read_answer(output, &begin, &end));
+                    let _ = send.send(read_answer(output, &begin, &end, &proof));
                 });
                 wait_for_answer(child.as_mut(), &receive, timeout)
             });
         // The answer is complete at the second mark; nothing that follows is waited for.
         finish(child.as_mut());
-        answer
+        match answer {
+            Ok(None) if home.is_some_and(unreadable_profile) => Err(Missing::ShellFailed),
+            answer => answer,
+        }
     }
 
     /// The end of the output alone does not show a failed shell: a program that this process
@@ -300,6 +335,7 @@ mod login_shell {
         mut output: impl Read,
         begin: &str,
         end: &str,
+        proof: &str,
     ) -> Result<Option<String>, Missing> {
         let mut kept = Vec::new();
         let mut buffer = [0_u8; 4096];
@@ -312,7 +348,14 @@ mod login_shell {
             };
             kept.extend_from_slice(&buffer[..count]);
             if let Some(value) = between(&String::from_utf8_lossy(&kept), begin, end) {
-                return Ok(Some(value).filter(|value| !value.is_empty()));
+                let (value, proven) = value
+                    .strip_suffix(proof)
+                    .map_or((value.as_str(), false), |value| (value.trim_end(), true));
+                return match (value.is_empty(), proven) {
+                    (false, _) => Ok(Some(value.to_owned())),
+                    (true, true) => Ok(None),
+                    (true, false) => Err(Missing::ShellFailed),
+                };
             }
             if kept.len() > MAX_OUTPUT {
                 return Err(Missing::ShellFailed);

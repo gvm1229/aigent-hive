@@ -532,7 +532,7 @@ launchd와 systemd는 셸 설정 파일을 읽지 않고 모니터를 시작. �
 | `not-set` | 두 곳 모두에 없음. `export` 없이 넣은 값도 포함 |
 | `no-shell` | 실행할 로그인 셸 없음 |
 | `shell-timed-out` | 10초 안에 셸의 답 없음 |
-| `shell-failed` | 답 없이 셸 종료 |
+| `shell-failed` | 답 없이 셸 종료. 샌드박스 등이 셸 설정 읽기나 변수 출력을 막은 경우 포함 |
 
 - 느리거나 다른 프로그램으로 넘어가는 셸 설정: `HIVE_READING_PROFILE`이 있을 때 그 부분을 건너뛰면 해결. Hive가 이 질문을 할 때만 `1`로 설정
 - `hive doctor`와 끝난 사용자 설정: Discord가 켜져 있으면 모니터와 같은 방법으로 확인. 셸의 답이 없으면 "토큰 없음" 대신 "확인하지 못함"으로 표시, 이유는 `data.discord_missing.token_unchecked`

@@ -35,8 +35,20 @@ fn isolated(home: &Path) -> Command {
         std::fs::create_dir_all(&folder).expect("disposable user-level folder");
         command.env(name, folder);
     }
-    for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME"] {
+    // `hive doctor` and a finished setup may ask the login shell for the bot token (OV170-418). A
+    // test reads only the profiles of its disposable home: these names lead a shell elsewhere.
+    for name in [
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "GEMINI_CLI_HOME",
+        "ZDOTDIR",
+        "BASH_ENV",
+        "ENV",
+    ] {
         command.env_remove(name);
+    }
+    if cfg!(unix) {
+        command.env("SHELL", "/bin/sh");
     }
     command
 }

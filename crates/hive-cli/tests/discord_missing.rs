@@ -41,7 +41,6 @@ fn doctor_with_shell(
         .env("HOME", root.path())
         .env("CODEX_HOME", root.path().join(".codex"))
         .env("SHELL", shell)
-        .env_remove("ENV")
         .env_remove("HIVE_READING_PROFILE")
         .env_remove(TOKEN);
     if json {
