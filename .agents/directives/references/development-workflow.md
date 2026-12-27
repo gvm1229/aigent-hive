@@ -194,9 +194,8 @@ The split into two session roles is permanent.
   you can do alone, or at once if it blocks all later work, then run it; never park it in a plan or
   notes; under a cloud coordinator a PC-only task alone waits as its
   local issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
-  merge. A step a safety check refused is no exception: never bypass the check; name the cause and
-  ask once how to fix it for good. If permissions or the command changed since, try again before
-  calling it blocked. Reason: a session handed over the same check three times, the last one after
+  merge. A step a safety check refused is no exception: follow
+  [that rule](../../../harness/directives/00-project-harness.md#continuation-and-closure). Reason: a session handed over the same check three times, the last one after
   it had stopped being refused (maintainer, 2026-12-18 and 2026-12-23, OV170-203).
 
 ## Progress report after each task
