@@ -103,14 +103,10 @@ fn a_blank_token_is_no_token() {
 fn a_finished_setup_says_what_is_empty() {
     for (language, shown) in [("ko", InterfaceLanguage::Ko), ("en", InterfaceLanguage::En)] {
         let root = setup(language, "    enabled: true\n");
-        let missing = Some(Missing {
-            token: true,
-            channel: true,
-            answerers: true,
-        });
+        let missing = Some(all_missing());
         let mut result = completed("hive.user-setup-complete", 0);
         add(root.path(), missing, &mut result);
-        let line = missing.unwrap().line(language == "ko");
+        let line = all_missing().line(language == "ko");
         assert_eq!((result.exit_code, result.status), (0, "success"));
         assert!(result.message.ends_with(&line));
         for summary in [false, true] {

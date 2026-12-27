@@ -2680,11 +2680,7 @@ fn doctor() -> Result<(), String> {
     let summary = with_codex_hooks(summary, &hook_trust);
     let summary = with_kept_files(summary, kept);
     let summary = with_damaged_records(summary, record_line);
-    // Read-only: what Discord lacks while it is on; the token's value is never shown (OV170-416).
-    let discord = user_install::resolve_user_root_path()
-        .ok()
-        .and_then(|root| discord::missing::found(&root));
-    let summary = with_discord(summary, discord);
+    let (summary, discord) = with_saved_discord(summary);
     // Read-only: files in the knowledge folders that are not Hive knowledge (OV170-361).
     let notes_root = user_install::resolve_user_root_path().ok();
     let notes = notes_root
@@ -2718,9 +2714,7 @@ fn doctor() -> Result<(), String> {
                 user_install::record_recovery::damaged_report(&damaged),
             "left_out_notes":knowledge::left_out::report(&notes, notes_root.as_deref()),
             "user_edits":edits,"host_versions":host_versions,
-            "codex_hooks":hook_trust.report(),
-            "discord_missing":discord.map(|missing|
-                serde_json::json!({"values":missing.values()}))}),
+            "codex_hooks":hook_trust.report(),"discord_missing":discord}),
         ),
     });
     Ok(())
@@ -2748,6 +2742,17 @@ fn with_codex_hooks(
         Some(next) => (code, message, Some(format!("{next}; {line}"))),
         None => ("hive.doctor-codex-hooks-held", message, Some(line)),
     }
+}
+
+/// [`with_discord`] for the saved user setup, with the names of the empty values for JSON.
+fn with_saved_discord(
+    summary: (&'static str, String, Option<String>),
+) -> ((&'static str, String, Option<String>), serde_json::Value) {
+    let missing = discord::missing::here();
+    (
+        with_discord(summary, missing),
+        discord::missing::report(missing),
+    )
 }
 
 /// Names what Discord lacks while it is on. Any other finding keeps its code, and so does a

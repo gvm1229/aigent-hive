@@ -47,6 +47,16 @@ pub(crate) fn found(user_root: &Path) -> Option<Missing> {
     )
 }
 
+/// [`found`] for the user this command runs as, for `hive doctor`. Read-only.
+pub(crate) fn here() -> Option<Missing> {
+    found(&crate::user_install::resolve_user_root_path().ok()?)
+}
+
+/// `hive doctor`'s JSON: the names only, `null` when nothing is missing.
+pub(crate) fn report(missing: Option<Missing>) -> Value {
+    missing.map_or(Value::Null, |missing| json!({"values": missing.values()}))
+}
+
 impl Missing {
     /// What the user reads: the effect, then each empty value with the way to fill it.
     pub(crate) fn line(self, korean: bool) -> String {
