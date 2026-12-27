@@ -186,6 +186,14 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
                     crate::host_update::after_setup(&options.root, &mut result);
                 }
             }
+            // OV170-422: files of the user that this setup saved before it changed a host.
+            if !options.dry_run && !options.show && mode != InteractionMode::NeedsInput {
+                crate::user_install::user_edits::attach_saved(
+                    &options.root,
+                    terminal.language,
+                    &mut result,
+                );
+            }
             // OV170-022: the tools section offers the consented Claude browser enforcement.
             if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
                 crate::user_setup::browser_report::report(&options.root, &mut result);

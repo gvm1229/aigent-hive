@@ -14,7 +14,7 @@ use crate::user_install::{
     build_desired_user_files, lock_user_setup, open_canonical_user_root, pending_host,
     record_recovery, resolve_user_root, InstallError, UserArguments, UserMode,
 };
-use crate::user_setup::{SelectedHost, UserSetupConfig};
+use crate::user_setup::{InterfaceLanguage, SelectedHost, UserSetupConfig};
 use crate::{emit_action_result, ActionResult};
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
@@ -162,7 +162,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             let inspection = inspect(&request.user_root)?;
             match request.finish {
                 None => materials(&inspection),
-                Some(path) => finish(&inspection, load_decisions(&path)?, &apply_host),
+                Some(path) => {
+                    finish(&inspection, load_decisions(&path)?, &apply_host).map(|mut result| {
+                        let korean = crate::human_output::language() == InterfaceLanguage::Ko;
+                        super::saved::name_new(&inspection.user_root, korean, &mut result);
+                        result
+                    })
+                }
             }
         })
         .unwrap_or_else(|error| {
