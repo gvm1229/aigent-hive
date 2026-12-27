@@ -177,6 +177,16 @@ def main():
     broken.write_text("#!/bin/sh\nexit 7\n")
     for path in (slow, broken):
         path.chmod(0o755)
+    # A debug build can pass the 128 MiB that the monitor accepts for its program; a released one is
+    # far smaller. Remove only the debug information, as unix-monitor-ci.py does.
+    global candidate
+    if candidate.stat().st_size > 100 * 1024 * 1024:
+        smaller = work / "hive"
+        shutil.copyfile(candidate, smaller)
+        smaller.chmod(0o755)
+        subprocess.run(["strip", "-S", str(smaller)], check=True, timeout=120)
+        assert smaller.stat().st_size < 128 * 1024 * 1024, "the program stays too large for a monitor copy"
+        candidate = smaller
     # macOS checks a new script at its first start, behind the new programs below, for seconds.
     # A real shell is long known; only this stand-in must not lose its time there.
     assert subprocess.run([str(broken)], timeout=60).returncode == 7
