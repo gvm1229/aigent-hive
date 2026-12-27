@@ -380,7 +380,7 @@ fn every_read_command_answers_the_same_without_write_access() {
 
 /// OV170-414: `READS` runs `update --check` with the check turned off, so it never reaches the
 /// record. Here the check is on, with no record, with an old one, and with one that a killed
-/// check left in its claim folder. The registry answer comes from the debug-only fixture.
+/// check left in its claim folder. That last one also stopped the check in a writable folder. The registry answer comes from the debug-only fixture.
 #[cfg(debug_assertions)]
 #[test]
 fn an_update_check_answers_whatever_record_it_cannot_replace() {
@@ -416,7 +416,13 @@ fn an_update_check_answers_whatever_record_it_cannot_replace() {
         r#"{{"installed_version":"{}","last_success_unix":1,"latest_version":"0.1.0","schema_version":2}}"#,
         env!("CARGO_PKG_VERSION")
     );
-    for state in ["", "update-check.json", &format!("{CLAIM}/claimed.bin")] {
+    let left = format!("{CLAIM}/claimed.bin");
+    for (state, writable) in [
+        ("", false),
+        ("update-check.json", false),
+        (&left[..], false),
+        (&left[..], true),
+    ] {
         let runtime = path(RUNTIME);
         let _ = std::fs::remove_dir_all(&runtime);
         std::fs::create_dir_all(&runtime).expect("runtime");
@@ -427,9 +433,13 @@ fn an_update_check_answers_whatever_record_it_cannot_replace() {
         }
         let mut before = BTreeMap::new();
         files(&path("home"), &mut before);
-        let Some(denied) = Denied::new(&path("home")) else {
+        let denied = if writable {
+            None
+        } else if let Some(denied) = Denied::new(&path("home")) {
+            Some(denied)
+        } else {
             eprintln!("skipped: this account may write everywhere");
-            return;
+            continue;
         };
         // Same disposable environment as `support::hive`, but the fixture's own program.
         let mut command = std::process::Command::new(&program);
@@ -455,6 +465,15 @@ fn an_update_check_answers_whatever_record_it_cannot_replace() {
         assert_eq!(
             value["not_refreshed"]["items"],
             serde_json::json!(["update-check-record"]),
+            "{state}: {value}"
+        );
+        assert_eq!(
+            value["not_refreshed"]["interrupted_update"],
+            if state == left {
+                Value::from(format!(".hive/runtime/{left}"))
+            } else {
+                Value::Null
+            },
             "{state}: {value}"
         );
         let mut after = BTreeMap::new();
