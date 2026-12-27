@@ -137,7 +137,7 @@ fn doctor_judges_the_token_as_the_background_monitor_does() {
     assert!(!mark.exists());
     let again = format!(
         "{ask}'{}' doctor >/dev/null 2>&1\n",
-        env!("CARGO_BIN_EXE_hive")
+        support::hive().get_program().to_str().unwrap()
     );
     missing(on, "/bin/sh", &again);
     assert_eq!(fs::read_to_string(&mark).unwrap().lines().count(), 1);
