@@ -186,7 +186,6 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["discord.rs", "discord"], &["discord"], &["--token-env", "--webhook-env"]),
     (&["judge.rs"], &["judge"], &[]),
     (&["korean.rs"], &["korean"], &[]),
-    (&["loop_engineering.rs", "autonomous_loop.rs", "autonomous_loop"], &["loop"], &[]),
     (&["orchestration.rs"], &["orchestration"], &[]),
     (&["policy.rs", "policy"], &["policy"], &[]),
     (&["project_upgrade.rs", "project_upgrade", "project_catalog.rs", "project_catalog"], &["project"],
@@ -585,6 +584,61 @@ fn retired_top_level_commands_point_to_hive_advanced() {
          Next: see hive advanced --help for options and examples.\n"
     );
     assert!(moved_command(&["usage".to_owned()]).is_none());
+}
+
+/// OV170-432: `hive loop` and everything below it only name what to use now.
+#[test]
+fn the_removed_loop_command_names_its_replacement_for_every_input() {
+    assert!(find("loop").is_none());
+    assert!(!top_level_candidates().contains(&"loop"));
+    for rest in [
+        "",
+        "--help",
+        "--unknown",
+        "nonsense",
+        "start",
+        "status --loop old --target .",
+        "record",
+        "stop",
+        "ask",
+        "answer",
+        "wait",
+        "resume",
+        "initialize",
+        "validate",
+        "checkpoint",
+        "steer",
+        "prepare",
+        "recover",
+    ] {
+        let arguments: Vec<String> = std::iter::once("loop")
+            .chain(rest.split_whitespace())
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            removed_command(&arguments),
+            Some(ExitCode::from(2)),
+            "{rest}"
+        );
+    }
+    assert!(removed_command(&["run".to_owned(), "loop".to_owned()]).is_none());
+    assert!(removed_command(&[]).is_none());
+    for (language, words) in [
+        (InterfaceLanguage::Ko, "남은 기록은 그대로 보존"),
+        (InterfaceLanguage::En, "Existing records stay as they are"),
+    ] {
+        let text = removed_loop_text(language);
+        assert_eq!(text.lines().count(), 1);
+        for part in [
+            "`hive loop`",
+            "0.17.0",
+            "`/goal`",
+            "`autonomous-workflow`",
+            words,
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
 }
 
 /// Every action a command's own help names (`hive <command> <action>`) passes the precheck, so

@@ -403,18 +403,17 @@ pub(crate) struct DiscordNoticePreferences {
     pub(crate) request_privacy: DiscordRequestPrivacy,
     #[serde(default = "default_discord_message_fields")]
     pub(crate) message_fields: Vec<DiscordMessageField>,
-    /// Discord user IDs whose reactions answer autonomous-loop decision questions when a loop
-    /// names none of its own (OV170-074). Plain IDs, not secrets; usually learned by
+    /// Discord user IDs whose reactions answer decision questions (OV170-074). Plain IDs, not secrets; usually learned by
     /// `hive discord register`. Absent while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) allowed_user_ids: Vec<String>,
     /// What a decision question with no answer in time does (OV170-075): `auto` lets the AI
-    /// agent choose per loop, `manual` always pauses and holds all work, `independent` always
+    /// agent choose per question, `manual` always pauses and holds all work, `independent` always
     /// keeps working. Absent means `auto`; written once setup asks it, removed with Discord off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) no_reply_mode: Option<hive_core::discord_decision::NoReplyMode>,
     /// The longest time a decision question waits, in seconds (60 to 86400, OV170-075). Absent
-    /// means 30 minutes. A loop's own shorter `timeout_seconds` still applies.
+    /// means 30 minutes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) decision_wait_seconds: Option<u64>,
     /// The orchestrator slot dashboard switch (OV170-169). Absent means `off`: the dashboard is
@@ -487,7 +486,8 @@ pub(crate) enum DiscordLayout {
 pub(crate) enum DiscordCategory {
     /// Reached thresholds, usage resets and runs held back at a threshold.
     UsageMonitor,
-    /// Autonomous-loop status notifications.
+    /// The channel of the removed `hive loop` (OV170-432). Setup no longer asks for it, but a
+    /// saved one stays and the slot dashboard still follows it.
     Loop,
     /// Decision questions answered by tapping an emoji reaction.
     Decision,

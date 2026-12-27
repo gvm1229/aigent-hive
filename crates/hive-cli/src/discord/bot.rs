@@ -1,9 +1,8 @@
-//! Discord bot REST calls for autonomous-loop decision requests (OV170-005).
+//! Discord bot REST calls for messages answered by a reaction (OV170-005).
 //!
 //! Four calls only: create a message, add a reaction, list the users of one reaction on one
 //! message, and edit that message. No gateway connection and no channel-message read, so a
-//! plain message in the channel can never become an answer. Polling is driven by the host's own
-//! loop; Hive never waits.
+//! plain message in the channel can never become an answer. The caller decides how long to poll.
 //!
 //! The token comes from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable (the one Hive
 //! bot for every Discord purpose), at the moment of the call. It is never stored, printed, logged or added to a result or report, and

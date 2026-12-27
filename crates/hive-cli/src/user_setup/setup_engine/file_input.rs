@@ -784,6 +784,54 @@ mod tests {
         }
     }
 
+    /// OV170-432: settings saved for the removed `hive loop` keep their values and choice records
+    /// when another answer is saved, in the file bytes too.
+    #[test]
+    fn saved_loop_settings_survive_another_answer() {
+        const DISCORD: &str = "/usage_monitor/discord";
+        let previous = parse(&input());
+        let supplied = json!({"usage_monitor": {"discord": {"enabled": true, "layout": "split",
+            "default_channel_id": "100000000000000001",
+            "category_channels": {"loop": "300000000000000003"},
+            "allowed_user_ids": ["111111111111111111"],
+            "no_reply_mode": "manual", "decision_wait_seconds": 7200}}});
+        let save = |supplied: &Value, previous: &_, now| {
+            let merged = merge_answers_patch(supplied, Some(previous)).unwrap();
+            let mut config = user_setup::parse_and_validate_config(&merged).unwrap();
+            annotate(
+                &mut config,
+                supplied,
+                Some(previous),
+                &FileOptions::default(),
+                Some(now),
+            )
+            .unwrap();
+            let bytes = serde_yaml::to_string(&config).unwrap();
+            user_setup::parse_and_validate_config(bytes.as_bytes()).unwrap()
+        };
+        let old = save(&supplied, &previous, 7);
+        let new = save(&json!({"persona": {"id": "friendly"}}), &old, 99);
+        assert_eq!(new.persona.id, "friendly");
+        let text = |config: &_| {
+            let value = serde_json::to_value(config).unwrap();
+            value.pointer(DISCORD).unwrap().to_string()
+        };
+        assert_eq!(text(&new), text(&old));
+        for (key, value) in [
+            ("category_channels/loop", json!("300000000000000003")),
+            ("no_reply_mode", json!("manual")),
+            ("decision_wait_seconds", json!(7200)),
+        ] {
+            let saved = serde_json::to_value(&new).unwrap();
+            let pointer = format!("{DISCORD}/{key}");
+            assert_eq!(saved.pointer(&pointer), Some(&value), "{key}");
+            assert_eq!(
+                new.preference_decisions[&pointer], old.preference_decisions[&pointer],
+                "{key}"
+            );
+        }
+    }
+
     /// OV170-373: an answer file sets the dashboard's channel, and the preview and applied result
     /// name the channel, in the short form too.
     #[test]

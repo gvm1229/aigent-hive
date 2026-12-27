@@ -1,4 +1,4 @@
-//! Learn who answers autonomous-loop decision questions by one reaction (OV170-074).
+//! Learn who answers decision questions by one reaction (OV170-074).
 //!
 //! The Hive bot posts one message, adds ✅ itself, and polls the users of that one reaction on
 //! that one message until a person who is not the bot presses it or the time runs out. The first
@@ -109,11 +109,11 @@ pub(crate) fn request_content(timeout: Duration, korean: bool) -> String {
     let wait = seconds_text(timeout, korean);
     if korean {
         format!(
-            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문(자율 루프)에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  {wait}"
+            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  {wait}"
         )
     } else {
         format!(
-            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions (autonomous loops)\n\n👤 Only the first person to press it is registered\n⏳ Time limit  {wait}"
+            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions\n\n👤 Only the first person to press it is registered\n⏳ Time limit  {wait}"
         )
     }
 }
@@ -358,11 +358,11 @@ pub(crate) mod tests {
         }
         assert_eq!(
             request_content(Duration::from_secs(120), true),
-            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문(자율 루프)에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  120초"
+            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  120초"
         );
         assert_eq!(
             request_content(Duration::from_secs(120), false),
-            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions (autonomous loops)\n\n👤 Only the first person to press it is registered\n⏳ Time limit  120 seconds"
+            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions\n\n👤 Only the first person to press it is registered\n⏳ Time limit  120 seconds"
         );
         for korean in [true, false] {
             for text in [

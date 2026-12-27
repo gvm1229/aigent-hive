@@ -41,14 +41,14 @@ const KEYCAPS: [&str; MAX_REACTION_OPTIONS] = [
     "\u{1f51f}",
 ];
 
-/// What the loop does when no valid reaction arrives in time.
+/// What the asker does when no valid reaction arrives in time.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TimeoutAction {
     /// Keep working on items that do not depend on this decision.
     #[default]
     IndependentWork,
-    /// Stop the loop until a person decides.
+    /// Stop until a person decides.
     Pause,
 }
 
@@ -67,8 +67,8 @@ impl TimeoutAction {
 #[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NoReplyMode {
-    /// The AI agent that starts the loop decides per loop through `on_timeout`: `pause` for
-    /// important or irreversible decisions, `independent-work` otherwise.
+    /// The AI agent that asks decides per question: `pause` for important or irreversible
+    /// decisions, `independent-work` otherwise.
     #[default]
     Auto,
     /// Every request pauses: all work holds until the answer arrives.
@@ -199,7 +199,7 @@ pub enum RequestState {
 }
 
 /// The answer a person gave in the AI agent session after the request timed out and paused the
-/// loop (OV170-075, `hive loop resume`). Discord reactions after the deadline stay ignored.
+/// work (OV170-075). Discord reactions after the deadline stay ignored.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionAnswer {
@@ -208,11 +208,12 @@ pub struct SessionAnswer {
     pub answered_at: u64,
 }
 
-/// Durable binding of one Discord message to one loop and one decision.
+/// Durable binding of one Discord message to one decision of the work that asked.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionRecord {
     pub schema_version: u32,
+    /// The work that asked.
     pub loop_id: String,
     pub decision_id: String,
     pub channel_id: String,
@@ -232,7 +233,7 @@ pub struct DecisionRecord {
     /// from before the setting, which read as `auto`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_reply_mode: Option<NoReplyMode>,
-    /// The session answer that resumed a loop paused by this request (OV170-075).
+    /// The session answer that resumed the work paused by this request (OV170-075).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_answer: Option<SessionAnswer>,
 }
@@ -244,9 +245,8 @@ impl DecisionRecord {
         matches!(self.state, RequestState::Waiting)
     }
 
-    /// Whether all loop work holds while this request waits (OV170-075): every waiting request
-    /// whose no-reply action is `pause`, whether a saved `manual` or the loop's own `pause`
-    /// chose it. Holding ends when the answer arrives or the deadline pauses the loop.
+    /// Whether all work holds while this request waits (OV170-075): every waiting request whose
+    /// no-reply action is `pause`. Holding ends when the answer arrives or the deadline passes.
     #[must_use]
     pub const fn holds_work(&self) -> bool {
         self.waiting() && matches!(self.on_timeout, TimeoutAction::Pause)

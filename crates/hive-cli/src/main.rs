@@ -22,7 +22,6 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod agent_prompt;
-mod autonomous_loop;
 mod background;
 mod bilingual;
 mod browser;
@@ -44,7 +43,6 @@ mod knowledge;
 mod knowledge_scan;
 mod korean;
 mod local_time;
-mod loop_engineering;
 mod migration;
 mod msg;
 mod notice;
@@ -192,7 +190,6 @@ USAGE:
     hive run resume --target <dir> --run <run-id> --capabilities <fresh-json> [--dispatch-intent manual|automatic] [--account-digest <sha256:...>] [--session-id <host-session-id> --process-id <positive-u32>] [--user-root <dir>] [--role <role-id> [--threshold <0..99>]] [--output json]
     hive run closure --target <dir> --run <run-id> [--output json]
     hive run continuation --target <dir> --run <run-id> --session-id <host-session-id> [--output json]
-    hive loop initialize|validate|checkpoint|steer|prepare|recover --help
     hive orchestration status|plan|dispatch|receipt|cancel|recover|authority|migrate --help
     hive judge package --target <dir> --request <json> [--output json]
     hive judge receipt --target <dir> --request <json> --package <json> --assignment <json> [--output json]
@@ -363,6 +360,9 @@ fn main() -> ExitCode {
     if let Some(code) = cli_help::renamed_command(&arguments) {
         return code;
     }
+    if let Some(code) = cli_help::removed_command(&arguments) {
+        return code;
+    }
     // OV170-089 U2: the first command of this Hive finishes an older installation.
     upgrade::first_run::before_command(&arguments);
     // Hades removes what Hive left behind; the command's result names every removed item.
@@ -477,7 +477,6 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("role") => role::run_role(&arguments[1..]),
         Some("agent") => custom_agent_cli::run(&arguments[1..]),
         Some("run") => run::run_run(&arguments[1..]),
-        Some("loop") => loop_engineering::run_loop(&arguments[1..]),
         Some("orchestration") => orchestration::run(&arguments[1..]),
         Some("judge") => judge::run_judge(&arguments[1..]),
         Some("korean") => korean::run(&arguments[1..]),
