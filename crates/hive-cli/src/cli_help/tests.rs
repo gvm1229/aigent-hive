@@ -177,7 +177,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
      // The second line holds arguments of the neon, atlas and supabase CLIs (knowledge/cloud/cost.rs).
      // `--join` belongs to `hive setup`, which calls into knowledge/cloud/command.rs.
      // The Git arguments of knowledge/cloud/project_identity.rs are on it too.
-     &["--branches", "--is-shallow-repository", "--max-parents=0", "--quiet", "--remotes=origin",
+     &["--amend", "--branches", "--is-shallow-repository", "--max-parents=0", "--quiet", "--remotes=origin",
        "--show-prefix", "--verify",
        "--join", "--cached", "--exact", "--exclude-standard", "--local", "--nocapture", "--others", "--short", "--show-toplevel", "--version",
        "--comment", "--db-password", "--name", "--org-id", "--project-id", "--output-format", "--file", "--reveal", "--region-id", "--tier", "--type", "--username", "--yes"]),
