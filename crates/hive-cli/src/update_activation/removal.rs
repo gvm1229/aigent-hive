@@ -80,6 +80,16 @@ fn remove_direct(expected: &Value, executable: &Path) -> Result<bool, String> {
     {
         return Err("direct program or receipt changed; files preserved".into());
     }
+    // A run that stopped after it renamed a file has not removed it yet (OV170-393). Looking at
+    // the file's own name alone would call the program removed while its bytes are still there.
+    for (path, missing, digest) in [
+        (binary.as_path(), bytes.is_none(), "executable_digest"),
+        (receipt, installed.is_none(), "receipt_digest"),
+    ] {
+        if let Some(digest) = expected[digest].as_str().filter(|_| missing) {
+            super::retired_images::finish_interrupted_removal(&cap, path, digest)?;
+        }
+    }
     // These are the two files the direct installer owns. Never remove the prefix tree.
     if let Some(bytes) = bytes {
         crate::user_install::replace_user_setup_file(&cap, &binary, Some(&bytes), None)?;
@@ -305,5 +315,35 @@ mod tests {
         assert!(!executable.exists() && !receipt.exists());
         assert!(remove_direct(&plan, &executable).unwrap());
         assert_eq!(fs::read(foreign).unwrap(), b"keep");
+    }
+
+    /// OV170-393: the program was renamed, then its deletion failed. The next run finishes that
+    /// before it calls the program removed.
+    #[test]
+    fn a_removal_cut_off_after_the_rename_is_finished_before_it_counts() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path().canonicalize().unwrap();
+        let name = if cfg!(windows) { "hive.exe" } else { "hive" };
+        let executable = prefix.join("bin").join(name);
+        let receipt = prefix.join("share/aigent-hive/install-receipt.json");
+        fs::create_dir_all(receipt.parent().unwrap()).unwrap();
+        fs::write(&receipt, b"owned receipt fixture").unwrap();
+        let folder = crate::user_install::claim_name(&Path::new("bin").join(name));
+        let claimed = prefix.join("bin").join(folder).join("claimed.bin");
+        fs::create_dir_all(claimed.parent().unwrap()).unwrap();
+        // Larger than the 16 MiB a file recovery reads.
+        let program = vec![7_u8; 17 * 1024 * 1024];
+        fs::write(&claimed, b"changed by another writer").unwrap();
+        let plan = serde_json::json!({"owner":"direct","prefix":prefix,"executable":executable,
+            "executable_digest":sha256_digest(&program),
+            "receipt_digest":sha256_digest(b"owned receipt fixture")});
+        assert!(remove_direct(&plan, &executable).is_err());
+        assert!(
+            receipt.exists(),
+            "the program is still there, so is its receipt"
+        );
+        fs::write(&claimed, &program).unwrap();
+        assert!(remove_direct(&plan, &executable).unwrap());
+        assert!(!claimed.parent().unwrap().exists() && !receipt.exists());
     }
 }

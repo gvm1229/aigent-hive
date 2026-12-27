@@ -341,7 +341,9 @@ function Move-InstallFile {
                 -BeforeDigest $beforeDigest -AfterDigest $afterDigest -Package $DeferredPackageVersion -Identity $DeferredPrefixIdentity
         }
         [IO.File]::Replace($Source, $Destination, $backup)
-        $backupItem = Get-Item -LiteralPath $backup -Force -ErrorAction Stop
+        $backupItem = Get-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        # The automatic cleanup of another Hive command may already have removed the old file.
+        if ($null -eq $backupItem) { return }
         if (
             $backupItem.PSIsContainer -or
             ($backupItem.Attributes -band [IO.FileAttributes]::ReparsePoint)
@@ -349,6 +351,7 @@ function Move-InstallFile {
             throw "install replacement backup is not a regular leaf"
         }
         try { Remove-Item -LiteralPath $backup -Force }
+        catch [Management.Automation.ItemNotFoundException] { return }
         catch [UnauthorizedAccessException] {
             if (-not $deferred) { throw }
             # The exact recorded image is removed after its caller exits.
@@ -442,6 +445,19 @@ function Assert-AuthorizedAuthenticodeSignature {
     }
 }
 
+function Copy-StagedProgram {
+    # File.Copy keeps the time of the source, and every file in an npm package is dated 1985. The
+    # cleanup of installed Hive versions (0.17.0-test.15 to test.37) takes such a staged program
+    # for an abandoned one and deletes it before it is published (OV170-393). A file written here
+    # is dated now from its first byte on.
+    param([Parameter(Mandatory = $true)][string]$Source,[Parameter(Mandatory = $true)][string]$Destination)
+    $reader = [IO.File]::Open($Source,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $writer = [IO.File]::Open($Destination,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try { $reader.CopyTo($writer); $writer.Flush($true) } finally { $writer.Dispose() }
+    } finally { $reader.Dispose() }
+}
+
 function Publish-DirectInstall {
     param([string]$Binary,[string]$Prefix,[string]$Version,[string]$PackageVersion,[switch]$DeferLockedBackup)
     $stagedBinary=$null; $stagedReceipt=$null; $receiptStream=$null
@@ -461,7 +477,7 @@ function Publish-DirectInstall {
         $stagedReceipt = [IO.Path]::Combine($shareDirectory, ('.install-receipt-' + [Guid]::NewGuid()))
         Assert-SafeDirectoryChain -Path $binDirectory
         Assert-SafeDirectoryChain -Path $shareDirectory
-        [IO.File]::Copy($Binary, $stagedBinary, $false)
+        Copy-StagedProgram -Source $Binary -Destination $stagedBinary
         $binaryDigest = Get-FileSha256 -Path $Binary
         $receiptJson = @{
             schema_version = 1

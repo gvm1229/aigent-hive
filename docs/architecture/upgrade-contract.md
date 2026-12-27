@@ -65,7 +65,7 @@
   - 두 상태는 제거도 멈추지 않음([OV170-324](../research/overhaul/OV170-324.md)). `hive uninstall`은 승인 뒤 같은 복구를 먼저 실행하고, 고친 파일의 사본은 `.hive/backups/user-edits/`, 모르는 파일은 `.hive/quarantine/`에 보관. 미리 보기는 변경 금지(강제: Rust `user_install::tests::uninstall_repair` 묶음, 적합성 `UninstallFinishesOverDamagedRecords`)
   - 설치·복구·갱신 마무리·보관 폴더 정리는 설정 잠금(`.hive/config/setup-apply.lock`)을 쥔 명령만 실행([OV170-336](../research/overhaul/OV170-336.md)). 부모 프로세스 확인 결과와 무관하게 예외 없음. 잠금 없는 `--validate`·`--dry-run`은 읽고 보고만. 세션 시작은 잠금이 바쁘면 건너뜀. 첫 실행 갱신이 잠금을 못 얻으면 실패로 기록하지 않고 다음 명령이 이어서 진행
   - 다시 만들기의 임시 폴더는 링크를 푼 실제 경로 사용(macOS `/var` → `/private/var`). 운영체제별 임시 폴더 모양과 무관
-  - Windows 직접 설치에서 옛 갱신 프로그램(0.16.1 이하)이 넘긴 갱신은 버전·설정 검증·첫 실행 변환이 모두 통과하면, 아직 실행 중인 옛 실행 파일의 정리 기록을 옆으로 옮겨 "Old program image cleanup deferred to next run" 출력 뒤 종료 0. 옛 프로그램은 이 버전의 접두 경로 정체를 못 읽어 직접 정리하면 실패. 다음 `hive update`가 옛 실행 파일을 지우고 "Old program image cleanup finished" 보고. 그 밖의 정리 실패는 그대로 실패
+  - Windows 직접 설치에서 옛 갱신 프로그램(0.16.1 이하)이 넘긴 갱신은 버전·설정 검증·첫 실행 변환이 모두 통과하면, 아직 실행 중인 옛 실행 파일의 정리 기록을 옆으로 옮겨 "Old program image cleanup deferred to next run" 출력 뒤 종료 0. 옛 프로그램은 이 버전의 접두 경로 정체를 못 읽어 직접 정리하면 실패. 옛 실행 파일은 실행이 끝난 뒤의 Hive 명령이 삭제하고, 기록은 파일이 사라진 뒤에만 삭제([OV170-393](../research/overhaul/OV170-393.md)). `hive update`가 지운 때에는 "Old program image cleanup finished" 보고. 그 밖의 정리 실패는 그대로 실패
   - 합격 기준: 갱신 뒤 현재 버전 구조만 존재. 옛 구조 파일 0(등록된 모든 프로젝트 포함). 옛 구조가 하나라도 남으면 실패
   - 건너뛰고 보고하기 금지. 언제나 먼저 바이트 그대로 백업, 그다음 조용히 변환
     - 커밋 안 된 Hive 수정: 작업 트리 그대로 백업 뒤 작업 트리 위에서 변환. 사용자 수정은 새 구조로 옮기고 버리는 수정 0. 옮길 자리가 없는 수정은 백업에 남기고 같은 바이트를 짝이 되는 새 파일에 기록

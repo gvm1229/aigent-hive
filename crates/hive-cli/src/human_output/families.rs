@@ -111,8 +111,32 @@ fn storage_details(data: &Value, ko: bool, out: &mut String) -> Option<()> {
             write!(out, "\n- {name}: {bytes} ({files} {noun})")
         };
     }
+    retired_programs(data, ko, out);
     disk_details(&data["disk"], ko, out);
     Some(())
+}
+
+/// OV170-393: the program files an update replaced and the cleanup has not removed yet.
+fn retired_programs(data: &Value, ko: bool, out: &mut String) {
+    for (list, next) in [("cleanup_candidates", true), ("pending", false)] {
+        for item in data[list].as_array().into_iter().flatten() {
+            if item["kind"] != "retired program image" || item["bytes"].as_u64().is_none() {
+                continue;
+            }
+            let bytes = size(item["bytes"].as_u64().unwrap_or(0));
+            let path = item["path"].as_str().unwrap_or("?");
+            let state = match (next, item["running"] == true, ko) {
+                (true, _, true) => "다음 Hive 명령이 자동으로 삭제",
+                (true, _, false) => "the next Hive command removes it",
+                (_, true, true) => "아직 실행 중, 실행이 끝나면 자동으로 삭제",
+                (_, true, false) => "still running, removed automatically once it ends",
+                (_, false, true) => "자동으로 삭제하지 않음",
+                (_, false, false) => "not removed automatically",
+            };
+            let label = label_for(ko, "이전 버전의 프로그램 파일", "Program file of the previous version");
+            let _ = write!(out, "\n- {label}: {bytes}, {state} ({path})");
+        }
+    }
 }
 
 /// OV170-188: each drive's free space against the 10% floor for new automatic work.

@@ -1347,7 +1347,7 @@ fn remove_owned_dir_contents(
 /// Removes a folder Hive just emptied. On Windows a folder cannot be removed while another process
 /// lists it, and `--validate`, `--dry-run` or an antivirus may do that for a moment without the
 /// setup lock, so a refused removal is tried again for a short time (OV170-336).
-fn remove_emptied_dir(parent: &Dir, name: &OsStr) -> io::Result<()> {
+pub(crate) fn remove_emptied_dir(parent: &Dir, name: &OsStr) -> io::Result<()> {
     const ACCESS_DENIED: i32 = 5;
     const SHARING_VIOLATION: i32 = 32;
     let started = std::time::Instant::now();
@@ -10402,7 +10402,7 @@ fn restore_claim(
         .map_err(|error| retained_claim_error(relative, "clean restored claim directory", error))
 }
 
-fn claim_name(relative: &Path) -> OsString {
+pub(crate) fn claim_name(relative: &Path) -> OsString {
     let digest = sha256_digest(portable(relative).as_bytes());
     OsString::from(format!(
         ".hive-user-claim-{}",
