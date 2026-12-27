@@ -1093,6 +1093,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 if arguments.mode == SetupMode::Apply {
                     crate::usage_control::unmeasured_after_setup(&arguments.user_root, &mut result);
                     crate::host_update::after_setup(&arguments.user_root, &mut result);
+                    crate::discord::missing::after_setup(&arguments.user_root, &mut result);
                 }
                 Ok(result)
             })
