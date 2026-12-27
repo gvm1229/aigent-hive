@@ -832,7 +832,8 @@ class WorkflowShape(unittest.TestCase):
         hosted = yaml.safe_load(path.read_text(encoding="utf-8"))
         runs = " ".join(str(step.get("run", "")) for step in hosted["jobs"]["macos"]["steps"])
         for kept in ("qualify-interactive-cli.py", "posix-legacy-ci.py npm-retired direct",
-                     "--legacy-version 0.13.2-test.1 direct", "native-core-removal.py npm"):
+                     "--legacy-version 0.13.2-test.1 direct", "native-core-removal.py npm",
+                     "unix-monitor-ci.py real"):
             with self.subTest(kept=kept):
                 self.assertIn(kept, runs)
         for script in ("qualify-interactive-cli.py", "posix-legacy-ci.py", "native-core-removal.py"):

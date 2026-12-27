@@ -268,7 +268,7 @@ def assert_registered():
     return name, files
 
 
-def assert_removed(name, files):
+def assert_unregistered(name, files):
     for file in files:
         assert not file.exists() and not file.is_symlink(), f"autostart file remains: {file}"
     leftovers = [path.name for folder in {file.parent for file in files} if folder.is_dir()
@@ -280,6 +280,10 @@ def assert_removed(name, files):
     else:
         assert manager("systemctl", "--user", "is-active", name)[1] != "active"
         assert manager("systemctl", "--user", "is-enabled", name)[1] != "enabled"
+
+
+def assert_removed(name, files):
+    assert_unregistered(name, files)
     state = status()
     assert not state["controller_alive"] and state["verified_saved_selection"] is False, state
     assert json.loads((runtime / "disable.json").read_text())["phase"] == "complete"
@@ -294,6 +298,95 @@ def enable():
     result = monitor("enable", "--confirm", preview["preview_digest"])["data"]
     assert result["enabled"] is True and result["activation"] == "verified", result
     return preview["preview_digest"], result
+
+
+def running(*words):
+    """The processes whose command line holds every one of `words`, read from the process table."""
+    listed = subprocess.run(["ps", "-axww", "-o", "pid=,command="], env=environment, stdin=subprocess.DEVNULL,
+                            capture_output=True, check=True, timeout=30).stdout.decode(errors="replace")
+    return [int(line.split(None, 1)[0]) for line in listed.splitlines() if all(str(word) in line for word in words)]
+
+
+def uninstall_while_the_monitor_runs():
+    """macOS checklist item 12: `hive uninstall` ends and unregisters a running monitor. The
+    program is a direct installation, as in native-core-removal.py, so it removes itself too."""
+    global binary
+    installed = work / "prefix/bin/hive"
+    receipt = work / "prefix/share/aigent-hive/install-receipt.json"
+    installed.parent.mkdir(parents=True)
+    receipt.parent.mkdir(parents=True)
+    shutil.copyfile(binary, installed)
+    installed.chmod(0o755)
+    receipt.write_text(json.dumps({"schema_version": 1, "owner": "direct", "product": "aigent-hive",
+        "version": PRODUCT_VERSION, "package_version": PRODUCT_VERSION,
+        "artifact_sha256": "sha256:" + sha(installed.read_bytes())}), encoding="utf-8")
+    binary = installed
+    enable()
+    name, files = assert_registered()
+    # The stub record only answers the version question of `enable`; no host is installed here.
+    (user / ".hive/install/claude.json").unlink()
+
+    folder = files[0].parent
+    foreign = folder / ("com.example.foreign.plist" if mac else "example-foreign.service")
+    for path, data in {
+        user / ".hive/history/fixture.md": b"Synthetic history of the user.\n",
+        user / ".hive/knowledge/note.md": b"Synthetic canonical knowledge.\n",
+        user / ".hive/config/projects.yml": b"projects: []\n",
+        user / "project/README.md": b"Synthetic project source.\r\n",
+        work / "prefix/unrelated.txt": b"Not owned by Hive.\n",
+        foreign: b"# another program's entry\n",
+    }.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    try:
+        kept = {path: path.read_bytes() for path in [
+            user / ".hive/config/user-setup.yml", user / ".hive/history/fixture.md",
+            user / ".hive/knowledge/note.md", user / ".hive/config/projects.yml",
+            user / "project/README.md", work / "prefix/unrelated.txt",
+            *(path for path in folder.iterdir() if path.is_file() and path not in files)]}
+        assert foreign in kept
+        unchanged = lambda: all(path.is_file() and path.read_bytes() == data for path, data in kept.items())
+
+        def still_running():
+            entries = [path for path in folder.iterdir() if "aigent-hive" in path.name and path.is_file()]
+            assert entries == [files[0]], entries
+            state = status()
+            controller = state["state"]["controller_pid"]
+            # The controller's helper process that asks Codex runs from the same staged copy.
+            controllers = running(runtime, "usage monitor run")
+            assert state["controller_alive"] and controllers == [controller], (controllers, state)
+            return controller
+
+        controller = still_running()
+        arguments = ("uninstall", "--user-root", str(user))
+        plan = invoke(*arguments, "--dry-run")["data"]["preview"]
+        assert plan["core"]["owner"] == "direct" and plan["monitor"]["configured"] and not plan["hosts"], plan
+        assert invoke(*arguments, expected=2)["code"] == "hive.uninstall-needs-input"
+        assert still_running() == controller and unchanged(), "an unconfirmed removal changed something"
+
+        processes = running(runtime)
+        removed = invoke(*arguments, "--confirm")
+        finished = time.monotonic()
+        left = running(runtime, "usage monitor run")
+        assert removed["code"] == "hive.user-uninstall-complete", removed
+        assert removed["data"]["steps"]["monitor"] == "stopped" and removed["data"]["completion_verified"], removed
+        assert_unregistered(name, files)
+        assert left == [], f"a monitor controller outlived the removal: {left}"
+        # The helper and its Codex process end by themselves when the controller's pipe closes.
+        wait_for("the end of the monitor's helper processes",
+                 lambda: not running(runtime) and not running(fake_bin / "codex"), 15)
+        helpers = round(time.monotonic() - finished, 1)
+        assert not installed.exists() and not receipt.exists() and not any((runtime / "bin").glob("*"))
+        assert json.loads(monitor_path.read_text())["enabled"] is False
+        assert unchanged(), [str(path) for path, data in kept.items()
+                             if not path.is_file() or path.read_bytes() != data]
+        events.append({"uninstalled_while_running": {"entry": name, "controller_before": controller,
+            "exit_code": 0, "code": removed["code"], "steps": removed["data"]["steps"], "autostart_files_left": 0,
+            "service_manager_knows_entry": False, "processes_before": len(processes),
+            "controllers_left": left, "helpers_gone_within_seconds": helpers,
+            "kept_unchanged": [path.name for path in kept]}})
+    finally:
+        foreign.unlink(missing_ok=True)
 
 
 def refusals_speak_the_stored_language(defaults):
@@ -414,10 +507,12 @@ try:
     # 3. Restart after failure: only the real service managers do this.
     if real:
         before = measured["state"]["controller_pid"]
+        killed = time.monotonic()
         os.kill(before, signal.SIGKILL)
         restarted = wait_for("a restart after the monitor was killed", lambda: (lambda state: state
-            if state["controller_alive"] and state["state"]["controller_pid"] != before else None)(status()), 150)
-        events.append({"restarted_after_kill": {"before": before, "after": restarted["state"]["controller_pid"]}})
+            if state["controller_alive"] and state["state"]["controller_pid"] != before else None)(status()), 90 if mac else 150)
+        events.append({"restarted_after_kill": {"before": before, "after": restarted["state"]["controller_pid"],
+                                                "seconds": round(time.monotonic() - killed, 1)}})
         assert_registered()
 
     # 4. Disable: the entry and its files are gone, the history stays.
@@ -457,6 +552,9 @@ try:
     assert_registered()
     monitor("disable")
     assert_removed(name, files)
+
+    # 7. Remove Hive while the monitor runs.
+    uninstall_while_the_monitor_runs()
     code = 0
 except BaseException as failure:
     events.append({"failure": str(failure)[:2500]})
