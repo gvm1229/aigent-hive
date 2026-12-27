@@ -1439,14 +1439,101 @@ const SYNC_HELP: Detailed = Detailed {
                 "hive project sync --target . --check"],
 };
 
+#[rustfmt::skip]
+const REGISTER_HELP: Detailed = Detailed {
+    title: "hive project register",
+    summary: ("프로젝트를 목록에 등록", "add a project to the catalog"),
+    about: ("프로젝트 폴더를 사용자 프로젝트 목록에 등록.\n이름은 git 기록에서 정하고, git 기록이 없는 폴더는 --id로 지정.",
+            "Adds a project folder to your project catalog.\nThe name comes from git history; a folder without it needs --id."),
+    required: &[],
+    optional: &[
+        ("--target <폴더>", "등록할 폴더 (기본: 현재 폴더)", "Folder to add (default: current folder)"),
+        ("--id <이름>", "git 기록 없는 폴더의 이름", "Name for a folder without git"),
+        ("--alias <별칭>", "프로젝트 별칭 (최대 5개)", "Project alias (up to 5)"),
+        ("--user-root <폴더>", "사용자 폴더 (기본: 홈 폴더)", "User folder (default: home)"),
+        ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
+    ],
+    exits: &[],
+    examples: &["hive project register --target . --alias my-app",
+                "hive project register --target . --id notes"],
+};
+
+#[rustfmt::skip]
+const LIST_HELP: Detailed = Detailed {
+    title: "hive project list",
+    summary: ("등록한 프로젝트 목록 보기", "show the projects in the catalog"),
+    about: ("사용자 프로젝트 목록을 표시.", "Shows the projects in your project catalog."),
+    required: &[],
+    optional: &[
+        ("--user-root <폴더>", "사용자 폴더 (기본: 홈 폴더)", "User folder (default: home)"),
+        ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
+    ],
+    exits: &[],
+    examples: &["hive project list", "hive project list --output json"],
+};
+
+#[rustfmt::skip]
+const STORAGE_HELP: Detailed = Detailed {
+    title: "hive storage",
+    summary: ("Hive 저장 공간 측정", "measure Hive storage"),
+    about: ("하위 명령 없이 실행하면 Hive 파일 용량과 드라이브 여유만 표시하고 변경 없음.\nHades는 Hive가 남긴 임시 항목을 정리하는 기능.",
+            "Without an action, reports Hive file sizes and free drive space; changes nothing.\nHades is the part of Hive that removes the temporary items Hive left behind."),
+    required: &[],
+    optional: &[
+        ("backup list|restore|move", "Hive 백업 보기, 복원, 고른 폴더로 옮기기", "List, restore or move Hive backups"),
+        ("home", "홈 폴더 바로 아래의 정리 후보 보기", "List items to tidy directly under home"),
+        ("worktree", "에이전트 작업 폴더(worktree) 정리 등록", "Register agent worktrees for cleanup"),
+        ("", "register | unregister | list | config", "register | unregister | list | config"),
+        ("", "병합·clean·PR 없음·미사용 때만 Hades가 삭제", "Removed only when merged, clean, no PR, idle"),
+        ("scratch", "계획 항목의 임시 폴더 정리 등록", "Register scratch folders of plan items"),
+        ("", "register | close | unregister | list", "register | close | unregister | list"),
+        ("", "close로 항목을 닫은 뒤에만 Hades가 삭제", "Removed only after close marks the item closed"),
+        ("--id <backup>", "backup restore: 복원할 백업", "backup restore: backup to restore"),
+        ("--move <이름>", "home: 보관 폴더로 옮길 항목 (반복 가능)", "home: item to archive (repeatable)"),
+        ("--confirm", "home: --move한 항목을 실제로 옮김", "home: really move the --move items"),
+        ("--confirm <sha256>", "backup restore|move: 미리 본 내용 승인", "backup restore|move: approve the preview"),
+        ("--date <YYYY-MM-DD>", "home: 보관 폴더의 날짜 (기본 오늘)", "home: archive folder date (default today)"),
+        ("--path <폴더>", "worktree, scratch: 대상 폴더", "worktree, scratch: the folder"),
+        ("", "backup restore: 파일 하나만 복원", "backup restore: restore one file only"),
+        ("--base <branch>", "worktree register: 병합 기준 브랜치", "worktree register: branch to merge into"),
+        ("--host <이름>", "worktree register: 만든 앱 (기본 hive)", "worktree register: creator (default hive)"),
+        ("--idle-hours <n>", "worktree config: 미사용 시간 (기본 24)", "worktree config: idle hours (default 24)"),
+        ("--plan-item <id>", "scratch register|close: 계획 항목", "scratch register|close: the plan item"),
+        ("--user-root <폴더>", "사용자 폴더 (기본: 홈 폴더)", "User folder (default: home)"),
+        ("--dry-run", "hive prune 전용. 삭제 대상 미리 보기", "For hive prune: preview what it removes"),
+        ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
+    ],
+    exits: &[],
+    examples: &["hive storage", "hive storage home",
+                "hive storage worktree register --path <worktree>",
+                "hive storage scratch close --plan-item <id>"],
+};
+
+/// The Korean placeholders of the option column and the words an English screen uses for them.
+const PLACEHOLDERS: &[(&str, &str)] = &[
+    ("<검색어>", "<text>"),
+    ("<목록>", "<list>"),
+    ("<번호>", "<number>"),
+    ("<별칭>", "<alias>"),
+    ("<이름>", "<name>"),
+    ("<폴더>", "<dir>"),
+    ("<호스트>", "<host>"),
+];
+
 fn push_rows(text: &mut String, rows: &[Row], ko: bool) {
     for (option, ko_text, en_text) in rows {
         let description = if ko { ko_text } else { en_text };
-        if width(option) > 28 {
+        let mut option = (*option).to_owned();
+        if !ko {
+            for (korean, english) in PLACEHOLDERS {
+                option = option.replace(korean, english);
+            }
+        }
+        if width(&option) > 28 {
             writeln!(text, "  {option}\n  {} {description}", pad("", 28))
                 .expect("formatting a String");
         } else {
-            writeln!(text, "  {} {description}", pad(option, 28)).expect("formatting a String");
+            writeln!(text, "  {} {description}", pad(&option, 28)).expect("formatting a String");
         }
     }
 }
@@ -1694,10 +1781,24 @@ pub(crate) fn help_request(arguments: &[String], language: InterfaceLanguage) ->
         },
         // Overclock (OV170-197) has its own help, checked as a snapshot.
         "overclock" if asks_help(rest) => Some(crate::session::OVERCLOCK_USAGE.to_owned()),
+        "storage" if asks_help(rest) => Some(detailed_text(
+            &STORAGE_HELP,
+            &syntax_lines(crate::storage::STORAGE_USAGE, "hive storage"),
+            ko,
+        )),
         "project" if asks_help(rest) => Some(match rest[0].as_str() {
             "sync" => detailed_text(&SYNC_HELP, &narrowed(arguments)?.1, ko),
-            "repair" => wrap(crate::project_upgrade::repair::USAGE),
-            "registry" => wrap(crate::project_upgrade::registry::USAGE),
+            "repair" => wrap(crate::project_upgrade::repair::usage(language)),
+            "registry" => wrap(crate::project_upgrade::registry::usage(language)),
+            action @ ("register" | "list") => detailed_text(
+                if action == "list" {
+                    &LIST_HELP
+                } else {
+                    &REGISTER_HELP
+                },
+                &syntax_lines(crate::USAGE, &format!("hive project {action}")),
+                ko,
+            ),
             _ => detailed_text(
                 &PROJECT_HELP,
                 &syntax_lines(crate::USAGE, "hive project"),
