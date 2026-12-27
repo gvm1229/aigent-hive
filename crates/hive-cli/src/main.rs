@@ -2680,6 +2680,7 @@ fn doctor() -> Result<(), String> {
     let summary = with_codex_hooks(summary, &hook_trust);
     let summary = with_kept_files(summary, kept);
     let summary = with_damaged_records(summary, record_line);
+    let (summary, discord) = with_saved_discord(summary);
     // Read-only: files in the knowledge folders that are not Hive knowledge (OV170-361).
     let notes_root = user_install::resolve_user_root_path().ok();
     let notes = notes_root
@@ -2713,7 +2714,7 @@ fn doctor() -> Result<(), String> {
                 user_install::record_recovery::damaged_report(&damaged),
             "left_out_notes":knowledge::left_out::report(&notes, notes_root.as_deref()),
             "user_edits":edits,"host_versions":host_versions,
-            "codex_hooks":hook_trust.report()}),
+            "codex_hooks":hook_trust.report(),"discord_missing":discord}),
         ),
     });
     Ok(())
@@ -2741,6 +2742,39 @@ fn with_codex_hooks(
         Some(next) => (code, message, Some(format!("{next}; {line}"))),
         None => ("hive.doctor-codex-hooks-held", message, Some(line)),
     }
+}
+
+/// [`with_discord`] for the saved user setup, with the names of the empty values for JSON.
+fn with_saved_discord(
+    summary: (&'static str, String, Option<String>),
+) -> ((&'static str, String, Option<String>), serde_json::Value) {
+    let missing = discord::missing::here();
+    (
+        with_discord(summary, missing),
+        discord::missing::report(missing),
+    )
+}
+
+/// Names what Discord lacks while it is on. Any other finding keeps its code, and so does a
+/// summary that already says a sentence of its own: a new code would hide it on the screen.
+fn with_discord(
+    (code, message, next_action): (&'static str, String, Option<String>),
+    missing: Option<discord::missing::Missing>,
+) -> (&'static str, String, Option<String>) {
+    let Some(missing) = missing else {
+        return (code, message, next_action);
+    };
+    let line = missing.line(human_output::language() == user_setup::InterfaceLanguage::Ko);
+    let code = if next_action.is_none() && !message.contains("Aigent Hive:") {
+        "hive.doctor-discord-incomplete"
+    } else {
+        code
+    };
+    (
+        code,
+        format!("{message}; Discord is on, but values it needs are empty"),
+        Some(next_action.map_or_else(|| line.clone(), |next| format!("{next}; {line}"))),
+    )
 }
 
 /// Adds the changed Hive files to the doctor summary. Any other finding keeps its code.
@@ -3065,6 +3099,33 @@ mod tests {
         let (code, message, next) = super::with_codex_hooks(quiet, &Trust::Unknown);
         assert_eq!((code, next), ("hive.doctor-complete", None));
         assert!(message.contains("/hooks"), "{message}");
+    }
+
+    /// OV170-416: what Discord lacks is a finding with a next step; it hides no other finding.
+    #[test]
+    fn doctor_names_what_discord_lacks_and_hides_no_other_finding() {
+        let quiet = ("hive.doctor-complete", "ok".to_owned(), None);
+        assert_eq!(super::with_discord(quiet.clone(), None), quiet);
+        let missing = crate::discord::missing::all_missing();
+        let (code, _, next) = super::with_discord(quiet, Some(missing));
+        assert_eq!(code, "hive.doctor-discord-incomplete");
+        assert!(next.unwrap().contains("hive discord register"));
+        let old = (
+            "hive.doctor-host-version",
+            "ok".to_owned(),
+            Some("old".to_owned()),
+        );
+        let (code, _, next) = super::with_discord(old, Some(missing));
+        assert_eq!(code, "hive.doctor-host-version");
+        assert!(next.unwrap().starts_with("old; "));
+        let told = (
+            "hive.doctor-complete",
+            "ok. Aigent Hive: unknown".to_owned(),
+            None,
+        );
+        let (code, message, _) = super::with_discord(told, Some(missing));
+        assert_eq!(code, "hive.doctor-complete");
+        assert!(message.contains("unknown"));
     }
 
     /// OV170-306: doctor names an unfinished update before anything else, with the command.

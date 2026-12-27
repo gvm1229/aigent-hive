@@ -186,6 +186,13 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
                     crate::host_update::after_setup(&options.root, &mut result);
                 }
             }
+            // OV170-416: Discord that is on but cannot work names what is empty.
+            if matches!(options.section.as_deref(), None | Some("notifications"))
+                && !options.dry_run
+                && !options.show
+            {
+                crate::discord::missing::after_setup(&options.root, &mut result);
+            }
             // OV170-422: files of the user that this setup saved before it changed a host.
             if !options.dry_run && !options.show && mode != InteractionMode::NeedsInput {
                 crate::user_install::user_edits::attach_saved(
