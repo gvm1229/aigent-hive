@@ -326,7 +326,10 @@ fn hv_9_only_old_selected_hosts_are_asked() {
     let root = user(&SETUP.replace("  - antigravity\n", ""));
     let programs = Fake::new(["0.140.0", CURRENT[1], "1.1.8"]);
     let text = session_start_with(root.path(), &programs).unwrap();
-    assert!(text.contains("--host <codex>"), "{text}");
+    assert!(
+        text.contains("`hive host update --host codex --confirm --output json`"),
+        "{text}"
+    );
     assert!(
         !text.contains("Antigravity") && !text.contains("Claude Code"),
         "{text}"
@@ -610,4 +613,30 @@ fn the_codex_hook_notice_survives_the_version_answer() {
     assert_eq!(result.message, message);
     let data = result.data.unwrap();
     assert_eq!(data["host_version_notice"], json!(["updated", hooks]));
+}
+
+/// OV170-405: every command in the question runs as it is written, one host at a time.
+#[test]
+fn the_question_names_commands_that_run_as_written() {
+    for language in ["en", "ko"] {
+        let setup = SETUP.replace(
+            "interface_language: ko",
+            &format!("interface_language: {language}"),
+        );
+        let root = user(&setup);
+        let programs = Fake::new(["0.140.0", "2.0.0", CURRENT[2]]);
+        let text = session_start_with(root.path(), &programs).unwrap();
+        let commands = text
+            .split('`')
+            .filter(|part| part.starts_with("hive host update --host"))
+            .collect::<Vec<_>>();
+        assert_eq!(commands.len(), 6, "{text}");
+        for host in ["codex", "claude"] {
+            for choice in ["--confirm", "--later", "--never-ask"] {
+                let command = format!("hive host update --host {host} {choice} --output json");
+                assert!(commands.contains(&command.as_str()), "{text}");
+            }
+        }
+        assert!(!text.contains(['<', '>', '|']), "{text}");
+    }
 }

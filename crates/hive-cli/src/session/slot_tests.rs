@@ -1476,10 +1476,13 @@ fn thirteen_a_third_claim_is_refused_when_two_slots_are_allowed() {
         "{message}"
     );
     assert!(
-        message.contains("usage auto state small-only (hive.usage-auto-small-only); next reset 2"),
+        message.contains("resets at 2") && message.contains(" (UTC+09:00)"),
         "{message}"
     );
-    assert!(message.ends_with(" (UTC+09:00)"), "{message}");
+    assert!(
+        message.ends_with("usage auto state small-only (hive.usage-auto-small-only)"),
+        "{message}"
+    );
     assert_eq!(message.lines().count(), 1, "{message}");
 }
 
@@ -1873,14 +1876,42 @@ fn the_three_pacing_refusals_speak_the_saved_language() {
             let reset = data["held_by"][0]["resets_at_unix_seconds"].as_u64();
             let reset = crate::local_time::local_time(reset.unwrap());
             let ending = if language == "ko" {
-                format!(". 시작을 막은 한도: 5시간 한도(session) 35% 남음, 초기화 시각 {reset}. 사용량 auto 상태 small-only(hive.usage-auto-small-only), 다음 초기화 시각 {reset}")
+                format!(". 시작을 막은 한도: 5시간 한도(session) 35% 남음, 초기화 시각 {reset}. 사용량 auto 상태 small-only(hive.usage-auto-small-only)")
             } else {
-                format!("; held back by the 5-hour limit (session): 35.0% left, resets at {reset}. usage auto state small-only (hive.usage-auto-small-only); next reset {reset}")
+                format!("; held back by the 5-hour limit (session): 35.0% left, resets at {reset}. usage auto state small-only (hive.usage-auto-small-only)")
             };
             assert_eq!(refused["message"], format!("{words}{ending}"));
             let next = session_choice::next_step("claude", TEST_SESSION, false, language == "ko");
             assert_eq!(refused["next_action"], format!("{otherwise}. {next}"));
         }
+    }
+}
+
+/// OV170-405: a claim the weekly limit holds back names the reset of that limit only, never the
+/// 5-hour reset beside it.
+#[test]
+fn a_refused_claim_names_only_the_reset_of_the_limit_that_held_it() {
+    for language in ["en", "ko"] {
+        let repo = repo();
+        speak(&repo, language);
+        // The 5-hour limit is healthy; the weekly one is spent faster than time passes.
+        write_test_capture(
+            &repo.main,
+            &[("session", 300, 90.0, 60), ("weekly", 10_080, 40.0, 7_000)],
+        );
+        repo.takeover(TEST_SESSION, 0, false);
+        let refused = repo.claim_from(&repo.main, 1, "task", &[]);
+        assert_eq!(refused["exit_code"], 3, "{refused}");
+        let held = refused["data"]["held_by"].as_array().unwrap();
+        assert_eq!(held.len(), 1, "{refused}");
+        assert_eq!(held[0]["limit"], "weekly");
+        let reset = held[0]["resets_at_unix_seconds"].as_u64();
+        let message = refused["message"].as_str().unwrap();
+        assert_eq!(message.matches("(UTC").count(), 1, "{message}");
+        assert!(
+            message.contains(&crate::local_time::local_time(reset.unwrap())),
+            "{message}"
+        );
     }
 }
 
@@ -1981,7 +2012,9 @@ fn a_refused_claim_says_when_the_reset_is_unknown() {
             now: *START,
             korean,
         };
-        let with_report = |message: String| format!("{message}. {}", auto_report(&bundle, korean));
+        let with_report = |message: String, reset_named: bool| {
+            format!("{message}. {}", auto_report(&bundle, reset_named, korean))
+        };
         let pacing = Pacing::new(&choice, Some(&bundle), true);
         for (code, (words, next)) in [
             (
@@ -1994,11 +2027,12 @@ fn a_refused_claim_says_when_the_reset_is_unknown() {
             let message = pacing.refusal(code, &words, next, &with_report).message;
             assert!(message.starts_with(&words), "{message}");
             assert!(message.contains(limit), "{message}");
-            assert!(message.ends_with(report), "{message}");
+            assert!(!message.contains(report), "{message}");
         }
         let refused = choice.own_limit(Some(&bundle), &with_report).unwrap_err();
         assert!(refused.message.contains(own), "{}", refused.message);
-        assert!(refused.message.ends_with(report), "{}", refused.message);
+        assert!(!refused.message.contains(report), "{}", refused.message);
+        assert!(auto_report(&bundle, false, korean).ends_with(report));
         let alone = Pacing::new(&choice, None, true).refusal("c", "m", "n", &with_report);
         assert!(alone.message.contains(maximum), "{}", alone.message);
         let (words, _) = slot_limit_words(2, 2, true, korean);

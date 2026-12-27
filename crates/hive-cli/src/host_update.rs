@@ -410,16 +410,24 @@ fn agent_question(offers: &[Gap], ko: bool) -> String {
         .map(|gap| offer_name(gap, ko))
         .collect::<Vec<_>>()
         .join(", ");
-    let hosts = offers
-        .iter()
-        .map(|gap| gap.screen.host.as_str())
-        .collect::<Vec<_>>()
-        .join("|");
+    // One command for each host, each ready to run as it is written (OV170-405).
+    let commands = |command: fn(&str) -> String| {
+        offers
+            .iter()
+            .map(|gap| format!("`{}`", command(gap.screen.host.as_str())))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (confirm, later, never) = (
+        commands(|host| format!("hive host update --host {host} --confirm --output json")),
+        commands(|host| format!("hive host update --host {host} --later --output json")),
+        commands(|host| format!("hive host update --host {host} --never-ask --output json")),
+    );
     let note = before_yes(offers.iter().map(|gap| gap.screen.host), ko);
     if ko {
-        format!("에이전트가 할 일: 호스트의 선택형 질문 도구로 한 번만 \"제가 자동으로 업데이트할까요?\"라고 물으세요. 대상: {names}. 대상이 여러 개면 한 질문에 묶고 호스트마다 고르게 하세요. 질문에 함께 적을 내용: {note} 선택지와 실행할 명령: \"지금 업데이트\"(권장) `hive host update --host <{hosts}> --confirm --output json`, \"나중에\" `hive host update --host <{hosts}> --later --output json`, \"이 호스트는 묻지 않기\" `hive host update --host <{hosts}> --never-ask --output json`. 사용자의 \"지금 업데이트\" 없이 --confirm 실행 금지.")
+        format!("에이전트가 할 일: 호스트의 선택형 질문 도구로 한 번만 \"제가 자동으로 업데이트할까요?\"라고 물으세요. 대상: {names}. 대상이 여러 개면 한 질문에 묶고 호스트마다 고르게 하세요. 질문에 함께 적을 내용: {note} 선택지와 실행할 명령(호스트마다 하나): \"지금 업데이트\"(권장) {confirm}, \"나중에\" {later}, \"이 호스트는 묻지 않기\" {never}. 사용자의 \"지금 업데이트\" 없이 --confirm 실행 금지.")
     } else {
-        format!("For the agent: ask once with the host's choice tool, \"Shall I update it for you?\" Covers: {names}. Put several hosts into one question and let the user choose per host. Say with it: {note} Choices and commands: \"Update now\" (recommended) `hive host update --host <{hosts}> --confirm --output json`, \"Later\" `hive host update --host <{hosts}> --later --output json`, \"Do not ask for this host\" `hive host update --host <{hosts}> --never-ask --output json`. Never run --confirm without the user's \"Update now\".")
+        format!("For the agent: ask once with the host's choice tool, \"Shall I update it for you?\" Covers: {names}. Put several hosts into one question and let the user choose per host. Say with it: {note} Choices and commands (one for each host): \"Update now\" (recommended) {confirm}, \"Later\" {later}, \"Do not ask for this host\" {never}. Never run --confirm without the user's \"Update now\".")
     }
 }
 

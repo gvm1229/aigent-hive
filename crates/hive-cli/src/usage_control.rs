@@ -711,7 +711,7 @@ fn command_failure(
     let mut result = failure_result(action, error);
     if matches!(
         arguments.first().map(String::as_str),
-        Some("authorize" | "exception")
+        Some("authorize" | "exception" | "relay")
     ) {
         result.message =
             crate::bilingual::error(result.message, crate::bilingual::asks_korean(arguments));

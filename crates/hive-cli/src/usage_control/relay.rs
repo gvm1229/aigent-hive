@@ -12,6 +12,7 @@ use super::{
     publish_capture, read_claude_capture_snapshot, required, ParsedBinding, SessionBinding,
     MAX_CONTROL_BYTES,
 };
+use crate::bilingual::either;
 use crate::run::{portable_relative_path, AdapterError, PinnedTarget};
 use crate::usage;
 use crate::usage_tools::reading::REFILL_POINTS;
@@ -368,6 +369,13 @@ struct RelayArguments {
     user_root: Option<PathBuf>,
 }
 
+impl RelayArguments {
+    /// Whether the answer is in Korean, the user's saved language (OV170-405).
+    fn korean(&self) -> bool {
+        super::speaks_korean(self.user_root.as_deref())
+    }
+}
+
 pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     if arguments.first().map(String::as_str) == Some("status") {
         let parsed = parse_status(&arguments[1..])?;
@@ -530,12 +538,13 @@ fn relay_bytes(
     now: u64,
     now_millis: u128,
 ) -> Result<ActionResult, AdapterError> {
+    let korean = arguments.korean();
     let validated = match validate(input, now) {
         Ok(validated) => validated,
-        Err(reason) => return Ok(schema_unknown(&reason)),
+        Err(reason) => return Ok(schema_unknown(&reason, korean)),
     };
     let Some(located) = locate(arguments)? else {
-        return Ok(not_configured("RelayUsage"));
+        return Ok(not_configured("RelayUsage", korean));
     };
     let previous = load_record(&located.runtime, &located.relative)?;
     if let Some(previous) = &previous {
@@ -543,7 +552,7 @@ fn relay_bytes(
         if previous.session_id_digest != located.binding.session_digest
             || previous.process_id != located.binding.process_id
         {
-            return Ok(session_mismatch(&located.binding));
+            return Ok(session_mismatch(&located.binding, korean));
         }
         if previous.plan_status == "ok" && validated.plan_status == "ok" {
             let before = previous
@@ -557,7 +566,7 @@ fn relay_bytes(
                 .map(RelayedWindow::usage)
                 .collect::<Vec<_>>();
             if let Err(regression) = check_relay_regression(&before, &after, now) {
-                return Ok(regression_result(&located.binding, &regression));
+                return Ok(regression_result(&located.binding, &regression, korean));
             }
         }
     }
@@ -614,7 +623,7 @@ fn relay_bytes(
             let _ = crate::usage_tools::reading::write(user_root, &reading, now);
         }
     }
-    let mut result = recorded_result(&record, &located.relative, changed, &desired);
+    let mut result = recorded_result(&record, &located.relative, changed, &desired, korean);
     if let (Some(context), Some(data)) = (validated.context, result.data.as_mut()) {
         data["session_context"] = record_context(arguments, context, now);
     }
@@ -673,6 +682,7 @@ fn recorded_result(
     relative: &Path,
     changed: bool,
     desired: &[u8],
+    korean: bool,
 ) -> ActionResult {
     ActionResult {
         schema_version: 1,
@@ -681,11 +691,21 @@ fn recorded_result(
         exit_code: 0,
         code: RECORDED,
         message: match record.plan_status.as_str() {
-            "ok" => "relayed Claude desktop usage is recorded for this session for 120 seconds",
-            "not_applicable" => {
-                "plan limits do not apply to this account; recorded as no measurement target"
-            }
-            _ => "plan limits could not be read now; recorded as a temporary failure",
+            "ok" => either(
+                korean,
+                "Claude 데스크톱 앱에서 전달받은 사용량을 이 세션의 값으로 120초 동안 기록함",
+                "relayed Claude desktop usage is recorded for this session for 120 seconds",
+            ),
+            "not_applicable" => either(
+                korean,
+                "이 계정에는 요금제 한도가 없어 측정 대상 아님으로 기록함",
+                "plan limits do not apply to this account; recorded as no measurement target",
+            ),
+            _ => either(
+                korean,
+                "지금 요금제 한도를 읽지 못해 일시적인 실패로 기록함",
+                "plan limits could not be read now; recorded as a temporary failure",
+            ),
         }
         .to_owned(),
         changed_paths: changed
@@ -964,8 +984,9 @@ pub(super) fn relayed_max_slots(user_root: Option<&Path>) -> u8 {
 }
 
 fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterError> {
+    let korean = arguments.korean();
     let Some(located) = locate(arguments)? else {
-        return Ok(not_configured("CheckUsageRelay"));
+        return Ok(not_configured("CheckUsageRelay", korean));
     };
     let sampled_at = UNIX_EPOCH + std::time::Duration::from_secs(now);
     let local_fresh =
@@ -984,11 +1005,23 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
                 CURRENT
             },
             message: if admission.trust == MeasurementTrust::Local {
-                "a local usage measurement is current; no relay is needed".to_owned()
+                either(
+                    korean,
+                    "이 컴퓨터에서 잰 최신 사용량이 있어 전달이 필요 없음",
+                    "a local usage measurement is current; no relay is needed",
+                )
+                .to_owned()
             } else {
-                format!(
-                    "a relay from the last 120 seconds admits up to {} automatic slots",
-                    admission.max_slots
+                either(
+                    korean,
+                    format!(
+                        "최근 120초 안에 전달된 값으로 자동 작업 자리를 {}개까지 쓸 수 있음",
+                        admission.max_slots
+                    ),
+                    format!(
+                        "a relay from the last 120 seconds admits up to {} automatic slots",
+                        admission.max_slots
+                    ),
                 )
             },
             changed_paths: Vec::new(),
@@ -1003,8 +1036,8 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
                 "process_id": located.binding.process_id,
             })),
         },
-        Err(SlotRefusal::SessionMismatch) => session_mismatch(&located.binding),
-        Err(SlotRefusal::RelayRequired) => relay_required(&located.binding),
+        Err(SlotRefusal::SessionMismatch) => session_mismatch(&located.binding, korean),
+        Err(SlotRefusal::RelayRequired) => relay_required(&located.binding, korean),
     })
 }
 
@@ -1022,20 +1055,27 @@ pub(crate) fn relay_steps(session_id: &str, process_id: u32, user_root: Option<&
     )
 }
 
-fn schema_unknown(reason: &str) -> ActionResult {
+fn schema_unknown(reason: &str, korean: bool) -> ActionResult {
     ActionResult {
         schema_version: 1,
         action: "RelayUsage",
         status: "unsupported",
         exit_code: 4,
         code: SCHEMA_UNKNOWN,
-        message: format!(
-            "the relayed get_usage answer has a shape this Hive does not know; nothing was recorded: {reason}"
+        message: either(
+            korean,
+            format!("전달된 get_usage 답이 이 Hive가 모르는 형식이라 아무것도 기록하지 않음. 원인(영문 원문): {reason}"),
+            format!("the relayed get_usage answer has a shape this Hive does not know; nothing was recorded: {reason}"),
         ),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "check for a Hive update with `hive update --check`; until then automatic work treats this session as unmeasured. Pass the tool's raw JSON unchanged, never a summary".to_owned(),
+            either(
+                korean,
+                "`hive update --check`로 새 Hive가 있는지 확인하기. 그때까지 자동 작업은 이 세션을 재지 못한 것으로 다룸. 도구가 준 JSON은 요약하지 말고 그대로 전달하기",
+                "check for a Hive update with `hive update --check`; until then automatic work treats this session as unmeasured. Pass the tool's raw JSON unchanged, never a summary",
+            )
+            .to_owned(),
         ),
         data: Some(json!({
             "known_schema_revisions": KNOWN_SCHEMA_REVISIONS,
@@ -1045,18 +1085,28 @@ fn schema_unknown(reason: &str) -> ActionResult {
     }
 }
 
-fn session_mismatch(binding: &SessionBinding) -> ActionResult {
+fn session_mismatch(binding: &SessionBinding, korean: bool) -> ActionResult {
     ActionResult {
         schema_version: 1,
         action: "RelayUsage",
         status: "blocked",
         exit_code: 3,
         code: SESSION_MISMATCH,
-        message: "this session's relay is bound to another process; relayed values of other sessions or subagents are never reused".to_owned(),
+        message: either(
+            korean,
+            "이 세션의 전달 기록은 다른 프로세스에 묶여 있음. 다른 세션이나 보조 에이전트가 전달한 값은 다시 쓰지 않음",
+            "this session's relay is bound to another process; relayed values of other sessions or subagents are never reused",
+        )
+        .to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "relay from the session that started the work, with its own session id and process id".to_owned(),
+            either(
+                korean,
+                "작업을 시작한 세션에서 그 세션의 번호와 프로세스 번호로 전달하기",
+                "relay from the session that started the work, with its own session id and process id",
+            )
+            .to_owned(),
         ),
         data: Some(json!({
             "session_id_digest": binding.session_digest,
@@ -1069,6 +1119,7 @@ fn session_mismatch(binding: &SessionBinding) -> ActionResult {
 fn regression_result(
     binding: &SessionBinding,
     regression: &hive_core::usage_policy::relay::RelayRegression,
+    korean: bool,
 ) -> ActionResult {
     ActionResult {
         schema_version: 1,
@@ -1076,14 +1127,26 @@ fn regression_result(
         status: "blocked",
         exit_code: 3,
         code: REGRESSION,
-        message: format!(
-            "limit `{}` fell from {}% to {}% used before its reset; a relay may only make decisions more cautious, so it was rejected",
-            regression.window, regression.previous_used_percent, regression.current_used_percent
+        message: either(
+            korean,
+            format!(
+                "`{}` 한도의 사용량이 초기화 전에 {}%에서 {}%로 줄어 받지 않음. 전달된 값은 판단을 더 조심스럽게만 바꿀 수 있음",
+                regression.window, regression.previous_used_percent, regression.current_used_percent
+            ),
+            format!(
+                "limit `{}` fell from {}% to {}% used before its reset; a relay may only make decisions more cautious, so it was rejected",
+                regression.window, regression.previous_used_percent, regression.current_used_percent
+            ),
         ),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "report this to the user; the previous relay stays in force until it expires".to_owned(),
+            either(
+                korean,
+                "사용자에게 알리기. 앞서 전달된 값은 기한이 끝날 때까지 그대로 쓰임",
+                "report this to the user; the previous relay stays in force until it expires",
+            )
+            .to_owned(),
         ),
         data: Some(json!({
             "session_id_digest": binding.session_digest,
@@ -1095,20 +1158,28 @@ fn regression_result(
     }
 }
 
-fn relay_required(binding: &SessionBinding) -> ActionResult {
+fn relay_required(binding: &SessionBinding, korean: bool) -> ActionResult {
     ActionResult {
         schema_version: 1,
         action: "CheckUsageRelay",
         status: "blocked",
         exit_code: 3,
         code: RELAY_REQUIRED,
-        message:
-            "this session has no local usage measurement and no relay from the last 120 seconds"
-                .to_owned(),
+        message: either(
+            korean,
+            "이 세션에는 이 컴퓨터에서 잰 사용량도, 최근 120초 안에 전달된 값도 없음",
+            "this session has no local usage measurement and no relay from the last 120 seconds",
+        )
+        .to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "nothing to do now; automatic work goes on without a measurement".to_owned(),
+            either(
+                korean,
+                "지금 할 일 없음. 자동 작업은 측정값 없이 계속됨",
+                "nothing to do now; automatic work goes on without a measurement",
+            )
+            .to_owned(),
         ),
         data: Some(json!({
             "session_id_digest": binding.session_digest,
@@ -1118,14 +1189,19 @@ fn relay_required(binding: &SessionBinding) -> ActionResult {
     }
 }
 
-fn not_configured(action: &'static str) -> ActionResult {
+fn not_configured(action: &'static str, korean: bool) -> ActionResult {
     ActionResult {
         schema_version: 1,
         action,
         status: "success",
         exit_code: 0,
         code: NOT_CONFIGURED,
-        message: "the folder is not a Hive project; nothing was recorded".to_owned(),
+        message: either(
+            korean,
+            "Hive 프로젝트가 아닌 폴더라 아무것도 기록하지 않음",
+            "the folder is not a Hive project; nothing was recorded",
+        )
+        .to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: None,

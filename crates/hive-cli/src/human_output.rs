@@ -610,6 +610,7 @@ fn failure(value: &Value, language: InterfaceLanguage, ko: &str, family: &str) -
 fn own_language(value: &Value) -> bool {
     value["action"].as_str().is_some_and(|action| {
         action.starts_with("Slot")
+            || action.starts_with("Overclock")
             || matches!(action, "AuthorizeAutomaticWork" | "ConsumeUsagePermit")
     })
 }
