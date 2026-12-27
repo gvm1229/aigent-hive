@@ -97,6 +97,9 @@ pub(crate) fn emit_if_human(result: &impl Serialize) -> bool {
         ) {
             println!("\n{line}");
         }
+        if let Some(not_refreshed) = crate::unwritable::take() {
+            println!("\n{}", crate::unwritable::human_line(&not_refreshed, korean));
+        }
         // What Hades removed on its own before this command (self-cleanup).
         if let Some(text) = crate::cleanup::take_automatic().and_then(|outcome| {
             crate::cleanup::notice_text(&outcome, options.language == InterfaceLanguage::Ko)

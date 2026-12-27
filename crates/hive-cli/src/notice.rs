@@ -512,9 +512,10 @@ pub(crate) fn json_line(
 ) -> serde_json::Result<String> {
     let json = serde_json::to_string(result)?;
     let automatic = crate::cleanup::take_automatic();
+    let not_refreshed = crate::unwritable::take();
     let mut value: Value = serde_json::from_str(&json)?;
     let decorated = decorate(&mut value, family);
-    if !decorated && automatic.is_none() {
+    if !decorated && automatic.is_none() && not_refreshed.is_none() {
         return Ok(json);
     }
     let mut extra = if decorated {
@@ -522,6 +523,9 @@ pub(crate) fn json_line(
     } else {
         json!({})
     };
+    if let Some(not_refreshed) = not_refreshed {
+        extra["not_refreshed"] = not_refreshed;
+    }
     if let Some(outcome) = automatic {
         // What Hades removed on its own before this command, as its own notice (self-cleanup).
         let ko = crate::human_output::language() == InterfaceLanguage::Ko;

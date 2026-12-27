@@ -49,6 +49,7 @@ pub mod token_accounting;
 pub mod usage_name_migration;
 pub mod usage_policy;
 pub mod workspace;
+pub mod write_access;
 
 /// Validate a JSON value against one embedded Draft 2020-12 schema.
 ///

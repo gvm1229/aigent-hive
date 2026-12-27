@@ -230,6 +230,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "human_output", "user_directives.rs", "browser.rs", "notice.rs", "user_root_argument.rs",
        "background.rs", "local_time.rs"],
      &[], &["--output"]),
+    // Reads `--user-root` of whichever command failed to write there.
+    (&["unwritable.rs"], &["knowledge"], &[]),
     // The last three belong to the Rust test program that its unit test starts again.
     (&["real_home_guard.rs"], &["setup", "update", "install"],
      &["--exact", "--ignored", "--test-threads"]),
