@@ -213,12 +213,14 @@ pub(crate) fn person_line(korean: bool) -> String {
     }
 }
 
-/// JSON is read by an agent, everything else by a person.
+/// JSON is read by an agent. The text form is read by a person, and also by an agent that ran
+/// `hive doctor` without `--output json`, so it names the command too (OV170-410).
 pub(crate) fn next_line(user_root: &Path, korean: bool) -> String {
+    let agent = agent_line(user_root, korean);
     if crate::human_output::machine() {
-        agent_line(user_root, korean)
+        agent
     } else {
-        person_line(korean)
+        format!("{}\n{agent}", person_line(korean))
     }
 }
 

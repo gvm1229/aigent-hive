@@ -898,7 +898,13 @@ fn update_flow_with_projection_channel(
     // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
     // stops the new program from being installed; the saved hosts are read after it.
     let installed_owner = rescue.as_ref().unwrap_or(&owner);
-    write_prompt(output, context.language, installed_owner, &target)?;
+    write_prompt(
+        output,
+        context.language,
+        installed_owner,
+        &target,
+        !selection.confirmed,
+    )?;
     if !selection.confirmed {
         // Nobody waits while a person reads the question.
         context.turn.release();
@@ -1644,6 +1650,7 @@ fn write_prompt(
     language: Language,
     owner: &InstallOwner,
     target: &PackageVersion,
+    ask: bool,
 ) -> Result<(), String> {
     let command = match owner {
         InstallOwner::Npm { .. } => format!("npm install -g aigent-hive@{}", target.exact),
@@ -1659,7 +1666,7 @@ fn write_prompt(
     match language {
         Language::En => write!(
             output,
-            "Aigent Hive update available: {} -> {}\nInstall owner: {}\nExact operation: {}\nUser projection refresh: {}\nProceed? [y/N]: ",
+            "Aigent Hive update available: {} -> {}\nInstall owner: {}\nExact operation: {}\nUser projection refresh: {}",
             owner.package_version().exact,
             target.exact,
             owner.label(),
@@ -1668,7 +1675,7 @@ fn write_prompt(
         ),
         Language::Ko => write!(
             output,
-            "Aigent Hive 갱신 가능: {} -> {}\n설치 소유자: {}\n정확한 작업: {}\n사용자 투영 갱신: {}\n진행할까요? [y/N]: ",
+            "Aigent Hive 갱신 가능: {} -> {}\n설치 소유자: {}\n정확한 작업: {}\n사용자 투영 갱신: {}",
             owner.package_version().exact,
             target.exact,
             owner.label(),
@@ -1676,6 +1683,14 @@ fn write_prompt(
             projection_scope_message(Language::Ko),
         ),
     }
+    .and_then(|()| {
+        // A confirmed update asks nothing, so it shows no question (OV170-410).
+        match (ask, language) {
+            (false, _) => writeln!(output),
+            (true, Language::En) => write!(output, "\nProceed? [y/N]: "),
+            (true, Language::Ko) => write!(output, "\n진행할까요? [y/N]: "),
+        }
+    })
     .and_then(|()| output.flush())
     .map_err(|error| format!("cannot display the update confirmation: {error}"))
 }
@@ -2061,6 +2076,43 @@ unknown_future_field: 1
         assert!(String::from_utf8(output)
             .expect("output")
             .contains("no files were changed"));
+    }
+
+    /// OV170-410: `--confirm` answers before the update starts, so no question is shown.
+    #[test]
+    fn a_confirmed_update_shows_no_question() {
+        for language in [Language::En, Language::Ko] {
+            let current = package(1);
+            let target = stable_package();
+            let (root, binary) = fake_npm_install(&current);
+            let installer = FakeInstaller {
+                calls: RefCell::new(Vec::new()),
+                manifest: Some(root.path().join("package.json")),
+            };
+            let mut output = Vec::new();
+            update_flow_with_projection_channel(
+                &UpdateFlowContext {
+                    executable: &binary,
+                    user_root: Path::new(""),
+                    language,
+                    turn: &turn::Turn::none(),
+                },
+                &metadata(&target),
+                &installer,
+                &NoopProjectionRefresher,
+                UpdateSelection {
+                    channel: UpdateChannel::Stable,
+                    confirmed: true,
+                },
+                &mut Cursor::new(Vec::new()),
+                &mut output,
+                &mut output::CoreUpdate::default(),
+            )
+            .expect("installed");
+            let shown = String::from_utf8(output).expect("output");
+            assert!(!shown.contains("[y/N]"), "{shown}");
+            assert!(shown.contains(&target), "{shown}");
+        }
     }
 
     #[test]
