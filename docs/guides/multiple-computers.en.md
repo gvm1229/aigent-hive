@@ -227,7 +227,14 @@ The answer applies to every connected computer.
 
 - Hive recognizes clones of the same Git repository, also in folders with another place or name, and shares their knowledge. This starts after every computer has the updated Hive and synced once
 - When it is not certain, as with a fork, a copy, a repository with a new address or a folder without Git, Hive asks once whether it is the same project. Until the answer, the knowledge stays apart
+- When the address or the history of a shared folder changes, Hive stops sharing and asks once whether it is still the same project
 - The repository address is neither stored nor sent. Hive compares fingerprints only
+
+If two different projects were connected by mistake, run `hive knowledge cloud separate --target <project folder>` on the computer whose folder should leave. Hive shows first what goes where, and after your answer it makes a backup and separates them.
+
+- Knowledge recorded in this folder moves to the separate project
+- Knowledge recorded on other computers stays in their project
+- Knowledge whose origin is not known, or that both sides changed, stays in both
 
 ## Match the settings
 
