@@ -424,13 +424,17 @@ pub(super) fn open(
         }
         let name = job.key_name(provider, &cloud.target);
         let key = job.world.keys(connection.key_file).load(&name);
-        let Some(key) = key.map_err(|error| job.key_problem(error))? else {
+        let Some(key) = key.map_err(|error| job.key_problem(provider, error))? else {
             return Err(key_missing(job, provider));
         };
         let mut store = job
             .world
             .open(provider, &cloud.target, key, &connection.computer_id)
-            .map_err(|error| job.cloud_problem(provider, error))?;
+            .map_err(|error| match error {
+                // Nothing was sent yet, so this is about the form of the stored key.
+                CloudError::InvalidTarget | CloudError::Unauthorized => job.key_damaged(provider),
+                error => job.cloud_problem(provider, error),
+            })?;
         match store.probe().and_then(CloudProbe::ensure_supported) {
             Ok(probe) => return Ok((store, probe)),
             Err(CloudError::AddressNotAllowed) if !registered => {

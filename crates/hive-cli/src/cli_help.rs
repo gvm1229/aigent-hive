@@ -207,6 +207,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--operation",
     "--organization",
     "--page-id",
+    "--password-changed",
     "--period",
     "--pin",
     "--plan",

@@ -193,6 +193,14 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
             {
                 crate::discord::missing::after_setup(&options.root, &mut result);
             }
+            // OV170-422: files of the user that this setup saved before it changed a host.
+            if !options.dry_run && !options.show && mode != InteractionMode::NeedsInput {
+                crate::user_install::user_edits::attach_saved(
+                    &options.root,
+                    terminal.language,
+                    &mut result,
+                );
+            }
             // OV170-022: the tools section offers the consented Claude browser enforcement.
             if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
                 crate::user_setup::browser_report::report(&options.root, &mut result);
@@ -225,7 +233,7 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
     } else {
         result
     };
-    let code = crate::emit_action_result(&result);
+    let code = show(&result, terminal.language);
     // OV170-281: the user asked in setup for the knowledge of another computer.
     let applied = result.exit_code == 0 && result.code == "hive.user-setup-complete";
     let root = parse(arguments).ok().filter(|options| {
@@ -240,6 +248,12 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
         }
         _ => code,
     }
+}
+
+/// Print the result, and everything after it, in the language chosen in this setup.
+fn show(result: &crate::ActionResult, language: InterfaceLanguage) -> ExitCode {
+    crate::human_output::use_language(language);
+    crate::emit_action_result(result)
 }
 
 pub(super) fn execute_update<R: BufRead, W: Write>(
@@ -4877,5 +4891,17 @@ mod worker_limit_answer_tests {
         answers.as_object_mut().unwrap().remove("worker_limit");
         drop_unused_worker_count(&mut answers);
         assert!(answers.get("worker_limit").is_none());
+    }
+
+    /// OV170-412: before a first setup there is no saved language, so the command starts in
+    /// English. The summary and the lines after it follow the language chosen in the setup.
+    #[test]
+    fn the_result_of_a_first_setup_speaks_the_language_chosen_in_it() {
+        assert_eq!(crate::human_output::language(), InterfaceLanguage::En);
+        let _ = show(
+            &pending(InterfaceLanguage::Ko, "hive.setup-input-pending"),
+            InterfaceLanguage::Ko,
+        );
+        assert_eq!(crate::human_output::language(), InterfaceLanguage::Ko);
     }
 }

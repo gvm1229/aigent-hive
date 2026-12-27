@@ -574,6 +574,52 @@ fn project_knowledge_waits_for_its_folder_and_no_path_or_secret_leaves() {
         .any(|path| path.ends_with("/Wiki/design.md")));
 }
 
+/// OV170-412: a text that names a folder stays here as the user wrote it. Everything else about
+/// the file goes on: it is received, compared and sent again once the folder is out of it.
+#[test]
+fn a_text_that_names_a_folder_stays_here_unchanged() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let own = first.root.path().join("work").display().to_string();
+    first.write_page("mine", &format!("The code is in {own}."));
+    first.write_page("other", "On the Mac it is in /Users/someone/app.");
+    first.write_page("shared", "Settings live in ~/.hive.");
+    let fact = claim("user-root", 'f', "Projects live below D:/work/clients.");
+    first.write_claim(&fact);
+    let before = first.files();
+    let sent = first.sync(&mut cloud);
+    let mut withheld = sent.withheld.clone();
+    withheld.sort();
+    let mut expected = vec![
+        claim_path(&fact),
+        page_portable("mine"),
+        page_portable("other"),
+    ];
+    expected.sort();
+    assert_eq!(withheld, expected);
+    assert_eq!(first.files(), before);
+    let live = cloud.live();
+    assert!(live.contains_key(&page_portable("shared")));
+    assert!(expected.iter().all(|path| !live.contains_key(path)));
+
+    // A page both have: the new text stays here, the last shared one stays in the cloud.
+    second.sync(&mut cloud);
+    first.write_page("shared", "Settings live in C:/Users/someone/.hive.");
+    let sent = first.sync(&mut cloud);
+    assert!(sent.withheld.contains(&page_portable("shared")));
+    assert_eq!(sent.uploads, Vec::new());
+    assert!(cloud.live()[&page_portable("shared")].contains("~/.hive"));
+
+    // Without the folder it goes up and reaches the other computer.
+    first.write_page("shared", "Settings live in the home folder.");
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    assert_eq!(
+        second.files()[&page_portable("shared")],
+        first.files()[&page_portable("shared")]
+    );
+}
+
 #[test]
 fn a_claim_moved_to_another_collection_does_not_appear_twice() {
     let mut cloud = Cloud::default();

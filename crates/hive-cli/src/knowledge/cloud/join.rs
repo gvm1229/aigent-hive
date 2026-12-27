@@ -167,10 +167,7 @@ fn look(
             return Ok(found.then_some(CopyState::Unread));
         }
         CloudProvider::Supabase => {
-            if matches!(
-                project.status.as_deref(),
-                Some("INACTIVE" | "PAUSED" | "PAUSING")
-            ) {
+            if project.is_paused() {
                 return Ok(Some(CopyState::Paused));
             }
             let output = supabase_keys(job, &project.id)?;

@@ -1,7 +1,7 @@
 //! Deterministic activation; an uncertain native call is reconciled by its exact owned task.
 use super::super::{
     configuration, error, load, lock, now, platform, prepare_activation, preview, preview_bound,
-    require_autostart, require_desktop_inspection, serialize, task_request, usage_policy_disabled,
+    readiness, require_desktop_inspection, serialize, task_request, usage_policy_disabled,
     AdapterError, Configuration, MonitorState, PinnedTarget, CONFIG, STATE,
 };
 use super::{
@@ -19,11 +19,8 @@ pub(in crate::usage_monitor) fn enable(
     root: &PinnedTarget,
     approval: &str,
 ) -> Result<Value, AdapterError> {
-    require_autostart()?;
-    if usage_policy_disabled(root)? {
-        return Err(error(
-            "turn on the usage monitor and the background measurement in setup first",
-        ));
+    if let Some(refusal) = readiness::autostart(&super::super::os::autostart()) {
+        return Err(refusal.error());
     }
     run_with(
         root,
@@ -41,30 +38,48 @@ fn run_with(
     call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
     ready: impl Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
 ) -> Result<Value, AdapterError> {
-    if usage_policy_disabled(root)? {
-        return Err(error("monitor activation policy is disabled"));
+    if let Some(refusal) = readiness::installation(root)? {
+        return Err(refusal.error());
     }
-    // Any installed host counts: the monitor also watches the values Claude Code and
-    // Antigravity hand over, so it does not need Codex (OV170-232).
-    super::super::upgrade::require_matching_installation(root).map_err(|_| {
-        error("a Hive host installation of this version is required for monitor activation")
-    })?;
     let control = lock(root, "control.lock")?;
     let set_aside = super::set_aside_unreadable(root);
     let (mut store, saved) = Store::open(root)?;
+    if let Some(refusal) = readiness::earlier_activation(saved.as_ref(), approval) {
+        return Err(refusal.error());
+    }
     let mut record = match saved {
-        Some(record) if record.phase == Phase::Cancelled && record.approval == approval => return Err(error("this monitor activation consent was cancelled; request a fresh preview")),
-        Some(record) if record.approval==approval => record,
-        Some(record) if !matches!(record.phase, Phase::Complete | Phase::Cancelled) => return Err(error("another monitor activation is incomplete; resume its recorded preview or keep it disabled")),
+        Some(record) if record.phase == Phase::Cancelled && record.approval == approval => {
+            return Err(error(
+                "this monitor activation consent was cancelled; request a fresh preview",
+            ))
+        }
+        Some(record) if record.approval == approval => record,
         _ => {
-            if preview(root.requested_path())?["preview_digest"] != approval { return Err(error("monitor preview changed")); }
-            let binding=Binding::capture(root)?;
-            if binding.previous.enabled { return Err(error("monitor already enabled")); }
-            let mut nonce=[0_u8;16]; getrandom::fill(&mut nonce).map_err(|_|error("cannot identify monitor activation"))?;
-            let record=Record{schema_version:1,operation_id:hive_core::sha256_digest(&nonce)[7..].into(),approval:approval.into(),binding,
-                desired:configuration(root.requested_path())?,previous_config:root.read_optional(Path::new(CONFIG),65536)?,
-                phase:Phase::Prepared,started_at:now(),completed_at:None,state_before_digest:None,prepared_state:None};
-            store.save(&record)?;fault(Phase::Prepared)?;record
+            if preview(root.requested_path())?["preview_digest"] != approval {
+                return Err(error("monitor preview changed"));
+            }
+            let binding = Binding::capture(root)?;
+            if let Some(refusal) = readiness::selection(&binding) {
+                return Err(refusal.error());
+            }
+            let mut nonce = [0_u8; 16];
+            getrandom::fill(&mut nonce).map_err(|_| error("cannot identify monitor activation"))?;
+            let record = Record {
+                schema_version: 1,
+                operation_id: hive_core::sha256_digest(&nonce)[7..].into(),
+                approval: approval.into(),
+                binding,
+                desired: configuration(root.requested_path())?,
+                previous_config: root.read_optional(Path::new(CONFIG), 65536)?,
+                phase: Phase::Prepared,
+                started_at: now(),
+                completed_at: None,
+                state_before_digest: None,
+                prepared_state: None,
+            };
+            store.save(&record)?;
+            fault(Phase::Prepared)?;
+            record
         }
     };
     verify(root, &store, &record)?;
@@ -457,6 +472,18 @@ pub(in crate::usage_monitor) mod tests {
         )?;
         assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
         Ok(result)
+    }
+
+    /// An activation that saved the monitor as on and stopped before it was registered.
+    pub(in crate::usage_monitor) fn stop_before_registration(root: &PinnedTarget, approval: &str) {
+        STOP_AT.with(|point| point.set(Some(Phase::Configured)));
+        assert!(run_with(
+            root,
+            approval,
+            |a, b| Scheduler::default().call(a, b),
+            |_, _| panic!("the stopped activation was observed")
+        )
+        .is_err());
     }
 
     #[test]

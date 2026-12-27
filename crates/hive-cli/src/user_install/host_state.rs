@@ -1050,6 +1050,11 @@ pub(super) fn next_step(action: &str, message: &str, korean: bool) -> Option<Str
             "Move the folder or link in that place elsewhere, then run the same command again."
                 .to_owned(),
         )
+    } else if starts(super::user_edits::saved::UNSAVED) {
+        (
+            "이 파일을 연 프로그램을 닫거나, 이 계정에 파일을 읽을 권한을 주거나, 파일을 다른 폴더로 옮긴 뒤 같은 명령을 다시 실행하세요.".to_owned(),
+            "Close the program that has this file open, let this account read it, or move it to another folder. Then run the same command again.".to_owned(),
+        )
     } else if action == "UninstallHiveUser" && file_locked_or_busy(message) {
         (
             "Hive를 쓰는 앱을 모두 닫은 뒤 같은 명령을 다시 실행하세요.".to_owned(),

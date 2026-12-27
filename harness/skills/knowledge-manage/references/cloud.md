@@ -3,7 +3,8 @@
 Read only when the user wants the same Hive knowledge on several computers, a copy in a cloud
 database, to see, sync or end such a connection, to add or block one of the computers, or to settle
 knowledge that changed differently on two computers, or to use the Hive settings of one computer on
-another. It is optional: without it nothing changes.
+another. It is optional: without it nothing changes. A cloud never replaces the files on this
+computer: they stay the original and work offline, and new knowledge is saved in both.
 
 Services, in this order: `neon` (recommended), `mongodb` (MongoDB Atlas), `supabase`. Hive uses
 free plans only. When it reports a paid or unknown plan, show its text and stop; never look for a
@@ -22,6 +23,13 @@ way around it, and never pay, upgrade or add a payment method.
    - `hive.cloud-not-ready-yet`: wait a minute and run the same command again.
 3. `hive.cloud-connected` ends it. Running `connect` again after any interruption goes on where it
    stopped, so never start over or create a project by hand.
+4. A new Supabase project ends with one thing only the user can do: reset its database password on
+   the website page the message names. Show the whole message, never ask for the password, and run
+   the command with `--password-changed yes` only after the user said that it is done.
+
+`hive.cloud-npm-problem` is no sign-in problem: npm could not start the official program. Follow its
+text. `hive.cloud-credential-invalid` means that the key stored here is damaged: ask its question
+once, and never repeat `sync` before connecting again.
 
 `hive.cloud-update-unfinished` means that a Hive update still converts something: finish the update,
 then run the command again.
@@ -57,7 +65,9 @@ string between computers, and never offer to.
   it again. Only on the user's wish.
 - `hive knowledge cloud sync --output json` receives and sends now. Report `data.sent`,
   `data.received`, `data.backups`, `data.questions` and `data.notices`. An open question keeps both
-  versions safe. `hive.cloud-mass-delete-question` needs the user's answer.
+  versions safe. `hive.cloud-mass-delete-question` needs the user's answer. `data.withheld` names
+  files that hold a password or a folder of a computer and stay here. Tell the user, and change that
+  text only when the user asks.
 - `hive knowledge cloud status --output json` reads only this computer. `data.computers` lists every
   connected computer as of the last sync.
 - `hive knowledge cloud disconnect --output json` removes the key here. Knowledge and the cloud copy
