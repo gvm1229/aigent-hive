@@ -123,7 +123,7 @@ jobs:
 
   monitor:
     # A change of the usage monitor can break its check with the real systemd user session, which
-    # takes three minutes and needs `hive`. So it runs beside the fast checks, never inside them,
+    # takes three to four minutes and needs `hive`. So it runs beside the fast checks, never inside them,
     # and only for a pull request that changes the monitor or the check itself (OV170-430). The full
     # run has the same step in the Linux integration job.
     name: Usage monitor (Linux)

@@ -26,7 +26,7 @@
 
 ### 사용량 모니터 확인
 
-`Usage monitor (Linux)` 작업. `crates/hive-cli/src/usage_monitor*`나 `unix-monitor-ci.py`를 바꾼 PR에서만 실행. `hive`를 빌드하고 실제 systemd 사용자 세션으로 켜기·끄기·삭제 확인. 약 4–5분이라 빠른 검사와 나란히 실행. 전체 실행에서는 Linux 통합 작업이 같은 확인 담당.
+`Usage monitor (Linux)` 작업. `crates/hive-cli/src/usage_monitor*`나 `unix-monitor-ci.py`를 바꾼 PR에서만 실행. `hive`를 빌드하고 실제 systemd 사용자 세션으로 켜기·끄기·삭제 확인. 약 6분이라 빠른 검사와 나란히 실행. 전체 실행에서는 Linux 통합 작업이 같은 확인 담당.
 
 ### PR에서 전체 실행 요청
 
