@@ -1,5 +1,5 @@
 //! Finish only the exact retired image recorded by the Windows direct installer.
-use super::retired_images::{self, State};
+use super::retired_images::{self, Item, State, UNFINISHED};
 use super::{
     discover_direct, parse_package_version, sha256_digest, MAX_BINARY_BYTES, MAX_MANIFEST_BYTES,
 };
@@ -340,6 +340,16 @@ fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>
         .map(|item| item.path)
         .collect();
     report_swept(&removed);
+    open_record(root, prefix, executable, confirmation)
+}
+
+/// The replacement that the record in `root` describes, checked and ready to be finished.
+fn open_record(
+    root: Dir,
+    prefix: PathBuf,
+    executable: PathBuf,
+    confirmation: Option<&str>,
+) -> Result<Option<Pending>, String> {
     if peek(&root, Path::new(RECORD), LIMIT)?.is_none() {
         return Ok(None);
     }
@@ -576,6 +586,80 @@ fn finish_loaded(pending: Option<Pending>, wait: bool) -> Result<Option<Value>, 
     pending.verify()?;
     remove(&pending.root, Path::new(RECORD), &pending.bytes)?;
     Ok(Some(pending.view("complete")))
+}
+
+/// Whether the installer is done with the replacement of `record`: the program and its receipt are
+/// in place and no receipt waits. Until then the record belongs to that installer or, when it was
+/// cut off, to the next `hive update`.
+fn is_published(root: &Dir, record: &Record) -> bool {
+    let waits = !matches!(
+        peek(root, Path::new(INSTALL_PENDING), MAX_MANIFEST_BYTES),
+        Ok(None)
+    );
+    !waits
+        && matches!(read(root, Path::new(RECEIPT), MAX_MANIFEST_BYTES), Ok(Some(receipt))
+            if matches_receipt(&receipt, &record.after_package_version, &record.after_sha256).is_ok())
+}
+
+/// The last replacement of the install at `prefix`, for a command that is not an update. An `npx`
+/// rescue cannot always remove the old program, and nothing but `hive update` looked for it again
+/// (OV170-421). With `apply`, a published replacement is finished like an update finishes it. One
+/// that is not published, or whose old program still runs, keeps every file. The caller holds the
+/// lock that updates take.
+pub(crate) fn settle_at(prefix: &Path, apply: bool) -> Vec<Item> {
+    let Ok(prefix) = prefix.canonicalize() else {
+        return Vec::new();
+    };
+    let Ok(root) = crate::user_install::open_user_root_for_setup(&prefix) else {
+        return Vec::new();
+    };
+    let mut entry = Item {
+        path: PathBuf::from(RECORD),
+        bytes: 0,
+        state: State::Kept(UNFINISHED),
+    };
+    let bytes = match peek(&root, Path::new(RECORD), LIMIT) {
+        Ok(None) => return Vec::new(),
+        Ok(Some(bytes)) => bytes,
+        Err(_) => return vec![entry],
+    };
+    entry.bytes = bytes.len() as u64;
+    let Ok(record) = decode(&bytes) else {
+        return vec![entry];
+    };
+    let mut items = retired_images::images_of(&root, &record);
+    let ours = is_published(&root, &record);
+    // Asked before any program is read, so waiting for a running one costs nothing.
+    if ours && items.iter().any(|item| item.state != State::Removable) {
+        items.retain(|item| item.state != State::Removable);
+        return items;
+    }
+    items.push(entry);
+    let state = if !ours
+        || !prefix_matches(&root, &prefix, &record.prefix_identity)
+        || authenticate_snapshot(&root, &record).is_err()
+    {
+        State::Kept(UNFINISHED)
+    } else if !apply {
+        State::Removable
+    } else {
+        // The digest binds this to the record checked above: an installer that started since then
+        // wrote another one, which is not touched.
+        let program = prefix.join("bin/hive.exe");
+        let finished = open_record(root, prefix, program, Some(&sha256_digest(&bytes)))
+            .and_then(|pending| finish_loaded(pending, false));
+        match finished {
+            // Another command was faster.
+            Ok(None) => return Vec::new(),
+            Ok(Some(view)) if view["state"] == "complete" => State::Removed,
+            Ok(Some(_)) => State::Running,
+            Err(_) => State::Kept(UNFINISHED),
+        }
+    };
+    for item in &mut items {
+        item.state = state;
+    }
+    items
 }
 
 fn image_in_use(error: &io::Error) -> bool {
@@ -1010,6 +1094,158 @@ mod tests {
             b"foreign content"
         );
         assert_eq!(fs::read(temp.path().join(RECORD)).unwrap(), before);
+    }
+
+    fn roots(prefix: &Path) -> crate::cleanup::Roots {
+        crate::cleanup::Roots {
+            hive: Vec::new(),
+            prefix: Some(prefix.to_path_buf()),
+            temp: None,
+        }
+    }
+
+    fn sweep_now(prefix: &Path, apply: bool) -> crate::cleanup::Report {
+        crate::cleanup::run(&roots(prefix), std::time::SystemTime::now(), apply, 100)
+    }
+
+    /// OV170-421: what an `npx` rescue leaves. The record alone, or with the old program when a
+    /// command ran from it. The next ordinary command removes both, also a cut-off removal.
+    #[test]
+    fn an_ordinary_command_finishes_a_published_replacement() {
+        for left in ["record", "program", "claimed program"] {
+            let (temp, executable, record) = fixture();
+            let backup = temp.path().join("bin").join(&record.backup_name);
+            match left {
+                "record" => fs::remove_file(&backup).unwrap(),
+                "program" => {}
+                _ => fs::rename(&backup, claim_of(&temp, &record.backup_name)).unwrap(),
+            }
+            let shown = sweep_now(temp.path(), false);
+            assert!(!shown.candidates.is_empty(), "{left}");
+            assert!(shown.pending.is_empty(), "{left}: {:?}", shown.pending);
+            assert!(
+                temp.path().join(RECORD).exists(),
+                "a preview changes nothing"
+            );
+
+            let swept = sweep_now(temp.path(), true);
+            assert_eq!(swept.removed.len(), shown.candidates.len(), "{left}");
+            assert!(!temp.path().join(RECORD).exists(), "{left}");
+            let mut names = fs::read_dir(temp.path().join("bin"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect::<Vec<_>>();
+            names.sort();
+            assert_eq!(names, ["hive.exe", "neighbor.txt"], "{left}");
+            assert_eq!(fs::read(&executable).unwrap(), b"new image");
+            assert!(sweep_now(temp.path(), true).removed.is_empty(), "{left}");
+        }
+    }
+
+    /// OV170-421: an installer between its steps, one that was cut off, an update that runs and
+    /// files that are not what the record says keep every file.
+    #[test]
+    fn an_ordinary_command_leaves_an_unfinished_replacement_alone() {
+        for case in [
+            "before the swap",
+            "before the receipt",
+            "receipt still waits",
+            "running update",
+            "changed program",
+            "changed old program",
+            "another prefix",
+            "broken record",
+        ] {
+            let (temp, executable, mut record) = fixture();
+            let share = temp.path().join("share/aigent-hive");
+            let backup = temp.path().join("bin").join(&record.backup_name);
+            let old = receipt(&record.before_package_version, &record.before_sha256);
+            let new = receipt(&record.after_package_version, &record.after_sha256);
+            let mut lock = None;
+            match case {
+                "before the swap" => {
+                    fs::rename(&backup, &executable).unwrap();
+                    fs::write(temp.path().join(RECEIPT), old).unwrap();
+                    fs::write(temp.path().join(INSTALL_PENDING), new).unwrap();
+                }
+                "before the receipt" => {
+                    fs::write(temp.path().join(RECEIPT), old).unwrap();
+                    fs::write(temp.path().join(INSTALL_PENDING), new).unwrap();
+                }
+                "receipt still waits" => fs::write(temp.path().join(INSTALL_PENDING), new).unwrap(),
+                "running update" => {
+                    let file = fs::File::create(share.join(".aigent-hive-update.lock")).unwrap();
+                    file.lock().unwrap();
+                    lock = Some(file);
+                }
+                "changed program" => fs::write(&executable, b"changed").unwrap(),
+                "changed old program" => fs::write(&backup, b"changed").unwrap(),
+                "another prefix" => {
+                    record.prefix_identity = sha256_digest(b"another prefix");
+                    let bytes = serde_json::to_vec(&record).unwrap();
+                    fs::write(temp.path().join(RECORD), bytes).unwrap();
+                }
+                _ => fs::write(temp.path().join(RECORD), b"{broken").unwrap(),
+            }
+            let files = || {
+                ["bin", "share/aigent-hive"]
+                    .into_iter()
+                    .flat_map(|folder| fs::read_dir(temp.path().join(folder)).unwrap())
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|path| path.extension().is_none_or(|end| end != "lock"))
+                    .map(|path| (path.clone(), fs::read(&path).unwrap()))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let before = files();
+            let report = sweep_now(temp.path(), true);
+            assert!(report.removed.is_empty(), "{case}: {:?}", report.removed);
+            assert!(!report.pending.is_empty(), "{case}");
+            assert_eq!(files(), before, "{case}");
+            drop(lock);
+        }
+    }
+
+    /// OV170-421: an old program that still runs stays with its record and is listed; the next
+    /// command after it ended removes both. A program that runs cannot be opened for writing.
+    #[test]
+    fn an_old_program_in_use_stays_with_its_record() {
+        let (temp, _, record) = fixture();
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        #[cfg(windows)]
+        let holder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&backup)
+                .unwrap()
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&backup, fs::Permissions::from_mode(0o444)).unwrap();
+            if fs::OpenOptions::new().write(true).open(&backup).is_ok() {
+                eprintln!("skipped: this account (root) writes a file without permission");
+                return;
+            }
+        }
+        for apply in [true, false] {
+            let report = sweep_now(temp.path(), apply);
+            assert!(report.removed.is_empty() && report.candidates.is_empty());
+            assert_eq!(report.pending.len(), 1, "{:?}", report.pending);
+            assert_eq!(report.pending[0]["running"], true);
+            assert_eq!(report.pending[0]["bytes"], 9);
+        }
+        assert!(backup.exists() && temp.path().join(RECORD).exists());
+        #[cfg(windows)]
+        drop(holder);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&backup, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(sweep_now(temp.path(), true).removed.len(), 2);
+        assert!(!backup.exists() && !temp.path().join(RECORD).exists());
     }
 
     /// The set-aside record of `fixture` and its image, as an update leaves them.

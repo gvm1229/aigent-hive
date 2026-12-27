@@ -629,7 +629,9 @@ impl CleanupTarget {
 const MONITOR_LOCK: &str = ".hive/runtime/usage-monitor/control.lock";
 /// Held for as long as a `hive update` of this install runs (`update_activation::turn`).
 const UPDATE_TURN: &str = "share/aigent-hive/.aigent-hive-update.lock";
-const REPLACEMENT_PENDING: &str = "share/aigent-hive/replacement-pending.json";
+/// The record of a direct-install replacement. A command after a published replacement removes the
+/// old program and then this record; an unpublished one is left to `hive update` (OV170-421).
+pub const REPLACEMENT_PENDING: &str = "share/aigent-hive/replacement-pending.json";
 /// Records of retired direct-install images. The images are removed as soon as no program runs
 /// from them, whatever their age, and before their records; the cleanup also finds the images
 /// 0.17.0-test.15 to test.37 left in `bin/.hive-user-claim-*` (`update_activation::retired_images`).
@@ -793,6 +795,15 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
     // the user chose in setup (OV170-109) is kept the same way; it can sit outside the user
     // root, so it has no fixed entry here and no cleanup target ever names it.
     target(Base::HiveRoot, "hive-backups", "", Keep, "Hive backup copy"),
+    // Before the retired images: once this record is gone, nothing holds the other copies back.
+    target(
+        Base::InstallPrefix,
+        REPLACEMENT_PENDING,
+        "",
+        StaleUnlocked,
+        "retired program image",
+    )
+    .locked_by(UPDATE_TURN),
     target(
         Base::InstallPrefix,
         REPLACEMENT_RETIRED,
