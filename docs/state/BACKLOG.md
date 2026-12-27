@@ -12,6 +12,7 @@
 | --- | --- | --- | --- | --- |
 | 자율 루프: 한 호스트의 낮은 사용량이 다른 호스트의 루프까지 멈추는 계산 수정([근거](../research/overhaul/OV170-045.md)) | 결함 | 시작 가능 | OV170-167 종료 | 2026-12-23 |
 | 자율 루프: 사용량 값이 오래되어 하한을 적용하지 못할 때 안내([근거](../research/overhaul/OV170-045.md)) | 결함 | 시작 가능 | OV170-240 실제 확인 종료 | 2026-12-23 |
+| Claude 샌드박스 안에서 `hive knowledge retrieve`와 `hive roster models`가 잠금 파일을 쓰지 못해 실패. 뒤의 명령은 원인과 다른 `hive.roster-unsupported` 표시([근거](../research/overhaul/0.17.0-person-checks-results-3.md#따로-본-문제)) | 결함 | 조사 필요 | 0.17.0 정식판 게시. 0.17.1 계획의 후보 | 2026-12-27 |
 | 자율 루프: 취소 확인증이 거부되어도 정지는 진행([근거](../research/overhaul/OV170-045.md)) | 결함 | 시작 가능 | `hive loop stop`의 다음 변경 | 2026-12-23 |
 | `sync-upstream`: 이름이 특이한 라이선스 파일도 포함([근거](../research/overhaul/OV170-045.md)) | 결함 | 시작 가능 | `LICENSE`·`NOTICE`·`COPYING` 밖 이름의 원본 추가 | 2026-12-23 |
 | 새 버전이 쓴 `user-setup.yml`의 모르는 칸을 오류 없이 읽기 전용으로 보존([근거](../research/overhaul/OV170-090.md)) | 결함 | 시작 가능 | 그 파일에 새 칸을 추가하는 PR | 2026-12-23 |
