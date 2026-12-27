@@ -12,6 +12,7 @@ use super::{
     check_owner, create_file, names, open_or_create_directory, read_json, refused, render, result,
     start::existing_record, Action, Arguments, Checkout, Record,
 };
+use crate::bilingual::either;
 use crate::session::SessionResult;
 use cap_std::fs::Dir;
 use hive_core::review_permit::{
@@ -29,6 +30,7 @@ const STARTED: &str = ".started.json";
 /// Permits `status` lists, newest first.
 const SHOWN: usize = 20;
 const ASK_USER: &str = "start no tier 1 reviewer. Ask the user to approve the one pre-stable review of this version; after their own answer the commanding session records a new permit with `hive session slot permit`";
+const ASK_USER_KO: &str = "1등급 검토자를 시작하지 않기. 이 버전의 정식판 직전 검토 1회를 승인할지 사용자에게 묻기. 사용자가 직접 답한 뒤에만 지휘 세션이 `hive session slot permit` 명령으로 새 허가를 기록하기";
 
 fn folder(root: &Dir) -> Result<Option<Dir>, PermitProblem> {
     match root.symlink_metadata(PERMIT_FOLDER) {
@@ -156,9 +158,18 @@ pub(super) fn refusal(problem: &PermitProblem, korean: bool) -> String {
     }
 }
 
-/// The same refusal as a command's answer, in both languages.
-pub(super) fn refused_answer(action: Action, problem: &PermitProblem) -> SessionResult {
-    let mut answer = refused(action, problem.code(), problem.say(false), ASK_USER);
+/// The same refusal as a command's answer; its data has both languages.
+pub(super) fn refused_answer(
+    action: Action,
+    problem: &PermitProblem,
+    korean: bool,
+) -> SessionResult {
+    let mut answer = refused(
+        action,
+        problem.code(),
+        problem.say(korean),
+        either(korean, ASK_USER_KO, ASK_USER),
+    );
     answer.data = Some(json!({
         "changed": false,
         "started": false,
@@ -263,8 +274,10 @@ fn from_worker(record: &Record<'_>, arguments: &Arguments) -> Result<bool, Strin
 }
 
 /// `permit`: record one approval. Only the commanding session of the current generation may.
+#[allow(clippy::too_many_lines)]
 pub(super) fn grant(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
     let action = Action::Permit;
+    let korean = arguments.korean();
     let generation = match check_owner(record, action, arguments)? {
         Ok(generation) => generation,
         Err(refusal) => return Ok(refusal),
@@ -272,28 +285,41 @@ pub(super) fn grant(record: &Record<'_>, arguments: &Arguments) -> Result<Sessio
     let process_id = arguments.process_id.unwrap_or_default();
     let owner = record.current()?.and_then(|current| current.owner);
     if owner.is_none_or(|owner| owner.process_id != process_id) || from_worker(record, arguments)? {
-        return Ok(refused_answer(action, &PermitProblem::NotOwner));
+        return Ok(refused_answer(action, &PermitProblem::NotOwner, korean));
     }
     let purpose = arguments.purpose.as_deref().unwrap_or_default();
     if purpose != PRE_STABLE_REVIEW {
         return Ok(refused_answer(
             action,
             &PermitProblem::Purpose(purpose.to_owned()),
+            korean,
         ));
     }
     if let Some(open) = listed(record.root, generation, record.now)
         .iter()
         .find(|permit| permit["state"] == "open")
     {
+        let version = open["product_version"].as_str();
+        let until = crate::discord::utc_time(open["expires_at_unix_seconds"].as_u64().unwrap_or(0));
         return Ok(refused(
             action,
             "hive.review-permit-open",
-            format!(
-                "a permit for {} is still open until {}",
-                open["product_version"].as_str().unwrap_or("a review"),
-                crate::discord::utc_time(open["expires_at_unix_seconds"].as_u64().unwrap_or(0))
+            either(
+                korean,
+                format!(
+                    "{} 검토 허가가 아직 열려 있음. 기한: {until}",
+                    version.unwrap_or("다른")
+                ),
+                format!(
+                    "a permit for {} is still open until {until}",
+                    version.unwrap_or("a review")
+                ),
             ),
-            "start the review with the open permit; without its token, wait until it expires",
+            either(
+                korean,
+                "열려 있는 허가로 검토를 시작하기. 허가 번호를 모르면 기한이 지날 때까지 기다리기",
+                "start the review with the open permit; without its token, wait until it expires",
+            ),
         ));
     }
     let token = render_token(&super::nonce()?);
@@ -321,19 +347,30 @@ pub(super) fn grant(record: &Record<'_>, arguments: &Arguments) -> Result<Sessio
     let folder = open_or_create_directory(record.root, PERMIT_FOLDER)?;
     let name = format!("{id}.json");
     create_file(&folder, &name, &render(&permit)?)?;
+    let (version, until) = (
+        &permit.product_version,
+        crate::discord::utc_time(permit.expires_at_unix_seconds),
+    );
     Ok(result(
         action,
         "hive.review-permit-recorded",
-        format!(
-            "one tier 1 pre-stable review of {} may start until {}",
-            permit.product_version,
-            crate::discord::utc_time(permit.expires_at_unix_seconds)
+        either(
+            korean,
+            format!("{version} 정식판 직전의 1등급 검토를 1회 시작할 수 있음. 기한: {until}"),
+            format!("one tier 1 pre-stable review of {version} may start until {until}"),
         ),
         vec![format!(
             "{}/{PERMIT_FOLDER}/{name}",
             record.checkout.ledger()
         )],
-        Some("Claude Code: put `brief_line` on its own line in the reviewer's brief and name the tier 1 model. Codex and Antigravity: claim the reviewer's slot with --review-permit and --product-version first".to_owned()),
+        Some(
+            either(
+                korean,
+                "Claude Code: 검토자에게 주는 작업 안내에 `brief_line`을 한 줄로 따로 넣고 1등급 모델을 지정하기. Codex와 Antigravity: 먼저 --review-permit과 --product-version으로 검토자의 자리를 예약하기",
+                "Claude Code: put `brief_line` on its own line in the reviewer's brief and name the tier 1 model. Codex and Antigravity: claim the reviewer's slot with --review-permit and --product-version first",
+            )
+            .to_owned(),
+        ),
         json!({
             "id": permit.id,
             "review_permit": presented.token,

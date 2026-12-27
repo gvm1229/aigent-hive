@@ -347,7 +347,7 @@ fn task_done(record: &Record<'_>, task_id: &str) -> Result<Option<String>, Strin
 fn disk_stop(record: &Record<'_>, user_root: Option<&Path>) -> Option<String> {
     let mut paths = vec![record.checkout.target.as_path()];
     paths.extend(user_root);
-    crate::disk_space::automatic_check(&paths)
+    crate::disk_space::automatic_check(&paths, || false)
         .err()
         .map(|(code, reason)| format!("{code}: {reason}"))
 }

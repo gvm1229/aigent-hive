@@ -13,9 +13,11 @@ use super::{
     acquire_named_lock, emit, open_or_create_directory, parse_host, parse_session_id,
     process_liveness, Evidence, Liveness, Lock, SessionResult,
 };
+use crate::bilingual::{self, either};
 use crate::usage_control::{
-    authorize_automatic_dispatch, automatic_bundle, refusal_parts, reset_time, speaks_korean,
-    warn_unsaved, AutomaticKind, AutomaticRequest, STRUCTURAL_EXCEPTION, USER_GO_AHEAD,
+    authorize_automatic_dispatch, automatic_bundle, blocked_words, refusal_parts, reset_time,
+    speaks_korean, warn_unsaved, AutomaticKind, AutomaticRequest, STRUCTURAL_EXCEPTION,
+    USER_GO_AHEAD,
 };
 use crate::usage_monitor::session_choice::{self, ModelLimit, PacedLimit};
 use crate::usage_tools::reading::Limit;
@@ -142,6 +144,13 @@ struct Arguments {
     worker_ended: bool,
 }
 
+impl Arguments {
+    /// Whether the answer is in Korean, the user's saved language (OV170-385).
+    fn korean(&self) -> bool {
+        speaks_korean(self.user_root.as_deref())
+    }
+}
+
 pub(super) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty()
         || arguments
@@ -151,24 +160,43 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         print!("{USAGE}");
         return ExitCode::from(if arguments.is_empty() { 2 } else { 0 });
     }
-    let action = parse_action(arguments.first().map(String::as_str));
-    let named = action.as_ref().ok().copied();
-    let result = match action
-        .and_then(|action| parse(action, &arguments[1..]).map(|parsed| (action, parsed)))
-    {
-        Ok((action, parsed)) => execute(action, &parsed, now()).unwrap_or_else(|message| {
-            failure(action, "hive.slot-record-blocked", "conflict", 3, message)
-        }),
-        Err(message) => failure(
-            named.unwrap_or(Action::Status),
-            "hive.invalid-input",
-            "error",
-            2,
-            message,
-        ),
-    };
+    let result = answer(arguments, now());
     emit(&result);
     ExitCode::from(result.exit_code)
+}
+
+fn answer(arguments: &[String], now: u64) -> SessionResult {
+    let action = parse_action(arguments.first().map(String::as_str));
+    let named = action.as_ref().ok().copied();
+    match action.and_then(|action| parse(action, &arguments[1..]).map(|parsed| (action, parsed))) {
+        Ok((action, parsed)) => execute(action, &parsed, now).unwrap_or_else(|message| {
+            let korean = parsed.korean();
+            let message = if korean {
+                format!("작업자 자리 기록을 처리하지 못함. 원인(영문 원문): {message}")
+            } else {
+                message
+            };
+            failure(
+                action,
+                "hive.slot-record-blocked",
+                "conflict",
+                3,
+                message,
+                korean,
+            )
+        }),
+        Err(message) => {
+            let korean = bilingual::asks_korean(arguments);
+            failure(
+                named.unwrap_or(Action::Status),
+                "hive.invalid-input",
+                "error",
+                2,
+                bilingual::error(message, korean),
+                korean,
+            )
+        }
+    }
 }
 
 pub(super) fn now() -> u64 {
@@ -781,6 +809,8 @@ pub(super) struct RecordProblem {
     pub(super) kind: RecordProblemKind,
     pub(super) reason: String,
     pub(super) next: String,
+    /// The same two texts in Korean.
+    korean: (String, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -792,11 +822,12 @@ pub(super) enum RecordProblemKind {
 }
 
 impl RecordProblem {
-    fn unavailable(reason: String, next: String) -> Self {
+    fn unavailable(reason: String, next: String, korean: (String, String)) -> Self {
         Self {
             kind: RecordProblemKind::Unavailable,
             reason,
             next,
+            korean,
         }
     }
 }
@@ -830,12 +861,20 @@ pub(super) fn open_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
         RecordProblem::unavailable(
             format!("the slot record's folder could not be checked safely: {error}"),
             "run the command again on the repository's real folder path, with no linked folder in it".to_owned(),
+            (
+                format!("자리 기록 폴더가 안전한지 확인하지 못함: {error}"),
+                "링크된 폴더가 끼지 않은 저장소의 실제 경로로 명령을 다시 실행하기".to_owned(),
+            ),
         )
     })?;
     let root = Dir::open_ambient_dir(&checkout.main, ambient_authority()).map_err(|error| {
         RecordProblem::unavailable(
             format!("the main checkout {main} could not be opened: {error}"),
             "check that the main checkout folder exists and can be read, then run the command again".to_owned(),
+            (
+                format!("주 저장소 폴더를 열지 못함({main}): {error}"),
+                "주 저장소 폴더가 있고 읽을 수 있는지 확인한 뒤 명령을 다시 실행하기".to_owned(),
+            ),
         )
     })?;
     match root.symlink_metadata(".hive") {
@@ -848,6 +887,10 @@ pub(super) fn open_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
                 format!(
                     "set the repository up as a Hive project with `hive setup --scope project --target {main}`, or work as a single agent without workers"
                 ),
+                (
+                    format!("Hive 프로젝트가 아닌 폴더: {main}. 함께 쓰는 자리 기록은 .hive 폴더에 두는데 이 폴더에는 없음"),
+                    format!("`hive setup --scope project --target {main}` 명령으로 Hive 프로젝트로 설정하거나, 작업자 없이 혼자 작업하기"),
+                ),
             ))
         }
     }
@@ -855,6 +898,10 @@ pub(super) fn open_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
         RecordProblem::unavailable(
             format!("the slot record folder {SLOT_LEDGER_DIRECTORY} could not be opened: {error}"),
             format!("make sure {SLOT_LEDGER_DIRECTORY} in {main} is an ordinary folder you can write to, then run the command again"),
+            (
+                format!("자리 기록 폴더({SLOT_LEDGER_DIRECTORY})를 열지 못함: {error}"),
+                format!("자리 기록 폴더({main}의 {SLOT_LEDGER_DIRECTORY})가 쓸 수 있는 일반 폴더인지 확인한 뒤 명령을 다시 실행하기"),
+            ),
         )
     };
     let hive = root
@@ -873,6 +920,10 @@ fn open_source_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
             ),
             format!(
                 "make sure .agents/work in {main} is an ordinary folder you can write to (not a link or a file), then run the command again"
+            ),
+            (
+                format!("Hive 소스 저장소의 자리 기록 폴더({SOURCE_LEDGER_DIRECTORY})를 열지 못함: {error}"),
+                format!("{main}의 .agents/work가 링크나 파일이 아닌, 쓸 수 있는 일반 폴더인지 확인한 뒤 명령을 다시 실행하기"),
             ),
         )
     };
@@ -903,6 +954,10 @@ pub(super) fn lock(record: &Dir) -> Result<Lock<'_>, RecordProblem> {
             "another Hive command kept the slot record locked for 10 seconds, so nothing changed: {last}"
         ),
         next: "wait a moment and run the command again; if it keeps happening, look for a stuck `hive session slot` or `hive overclock` command and end it".to_owned(),
+        korean: (
+            format!("다른 Hive 명령이 자리 기록을 10초 동안 잠가 두어 아무것도 바꾸지 않음: {last}"),
+            "잠시 뒤 명령을 다시 실행하기. 계속되면 멈춰 있는 `hive session slot`이나 `hive overclock` 명령을 찾아 끝내기".to_owned(),
+        ),
     })
 }
 
@@ -1240,12 +1295,13 @@ fn refused(action: Action, code: &'static str, message: String, next: &str) -> S
 }
 
 /// A record that cannot be used: its own code, the reason and the next step (OV170-235).
-fn record_refusal(action: Action, problem: RecordProblem) -> SessionResult {
+fn record_refusal(action: Action, problem: RecordProblem, korean: bool) -> SessionResult {
     let code = match problem.kind {
         RecordProblemKind::Unavailable => "hive.slot-record-unavailable",
         RecordProblemKind::Locked => "hive.slot-record-locked",
     };
-    refused(action, code, problem.reason, &problem.next)
+    let (reason, next) = either(korean, problem.korean, (problem.reason, problem.next));
+    refused(action, code, reason, &next)
 }
 
 fn failure(
@@ -1254,6 +1310,7 @@ fn failure(
     status: &'static str,
     exit_code: u8,
     message: String,
+    korean: bool,
 ) -> SessionResult {
     SessionResult {
         schema_version: 1,
@@ -1265,17 +1322,32 @@ fn failure(
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "start no worker; nothing changed. Fix the problem the message names (a damaged record file, a missing folder or a wrong option), then check `hive session slot status`"
-                .to_owned(),
+            either(
+                korean,
+                "작업자를 시작하지 않기. 바뀐 것은 없음. 위에 나온 문제(손상된 기록 파일, 없는 폴더, 잘못된 옵션)를 고친 뒤 `hive session slot status` 명령으로 확인하기",
+                "start no worker; nothing changed. Fix the problem the message names (a damaged record file, a missing folder or a wrong option), then check `hive session slot status`",
+            )
+            .to_owned(),
         ),
         data: None,
     }
 }
 
-const SINGLE_AGENT: &str =
-    "work as a single agent and start no worker; take over only after the host session list shows the owner ended, or the user moved command here and the owner confirmed it stopped commanding";
-const STOP_WORKER: &str =
-    "stop without editing and report: this reservation belongs to an older generation or was released";
+fn single_agent(korean: bool) -> &'static str {
+    either(
+        korean,
+        "작업자를 시작하지 말고 혼자 작업하기. 지휘는 이전 지휘 세션이 끝난 것을 AI 도구의 세션 목록에서 확인했거나, 사용자가 지휘를 이 세션으로 옮기고 이전 세션도 지휘를 멈췄다고 확인한 뒤에만 넘겨받기",
+        "work as a single agent and start no worker; take over only after the host session list shows the owner ended, or the user moved command here and the owner confirmed it stopped commanding",
+    )
+}
+
+fn stop_worker(korean: bool) -> &'static str {
+    either(
+        korean,
+        "수정하지 말고 멈춘 뒤 보고하기. 이 예약은 지난 지휘 세대의 것이거나 이미 반환됨",
+        "stop without editing and report: this reservation belongs to an older generation or was released",
+    )
+}
 
 // ---- Commands ----
 
@@ -1303,11 +1375,11 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
     let checkout = resolve_checkout(&arguments.target)?;
     let root = match open_record(&checkout) {
         Ok(root) => root,
-        Err(problem) => return Ok(record_refusal(action, problem)),
+        Err(problem) => return Ok(record_refusal(action, problem, arguments.korean())),
     };
     let _lock = match lock(&root) {
         Ok(lock) => lock,
-        Err(problem) => return Ok(record_refusal(action, problem)),
+        Err(problem) => return Ok(record_refusal(action, problem, arguments.korean())),
     };
     let record = Record::open(&checkout, &root, now)?;
     let mut answer = act(&record, action, arguments)?;
@@ -1397,7 +1469,9 @@ fn slot_json(entry: &SlotEntry, current: u32, now: u64, contexts: Option<&Dir>) 
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let korean = arguments.korean();
     let current = record.current()?;
     let (generation, generation_state, owner) = match &current {
         None => (0, "none", Value::Null),
@@ -1445,15 +1519,27 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         "done_trimmed_records": record.trimmed()?.len(),
         "unticketed_starts": unticketed,
     });
-    let mut message = format!(
-        "generation {generation} ({generation_state}); {} of {capacity} slots held",
-        data["occupied"]
-    );
+    let occupied = &data["occupied"];
+    let mut message = if korean {
+        let state = match generation_state {
+            "none" => "지휘 세션 없음",
+            "owned" => "지휘 중",
+            "initializing" => "시작하는 중",
+            _ => "시작하다 중단됨",
+        };
+        format!("지휘 {generation}세대({state}). 자리 {capacity}개 중 {occupied}개 사용 중")
+    } else {
+        format!("generation {generation} ({generation_state}); {occupied} of {capacity} slots held")
+    };
     // Only a record that ever held a permit shows them (OV170-343).
     let permits = permit::listed(record.root, generation, record.now);
     if !permits.is_empty() {
         if permits.iter().any(|permit| permit["state"] == "open") {
-            message.push_str("; one tier 1 review permit is open");
+            message.push_str(either(
+                korean,
+                ". 아직 쓰지 않은 1등급 검토 허가 1건 있음",
+                "; one tier 1 review permit is open",
+            ));
         }
         data["review_permits"] = json!(permits);
     }
@@ -1471,12 +1557,16 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
             "late_notice": if late { "ignore" } else { "check" },
         });
         if outcome == Some(Outcome::NeverStarted.as_str()) {
-            message = format!(
-                "task {task_id} was returned without running; it can be claimed again without --retry"
+            message = either(
+                korean,
+                format!("{task_id} 작업은 실행하지 않은 채 반환됨. --retry 없이 다시 예약할 수 있음"),
+                format!("task {task_id} was returned without running; it can be claimed again without --retry"),
             );
         } else if late {
-            message = format!(
-                "task {task_id} already finished; ignore any late notice for it without another tool call"
+            message = either(
+                korean,
+                format!("{task_id} 작업은 이미 끝남. 늦게 온 알림은 도구를 더 호출하지 말고 무시하기"),
+                format!("task {task_id} already finished; ignore any late notice for it without another tool call"),
             );
         }
     }
@@ -1496,6 +1586,7 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
     let session_id = arguments.session_id.as_deref().unwrap_or_default();
     let process_id = arguments.process_id.unwrap_or_default();
     let seen = arguments.generation.unwrap_or_default();
+    let korean = arguments.korean();
     // Read before anything changes, so an unreadable setting leaves the record as it was.
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let current = record.current()?;
@@ -1504,10 +1595,12 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
         return Ok(refused(
             Action::Takeover,
             "hive.slot-generation-changed",
-            format!(
-                "the record is at generation {latest}, not {seen}; another session took over first"
+            either(
+                korean,
+                format!("지금은 {seen}세대가 아닌 {latest}세대. 다른 세션이 먼저 지휘를 넘겨받음"),
+                format!("the record is at generation {latest}, not {seen}; another session took over first"),
             ),
-            SINGLE_AGENT,
+            single_agent(korean),
         ));
     }
     let mut abandoned = Vec::new();
@@ -1519,10 +1612,12 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
                     return Ok(refused(
                         Action::Takeover,
                         "hive.slot-generation-initializing",
-                        format!(
-                            "generation {latest} is being started by another session; it is not complete yet"
+                        either(
+                            korean,
+                            format!("다른 세션이 {latest}세대를 시작하는 중이며 아직 끝나지 않음"),
+                            format!("generation {latest} is being started by another session; it is not complete yet"),
                         ),
-                        SINGLE_AGENT,
+                        single_agent(korean),
                     ))
                 }
                 UnownedGeneration::Abandoned => {
@@ -1542,11 +1637,18 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
                     return Ok(refused(
                         Action::Takeover,
                         "hive.slot-generation-owned",
-                        format!(
-                            "generation {latest} belongs to {} session {}, which may still run",
-                            owner.host, owner.session_id
+                        either(
+                            korean,
+                            format!(
+                                "{latest}세대는 {} 세션 {}의 것이고, 그 세션이 아직 실행 중일 수 있음",
+                                owner.host, owner.session_id
+                            ),
+                            format!(
+                                "generation {latest} belongs to {} session {}, which may still run",
+                                owner.host, owner.session_id
+                            ),
                         ),
-                        SINGLE_AGENT,
+                        single_agent(korean),
                     ));
                 }
             }
@@ -1562,8 +1664,12 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
             return Ok(refused(
                 Action::Takeover,
                 "hive.slot-generation-changed",
-                format!("generation {next} was created by another session at the same moment"),
-                SINGLE_AGENT,
+                either(
+                    korean,
+                    format!("같은 순간에 다른 세션이 {next}세대를 만듦"),
+                    format!("generation {next} was created by another session at the same moment"),
+                ),
+                single_agent(korean),
             ))
         }
         Err(error) => return Err(format!("cannot create generation {folder}: {error}")),
@@ -1630,12 +1736,28 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
         changed.extend(super::overclock::carry_to_generation(record, latest, next)?);
     }
     let next_action = (!tickets.is_empty()).then(|| {
-        "record the carried-over worktrees as \"transferred from <session> gen N\" in your session record before removing any, then reconcile each slot with host sessions, `git worktree list`, branches and pull requests".to_owned()
+        either(
+            korean,
+            "이어받은 작업 폴더를 지우기 전에 세션 기록에 \"transferred from <session> gen N\"으로 적고, 자리마다 AI 도구의 세션 목록, `git worktree list`, 브랜치, PR과 맞춰 보기",
+            "record the carried-over worktrees as \"transferred from <session> gen N\" in your session record before removing any, then reconcile each slot with host sessions, `git worktree list`, branches and pull requests",
+        )
+        .to_owned()
     });
     Ok(result(
         Action::Takeover,
         "hive.slot-generation-taken",
-        format!("this session owns generation {next} ({reason})"),
+        if korean {
+            let why = match reason {
+                "first-start" => "첫 시작",
+                "after-abandoned-initialization" => "시작하다 중단된 세대의 다음",
+                "same-session" => "같은 세션",
+                "owner-process-ended" => "이전 지휘 세션의 프로세스가 끝남",
+                _ => "이전 지휘 세션이 끝난 것을 확인함",
+            };
+            format!("이 세션이 지휘 {next}세대를 맡음({why})")
+        } else {
+            format!("this session owns generation {next} ({reason})")
+        },
         changed,
         next_action,
         json!({
@@ -1678,24 +1800,45 @@ fn check_owner(
     action: Action,
     arguments: &Arguments,
 ) -> Result<Result<u32, SessionResult>, String> {
+    let korean = arguments.korean();
     let named = arguments.generation.unwrap_or_default();
     let Some(current) = record.current()? else {
         return Ok(Err(refused(
             action,
             "hive.slot-generation-missing",
-            "no orchestrator generation exists; run `hive session slot takeover --generation 0` first".to_owned(),
-            "take over generation 1 before reserving",
+            either(
+                korean,
+                "지휘 세대가 아직 없음. 먼저 `hive session slot takeover --generation 0` 실행하기",
+                "no orchestrator generation exists; run `hive session slot takeover --generation 0` first",
+            )
+            .to_owned(),
+            either(
+                korean,
+                "예약하기 전에 지휘 1세대를 맡기",
+                "take over generation 1 before reserving",
+            ),
         )));
     };
     if current.generation != named {
         return Ok(Err(refused(
             action,
             "hive.slot-generation-stale",
-            format!(
-                "generation {named} is no longer current (now {}); this orchestrator stops",
-                current.generation
+            either(
+                korean,
+                format!(
+                    "{named}세대는 지난 지휘 세대임(지금은 {}세대). 이 지휘 세션은 멈춤",
+                    current.generation
+                ),
+                format!(
+                    "generation {named} is no longer current (now {}); this orchestrator stops",
+                    current.generation
+                ),
             ),
-            "stop orchestrating at once and start no worker; another session owns the record",
+            either(
+                korean,
+                "지휘를 바로 멈추고 작업자를 시작하지 않기. 이제 다른 세션이 기록을 맡음",
+                "stop orchestrating at once and start no worker; another session owns the record",
+            ),
         )));
     }
     match &current.owner {
@@ -1708,8 +1851,12 @@ fn check_owner(
         _ => Ok(Err(refused(
             action,
             "hive.slot-not-owner",
-            format!("generation {named} belongs to another session or is not complete"),
-            SINGLE_AGENT,
+            either(
+                korean,
+                format!("{named}세대는 다른 세션의 것이거나 시작이 끝나지 않음"),
+                format!("generation {named} belongs to another session or is not complete"),
+            ),
+            single_agent(korean),
         ))),
     }
 }
@@ -1721,6 +1868,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         Err(refusal) => return Ok(refusal),
     };
     let task_id = arguments.task.as_deref().unwrap_or_default();
+    let korean = arguments.korean();
     let choice = ModelChoice {
         action: Action::Claim,
         target: &arguments.target,
@@ -1730,7 +1878,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         model: arguments.model.as_deref().unwrap_or_default(),
         difficulty: arguments.difficulty.as_deref(),
         now: record.now,
-        korean: speaks_korean(arguments.user_root.as_deref()),
+        korean,
     };
     // Checked before anything is reserved or spent. Only a review permit lets a tier 1 model
     // through, and the claim spends it together with the reservation (OV170-343).
@@ -1741,7 +1889,9 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         };
         match permit::check(record.root, &presented, generation, record.now) {
             Ok(permit) => review = Some(permit),
-            Err(problem) => return Ok(permit::refused_answer(Action::Claim, &problem)),
+            Err(problem) => {
+                return Ok(permit::refused_answer(Action::Claim, &problem, korean));
+            }
         }
     }
     let attempt = match record.find_task(task_id)? {
@@ -1749,8 +1899,16 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             return Ok(refused(
                 Action::Claim,
                 "hive.slot-task-reserved",
-                format!("task {task_id} already holds a slot"),
-                "do not start it again; check its slot with `hive session slot status`. If its ticket is lost and no worker of it runs, the owner releases it with `release --slot <n> --task <id> --outcome <o> --worker-ended` and its owner options, then claims again",
+                either(
+                    korean,
+                    format!("{task_id} 작업은 이미 자리를 예약함"),
+                    format!("task {task_id} already holds a slot"),
+                ),
+                either(
+                    korean,
+                    "다시 시작하지 말고 `hive session slot status` 명령으로 자리 확인하기. 예약표를 잃어버렸고 실행 중인 작업자가 없으면, 지휘 세션이 자기 옵션과 함께 `release --slot <n> --task <id> --outcome <o> --worker-ended` 명령으로 반환한 뒤 다시 예약하기",
+                    "do not start it again; check its slot with `hive session slot status`. If its ticket is lost and no worker of it runs, the owner releases it with `release --slot <n> --task <id> --outcome <o> --worker-ended` and its owner options, then claims again",
+                ),
             ))
         }
         TaskRecord::Done(done) if arguments.retry && done.outcome == Outcome::Failed => {
@@ -1758,11 +1916,19 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 return Ok(refused(
                     Action::Claim,
                     "hive.slot-retry-exhausted",
-                    format!(
-                        "task {task_id} already ran {} times; record it as blocked",
-                        done.attempt
+                    either(
+                        korean,
+                        format!("{task_id} 작업은 이미 {}번 실행함. 막힌 작업으로 기록하기", done.attempt),
+                        format!(
+                            "task {task_id} already ran {} times; record it as blocked",
+                            done.attempt
+                        ),
                     ),
-                    "start nothing; record the task as blocked and report it",
+                    either(
+                        korean,
+                        "아무것도 시작하지 말고, 막힌 작업으로 기록한 뒤 보고하기",
+                        "start nothing; record the task as blocked and report it",
+                    ),
                 ));
             }
             done.attempt + 1
@@ -1775,16 +1941,28 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             return Ok(refused(
                 Action::Claim,
                 "hive.slot-task-done",
-                format!("task {task_id} already finished; it never runs again"),
-                "ignore any late notice for it without another tool call",
+                either(
+                    korean,
+                    format!("{task_id} 작업은 이미 끝나 다시 실행하지 않음"),
+                    format!("task {task_id} already finished; it never runs again"),
+                ),
+                either(
+                    korean,
+                    "늦게 온 알림은 도구를 더 호출하지 말고 무시하기",
+                    "ignore any late notice for it without another tool call",
+                ),
             ))
         }
         TaskRecord::Unknown if arguments.retry => {
             return Ok(refused(
                 Action::Claim,
                 "hive.slot-retry-without-failure",
-                format!("task {task_id} has no failed run to retry"),
-                "claim it without --retry",
+                either(
+                    korean,
+                    format!("{task_id} 작업은 실패한 실행이 없어 재시도할 수 없음"),
+                    format!("task {task_id} has no failed run to retry"),
+                ),
+                either(korean, "--retry 없이 예약하기", "claim it without --retry"),
             ))
         }
         TaskRecord::Unknown => 1,
@@ -1819,10 +1997,16 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             refused(
                 Action::Claim,
                 "hive.slot-full",
-                format!(
-                    "{occupied} of {capacity} slots are held across every worktree of this repository"
+                either(
+                    korean,
+                    format!("이 저장소의 모든 작업 폴더를 합쳐 자리 {capacity}개 중 {occupied}개를 사용 중"),
+                    format!("{occupied} of {capacity} slots are held across every worktree of this repository"),
                 ),
-                "start nothing; wait until a slot is released",
+                either(
+                    korean,
+                    "아무것도 시작하지 말고, 자리가 빌 때까지 기다리기",
+                    "start nothing; wait until a slot is released",
+                ),
             ),
             ended.as_ref(),
         ));
@@ -1862,8 +2046,12 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     ) {
         Ok(authorization) => authorization,
         Err(error) => {
-            let (code, reason) = refusal_parts(&error)
-                .unwrap_or(("hive.slot-usage-check-failed", error.message().to_owned()));
+            let (code, reason) = refusal_parts(&error).unwrap_or_else(|| {
+                (
+                    "hive.slot-usage-check-failed",
+                    bilingual::error(error.message().to_owned(), korean),
+                )
+            });
             record
                 .auto
                 .replace(Some(dashboard::auto_snapshot(None, code)));
@@ -1872,7 +2060,11 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                     Action::Claim,
                     code,
                     reason.clone(),
-                    "start nothing automatically; report the reason",
+                    either(
+                        korean,
+                        "자동으로 아무것도 시작하지 말고 이유를 보고하기",
+                        "start nothing automatically; report the reason",
+                    ),
                 ),
                 code,
                 &reason,
@@ -1885,15 +2077,20 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             usage.data.as_ref().map(|data| &data["auto"]),
             usage.code,
         )));
+        let (message, _) = blocked_words(usage, korean);
         return stop(
             refused(
                 Action::Claim,
                 usage.code,
-                usage.message.clone(),
-                "start nothing automatically; report the usage reason",
+                message.clone(),
+                either(
+                    korean,
+                    "자동으로 아무것도 시작하지 말고 사용량 때문에 멈춘 이유를 보고하기",
+                    "start nothing automatically; report the usage reason",
+                ),
             ),
             usage.code,
-            &usage.message,
+            &message,
         );
     };
     // The slots the usage monitor allows now: the `auto` number, or 3 for a result without one (design "사용량 모니터의 auto 방식", test 18). A larger
@@ -2015,7 +2212,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             Err(problem) => {
                 let _ = record.slots.remove_dir(&folder);
                 return Ok(with_end(
-                    permit::refused_answer(Action::Claim, &problem),
+                    permit::refused_answer(Action::Claim, &problem, korean),
                     ended.as_ref(),
                 ));
             }
@@ -2068,13 +2265,19 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     let mut answer = result(
         Action::Claim,
         "hive.slot-claimed",
-        format!(
-            "slot {slot} is reserved for task {task_id} in generation {generation}; give the worker its ticket"
+        either(
+            korean,
+            format!("지휘 {generation}세대에서 {task_id} 작업에 {slot}번 자리를 예약함. 작업자에게 예약표를 전달하기"),
+            format!("slot {slot} is reserved for task {task_id} in generation {generation}; give the worker its ticket"),
         ),
         changed,
         Some(
-            "start the worker with the ticket in its brief, then run `hive session slot confirm-launch --ticket <ticket> --worker <id>`"
-                .to_owned(),
+            either(
+                korean,
+                "예약표를 넣은 작업 안내로 작업자를 시작한 뒤 `hive session slot confirm-launch --ticket <ticket> --worker <id>` 실행하기",
+                "start the worker with the ticket in its brief, then run `hive session slot confirm-launch --ticket <ticket> --worker <id>`",
+            )
+            .to_owned(),
         ),
         json!({
             "ticket": ticket,
@@ -2109,10 +2312,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         });
     }
     if let Some(label) = &spent.report_label {
-        answer.message = format!(
-            "{label}: {}; every report of this work shows \"{label}\"",
-            answer.message
-        );
+        answer.message = crate::usage_control::labelled(label, &answer.message, korean);
         let data = answer.data.get_or_insert_with(|| json!({}));
         data["report_label"] = json!(label);
         // The one place that suggests a relay (OV170-240), and only where the tool exists.
@@ -2383,13 +2583,18 @@ impl ModelChoice<'_> {
             self.model,
             self.difficulty,
             i64::try_from(self.now).unwrap_or(i64::MAX),
+            self.korean,
         )
         .map(|message| {
             refused(
                 self.action,
                 "hive.slot-model-top-tier",
                 message,
-                "claim the task with a model below tier 1 and start the worker on it",
+                either(
+                    self.korean,
+                    "1등급보다 낮은 모델로 작업을 예약하고 그 모델로 작업자를 시작하기",
+                    "claim the task with a model below tier 1 and start the worker on it",
+                ),
             )
         })
     }
@@ -2516,33 +2721,45 @@ fn check_ticket(
     record: &Record<'_>,
     action: Action,
     ticket: &str,
+    korean: bool,
 ) -> Result<Result<(Dir, SlotTask), SessionResult>, String> {
     let stale = |message: String| {
         Ok(Err(refused(
             action,
             "hive.slot-ticket-stale",
             message,
-            STOP_WORKER,
+            stop_worker(korean),
         )))
     };
     let Some(parsed) = Ticket::parse(ticket) else {
         return Ok(Err(refused(
             action,
             "hive.slot-ticket-invalid",
-            "the ticket is not a Hive slot ticket".to_owned(),
-            STOP_WORKER,
+            either(
+                korean,
+                "Hive 자리 예약표가 아님",
+                "the ticket is not a Hive slot ticket",
+            )
+            .to_owned(),
+            stop_worker(korean),
         )));
     };
     let current = record.current()?.map_or(0, |current| current.generation);
     if parsed.generation != current {
-        return stale(format!(
-            "the ticket is from generation {}, and generation {current} is current",
-            parsed.generation
+        let named = parsed.generation;
+        return stale(either(
+            korean,
+            format!("예약표는 {named}세대의 것이고 지금은 {current}세대임"),
+            format!("the ticket is from generation {named}, and generation {current} is current"),
         ));
     }
     let folder = slot_folder(parsed.slot);
     let Ok(dir) = record.slots.open_dir(&folder) else {
-        return stale(format!("slot {} was released", parsed.slot));
+        return stale(either(
+            korean,
+            format!("{}번 자리는 이미 반환됨", parsed.slot),
+            format!("slot {} was released", parsed.slot),
+        ));
     };
     match read_json::<SlotTask>(&dir, TASK_FILE)? {
         Some(task)
@@ -2552,9 +2769,10 @@ fn check_ticket(
         {
             Ok(Ok((dir, task)))
         }
-        _ => stale(format!(
-            "slot {} holds another reservation now",
-            parsed.slot
+        _ => stale(either(
+            korean,
+            format!("{}번 자리는 이제 다른 예약의 것임", parsed.slot),
+            format!("slot {} holds another reservation now", parsed.slot),
         )),
     }
 }
@@ -2582,7 +2800,8 @@ fn with_ticket(
     arguments: &Arguments,
 ) -> Result<SessionResult, String> {
     let ticket = arguments.ticket.as_deref().unwrap_or_default();
-    let (dir, mut task) = match check_ticket(record, action, ticket)? {
+    let korean = arguments.korean();
+    let (dir, mut task) = match check_ticket(record, action, ticket, korean)? {
         Ok(found) => found,
         Err(refusal) => return Ok(refusal),
     };
@@ -2600,9 +2819,16 @@ fn with_ticket(
         Action::Verify => Ok(result(
             action,
             "hive.slot-ticket-current",
-            format!(
-                "the reservation for task {} is current; the worker may go on",
-                task.task_id
+            either(
+                korean,
+                format!(
+                    "{} 작업의 예약이 유효함. 작업자가 계속해도 됨",
+                    task.task_id
+                ),
+                format!(
+                    "the reservation for task {} is current; the worker may go on",
+                    task.task_id
+                ),
             ),
             Vec::new(),
             None,
@@ -2615,12 +2841,24 @@ fn with_ticket(
                 return Ok(refused(
                     action,
                     "hive.slot-state-refused",
-                    format!(
-                        "slot {} is {}, not launching",
-                        task.slot,
-                        task.state.as_str()
+                    either(
+                        korean,
+                        format!(
+                            "{}번 자리의 상태는 launching이 아닌 {}",
+                            task.slot,
+                            task.state.as_str()
+                        ),
+                        format!(
+                            "slot {} is {}, not launching",
+                            task.slot,
+                            task.state.as_str()
+                        ),
                     ),
-                    "do not start another worker for this reservation",
+                    either(
+                        korean,
+                        "이 예약으로 다른 작업자를 시작하지 않기",
+                        "do not start another worker for this reservation",
+                    ),
                 ));
             }
             task.state = SlotState::Running;
@@ -2630,7 +2868,14 @@ fn with_ticket(
             Ok(result(
                 action,
                 "hive.slot-launch-confirmed",
-                format!("slot {} runs worker for task {}", task.slot, task.task_id),
+                either(
+                    korean,
+                    format!(
+                        "{}번 자리에서 {} 작업의 작업자가 실행 중",
+                        task.slot, task.task_id
+                    ),
+                    format!("slot {} runs worker for task {}", task.slot, task.task_id),
+                ),
                 vec![path],
                 None,
                 task_json(&task),
@@ -2645,13 +2890,26 @@ fn with_ticket(
                     return Ok(refused(
                         action,
                         "hive.slot-state-refused",
-                        format!(
-                            "slot {} cannot move from {} to {}",
-                            task.slot,
-                            task.state.as_str(),
-                            state.as_str()
+                        either(
+                            korean,
+                            format!(
+                                "{}번 자리의 상태는 {}에서 {}(으)로 바꿀 수 없음",
+                                task.slot,
+                                task.state.as_str(),
+                                state.as_str()
+                            ),
+                            format!(
+                                "slot {} cannot move from {} to {}",
+                                task.slot,
+                                task.state.as_str(),
+                                state.as_str()
+                            ),
                         ),
-                        "keep the current state; reconcile first",
+                        either(
+                            korean,
+                            "지금 상태를 유지하고, 실제 작업 상황과 먼저 맞춰 보기",
+                            "keep the current state; reconcile first",
+                        ),
                     ));
                 }
                 task.state = state;
@@ -2672,7 +2930,11 @@ fn with_ticket(
             Ok(result(
                 action,
                 "hive.slot-updated",
-                format!("slot {} is {}", task.slot, task.state.as_str()),
+                either(
+                    korean,
+                    format!("{}번 자리의 상태: {}", task.slot, task.state.as_str()),
+                    format!("slot {} is {}", task.slot, task.state.as_str()),
+                ),
                 vec![path],
                 None,
                 task_json(&task),
@@ -2682,16 +2944,22 @@ fn with_ticket(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn release(
     record: &Record<'_>,
     task: &SlotTask,
     arguments: &Arguments,
 ) -> Result<SessionResult, String> {
+    let korean = arguments.korean();
     let outcome = arguments.outcome.unwrap_or(Outcome::Done);
     let mut traces = Vec::new();
     if let Some(worktree) = &task.worktree {
         if record.checkout.worktree_exists(worktree) {
-            traces.push(format!("worktree {worktree}"));
+            traces.push(either(
+                korean,
+                format!("작업 폴더 {worktree}"),
+                format!("worktree {worktree}"),
+            ));
         }
     }
     let pull_request = arguments
@@ -2707,7 +2975,11 @@ fn release(
                 .flatten();
             match merged {
                 Some(base) => kept_branch = Some((branch.clone(), base)),
-                None => traces.push(format!("branch {branch}")),
+                None => traces.push(either(
+                    korean,
+                    format!("브랜치 {branch}"),
+                    format!("branch {branch}"),
+                )),
             }
         }
     }
@@ -2718,35 +2990,67 @@ fn release(
             return Ok(refused(
                 Action::Release,
                 "hive.slot-traces-found",
-                format!(
-                    "task {} has a confirmed worker, so it did start",
-                    task.task_id
+                either(
+                    korean,
+                    format!("{} 작업은 작업자가 확인되어 이미 시작한 작업임", task.task_id),
+                    format!(
+                        "task {} has a confirmed worker, so it did start",
+                        task.task_id
+                    ),
                 ),
-                "mark it uncertain with `hive session slot update --state uncertain`, find the worker, and keep its worktree",
+                either(
+                    korean,
+                    "`hive session slot update --state uncertain` 명령으로 확실하지 않은 상태로 표시하고, 작업자를 찾고, 작업 폴더는 유지하기",
+                    "mark it uncertain with `hive session slot update --state uncertain`, find the worker, and keep its worktree",
+                ),
             ));
         }
         if !traces.is_empty() {
             return Ok(refused(
                 Action::Release,
                 "hive.slot-traces-found",
-                format!(
-                    "task {} left traces ({}), so it may have started",
-                    task.task_id,
-                    traces.join(", ")
+                either(
+                    korean,
+                    format!(
+                        "{} 작업의 흔적({})이 남아 있어 이미 시작했을 수 있음",
+                        task.task_id,
+                        traces.join(", ")
+                    ),
+                    format!(
+                        "task {} left traces ({}), so it may have started",
+                        task.task_id,
+                        traces.join(", ")
+                    ),
                 ),
-                "mark it uncertain with `hive session slot update --state uncertain`; keep the worktree and report it",
+                either(
+                    korean,
+                    "`hive session slot update --state uncertain` 명령으로 확실하지 않은 상태로 표시하고, 작업 폴더를 유지한 채 보고하기",
+                    "mark it uncertain with `hive session slot update --state uncertain`; keep the worktree and report it",
+                ),
             ));
         }
     } else if !traces.is_empty() {
         return Ok(refused(
             Action::Release,
             "hive.slot-cleanup-incomplete",
-            format!(
-                "task {} still has {}; the slot stays held",
-                task.task_id,
-                traces.join(", ")
+            either(
+                korean,
+                format!(
+                    "{} 작업에 남은 것: {}. 자리는 계속 사용 중으로 유지",
+                    task.task_id,
+                    traces.join(", ")
+                ),
+                format!(
+                    "task {} still has {}; the slot stays held",
+                    task.task_id,
+                    traces.join(", ")
+                ),
             ),
-            "remove the worktree (it is kept if it holds changes) and delete the branch, check `git worktree list`, then release again. A branch of a merged pull request does not hold a `done` release once `git fetch --prune` shows its commits in origin/develop or origin/main and no origin branch of its name",
+            either(
+                korean,
+                "작업 폴더를 제거하고(변경이 남은 폴더는 유지됨) 브랜치를 삭제한 뒤 `git worktree list`를 확인하고 다시 반환하기. 병합된 PR의 브랜치는 `git fetch --prune` 뒤에 그 커밋이 모두 origin/develop이나 origin/main에 있고 origin에 같은 이름의 브랜치가 없으면 `done` 반환을 막지 않음",
+                "remove the worktree (it is kept if it holds changes) and delete the branch, check `git worktree list`, then release again. A branch of a merged pull request does not hold a `done` release once `git fetch --prune` shows its commits in origin/develop or origin/main and no origin branch of its name",
+            ),
         ));
     }
     let done = DoneRecord {
@@ -2765,19 +3069,30 @@ fn release(
     let mut data = json!({"slot": task.slot, "task_id": task.task_id, "outcome": outcome.as_str()});
     let mut next = None;
     if let Some((branch, base)) = kept_branch {
-        next = Some(format!(
-            "local branch {branch} was kept: all its commits are in {base} and origin has no branch of that name. Delete it with `git branch -d {branch}` once no worktree has it checked out"
+        next = Some(either(
+            korean,
+            format!("로컬 브랜치 {branch}은(는) 지우지 않음. 커밋은 모두 {base}에 있고 origin에는 같은 이름의 브랜치가 없음. 이 브랜치를 쓰는 작업 폴더가 없어지면 `git branch -d {branch}` 명령으로 삭제하기"),
+            format!("local branch {branch} was kept: all its commits are in {base} and origin has no branch of that name. Delete it with `git branch -d {branch}` once no worktree has it checked out"),
         ));
         data["kept_branch"] = json!(branch);
     }
     Ok(result(
         Action::Release,
         "hive.slot-released",
-        format!(
-            "slot {} is free; task {} is recorded as {}",
-            task.slot,
-            task.task_id,
-            outcome.as_str()
+        either(
+            korean,
+            format!(
+                "{}번 자리를 비우고 {} 작업의 결과를 {}(으)로 기록함",
+                task.slot,
+                task.task_id,
+                outcome.as_str()
+            ),
+            format!(
+                "slot {} is free; task {} is recorded as {}",
+                task.slot,
+                task.task_id,
+                outcome.as_str()
+            ),
         ),
         changed,
         next,
@@ -2792,6 +3107,7 @@ fn release_as_owner(record: &Record<'_>, arguments: &Arguments) -> Result<Sessio
     if let Err(refusal) = check_owner(record, Action::Release, arguments)? {
         return Ok(refusal);
     }
+    let korean = arguments.korean();
     let process_id = record
         .current()?
         .and_then(|current| current.owner)
@@ -2800,8 +3116,17 @@ fn release_as_owner(record: &Record<'_>, arguments: &Arguments) -> Result<Sessio
         return Ok(refused(
             Action::Release,
             "hive.slot-not-owner",
-            "the current generation was taken by another process of this session".to_owned(),
-            "run `hive session slot takeover` from this process first; the same session keeps its slots and overclock",
+            either(
+                korean,
+                "지금의 지휘 세대는 이 세션의 다른 프로세스가 맡음",
+                "the current generation was taken by another process of this session",
+            )
+            .to_owned(),
+            either(
+                korean,
+                "이 프로세스에서 `hive session slot takeover`를 먼저 실행하기. 같은 세션이면 자리와 overclock은 그대로 유지",
+                "run `hive session slot takeover` from this process first; the same session keeps its slots and overclock",
+            ),
         ));
     }
     let slot = arguments.slot.unwrap_or_default();
@@ -2814,27 +3139,49 @@ fn release_as_owner(record: &Record<'_>, arguments: &Arguments) -> Result<Sessio
         return Ok(refused(
             Action::Release,
             "hive.slot-not-held",
-            format!("slot {slot} holds no readable reservation"),
-            "check `hive session slot status`",
+            either(
+                korean,
+                format!("{slot}번 자리에는 읽을 수 있는 예약이 없음"),
+                format!("slot {slot} holds no readable reservation"),
+            ),
+            either(
+                korean,
+                "`hive session slot status` 명령으로 확인하기",
+                "check `hive session slot status`",
+            ),
         ));
     };
     if arguments.task.as_deref() != Some(task.task_id.as_str()) {
         return Ok(refused(
             Action::Release,
             "hive.slot-task-mismatch",
-            format!("slot {slot} holds task {}, not the named one", task.task_id),
-            "check `hive session slot status` and name the slot's own task",
+            either(
+                korean,
+                format!("{slot}번 자리의 작업은 지정한 작업이 아닌 {}", task.task_id),
+                format!("slot {slot} holds task {}, not the named one", task.task_id),
+            ),
+            either(
+                korean,
+                "`hive session slot status` 명령으로 확인하고 그 자리의 작업 이름을 지정하기",
+                "check `hive session slot status` and name the slot's own task",
+            ),
         ));
     }
     if arguments.worker != task.worker {
         return Ok(refused(
             Action::Release,
             "hive.slot-worker-mismatch",
-            task.worker.as_ref().map_or_else(
-                || format!("slot {slot} records no worker; leave out --worker"),
-                |worker| format!("slot {slot} records worker {worker}"),
+            match (&task.worker, korean) {
+                (None, true) => format!("{slot}번 자리에 기록된 작업자가 없음. --worker는 빼기"),
+                (None, false) => format!("slot {slot} records no worker; leave out --worker"),
+                (Some(worker), true) => format!("{slot}번 자리에 기록된 작업자: {worker}"),
+                (Some(worker), false) => format!("slot {slot} records worker {worker}"),
+            },
+            either(
+                korean,
+                "기록된 작업자가 끝났는지 확인한 뒤 --worker로 지정하기",
+                "confirm that the recorded worker ended, then name it with --worker",
             ),
-            "confirm that the recorded worker ended, then name it with --worker",
         ));
     }
     let mut answer = release(record, &task, arguments)?;
@@ -2877,6 +3224,7 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
         Ok(generation) => generation,
         Err(refusal) => return Ok(refusal),
     };
+    let korean = arguments.korean();
     let slot = arguments.slot.unwrap_or_default();
     let entry = record
         .slot_entries()?
@@ -2886,8 +3234,12 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
         return Ok(refused(
             Action::Release,
             "hive.slot-not-orphan",
-            format!("slot {slot} is not held"),
-            "nothing to release",
+            either(
+                korean,
+                format!("{slot}번 자리는 사용 중이 아님"),
+                format!("slot {slot} is not held"),
+            ),
+            either(korean, "반환할 것 없음", "nothing to release"),
         ));
     };
     let recovery = classify_slot(
@@ -2900,11 +3252,22 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
         return Ok(refused(
             Action::Release,
             "hive.slot-not-orphan",
-            format!(
-                "slot {slot} has a reservation record or is still being written ({})",
-                recovery.as_str()
+            either(
+                korean,
+                format!(
+                    "{slot}번 자리에 예약 기록이 있거나 아직 기록하는 중임({})",
+                    recovery.as_str()
+                ),
+                format!(
+                    "slot {slot} has a reservation record or is still being written ({})",
+                    recovery.as_str()
+                ),
             ),
-            "release a recorded reservation with its ticket, or as its owner with --task, --outcome and --worker-ended",
+            either(
+                korean,
+                "기록된 예약은 예약표로 반환하거나, 지휘 세션이 --task, --outcome, --worker-ended로 반환하기",
+                "release a recorded reservation with its ticket, or as its owner with --task, --outcome and --worker-ended",
+            ),
         ));
     }
     let done = DoneRecord {
@@ -2926,7 +3289,13 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
     Ok(result(
         Action::Release,
         "hive.slot-released",
-        format!("slot {slot} had no reservation record; it is free and recorded as never-started"),
+        either(
+            korean,
+            format!("{slot}번 자리에는 예약 기록이 없었음. 자리를 비우고 never-started로 기록함"),
+            format!(
+                "slot {slot} had no reservation record; it is free and recorded as never-started"
+            ),
+        ),
         changed,
         None,
         json!({"slot": slot, "outcome": Outcome::NeverStarted.as_str()}),
@@ -2936,6 +3305,10 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
 #[cfg(test)]
 #[path = "slot_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "slot_language_tests.rs"]
+mod language_tests;
 
 #[cfg(test)]
 #[path = "slot_source_tests.rs"]

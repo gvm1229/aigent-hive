@@ -4,6 +4,7 @@
 //! folder or the user root has less free space than 10% of its size, or cannot be measured, new
 //! automatic work is refused. `hive storage` shows the same numbers with [`report`].
 
+use crate::bilingual::either;
 use hive_core::disk_floor::{DiskSpace, DISK_FLOOR_CODE, DISK_UNMEASURED_CODE};
 use hive_core::held_lock::write_shared_file;
 use serde_json::{json, Value};
@@ -168,26 +169,43 @@ pub(crate) fn report(paths: &[&Path]) -> Value {
     })
 }
 
-/// The floor check before new automatic work: `Err((code, reason))` refuses it.
-pub(crate) fn automatic_check(paths: &[&Path]) -> Result<(), (&'static str, String)> {
+/// The floor check before new automatic work: `Err((code, reason))` refuses it, in the language
+/// `korean` is asked for only then.
+pub(crate) fn automatic_check(
+    paths: &[&Path],
+    korean: impl Fn() -> bool,
+) -> Result<(), (&'static str, String)> {
     for path in paths {
         let measured = measure(path).map_err(|reason| {
+            let path = strip_verbatim(path);
+            let path = path.display();
             (
                 DISK_UNMEASURED_CODE,
-                format!(
-                    "free space on the drive of {} could not be measured ({reason}), so new automatic work waits. Work you ask for directly still runs",
-                    strip_verbatim(path).display()
+                either(
+                    korean(),
+                    format!("{path} 폴더가 있는 드라이브의 여유 공간을 재지 못해({reason}) 새 자동 작업을 보류함. 직접 요청한 작업은 계속 실행"),
+                    format!("free space on the drive of {path} could not be measured ({reason}), so new automatic work waits. Work you ask for directly still runs"),
                 ),
             )
         })?;
         if !measured.space.meets_floor() {
-            return Err((DISK_FLOOR_CODE, floor_reason(&measured)));
+            return Err((DISK_FLOOR_CODE, floor_reason(&measured, korean())));
         }
     }
     Ok(())
 }
 
-fn floor_reason(measured: &Measured) -> String {
+fn floor_reason(measured: &Measured, korean: bool) -> String {
+    if korean {
+        return format!(
+            "{} 드라이브의 여유 공간은 {}바이트 중 {}바이트({}%)로, 기준 10%({}바이트)보다 적음. 새 자동 작업은 시작하지 않음. 실행 중인 작업과 직접 요청한 작업은 계속 실행. 공간을 비운 뒤(`hive storage`, `hive prune --dry-run`) 다시 시도하기",
+            measured.mount_point.display(),
+            measured.space.total_bytes,
+            measured.space.available_bytes,
+            measured.space.free_percent(),
+            measured.space.floor_bytes(),
+        );
+    }
     format!(
         "the drive at {} has {} bytes free of {} ({}%), below the 10% floor of {} bytes, so new automatic work starts nothing. Running work goes on and work you ask for directly still runs. Free space (`hive storage`, `hive prune --dry-run`) and try again",
         measured.mount_point.display(),
@@ -234,6 +252,7 @@ pub(crate) fn notify_floor(user_root: Option<&Path>, reason: &str) {
 fn floor_text(reason: &str, korean: bool) -> String {
     let numbers = reason
         .split_once(", so new automatic work")
+        .or_else(|| reason.split_once(". 새 자동 작업은"))
         .map_or(reason, |(numbers, _)| numbers);
     let numbers = hive_core::decision::discord_excerpt(numbers, 300);
     if korean {
@@ -310,18 +329,21 @@ mod tests {
             mount_point: "/".into(),
             space: space(9, 100),
         };
-        assert!(floor_text(&floor_reason(&measured), true).ends_with("floor of 10 bytes"));
+        for (korean, ending) in [(false, "floor of 10 bytes"), (true, "보다 적음")] {
+            let text = floor_text(&floor_reason(&measured, korean), korean);
+            assert!(text.ends_with(ending), "{text}");
+        }
     }
 
     #[test]
     fn below_the_floor_refuses_and_at_the_floor_allows() {
         let folder = tempfile::tempdir().unwrap();
         set_fake(Some(Ok(space(9, 100))));
-        let (code, reason) = automatic_check(&[folder.path()]).unwrap_err();
+        let (code, reason) = automatic_check(&[folder.path()], || false).unwrap_err();
         assert_eq!(code, DISK_FLOOR_CODE);
         assert!(reason.contains("(9%)"), "{reason}");
         set_fake(Some(Ok(space(10, 100))));
-        assert!(automatic_check(&[folder.path()]).is_ok());
+        assert!(automatic_check(&[folder.path()], || false).is_ok());
         set_fake(None);
     }
 
@@ -329,7 +351,7 @@ mod tests {
     fn a_failed_measurement_holds_new_automatic_work() {
         let folder = tempfile::tempdir().unwrap();
         set_fake(Some(Err("no drive".to_owned())));
-        let (code, reason) = automatic_check(&[folder.path()]).unwrap_err();
+        let (code, reason) = automatic_check(&[folder.path()], || false).unwrap_err();
         assert_eq!(code, DISK_UNMEASURED_CODE);
         assert!(reason.contains("no drive"), "{reason}");
         let shown = report(&[folder.path()]);

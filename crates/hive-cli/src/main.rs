@@ -24,6 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod agent_prompt;
 mod autonomous_loop;
 mod background;
+mod bilingual;
 mod browser;
 mod cleanup;
 mod cli_help;

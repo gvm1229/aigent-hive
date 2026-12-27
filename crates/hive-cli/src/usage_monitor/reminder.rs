@@ -814,7 +814,7 @@ pub(super) fn go_on(arguments: &[String]) -> ExitCode {
         action(
             2,
             "hive.invalid-input",
-            message,
+            crate::bilingual::error(message, crate::bilingual::asks_korean(arguments)),
             json!({"usage": USAGE}),
             Vec::new(),
         )

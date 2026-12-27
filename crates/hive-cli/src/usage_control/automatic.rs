@@ -30,6 +30,7 @@ use super::{
     read_effective_config, unmeasured, verify_dispatch_preflight, ActionResult, AdapterError,
     DispatchPreflight, ParsedBinding,
 };
+use crate::bilingual::either;
 use crate::run::{FileSnapshot, PinnedTarget};
 use crate::usage;
 use crate::usage_monitor::session_choice;
@@ -189,11 +190,11 @@ impl AutomaticAuthorization {
         })?;
         verify_dispatch_preflight(&self.preflight)?;
         if self.spent.get() {
-            return Err(already_used());
+            return Err(already_used(self.owner.korean()));
         }
         let now = now_millis()?;
         let spent = if permit.unsaved.is_some() {
-            still_valid(permit, now / 1000)?;
+            still_valid(permit, now / 1000, self.owner.korean())?;
             permit.clone().consumed(now / 1000)
         } else {
             consume_at(&self.owner.as_use(), &permit.permit_id, now)?
@@ -231,18 +232,28 @@ impl PermitRecord {
     }
 }
 
-fn already_used() -> AdapterError {
+fn already_used(korean: bool) -> AdapterError {
     refusal(
         PERMIT_USED,
-        "this permit was already used; a permit starts one piece of work only",
+        either(
+            korean,
+            "이미 쓴 허가 표임. 허가 표 하나로는 작업 하나만 시작 가능",
+            "this permit was already used; a permit starts one piece of work only",
+        ),
     )
 }
 
-fn still_valid(record: &PermitRecord, now: u64) -> Result<(), AdapterError> {
+fn still_valid(record: &PermitRecord, now: u64, korean: bool) -> Result<(), AdapterError> {
     if now > record.expires_at_unix_seconds {
         return Err(refusal(
             PERMIT_EXPIRED,
-            format!("the permit expired {PERMIT_SECONDS} seconds after it was issued; check again"),
+            either(
+                korean,
+                format!("허가 표를 받은 지 {PERMIT_SECONDS}초가 지나 만료됨. 다시 확인하기"),
+                format!(
+                    "the permit expired {PERMIT_SECONDS} seconds after it was issued; check again"
+                ),
+            ),
         ));
     }
     Ok(())
@@ -298,6 +309,10 @@ struct PermitOwner {
 }
 
 impl PermitOwner {
+    fn korean(&self) -> bool {
+        unmeasured::speaks_korean(self.user_root.as_deref())
+    }
+
     fn as_use(&self) -> PermitUse<'_> {
         PermitUse {
             target: &self.target,
@@ -347,18 +362,53 @@ fn refusal(code: &str, reason: impl std::fmt::Display) -> AdapterError {
 }
 
 /// A check that passed but cannot start automatic work, with its own words (OV170-318).
-fn unusable_refusal(result: &ActionResult) -> AdapterError {
+fn unusable_refusal(result: &ActionResult, korean: bool) -> AdapterError {
+    let (code, (message, next)) = (result.code, blocked_words(result, korean));
+    let next = next.unwrap_or_else(|| {
+        either(
+            korean,
+            "`hive setup --scope user --section usage` 명령을 실행한 뒤 다시 확인하기",
+            "run `hive setup --scope user --section usage`, then check again",
+        )
+        .to_owned()
+    });
     refusal(
         CHECK_NOT_USABLE,
-        format!(
-            "the usage check answered `{}` ({}), so automatic work starts nothing. Next: {}",
-            result.code,
-            result.message,
-            result
-                .next_action
-                .as_deref()
-                .unwrap_or("run `hive setup --scope user --section usage`, then check again"),
+        either(
+            korean,
+            format!("사용량 확인 결과가 `{code}`({message})라서 자동 작업을 시작하지 않음. 다음 단계: {next}"),
+            format!("the usage check answered `{code}` ({message}), so automatic work starts nothing. Next: {next}"),
         ),
+    )
+}
+
+/// The message and next step of a usage check that starts nothing. `hive usage check` itself
+/// keeps its English words, so the Korean ones are chosen here by code.
+pub(crate) fn blocked_words(result: &ActionResult, korean: bool) -> (String, Option<String>) {
+    let ko = match result.code {
+        super::POLICY_CHANGED => (
+            "사용량을 재는 동안 사용량 설정이 바뀜. 같은 세션으로 다시 확인하기",
+            Some("같은 세션 정보로 `hive usage check` 다시 실행하기"),
+        ),
+        "hive.usage-not-configured" => (
+            "Hive 프로젝트가 아닌 폴더라 사용량 모니터를 적용하지 않음",
+            None,
+        ),
+        _ => return (result.message.clone(), result.next_action.clone()),
+    };
+    if korean {
+        (ko.0.to_owned(), ko.1.map(str::to_owned))
+    } else {
+        (result.message.clone(), result.next_action.clone())
+    }
+}
+
+/// `message` with the words every report of unconfirmed work shows.
+pub(crate) fn labelled(label: &str, message: &str, korean: bool) -> String {
+    either(
+        korean,
+        format!("{label}: {message}. 이 작업의 모든 보고에 \"{label}\" 표시하기"),
+        format!("{label}: {message}; every report of this work shows \"{label}\""),
     )
 }
 
@@ -604,13 +654,12 @@ impl From<AdapterError> for Refused {
     }
 }
 
-/// Whether the policy that decided asks for Korean.
+/// Whether the policy that decided asks for Korean; the user's setup where none decided.
 fn speaks_korean(preflight: &DispatchPreflight) -> bool {
-    preflight
-        .trace
-        .auto
-        .as_ref()
-        .is_some_and(|auto| auto.korean)
+    preflight.trace.auto.as_ref().map_or_else(
+        || unmeasured::speaks_korean(preflight.arguments.user_root.as_deref()),
+        |auto| auto.korean,
+    )
 }
 
 /// The usage rules alone: why a passed check still starts no automatic work.
@@ -623,7 +672,7 @@ fn usage_refusal(result: &ActionResult, korean: bool) -> Result<(), Refused> {
             | "hive.usage-preflight-disabled"
             | "hive.usage-observation-warning"
     ) {
-        return Err(unusable_refusal(result).into());
+        return Err(unusable_refusal(result, korean).into());
     }
     if let Some(reason) = auto_mode::automatic_refusal(result, korean) {
         return Err(Refused {
@@ -771,7 +820,8 @@ pub(super) fn kept_cap(exception: Option<u8>, auto: Option<&Value>) -> Option<u8
 fn disk_floor(request: &AutomaticRequest<'_>) -> Result<(), AdapterError> {
     let mut paths = vec![request.target];
     paths.extend(request.user_root);
-    crate::disk_space::automatic_check(&paths).map_err(|(code, reason)| {
+    let korean = || unmeasured::speaks_korean(request.user_root);
+    crate::disk_space::automatic_check(&paths, korean).map_err(|(code, reason)| {
         if code == hive_core::disk_floor::DISK_FLOOR_CODE {
             crate::disk_space::notify_floor(request.user_root, &reason);
         }
@@ -811,11 +861,20 @@ pub(super) fn permit_runtime(
     PinnedTarget::open(&user_root)
 }
 
-fn permit_path(permit_id: &str) -> Result<PathBuf, AdapterError> {
+fn permit_path(permit_id: &str, korean: bool) -> Result<PathBuf, AdapterError> {
     let hex = permit_id
         .strip_prefix("sha256:")
         .filter(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or_else(|| refusal(PERMIT_UNKNOWN, "the permit ID is not a Hive permit"))?;
+        .ok_or_else(|| {
+            refusal(
+                PERMIT_UNKNOWN,
+                either(
+                    korean,
+                    "Hive 허가 표의 번호가 아님",
+                    "the permit ID is not a Hive permit",
+                ),
+            )
+        })?;
     Ok(Path::new(PERMITS).join(format!("{hex}.json")))
 }
 
@@ -900,7 +959,7 @@ fn issue(
         unsaved: None,
     };
     let target = permit_runtime(request.target, request.user_root)?;
-    let path = permit_path(&record.permit_id)?;
+    let path = permit_path(&record.permit_id, false)?;
     let bytes =
         serde_json::to_vec(&record).map_err(|error| AdapterError::Internal(error.to_string()))?;
     match target.publish_runtime(&path, &FileSnapshot::Missing, &bytes) {
@@ -967,18 +1026,37 @@ pub(super) fn consume_at(
     now_millis: u64,
 ) -> Result<PermitRecord, AdapterError> {
     check_task_id(owner.task_id)?;
+    let korean = unmeasured::speaks_korean(owner.user_root);
     let target = permit_runtime(owner.target, owner.user_root)?;
-    let path = permit_path(permit_id)?;
+    let path = permit_path(permit_id, korean)?;
+    let damaged = || {
+        refusal(
+            PERMIT_UNKNOWN,
+            either(
+                korean,
+                "허가 표의 기록이 손상됨",
+                "the permit record is damaged",
+            ),
+        )
+    };
     let bytes = target
         .read_optional(&path, MAX_PERMIT_BYTES)?
-        .ok_or_else(|| refusal(PERMIT_UNKNOWN, "no permit with this ID was issued here"))?;
-    let record: PermitRecord = serde_json::from_slice(&bytes)
-        .map_err(|_| refusal(PERMIT_UNKNOWN, "the permit record is damaged"))?;
+        .ok_or_else(|| {
+            refusal(
+                PERMIT_UNKNOWN,
+                either(
+                    korean,
+                    "이 번호의 허가 표는 여기서 발급한 적이 없음",
+                    "no permit with this ID was issued here",
+                ),
+            )
+        })?;
+    let record: PermitRecord = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
     if record.schema_version != 1 || record.permit_id != permit_id {
-        return Err(refusal(PERMIT_UNKNOWN, "the permit record is damaged"));
+        return Err(damaged());
     }
     if record.state != "issued" {
-        return Err(already_used());
+        return Err(already_used(korean));
     }
     if record.kind != owner.kind.as_str()
         || record.task_id_digest != sha256_digest(owner.task_id.as_bytes())
@@ -989,11 +1067,15 @@ pub(super) fn consume_at(
     {
         return Err(refusal(
             PERMIT_MISMATCH,
-            "this permit belongs to another session, process, kind of work or work ID",
+            either(
+                korean,
+                "다른 세션, 프로세스, 작업 종류 또는 작업 번호의 허가 표임",
+                "this permit belongs to another session, process, kind of work or work ID",
+            ),
         ));
     }
     let now = now_millis / 1000;
-    still_valid(&record, now)?;
+    still_valid(&record, now, korean)?;
     // The policy is the target's own, wherever its permits are kept (OV170-235).
     let config = read_effective_config(
         &PinnedTarget::open_usage(owner.target)?,
@@ -1002,7 +1084,12 @@ pub(super) fn consume_at(
     )?;
     if effective_policy_digest(&config)? != record.policy_digest {
         return Err(AdapterError::Conflict(format!(
-            "{PERMIT_POLICY_CHANGED}: the usage policy changed after the permit was issued; check again"
+            "{PERMIT_POLICY_CHANGED}: {}",
+            either(
+                korean,
+                "허가 표를 받은 뒤 사용량 설정이 바뀜. 다시 확인하기",
+                "the usage policy changed after the permit was issued; check again",
+            )
         )));
     }
     let mut record = record.consumed(now);
@@ -1012,7 +1099,11 @@ pub(super) fn consume_at(
     let used = || {
         refusal(
             PERMIT_USED,
-            "this permit was used by another process at the same moment",
+            either(
+                korean,
+                "같은 순간에 다른 프로세스가 이 허가 표를 씀",
+                "this permit was used by another process at the same moment",
+            ),
         )
     };
     match target.publish_runtime(&path, &issued, &updated) {
@@ -1162,6 +1253,22 @@ fn parse(arguments: &[String], consume: bool) -> Result<AuthorizeArguments, Adap
     })
 }
 
+/// The Korean name of a kind, with the word the command takes.
+fn kind_words(kind: AutomaticKind) -> String {
+    let name = match kind {
+        AutomaticKind::Slot => "작업자 자리",
+        AutomaticKind::Retry => "실패한 작업의 재시도",
+        AutomaticKind::Advisor => "검토 작업",
+        AutomaticKind::LoopIteration => "반복 작업",
+        AutomaticKind::RunResume => "멈춘 실행의 재개",
+        AutomaticKind::Lane => "메시지로 맡긴 작업",
+        AutomaticKind::Scheduled => "정해진 시각의 작업",
+        AutomaticKind::Subagent => "하위 에이전트",
+        AutomaticKind::Delegation => "넘겨준 작업",
+    };
+    format!("{name}({})", kind.as_str())
+}
+
 fn kinds() -> String {
     AutomaticKind::ALL
         .iter()
@@ -1218,21 +1325,33 @@ fn known_code(code: &str) -> Option<&'static str> {
 }
 
 /// What to do after each refusal.
-fn next_step_for(code: &str) -> &'static str {
+fn next_step_for(code: &str, korean: bool) -> &'static str {
     match code {
-        exception::STRUCTURALLY_UNAVAILABLE => exception::GRANT_STEPS,
+        exception::STRUCTURALLY_UNAVAILABLE => exception::grant_steps(korean),
         "hive.usage-auto-wait-reset"
         | "hive.usage-auto-weekly-floor"
         | "hive.usage-auto-threshold"
-        | EXHAUSTED => "tell the user the reason and ask once; after their go-ahead run the command in the message, then check again",
+        | EXHAUSTED => either(
+            korean,
+            "사용자에게 이유를 알리고 진행할지 한 번만 묻기. 진행하라고 하면 메시지에 있는 명령을 실행한 뒤 다시 확인하기",
+            "tell the user the reason and ask once; after their go-ahead run the command in the message, then check again",
+        ),
         hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
-            "free disk space or find why it cannot be measured (`hive storage`), then check again"
+            either(
+                korean,
+                "디스크 공간을 비우거나 재지 못한 이유를 찾은 뒤(`hive storage`) 다시 확인하기",
+                "free disk space or find why it cannot be measured (`hive storage`), then check again",
+            )
         }
-        _ => "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes",
+        _ => either(
+            korean,
+            "자동으로 아무것도 시작하지 말고 이유를 보고하기. 상황이 바뀌면 `hive usage authorize` 명령으로 다시 확인하기",
+            "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes",
+        ),
     }
 }
 
-fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
+fn refused(action: &'static str, error: &AdapterError, korean: bool) -> Option<ActionResult> {
     let (code, reason) = refusal_parts(error)?;
 
     Some(ActionResult {
@@ -1244,13 +1363,14 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
         message: reason,
         changed_paths: Vec::new(),
         evidence: Vec::new(),
-        next_action: Some(next_step_for(code).to_owned()),
+        next_action: Some(next_step_for(code, korean).to_owned()),
         data: Some(json!({"started": false})),
     })
 }
 
 fn run_consume(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     let parsed = parse(arguments, true)?;
+    let korean = unmeasured::speaks_korean(parsed.user_root.as_deref());
     let permit = parsed.permit.as_deref().unwrap_or_default();
     let owner = PermitUse {
         target: &parsed.target,
@@ -1263,13 +1383,20 @@ fn run_consume(arguments: &[String]) -> Result<ActionResult, AdapterError> {
     };
     match consume_automatic_permit(&owner, permit) {
         Ok(record) => {
-            let mut message = format!("the permit is spent; this {} may start now", record.kind);
+            let mut message = either(
+                korean,
+                format!(
+                    "허가 표를 씀. 이제 시작할 수 있음: {}",
+                    kind_words(parsed.kind)
+                ),
+                format!("the permit is spent; this {} may start now", record.kind),
+            );
             let mut data = json!({"permit": record, "started": true});
             let mut changed_paths = Vec::new();
             if let Some(line) = &record.unsaved {
                 warn_unsaved(&mut message, &mut data, line);
             } else {
-                changed_paths.push(super::portable_relative_path(&permit_path(permit)?));
+                changed_paths.push(super::portable_relative_path(&permit_path(permit, korean)?));
             }
             Ok(ActionResult {
                 schema_version: 1,
@@ -1284,7 +1411,7 @@ fn run_consume(arguments: &[String]) -> Result<ActionResult, AdapterError> {
                 data: Some(data),
             })
         }
-        Err(error) => refused("ConsumeUsagePermit", &error).ok_or(error),
+        Err(error) => refused("ConsumeUsagePermit", &error, korean).ok_or(error),
     }
 }
 
@@ -1293,6 +1420,7 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
         return run_consume(&arguments[1..]);
     }
     let parsed = parse(arguments, false)?;
+    let korean = unmeasured::speaks_korean(parsed.user_root.as_deref());
     let request = AutomaticRequest {
         target: &parsed.target,
         host: &parsed.host,
@@ -1314,6 +1442,7 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
             result.action = "AuthorizeAutomaticWork";
             let Some(permit) = authorization.permit else {
                 // A usage block keeps its own code; nothing starts.
+                (result.message, result.next_action) = blocked_words(&result, korean);
                 if let Some(data) = result.data.as_mut() {
                     data["started"] = json!(false);
                 }
@@ -1323,27 +1452,40 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
             result.code = AUTHORIZED;
             result.message = if permit.unsaved.is_some() {
                 // Nothing on disk to spend: `consume` would refuse work that may start.
-                format!(
-                    "this {} may start once within {PERMIT_SECONDS} seconds; start it without `hive usage authorize consume`",
-                    permit.kind
+                either(
+                    korean,
+                    format!(
+                        "{PERMIT_SECONDS}초 안에 한 번 시작할 수 있음: {}. `hive usage authorize consume` 없이 바로 시작하기",
+                        kind_words(parsed.kind)
+                    ),
+                    format!(
+                        "this {} may start once within {PERMIT_SECONDS} seconds; start it without `hive usage authorize consume`",
+                        permit.kind
+                    ),
                 )
             } else {
-                format!(
-                    "this {} may start once within {PERMIT_SECONDS} seconds; spend the permit with `hive usage authorize consume --permit {}` right before it starts",
-                    permit.kind, permit.permit_id
+                either(
+                    korean,
+                    format!(
+                        "{PERMIT_SECONDS}초 안에 한 번 시작할 수 있음: {}. 시작하기 바로 전에 `hive usage authorize consume --permit {}` 명령으로 허가 표 쓰기",
+                        kind_words(parsed.kind),
+                        permit.permit_id
+                    ),
+                    format!(
+                        "this {} may start once within {PERMIT_SECONDS} seconds; spend the permit with `hive usage authorize consume --permit {}` right before it starts",
+                        permit.kind, permit.permit_id
+                    ),
                 )
             };
             if let Some(label) = &permit.report_label {
-                result.message = format!(
-                    "{label}: {}; every report of this work shows \"{label}\"",
-                    result.message
-                );
+                result.message = labelled(label, &result.message, korean);
             }
             if permit.unsaved.is_none() {
                 result
                     .changed_paths
                     .push(super::portable_relative_path(&permit_path(
                         &permit.permit_id,
+                        korean,
                     )?));
             }
             let data = result.data.get_or_insert_with(|| json!({}));
@@ -1364,7 +1506,7 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
             }
             Ok(result)
         }
-        Err(error) => refused("AuthorizeAutomaticWork", &error).ok_or(error),
+        Err(error) => refused("AuthorizeAutomaticWork", &error, korean).ok_or(error),
     }
 }
 

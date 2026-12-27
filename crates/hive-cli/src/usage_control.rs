@@ -10,9 +10,9 @@ pub(crate) use auto_mode::{reset_time, wait_reset_guidance, AutoView};
 #[cfg(test)]
 pub(crate) use automatic::tests::{Refused, NO_NEW_FILE};
 pub(crate) use automatic::{
-    authorize_automatic_dispatch, automatic_bundle, automatic_check_host, refusal_parts,
-    spend_hook_permit, usage_view, warn_unsaved, AutomaticAuthorization, AutomaticKind,
-    AutomaticRequest, UsageView, USAGE_UNKNOWN, USER_GO_AHEAD,
+    authorize_automatic_dispatch, automatic_bundle, automatic_check_host, blocked_words, labelled,
+    refusal_parts, spend_hook_permit, usage_view, warn_unsaved, AutomaticAuthorization,
+    AutomaticKind, AutomaticRequest, UsageView, USAGE_UNKNOWN, USER_GO_AHEAD,
 };
 pub(crate) use exception::{STRUCTURALLY_UNAVAILABLE, STRUCTURAL_EXCEPTION};
 pub(crate) use relay::relay_steps;
@@ -696,8 +696,26 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
             Err(AdapterError::Input("usage requires an action".to_owned())),
         ),
     };
-    let result = result.unwrap_or_else(|error| failure_result(action, &error));
+    let result = result.unwrap_or_else(|error| command_failure(action, &error, arguments));
     emit_action_result(&result)
+}
+
+/// The failure of one usage command. The two automatic-work commands speak the saved language
+/// (OV170-385); the others keep their English text.
+fn command_failure(
+    action: &'static str,
+    error: &AdapterError,
+    arguments: &[String],
+) -> ActionResult {
+    let mut result = failure_result(action, error);
+    if matches!(
+        arguments.first().map(String::as_str),
+        Some("authorize" | "exception")
+    ) {
+        result.message =
+            crate::bilingual::error(result.message, crate::bilingual::asks_korean(arguments));
+    }
+    result
 }
 
 fn parse_capture(arguments: &[String]) -> Result<CaptureArguments, AdapterError> {
@@ -2415,6 +2433,9 @@ fn missing_window_labels(
 /// Resolution paths for a checked window without a measurement. No path is taken automatically.
 fn missing_measurement_next_action(config: &InstalledUsageConfig, windows: &[&str]) -> String {
     let host = config.primary_host.as_str();
+    if config.interface_language == "ko" {
+        return missing_measurement_next_action_ko(host, windows);
+    }
     let capture = match host {
         "claude" => "the Hive plugin records usage by itself in the terminal (Claude Code 2.1.287 or later) and the desktop app (2.1.286 or later); update an older terminal with `claude update` (the desktop app updates itself). The first measurement arrives after the next Claude response. Only for an older version, or where plugin code is blocked, connect the status line instead: `hive setup --scope user --section usage --claude-statusline preview`",
         "codex" => "make the Codex native usage reading available (`hive usage probe-native --host codex`)",
@@ -2431,6 +2452,27 @@ fn missing_measurement_next_action(config: &InstalledUsageConfig, windows: &[&st
         "no measurement for checked usage window(s): {}. Work continues with a warning. To measure usage: {capture}; or review consented fallback `hive usage fallback-install --host {host} --dry-run --output json`",
         windows.join(", ")
     )
+}
+
+/// The same next step in Korean: `authorize` hands it on (OV170-385).
+fn missing_measurement_next_action_ko(host: &str, windows: &[&str]) -> String {
+    let capture = match host {
+        "claude" => "Hive 플러그인이 터미널(Claude Code 2.1.287 이상)과 데스크톱 앱(2.1.286 이상)에서 스스로 사용량을 기록함. 오래된 터미널판은 `claude update`로 업데이트하기(데스크톱 앱은 스스로 업데이트). 첫 측정값은 Claude가 다음에 답한 뒤 도착. 버전이 낮거나 플러그인 코드가 막힌 곳에서만 상태 줄 연결하기: `hive setup --scope user --section usage --claude-statusline preview`",
+        "codex" => "Codex가 사용량을 직접 알려 줄 수 있는지 확인하기(`hive usage probe-native --host codex`)",
+        "antigravity" => "`hive setup --scope user --section usage --antigravity-statusline preview` 명령으로 Antigravity CLI 상태 줄 연결을 미리 본 뒤, 화면에 나온 승인 지문으로 적용하기. 첫 측정값은 Antigravity CLI가 다음에 답한 뒤 도착(Antigravity IDE 데스크톱 세션은 CLI 상태 줄을 실행하지 않음)",
+        _ => "이 세션에서 AI 도구의 사용량 기록 켜기",
+    };
+    let windows = windows
+        .iter()
+        .map(|window| crate::discord::window_display(window, true))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let fallback = if host == "antigravity" {
+        String::new()
+    } else {
+        format!(". 동의가 필요한 다른 측정 방법 살펴보기: `hive usage fallback-install --host {host} --dry-run --output json`")
+    };
+    format!("확인할 사용량 한도의 측정값 없음: {windows}. 경고만 하고 작업은 계속. 사용량을 재는 방법: {capture}{fallback}")
 }
 
 /// Whether the measurement of the checked windows is current and complete; `None` checks every

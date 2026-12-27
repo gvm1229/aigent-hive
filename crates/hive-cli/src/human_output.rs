@@ -570,6 +570,8 @@ fn failure(value: &Value, language: InterfaceLanguage, ko: &str, family: &str) -
             // Keep the specific detail the code sentence cannot know.
             write!(output, "\n세부 내용(영문 원문): {}", sentence(&message))
                 .expect("formatting a String");
+        } else if own_language(value) && !message.is_empty() {
+            write!(output, "\n세부 내용: {}", sentence(&message)).expect("formatting a String");
         }
     } else if has_hangul(&message) {
         output.push_str(&message);
@@ -587,6 +589,14 @@ fn failure(value: &Value, language: InterfaceLanguage, ko: &str, family: &str) -
     ));
     output.push_str(&terminal_resume(value, language));
     output
+}
+
+/// The commands whose refusals keep their detail beside the code sentence in Korean too (OV170-385).
+fn own_language(value: &Value) -> bool {
+    value["action"].as_str().is_some_and(|action| {
+        action.starts_with("Slot")
+            || matches!(action, "AuthorizeAutomaticWork" | "ConsumeUsagePermit")
+    })
 }
 
 /// Show roster load notices (OV170-038) right after the first line, success or failure.
@@ -721,6 +731,9 @@ fn missing_option(message: &str) -> Option<String> {
         "missing value for ",
         " requires ",
         "missing ",
+        // The Korean words of `crate::bilingual`.
+        "필수 옵션 누락: ",
+        "값 누락: ",
     ]
     .iter()
     .find_map(|marker| lower.find(marker).map(|at| &message[at + marker.len()..]))?;
