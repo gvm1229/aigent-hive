@@ -9,6 +9,10 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Tests name the running programs that decide about an earlier Hive's lock (OV170-444).
+test-programs = []
+
 [dependencies]
 cap-fs-ext.workspace = true
 cap-std.workspace = true

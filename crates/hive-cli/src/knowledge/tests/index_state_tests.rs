@@ -136,6 +136,13 @@ fn an_hour_old_lock_of_an_earlier_hive_is_moved_aside_and_reported() {
         .unwrap()
         .set_modified(written)
         .unwrap();
+    // Programs that run since long before, with `hive` inside their name (OV170-444).
+    hive_wiki::list_other_programs(&[
+        ("ArchiveService", 1),
+        ("Archive Utility", 1),
+        ("The Unarchiver", 1),
+        ("archiver", 1),
+    ]);
     let result = retrieve(user.path(), "filled buttons");
     assert_eq!((result.exit_code, hits(&result)), (0, 1));
     let index = &result.data.as_ref().unwrap()["index"];
