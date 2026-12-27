@@ -423,7 +423,7 @@ hive usage monitor status --user-root <사용자 폴더>
 hive usage monitor disable --user-root <사용자 폴더>
 ```
 
-- 켜기에는 미리 보기의 정확한 지문 필요. 설치나 갱신만으로 새로 켜지 않으며 기존 선택은 유지
+- 켜기에는 미리 보기의 정확한 지문 필요. 설치나 갱신만으로 새로 켜지 않으며 기존 선택은 유지. 설정의 사용량 모니터나 백그라운드 측정이 꺼져 있으면 미리 보기의 코드는 `hive.usage-monitor-settings-off`. 지문 대신 꺼진 항목과 설정 명령(`hive setup --scope user --section usage`) 표시
 - `status`는 설정 활성 여부와 실제 실행·버전·측정 경로·실패를 따로 표시
 - `disable`은 Hive의 예약 작업만 제거. 측정 기록과 실행 파일은 보존
 

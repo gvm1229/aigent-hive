@@ -403,6 +403,9 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     }
     let result = parse_and_run(args);
     let mut result = match result {
+        Ok(data) if data["settings_off"].is_array() => {
+            preview_with_settings_off(data, crate::human_output::language())
+        }
         Ok(data) => response(
             "success",
             0,
@@ -450,6 +453,46 @@ fn response(
     }
 }
 
+/// A preview that `enable` would refuse: it names the settings to turn on first (OV170-382).
+fn preview_with_settings_off(
+    data: Value,
+    language: crate::user_setup::InterfaceLanguage,
+) -> ActionResult {
+    let ko = language == crate::user_setup::InterfaceLanguage::Ko;
+    let names = data["settings_off"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|key| {
+            let name = match (key == preferences::MONITOR, ko) {
+                (true, true) => "사용량 모니터",
+                (true, false) => "Usage monitor",
+                (false, true) => "백그라운드 측정",
+                (false, false) => "Background measurement",
+            };
+            format!("{name}({key})")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message = if ko {
+        format!(
+            "지금은 백그라운드 측정을 켤 수 없습니다. 먼저 설정에서 꺼진 항목을 켜 주세요: {names}"
+        )
+    } else {
+        format!("Background measurement cannot be turned on yet. First turn on in setup: {names}")
+    };
+    let mut result = response(
+        "success",
+        0,
+        "hive.usage-monitor-settings-off",
+        &message,
+        Some(data),
+    );
+    result.next_action = Some("hive setup --scope user --section usage".to_owned());
+    result
+}
+
 fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
     let action = args.first().map_or("", String::as_str);
     if !matches!(action, "preview" | "enable" | "disable" | "run") {
@@ -471,7 +514,16 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
                 .is_file()
                 .then(|| existing_lock(&root, "control.lock"))
                 .transpose()?;
-            preview(root.requested_path())
+            let mut view = preview(root.requested_path())?;
+            let off = preferences::switched_off(&root)?;
+            if !off.is_empty() {
+                // `enable` refuses these settings, so there is nothing to approve yet.
+                if let Some(fields) = view.as_object_mut() {
+                    fields.remove("preview_digest");
+                }
+                view["settings_off"] = json!(off);
+            }
+            Ok(view)
         }),
         "enable" => upgrade::when_free(|| enable(&root, confirm.as_deref().unwrap_or_default())),
         "disable" => upgrade::when_free(|| disable(&root)),
