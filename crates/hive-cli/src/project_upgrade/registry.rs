@@ -6,7 +6,7 @@
 //! (the folder itself and up to three levels below it, no symlinks, no hidden folders), and
 //! merges what it finds: an entry is only ever added, never changed or removed. Each new entry
 //! uses the same rules as `hive setup` (`reconcile_project_registry`): the canonical root, the id
-//! `project-<first 24 hex of sha256(root)>`, `enabled` = `wiki_enabled`, the Wiki language and
+//! `project-<first 24 hex of sha256(root)>` (or the one shared with another computer), `enabled` = `wiki_enabled`, the Wiki language and
 //! `project-private` visibility. Without `--confirm` it is a preview with an approval digest;
 //! with the exact digest it first copies the current registry to `hive-backups/`, then adds.
 //!
@@ -287,7 +287,7 @@ fn find_projects(
         return;
     }
     if is_project {
-        match registration(folder, &harness) {
+        match registration(folder, &harness, user_root) {
             Ok(registration) => found.push(Found { registration }),
             Err(reason) => skipped.push(json!({"root": folder, "reason": reason})),
         }
@@ -342,7 +342,11 @@ fn linked_worktree_main(folder: &Path) -> Option<PathBuf> {
 }
 
 /// The registration `hive setup` writes for this project.
-pub(crate) fn registration(folder: &Path, harness: &Path) -> Result<RegisteredProject, String> {
+pub(crate) fn registration(
+    folder: &Path,
+    harness: &Path,
+    user_root: &Path,
+) -> Result<RegisteredProject, String> {
     let metadata = fs::symlink_metadata(harness).map_err(|error| error.to_string())?;
     if metadata.len() > MAX_HARNESS_BYTES {
         return Err("harness.toml exceeds 64 KiB".to_owned());
@@ -362,10 +366,10 @@ pub(crate) fn registration(folder: &Path, harness: &Path) -> Result<RegisteredPr
         _ => return Err("harness.toml has no valid wiki_language".to_owned()),
     };
     let root = canonical_root(folder).map_err(|error| error.to_string())?;
-    let root_text = root.to_str().ok_or("project root is not valid UTF-8")?;
-    let digest = sha256_digest(root_text.as_bytes());
+    let id = hive_wiki::project_link::project_id_for(user_root, &root)
+        .map_err(|error| error.to_string())?;
     Ok(RegisteredProject {
-        id: format!("project-{}", &digest["sha256:".len()..][..24]),
+        id,
         root,
         enabled,
         language,

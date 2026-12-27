@@ -9,6 +9,7 @@
 
 use super::job::{Job, Stop};
 use super::record::{Auto, Connection, Problem, Records, SettingsNews};
+use super::same_project;
 use super::settings;
 use super::sync_run::{sync, unsent, SyncOptions, SyncReport};
 use crate::knowledge::lifetime::{days_from_civil, today};
@@ -175,6 +176,7 @@ pub(super) fn note_questions(
         auto.arrived = cloud_shared_keys(job.user_root, &auto.arrived)?;
         open.extend(cloud_questions(job.user_root, &state, &auto.arrived)?);
     }
+    open.extend(same_project::waiting(job, cloud)?);
     let known = std::mem::take(&mut auto.questions);
     auto.questions = open
         .into_iter()
@@ -252,9 +254,9 @@ pub(super) fn announce(
     if auto.questions.values().any(|told| due(told.as_ref())) {
         let count = auto.questions.len();
         lines.push(if ko {
-            format!("두 컴퓨터에서 서로 다르게 바뀐 Hive 지식이나 설정이 {count}개 있어 사용자의 선택이 필요합니다. 지금은 두 내용 모두 안전하게 남아 있습니다. (에이전트: 사용자의 요청을 먼저 처리하고, 그 턴 끝에 `hive knowledge cloud conflicts --output json`을 실행해 나온 질문을 선택형으로 한 번 묻고 고른 답의 명령을 실행. 사용자 답 없이 고르기 금지)")
+            format!("두 컴퓨터에서 서로 다르게 바뀐 Hive 지식이나 설정, 같은 것인지 확인할 프로젝트가 {count}개 있어 사용자의 선택이 필요합니다. 지금은 두 내용 모두 안전하게 남아 있습니다. (에이전트: 사용자의 요청을 먼저 처리하고, 그 턴 끝에 `hive knowledge cloud conflicts --output json`을 실행해 나온 질문을 선택형으로 한 번 묻고 고른 답의 명령을 실행. 사용자 답 없이 고르기 금지)")
         } else {
-            format!("{count} pieces of Hive knowledge or settings were changed differently on two computers and need the user's choice. Both versions are safe for now. (Agent: finish the user's request first; at the end of that turn run `hive knowledge cloud conflicts --output json`, ask its question once as a choice question, then run the command of the chosen answer. Never choose without the user.)")
+            format!("{count} pieces of Hive knowledge or settings changed differently on two computers, or projects that may be the same, need the user's choice. Both versions are safe for now. (Agent: finish the user's request first; at the end of that turn run `hive knowledge cloud conflicts --output json`, ask its question once as a choice question, then run the command of the chosen answer. Never choose without the user.)")
         });
         for told in auto.questions.values_mut() {
             *told = Some(today.to_owned());
