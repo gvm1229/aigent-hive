@@ -9,7 +9,7 @@ summary: "외부 서명 Ed25519 Judge quorum의 검증 경계."
 tags: [judge, security, verification]
 aliases: ["Ed25519 judge quorum"]
 sources:
-  - "repo:docs/architecture/judge-trust-boundary.md#sha256:dd8687d03dd9b24340627d01891bb00d73a4d77ff57c99dedc88ebb59f502dc4"
+  - "repo:docs/architecture/judge-trust-boundary.md#sha256:ba816f14dd830e1299ef1a41baaeddffead88cffb23e29ee0599423bd02f3fa1"
   - "repo:docs/archive/plans/foundations/model-routed-custom-subagents.md#sha256:4c3afaeced5757b253c3c84b747c9478684f4436fe548948f342ee888f10c29e"
   - "repo:docs/decisions/ADR-0007-ed25519-judge-trust.md#sha256:5a17bcd8f6869437a9e37c025c4fa2da285ff03af16a7144552162bac5a09a1a"
   - "repo:docs/decisions/ADR-0019-hive-native-iterative-execution.md#sha256:3bdc09d7cc02ced6cf4eb2a4dc4fa5e734653581144d8ab4e57914e21f4bb612"
