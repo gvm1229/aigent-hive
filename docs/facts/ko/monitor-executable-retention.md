@@ -9,7 +9,7 @@ summary: "격리한 감시 파일의 전체 바이트와 끝을 대조하는 정
 tags: [monitor, safety, storage]
 aliases: [monitor-executable-retention]
 sources:
-  - "repo:crates/hive-cli/src/run.rs#sha256:eb324c98ed6d62ef7f1fe191ccf16032eeb5dc24da404ecc3c8e320e403ca11d"
+  - "repo:crates/hive-cli/src/run.rs#sha256:f3fe2249c60c955c8dc6d2b147d598a3a1db265692750d3698bd49c7f4e0528f"
   - "repo:crates/hive-cli/src/usage_monitor/upgrade.rs#sha256:751b3d2dba7d64c5429a9c9051bf11d1e414ac30c132394e81c44fc4a0dce656"
   - "repo:docs/research/overhaul/OV142-003.md#sha256:cca4bacca35c316ade0533af924d4c581663be8b62dd20c52eed3198755fe09e"
   - "repo:docs/research/overhaul/OV142-008.md#sha256:3ecf719a27c420dc624a9195c8053b057de12c616a4f334ad7c45a65cd4d07f2"

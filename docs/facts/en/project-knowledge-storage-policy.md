@@ -10,7 +10,7 @@ tags: [index, knowledge, policy]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:4132ff45f7ce2e09f51c28a9210211078a6d4ebf7de287a547c5e6c080b1d36c"
-  - "repo:crates/hive-wiki/src/shared.rs#sha256:143d13fc0aee9a97622bc62b24063c7070964d00aeca8369656b94fb9c1d6c12"
+  - "repo:crates/hive-wiki/src/shared.rs#sha256:9399ca5bf38b963bdd5b09f4da1eec278d85f9b76ce9d2591655ddebbd7fcb07"
   - "repo:docs/plans/details/project-local-global-readonly/design.md#sha256:36ac8d8614740b3b0c45b4b2cd0b81d6daffdac00f5533abad8e1970869b863f"
 links: [knowledge-cross-project-access, project-scoped-remember, shared-index]
 reviewed_revision: "git:dd581c30013516a6649e74e3c0d80bf7d46cb278"

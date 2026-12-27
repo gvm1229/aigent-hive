@@ -16,7 +16,7 @@ sources:
   - "repo:crates/hive-wiki/src/rag.rs#sha256:7007ce14dc645c46db4edc7116bec08161fc206063fc61202b7438b1d2aa0156"
   - "repo:crates/hive-wiki/src/store.rs#fn:auto_promote_reviewed_scan_claims_atomic#sha256:d11d8eb6786dbac63ec5ce1685f3ac2881fc3aefa1c309d6a1192591eff5c108"
   - "repo:crates/hive-wiki/src/store.rs#fn:invalidate_promoted_claims_for_source#sha256:f947dff93fc527e6e02538e3c3fea593f6874a112f62aa6c06a312db40da0fa3"
-  - "repo:crates/hive-wiki/src/store.rs#fn:retrieve#sha256:42cd28e1cadea3e030ecb5959a5618906496d4af44cd807beedec2bf1c76589e"
+  - "repo:crates/hive-wiki/src/store.rs#fn:retrieve#sha256:2bbd27fbb857247462384d673ce7f6081935dc22b1288e58438c7ddbd321ab8c"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:harness/skills/knowledge-capture/references/scan.md#sha256:98c25cae1177c35202944996aa09486e1de2bdadd35eaeb15b0c9fe276ee1117"
   - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:70d92748489ef7af15631411fa265e8c6ac35e9f90c7c6db5e1e6704f2c826a5"

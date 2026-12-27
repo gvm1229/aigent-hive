@@ -9,7 +9,7 @@ summary: "Independent Directive Transplantation"
 tags: [directive, project, skill]
 aliases: []
 sources:
-  - "repo:harness/directives/00-project-harness.md#sha256:2709b9210f7b208c6cdc0ce2797c630cd98cc26bc214aecaa417af54315ffc34"
+  - "repo:harness/directives/00-project-harness.md#sha256:a724f79cfa92ef604e6161efa3611f3f5a55da78d3f45623bc7ca3a0016f1736"
   - "repo:harness/skills/amend-directive/SKILL.md#sha256:47a488e35389c4cc8835388cccb0df06d7844e6947ce51bf0b3c58166425eef9"
   - "repo:harness/skills/amend-directive/references/transplant.md#sha256:ccf62ac92693760e2b7267679880edb41c55439fb7668dac36db470cfccf3b12"
 links: [agent-directive-ownership, codex-skill-delivery]

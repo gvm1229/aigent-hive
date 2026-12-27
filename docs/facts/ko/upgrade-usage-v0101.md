@@ -10,7 +10,7 @@ tags: [migration, project-upgrade, usage, v0-10-1]
 aliases: ["0.10.1 upgrade repair"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#fn:authenticate_historical_base#sha256:f862afeb71965129d43dce64e232d528ab8182b0e84992675dbaa9bbdd515fa0"
-  - "repo:crates/hive-cli/src/project_upgrade.rs#fn:prepare_candidate#sha256:e2d349aef48a649714a32218cea4b4918823e6e3ac244f10f82bcf05c45f7f8c"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#fn:prepare_candidate#sha256:40351f260d98e5fc5b18b7407713e1c2d17d04cfbfb5f3f9b99b714e8237c344"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:check_captured_inner#sha256:ddc723efa57e2f294d052ccbb5190aca3e4d5a4e9f541d1f4bf2d966c914a5ed"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_policy_digest#sha256:cec0a10e6257e05b21d3a749c837e5de4cd5593c426c44c7ace3ff6cc1bf64ef"
   - "repo:crates/hive-cli/src/user_install.rs#fn:historical_user_files#sha256:6086af0fb3452c80a040592acf64be9f555ba5293d411f49ef2f8bf42d1bdbbc"
@@ -18,7 +18,7 @@ sources:
   - "repo:crates/hive-render/src/lib.rs#fn:historical_project_upgrade_candidate_in#sha256:9097888b561211ab262d470a8d437b9e1f22b46ac0c89dabf542c4fc77133323"
   - "repo:crates/hive-render/src/lib.rs#fn:normalize_project_skill_policy#sha256:295367ae57095a31a6395f0f36705cb13d5be7753f92c3103c2d354c60887e35"
   - "repo:crates/hive-render/src/lib.rs#fn:project_upgrade_candidate_impl#sha256:31343a7be38268a6aea530d88626944dfc911700abffa0b6e301142dcaab6aab"
-  - "repo:docs/guides/usage-monitor.md#sha256:79b2ef5391b842fe80d710fe54b2cd115d28b933dbb66d47071cd77a1b565b11"
+  - "repo:docs/guides/usage-monitor.md#sha256:c0da1d16399908b8b1facdd0bb60e17dfd4da5d5e1dcda08c902f79a4155bab9"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
 links: [historical-project-base-coverage, skill-retirement-migration, usage-monitor-targets, usage-thresholds]

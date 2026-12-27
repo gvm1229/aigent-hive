@@ -9,7 +9,7 @@ summary: "Host-owned goals or tasks use a bounded closure gate; a whole block re
 tags: [hooks, orchestration, v0-10]
 aliases: ["Continuation closure gate"]
 sources:
-  - "repo:crates/hive-cli/src/run.rs#sha256:eb324c98ed6d62ef7f1fe191ccf16032eeb5dc24da404ecc3c8e320e403ca11d"
+  - "repo:crates/hive-cli/src/run.rs#sha256:f3fe2249c60c955c8dc6d2b147d598a3a1db265692750d3698bd49c7f4e0528f"
   - "repo:crates/hive-core/src/run.rs#sha256:4e05150d763308cee74f08b96d03502c9a8daf589f7ea4b3bd5d8ec79bf9f133"
   - "repo:harness/project-bases/0.16.1/skills/verified-workflow/SKILL.md#sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6"
   - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:b6e67ba72e8bd030fca1e480298bf906b426693fd80b6e70b45a8f7429c2333e"

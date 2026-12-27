@@ -9,7 +9,7 @@ summary: "A successful direct 0.10.0 upgrade removes authenticated retired Skill
 tags: [migration, skills, upgrade, v0-10]
 aliases: ["Retired Skill cleanup"]
 sources:
-  - "repo:.github/workflows/release-publish.yml#sha256:47f42c3f6ffa17deff78a646d1610a6a117622bf20a468e86860d59f23e8e431"
+  - "repo:.github/workflows/release-publish.yml#sha256:cfd15747e28c3cb09394c61d079d363a45f6a0d43a6fbeb68a04c3717c00fc04"
   - "repo:crates/hive-cli/src/user_install.rs#fn:historical_user_files#sha256:6086af0fb3452c80a040592acf64be9f555ba5293d411f49ef2f8bf42d1bdbbc"
   - "repo:crates/hive-cli/src/user_install.rs#fn:retired_skill_artifact_paths#sha256:f518bba7593e3e4fe6740661b98c960f1e712e996d49d46aba1a9d48c086de8a"
   - "repo:docs/archive/plans/skill-retirement-migration-0.10.0.md#sha256:e66efa519b656dc8cd7f8882fca55f3ba5f25383c305b7fd231dc991462415f9"

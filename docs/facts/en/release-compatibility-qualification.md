@@ -9,7 +9,7 @@ summary: "The published 0.9.5 release keeps compatibility qualification reproduc
 tags: [compatibility, migration, release, testing]
 aliases: ["Compatibility matrix gate"]
 sources:
-  - "repo:.github/workflows/release-runtime.yml#sha256:49995122addcea1d9dda7a61d59194331fbb02c1a8c9a48e6aab42481e06f273"
+  - "repo:.github/workflows/release-runtime.yml#sha256:026bc3d88173bd4d2e2af8ee7673bf399ac30bd9f00fdf5db8c24c8def2d4b46"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
 links: [historical-project-base-coverage, release-verification, test-lane-inventory]
 reviewed_revision: "git:a520f8e5113c7fc02711eb5e5d8021605f7ee551"
