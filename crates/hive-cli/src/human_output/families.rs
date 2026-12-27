@@ -129,12 +129,19 @@ fn storage_details(data: &Value, ko: bool, out: &mut String) -> Option<()> {
 fn retired_programs(data: &Value, ko: bool, out: &mut String) {
     for (list, next) in [("cleanup_candidates", true), ("pending", false)] {
         for item in data[list].as_array().into_iter().flatten() {
-            if item["kind"] != "retired program image" || item["bytes"].as_u64().is_none() {
+            // OV170-421: a copy that waits for the end of a replacement is an old program too.
+            let copy = item["kind"] == "replaced program copy";
+            let known = copy || item["kind"] == "retired program image";
+            if !known || item["bytes"].as_u64().is_none() {
                 continue;
             }
             let bytes = size(item["bytes"].as_u64().unwrap_or(0));
             let path = item["path"].as_str().unwrap_or("?");
             let state = match (next, item["running"] == true, ko) {
+                (false, false, true) if item["update_finishes"] == true => "프로그램 교체가 끝나지 않아 보관, 다음 `hive update`가 마무리한 뒤 삭제",
+                (false, false, false) if item["update_finishes"] == true => "kept because the program replacement is not finished; the next `hive update` finishes it and removes this",
+                (false, false, true) if copy => "복구에 필요할 수 있어 보관, 필요 없어지면 자동으로 삭제",
+                (false, false, false) if copy => "kept because a recovery may need it, removed automatically once none does",
                 (true, _, true) => "다음 Hive 명령이 자동으로 삭제",
                 (true, _, false) => "the next Hive command removes it",
                 (_, true, true) => "아직 실행 중, 실행이 끝나면 자동으로 삭제",
@@ -142,7 +149,12 @@ fn retired_programs(data: &Value, ko: bool, out: &mut String) {
                 (_, false, true) => "자동으로 삭제하지 않음",
                 (_, false, false) => "not removed automatically",
             };
-            let label = label_for(ko, "이전 버전의 프로그램 파일", "Program file of the previous version");
+            let record = std::path::Path::new(path).extension().is_some_and(|kind| kind == "json");
+            let label = if record {
+                label_for(ko, "프로그램 교체 기록", "Record of a program replacement")
+            } else {
+                label_for(ko, "이전 버전의 프로그램 파일", "Program file of the previous version")
+            };
             let _ = write!(out, "\n- {label}: {bytes}, {state} ({path})");
         }
     }

@@ -11,8 +11,12 @@ mod turn;
 pub(crate) use direct_replacement::defer_after_handoff as defer_replacement_cleanup;
 pub(crate) use direct_replacement::run_scope as run_replacement_scope;
 pub(crate) use direct_replacement::run_worker as run_replacement_cleanup;
+pub(crate) use direct_replacement::settle_at as settle_replacement;
 pub(crate) use removal::remove_owned_core;
-pub(crate) use retired_images::{sweep_at as sweep_retired_images, State as RetiredImage};
+pub(crate) use retired_images::{
+    sweep_at as sweep_retired_images, Item as RetiredItem, State as RetiredImage,
+    UNFINISHED as REPLACEMENT_UNFINISHED,
+};
 
 use crate::usage::{CommandRunner, SystemCommandRunner};
 use hive_core::setup::{InteractionMode, InteractionRequest};
@@ -425,7 +429,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     let turn = turn::Turn::new(folder.as_deref(), language);
     // An update that runs now finishes its own replacement.
     if arguments.handoff_executable.is_none() && turn.try_take() {
-        resume_direct_replacement(&running);
+        resume_direct_replacement(&rescue::replaced_program(&running));
         turn.release();
     }
     // An interrupted setup is finished after the handoff: the newest program's update
@@ -510,10 +514,11 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         &core_update,
     );
     if core_update.status == "verified" && turn.take().is_ok() {
-        match direct_replacement::finish(executable, None, false) {
+        let replaced = rescue::replaced_program(executable);
+        match direct_replacement::finish(&replaced, None, false) {
             Ok(Some(view)) => {
                 let failure = if view["state"] == "after-process-exit" {
-                    direct_replacement::spawn(executable, &view).err()
+                    direct_replacement::spawn(&replaced, &view).err()
                 } else {
                     None
                 };

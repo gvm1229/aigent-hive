@@ -1961,6 +1961,7 @@ fn finish_settled(
         language == crate::user_setup::InterfaceLanguage::Ko,
         &mut result,
     );
+    backup::skipped::attach_closed_guide(&command.user_root, language, &mut result);
     user_edits::attach(&command.user_root, language, &mut result);
     result
 }
@@ -3997,10 +3998,12 @@ fn execute_planned(
             Ok(result)
         }
         UserMode::Validate => {
-            if !plan.changed_paths.is_empty() {
+            let drifted = drifted_paths(plan);
+            if !drifted.is_empty() {
                 return Err(InstallError::Verification(format!(
-                    "user installation drift detected at {} path(s)",
-                    plan.changed_paths.len()
+                    "{DRIFT_DETECTED} at {} path(s): {}",
+                    drifted.len(),
+                    record_recovery::names(&drifted, false)
                 )));
             }
             let executable = qualify_host(arguments, plan, runner)?;
@@ -4031,6 +4034,40 @@ fn execute_planned(
         UserMode::Apply => execute_apply(operation, arguments, runner, plan),
         UserMode::Recover => unreachable!("recovery returns before plan construction"),
     }
+}
+
+/// How a check names Hive files that no longer hold what Hive installs.
+const DRIFT_DETECTED: &str = "user installation drift detected";
+
+/// The paths an apply would really change. The install record also holds the digest of whole
+/// files the user shares with Hive, such as `~/.claude/CLAUDE.md`. A line the user wrote outside
+/// the Hive block changes only that digest, which is not drift (OV170-424).
+fn drifted_paths(plan: &UserPlan) -> Vec<&String> {
+    let record = portable(&plan.manifest_relative);
+    let record_is_current = || {
+        let installed = plan
+            .expected_before
+            .get(&plan.manifest_relative)?
+            .as_ref()?;
+        let planned = &plan.files.get(&plan.manifest_relative)?.bytes;
+        Some(without_shared_digests(installed)? == without_shared_digests(planned)?)
+    };
+    plan.changed_paths
+        .iter()
+        .filter(|path| **path != record || record_is_current() != Some(true))
+        .collect()
+}
+
+/// An install record without what changes with the user's own text in a shared file.
+fn without_shared_digests(record: &[u8]) -> Option<Vec<u8>> {
+    let mut record = serde_json::from_slice::<UserOwnershipManifest>(record).ok()?;
+    record.plan_digest.clear();
+    for entry in &mut record.entries {
+        if !is_managed_ownership(&entry.ownership) {
+            entry.digest.clear();
+        }
+    }
+    json_line(&record).ok()
 }
 
 fn requires_preserving_reinstall(error: &InstallError) -> bool {
@@ -4815,6 +4852,9 @@ fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, I
         )
         .map_err(|error| InstallError::Conflict(error.message().to_owned()))?
     };
+    // Nothing needs the guide, so one that stays closed keeps its old content and the rest is
+    // installed. The result and `hive doctor` name it (OV170-423).
+    files.retain(|relative, _| !backup::skipped::closed_guide(&arguments.root_cap, relative));
     let mut expected_before =
         snapshot_operation_paths(&arguments.root_cap, &files, &retired_files)?;
     for change in &deferred_projection.changes {
@@ -4952,16 +4992,14 @@ fn validate_prior_ownership(
                 .collect::<BTreeMap<_, _>>()
         });
     for (relative, planned) in files {
-        if read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?.is_none() {
-            continue;
-        }
-        let path = portable(relative);
         if matches!(
             planned.ownership,
             "shared-marker" | "shared-migration-state" | "canonical-data-protected"
-        ) {
+        ) || read_optional_regular(root, relative, MAX_USER_FILE_BYTES)?.is_none()
+        {
             continue;
         }
+        let path = portable(relative);
         let Some(entry) = authenticated_entries.get(path.as_str()) else {
             let prefix = if adoption.is_some() {
                 format!("{NOT_ADOPTABLE}: ")
@@ -5719,7 +5757,11 @@ fn seed_root_knowledge(
 ) -> Result<(), InstallError> {
     for (relative, seed, replaceable) in ROOT_KNOWLEDGE_SEEDS {
         let relative = PathBuf::from(relative);
-        let bytes = read_optional_regular(root, &relative, MAX_USER_FILE_BYTES)?
+        let installed = match read_optional_regular(root, &relative, MAX_USER_FILE_BYTES) {
+            Err(_) if backup::skipped::closed_guide(root, &relative) => None,
+            installed => installed?,
+        };
+        let bytes = installed
             .filter(|bytes| !replaceable.contains(&sha256_digest(bytes).as_str()))
             .unwrap_or_else(|| seed.to_vec());
         files.insert(
@@ -10722,6 +10764,8 @@ pub(crate) mod tests {
     use super::*;
 
     mod app_copies;
+    mod check_drift;
+    mod check_record;
     mod knowledge_notes;
     mod own_files;
     mod plugin_damage;

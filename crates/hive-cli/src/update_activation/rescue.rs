@@ -28,6 +28,18 @@ pub(super) fn global_owner(executable: &Path, version: &PackageVersion) -> Optio
     Some(owner_on_path(&path_folders(), version))
 }
 
+/// The program whose replacement this run finishes. An `npx` run replaces the direct install on
+/// `PATH`, never the cache it runs from; looking beside itself left the replacement record behind
+/// every time (OV170-421).
+pub(super) fn replaced_program(executable: &Path) -> PathBuf {
+    super::parse_package_version(env!("HIVE_PACKAGE_VERSION"))
+        .ok()
+        .and_then(|version| global_owner(executable, &version))
+        .filter(|owner| matches!(owner, InstallOwner::Direct { .. }))
+        .and_then(|owner| installed_program(&owner))
+        .unwrap_or_else(|| executable.to_path_buf())
+}
+
 /// The folders of `PATH`. Tests name their own folders instead of changing the process.
 fn path_folders() -> Vec<PathBuf> {
     #[cfg(test)]
@@ -202,6 +214,39 @@ mod tests {
             InstallOwner::Direct { prefix: found, .. } => assert_eq!(found, prefix),
             InstallOwner::Npm { .. } => panic!("the direct install on PATH is the owner"),
         }
+    }
+
+    /// OV170-421: the rescue finishes the replacement of the direct install, not of its own cache.
+    #[test]
+    fn a_rescue_finishes_the_replacement_of_the_direct_install_it_replaced() {
+        let temporary = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "hive.exe" } else { "hive" };
+        let cached = temporary
+            .path()
+            .join("_npx/abc/node_modules/@aigent-hive/x/bin")
+            .join(name);
+        let direct = temporary.path().join("direct");
+        let program = direct.join("bin").join(name);
+        for (path, bytes) in [
+            (&cached, "cache"),
+            (&program, "direct"),
+            (&direct.join("share/aigent-hive/install-receipt.json"), "{}"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let on_path = |folders: Vec<PathBuf>| {
+            TEST_PATH.with(|path| *path.borrow_mut() = Some(folders));
+            let found = (replaced_program(&cached), replaced_program(&program));
+            TEST_PATH.with(|path| *path.borrow_mut() = None);
+            found
+        };
+        // An ordinary update finishes its own replacement, whatever `PATH` says.
+        assert_eq!(
+            on_path(vec![direct.join("bin")]),
+            (program.clone(), program.clone())
+        );
+        assert_eq!(on_path(Vec::new()), (cached.clone(), program.clone()));
     }
 
     #[test]

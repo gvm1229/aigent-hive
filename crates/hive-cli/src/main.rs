@@ -2680,10 +2680,10 @@ fn doctor() -> Result<(), String> {
     let summary = with_codex_hooks(summary, &hook_trust);
     let summary = with_kept_files(summary, kept);
     let summary = with_damaged_records(summary, record_line);
+    let (summary, denied) = with_files_denied_at(summary, records.as_deref());
     let (summary, discord) = with_saved_discord(summary);
     // Read-only: files in the knowledge folders that are not Hive knowledge (OV170-361).
-    let notes_root = user_install::resolve_user_root_path().ok();
-    let notes = notes_root
+    let notes = records
         .as_deref()
         .map_or_else(Vec::new, knowledge::left_out::found);
     let summary = with_left_out_notes(summary, &notes);
@@ -2712,8 +2712,8 @@ fn doctor() -> Result<(), String> {
             "deleted_project_files":project_upgrade::deleted_files(&current_directory),
             "damaged_install_records":
                 user_install::record_recovery::damaged_report(&damaged),
-            "left_out_notes":knowledge::left_out::report(&notes, notes_root.as_deref()),
-            "user_edits":edits,"host_versions":host_versions,
+            "left_out_notes":knowledge::left_out::report(&notes, records.as_deref()),
+            "unreadable_files":denied,"user_edits":edits,"host_versions":host_versions,
             "codex_hooks":hook_trust.report(),"discord_missing":discord}),
         ),
     });
@@ -2832,6 +2832,35 @@ fn with_damaged_records(
     (
         "hive.doctor-install-record-damaged",
         format!("{message}; a Hive install record is damaged"),
+        Some(match next_action {
+            Some(next) => format!("{line}; {next}"),
+            None => line,
+        }),
+    )
+}
+
+/// [`with_denied_files`] for the installed Hive, with the files for JSON. Reads only (OV170-423).
+fn with_files_denied_at(
+    summary: (&'static str, String, Option<String>),
+    user_root: Option<&Path>,
+) -> ((&'static str, String, Option<String>), Vec<String>) {
+    let files = user_root.map_or_else(Vec::new, user_install::backup::skipped::denied_files);
+    (with_denied_files(summary, &files), files)
+}
+
+/// Files this account may not read come first: an update cannot repair them, and other findings
+/// may only follow from them.
+fn with_denied_files(
+    (code, message, next_action): (&'static str, String, Option<String>),
+    files: &[String],
+) -> (&'static str, String, Option<String>) {
+    let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
+    let Some(line) = user_install::backup::skipped::denied_line(files, korean) else {
+        return (code, message, next_action);
+    };
+    (
+        "hive.doctor-files-unreadable",
+        format!("{message}; this account may not read at least one Hive file"),
         Some(match next_action {
             Some(next) => format!("{line}; {next}"),
             None => line,
@@ -3063,6 +3092,12 @@ mod tests {
         assert_eq!(next.as_deref(), Some("old; changed: SKILL.md"));
         let quiet = ("hive.doctor-complete", "ok".to_owned(), None);
         assert_eq!(super::with_damaged_records(quiet.clone(), None), quiet);
+        assert_eq!(super::with_denied_files(quiet.clone(), &[]), quiet);
+        let closed = [".hive/install/codex.json".to_owned()];
+        let (code, _, next) = super::with_denied_files(quiet.clone(), &closed);
+        assert_eq!(code, "hive.doctor-files-unreadable");
+        let next = next.unwrap();
+        assert!(next.contains(&closed[0]) && next.contains("`hive update`"));
         let other = (
             "hive.doctor-host-version",
             String::new(),
