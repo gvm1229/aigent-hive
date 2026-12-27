@@ -27,6 +27,13 @@ pub(crate) use registered::Probes;
 const DAY: u64 = 86_400;
 /// At most this many removals per automatic run; the rest wait for the next command.
 const MAX_AUTOMATIC: usize = 100;
+/// Folders in one day of `.hive/quarantine/` that hold what the user had in Hive's folders:
+/// moved by an update, by a removal, and out of the place of a plugin file.
+const USER_FILES: [&str; 3] = [
+    crate::user_install::ADDED_FILES_FOLDER,
+    crate::user_install::REMOVAL_FOLDER,
+    "marketplaces",
+];
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 
 /// What the automatic run before this command removed, for the command's result.
@@ -488,6 +495,18 @@ fn scan(
                 .push(pending(&path, target, &reason, Some(at)));
             continue;
         }
+        // OV170-392: a day that holds files of the user is never deleted.
+        if target.folder == ".hive/quarantine"
+            && USER_FILES.iter().any(|kind| path.join(kind).exists())
+        {
+            report.pending.push(pending(
+                &path,
+                target,
+                "holds files of yours that Hive moved out of its folders; Hive never deletes them",
+                None,
+            ));
+            continue;
+        }
         // Asked only for an expired backup, because it reads the project's records.
         if target.folder == ".hive/backups/project-upgrade"
             && *upgrade_unfinished
@@ -902,6 +921,28 @@ mod tests {
         assert_eq!(report.removed, Vec::<String>::new());
         assert_eq!(report.candidates.len(), 1);
         assert!(root.join(".hive/quarantine/2026-01-01/x.json").exists());
+    }
+
+    /// OV170-392: what the user had in Hive's folders is not Hive's to delete.
+    #[test]
+    fn a_quarantine_day_with_files_of_the_user_is_never_deleted() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        for kind in USER_FILES {
+            write(
+                root,
+                &format!(".hive/quarantine/{kind}-day/{kind}/a/notes.txt"),
+            );
+        }
+        write(root, ".hive/quarantine/2026-01-01/x.json");
+        let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
+        assert_eq!(report.removed.len(), 1, "{:?}", report.removed);
+        for kind in USER_FILES {
+            assert!(root
+                .join(format!(".hive/quarantine/{kind}-day/{kind}/a/notes.txt"))
+                .is_file());
+        }
+        assert_eq!(report.pending.len(), USER_FILES.len());
     }
 
     #[test]

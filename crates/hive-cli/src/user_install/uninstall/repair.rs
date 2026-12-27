@@ -11,18 +11,17 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::{
-    capability_parent, claim_name, claim_recovery, deactivation, find_all, host_state,
-    host_uninstall_root, owned_path_exists, pending_host, read_installed_manifest,
-    read_optional_regular, record_recovery, recover, selected_host, settle_open_transaction,
-    transaction_journal_relative, user_edits, InstallError, UserArguments, UserHost, UserMode,
-    UserUninstallArguments, ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE,
-    MAX_USER_FILE_BYTES, USER_MARKER_START,
+    claim_name, claim_recovery, deactivation, find_all, host_state, host_uninstall_root,
+    owned_path_exists, pending_host, plugin_shape, read_installed_manifest, read_optional_regular,
+    record_recovery, recover, selected_host, settle_open_transaction, transaction_journal_relative,
+    user_edits, InstallError, UserArguments, UserHost, UserMode, UserUninstallArguments,
+    ANTIGRAVITY_SOURCE_RELATIVE, ANTIGRAVITY_STAGE_RELATIVE, MAX_USER_FILE_BYTES,
+    USER_MARKER_START,
 };
 use super::{entry, Entry};
 use crate::usage::CommandRunner;
@@ -34,6 +33,11 @@ const INTERRUPTED: &str = "interrupted-install";
 const CHANGED: &str = "changed-files";
 /// An update could not refresh the host and moved its older copy out of the way.
 const SET_ASIDE: &str = "set-aside-copy";
+/// Record and files agree, but the user added files to Hive's plugin folder (OV170-392). The
+/// removal deletes that folder, and its safety backup leaves the plugin folders out.
+const ADDED: &str = "added-files";
+/// The quarantine folder of a removal. The cleanup never empties it.
+pub(crate) const QUARANTINED: &str = "uninstall";
 /// A result names this many files and counts the rest.
 const LISTED: usize = 5;
 
@@ -60,9 +64,13 @@ pub(super) struct Repair {
 
 /// Folders that a removal empties completely.
 fn emptied(path: &str) -> bool {
-    [".hive/marketplaces", ANTIGRAVITY_STAGE_RELATIVE]
-        .iter()
-        .any(|folder| Path::new(path).starts_with(folder))
+    [
+        ".hive/marketplaces",
+        ".hive/plugins",
+        ANTIGRAVITY_STAGE_RELATIVE,
+    ]
+    .iter()
+    .any(|folder| Path::new(path).starts_with(folder))
 }
 
 impl Repair {
@@ -102,7 +110,9 @@ impl Repair {
     /// One line of the human listing.
     pub(super) fn line(&self, ko: bool) -> String {
         let host = self.host.as_str();
-        let mut line = if ko {
+        let mut line = if self.reason == ADDED {
+            format!("{host}:")
+        } else if ko {
             format!("{host}: 설치 기록과 실제 파일이 서로 달라, 먼저 바로잡은 뒤 제거합니다.")
         } else {
             format!(
@@ -168,13 +178,16 @@ pub(super) fn attach(repairs: &[Repair], ko: bool, result: &mut ActionResult) {
     }
     let hosts = repairs
         .iter()
+        .filter(|repair| repair.reason != ADDED)
         .map(|repair| repair.host.as_str())
         .collect::<Vec<_>>()
         .join(", ");
     if !result.message.ends_with(['.', '!', '?']) {
         result.message.push('.');
     }
-    let line = if ko {
+    let line = if hosts.is_empty() {
+        String::new()
+    } else if ko {
         format!(" 제거 전에 설치 기록과 다른 파일을 바로잡음: {hosts}.")
     } else {
         format!(" An install record that did not match its files was repaired before the removal: {hosts}.")
@@ -236,8 +249,34 @@ fn reason(
     if missing {
         return Ok(Some("missing"));
     }
-    let changed = user_edits::differs(root, host)? || !repaired && app_copy_differs(root, host)?;
-    Ok(changed.then_some(CHANGED))
+    if user_edits::differs(root, host)? || !repaired && app_copy_differs(root, host)? {
+        return Ok(Some(CHANGED));
+    }
+    let added = !repaired
+        && (!plugin_shape::added_to_source(root, host).is_empty()
+            || !beside_the_hosts(root, host)?.is_empty());
+    Ok(added.then_some(ADDED))
+}
+
+/// Whether Hive's files or record of `host` exist.
+fn present(root: &Dir, host: UserHost) -> Result<bool, InstallError> {
+    Ok(owned_path_exists(root, host_uninstall_root(host))?
+        || record_recovery::exists(root, &user_edits::manifest_relative(host)))
+}
+
+/// What the user added outside the folder of every host. The first present host saves it, or
+/// Codex when none is left.
+fn beside_the_hosts(root: &Dir, host: UserHost) -> Result<Vec<String>, InstallError> {
+    let mut hosts = Vec::new();
+    for known in user_edits::HOSTS {
+        if present(root, known)? {
+            hosts.push(known);
+        }
+    }
+    if *hosts.first().unwrap_or(&UserHost::Codex) != host {
+        return Ok(Vec::new());
+    }
+    Ok(plugin_shape::beside_the_hosts(root, &hosts))
 }
 
 fn arguments(
@@ -271,8 +310,10 @@ pub(super) fn plan(
         host_state::require_listable_stage(root)?;
     }
     // The registration cannot be undone without the host's program, so nothing starts.
-    deactivation::require_program(&arguments(target, host)?, runner)?;
-    let mut found = record_recovery::foresee(&target.user_root, root, host)?;
+    if reason != ADDED || present(root, host)? {
+        deactivation::require_program(&arguments(target, host)?, runner)?;
+    }
+    let mut found = foresee(&target.user_root, root, host)?;
     add_changed(
         &mut found,
         user_edits::host_copies::changed_paths(root, host),
@@ -280,6 +321,18 @@ pub(super) fn plan(
     let mut repair = Repair::new(host, reason, found);
     repair.away = pending_host::away(root, selected_host(host));
     Ok(Some(repair))
+}
+
+/// The files of `host`, and what the user added beside the folders of the hosts.
+fn foresee(
+    user_root: &Path,
+    root: &Dir,
+    host: UserHost,
+) -> Result<record_recovery::Foreseen, InstallError> {
+    let mut found = record_recovery::foresee(user_root, root, host)?;
+    found.unknown.extend(beside_the_hosts(root, host)?);
+    found.unknown.sort();
+    Ok(found)
 }
 
 /// Names more files that the user changed.
@@ -307,25 +360,8 @@ fn clear_stage(
             moved.push(path.clone());
         }
     }
-    if let Some((parent, name)) =
-        capability_parent(root, Path::new(ANTIGRAVITY_STAGE_RELATIVE), false)?
-    {
-        if let Ok(stage) = parent.open_dir_nofollow(name) {
-            drop_empty_folders(&stage);
-        }
-    }
+    plugin_shape::drop_empty_folders(root, ANTIGRAVITY_STAGE_RELATIVE);
     Ok(moved)
-}
-
-/// Removes folders that hold nothing. The system refuses to remove any other folder.
-fn drop_empty_folders(folder: &Dir) {
-    for entry in folder.entries().into_iter().flatten().flatten() {
-        if let Ok(child) = folder.open_dir_nofollow(entry.file_name()) {
-            drop_empty_folders(&child);
-            drop(child);
-            let _ = folder.remove_dir(entry.file_name());
-        }
-    }
 }
 
 /// Lists Hive's block in every guidance file the host may read. A lost record no longer says
@@ -359,7 +395,7 @@ pub(super) fn apply(
     let (user_root, root) = (&target.user_root, &target.root_cap);
     // The list of the user's changes comes first: it says which bytes are not Hive's (OV170-337).
     user_edits::list_repair::heal(user_root, root)?;
-    let quarantine = claim_recovery::quarantine_folder("uninstall")?;
+    let quarantine = claim_recovery::quarantine_folder(QUARANTINED)?;
     let mut done = Vec::new();
     for Repair { host, reason, .. } in planned {
         let host = *host;
@@ -378,7 +414,7 @@ pub(super) fn apply(
             || matches!(reason.as_str(), UNFINISHED | SET_ASIDE);
         // The same look at the same files as in the list the user approved. The copies are saved
         // and the result is written from it, so no later step can lose a file (OV170-360).
-        let shown = record_recovery::foresee(user_root, root, host)?;
+        let shown = foresee(user_root, root, host)?;
         for path in &shown.changed {
             keep_versions(root, path)?;
         }
@@ -391,7 +427,7 @@ pub(super) fn apply(
         record_recovery::heal_for_removal(user_root, host, interrupted)?;
         user_edits::settle_host(root, host, true)?;
         user_edits::host_copies::keep(root, host)?;
-        let mut found = record_recovery::foresee(user_root, root, host)?;
+        let mut found = foresee(user_root, root, host)?;
         for path in &found.changed {
             keep_versions(root, path)?;
         }

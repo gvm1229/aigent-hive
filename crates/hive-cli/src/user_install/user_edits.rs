@@ -407,6 +407,18 @@ pub(super) fn differs(root: &Dir, host: UserHost) -> Result<bool, InstallError> 
         .any(|(_, drift)| !matches!(drift, Drift::Mode(_))))
 }
 
+/// The files of the install record that an apply settles first. Reads only.
+pub(super) fn drifted_paths(root: &Dir, host: UserHost) -> Vec<String> {
+    read_installed_manifest(root, &manifest_relative(host), host)
+        .ok()
+        .flatten()
+        .and_then(|manifest| drifted(root, &manifest).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(entry, _)| entry.path)
+        .collect()
+}
+
 /// Whether the update can settle this host's changed files itself.
 pub(super) fn has_drift(root: &Dir, manifest: &UserOwnershipManifest) -> bool {
     drifted(root, manifest).is_ok_and(|found| !found.is_empty())
@@ -861,7 +873,7 @@ fn settle_whole_host(
     recovered: &mut Vec<Recovered>,
 ) -> Result<(), InstallError> {
     // First of all: nothing below can read or write a file behind a folder or a link.
-    recovered.extend(plugin_shape::clear(user_root, root, host)?.map(Recovered::PluginFolder));
+    plugin_shape::clear(user_root, root, host, recovered)?;
     if settle_open_transaction(root, host)? {
         return Ok(());
     }
@@ -886,6 +898,9 @@ fn settle_whole_host(
     // Files without a record are taken over only for a host the user selected.
     if damaged || read_installed_manifest(root, &manifest_relative(host), host).is_err() {
         recovered.extend(record_recovery::heal(user_root, host)?);
+    }
+    if host == UserHost::Antigravity {
+        plugin_shape::clear_app_copy(root, recovered)?;
     }
     settle_host(root, host, true)
 }
