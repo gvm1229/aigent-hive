@@ -21,7 +21,7 @@ pub const LEGACY_TABLE: &str = "gods";
 /// The roster table name for sub-function roles.
 pub const TABLE: &str = "sub_functions";
 /// Load notice for a roster that still uses the old table name.
-pub const LEGACY_TABLE_NOTICE: &str = "roster.toml uses the old [gods] table; it is read as [sub_functions]. `hive update` renames it in the user roster and `hive project sync` in the project roster";
+pub const LEGACY_TABLE_NOTICE: &str = "roster.toml uses the old [gods] table; it is read as [sub_functions]. `hive update` renames it in the user roster and `hive project sync --target <project>` in the project roster";
 
 /// The provider policy key for autonomous loops.
 pub const LOOP_KEY: &str = "autonomous_loop";

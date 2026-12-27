@@ -33,6 +33,7 @@ mod directive_text;
 pub(crate) mod host_settings_ledger;
 mod migration;
 mod progress_store;
+pub(crate) use progress_store::USER_PROGRESS;
 mod projection_journal;
 pub(crate) mod projection_recovery;
 mod setup_engine;

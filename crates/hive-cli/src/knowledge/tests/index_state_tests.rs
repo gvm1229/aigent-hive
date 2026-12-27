@@ -206,3 +206,28 @@ fn a_held_index_leaves_every_command_working() {
         "Corners are rounded."
     ));
 }
+
+/// OV170-390: the rebuild that `hive doctor` prints for a user's note runs as printed.
+#[test]
+fn the_rebuild_doctor_prints_for_a_note_succeeds() {
+    let user = user();
+    let wiki = user.path().join(".hive/knowledge/Wiki");
+    std::fs::create_dir_all(&wiki).unwrap();
+    std::fs::write(wiki.join("my-note.md"), "# My note\n").unwrap();
+    let notes = left_out::found(user.path());
+    assert_eq!(notes.len(), 1);
+    let next = left_out::report(&notes, Some(user.path()))["next"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let command = next
+        .split('`')
+        .find_map(|part| part.strip_prefix("hive index "))
+        .unwrap();
+    // The path is quoted, so it is one word whatever it holds.
+    let (words, path) = command.split_once('"').unwrap();
+    let mut arguments: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+    arguments.push(path.trim_end_matches('"').to_owned());
+    assert_eq!(arguments[..2], ["rebuild", "--user-root"]);
+    assert_eq!(run_index(&arguments), ExitCode::SUCCESS);
+}

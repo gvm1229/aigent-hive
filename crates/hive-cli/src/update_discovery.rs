@@ -107,6 +107,12 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(&result.unwrap_or_else(failure))
 }
 
+/// Whether the parser of `hive update --check` accepts the arguments. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(arguments: &[String]) -> Result<(), String> {
+    parse_arguments(arguments).map(drop)
+}
+
 fn parse_arguments(arguments: &[String]) -> Result<Arguments, String> {
     let mut check = false;
     let mut user_root = None;

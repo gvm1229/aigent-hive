@@ -2,6 +2,8 @@ use super::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod suggestion_tests;
+
 const NONE: [&str; 0] = [];
 
 fn top() -> Vec<&'static str> {
@@ -354,6 +356,7 @@ fn all_help(language: InterfaceLanguage) -> Vec<(String, String)> {
         vec!["knowledge", "retrieve", "--help"],
         vec!["usage", "--help"],
         vec!["project", "upgrade", "--help"],
+        vec!["project", "sync", "--help"],
     ] {
         let arguments: Vec<String> = arguments.into_iter().map(str::to_owned).collect();
         let text = help_request(&arguments, language)
@@ -612,5 +615,34 @@ fn every_action_a_command_help_names_passes_the_precheck() {
                 command.name
             );
         }
+    }
+}
+
+/// OV170-390: `hive project <action> --help` describes that action, and the help of one command
+/// names every option its parser accepts.
+#[test]
+fn project_actions_and_index_rebuild_describe_themselves() {
+    let help = |line: &str, language| {
+        let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        help_request(&words, language).unwrap()
+    };
+    for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+        let sync = help("project sync --help", language);
+        assert!(sync.starts_with("hive project sync: "), "{sync}");
+        for option in ["--target", "--check", "--apply", "--hook", "--stdin-json"] {
+            assert!(sync.contains(option), "{option}: {sync}");
+        }
+        for other in ["--scan", "--skill-merges", "hive project upgrade"] {
+            assert!(!sync.contains(other), "{other}: {sync}");
+        }
+    }
+    let en = InterfaceLanguage::En;
+    assert!(help("project repair --help", en).contains("--finish <decisions.json>"));
+    assert!(help("project registry --help", en).contains("registry rebuild --scan"));
+    assert!(help("project upgrade --help", en).starts_with("hive project upgrade: "));
+
+    let index = crate::family_usage_lines("index").join("\n");
+    for option in find("index").unwrap().options {
+        assert!(index.contains(option), "{option}: {index}");
     }
 }

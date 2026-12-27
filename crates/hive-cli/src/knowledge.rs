@@ -2112,17 +2112,49 @@ fn ensure_rag_registry(user_root: &Path, store: &RagStore) -> Result<StoreCommit
     Ok(commit)
 }
 
+/// What `hive index rebuild` rebuilds.
+#[derive(Debug, Eq, PartialEq)]
+enum IndexPlace<'a> {
+    UserRoot(&'a str),
+    LegacyProject(&'a str),
+}
+
+fn index_place(arguments: &[String]) -> Result<IndexPlace<'_>, WikiError> {
+    let options = parse_options(arguments, &["--target", "--user-root"])?;
+    match (
+        optional(&options, "--target"),
+        optional(&options, "--user-root"),
+    ) {
+        (None, Some(user_root)) => Ok(IndexPlace::UserRoot(user_root)),
+        (Some(target), None) => Ok(IndexPlace::LegacyProject(target)),
+        _ => Err(WikiError::InvalidInput(
+            "index rebuild requires exactly one of --target or --user-root".to_owned(),
+        )),
+    }
+}
+
+/// Whether the parser of `hive index <arguments>` or `hive knowledge remember <arguments>`
+/// accepts them. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(command: &str, arguments: &[String]) -> Result<(), String> {
+    let (action, rest) = arguments.split_first().ok_or("an action is missing")?;
+    match (command, action.as_str()) {
+        ("index", "rebuild") => index_place(rest).map(drop),
+        ("knowledge", "remember") => remember::check_arguments(rest),
+        _ => return Err(format!("no parser check for hive {command} {action}")),
+    }
+    .map_err(|error| error.to_string())
+}
+
 pub(crate) fn run_index(arguments: &[String]) -> ExitCode {
     if is_help(arguments) {
         print!("{KNOWLEDGE_USAGE}");
         return ExitCode::SUCCESS;
     }
     let mut result = if arguments.first().map(String::as_str) == Some("rebuild") {
-        parse_options(&arguments[1..], &["--target", "--user-root"]).and_then(|options| {
-            let user_root = optional(&options, "--user-root");
-            let target = optional(&options, "--target");
-            let (changed_paths, logical_digest, data) = match (target, user_root) {
-                (None, Some(user_root)) => {
+        index_place(&arguments[1..]).and_then(|place| {
+            let (changed_paths, logical_digest, data) = match place {
+                IndexPlace::UserRoot(user_root) => {
                     require_shared_wiki_enabled(Path::new(user_root))?;
                     let store = RagStore::open(Path::new(user_root))?;
                     // This also recovers an interrupted write before the registry sync.
@@ -2137,7 +2169,7 @@ pub(crate) fn run_index(arguments: &[String]) -> ExitCode {
                         .map_err(|error| WikiError::Io(error.to_string()))?;
                     (changed_paths, logical_digest, data)
                 }
-                (Some(target), None) => {
+                IndexPlace::LegacyProject(target) => {
                     authorize_legacy_target(Path::new(target))?;
                     let outcome = rebuild_index(&PathBuf::from(target))?;
                     let changed_paths = outcome.changed_paths.clone();
@@ -2145,11 +2177,6 @@ pub(crate) fn run_index(arguments: &[String]) -> ExitCode {
                     let data = serde_json::to_value(&outcome)
                         .map_err(|error| WikiError::Io(error.to_string()))?;
                     (changed_paths, logical_digest, data)
-                }
-                _ => {
-                    return Err(WikiError::InvalidInput(
-                        "index rebuild requires exactly one of --target or --user-root".to_owned(),
-                    ));
                 }
             };
             Ok(success(

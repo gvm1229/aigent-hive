@@ -33,6 +33,8 @@ const HARNESS: &str = ".hive/config/harness.toml";
 const DIRECTORY_NAMESPACE: &str = "directory";
 
 type Refusal = Box<ActionResult>;
+/// The options of `hive project register` besides `--user-root` and `--output`.
+const REGISTER_OPTIONS: &[&str] = &["--target", "--id", "--alias"];
 
 /// Route `hive project register|list`.
 pub(crate) fn run(action: &str, arguments: &[String]) -> ExitCode {
@@ -129,6 +131,19 @@ fn parse(action: &'static str, arguments: &[String], allow: &[&str]) -> Result<O
         index += 2;
     }
     Ok(options)
+}
+
+/// Whether the parser of `hive project register|list` accepts the arguments. Nothing runs.
+#[cfg(test)]
+pub(crate) fn check_arguments(action: &str, arguments: &[String]) -> Result<(), String> {
+    let allow: &[&str] = if action == "register" {
+        REGISTER_OPTIONS
+    } else {
+        &[]
+    };
+    parse(LIST, arguments, allow)
+        .map(drop)
+        .map_err(|refused| refused.message.clone())
 }
 
 fn user_root(action: &'static str, options: &Options) -> Result<PathBuf, Refusal> {
@@ -396,7 +411,7 @@ struct Resolution {
 }
 
 fn register(arguments: &[String]) -> Result<ActionResult, Refusal> {
-    let mut options = parse(REGISTER, arguments, &["--target", "--id", "--alias"])?;
+    let mut options = parse(REGISTER, arguments, REGISTER_OPTIONS)?;
     let user_root = user_root(REGISTER, &options)?;
     options.user_root = Some(user_root.clone());
     let invalid =
@@ -539,7 +554,7 @@ fn resolve(
                 folder.display()
             ),
             format!(
-                "Name it once: `hive project register --target {} --id <name>`.",
+                "Name it once: `hive project register --target \"{}\" --id <name>`.",
                 folder.display()
             ),
             json!({"folder": folder}),
@@ -549,7 +564,7 @@ fn resolve(
         return Err(blocked(
             "hive.project-identity-ambiguous",
             format!("{} projects share this folder's first git commit (template copies or forks); it is never merged silently; nothing changed", matches.len()),
-            format!("Give this project its own name: `hive project register --target {} --id <name>`.", folder.display()),
+            format!("Give this project its own name: `hive project register --target \"{}\" --id <name>`.", folder.display()),
             json!({"folder": folder, "root_commit": root, "candidates": candidates(registry, &matches)}),
         ));
     }

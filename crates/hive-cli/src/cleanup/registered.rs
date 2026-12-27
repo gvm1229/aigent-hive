@@ -715,7 +715,7 @@ fn scratch(context: &Context, entry: &mut ScratchEntry, report: &mut Report) -> 
         return keep(
             report,
             &format!(
-                "plan item {} is still open; hive storage scratch close marks it closed",
+                "plan item {0} is still open; `hive storage scratch close --plan-item {0}` marks it closed",
                 entry.plan_item
             ),
         );
@@ -832,7 +832,7 @@ fn list_unregistered(
                 continue;
             }
             report.unregistered.push(json!({"path": show(&worktree.path), "kind": WORKTREE,
-                "reason": "no Hades marker (hive storage worktree register); Hades never removes it"}));
+                "reason": format!("no Hades marker (register it with `hive storage worktree register --path \"{}\"`); Hades never removes it", show(&worktree.path))}));
         }
     }
 }

@@ -189,6 +189,6 @@ fn the_recovery_advice_names_the_project() {
     name_target(Path::new("my project"), &mut failed);
     assert_eq!(
         failed.next_action.as_deref(),
-        Some("run hive project upgrade --target \"my project\" --recover")
+        Some("run `hive project upgrade --target \"my project\" --recover`")
     );
 }

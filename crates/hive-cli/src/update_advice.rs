@@ -7,7 +7,7 @@
 //! (`update_help::displayable`).
 
 use crate::update_bridge::user_root_option;
-use crate::user_install::setup_lock;
+use crate::user_install::{backup::skipped, setup_lock};
 use crate::user_setup::{self, SkipKind};
 use crate::ActionResult;
 use std::path::Path;
@@ -115,6 +115,14 @@ fn from_cause(root: &Path, reason: &str, korean: bool) -> String {
             };
         }
     }
+    if let Some(path) = skipped::denied_path(reason) {
+        // Hive never changes the permissions of a file (OV170-394).
+        return if korean {
+            format!("사용자 폴더의 {path}에 이 계정의 읽기·쓰기 권한을 주기(그 파일이 든 폴더 포함). Hive는 권한을 바꾸지 않음. 그다음 `{finish}` 실행")
+        } else {
+            format!("give this account permission to read and write {path} in the user folder, and the folder it is in; Hive does not change permissions. Then run `{finish}`")
+        };
+    }
     let reason = printable(reason);
     if korean {
         format!("먼저 이 원인을 해결: {reason}. 그다음 `{finish}` 실행")
@@ -153,9 +161,16 @@ pub(crate) fn after_failure(
     if let Some(reason) = reason.filter(|reason| setup_lock::is_busy(reason)) {
         return from_cause(root, reason, korean);
     }
+    // Restoring a backup would meet the same missing permission.
+    if let Some(reason) = reason.filter(|reason| skipped::denied_path(reason).is_some()) {
+        return from_cause(root, reason, korean);
+    }
     let option = user_root_option(root);
     let saved = match saved_settings(root) {
         Ok(saved) => saved,
+        Err(unreadable) if skipped::denied_path(&unreadable).is_some() => {
+            return from_cause(root, &unreadable, korean);
+        }
         Err(unreadable) => {
             let file = user_setup::USER_SETUP_RELATIVE;
             let unreadable = printable(&unreadable);
@@ -337,6 +352,43 @@ mod tests {
             let next = after_failure(root.path(), Stage::Start, &result, korean);
             assert!(next.contains(expected), "{next}");
             assert_no_loop(root.path(), &next);
+        }
+    }
+
+    /// OV170-394: a missing permission is named as such. Restoring a backup would meet it again,
+    /// and a file that is only in use is another cause.
+    #[test]
+    fn a_missing_permission_is_named_with_its_file() {
+        let root = crate::test_tempdir();
+        let code = if cfg!(windows) { 5 } else { 13 };
+        let reason = |path: &str, code: u32| {
+            format!("cannot open user installation path {path}: denied (os error {code}); the backup failed, so nothing was changed")
+        };
+        let path = ".hive/config/user-setup.yml";
+        for (korean, expected) in [
+            (true, "읽기·쓰기 권한"),
+            (false, "permission to read and write"),
+        ] {
+            let result = failed(
+                "conflict",
+                "hive.user-setup-conflict",
+                Some(&reason(path, code)),
+            );
+            for next in [
+                after_failure(root.path(), Stage::Backup, &result, korean),
+                after_handoff(root.path(), &result, korean),
+            ] {
+                assert!(next.contains(expected) && next.contains(path), "{next}");
+                assert!(!next.contains("backup restore"), "{next}");
+                assert_no_loop(root.path(), &next);
+            }
+            let busy = failed(
+                "conflict",
+                "hive.user-setup-conflict",
+                Some(&reason(path, 32)),
+            );
+            let next = after_failure(root.path(), Stage::Backup, &busy, korean);
+            assert!(!next.contains(expected), "{next}");
         }
     }
 

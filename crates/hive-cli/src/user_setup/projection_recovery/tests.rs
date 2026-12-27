@@ -4,6 +4,7 @@ use super::super::{
     resolve_skills, SelectedHost, ACTIVE_SKILLS,
 };
 use super::*;
+use crate::user_install::backup::skipped::{NoRead, Why};
 use std::fs;
 
 const RECORD: &str = USER_PROJECTION_MANIFEST_RELATIVE;
@@ -155,6 +156,45 @@ fn an_unreadable_record_is_moved_aside_with_its_content() {
         }
     }
     assert_eq!(found, [b"mine".to_vec()]);
+}
+
+/// OV170-394: the backup before an update runs before the record is rebuilt, so a record that
+/// this account may not read must not end it.
+#[test]
+fn a_record_without_read_permission_is_set_aside_by_the_backup_and_rebuilt() {
+    for host in [
+        SelectedHost::Claude,
+        SelectedHost::Codex,
+        SelectedHost::Antigravity,
+    ] {
+        let home = Home::new(host);
+        let record = home.read(RECORD);
+        let Some(mut denied) = NoRead::new(&home.folder.path().join(RECORD)) else {
+            return;
+        };
+
+        let skipped = backup::before_update(home.folder.path()).expect("the backup goes on");
+
+        let [file] = skipped.as_slice() else {
+            panic!("{host:?}: {skipped:?}");
+        };
+        assert_eq!(
+            (file.path.as_str(), file.reason),
+            (RECORD, Why::NoPermission)
+        );
+        let moved = file.moved_to.as_deref().expect("moved");
+        assert!(moved.starts_with(".hive/quarantine/"), "{moved}");
+        denied.moved_to(home.folder.path().join(moved));
+        assert!(!home.folder.path().join(RECORD).exists());
+
+        home.apply();
+        assert_eq!(home.read(RECORD), record, "{host:?}");
+        home.assert_settled();
+        drop(denied);
+        assert_eq!(home.read(moved), record, "the unread file kept its bytes");
+        let again = backup::before_update(home.folder.path()).expect("backup");
+        assert!(again.is_empty(), "{again:?}");
+    }
 }
 
 #[test]

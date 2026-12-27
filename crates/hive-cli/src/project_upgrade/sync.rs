@@ -655,7 +655,7 @@ enum Hook {
     Antigravity,
 }
 
-struct SyncArguments {
+pub(super) struct SyncArguments {
     target: PathBuf,
     mode: Mode,
     hook: Hook,
@@ -663,7 +663,7 @@ struct SyncArguments {
     session: Option<String>,
 }
 
-fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
+pub(super) fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
     let mut target = None;
     let mut mode = Mode::Apply;
     let mut hook = Hook::None;
@@ -749,15 +749,13 @@ enum Checked {
     Wrong { message: String, next: String },
 }
 
-/// The command line as a person can run it, quoted for a path with spaces.
+/// The command line as a person can run it. The path is always quoted: it may hold spaces, and
+/// Git Bash drops the backslashes of an unquoted Windows path.
 fn command(target: &Path, words: &str, mode: &str) -> String {
-    let path = target.display().to_string();
-    let quote = if path.contains(char::is_whitespace) {
-        "\""
-    } else {
-        ""
-    };
-    format!("`hive project {words} --target {quote}{path}{quote}{mode}`")
+    format!(
+        "`hive project {words} --target \"{}\"{mode}`",
+        target.display()
+    )
 }
 
 /// What settles the issues. A sync that would only wait or refuse is never the whole advice.
@@ -929,8 +927,9 @@ fn needs_review(
             "protection_classes": protection_classes})),
     );
     needs_review.next_action = Some(format!(
-        "review with hive project upgrade --target {} --dry-run, then --apply",
-        target.display()
+        "review with {}, then run {}",
+        command(target, "upgrade", " --dry-run"),
+        command(target, "upgrade", " --apply")
     ));
     if let Some(data) = needs_review.data.as_mut() {
         data["migration_guide"] = crate::migration::project_pointer("4.6");
@@ -1046,6 +1045,7 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
     if current {
         return FirstRun::Current;
     }
+    let named = |reason: &str| reason.replace("<project>", &target.display().to_string());
     // Files a stopped upgrade left are not the user's edits: the repair takes this project.
     if let Some(ledger) = &ledger {
         let checked = open_target_capability(target).and_then(|dir| {
@@ -1060,7 +1060,7 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
         });
         if let Err(error) = checked {
             return FirstRun::Failed {
-                reason: error.to_string(),
+                reason: named(&error.to_string()),
             };
         }
     }
@@ -1096,9 +1096,14 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
     };
     match outcome {
         FirstRun::Failed { reason } => match rollback.restore() {
-            Ok(()) => FirstRun::Failed { reason },
+            Ok(()) => FirstRun::Failed {
+                reason: named(&reason),
+            },
             Err(error) => FirstRun::Failed {
-                reason: format!("{reason}; putting the project back failed: {error}"),
+                reason: format!(
+                    "{}; putting the project back failed: {error}",
+                    named(&reason)
+                ),
             },
         },
         outcome => outcome,
@@ -1816,7 +1821,7 @@ pub(super) fn sync_with(
     ensure_pinned_consumer_target(&dir)?;
     if read_bounded_optional(&dir, Path::new(JOURNAL_PATH), MAX_LEDGER_BYTES)?.is_some() {
         return Err(UpdateError::RecoveryRequired(
-            "project upgrade journal requires explicit hive project upgrade --recover".to_owned(),
+            "project upgrade journal requires an explicit recovery".to_owned(),
         ));
     }
     // Old settings files that are already gone: a plan still names them by their old path.

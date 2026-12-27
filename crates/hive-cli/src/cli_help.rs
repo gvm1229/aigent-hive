@@ -578,7 +578,8 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["hive source-wiki lint --target .",
           "hive source-wiki query --target . --language ko --text help"]),
     command("index", Group::Knowledge, "지식 검색 색인 다시 만들기", "Rebuild the knowledge index",
-        &["rebuild"], &["--target", "--user-root"], &["hive index rebuild --target ."]),
+        &["rebuild"], &["--target", "--user-root"],
+        &["hive index rebuild --user-root <home>", "hive index rebuild --target <legacy-project>"]),
     command("update", Group::Update, "Hive 갱신 또는 새 버전 확인", "Update Hive or check for a new version",
         &["repair"], UPDATE_OPTIONS,
         &["hive update", "hive update --channel test --confirm",
@@ -1196,6 +1197,8 @@ struct Detailed {
     about: (&'static str, &'static str),
     required: &'static [Row],
     optional: &'static [Row],
+    /// Exit codes and what each means for this command. Empty means the common meaning.
+    exits: &'static [Row],
     examples: &'static [&'static str],
 }
 
@@ -1217,6 +1220,7 @@ const INSTALL_HELP: Detailed = Detailed {
         ("--user-root <폴더>", "사용자 폴더 (기본: 홈 폴더)", "User folder (default: home)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
+    exits: &[],
     examples: &["hive install --scope user --hosts codex,claude --dry-run",
                 "hive install --scope user --hosts codex,claude --apply"],
 };
@@ -1243,6 +1247,7 @@ const SETUP_HELP: Detailed = Detailed {
         ("--capabilities <json>", "호스트 기능 정보 파일", "Host capability file"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
+    exits: &[],
     examples: &["hive setup", "hive setup --target .", "hive setup --target . --show"],
 };
 
@@ -1267,6 +1272,7 @@ const JOIN_HELP: Detailed = Detailed {
         ("--user-root <폴더>", "사용자 폴더 (기본: 홈 폴더)", "User folder (default: home)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
+    exits: &[],
     examples: &["hive setup --join neon", "hive setup --join unsure"],
 };
 
@@ -1289,6 +1295,7 @@ const UPDATE_HELP: Detailed = Detailed {
         ("--user-root <폴더>", "사용자 폴더 (--check에는 필수)", "User folder (required with --check)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
+    exits: &[],
     examples: &["hive update", "hive update --non-interactive --confirm",
                 "hive update --check", "hive update repair"],
 };
@@ -1309,6 +1316,7 @@ const KNOWLEDGE_HELP: Detailed = Detailed {
         ("--limit <1..100>", "결과 수 제한", "Result limit"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
+    exits: &[],
     examples: &["hive knowledge lint --target .",
                 "hive knowledge query --target . --text build",
                 "hive knowledge retrieve --user-root <home> --target . --query build"],
@@ -1335,6 +1343,7 @@ const USAGE_HELP: Detailed = Detailed {
         ("--remaining-percent <0..99>", "확인하는 모든 한도의 남은 양 기준 % (threshold)", "Threshold %, all checked limits (threshold)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
+    exits: &[],
     examples: &["hive usage threshold --user-root <home> --remaining-percent 20",
                 "hive usage threshold --user-root <home> --host claude --window weekly --threshold-used-percent 80",
                 "hive usage monitor status --user-root <home>"],
@@ -1362,12 +1371,41 @@ const PROJECT_HELP: Detailed = Detailed {
         ("--alias <별칭>", "register: 프로젝트 별칭 (최대 5개)", "register: project alias (up to 5)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
+    exits: &[],
     examples: &["hive project upgrade --target . --scan",
                 "hive project upgrade --target . --dry-run",
                 "hive project upgrade --target . --apply",
                 "hive project repair --target .",
                 "hive project register --target . --alias my-app",
                 "hive project list"],
+};
+
+#[rustfmt::skip]
+const SYNC_HELP: Detailed = Detailed {
+    title: "hive project sync",
+    summary: ("프로젝트를 이 컴퓨터의 Hive에 맞춤", "bring a project in step with this Hive"),
+    about: ("프로젝트의 Hive 파일을 이 컴퓨터에 설치된 Hive 버전에 맞춤.\n사용자가 고친 내용은 보존하고 커밋은 하지 않음.\n바꿀 수 없는 사정이 있으면 파일을 그대로 두고 이유를 표시.\n지금 상태만 보려면 --check.",
+            "Brings the project's Hive files to the Hive version on this computer.\nYour edits are kept and nothing is committed.\nWhen something stands in the way, files stay as they are and the reason is shown.\nUse --check to only look at the current state."),
+    required: &[
+        ("--target <dir>", "맞출 프로젝트 폴더", "Project folder to bring in step"),
+    ],
+    optional: &[
+        ("--check", "바꾸지 않고 project.lock과 비교만", "Only compare with project.lock"),
+        ("--apply", "맞추기 실행 (기본 동작)", "Bring in step (the default)"),
+        ("--hook codex|claude|antigravity", "세션 시작 훅 전용. --check와 함께 불가", "For session start hooks only; not with --check"),
+        ("--stdin-json", "훅이 보낸 입력에서 폴더 읽기", "Read the folder from the hook input"),
+        ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
+    ],
+    exits: &[
+        ("0", "맞춤, 바꿀 것 없음 또는 이유를 알리고 보류", "In step, or left as it is with the reason"),
+        ("2", "옵션이나 설정 값이 잘못됨", "A wrong option or setting"),
+        ("3", "충돌 또는 멈춘 갱신 복구 필요", "A conflict, or a stopped upgrade to recover"),
+        ("4", "지원하지 않는 상태", "A state Hive cannot handle"),
+        ("5", "맞지 않거나 확인 실패. 다음 행동 표시", "Out of step or a failed check; shows what to do"),
+        ("10", "Hive 내부 오류", "An internal Hive error"),
+    ],
+    examples: &["hive project sync --target .",
+                "hive project sync --target . --check"],
 };
 
 fn push_rows(text: &mut String, rows: &[Row], ko: bool) {
@@ -1404,6 +1442,14 @@ fn detailed_text(help: &Detailed, syntax: &[String], ko: bool) -> String {
         "\nOptional\n"
     });
     push_rows(&mut text, help.optional, ko);
+    if !help.exits.is_empty() {
+        text.push_str(if ko {
+            "\n종료 번호\n"
+        } else {
+            "\nExit codes\n"
+        });
+        push_rows(&mut text, help.exits, ko);
+    }
     text.push_str(if ko { "\n예시\n" } else { "\nExamples\n" });
     for example in help.examples {
         writeln!(text, "  {example}").expect("formatting a String");
@@ -1490,6 +1536,11 @@ fn narrowed(arguments: &[String]) -> Option<(String, Vec<String>)> {
         "setup" if rest.iter().any(|argument| argument == "--join") => {
             let name = "setup --join".to_owned();
             let lines = syntax_lines(crate::user_setup::USER_SETUP_USAGE, &format!("hive {name}"));
+            Some((name, lines))
+        }
+        "project" if rest.first().is_some_and(|sub| sub == "sync") => {
+            let name = "project sync".to_owned();
+            let lines = syntax_lines(crate::USAGE, &format!("hive {name}"));
             Some((name, lines))
         }
         // `vector` has its own help.
@@ -1612,11 +1663,16 @@ pub(crate) fn help_request(arguments: &[String], language: InterfaceLanguage) ->
         },
         // Overclock (OV170-197) has its own help, checked as a snapshot.
         "overclock" if asks_help(rest) => Some(crate::session::OVERCLOCK_USAGE.to_owned()),
-        "project" if asks_help(rest) => Some(detailed_text(
-            &PROJECT_HELP,
-            &syntax_lines(crate::USAGE, "hive project"),
-            ko,
-        )),
+        "project" if asks_help(rest) => Some(match rest[0].as_str() {
+            "sync" => detailed_text(&SYNC_HELP, &narrowed(arguments)?.1, ko),
+            "repair" => wrap(crate::project_upgrade::repair::USAGE),
+            "registry" => wrap(crate::project_upgrade::registry::USAGE),
+            _ => detailed_text(
+                &PROJECT_HELP,
+                &syntax_lines(crate::USAGE, "hive project"),
+                ko,
+            ),
+        }),
         _ => None,
     }
 }
