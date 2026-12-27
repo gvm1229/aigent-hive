@@ -10721,6 +10721,7 @@ pub(crate) mod tests {
     use super::*;
 
     mod check_drift;
+    mod check_record;
     mod knowledge_notes;
     mod own_files;
     mod plugin_damage;
