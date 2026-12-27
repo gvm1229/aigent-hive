@@ -218,7 +218,7 @@ class HostUpdateCommandTests(Phase1CliTestCase):
         (self.root / ".codex/plugins/cache/aigent-hive").mkdir(parents=True)
         held = doctor("modified")
         self.assertEqual(held["code"], "hive.doctor-codex-hooks-held")
-        self.assertEqual(held["data"]["codex_hooks"], {"state": "awaiting-user-approval", "hooks": 3})
+        self.assertEqual(held["data"]["codex_hooks"], {"state": "awaiting-user-approval", "hooks": 4})
         self.assertIn("`/hooks`", held["next_action"])
         self.assertNotIn("bypass", json.dumps(held))
         if os.name == "nt":
