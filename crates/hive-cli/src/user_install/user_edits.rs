@@ -34,6 +34,7 @@ pub(crate) mod host_copies;
 pub(crate) mod list_repair;
 pub(super) mod new_files;
 pub(crate) mod repair;
+pub(super) mod saved;
 
 use crate::user_setup::{InterfaceLanguage, SelectedHost};
 use crate::ActionResult;
@@ -415,6 +416,19 @@ pub(super) fn drifted_paths(root: &Dir, host: UserHost) -> Vec<String> {
         .and_then(|manifest| drifted(root, &manifest).ok())
         .unwrap_or_default()
         .into_iter()
+        .map(|(entry, _)| entry.path)
+        .collect()
+}
+
+/// The changed files among them, whose content an apply saves. Reads only.
+fn edited_paths(root: &Dir, host: UserHost) -> Vec<String> {
+    read_installed_manifest(root, &manifest_relative(host), host)
+        .ok()
+        .flatten()
+        .and_then(|manifest| drifted(root, &manifest).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, drift)| matches!(drift, Drift::Edited(_)))
         .map(|(entry, _)| entry.path)
         .collect()
 }
@@ -902,7 +916,8 @@ fn settle_whole_host(
     if host == UserHost::Antigravity {
         plugin_shape::clear_app_copy(root, recovered)?;
     }
-    settle_host(root, host, true)
+    settle_host(root, host, true)?;
+    saved::save_added(root, host)
 }
 
 /// The Hive content behind every user version that [`overlay`] put into a file set.
@@ -1000,8 +1015,24 @@ pub(crate) fn report(root: &Dir) -> Option<Value> {
 }
 
 /// Every result names the changed files that still wait to be merged, and links the help
-/// section about them.
+/// section about them. It also names, once, every file that was saved since the last result
+/// (OV170-422).
 pub(crate) fn attach(user_root: &Path, language: InterfaceLanguage, result: &mut ActionResult) {
+    attach_waiting(user_root, language, result);
+    saved::name_new(user_root, language == InterfaceLanguage::Ko, result);
+}
+
+/// The second part alone, for a setup, which reports nothing about merging. A preview must not
+/// call it: it notes that the files were named.
+pub(crate) fn attach_saved(
+    user_root: &Path,
+    language: InterfaceLanguage,
+    result: &mut ActionResult,
+) {
+    saved::name_new(user_root, language == InterfaceLanguage::Ko, result);
+}
+
+fn attach_waiting(user_root: &Path, language: InterfaceLanguage, result: &mut ActionResult) {
     let Some(edits) = report_at(user_root) else {
         return;
     };

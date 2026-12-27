@@ -92,10 +92,11 @@ impl ReviewNeeds {
     }
 }
 
+/// A file this Hive retired has no incoming change that an edit could overlap (OV170-408).
 fn overlapping(reports: &[PathReport]) -> Vec<String> {
     reports
         .iter()
-        .filter(|report| report.omitted_incoming_hunks > 0)
+        .filter(|report| report.omitted_incoming_hunks > 0 && report.incoming_digest.is_some())
         .map(|report| report.path.clone())
         .collect()
 }

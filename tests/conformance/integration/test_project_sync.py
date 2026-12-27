@@ -225,6 +225,104 @@ class ProjectSyncConformance(Phase1CliTestCase):
                          (0, "hive.project-sync-current", []))
         self.assertEqual(self.git(crlf, "status", "--porcelain"), "")
 
+    def test_a_crlf_clone_can_be_set_up_again(self) -> None:
+        """OV170-409: setup read the CRLF line ends of `core.autocrlf=true` as changed Skills."""
+        for host, capabilities in (("codex", "capabilities-codex-host-native.json"),
+                                   ("claude", "capabilities-claude-host-native.json"),
+                                   ("antigravity", "capabilities-antigravity-absent.json")):
+            with self.subTest(host=host):
+                answers = self.work_root / f"{host}.yml"
+                fixture = REPOSITORY_ROOT / "tests/fixtures/setup/answers-no-role-no-hook.yml"
+                answers.write_text(fixture.read_text(encoding="utf-8").replace(
+                    "primary_host: codex", f"primary_host: {host}"), encoding="utf-8")
+                source = self.work_root / f"source-{host}"
+                source.mkdir()
+                process, result = self.invoke_setup(source, answers=answers, capabilities=capabilities)
+                self.assertEqual(process.returncode, 0, result)
+                skills = ".claude/skills" if host == "claude" else ".agents/skills"
+                skill = f"{skills}/prompt-refine/SKILL.md"
+                self.git(source, "init", "--quiet", "--initial-branch=main")
+                self.commit(source, "installed")
+                target = self.work_root / f"clone-{host}"
+                subprocess.run(["git", "clone", "--quiet", "-c", "core.autocrlf=true",
+                                str(source), str(target)], check=True, capture_output=True,
+                               env={**os.environ, **GIT_ENV})
+                self.assertIn(b"\r\n", (target / skill).read_bytes())
+                process, result = self.invoke_setup(target, answers=answers, capabilities=capabilities)
+                self.assertEqual((process.returncode, result["code"]),
+                                 (0, "hive.setup-complete"), result)
+                self.assertEqual((target / skill).read_bytes().replace(b"\r\n", b"\n"),
+                                 (source / skill).read_bytes())
+
+    def minimal_predecessor(self, name: str) -> Path:
+        """What 0.16.1 set up when the host plugin provided the Skills: a few files, no copies."""
+        target = self.predecessor(name)
+        answers = target / ".hive/setup-answers.yml"
+        text = answers.read_text(encoding="utf-8")
+        self.assertNotIn("compact_layout: true", text)
+        answers.write_text("".join(line for line in text.splitlines(keepends=True)
+                                   if not line.startswith("compact_layout:"))
+                           + "compact_layout: true\n", encoding="utf-8")
+        for path in ("role-seeds.yml", "knowledge-scope.yml", "approved-skills.yml"):
+            (target / ".hive/config" / path).unlink()
+        gone = {"CLAUDE.md", "GEMINI.md", ".prettierignore"}
+        for path in gone:
+            (target / path).unlink()
+        base = target / ".hive/config/project-base.json"
+        ledger = json.loads(base.read_bytes())
+        ledger["files"] = [entry for entry in ledger["files"] if entry["path"] not in gone]
+        del ledger["ledger_digest"]
+
+        def canonical(value: dict) -> bytes:
+            return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                              ensure_ascii=False).encode("utf-8")
+
+        ledger["ledger_digest"] = "sha256:" + hashlib.sha256(canonical(ledger)).hexdigest()
+        base.write_bytes(canonical(ledger) + b"\n")
+        self.commit(target, "minimal")
+        return target
+
+    def test_an_unregistered_minimal_0161_project_moves_forward(self) -> None:
+        """OV170-409: a fresh clone has no approved-skills.yml, because nothing was approved."""
+        target = self.minimal_predecessor("minimal-sync")
+        code, result = self.sync(target)
+        self.assertEqual((code, result["code"]), (0, "hive.project-sync-out-of-range"), result)
+        self.accept_range(target, "0.17")
+        code, result = self.sync(target)
+        self.assertEqual((code, result["code"]), (0, "hive.project-synced"), result)
+        self.commit(target, "sync")
+        self.assertEqual(self.sync(target, "--check")[1]["code"], "hive.project-sync-checked")
+
+        target = self.minimal_predecessor("minimal-upgrade")
+        process = self.run_hive("project", "upgrade", "--target", str(target), "--apply")
+        self.assertEqual(json.loads(process.stdout)["code"], "hive.project-upgrade-complete",
+                         process.stdout)
+
+    def test_a_skill_of_the_user_where_hive_adds_one_stays(self) -> None:
+        """OV170-408: a sync names the review; the first run converts and keeps the user's file."""
+        target = self.predecessor("occupied")
+        new = target / ".agents/skills/wrap-up/SKILL.md"
+        self.assertFalse(new.exists())
+        new.parent.mkdir(parents=True)
+        mine = b"---\nname: wrap-up\ndescription: our own\n---\nOur steps.\n"
+        new.write_bytes(mine)
+        self.accept_range(target, "0.17")
+        before = snapshot_tree(target)
+        code, result = self.sync(target)
+        self.assertEqual((code, result["code"]), (3, "hive.update-conflict"), result)
+        self.assertIn("--skill-merge-inputs wrap-up", result["next_action"])
+        self.assertEqual(snapshot_tree(target), before)
+
+        home = self.work_root / "home"
+        (home / ".hive/config").mkdir(parents=True)
+        (home / ".hive/config/projects.yml").write_text(json.dumps(
+            {"schema_version": 1, "projects": [{"root": str(target)}]}), encoding="utf-8")
+        self.run_hive("project", "list", "--user-root", str(home))
+        self.assertTrue((target / ".hive/project.lock").is_file())
+        self.assertEqual(new.read_bytes(), mine)
+        self.commit(target, "converted")
+        self.assertEqual(self.sync(target, "--check")[1]["code"], "hive.project-sync-checked")
+
     def test_older_global_hive_never_rewrites_a_newer_project(self) -> None:
         target = self.predecessor("forward-only")
         self.accept_range(target, "0.17")
