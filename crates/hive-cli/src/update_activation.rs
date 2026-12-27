@@ -858,13 +858,13 @@ fn update_flow_with_projection_channel(
     let Installed {
         mut program,
         owner,
-        mut state,
+        incomplete,
     } = installed_now(context, current_product)?;
     core_update.from_version = Some(owner.package_version().exact.clone());
     core_update.to_version.clone_from(&core_update.from_version);
     let metadata = registry.fetch()?;
     let mut target = target_package(&metadata, selection.channel)?;
-    if state == ProgramState::Incomplete && target < *owner.package_version() {
+    if incomplete && target < *owner.package_version() {
         // A repair never goes back to an older version, such as the stable one of a test install.
         target = owner.package_version().clone();
     }
@@ -883,11 +883,10 @@ fn update_flow_with_projection_channel(
     {
         program = global;
         rescue = None;
-        state = ProgramState::Replaced;
     }
-    if target <= *owner.package_version() && rescue.is_none() && state != ProgramState::Incomplete {
+    if target <= *owner.package_version() && rescue.is_none() && !incomplete {
         core_update.status = "unchanged";
-        return reconcile_current(context, &program, state, refresher, input, output);
+        return reconcile_current(context, &program, refresher, input, output);
     }
     // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
     // stops the new program from being installed; the saved hosts are read after it.
@@ -949,10 +948,12 @@ fn update_flow_with_projection_channel(
 }
 
 /// The installed program is current; only the user level is checked and completed.
+///
+/// OV170-391: the installed program does that itself, under the setup lock. Nothing is read
+/// here first, because another Hive command may be replacing the saved files at this moment.
 fn reconcile_current(
     context: &UpdateFlowContext<'_>,
     program: &Path,
-    state: ProgramState,
     refresher: &impl ProjectionRefresher,
     input: &mut impl BufRead,
     output: &mut impl Write,
@@ -960,8 +961,8 @@ fn reconcile_current(
     if refresher.may_ask() {
         context.turn.release();
     }
-    if state == ProgramState::Replaced && refresher.completes_in_new_program() {
-        return finish_after_another_update(context, program, refresher, output);
+    if refresher.completes_in_new_program() {
+        return finish_current_program(context, program, refresher, output);
     }
     let mut hosts = refresher.authenticated_hosts(context.user_root)?;
     let bootstrap = hosts.is_empty();
@@ -1025,21 +1026,11 @@ fn finish_with_saved_hosts(
     Ok(FlowOutcome::Installed)
 }
 
-/// How the program at this update's place relates to the one that runs (OV170-363).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ProgramState {
-    /// The running program's own package.
-    Own,
-    /// Another update ran since this one started, so the new program reads the saved state.
-    Replaced,
-    /// An update was killed while it replaced the program; the install owner writes it again.
-    Incomplete,
-}
-
 struct Installed {
     program: PathBuf,
     owner: InstallOwner,
-    state: ProgramState,
+    /// An update was killed while it replaced the program; the install owner writes it again.
+    incomplete: bool,
 }
 
 /// What is installed now. Another update may have replaced the program since this one started.
@@ -1057,34 +1048,22 @@ fn installed_now(
         return Ok(Installed {
             program,
             owner,
-            state: ProgramState::Incomplete,
+            incomplete: true,
         });
     }
-    let (owner, replaced) = match owner {
-        Ok(owner) => {
-            let replaced = context.turn.waited()
-                || parse_package_version(env!("HIVE_PACKAGE_VERSION"))
-                    .is_ok_and(|own| *owner.package_version() > own);
-            (owner, replaced)
-        }
+    let owner = match owner {
+        Ok(owner) => owner,
         // A program of a newer product than the running one: an update before this one put it
         // there.
-        Err(error) => (
-            installed_product(&program)
-                .filter(|product| *product > current_product)
-                .and_then(|product| discover_owner(&program, product).ok())
-                .ok_or(error)?,
-            true,
-        ),
+        Err(error) => installed_product(&program)
+            .filter(|product| *product > current_product)
+            .and_then(|product| discover_owner(&program, product).ok())
+            .ok_or(error)?,
     };
     Ok(Installed {
         program,
         owner,
-        state: if replaced {
-            ProgramState::Replaced
-        } else {
-            ProgramState::Own
-        },
+        incomplete: false,
     })
 }
 
@@ -1137,8 +1116,9 @@ fn updated_meanwhile(
     (installed.label() == owner.label() && installed.package_version() == target).then_some(program)
 }
 
-/// The update before this one already installed the new program, which finishes the user level.
-fn finish_after_another_update(
+/// The program in place is the wanted one, also when another update just put it there. It reads,
+/// repairs and refreshes the saved user state itself, as after an install.
+fn finish_current_program(
     context: &UpdateFlowContext<'_>,
     program: &Path,
     refresher: &impl ProjectionRefresher,
@@ -3015,6 +2995,27 @@ unknown_future_field: 1
                     assert_eq!(count(FlowOutcome::Reconciled), updates - 1, "{outcomes:?}");
                 }
             }
+        }
+    }
+
+    /// OV170-391: an update that gets its turn only after the other one ended never waited, so
+    /// nothing tells it that another update ran. It must leave the saved state to the new
+    /// program all the same; reading it here is outside the setup lock.
+    #[test]
+    fn an_update_that_never_saw_the_other_one_also_succeeds() {
+        for npm in [true, false] {
+            let install = SharedInstall::new(npm);
+            let late = install.turn();
+            assert_eq!(
+                install.update(&install.turn(), &stable_package()),
+                Ok(FlowOutcome::Installed)
+            );
+            assert_eq!(
+                install.update(&late, &stable_package()),
+                Ok(FlowOutcome::Reconciled)
+            );
+            assert!(!late.waited());
+            assert_eq!(install.installs(), 1);
         }
     }
 
