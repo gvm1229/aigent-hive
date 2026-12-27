@@ -1,4 +1,5 @@
 //! Upgrade contract helpers in the new program ([upgrade contract](../../../docs/architecture/upgrade-contract.md)).
+pub(crate) mod earlier_lock;
 pub(crate) mod first_run;
 pub(crate) mod old_formats;
 

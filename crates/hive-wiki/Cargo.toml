@@ -19,6 +19,8 @@ serde_json.workspace = true
 serde_json_canonicalizer.workspace = true
 serde_yaml.workspace = true
 sha2.workspace = true
+# The running programs prove whether an earlier Hive left its knowledge lock (OV170-378).
+sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 tempfile.workspace = true
 zip.workspace = true
 

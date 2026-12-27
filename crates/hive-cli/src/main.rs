@@ -325,6 +325,7 @@ fn main() -> ExitCode {
         real_home_guard::Access::ReadOnly => return dispatch(arguments),
         real_home_guard::Access::Refused(refusal) => return real_home_guard::refuse(&refusal),
     }
+    upgrade::earlier_lock::wait_for(&arguments);
     if arguments == ["__setup-apply-worker"] {
         return user_setup::run_apply_worker();
     }
