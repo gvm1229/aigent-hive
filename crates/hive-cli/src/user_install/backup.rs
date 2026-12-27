@@ -947,6 +947,9 @@ fn restore(
     Ok(result)
 }
 
+/// Hive writes this copy again when it is missing.
+const DISCORD_GUIDE: &str = ".hive/guides/discord-usage-notifications.html";
+
 /// The first step of `hive update`, before settings or projections change. Returns the files
 /// that are not in the backup. A derived record that may not be read moves only after the rest
 /// was saved, so a failed backup still changed nothing.
@@ -954,12 +957,14 @@ pub(crate) fn before_update(user_root: &Path) -> Result<Vec<Skipped>, String> {
     open_canonical_user_root(user_root)
         .and_then(|(_, root)| {
             let (_, mut left_out) = save(&root, "update", Vec::new(), true)?;
-            // The backup never held the setup progress, but the update reads it.
-            let progress = Path::new(crate::user_setup::USER_PROGRESS);
-            if read_optional_regular(&root, progress, FILE_LIMIT)
-                .is_err_and(|error| skipped::unreadable(&error))
-            {
-                left_out.push(Skipped::new(progress, Why::NoPermission));
+            // The backup never held these, but the update reads them (OV170-423).
+            for path in [crate::user_setup::USER_PROGRESS, DISCORD_GUIDE] {
+                let path = Path::new(path);
+                if read_optional_regular(&root, path, FILE_LIMIT)
+                    .is_err_and(|error| skipped::unreadable(&error))
+                {
+                    left_out.push(Skipped::new(path, Why::NoPermission));
+                }
             }
             skipped::set_aside(&root, &mut left_out);
             Ok(left_out)
@@ -1449,6 +1454,42 @@ mod tests {
             result.data.unwrap()["backup_skipped"][0]["moved_to"],
             target
         );
+    }
+
+    /// OV170-423: the guide copy is not in the backup, but the update reads it.
+    #[test]
+    fn a_guide_without_read_permission_is_set_aside() {
+        let (_temporary, user, _root) = seeded();
+        fs::create_dir_all(user.join(".hive/guides")).unwrap();
+        fs::write(user.join(DISCORD_GUIDE), b"guide").unwrap();
+        let Some(mut denied) = skipped::NoRead::new(&user.join(DISCORD_GUIDE)) else {
+            return;
+        };
+        let left = before_update(&user).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].path, DISCORD_GUIDE);
+        let moved = user.join(left[0].moved_to.as_deref().expect("moved"));
+        denied.moved_to(moved.clone());
+        assert!(!user.join(DISCORD_GUIDE).exists());
+        drop(denied);
+        assert_eq!(fs::read(moved).unwrap(), b"guide");
+    }
+
+    /// OV170-423: a record that may neither be read nor moved stays, and the result says why.
+    #[test]
+    fn a_record_that_cannot_be_moved_stays_and_names_the_refusal() {
+        let (_temporary, user, _root) = seeded();
+        let record = ".hive/install/codex.json";
+        fs::create_dir_all(user.join(".hive/install")).unwrap();
+        fs::write(user.join(record), b"{}").unwrap();
+        fs::write(user.join(".hive/quarantine"), b"not a folder").unwrap();
+        let Some(_denied) = skipped::NoRead::new(&user.join(record)) else {
+            return;
+        };
+        let left = before_update(&user).unwrap();
+        assert_eq!((left.len(), &left[0].moved_to), (1, &None));
+        assert!(left[0].move_error.is_some(), "{left:?}");
+        assert!(user.join(record).exists());
     }
 
     #[test]

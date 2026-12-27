@@ -27,6 +27,9 @@ pub(crate) struct Skipped {
     pub(crate) reason: Why,
     /// Where the unread file is now, or nothing when it stayed in its place.
     pub(crate) moved_to: Option<String>,
+    /// Why the system refused to move it (OV170-423).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) move_error: Option<String>,
 }
 
 impl Skipped {
@@ -35,6 +38,7 @@ impl Skipped {
             path: portable(path),
             reason,
             moved_to: None,
+            move_error: None,
         }
     }
 }
@@ -76,10 +80,10 @@ pub(super) fn set_aside(root: &Dir, skipped: &mut [Skipped]) {
         .iter_mut()
         .filter(|file| file.reason == Why::NoPermission)
     {
-        file.moved_to = set_aside_unread(root, Path::new(&file.path))
-            .ok()
-            .flatten()
-            .map(|target| portable(&target));
+        match set_aside_unread(root, Path::new(&file.path)) {
+            Ok(target) => file.moved_to = target.map(|target| portable(&target)),
+            Err(error) => file.move_error = Some(error.message().to_owned()),
+        }
     }
 }
 

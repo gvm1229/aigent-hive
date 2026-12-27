@@ -40,6 +40,7 @@ from tests.conformance.support.harness import (
 
 ROOT = Path(__file__).resolve().parents[3]
 PROGRESS = ".hive/config/setup-progress/user.yml"
+GUIDE = ".hive/guides/discord-usage-notifications.html"
 DAMAGED = {
     "broken-bytes": b"{{{ not yaml",
     "foreign-document": b"not: a-progress-record\n",
@@ -1383,7 +1384,7 @@ class UnreadableRecordNeverStopsTheUpdate(HistoricalHandoffRuns):
 
     UPDATE = DamagedUserProjectionRecordHeals.UPDATE
     RECORDS = (USER_PROJECTION, ".hive/install/codex.json", ".hive/install/claude.json",
-               ".hive/config/user-active-skills.yml", PROGRESS)
+               ".hive/config/user-active-skills.yml", PROGRESS, GUIDE)
 
     def test_every_record_is_set_aside_and_built_again(self) -> None:
         root = self.installed_root("no-permission")
@@ -1404,8 +1405,8 @@ class UnreadableRecordNeverStopsTheUpdate(HistoricalHandoffRuns):
                 self.assertEqual(json.loads((root / USER_PROJECTION).read_bytes())["schema_version"], 2)
                 manifests = [json.loads(path.read_bytes())["skipped"]
                              for path in (root / "hive-backups").glob("update-*/manifest.json")]
-                # The backup never holds the setup progress, so only the result names it.
-                self.assertIn(sorted(set(relatives) - {PROGRESS}), [sorted(names) for names in manifests])
+                # The backup never holds the progress and the guide, so only the result names them.
+                self.assertIn(sorted(set(relatives) - {PROGRESS, GUIDE}), [sorted(names) for names in manifests])
                 code, result = self.run_form(self.UPDATE, root, terminal=False)
                 self.assertEqual((code, result["status"]), (0, "success"), result)
                 self.assertNotIn("backup_skipped", result["data"])
