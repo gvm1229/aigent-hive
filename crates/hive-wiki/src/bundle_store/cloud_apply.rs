@@ -30,9 +30,12 @@ use crate::collection::{
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
 use crate::project_link::{
-    arrived, learn, may_travel, relation, uncertain_twin, ProjectLinks, ProjectRelation,
+    arrived, claim_id_in, familiar, joined_aliases, learn, may_travel, overtaken, relation,
+    CloudProjects, ProjectLinks, ProjectRelation,
 };
-use crate::rag::{claim_digest, render_claim_markdown, AssertionStatus, CanonicalClaim};
+use crate::rag::{
+    claim_digest, is_retired, render_claim_markdown, AssertionStatus, CanonicalClaim,
+};
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
 use cap_std::fs::Dir;
@@ -62,6 +65,10 @@ pub struct CloudSyncRequest<'a> {
     pub decisions: &'a BTreeMap<String, CloudDecision>,
     /// Choices for the whole run.
     pub policy: CloudPolicy,
+    /// This computer and its project folders.
+    pub projects: &'a CloudProjects,
+    /// Whether `pulled` holds everything the cloud has, not only the latest changes.
+    pub complete: bool,
 }
 
 /// One change to send. The cloud refuses it when its version is not `base_version`.
@@ -82,6 +89,12 @@ pub struct CloudUpload {
 }
 
 impl CloudUpload {
+    /// Whether this describes a collection. Its files are sent only after it.
+    #[must_use]
+    pub fn is_record(&self) -> bool {
+        is_record_path(&self.path)
+    }
+
     /// Record in `state` that the cloud accepted this change as `version`.
     pub fn accepted(&self, state: &mut CloudState, version: u64) {
         if is_record_path(&self.path) {
@@ -123,6 +136,8 @@ pub struct CloudSyncOutcome {
     pub mass_delete: bool,
     /// Whether canonical files changed.
     pub canonical_mutation: bool,
+    /// Written paths that had no file here before.
+    pub received: Vec<String>,
 }
 
 /// Version to pull from for this state: zero when a skipped folder became visible again.
@@ -134,6 +149,9 @@ pub fn cloud_pull_from(user_root: &Path, state: &CloudState) -> Result<u64, Wiki
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
+    if has_ended_waiting(&registry, state) {
+        return Ok(0);
+    }
     let roots = visible_roots(&root, &registry)?;
     Ok(state.pull_from(&|path| {
         portable_parts(path).is_none_or(|(collection, leaf)| {
@@ -141,6 +159,32 @@ pub fn cloud_pull_from(user_root: &Path, state: &CloudState) -> Result<u64, Wiki
             leaf == "Claims" || !roots.iter().any(|root| root.collection_id == collection)
         })
     }))
+}
+
+/// Whether files that waited for their project can be compared now.
+fn has_ended_waiting(registry: &CollectionRegistry, state: &CloudState) -> bool {
+    state.waiting.iter().any(|id| {
+        !state.divergent.contains(id)
+            && registry
+                .collections
+                .iter()
+                .any(|known| known.collection_id == *id)
+    })
+}
+
+/// Whether the result of a comparison asks for another one from the start: a project became
+/// known or certain, and its files were skipped before.
+///
+/// # Errors
+///
+/// Returns an error for an unsafe user root or an invalid collection registry.
+pub fn cloud_waiting_ended(user_root: &Path, state: &CloudState) -> Result<bool, WikiError> {
+    let root_path = crate::shared::canonical_root(user_root)?;
+    let root = pin_absolute_directory(&root_path, "user root")?;
+    Ok(has_ended_waiting(
+        &load_registry(&root_path, &root)?.registry,
+        state,
+    ))
 }
 
 /// Present content of the given portable paths, for a backup before they are deleted here.
@@ -225,16 +269,29 @@ pub fn sync_cloud_local(
     };
     reject_dirty(&root)?;
     let loaded = load_registry(&root_path, &root)?;
-    let records = RecordMerge::new(&loaded.registry, request)?;
-    validate_local_registry(&root_path, &records.registry)?;
     let roots = visible_roots(&root, &loaded.registry)?;
-    let local = LocalFiles::read(&roots, &loaded.registry)?;
+    let mut local = LocalFiles::read(&roots, &loaded.registry)?;
+    let records = RecordMerge::new(&loaded.registry, request, &local)?;
+    validate_local_registry(&root_path, &records.registry)?;
+    if !records.added.is_empty() {
+        // Claims of a project whose record was lost here can still be here.
+        local = LocalFiles::read(&roots, &records.registry)?;
+    }
+    // Knowledge of a project nobody described yet waits; it must not stop everything else.
     let files = request
         .pulled
         .iter()
-        .filter(|item| !is_record_path(&item.path))
+        .filter(|item| !is_record_path(&item.path) && records.knows(&item.collection_id))
         .cloned()
         .collect::<Vec<_>>();
+    // What was agreed on belonged to a record that is gone, so it tells no deletion.
+    let state = request.state.without(&|path| {
+        portable_parts(path).is_some_and(|(collection, _)| records.added.contains(collection))
+    });
+    let request = &CloudSyncRequest {
+        state: &state,
+        ..*request
+    };
     let refused = refused_items(&files, &records.registry)?;
 
     let unobserved = |path: &str| {
@@ -269,8 +326,10 @@ pub fn sync_cloud_local(
         without_folder: 0,
         mass_delete: false,
         canonical_mutation: false,
+        received: Vec::new(),
     };
-    let moved = moved_paths(&plan, &records.registry);
+    let mut moved = moved_paths(&plan, &records.registry);
+    moved.extend(repeated_paths(&plan, &local, &request.projects.merged));
     if !request.policy.allow_mass_delete
         && plan.is_mass_delete(digests.len(), request.state, &|path| moved.contains(path))
     {
@@ -285,7 +344,7 @@ pub fn sync_cloud_local(
             outcome.withheld.push(path);
         }
     }
-    changes.stop_duplicate_claims(&mut plan, &local);
+    let holders = changes.stop_duplicate_claims(&mut plan, &local, &records.divergent);
     let targets = Targets::new(&records.registry, roots);
     let writes = changes.writes(&mut plan, &targets, &local)?;
     outcome.state = plan.next_state(request.state);
@@ -297,6 +356,19 @@ pub fn sync_cloud_local(
     outcome.state.collections.clone_from(&records.in_cloud);
     outcome.state.divergent.clone_from(&records.divergent);
     outcome.state.records.clone_from(&records.cloud);
+    outcome.state.waiting.retain(|id| {
+        // A pull from the start just looked at the others again.
+        records.divergent.contains(id) || !records.knows(id) || !request.complete
+    });
+    outcome.state.waiting.extend(
+        request
+            .pulled
+            .iter()
+            .map(|item| &item.collection_id)
+            .filter(|id| records.divergent.contains(*id) || !records.knows(id))
+            .chain(&holders)
+            .cloned(),
+    );
     outcome.without_folder = plan
         .steps
         .iter()
@@ -315,7 +387,12 @@ pub fn sync_cloud_local(
     for (path, change) in &changes.0 {
         match &change.write {
             Some(bytes) if bytes.is_empty() => outcome.deleted.push(path.clone()),
-            Some(_) => outcome.written.push(path.clone()),
+            Some(_) => {
+                if !local.files.contains_key(path) {
+                    outcome.received.push(path.clone());
+                }
+                outcome.written.push(path.clone());
+            }
             None => {}
         }
     }
@@ -383,13 +460,72 @@ fn moved_paths(plan: &CloudPlan, registry: &CollectionRegistry) -> BTreeSet<Stri
         .map(|known| known.collection_id.as_str())
         .collect::<BTreeSet<_>>();
     plan.steps
-        .keys()
+        .iter()
+        .filter(|(_, step)| matches!(step, CloudStep::DeleteLocal | CloudStep::DeleteCloud { .. }))
+        .map(|(path, _)| path)
         .filter(|path| {
-            claim_id(path).is_some_and(|id| staying.contains(id))
-                || portable_parts(path).is_some_and(|(collection, _)| left.contains(collection))
+            claim_id(path).is_some_and(|id| {
+                staying.contains(id)
+                    || registry.collections.iter().any(|to| {
+                        let moved = claim_id_in(&to.collection_id, id);
+                        staying.contains(moved.as_str())
+                    })
+            }) || portable_parts(path).is_some_and(|(collection, _)| left.contains(collection))
         })
         .cloned()
         .collect()
+}
+
+/// Deletions of a fact that another claim of the same collection still tells.
+fn repeated_paths(
+    plan: &CloudPlan,
+    local: &LocalFiles,
+    merged: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let fact = |path: &str, bytes: &[u8]| {
+        let (collection, _, name) = parse_portable_payload_path(path).ok()?;
+        let claim = checked_portable_claim(&collection, &name?, bytes).ok()?;
+        (!is_retired(&claim)).then_some((collection, claim.claim_key, claim.normalized_fact))
+    };
+    let leaving = plan
+        .steps
+        .iter()
+        .filter(|(path, step)| **step == CloudStep::DeleteLocal && claim_id(path).is_some())
+        .map(|(path, _)| path)
+        .collect::<BTreeSet<_>>();
+    let mut found = plan
+        .steps
+        .keys()
+        .filter(|path| claim_id(path).is_some_and(|id| merged.contains(id)))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if leaving.is_empty() {
+        return found;
+    }
+    let arriving = plan
+        .steps
+        .iter()
+        .filter(|(path, step)| **step == CloudStep::Download && claim_id(path).is_some())
+        .filter_map(|(path, _)| fact(path, plan.cloud.get(path)?.content.as_bytes()));
+    let staying = local
+        .files
+        .iter()
+        .filter(|(path, _)| claim_id(path).is_some() && !leaving.contains(path))
+        .filter_map(|(path, bytes)| fact(path, bytes))
+        .chain(arriving)
+        .collect::<BTreeSet<_>>();
+    found.extend(
+        leaving
+            .into_iter()
+            .filter(|path| {
+                let bytes = local.files.get(*path);
+                bytes
+                    .and_then(|bytes| fact(path, bytes))
+                    .is_some_and(|fact| staying.contains(&fact))
+            })
+            .cloned(),
+    );
+    found
 }
 
 fn is_record_path(path: &str) -> bool {
@@ -504,9 +640,18 @@ impl LocalFiles {
         }
         Ok(local)
     }
+
+    /// Portable paths of the claims of one collection, also of those that never leave.
+    fn claims_of<'a>(&'a self, collection: &'a str) -> impl Iterator<Item = &'a str> {
+        self.files
+            .keys()
+            .chain(&self.withheld)
+            .filter(move |path| portable_parts(path) == Some((collection, "Claims")))
+            .map(String::as_str)
+    }
 }
 
-/// Collection records travel as one small file each. They are added, and later only gain what
+/// Collection records travel as one small file each. They are added, and later only change what
 /// tells the same project on another computer (`project_link`).
 struct RecordMerge {
     registry: CollectionRegistry,
@@ -517,17 +662,21 @@ struct RecordMerge {
     in_cloud: BTreeSet<String>,
     /// Records as the cloud has them.
     cloud: BTreeMap<String, CloudItem>,
-    /// A record here gained something from the cloud.
+    /// The registry here changed.
     learned: bool,
     uploads: Vec<CloudUpload>,
 }
 
 impl RecordMerge {
-    fn new(local: &CollectionRegistry, request: &CloudSyncRequest<'_>) -> Result<Self, WikiError> {
+    fn new(
+        local: &CollectionRegistry,
+        request: &CloudSyncRequest<'_>,
+        files: &LocalFiles,
+    ) -> Result<Self, WikiError> {
         let mut merge = Self {
             registry: local.clone(),
             added: BTreeSet::new(),
-            divergent: request.state.divergent.clone(),
+            divergent: BTreeSet::new(),
             in_cloud: request.state.collections.clone(),
             cloud: request.state.records.clone(),
             learned: false,
@@ -539,10 +688,7 @@ impl RecordMerge {
             .filter(|item| is_record_path(&item.path) && !item.deleted)
         {
             check_digest(item)?;
-            let record: PortableCollectionRecord =
-                serde_json::from_str(&item.content).map_err(|error| {
-                    WikiError::Verification(format!("invalid cloud collection record: {error}"))
-                })?;
+            let record = read_record(item)?;
             if item.path != record_path(&record.collection_id)
                 || record.collection_id != item.collection_id
                 || record.aliases.iter().any(|alias| is_absolute_like(alias))
@@ -552,82 +698,141 @@ impl RecordMerge {
                 ));
             }
             merge.in_cloud.insert(record.collection_id.clone());
-            merge
-                .cloud
-                .insert(record.collection_id.clone(), item.clone());
-            let first = !request.state.collections.contains(&record.collection_id);
-            match merge
-                .registry
-                .collections
-                .iter_mut()
-                .find(|known| known.collection_id == record.collection_id)
-            {
-                Some(known)
-                    if known.kind == record.kind
-                        && known.source_project_id == record.source_project_id =>
-                {
-                    // The same folder path on two computers gives the same ID to projects that
-                    // may have nothing in common.
-                    let open = first || merge.divergent.contains(&record.collection_id);
-                    if open && uncertain_twin(known, &record.aliases) {
-                        merge.divergent.insert(record.collection_id);
-                    } else {
-                        merge.learned |= learn(known, &record.aliases);
-                        merge.divergent.remove(&record.collection_id);
-                    }
-                }
-                Some(_) => {
-                    merge.divergent.insert(record.collection_id);
-                }
-                None => {
-                    merge.added.insert(record.collection_id.clone());
-                    merge.registry.collections.push(CollectionRecord {
-                        collection_id: record.collection_id,
-                        kind: record.kind,
-                        state: CollectionState::Detached,
-                        aliases: arrived(record.aliases),
-                        local_locator: None,
-                        source_project_id: record.source_project_id,
-                        default_visibility: record.default_visibility,
-                        explicitly_detached: false,
-                        extra_locators: Vec::new(),
-                    });
-                }
+            merge.cloud.insert(record.collection_id, item.clone());
+        }
+        // A state without its records cannot tell more than before.
+        merge.divergent.extend(
+            request
+                .state
+                .divergent
+                .iter()
+                .filter(|id| !merge.cloud.contains_key(*id))
+                .cloned(),
+        );
+        // Every record counts, also an unchanged one: the registry here can be older.
+        for item in merge.cloud.values().cloned().collect::<Vec<_>>() {
+            merge.meet(read_record(&item)?, request, files)?;
+        }
+        let projects = request.projects;
+        for known in &mut merge.registry.collections {
+            let mut links = ProjectLinks::of(known);
+            if links == ProjectLinks::default() {
+                continue;
             }
+            let belongs = links.here && !merge.divergent.contains(&known.collection_id);
+            projects.sign(&known.collection_id, &mut links, belongs);
+            links.write(known);
         }
         merge.registry = merge
             .registry
             .canonicalized()
             .map_err(|error| WikiError::Conflict(error.to_string()))?;
-        merge.collect_uploads()?;
+        merge.learned = merge.registry != *local;
+        merge.collect_uploads(projects)?;
         Ok(merge)
     }
 
-    /// Records the cloud does not have, or that gained something here.
-    fn collect_uploads(&mut self) -> Result<(), WikiError> {
+    /// Compare one record of the cloud with the collection here.
+    fn meet(
+        &mut self,
+        record: PortableCollectionRecord,
+        request: &CloudSyncRequest<'_>,
+        files: &LocalFiles,
+    ) -> Result<(), WikiError> {
+        let id = record.collection_id;
+        let Some(known) = self
+            .registry
+            .collections
+            .iter_mut()
+            .find(|known| known.collection_id == id)
+        else {
+            self.added.insert(id.clone());
+            self.registry.collections.push(CollectionRecord {
+                collection_id: id,
+                kind: record.kind,
+                state: CollectionState::Detached,
+                aliases: arrived(record.aliases),
+                local_locator: None,
+                source_project_id: record.source_project_id,
+                default_visibility: record.default_visibility,
+                explicitly_detached: false,
+                extra_locators: Vec::new(),
+            });
+            return Ok(());
+        };
+        let mut cloud = ProjectLinks::read(&record.aliases);
+        if ProjectLinks::of(known).here {
+            let records = &self.cloud;
+            let said = |other: &str| {
+                let record = read_record(records.get(other)?).ok()?;
+                let links = ProjectLinks::read(&record.aliases);
+                links.answers.get(&id).copied()
+            };
+            overtaken(known, &cloud, request.projects, &said);
+            cloud.hear_left(&ProjectLinks::of(known));
+        }
+        let agreed = request.state.collections.contains(&id);
+        let apart = request.state.divergent.contains(&id);
+        let mine = ProjectLinks::of(known);
+        let doubt =
+            if known.kind != record.kind || known.source_project_id != record.source_project_id {
+                true
+            } else if mine.here || known.state == CollectionState::Attached {
+                let last = match request.state.records.get(&id) {
+                    Some(item) => {
+                        let last = ProjectLinks::read(&read_record(item)?.aliases);
+                        request.projects.mine(&last)
+                    }
+                    None => None,
+                };
+                request
+                    .projects
+                    .in_doubt(&id, &cloud, last.as_ref(), agreed, apart)
+            } else {
+                // A copy of a project of another computer. In another cloud the same folder path can
+                // name something else.
+                let ours = files.claims_of(&id).collect::<BTreeSet<_>>();
+                (apart || !agreed)
+                    && !ours.is_empty()
+                    && !familiar(known, &cloud)
+                    && !request
+                        .pulled
+                        .iter()
+                        .any(|item| ours.contains(item.path.as_str()))
+            };
+        if doubt {
+            // The same folder path on two computers gives the same ID to projects that may have
+            // nothing in common.
+            self.divergent.insert(id);
+        } else {
+            learn(known, &cloud);
+        }
+        Ok(())
+    }
+
+    /// Records the cloud does not have, or that say something new here.
+    fn collect_uploads(&mut self, projects: &CloudProjects) -> Result<(), WikiError> {
         for collection in &self.registry.collections {
             let id = &collection.collection_id;
-            if id == USER_ROOT_COLLECTION_ID || self.divergent.contains(id) {
+            if id == USER_ROOT_COLLECTION_ID {
                 continue;
             }
+            let belongs = !self.divergent.contains(id);
             let (record, base_version) = if self.in_cloud.contains(id) {
                 let Some(known) = self.cloud.get(id) else {
                     continue;
                 };
-                let mut record: PortableCollectionRecord = serde_json::from_str(&known.content)
-                    .map_err(|error| {
-                        WikiError::Verification(format!("invalid cloud collection record: {error}"))
-                    })?;
-                let mut news = collection.clone();
-                news.aliases.clone_from(&record.aliases);
-                if !learn(&mut news, &collection.aliases) {
+                let mut record = read_record(known)?;
+                if record.kind != collection.kind {
                     continue;
                 }
-                record.aliases = news.aliases;
+                let aliases = joined_aliases(&record.aliases, collection, projects, belongs);
+                let before = record.aliases.iter().collect::<BTreeSet<_>>();
+                if aliases.iter().collect::<BTreeSet<_>>() == before {
+                    continue;
+                }
+                record.aliases = aliases;
                 (record, known.version)
-            } else if ProjectLinks::of(collection).moved {
-                // No other computer ever saw it, and its knowledge is in the shared project.
-                continue;
             } else {
                 let aliases = collection
                     .aliases
@@ -680,6 +885,12 @@ impl RecordMerge {
             .iter()
             .any(|known| known.collection_id == collection)
     }
+}
+
+fn read_record(item: &CloudItem) -> Result<PortableCollectionRecord, WikiError> {
+    serde_json::from_str(&item.content).map_err(|error| {
+        WikiError::Verification(format!("invalid cloud collection record: {error}"))
+    })
 }
 
 fn record_path(collection_id: &str) -> String {
@@ -1002,7 +1213,14 @@ impl Changes {
     }
 
     /// One claim ID may be active in one collection only; a second copy would break the index.
-    fn stop_duplicate_claims(&mut self, plan: &mut CloudPlan, local: &LocalFiles) {
+    /// When the first copy is in a project whose identity is in doubt here, the answer about that
+    /// project decides, so the second one just waits. Returns those projects.
+    fn stop_duplicate_claims(
+        &mut self,
+        plan: &mut CloudPlan,
+        local: &LocalFiles,
+        divergent: &BTreeSet<String>,
+    ) -> BTreeSet<String> {
         let staying = local
             .files
             .keys()
@@ -1028,9 +1246,22 @@ impl Changes {
             })
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
+        let mut holders = BTreeSet::new();
         for path in duplicates {
-            self.conflict(plan, &path, CloudConflictKind::ClaimElsewhere);
+            let holder = claim_id(&path)
+                .and_then(|id| staying.get(id))
+                .and_then(|known| portable_parts(known))
+                .map(|(collection, _)| collection.to_owned())
+                .filter(|collection| divergent.contains(collection));
+            if let Some(holder) = holder {
+                self.0.remove(&path);
+                plan.steps.insert(path, CloudStep::Skip);
+                holders.insert(holder);
+            } else {
+                self.conflict(plan, &path, CloudConflictKind::ClaimElsewhere);
+            }
         }
+        holders
     }
 
     /// Build the writes. A collection whose pages and suppression ledger contradict each other

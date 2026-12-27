@@ -180,6 +180,8 @@ impl Computer {
                 pulled,
                 decisions,
                 policy,
+                projects: &CloudProjects::default(),
+                complete: false,
             },
             mode,
         )
@@ -759,4 +761,55 @@ fn a_broken_file_here_is_neither_deleted_in_the_cloud_nor_overwritten() {
     for (path, bytes) in &broken {
         assert_eq!(&fs::read(path).expect("still there"), bytes);
     }
+}
+
+/// OV170-428: one fact that arrived on two ways is kept once, and that is no mass deletion.
+#[test]
+fn a_repeated_fact_is_kept_once_on_every_computer() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let hex = "0123456789abcdef".chars().collect::<Vec<_>>();
+    for (at, low) in hex[..12].iter().enumerate() {
+        let mut one = claim("user-root", *low, &format!("Fact number {at}."));
+        one.claim_key = format!("key.{at}");
+        one.digest = claim_digest(&one);
+        first.write_claim(&one);
+        let mut other = one.clone();
+        other.claim_id = format!("claim-{}{}", "f".repeat(63), low);
+        other.locator = format!("{CLAIMS_RELATIVE}/user-root/{}.md", other.claim_id);
+        other.digest = claim_digest(&other);
+        first.write_claim(&other);
+    }
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let gone = RagStore::open(first.root.path())
+        .unwrap()
+        .merge_twin_claims("user-root")
+        .unwrap();
+    assert_eq!(gone.len(), 12);
+    assert!(gone.iter().all(|(old, kept)| kept < old));
+    let projects = CloudProjects {
+        merged: gone.keys().cloned().collect(),
+        ..CloudProjects::default()
+    };
+    let request = CloudSyncRequest {
+        state: &first.state,
+        pulled: &[],
+        decisions: &BTreeMap::new(),
+        policy: CloudPolicy::default(),
+        projects: &projects,
+        complete: false,
+    };
+    let outcome = sync_cloud_local(first.root.path(), &request, CloudSyncMode::Apply).unwrap();
+    assert!(!outcome.mass_delete);
+    assert_eq!(outcome.uploads.len(), 12);
+    first.state = outcome.state;
+    for upload in &outcome.uploads {
+        let version = cloud.push(upload).unwrap();
+        upload.accepted(&mut first.state, version);
+    }
+    let done = second.sync(&mut cloud);
+    assert!(!done.mass_delete);
+    assert_eq!(done.deleted.len(), 12);
+    assert_eq!(first.files(), second.files());
 }

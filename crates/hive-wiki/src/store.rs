@@ -2967,6 +2967,7 @@ impl RagStore {
                 } else {
                     existing.state = CollectionState::Attached;
                     existing.local_locator = Some(canonical.display().to_string());
+                    crate::project_link::attached_again(existing);
                 }
                 existing.default_visibility = default_visibility;
                 existing.aliases.push(project.id.clone());
@@ -5260,7 +5261,7 @@ fn new_collection_instance_identity() -> Result<String, WikiError> {
     ))
 }
 
-fn locator_key(locator: &str) -> String {
+pub(crate) fn locator_key(locator: &str) -> String {
     if cfg!(windows) {
         locator.to_lowercase()
     } else {

@@ -107,9 +107,13 @@ pub struct CloudState {
     /// Collections that name another project here than in the cloud; their files never mix.
     #[serde(default)]
     pub divergent: BTreeSet<String>,
-    /// The record of each collection as the cloud has it.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// The record of each collection as the cloud has it. An older Hive reads this state
+    /// strictly, so the caller saves this field and the next one in a file of their own.
+    #[serde(skip)]
     pub records: BTreeMap<String, CloudItem>,
+    /// Collections with cloud files that wait here: their project is unknown or in doubt.
+    #[serde(skip)]
+    pub waiting: BTreeSet<String>,
 }
 
 impl Default for CloudState {
@@ -124,6 +128,7 @@ impl Default for CloudState {
             collections: BTreeSet::new(),
             divergent: BTreeSet::new(),
             records: BTreeMap::new(),
+            waiting: BTreeSet::new(),
         }
     }
 }
@@ -444,6 +449,16 @@ impl CloudState {
     /// Use this when the cloud refuses an upload although nothing newer was pulled.
     pub fn compare_all(&mut self) {
         self.last_version = 0;
+    }
+
+    /// Forget what was agreed on for some collections, so nothing of them counts as deleted.
+    #[must_use]
+    pub fn without(&self, forget: &dyn Fn(&str) -> bool) -> Self {
+        let mut state = self.clone();
+        state.base.retain(|path, _| !forget(path));
+        state.conflicts.retain(|path, _| !forget(path));
+        state.held.retain(|path| !forget(path));
+        state
     }
 
     /// Version to ask the cloud from: all changes when a skipped path became visible again.

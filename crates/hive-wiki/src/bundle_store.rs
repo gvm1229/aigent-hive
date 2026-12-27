@@ -1011,7 +1011,7 @@ fn import_bundle_checked(
 ) -> Result<BundleImportResult, WikiError> {
     let validated = load_bundle(bundle, limits).map_err(bundle_io_error)?;
     validate_manifest_logical_digest(&validated)?;
-    let incoming = validate_incoming(&validated)?;
+    let mut incoming = validate_incoming(&validated)?;
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let _lock = if mode == BundleImportMode::DryRun {
@@ -1022,6 +1022,7 @@ fn import_bundle_checked(
     reject_dirty(&root)?;
     let rebuild_index = wiki_indexing_enabled(&root)?;
     let loaded = load_registry(&root_path, &root)?;
+    follow_moved_projects(user_root, &root, &loaded.registry, &mut incoming)?;
     let mut plan = build_import_plan(&root_path, root, &loaded, &incoming)?;
     let source = validated.manifest().source.clone();
     let scope = validated.manifest().scope.clone();
@@ -1470,7 +1471,8 @@ fn portable_registry_from_records(
         let mut aliases = record
             .aliases
             .iter()
-            .filter(|alias| !is_absolute_like(alias) && project_link::may_travel(alias))
+            // What tells the same project on other computers concerns the cloud copy only.
+            .filter(|alias| !is_absolute_like(alias) && !project_link::is_link_alias(alias))
             .cloned()
             .collect::<Vec<_>>();
         aliases.sort_by(|left, right| {
@@ -2103,6 +2105,79 @@ fn validate_metadata_scope(
     Ok(())
 }
 
+/// A bundle from before a project joined the same project of another computer names the old
+/// collection. Its knowledge goes where the project went, unless it is there already.
+fn follow_moved_projects(
+    user_root: &Path,
+    root: &Dir,
+    registry: &CollectionRegistry,
+    incoming: &mut ValidatedIncoming,
+) -> Result<(), WikiError> {
+    let existing = existing_claim_locations(root)?;
+    let mut present = BTreeMap::<String, Vec<crate::rag::CanonicalClaim>>::new();
+    let mut payloads = Vec::with_capacity(incoming.payloads.len());
+    for mut payload in std::mem::take(&mut incoming.payloads) {
+        let way = project_link::goes_on_in(registry, &payload.collection_id);
+        let Some(target) = way.last() else {
+            payloads.push(payload);
+            continue;
+        };
+        if let IncomingKind::Claim {
+            file_name,
+            claim_id,
+        } = &payload.kind
+        {
+            let old = format!("{CLAIMS_RELATIVE}/{}/", payload.collection_id);
+            if existing
+                .get(claim_id)
+                .is_some_and(|known| known.starts_with(&old))
+            {
+                payloads.push(payload);
+                continue;
+            }
+            let claim = checked_portable_claim(&payload.collection_id, file_name, &payload.bytes)?;
+            let claim = way.iter().fold(claim, |claim, to| {
+                let ids = [&claim.claim_id]
+                    .into_iter()
+                    .chain(&claim.supersedes)
+                    .chain(&claim.replacement);
+                let renamed = ids
+                    .map(|id| (id.clone(), project_link::claim_id_in(to, id)))
+                    .collect();
+                project_link::moved_claim(&claim, to, &renamed)
+            });
+            if !present.contains_key(target) {
+                let claims = RagStore::open(user_root)?.load_collection_claims(target)?;
+                present.insert(target.clone(), claims);
+            }
+            if present[target].iter().any(|known| {
+                known.claim_id != claim.claim_id && project_link::same_fact(known, &claim)
+            }) {
+                continue;
+            }
+            payload.bytes = render_claim_markdown(&claim)
+                .map_err(rag_error)?
+                .into_bytes();
+            let file_name = format!("{}.md", claim.claim_id);
+            payload.relative_path =
+                format!(".hive/portable/collections/{target}/Claims/{file_name}");
+            payload.kind = IncomingKind::Claim {
+                file_name,
+                claim_id: claim.claim_id,
+            };
+        } else {
+            let moved = payload
+                .relative_path
+                .replacen(&payload.collection_id, target, 1);
+            payload.relative_path = moved;
+        }
+        payload.collection_id.clone_from(target);
+        payloads.push(payload);
+    }
+    incoming.payloads = payloads;
+    Ok(())
+}
+
 #[allow(clippy::too_many_lines)]
 fn build_import_plan(
     root_path: &Path,
@@ -2128,7 +2203,12 @@ fn build_import_plan(
                 collection_id: portable.collection_id.clone(),
                 kind: portable.kind,
                 state: CollectionState::Detached,
-                aliases: portable.aliases.clone(),
+                aliases: portable
+                    .aliases
+                    .iter()
+                    .filter(|alias| !project_link::is_link_alias(alias))
+                    .cloned()
+                    .collect(),
                 local_locator: None,
                 source_project_id: portable.source_project_id.clone(),
                 default_visibility: portable.default_visibility,
@@ -2165,6 +2245,12 @@ fn build_import_plan(
         .collections
         .iter()
         .map(|collection| collection.collection_id.as_str())
+        .chain(
+            incoming
+                .payloads
+                .iter()
+                .map(|payload| payload.collection_id.as_str()),
+        )
         .collect::<BTreeSet<_>>();
     let mut attached = merged
         .collections
@@ -2650,20 +2736,18 @@ fn validate_same_collection_truth(
     existing: &CollectionRecord,
     portable: &PortableCollectionRecord,
 ) -> Result<(), WikiError> {
-    let mut portable_existing_aliases = existing
-        .aliases
-        .iter()
-        .filter(|alias| !is_absolute_like(alias))
-        .cloned()
-        .collect::<Vec<_>>();
-    portable_existing_aliases.sort_by(|left, right| {
-        folded_alias(left)
-            .cmp(&folded_alias(right))
-            .then_with(|| left.cmp(right))
-    });
-    portable_existing_aliases.dedup_by(|left, right| folded_alias(left) == folded_alias(right));
+    let names = |aliases: &[String]| {
+        aliases
+            .iter()
+            .filter(|alias| !is_absolute_like(alias) && !project_link::is_link_alias(alias))
+            .map(|alias| folded_alias(alias))
+            .collect::<BTreeSet<_>>()
+    };
+    // The names of a project that moved are with the collection it goes on in.
+    let renamed = !project_link::ProjectLinks::of(existing).moved
+        && names(&existing.aliases) != names(&portable.aliases);
     if existing.kind != portable.kind
-        || portable_existing_aliases != portable.aliases
+        || renamed
         || existing.source_project_id != portable.source_project_id
         || existing.default_visibility != portable.default_visibility
     {

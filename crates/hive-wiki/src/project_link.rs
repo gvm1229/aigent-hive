@@ -15,22 +15,30 @@ use crate::store::{claim_locator, rag_error, registry_bytes};
 use crate::store::{RagStore, COLLECTION_REGISTRY_RELATIVE};
 use crate::{CapabilityKnowledgeLock, WikiError};
 use hive_core::sha256_digest;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Sorts behind names people type, so an older Hive does not show one as a project name.
 const PREFIX: &str = "zz-hive-";
-const KEY: &str = "zz-hive-key-";
-const ROOT: &str = "zz-hive-root-";
-const NAME: &str = "zz-hive-name-";
-const SAME: &str = "zz-hive-same-";
+/// A computer with a folder of this project, followed by what identifies that folder.
+const MEMBER: &str = "zz-hive-at-";
+/// A computer whose user took its folder out of this project.
+const LEFT: &str = "zz-hive-out-";
+/// What the user or an earlier connection says about another collection.
+const SAME: &str = "zz-hive-is-";
+const ASK: &str = "zz-hive-ask-";
 const NOT_SAME: &str = "zz-hive-not-";
-/// The folder here is known to belong to this collection. Never leaves this computer.
+/// A folder here uses, or used, this collection. Says nothing about any cloud.
 const HERE: &str = "zz-hive-here";
 /// The collection arrived from another computer and no folder here owned it.
 const ELSEWHERE: &str = "zz-hive-elsewhere";
 /// The project of this collection moved to the shared collection.
 const MOVED: &str = "zz-hive-moved";
+/// The collection this folder had before it joined.
+const FROM: &str = "zz-hive-from-";
+/// The folder that used this collection last, as a digest of its path.
+const FOLDER: &str = "zz-hive-folder-";
 const LOCAL_MARKS: [&str; 3] = [HERE, ELSEWHERE, MOVED];
 const COLLECTION_PREFIX: &str = "collection-";
 
@@ -42,36 +50,91 @@ pub fn is_link_alias(alias: &str) -> bool {
 
 /// Whether an alias may leave this computer.
 pub(crate) fn may_travel(alias: &str) -> bool {
-    !LOCAL_MARKS.contains(&alias)
+    !LOCAL_MARKS.contains(&alias) && !alias.starts_with(FROM) && !alias.starts_with(FOLDER)
 }
 
 /// What identifies one project folder, as digests.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProjectEvidence {
     /// First commit, remote address and folder inside the repository together.
+    #[serde(default)]
     pub keys: BTreeSet<String>,
     /// First commit and folder inside the repository.
+    #[serde(default)]
     pub roots: BTreeSet<String>,
     /// Folder name.
+    #[serde(default)]
     pub name: Option<String>,
+}
+
+impl ProjectEvidence {
+    fn shares_key(&self, other: &Self) -> bool {
+        !self.keys.is_disjoint(&other.keys)
+    }
+
+    /// One text for exactly this evidence. An answer of the user counts only for it.
+    #[must_use]
+    pub fn digest(&self) -> String {
+        let list = |values: &BTreeSet<String>| values.iter().cloned().collect::<Vec<_>>().join(",");
+        let name = self.name.as_deref().unwrap_or_default();
+        sha256_digest(format!("{}\0{}\0{name}", list(&self.keys), list(&self.roots)).as_bytes())
+    }
+
+    /// Whether a folder with the evidence `now` can still be the one that was accepted with
+    /// `self`. `others` are the folders of the other computers in the same project.
+    fn still(&self, now: &Self, others: &[&Self]) -> bool {
+        if self == now || others.is_empty() {
+            return true;
+        }
+        if !self.keys.is_empty() {
+            return self.shares_key(now);
+        }
+        if !now.keys.is_empty() && others.iter().any(|other| !other.keys.is_empty()) {
+            return false;
+        }
+        if !self.roots.is_empty() {
+            return !self.roots.is_disjoint(&now.roots);
+        }
+        if !now.roots.is_empty() && others.iter().any(|other| !other.roots.is_empty()) {
+            return false;
+        }
+        self.name == now.name
+    }
+}
+
+/// What is known about two collections. Of two statements the later one counts, and of two
+/// equally late ones the more careful one.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ProjectAnswer {
+    /// They are one project.
+    Same,
+    /// Equal evidence is not enough here; the user decides.
+    Ask,
+    /// They are different projects.
+    Different,
 }
 
 /// The reserved aliases of one collection record.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // Independent marks.
 pub struct ProjectLinks {
-    /// Evidence of the project.
-    pub evidence: ProjectEvidence,
-    /// Collections the user called the same project.
-    pub same: BTreeSet<String>,
-    /// Collections the user called another project.
-    pub not_same: BTreeSet<String>,
+    /// The computers with a folder of this project.
+    pub members: BTreeMap<String, ProjectEvidence>,
+    /// Computers that left, with the number of the latest time.
+    pub left: BTreeMap<String, u32>,
+    /// Statements about other collections, each with its number.
+    pub answers: BTreeMap<String, (u32, ProjectAnswer)>,
     /// See [`HERE`].
     pub here: bool,
     /// See [`ELSEWHERE`].
     pub elsewhere: bool,
     /// See [`MOVED`].
     pub moved: bool,
+    /// See [`FROM`].
+    pub from: Option<String>,
+    /// See [`FOLDER`].
+    folder: Option<String>,
+    /// Marks of a newer Hive.
+    unknown: BTreeSet<String>,
 }
 
 /// What two records say about each other.
@@ -85,6 +148,10 @@ pub enum ProjectRelation {
     Different,
 }
 
+fn is_hex(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 impl ProjectLinks {
     /// Read the marks of a record.
     #[must_use]
@@ -92,46 +159,123 @@ impl ProjectLinks {
         Self::read(&record.aliases)
     }
 
-    fn read(aliases: &[String]) -> Self {
-        let values = |prefix: &str| {
-            aliases
-                .iter()
-                .filter_map(|alias| alias.strip_prefix(prefix))
-                .map(str::to_owned)
-                .collect::<BTreeSet<_>>()
-        };
-        let collections = |prefix: &str| {
-            values(prefix)
-                .into_iter()
-                .map(|digest| format!("{COLLECTION_PREFIX}{digest}"))
-                .collect()
-        };
-        let marked = |mark: &str| aliases.iter().any(|alias| alias == mark);
-        Self {
-            evidence: ProjectEvidence {
-                keys: values(KEY),
-                roots: values(ROOT),
-                name: values(NAME).into_iter().next(),
-            },
-            same: collections(SAME),
-            not_same: collections(NOT_SAME),
-            here: marked(HERE),
-            elsewhere: marked(ELSEWHERE),
-            moved: marked(MOVED),
+    /// Read the marks of the aliases of a cloud record.
+    #[must_use]
+    pub fn from_aliases(aliases: &[String]) -> Self {
+        Self::read(aliases)
+    }
+
+    pub(crate) fn read(aliases: &[String]) -> Self {
+        let mut links = Self::default();
+        for alias in aliases.iter().filter(|alias| is_link_alias(alias)) {
+            if links.note(alias).is_none() {
+                links.unknown.insert(alias.clone());
+            }
         }
+        links
+    }
+
+    fn note(&mut self, alias: &str) -> Option<()> {
+        match alias {
+            HERE => self.here = true,
+            ELSEWHERE => self.elsewhere = true,
+            MOVED => self.moved = true,
+            _ => {
+                if let Some(rest) = alias.strip_prefix(MEMBER) {
+                    let (member, value) = rest.split_at_checked(16)?;
+                    if !is_hex(member, 16) {
+                        return None;
+                    }
+                    let value = match value {
+                        "" => None,
+                        value => {
+                            let (kind, digest) = value.split_at_checked(2)?;
+                            is_hex(digest, 64).then_some(())?;
+                            matches!(kind, "-k" | "-r" | "-n").then_some(())?;
+                            Some((kind, digest.to_owned()))
+                        }
+                    };
+                    let known = self.members.entry(member.to_owned()).or_default();
+                    match value {
+                        Some(("-k", digest)) => {
+                            known.keys.insert(digest);
+                        }
+                        Some(("-r", digest)) => {
+                            known.roots.insert(digest);
+                        }
+                        Some((_, digest)) => known.name = Some(digest),
+                        None => {}
+                    }
+                } else if let Some(rest) = alias.strip_prefix(LEFT) {
+                    let (member, number) = rest.split_once('-')?;
+                    is_hex(member, 16).then_some(())?;
+                    let number: u32 = number.parse().ok()?;
+                    let known = self.left.entry(member.to_owned()).or_default();
+                    *known = number.max(*known);
+                } else if let Some(digest) = alias.strip_prefix(FROM) {
+                    is_hex(digest, 64).then_some(())?;
+                    self.from = Some(format!("{COLLECTION_PREFIX}{digest}"));
+                } else if let Some(digest) = alias.strip_prefix(FOLDER) {
+                    is_hex(digest, 64).then_some(())?;
+                    self.folder = Some(digest.to_owned());
+                } else {
+                    let (answer, rest) = [
+                        (SAME, ProjectAnswer::Same),
+                        (ASK, ProjectAnswer::Ask),
+                        (NOT_SAME, ProjectAnswer::Different),
+                    ]
+                    .into_iter()
+                    .find_map(|(prefix, answer)| Some((answer, alias.strip_prefix(prefix)?)))?;
+                    let (digest, number) = rest.split_once('-')?;
+                    is_hex(digest, 64).then_some(())?;
+                    let said = (number.parse().ok()?, answer);
+                    self.hear(&format!("{COLLECTION_PREFIX}{digest}"), said);
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn hear(&mut self, other: &str, said: (u32, ProjectAnswer)) {
+        let known = self.answers.entry(other.to_owned()).or_insert(said);
+        *known = said.max(*known);
     }
 
     fn aliases(&self) -> Vec<String> {
-        let bare = |id: &String| id.trim_start_matches(COLLECTION_PREFIX).to_owned();
         let mut aliases = Vec::new();
-        let mut add = |prefix: &str, values: Vec<String>| {
-            aliases.extend(values.into_iter().map(|value| format!("{prefix}{value}")));
-        };
-        add(KEY, self.evidence.keys.iter().cloned().collect());
-        add(ROOT, self.evidence.roots.iter().cloned().collect());
-        add(NAME, self.evidence.name.iter().cloned().collect());
-        add(SAME, self.same.iter().map(bare).collect());
-        add(NOT_SAME, self.not_same.iter().map(bare).collect());
+        for (member, evidence) in &self.members {
+            aliases.push(format!("{MEMBER}{member}"));
+            aliases.extend(
+                evidence
+                    .keys
+                    .iter()
+                    .map(|key| format!("{MEMBER}{member}-k{key}")),
+            );
+            aliases.extend(
+                evidence
+                    .roots
+                    .iter()
+                    .map(|root| format!("{MEMBER}{member}-r{root}")),
+            );
+            aliases.extend(
+                evidence
+                    .name
+                    .iter()
+                    .map(|name| format!("{MEMBER}{member}-n{name}")),
+            );
+        }
+        for (member, number) in &self.left {
+            aliases.push(format!("{LEFT}{member}-{number}"));
+        }
+        let bare = |id: &str| id.trim_start_matches(COLLECTION_PREFIX).to_owned();
+        for (other, (number, answer)) in &self.answers {
+            let prefix = match answer {
+                ProjectAnswer::Same => SAME,
+                ProjectAnswer::Ask => ASK,
+                ProjectAnswer::Different => NOT_SAME,
+            };
+            aliases.push(format!("{prefix}{}-{number}", bare(other)));
+        }
         for (mark, set) in [
             (HERE, self.here),
             (ELSEWHERE, self.elsewhere),
@@ -141,57 +285,130 @@ impl ProjectLinks {
                 aliases.push(mark.to_owned());
             }
         }
+        aliases.extend(self.from.iter().map(|from| format!("{FROM}{}", bare(from))));
+        aliases.extend(self.folder.iter().map(|folder| format!("{FOLDER}{folder}")));
+        aliases.extend(self.unknown.iter().cloned());
         aliases
     }
 
     /// Replace the marks of `record` and keep every other alias.
     pub fn write(&self, record: &mut CollectionRecord) {
-        record.aliases.retain(|alias| !is_link_alias(alias));
-        record.aliases.extend(self.aliases());
+        self.write_aliases(&mut record.aliases);
     }
 
-    /// Whether the user or the evidence already tells what the project is.
+    pub(crate) fn write_aliases(&self, aliases: &mut Vec<String>) {
+        aliases.retain(|alias| !is_link_alias(alias));
+        aliases.extend(self.aliases());
+    }
+
+    /// Whether some folder of this project has one of these addresses with its history.
     #[must_use]
-    pub fn has_evidence(&self) -> bool {
-        !self.evidence.keys.is_empty()
-            || !self.evidence.roots.is_empty()
-            || self.evidence.name.is_some()
+    pub fn has_key(&self, keys: &BTreeSet<String>) -> bool {
+        self.members
+            .values()
+            .any(|known| !known.keys.is_disjoint(keys))
     }
 
-    fn shares_key(&self, other: &Self) -> bool {
-        !self.evidence.keys.is_disjoint(&other.evidence.keys)
+    /// Say something about `other` that counts from now on.
+    fn say(&mut self, other: &str, answer: ProjectAnswer, after: u32) {
+        let number = after.saturating_add(1);
+        self.answers.insert(other.to_owned(), (number, answer));
+    }
+
+    /// Take over what `other` says about more collections and about computers that left.
+    fn hear_all(&mut self, other: &Self) {
+        for (id, said) in &other.answers {
+            self.hear(id, *said);
+        }
+        self.hear_left(other);
+    }
+
+    /// Take over what `other` says about computers that left.
+    pub fn hear_left(&mut self, other: &Self) {
+        for (member, number) in &other.left {
+            let known = self.left.entry(member.clone()).or_default();
+            *known = (*known).max(*number);
+        }
+    }
+}
+
+/// The latest statement about two collections, from either record.
+fn stated(left: &CollectionRecord, right: &CollectionRecord) -> Option<(u32, ProjectAnswer)> {
+    let about = |record: &CollectionRecord, other: &str| {
+        ProjectLinks::of(record).answers.get(other).copied()
+    };
+    about(left, &right.collection_id).max(about(right, &left.collection_id))
+}
+
+/// Write down what the user said about two collections. It counts more than anything before.
+pub fn state(registry: &mut CollectionRegistry, own: &str, other: &str, answer: ProjectAnswer) {
+    let find = |id: &str| {
+        let mut records = registry.collections.iter();
+        records.find(|record| record.collection_id == id)
+    };
+    let (Some(left), Some(right)) = (find(own), find(other)) else {
+        return;
+    };
+    let before = stated(left, right).map_or(0, |(number, _)| number);
+    if let Some(record) = registry
+        .collections
+        .iter_mut()
+        .find(|record| record.collection_id == own)
+    {
+        let mut links = ProjectLinks::of(record);
+        links.say(other, answer, before);
+        links.write(record);
     }
 }
 
 /// Compare two different collections.
 #[must_use]
 pub fn relation(left: &CollectionRecord, right: &CollectionRecord) -> ProjectRelation {
-    let (a, b) = (ProjectLinks::of(left), ProjectLinks::of(right));
-    if left.kind != right.kind
-        || a.not_same.contains(&right.collection_id)
-        || b.not_same.contains(&left.collection_id)
-    {
+    if left.kind != right.kind {
         return ProjectRelation::Different;
     }
-    if a.shares_key(&b)
-        || a.same.contains(&right.collection_id)
-        || b.same.contains(&left.collection_id)
-    {
+    match stated(left, right) {
+        Some((_, ProjectAnswer::Same)) => return ProjectRelation::Same,
+        Some((_, ProjectAnswer::Ask)) => return ProjectRelation::Unsure,
+        Some((_, ProjectAnswer::Different)) => return ProjectRelation::Different,
+        None => {}
+    }
+    let (a, b) = (ProjectLinks::of(left), ProjectLinks::of(right));
+    let pairs = || {
+        let theirs = &b.members;
+        a.members
+            .values()
+            .flat_map(move |mine| theirs.values().map(move |other| (mine, other)))
+    };
+    if pairs().any(|(mine, other)| mine.shares_key(other)) {
         return ProjectRelation::Same;
     }
-    let (mine, theirs) = (&a.evidence, &b.evidence);
-    let one_without_history = mine.roots.is_empty() || theirs.roots.is_empty();
-    let same_name = mine.name.is_some() && mine.name == theirs.name;
-    if !mine.roots.is_disjoint(&theirs.roots) || (one_without_history && same_name) {
+    let close = pairs().any(|(mine, other)| {
+        let one_without_history = mine.roots.is_empty() || other.roots.is_empty();
+        let same_name = mine.name.is_some() && mine.name == other.name;
+        !mine.roots.is_disjoint(&other.roots) || (one_without_history && same_name)
+    });
+    if close {
         ProjectRelation::Unsure
     } else {
         ProjectRelation::Different
     }
 }
 
-/// Every collection that is the same project as `start`, itself included.
+/// Whether something was said about two collections that keeps them apart, at least for now.
 #[must_use]
-pub fn same_project<'a>(
+pub fn kept_apart(left: &CollectionRecord, right: &CollectionRecord) -> bool {
+    stated(left, right).is_some_and(|(_, answer)| answer != ProjectAnswer::Same)
+}
+
+/// Whether the latest statement calls two collections different projects.
+#[must_use]
+pub fn refused(left: &CollectionRecord, right: &CollectionRecord) -> bool {
+    matches!(stated(left, right), Some((_, ProjectAnswer::Different)))
+}
+
+/// Collections that statements call one project. None of them is kept apart from another one.
+fn stated_group<'a>(
     records: &[&'a CollectionRecord],
     start: &'a CollectionRecord,
 ) -> Vec<&'a CollectionRecord> {
@@ -201,10 +418,10 @@ pub fn same_project<'a>(
         let from = group[next];
         next += 1;
         for record in records {
-            if group
-                .iter()
-                .all(|known| known.collection_id != record.collection_id)
-                && relation(from, record) == ProjectRelation::Same
+            if matches!(stated(from, record), Some((_, ProjectAnswer::Same)))
+                && group.iter().all(|one| {
+                    one.collection_id != record.collection_id && !kept_apart(one, record)
+                })
             {
                 group.push(record);
             }
@@ -213,23 +430,269 @@ pub fn same_project<'a>(
     group
 }
 
-/// The cloud names a collection that a folder here uses too. Whether both are one project is
-/// certain only with the same key or after the user confirmed it: two computers can keep
-/// different projects in folders with the same path.
-pub(crate) fn uncertain_twin(known: &CollectionRecord, cloud_aliases: &[String]) -> bool {
-    let mine = ProjectLinks::of(known);
-    !(mine.here || mine.elsewhere || mine.shares_key(&ProjectLinks::read(cloud_aliases)))
-}
-
-/// Add what the cloud knows about a project to the local record. Returns whether it changed.
-pub(crate) fn learn(record: &mut CollectionRecord, cloud_aliases: &[String]) -> bool {
-    let before = record.aliases.len();
-    for alias in cloud_aliases {
-        if is_link_alias(alias) && may_travel(alias) && !record.aliases.contains(alias) {
-            record.aliases.push(alias.clone());
+/// Every collection that is certainly the same project as `start`, itself included.
+///
+/// Statements come first. Equal evidence connects two of these groups only when it fits no other
+/// group that is kept apart from one of them: then one repository belongs to two projects, and
+/// only the user can tell which one is meant. Every computer finds the same groups.
+#[must_use]
+pub fn same_project<'a>(
+    records: &[&'a CollectionRecord],
+    start: &'a CollectionRecord,
+) -> Vec<&'a CollectionRecord> {
+    let mut groups = vec![stated_group(records, start)];
+    for record in records {
+        let known = |group: &Vec<&CollectionRecord>| {
+            group
+                .iter()
+                .any(|one| one.collection_id == record.collection_id)
+        };
+        if !groups.iter().any(known) {
+            let left = records
+                .iter()
+                .copied()
+                .filter(|one| {
+                    !groups
+                        .iter()
+                        .flatten()
+                        .any(|known: &&CollectionRecord| known.collection_id == one.collection_id)
+                })
+                .collect::<Vec<_>>();
+            groups.push(stated_group(&left, record));
         }
     }
-    record.aliases.len() != before
+    let any =
+        |one: usize, other: usize, test: &dyn Fn(&CollectionRecord, &CollectionRecord) -> bool| {
+            groups[one]
+                .iter()
+                .any(|left| groups[other].iter().any(|right| test(left, right)))
+        };
+    let count = groups.len();
+    let mut apart = vec![vec![false; count]; count];
+    let mut close = vec![vec![false; count]; count];
+    for one in 0..count {
+        for other in (0..count).filter(|other| *other != one) {
+            apart[one][other] = any(one, other, &kept_apart);
+            close[one][other] = !apart[one][other]
+                && any(one, other, &|left, right| {
+                    relation(left, right) == ProjectRelation::Same
+                });
+        }
+    }
+    let connects = |one: usize, other: usize| {
+        close[one][other]
+            && (0..count).all(|third| {
+                !(close[one][third] && apart[third][other]
+                    || close[other][third] && apart[third][one])
+            })
+    };
+    let mut found = vec![0];
+    let mut next = 0;
+    while next < found.len() {
+        let from = found[next];
+        next += 1;
+        for other in 0..count {
+            if !found.contains(&other) && connects(from, other) {
+                found.push(other);
+            }
+        }
+    }
+    let contradiction = found
+        .iter()
+        .any(|one| found.iter().any(|other| apart[*one][*other]));
+    if contradiction {
+        found.truncate(1);
+    }
+    found
+        .into_iter()
+        .flat_map(|at| groups[at].clone())
+        .collect()
+}
+
+/// What one computer knows about its own project folders during a comparison with one cloud.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CloudProjects {
+    /// This computer in the collection records. Empty: write nothing about it.
+    pub member: String,
+    /// Names this computer had in earlier connections.
+    pub earlier: BTreeSet<String>,
+    /// What identifies the folder of each collection now. A folder that cannot be read now is
+    /// missing.
+    pub evidence: BTreeMap<String, ProjectEvidence>,
+    /// Collections of this cloud the user or a connection confirmed for the folder here.
+    pub confirmed: BTreeMap<String, ConfirmedProject>,
+    /// Claims this run removed because another one records the same fact.
+    pub merged: BTreeSet<String>,
+}
+
+/// The folder with this evidence belongs to the collection.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ConfirmedProject {
+    /// [`ProjectEvidence::digest`].
+    pub evidence: String,
+    /// How often this computer had left the project before.
+    pub after: u32,
+}
+
+impl CloudProjects {
+    fn is_me(&self, member: &str) -> bool {
+        member == self.member || self.earlier.contains(member)
+    }
+
+    pub(crate) fn mine(&self, links: &ProjectLinks) -> Option<ProjectEvidence> {
+        let own = links.members.get(&self.member);
+        let earlier = || self.earlier.iter().find_map(|name| links.members.get(name));
+        own.or_else(earlier).cloned()
+    }
+
+    /// What identified the folder here when this record was written.
+    #[must_use]
+    pub fn entry(&self, aliases: &[String]) -> Option<ProjectEvidence> {
+        self.mine(&ProjectLinks::read(aliases))
+    }
+
+    /// How often this computer left the project.
+    #[must_use]
+    pub fn times_left(&self, links: &ProjectLinks) -> u32 {
+        let own = links.left.iter().filter(|(member, _)| self.is_me(member));
+        own.map(|(_, number)| *number).max().unwrap_or(0)
+    }
+
+    /// The other computers with a folder of this project.
+    #[must_use]
+    pub fn others<'a>(&self, links: &'a ProjectLinks) -> Vec<&'a ProjectEvidence> {
+        let members = links.members.iter();
+        members
+            .filter(|(member, _)| !self.is_me(member))
+            .map(|(_, evidence)| evidence)
+            .collect()
+    }
+
+    /// Write this computer into the links of its own project, or out of them.
+    pub(crate) fn sign(&self, id: &str, links: &mut ProjectLinks, belongs: bool) {
+        if self.member.is_empty() {
+            return;
+        }
+        let before = self.mine(links);
+        links.members.retain(|member, _| !self.is_me(member));
+        if belongs {
+            let now = self.evidence.get(id).cloned().or(before);
+            links
+                .members
+                .insert(self.member.clone(), now.unwrap_or_default());
+        }
+    }
+
+    /// Whether nothing proves that the folder here belongs to the project the cloud has under
+    /// this collection. `last` is this computer's entry as of the last comparison, `agreed` tells
+    /// that both sides had this collection already, `apart` that they were kept apart.
+    pub(crate) fn in_doubt(
+        &self,
+        id: &str,
+        cloud: &ProjectLinks,
+        last: Option<&ProjectEvidence>,
+        agreed: bool,
+        apart: bool,
+    ) -> bool {
+        let mine = self.mine(cloud);
+        let others = self.others(cloud);
+        let Some(now) = self.evidence.get(id) else {
+            // The folder cannot be read now, so nothing new can be concluded.
+            return mine.is_none() && (apart || !agreed);
+        };
+        let confirmed = self.confirmed.get(id);
+        if confirmed.map_or(0, |known| known.after) < self.times_left(cloud) {
+            // The user took this folder out, so its evidence alone does not bring it back.
+            return true;
+        }
+        if confirmed.is_some_and(|known| known.evidence == now.digest()) {
+            return false;
+        }
+        match mine {
+            Some(mine) => {
+                // Another computer with a copy of this user folder writes under the same name.
+                let foreign = last.is_some_and(|last| *last != mine) && mine != *now;
+                foreign
+                    || !(mine.still(now, &others)
+                        || others.iter().any(|other| other.shares_key(now)))
+            }
+            None if others.is_empty() => apart || !agreed,
+            None => !others.iter().any(|other| other.shares_key(now)),
+        }
+    }
+}
+
+/// The user kept `record` apart from another project here, and before the cloud heard of it,
+/// another computer connected the two. Then the folder here counts as one that left, so the user
+/// is asked once more. `said` tells what the cloud says about `record` and another collection.
+pub(crate) fn overtaken(
+    record: &mut CollectionRecord,
+    cloud: &ProjectLinks,
+    projects: &CloudProjects,
+    said: &dyn Fn(&str) -> Option<(u32, ProjectAnswer)>,
+) -> bool {
+    if projects.member.is_empty() {
+        return false;
+    }
+    let mut links = ProjectLinks::of(record);
+    let mut lost = Vec::new();
+    for (other, own) in &links.answers {
+        let known = cloud.answers.get(other).copied();
+        let now = known.max(said(other));
+        if own.1 == ProjectAnswer::Different && known.is_none_or(|known| known < *own) {
+            if let Some(now) = now.filter(|now| now.1 == ProjectAnswer::Same && now.0 >= own.0) {
+                lost.push((other.clone(), now));
+            }
+        }
+    }
+    if lost.is_empty() {
+        return false;
+    }
+    links.answers.extend(lost);
+    links.hear_left(cloud);
+    let times = projects.times_left(&links).saturating_add(1);
+    links.left.insert(projects.member.clone(), times);
+    links.write(record);
+    true
+}
+
+/// Take over what the cloud knows about a project. Its computers are those the cloud names.
+pub(crate) fn learn(record: &mut CollectionRecord, cloud: &ProjectLinks) {
+    let mut links = ProjectLinks::of(record);
+    links.members.clone_from(&cloud.members);
+    links.unknown.clone_from(&cloud.unknown);
+    links.hear_all(cloud);
+    links.write(record);
+}
+
+/// Whether a copy of another computer's project here is the project the cloud has.
+pub(crate) fn familiar(record: &CollectionRecord, cloud: &ProjectLinks) -> bool {
+    let known = ProjectLinks::of(record).members;
+    cloud.members.iter().any(|(member, evidence)| {
+        known.get(member) == Some(evidence) || known.values().any(|one| one.shares_key(evidence))
+    })
+}
+
+/// The aliases of a cloud record together with what is known here.
+pub(crate) fn joined_aliases(
+    cloud: &[String],
+    record: &CollectionRecord,
+    projects: &CloudProjects,
+    belongs: bool,
+) -> Vec<String> {
+    let mine = ProjectLinks::of(record);
+    let mut links = ProjectLinks::read(cloud);
+    links.hear_left(&mine);
+    if belongs || !mine.here {
+        links.hear_all(&mine);
+    }
+    projects.sign(&record.collection_id, &mut links, belongs && mine.here);
+    let mut aliases = cloud.to_vec();
+    links.write_aliases(&mut aliases);
+    aliases.retain(|alias| may_travel(alias));
+    aliases.sort();
+    aliases.dedup();
+    aliases
 }
 
 /// Aliases of a record that arrived from another computer.
@@ -240,6 +703,54 @@ pub(crate) fn arrived(aliases: Vec<String>) -> Vec<String> {
         .collect::<Vec<_>>();
     aliases.push(ELSEWHERE.to_owned());
     aliases
+}
+
+/// A folder uses the collection again, so it neither moved away nor belongs only elsewhere.
+pub(crate) fn attached_again(record: &mut CollectionRecord) {
+    record.aliases.retain(|alias| alias != MOVED);
+}
+
+fn folder_mark(folder: &str) -> String {
+    let folder = crate::store::locator_key(folder);
+    sha256_digest(format!("hive-project-folder\0{folder}").as_bytes())["sha256:".len()..].to_owned()
+}
+
+/// The way of a project that moved: the collections after `id`, up to that of a folder here.
+/// Empty when it did not move or nobody here uses it.
+pub(crate) fn goes_on_in(registry: &CollectionRegistry, id: &str) -> Vec<String> {
+    let used = |record: &CollectionRecord| {
+        let links = ProjectLinks::of(record);
+        links.here && !links.moved
+    };
+    let all = registry.collections.iter().collect::<Vec<_>>();
+    let Some(start) = all.iter().copied().find(|one| one.collection_id == id) else {
+        return Vec::new();
+    };
+    if used(start) {
+        return Vec::new();
+    }
+    let group = stated_group(&all, start);
+    let mut ways = vec![(start, Vec::new())];
+    let mut next = 0;
+    while next < ways.len() {
+        let (from, way) = ways[next].clone();
+        next += 1;
+        if used(from) {
+            return way;
+        }
+        for record in &group {
+            if matches!(stated(from, record), Some((_, ProjectAnswer::Same)))
+                && ways
+                    .iter()
+                    .all(|(one, _)| one.collection_id != record.collection_id)
+            {
+                let mut way = way.clone();
+                way.push(record.collection_id.clone());
+                ways.push((*record, way));
+            }
+        }
+    }
+    Vec::new()
 }
 
 fn path_id(root: &Path, attempt: usize) -> Result<String, WikiError> {
@@ -275,8 +786,10 @@ pub fn listed_projects(user_root: &Path) -> Result<ProjectRegistry, WikiError> {
 
 /// The project ID a folder gets, or already has.
 ///
-/// A listed folder keeps its ID, also one it shares with another computer. A new folder gets
-/// the ID from its path, unless that ID names a project of another folder or computer.
+/// A listed folder keeps its ID, also one it shares with another computer. A folder that is
+/// missing in the list, for example because the list was lost, goes on with the collection it
+/// used last. A new folder gets the ID from its path, unless that ID names a project of another
+/// folder or computer.
 ///
 /// # Errors
 ///
@@ -291,6 +804,41 @@ pub fn project_id_for(user_root: &Path, root: &Path) -> Result<String, WikiError
     } else {
         None
     };
+    let text = root.to_string_lossy();
+    let free = |record: &&CollectionRecord| {
+        record.kind == CollectionKind::RegisteredProject
+            && !projects
+                .projects
+                .iter()
+                .any(|listed| Some(&listed.id) == record.source_project_id.as_ref())
+    };
+    let records = || {
+        collections
+            .iter()
+            .flat_map(|registry| &registry.collections)
+            .filter(free)
+    };
+    let key = crate::store::locator_key(&text);
+    let attached = records().find(|record| {
+        let place = record
+            .local_locator
+            .as_deref()
+            .map(crate::store::locator_key);
+        place.as_deref() == Some(key.as_str())
+    });
+    let mark = folder_mark(&text);
+    let last = || {
+        records().find(|record| {
+            record.local_locator.is_none()
+                && ProjectLinks::of(record).folder.as_ref() == Some(&mark)
+        })
+    };
+    if let Some(id) = attached
+        .or_else(last)
+        .and_then(|record| record.source_project_id.clone())
+    {
+        return Ok(id);
+    }
     free_id(&projects, collections.as_ref(), root, |record| {
         ProjectLinks::of(record).elsewhere
     })
@@ -304,10 +852,13 @@ fn free_id(
 ) -> Result<String, WikiError> {
     for attempt in 0..64 {
         let id = path_id(root, attempt)?;
+        let folder = derive_collection_id("directory", &id).unwrap_or_default();
         let used = projects.projects.iter().any(|project| project.id == id)
             || collections.is_some_and(|registry| {
                 registry.collections.iter().any(|record| {
-                    record.source_project_id.as_deref() == Some(id.as_str()) && foreign(record)
+                    (record.source_project_id.as_deref() == Some(id.as_str())
+                        || record.collection_id == folder)
+                        && foreign(record)
                 })
             });
         if !used {
@@ -320,13 +871,14 @@ fn free_id(
 }
 
 /// Move one claim into another collection. The containing page belongs to the old one.
-fn moved_claim(
+pub(crate) fn moved_claim(
     claim: &CanonicalClaim,
     to: &str,
     renamed: &BTreeMap<String, String>,
 ) -> CanonicalClaim {
     let new_id = |id: &String| renamed.get(id).unwrap_or(id).clone();
     let mut claim = claim.clone();
+    claim.claim_id = new_id(&claim.claim_id);
     to.clone_into(&mut claim.collection_id);
     claim.locator = claim_locator(to, &claim.claim_id);
     claim.document_id = None;
@@ -337,7 +889,7 @@ fn moved_claim(
 }
 
 /// The same current fact, recorded once on each computer.
-fn same_fact(left: &CanonicalClaim, right: &CanonicalClaim) -> bool {
+pub(crate) fn same_fact(left: &CanonicalClaim, right: &CanonicalClaim) -> bool {
     !is_retired(left)
         && !is_retired(right)
         && left.claim_key == right.claim_key
@@ -389,188 +941,256 @@ impl RagStore {
     /// Make the folder of `from` a folder of the project `to` and move its knowledge there.
     ///
     /// Claims, both registries and the search index change in one transaction. A fact both
-    /// sides recorded is kept once; different facts under one key are both kept.
+    /// sides recorded is kept once; different facts under one key are both kept. Claims in `both`
+    /// belong to other computers that still use `from`: they stay there too, and those computers
+    /// take them along when they follow.
     ///
     /// # Errors
     ///
     /// Returns an error for unknown or unsuitable collections, a dirty store or a failed
     /// transaction, which restores every file.
-    pub fn join_project(&self, from: &str, to: &str) -> Result<(), WikiError> {
-        self.relocate_project(from, |_, _, _| Ok(to.to_owned()))
+    pub fn join_project(
+        &self,
+        from: &str,
+        to: &str,
+        both: &BTreeSet<String>,
+    ) -> Result<(), WikiError> {
+        let _lock = CapabilityKnowledgeLock::acquire(self.root())?;
+        self.reject_dirty_mutation()?;
+        let mut change = Relocation::start(self, from)?;
+        let said = change.said(from, to);
+        let (mut old, mut new) = (change.links(from)?, change.links(to)?);
+        if !matches!(said, Some((_, ProjectAnswer::Same))) {
+            old.say(
+                to,
+                ProjectAnswer::Same,
+                said.map_or(0, |(number, _)| number),
+            );
+        }
+        // Two folders of this computer that meet in one collection are refused below.
+        let first = old.from.take().unwrap_or_else(|| from.to_owned());
+        new.from = Some(first).filter(|first| first != to);
+        old.here = false;
+        old.moved = true;
+        change.set(from, &old)?;
+        change.set(to, &new)?;
+        change.take_folder(from, to, true)?;
+        let claims =
+            self.load_claims_for_collection(&change.registry, &BTreeSet::new(), Some(from))?;
+        let (_, both) = with_their_history(&claims, &BTreeSet::new(), both);
+        let writes = self.relocated_claims(&change.registry, from, to, &BTreeSet::new(), &both)?;
+        change.commit(self, writes)
     }
 
-    /// Give the folder of `from` a project of its own. `from` stays for the project of the
-    /// other computer. Returns the new collection.
+    /// Give the folder of `from` a project of its own again. `from` stays for the project of the
+    /// other computers. Returns the collection of the folder: the one it had before it joined, or
+    /// a new one.
+    ///
+    /// Claims in `stay` remain in `from`, claims in `both` are copied, every other one moves.
+    /// Claims that replaced each other are kept together.
     ///
     /// # Errors
     ///
     /// The same as [`Self::join_project`].
-    pub fn split_project(&self, from: &str) -> Result<String, WikiError> {
-        let mut created = String::new();
-        self.relocate_project(from, |registry, projects, old| {
-            let root = old.local_locator.clone().unwrap_or_default();
-            let id = free_id(projects, Some(registry), Path::new(&root), |_| true)?;
-            let mut record = old.clone();
-            let mut links = ProjectLinks::of(old);
-            links.not_same.insert(old.collection_id.clone());
-            record.aliases.clear();
-            if old.kind == CollectionKind::RegisteredProject {
-                record.source_project_id = Some(id.clone());
-                record.aliases.push(id.clone());
-            }
-            let namespace = if old.kind == CollectionKind::RegisteredProject {
-                "project"
-            } else {
-                "directory"
-            };
-            record.collection_id = derive_collection_id(namespace, &id)
-                .map_err(|error| WikiError::InvalidInput(error.to_string()))?;
-            record.state = CollectionState::Detached;
-            record.local_locator = None;
-            links.write(&mut record);
-            created.clone_from(&record.collection_id);
-            registry.collections.push(record);
-            Ok(created.clone())
-        })?;
-        Ok(created)
-    }
-
-    #[allow(clippy::too_many_lines)] // One transaction over both registries and the claims.
-    fn relocate_project(
+    pub fn separate_project(
         &self,
         from: &str,
-        target: impl FnOnce(
-            &mut CollectionRegistry,
-            &ProjectRegistry,
-            &CollectionRecord,
-        ) -> Result<String, WikiError>,
-    ) -> Result<(), WikiError> {
-        let refuse = |text: &str| WikiError::Conflict(text.to_owned());
+        stay: &BTreeSet<String>,
+        both: &BTreeSet<String>,
+        projects: &CloudProjects,
+    ) -> Result<String, WikiError> {
         let _lock = CapabilityKnowledgeLock::acquire(self.root())?;
         self.reject_dirty_mutation()?;
-        let mut registry = self
-            .load_registry_optional()?
-            .ok_or_else(|| refuse("there is no collection registry"))?;
-        let mut projects = listed_projects(self.root_path())?;
-        let find = |registry: &CollectionRegistry, id: &str| {
-            registry
-                .collections
-                .iter()
-                .find(|record| record.collection_id == id)
-                .cloned()
-                .ok_or_else(|| WikiError::InvalidInput(format!("unknown collection `{id}`")))
-        };
-        let mut old = find(&registry, from)?;
-        let known = registry.collections.len();
-        let to = target(&mut registry, &projects, &old)?;
-        let splitting = registry.collections.len() > known;
-        let mut new = find(&registry, &to)?;
-        let folder = old
-            .local_locator
-            .clone()
-            .or_else(|| new.local_locator.clone())
-            .ok_or_else(|| refuse("the project has no folder here"))?;
-        if old.collection_id == new.collection_id
-            || old.kind != new.kind
-            || !matches!(
-                old.kind,
-                CollectionKind::RegisteredProject | CollectionKind::Directory
-            )
-            || new.local_locator.as_ref().is_some_and(|own| *own != folder)
-        {
-            return Err(refuse("these two collections cannot become one project"));
-        }
-
-        let mut writes = Vec::new();
-        if old.kind == CollectionKind::RegisteredProject {
-            let entry = projects
-                .projects
-                .iter_mut()
-                .find(|project| Some(&project.id) == old.source_project_id.as_ref())
-                .ok_or_else(|| refuse("the project is not registered"))?;
-            entry.id = new
-                .source_project_id
-                .clone()
-                .ok_or_else(|| refuse("the shared project has no ID"))?;
-            projects.projects.sort_by(|a, b| a.id.cmp(&b.id));
-            let bytes = serde_yaml::to_string(&projects)
-                .map_err(|error| WikiError::Io(format!("cannot write projects: {error}")))?
-                .into_bytes();
-            crate::shared::validate_project_registry_bytes(self.root_path(), &bytes)?;
-            writes.push((PathBuf::from(PROJECT_REGISTRY_RELATIVE), bytes));
-        }
-        writes.extend(self.relocated_claims(&registry, from, &to)?);
-
-        let (mut old_links, mut new_links) = (ProjectLinks::of(&old), ProjectLinks::of(&new));
-        if splitting {
-            // What is known about the folder here says nothing about the other project.
-            old_links = ProjectLinks {
-                elsewhere: true,
-                ..ProjectLinks::default()
-            };
-        } else {
-            let known = &mut new_links.evidence;
-            known.keys.extend(old_links.evidence.keys.iter().cloned());
-            known.roots.extend(old_links.evidence.roots.iter().cloned());
-            if known.name.is_none() {
-                known.name.clone_from(&old_links.evidence.name);
+        let mut change = Relocation::start(self, from)?;
+        let mut old = change.links(from)?;
+        let to = change.own_place(from, old.from.as_deref())?;
+        let mut new = change.links(&to)?;
+        let partners = change.connected(from, &to);
+        let everyone = change.registry.collections.clone();
+        for other in &everyone {
+            let id = &other.collection_id;
+            if *id == to {
+                continue;
             }
-            new_links.same.extend(old_links.same.iter().cloned());
-            new_links
-                .not_same
-                .extend(old_links.not_same.iter().cloned());
-            new_links.same.remove(&to);
-            new_links.not_same.remove(&to);
-            old_links.here = false;
-            old_links.moved = true;
-        }
-        new_links.here = true;
-        new_links.elsewhere = false;
-        new_links.moved = false;
-        let own_id = old.source_project_id.clone();
-        let (kept, names) = std::mem::take(&mut old.aliases)
-            .into_iter()
-            .partition(|alias| is_link_alias(alias) || Some(alias) == own_id.as_ref());
-        old.aliases = kept;
-        new.aliases.extend::<Vec<String>>(names);
-        old_links.write(&mut old);
-        new_links.write(&mut new);
-        new.extra_locators.append(&mut old.extra_locators);
-        new.extra_locators.retain(|extra| *extra != folder);
-        new.local_locator = Some(folder);
-        new.state = CollectionState::Attached;
-        new.explicitly_detached = false;
-        new.default_visibility = old.default_visibility;
-        old.local_locator = None;
-        old.state = CollectionState::Detached;
-        for record in &mut registry.collections {
-            if record.collection_id == old.collection_id {
-                *record = old.clone();
-            } else if record.collection_id == new.collection_id {
-                *record = new.clone();
+            let said = change.said(&to, id);
+            let number = said.map_or(0, |(number, _)| number);
+            if partners.contains(id) {
+                new.say(id, ProjectAnswer::Different, number);
+            } else if said.is_none()
+                && matches!(
+                    change.said(from, id),
+                    Some((_, ProjectAnswer::Ask | ProjectAnswer::Different))
+                )
+            {
+                // It was said about the shared project, so the address alone proves nothing.
+                new.say(id, ProjectAnswer::Ask, number);
             }
         }
-        let registry = self.canonicalize_registry(&registry)?;
-        Self::validate_unique_locators(&registry)?;
-        writes.push((
-            PathBuf::from(COLLECTION_REGISTRY_RELATIVE),
-            registry_bytes(&registry)?,
-        ));
-        self.commit_canonical_writes_locked(writes)?;
-        Ok(())
+        if !projects.member.is_empty() {
+            let times = projects.times_left(&old).saturating_add(1);
+            old.left.insert(projects.member.clone(), times);
+        }
+        projects.sign(from, &mut old, false);
+        old.here = false;
+        old.moved = false;
+        old.elsewhere = true;
+        old.from = None;
+        new.from = None;
+        change.set(from, &old)?;
+        change.set(&to, &new)?;
+        change.take_folder(from, &to, true)?;
+        let claims =
+            self.load_claims_for_collection(&change.registry, &BTreeSet::new(), Some(from))?;
+        let (stay, both) = with_their_history(&claims, stay, both);
+        let writes = self.relocated_claims(&change.registry, from, &to, &stay, &both)?;
+        change.commit(self, writes)?;
+        Ok(to)
     }
 
-    /// The claim files of `from` as files of `to`. Empty bytes delete a file.
+    /// Give what is here under `from` a collection of its own, because the cloud uses `from` for
+    /// something else and no folder here can tell more. Claims in `stay`, which the cloud has
+    /// too, remain. Returns the new collection.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::join_project`].
+    pub fn set_project_aside(
+        &self,
+        from: &str,
+        stay: &BTreeSet<String>,
+    ) -> Result<String, WikiError> {
+        let _lock = CapabilityKnowledgeLock::acquire(self.root())?;
+        self.reject_dirty_mutation()?;
+        let mut change = Relocation::start(self, from)?;
+        let mut old = change.links(from)?;
+        if old.here {
+            // What the other computers say is about their project, not about what moves.
+            old.members.clear();
+            old.answers.clear();
+        }
+        let to = change.own_place(from, None)?;
+        change.set(&to, &old)?;
+        let gone = ProjectLinks {
+            elsewhere: true,
+            ..ProjectLinks::default()
+        };
+        change.set(from, &gone)?;
+        change.take_folder(from, &to, false)?;
+        let none = BTreeSet::new();
+        let writes = self.relocated_claims(&change.registry, from, &to, stay, &none)?;
+        change.commit(self, writes)?;
+        Ok(to)
+    }
+
+    /// How many current facts of `from` would move, stay and be copied by
+    /// [`Self::separate_project`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unreadable registry or claim.
+    pub fn preview_separation(
+        &self,
+        from: &str,
+        stay: &BTreeSet<String>,
+        both: &BTreeSet<String>,
+    ) -> Result<(usize, usize, usize), WikiError> {
+        let claims = self.load_collection_claims(from)?;
+        let (stay, both) = with_their_history(&claims, stay, both);
+        let count = |wanted: &dyn Fn(&String) -> bool| {
+            let current = claims.iter().filter(|claim| !is_retired(claim));
+            current.filter(|claim| wanted(&claim.claim_id)).count()
+        };
+        Ok((
+            count(&|id| !stay.contains(id) && !both.contains(id)),
+            count(&|id| stay.contains(id)),
+            count(&|id| both.contains(id)),
+        ))
+    }
+
+    /// Keep one of the claims of `collection` that record the same current fact. They meet when
+    /// two computers brought it here on different ways. Every computer keeps the same one.
+    /// Returns the identifiers that went away, each with the one that stays.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::join_project`].
+    pub fn merge_twin_claims(
+        &self,
+        collection: &str,
+    ) -> Result<BTreeMap<String, String>, WikiError> {
+        let _lock = CapabilityKnowledgeLock::acquire(self.root())?;
+        self.reject_dirty_mutation()?;
+        let Some(registry) = self.load_registry_optional()? else {
+            return Ok(BTreeMap::new());
+        };
+        let mut claims =
+            self.load_claims_for_collection(&registry, &BTreeSet::new(), Some(collection))?;
+        claims.sort_by(|left, right| left.claim_id.cmp(&right.claim_id));
+        let mut gone = BTreeMap::new();
+        for (at, claim) in claims.iter().enumerate() {
+            if let Some(first) = claims[..at].iter().find(|known| same_fact(known, claim)) {
+                gone.insert(claim.claim_id.clone(), first.claim_id.clone());
+            }
+        }
+        if !gone.is_empty() {
+            let writes = gone
+                .keys()
+                .map(|id| (PathBuf::from(claim_locator(collection, id)), Vec::new()))
+                .collect();
+            self.commit_canonical_writes_locked(writes)?;
+        }
+        Ok(gone)
+    }
+
+    /// Bring claims that landed in a collection whose project moved, for example from an older
+    /// bundle, to the project. Returns whether anything changed.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::join_project`].
+    pub fn follow_project(&self, from: &str, wanted: &BTreeSet<String>) -> Result<bool, WikiError> {
+        let _lock = CapabilityKnowledgeLock::acquire(self.root())?;
+        self.reject_dirty_mutation()?;
+        let Some(registry) = self.load_registry_optional()? else {
+            return Ok(false);
+        };
+        let Some(to) = goes_on_in(&registry, from).pop() else {
+            return Ok(false);
+        };
+        let stay = self
+            .load_claims_for_collection(&registry, &BTreeSet::new(), Some(from))?
+            .into_iter()
+            .map(|claim| claim.claim_id)
+            .filter(|id| !wanted.contains(id))
+            .collect();
+        let writes = self.relocated_claims(&registry, from, &to, &stay, &BTreeSet::new())?;
+        if writes.is_empty() {
+            return Ok(false);
+        }
+        self.commit_canonical_writes_locked(writes)?;
+        Ok(true)
+    }
+
+    /// The claim files of `from` as files of `to`, without those in `stay`. Those in `both` are
+    /// copied. Every one gets the identifier that belongs to its new place: a claim is current in
+    /// one collection only, and two computers can move it to different places at the same time.
+    /// Empty bytes delete a file.
     fn relocated_claims(
         &self,
         registry: &CollectionRegistry,
         from: &str,
         to: &str,
+        stay: &BTreeSet<String>,
+        both: &BTreeSet<String>,
     ) -> Result<Vec<(PathBuf, Vec<u8>)>, WikiError> {
         let claims =
             |id: &str| self.load_claims_for_collection(registry, &BTreeSet::new(), Some(id));
         let (ours, theirs) = (claims(from)?, claims(to)?);
-        let renamed = ours
+        let ours = ours
+            .into_iter()
+            .filter(|claim| !stay.contains(&claim.claim_id))
+            .collect::<Vec<_>>();
+        let twins = ours
             .iter()
             .filter_map(|claim| {
                 let twin = theirs
@@ -579,17 +1199,25 @@ impl RagStore {
                 Some((claim.claim_id.clone(), twin.claim_id.clone()))
             })
             .collect::<BTreeMap<_, _>>();
+        let mut renamed = twins.clone();
+        for claim in &ours {
+            renamed
+                .entry(claim.claim_id.clone())
+                .or_insert_with(|| claim_id_in(to, &claim.claim_id));
+        }
         let mut writes = Vec::new();
         for claim in &ours {
-            writes.push((
-                PathBuf::from(claim_locator(from, &claim.claim_id)),
-                Vec::new(),
-            ));
-            if renamed.contains_key(&claim.claim_id) {
+            if !both.contains(&claim.claim_id) {
+                writes.push((
+                    PathBuf::from(claim_locator(from, &claim.claim_id)),
+                    Vec::new(),
+                ));
+            }
+            if twins.contains_key(&claim.claim_id) {
                 continue;
             }
             let moved = moved_claim(claim, to, &renamed);
-            let known = theirs.iter().find(|known| known.claim_id == claim.claim_id);
+            let known = theirs.iter().find(|known| known.claim_id == moved.claim_id);
             if known.is_none_or(|known| wins(&moved, known)) {
                 let text = render_claim_markdown(&moved).map_err(rag_error)?;
                 writes.push((PathBuf::from(&moved.locator), text.into_bytes()));
@@ -597,6 +1225,259 @@ impl RagStore {
         }
         Ok(writes)
     }
+}
+
+/// The identifier a claim gets when it goes on in the collection `to`. Every computer finds the
+/// same one.
+#[must_use]
+pub fn claim_id_in(to: &str, claim_id: &str) -> String {
+    let digest = sha256_digest(format!("hive-moved-claim\0{to}\0{claim_id}").as_bytes());
+    format!("claim-{}", &digest["sha256:".len()..])
+}
+
+/// Claims that replaced each other have one history. When its parts would go to different
+/// places, both places get all of it.
+fn with_their_history(
+    claims: &[CanonicalClaim],
+    stay: &BTreeSet<String>,
+    both: &BTreeSet<String>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (mut stay, mut both) = (stay.clone(), both.clone());
+    loop {
+        let before = both.len();
+        for claim in claims {
+            for other in claim.supersedes.iter().chain(&claim.replacement) {
+                if !claims.iter().any(|known| known.claim_id == *other) {
+                    continue;
+                }
+                let place = |id: &String| (stay.contains(id), both.contains(id));
+                if place(&claim.claim_id) != place(other) {
+                    for id in [&claim.claim_id, other] {
+                        stay.remove(id);
+                        both.insert(id.clone());
+                    }
+                }
+            }
+        }
+        if both.len() == before {
+            return (stay, both);
+        }
+    }
+}
+
+/// One folder that gets another collection: both registries, changed in memory first.
+struct Relocation {
+    registry: CollectionRegistry,
+    projects: ProjectRegistry,
+    listed: bool,
+}
+
+impl Relocation {
+    fn start(store: &RagStore, from: &str) -> Result<Self, WikiError> {
+        let registry = store
+            .load_registry_optional()?
+            .ok_or_else(|| WikiError::Conflict("there is no collection registry".to_owned()))?;
+        let change = Self {
+            registry,
+            projects: listed_projects(store.root_path())?,
+            listed: false,
+        };
+        let kind = change.find(from)?.kind;
+        if !matches!(
+            kind,
+            CollectionKind::RegisteredProject | CollectionKind::Directory
+        ) {
+            return Err(unsuitable());
+        }
+        Ok(change)
+    }
+
+    fn find(&self, id: &str) -> Result<&CollectionRecord, WikiError> {
+        self.registry
+            .collections
+            .iter()
+            .find(|record| record.collection_id == id)
+            .ok_or_else(|| WikiError::InvalidInput(format!("unknown collection `{id}`")))
+    }
+
+    fn links(&self, id: &str) -> Result<ProjectLinks, WikiError> {
+        self.find(id).map(ProjectLinks::of)
+    }
+
+    fn change(&mut self, id: &str) -> Result<&mut CollectionRecord, WikiError> {
+        self.registry
+            .collections
+            .iter_mut()
+            .find(|record| record.collection_id == id)
+            .ok_or_else(|| WikiError::InvalidInput(format!("unknown collection `{id}`")))
+    }
+
+    fn set(&mut self, id: &str, links: &ProjectLinks) -> Result<(), WikiError> {
+        links.write(self.change(id)?);
+        Ok(())
+    }
+
+    fn said(&self, left: &str, right: &str) -> Option<(u32, ProjectAnswer)> {
+        stated(self.find(left).ok()?, self.find(right).ok()?)
+    }
+
+    /// `from` and everything that statements connect with it, without going through `own`.
+    fn connected(&self, from: &str, own: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::from([from.to_owned()]);
+        loop {
+            let more = self
+                .registry
+                .collections
+                .iter()
+                .map(|record| &record.collection_id)
+                .filter(|id| *id != own && !found.contains(*id))
+                .filter(|id| {
+                    found
+                        .iter()
+                        .any(|known| matches!(self.said(known, id), Some((_, ProjectAnswer::Same))))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if more.is_empty() {
+                return found;
+            }
+            found.extend(more);
+        }
+    }
+
+    /// The collection the folder had before, or a new one.
+    fn own_place(&mut self, from: &str, before: Option<&str>) -> Result<String, WikiError> {
+        let old = self.find(from)?.clone();
+        if let Some(known) = before.and_then(|id| self.find(id).ok()) {
+            if known.kind == old.kind && known.local_locator.is_none() {
+                return Ok(known.collection_id.clone());
+            }
+        }
+        let listed = self
+            .projects
+            .projects
+            .iter()
+            .find(|project| Some(&project.id) == old.source_project_id.as_ref())
+            .map(|project| project.root.clone());
+        let place = old.local_locator.as_ref().map(PathBuf::from).or(listed);
+        let place = place.unwrap_or_else(|| PathBuf::from(from));
+        let id = free_id(&self.projects, Some(&self.registry), &place, |_| true)?;
+        let registered = old.kind == CollectionKind::RegisteredProject;
+        let namespace = if registered { "project" } else { "directory" };
+        let record = CollectionRecord {
+            collection_id: derive_collection_id(namespace, &id)
+                .map_err(|error| WikiError::InvalidInput(error.to_string()))?,
+            state: CollectionState::Detached,
+            aliases: if registered {
+                vec![id.clone()]
+            } else {
+                Vec::new()
+            },
+            local_locator: None,
+            source_project_id: registered.then_some(id),
+            explicitly_detached: false,
+            extra_locators: Vec::new(),
+            ..old
+        };
+        let new = record.collection_id.clone();
+        self.registry.collections.push(record);
+        Ok(new)
+    }
+
+    /// `to` becomes the collection of the folder of `from`, with its names and copies. Without
+    /// `needed`, a folder that is away now is no error.
+    fn take_folder(&mut self, from: &str, to: &str, needed: bool) -> Result<(), WikiError> {
+        let mut old = self.find(from)?.clone();
+        let mut new = self.find(to)?.clone();
+        let folder = old
+            .local_locator
+            .clone()
+            .or_else(|| new.local_locator.clone());
+        if old.collection_id == new.collection_id
+            || old.kind != new.kind
+            || (needed && folder.is_none())
+            || (new.local_locator.is_some() && new.local_locator != folder)
+        {
+            return Err(unsuitable());
+        }
+        if old.kind == CollectionKind::RegisteredProject {
+            let entry = self
+                .projects
+                .projects
+                .iter_mut()
+                .find(|project| Some(&project.id) == old.source_project_id.as_ref());
+            if let (Some(entry), Some(id)) = (entry, &new.source_project_id) {
+                entry.id.clone_from(id);
+                self.listed = true;
+            } else if needed {
+                return Err(WikiError::Conflict(
+                    "the project is not registered".to_owned(),
+                ));
+            }
+        }
+        let (mut old_links, mut new_links) = (ProjectLinks::of(&old), ProjectLinks::of(&new));
+        old_links.folder = None;
+        if needed {
+            new_links.here = true;
+            new_links.elsewhere = false;
+        }
+        new_links.moved = false;
+        if let Some(folder) = &folder {
+            new_links.folder = Some(folder_mark(folder));
+        }
+        let own_id = old.source_project_id.clone();
+        let (kept, names): (Vec<_>, Vec<_>) = std::mem::take(&mut old.aliases)
+            .into_iter()
+            .partition(|alias| is_link_alias(alias) || Some(alias) == own_id.as_ref());
+        old.aliases = kept;
+        new.aliases.extend(names);
+        old_links.write(&mut old);
+        new_links.write(&mut new);
+        new.extra_locators.append(&mut old.extra_locators);
+        new.extra_locators
+            .retain(|extra| Some(extra) != folder.as_ref());
+        new.state = if folder.is_some() {
+            CollectionState::Attached
+        } else {
+            CollectionState::Detached
+        };
+        new.local_locator = folder;
+        new.explicitly_detached = old.explicitly_detached && !needed;
+        new.default_visibility = old.default_visibility;
+        old.local_locator = None;
+        old.state = CollectionState::Detached;
+        old.explicitly_detached &= needed;
+        *self.change(from)? = old;
+        *self.change(to)? = new;
+        Ok(())
+    }
+
+    fn commit(
+        mut self,
+        store: &RagStore,
+        mut writes: Vec<(PathBuf, Vec<u8>)>,
+    ) -> Result<(), WikiError> {
+        if self.listed {
+            self.projects.projects.sort_by(|a, b| a.id.cmp(&b.id));
+            let bytes = serde_yaml::to_string(&self.projects)
+                .map_err(|error| WikiError::Io(format!("cannot write projects: {error}")))?
+                .into_bytes();
+            crate::shared::validate_project_registry_bytes(store.root_path(), &bytes)?;
+            writes.push((PathBuf::from(PROJECT_REGISTRY_RELATIVE), bytes));
+        }
+        let registry = store.canonicalize_registry(&self.registry)?;
+        RagStore::validate_unique_locators(&registry)?;
+        writes.push((
+            PathBuf::from(COLLECTION_REGISTRY_RELATIVE),
+            registry_bytes(&registry)?,
+        ));
+        store.commit_canonical_writes_locked(writes)?;
+        Ok(())
+    }
+}
+
+fn unsuitable() -> WikiError {
+    WikiError::Conflict("these two collections cannot become one project".to_owned())
 }
 
 #[cfg(test)]
