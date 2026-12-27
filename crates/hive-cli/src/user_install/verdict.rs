@@ -11,9 +11,10 @@ use cap_std::fs::Dir;
 use serde_json::{json, Map, Value};
 
 use super::{
-    action_name, aggregate_hosts, claim_recovery, execute, failure, has_open_transaction_at,
-    host_arguments, host_program, open_user_root, pending_host, selected_host, stopped_at_host,
-    InstallError, UserCommandArguments, UserHost, UserMode, UserOperation,
+    action_name, aggregate_hosts, claim_recovery, ensure_plugin_is_on, execute, failure,
+    has_open_transaction_at, host_arguments, host_program, open_user_root, pending_host,
+    selected_host, stopped_at_host, InstallError, UserCommandArguments, UserHost, UserMode,
+    UserOperation,
 };
 use crate::human_output;
 use crate::usage::CommandRunner;
@@ -150,6 +151,7 @@ pub(super) fn validate_hosts(
         |host| {
             host_arguments(command, host, UserMode::Validate)
                 .and_then(|arguments| execute(operation, &arguments, runner))
+                .and_then(|checked| ensure_plugin_is_on(&checked).map(|()| checked))
         },
         |host| runner.qualify(host_program(host)).is_ok(),
     )
