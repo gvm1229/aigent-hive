@@ -6667,7 +6667,9 @@ mod tests {
         commit_all(&root);
         let mut failed = failure(&sync::sync(&root).unwrap_err());
         name_target(&root, &mut failed);
-        let command = format!("`hive project sync --target \"{}\"`", root.display());
+        // The advice names the folder without the Windows `\\?\` form of a resolved path.
+        let shown = plain_root(&root);
+        let command = format!("`hive project sync --target \"{}\"`", shown.display());
         assert!(failed.message.contains(&command), "{}", failed.message);
         let line = sync::hook_notice(&failed).2.unwrap();
         assert_eq!(line.matches('`').count() % 2, 0, "{line}");
