@@ -1,7 +1,7 @@
 //! Free-space floor for new automatic work (OV170-188).
 //!
-//! Hive starts no new automatic work (worker slot, loop iteration, resumed run) while a drive it
-//! writes to has less free space than 10% of that drive's total size. The floor is a share of the
+//! Hive starts no new automatic work (worker slot, resumed run) while a drive it writes to has
+//! less free space than 10% of that drive's total size. The floor is a share of the
 //! drive, never a fixed size, so it fits every user's disk. Work the user typed, work already
 //! running and the backups taken before an update or restore are never stopped by it.
 
