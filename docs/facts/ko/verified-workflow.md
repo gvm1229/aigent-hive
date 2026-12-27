@@ -26,4 +26,4 @@ retry·별도 host-owned Judge receipt·새 process/session 복구·terminal 취
 검증. 증명 범위는 CLI process 복구이며 Codex desktop 재시작과 단일 Judge의 인증 quorum
 완료 권한은 제외.
 
-0.17.0: 제품 Skill은 `autonomous-workflow`로 교체. 옛 이름 호출은 새 이름과 `renamed_from`으로 route, 반복 상태 기계는 `hive loop` CLI에 유지.
+0.17.0: 제품 Skill은 `autonomous-workflow`로 교체. 옛 이름 호출은 새 이름과 `renamed_from`으로 route, 반복은 앱의 `/goal`이나 이 Skill 사용.
