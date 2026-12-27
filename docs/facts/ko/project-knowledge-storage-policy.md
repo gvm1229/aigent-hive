@@ -9,7 +9,7 @@ summary: "검색 공개 범위·승격 승인과 저장 위치·쓰기 권한의
 tags: [index, knowledge, policy]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:be10251ba22af74526b0ca11b0772ca0b1065bbb47ae9bba8439c68a39e96f65"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:4132ff45f7ce2e09f51c28a9210211078a6d4ebf7de287a547c5e6c080b1d36c"
   - "repo:crates/hive-wiki/src/shared.rs#sha256:143d13fc0aee9a97622bc62b24063c7070964d00aeca8369656b94fb9c1d6c12"
   - "repo:docs/plans/details/project-local-global-readonly/design.md#sha256:36ac8d8614740b3b0c45b4b2cd0b81d6daffdac00f5533abad8e1970869b863f"
 links: [knowledge-cross-project-access, project-scoped-remember, shared-index]
