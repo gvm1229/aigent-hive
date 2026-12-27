@@ -1345,6 +1345,86 @@ class DamagedUserProjectionRecordHeals(HistoricalHandoffRuns):
                 run.result()
 
 
+@contextlib.contextmanager
+def no_read_permission(root: Path, *relatives: str):
+    """Takes the permission to read files away and gives it back wherever Hive moved them, so the
+    disposable folder can be deleted."""
+    modes = {root / relative: (root / relative).stat().st_mode & 0o777 for relative in relatives}
+
+    def grant(path: Path) -> None:
+        if os.name == "nt":
+            subprocess.run(["icacls", str(path), "/remove:d", "*S-1-1-0"], check=True, capture_output=True)
+        else:
+            path.chmod(modes.get(path, 0o600) if path.stat().st_mode & 0o777 == 0 else path.stat().st_mode & 0o777)
+
+    try:
+        for relative in relatives:
+            if os.name == "nt":
+                # Everyone, by its language-neutral name; RD is the right to read the data.
+                subprocess.run(["icacls", str(root / relative), "/deny", "*S-1-1-0:(RD)"], check=True,
+                               capture_output=True)
+            else:
+                (root / relative).chmod(0)
+        yield
+    finally:
+        moved = [path for path in (root / ".hive/quarantine").rglob("*") if path.is_file()]
+        for path in [root / relative for relative in relatives] + moved:
+            if path.exists():
+                grant(path)
+
+
+@unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads files without permission")
+class UnreadableRecordNeverStopsTheUpdate(HistoricalHandoffRuns):
+    """OV170-394: a record of Hive that this account may not read is set aside unread and built
+    again, and the result names it. A user's file is never set aside: the update refuses before
+    any change and names the missing permission."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+
+    UPDATE = DamagedUserProjectionRecordHeals.UPDATE
+    RECORDS = (USER_PROJECTION, ".hive/install/codex.json", ".hive/install/claude.json",
+               ".hive/config/user-active-skills.yml", PROGRESS)
+
+    def test_every_record_is_set_aside_and_built_again(self) -> None:
+        root = self.installed_root("no-permission")
+        for relatives in [(USER_PROJECTION,), self.RECORDS]:
+            with self.subTest(records=relatives):
+                before = {relative: (root / relative).read_bytes() for relative in relatives}
+                with no_read_permission(root, *relatives):
+                    code, result = self.run_form(self.UPDATE, root, terminal=False)
+                    self.assertEqual((code, result["status"]), (0, "success"), result)
+                    skipped = {item["path"]: item for item in result["data"]["backup_skipped"]}
+                    self.assertEqual(set(skipped), set(relatives))
+                    for relative in relatives:
+                        self.assertEqual(skipped[relative]["reason"], "no-permission")
+                        self.assertIn(relative, result["message"])
+                        self.assertTrue((root / relative).read_bytes(), relative)
+                for relative, content in before.items():
+                    self.assertEqual((root / skipped[relative]["moved_to"]).read_bytes(), content)
+                self.assertEqual(json.loads((root / USER_PROJECTION).read_bytes())["schema_version"], 2)
+                manifests = [json.loads(path.read_bytes())["skipped"]
+                             for path in (root / "hive-backups").glob("update-*/manifest.json")]
+                # The backup never holds the setup progress, so only the result names it.
+                self.assertIn(sorted(set(relatives) - {PROGRESS}), [sorted(names) for names in manifests])
+                code, result = self.run_form(self.UPDATE, root, terminal=False)
+                self.assertEqual((code, result["status"]), (0, "success"), result)
+                self.assertNotIn("backup_skipped", result["data"])
+
+    def test_a_user_file_is_never_set_aside(self) -> None:
+        root = self.installed_root("no-permission-user")
+        for relative in (".hive/config/user-setup.yml", ".claude/CLAUDE.md"):
+            with self.subTest(file=relative):
+                with no_read_permission(root, relative):
+                    code, result = self.run_form(self.UPDATE, root, terminal=False)
+                    self.assertNotEqual(code, 0, result)
+                    self.assertIn(relative, result["next_action"])
+                    self.assertRegex(result["next_action"], "permission|권한")
+                    self.assertNotIn("backup restore", result["next_action"])
+                self.assertFalse((root / ".hive/quarantine").exists())
+                code, result = self.run_form(self.UPDATE, root, terminal=False)
+                self.assertEqual((code, result["status"]), (0, "success"), result)
+
+
 class DamagedPluginFolderHeals(HistoricalHandoffRuns):
     """OV170-344: whatever blocks a file of `.hive/marketplaces/`, the next update or install
     moves it to `.hive/quarantine/` and puts Hive's files back."""

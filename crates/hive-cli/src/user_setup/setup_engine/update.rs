@@ -1,6 +1,7 @@
 //! The newly activated executable completes settings and harness work on the selected input channel.
 use super::{interactive, legacy, recovery, terminal::Terminal};
 use crate::update_advice::Stage;
+use crate::user_install::backup::{self, skipped::Skipped};
 use crate::user_install::knowledge_files;
 use crate::user_install::record_recovery::{self, Recovered};
 use crate::user_install::setup_lock::{self, SetupHold};
@@ -243,12 +244,29 @@ fn ask_backup_once<R: BufRead, W: Write>(
 
 /// Takes the setup lock like a direct install does, then the verified backup that every update
 /// completion starts from. The completion keeps the lock, so no other command gets in between.
-fn hold_with_backup(root: &Path) -> Result<SetupHold, (Stage, SetupError)> {
+fn hold_with_backup(root: &Path) -> Result<(SetupHold, Vec<Skipped>), (Stage, SetupError)> {
     let failed = |stage| move |reason| (stage, SetupError::Conflict(reason));
     let cap = crate::user_install::open_user_root_for_setup(root).map_err(failed(Stage::Start))?;
     let hold = setup_lock::hold(&cap, setup_lock::WAIT).map_err(failed(Stage::Start))?;
-    crate::user_install::backup::before_update(root).map_err(failed(Stage::Backup))?;
-    Ok(hold)
+    let skipped = backup::before_update(root).map_err(failed(Stage::Backup))?;
+    Ok((hold, skipped))
+}
+
+/// Runs `work` under the lock and after the backup. The result names what the backup could not
+/// hold, also when the work failed later (OV170-394).
+fn after_backup<R, W>(
+    root: &Path,
+    terminal: &mut Terminal<R, W>,
+    work: impl FnOnce(&mut Terminal<R, W>, SetupHold) -> Result<ActionResult, SetupError>,
+) -> ActionResult {
+    let (hold, skipped) = match hold_with_backup(root) {
+        Ok(held) => held,
+        Err(failure) => return failed(root, &failure, terminal.language),
+    };
+    let mut result = work(terminal, hold)
+        .unwrap_or_else(|error| failed(root, &(Stage::Start, error), terminal.language));
+    backup::skipped::attach(&skipped, terminal.language, &mut result);
+    result
 }
 
 /// The whole update completion in this program: the lock, the backup and the work. A failure
@@ -258,11 +276,9 @@ fn finish_update<R: BufRead, W: Write>(
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
 ) -> ActionResult {
-    hold_with_backup(root)
-        .and_then(|hold| {
-            complete_held(root, mode, terminal, Some(hold)).map_err(|error| (Stage::Start, error))
-        })
-        .unwrap_or_else(|failure| failed(root, &failure, terminal.language))
+    after_backup(root, terminal, |terminal, hold| {
+        complete_held(root, mode, terminal, Some(hold))
+    })
 }
 
 fn failed(
@@ -335,18 +351,15 @@ pub(in crate::user_setup) fn legacy_noninteractive(
     };
     // OV170-103 3.1 item 2: an older parent's non-interactive path starts only after a verified
     // backup, like every other update completion. No backup, no start.
-    hold_with_backup(root)
-        .and_then(|hold| {
-            complete_bound(
-                root,
-                InteractionMode::NonInteractive,
-                &mut terminal,
-                Some(&LegacyCompletion { budget, hosts }),
-                Some(hold),
-            )
-            .map_err(|error| (Stage::Start, error))
-        })
-        .unwrap_or_else(|failure| failed(root, &failure, terminal.language))
+    after_backup(root, &mut terminal, |terminal, hold| {
+        complete_bound(
+            root,
+            InteractionMode::NonInteractive,
+            terminal,
+            Some(&LegacyCompletion { budget, hosts }),
+            Some(hold),
+        )
+    })
 }
 
 /// OV170-089 U2: the first command of a newer Hive finishes the user-level update the same way
@@ -2099,7 +2112,7 @@ mod tests {
         drop(lease);
 
         // From the backup to the end nobody else gets the lock.
-        let hold = hold_with_backup(root.path()).unwrap();
+        let (hold, _) = hold_with_backup(root.path()).unwrap();
         let other = cap.try_clone().unwrap();
         let (send, receive) = std::sync::mpsc::channel();
         let waiting = std::thread::spawn(move || {
@@ -2154,7 +2167,7 @@ mod tests {
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
-        let hold = hold_with_backup(root.path()).unwrap();
+        let (hold, _) = hold_with_backup(root.path()).unwrap();
         let _ = complete_bound(
             root.path(),
             InteractionMode::Terminal,
