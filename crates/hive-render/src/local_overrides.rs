@@ -1,7 +1,8 @@
 //! Authenticate local-preservation receipts only for the projection surface being checked.
 use super::{
-    extract_exact_marker, is_hive_directive_projection_path, is_hive_skill_projection_path,
-    is_shared_marker_path, read_target_optional, read_target_required, sha256_digest,
+    extract_exact_marker, is_crlf_copy, is_hive_directive_projection_path,
+    is_hive_skill_projection_path, is_shared_marker_path, normalize_line_endings,
+    read_target_optional, read_target_required, sha256_digest,
     shared_marker_foreign_digest_for_path, validate_hive_directive_projection_relative,
     validate_hive_skill_projection_relative, ProjectOverrideLedger, RenderError, TargetRead,
     PROJECT_OVERRIDES_PATH,
@@ -86,6 +87,13 @@ fn applies(path: &Path, scope: Scope) -> Result<bool, RenderError> {
 }
 
 fn digest(path: &Path, bytes: &[u8]) -> Result<String, RenderError> {
+    // The record holds the digest of the text with LF line ends, whatever the checkout uses.
+    let text = normalize_line_endings(bytes);
+    let bytes = if is_crlf_copy(bytes, &text) {
+        &text
+    } else {
+        bytes
+    };
     if is_shared_marker_path(path) {
         shared_marker_foreign_digest_for_path(path, bytes)?;
         Ok(sha256_digest(&extract_exact_marker(path, bytes)?))
@@ -161,6 +169,24 @@ mod tests {
     fn entry(path: &Path, original: &[u8], current: &[u8]) -> serde_json::Value {
         json!({"path":path.to_str().unwrap(),"base_digest":digest(path,original).unwrap(),
             "local_digest":digest(path,current).unwrap(),"omitted_incoming_hunks":0})
+    }
+
+    /// OV170-409: a `core.autocrlf=true` checkout of a recorded edit is the same edit.
+    #[test]
+    fn a_crlf_checkout_matches_the_recorded_text() {
+        for name in ["AGENTS.md", ".agents/skills/ship/SKILL.md"] {
+            let text = "ours\n<!-- AIGENT-HIVE:START -->\nlocal\n<!-- AIGENT-HIVE:END -->\n";
+            let crlf = text.replace('\n', "\r\n");
+            let path = Path::new(name);
+            assert_eq!(
+                digest(path, crlf.as_bytes()).unwrap(),
+                digest(path, text.as_bytes()).unwrap()
+            );
+            assert_ne!(
+                digest(path, crlf.replace("local", "other").as_bytes()).unwrap(),
+                digest(path, text.as_bytes()).unwrap()
+            );
+        }
     }
 
     #[test]

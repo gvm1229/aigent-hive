@@ -3,10 +3,10 @@ use super::super::{
     backup, deactivation, emit_action_result, failure, file_permissions, inspect_setup_write_claim,
     lock_user_setup, parse_uninstall, portable, prune_empty_owned_ancestors, read_optional_regular,
     recover_user_setup_file, remove_hive_guidance_marker, remove_owned_empty_dir,
-    remove_regular_if_exists, replace_user_setup_file, valid_sha256, validate_relative,
+    remove_regular_if_exists, replace_user_setup_file, user_edits, valid_sha256, validate_relative,
     write_atomic, InstallError, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
-use super::{digest, preview, remaining, repair, tree, verify, Preview, MONITOR_VOLATILE};
+use super::{digest, in_use, preview, remaining, repair, tree, verify, Preview, MONITOR_VOLATILE};
 use crate::usage::{CommandRunner, SystemCommandRunner};
 use crate::ActionResult;
 use hive_core::sha256_digest;
@@ -188,6 +188,11 @@ pub(super) fn start(
     let _lease = lock_user_setup(&target.root_cap).map_err(InstallError::Conflict)?;
     let executable = env::current_exe().map_err(|e| InstallError::Internal(e.to_string()))?;
     verify(target, &executable, &plan, runner)?;
+    // Before any app is asked to drop its plugin copy, and before anything else changes.
+    for host in user_edits::HOSTS {
+        user_edits::saved::save_added(&target.root_cap, host)?;
+    }
+    let app_files = std::mem::take(&mut plan.app_files);
     if !plan.repairs.is_empty() {
         // The approved list named these repairs. A run that stops here removed nothing, and the
         // next one starts from the repaired files.
@@ -201,6 +206,7 @@ pub(super) fn start(
         }
         plan.repairs = done;
     }
+    plan.app_files = app_files;
     let mut random = [0; 32];
     getrandom::fill(&mut random)
         .map_err(|_| InstallError::Internal("cannot identify removal".into()))?;
@@ -322,6 +328,10 @@ fn finish(
     let complete = receipt.phase == Phase::Complete && result.is_ok();
     let ko = receipt.language == crate::user_setup::InterfaceLanguage::Ko;
     let (status, code, exit_code, message) = outcome(ko, complete, deferred);
+    let held = result
+        .as_ref()
+        .err()
+        .map_or_else(Vec::new, |error| in_use::held_by(target, error));
     let mut output = match result {
         Ok(()) => ActionResult {
             schema_version: 1,
@@ -335,6 +345,7 @@ fn finish(
             next_action: None,
             data: None,
         },
+        Err(_) if !held.is_empty() => in_use::stopped(&held, ko),
         Err(error) => failure("UninstallHiveUser", &error),
     };
     output.changed_paths.clone_from(&receipt.changed_paths);
@@ -346,7 +357,10 @@ fn finish(
         .transpose()?;
     // A deferred step ends by itself; the command stays in `resume_command` for a later check.
     if !deferred {
-        output.next_action.clone_from(&command);
+        output.next_action = match &command {
+            Some(command) if !held.is_empty() => Some(in_use::close_first(command, ko)),
+            _ => command.clone(),
+        };
     }
     let settings_step = if receipt.phase < Phase::SettingsReverted {
         "unverified"
@@ -374,7 +388,11 @@ fn finish(
         "host_settings":receipt.host_settings,
         "diagnostic":receipt.last_error}),
     );
+    if let Some(data) = output.data.as_mut().filter(|_| !held.is_empty()) {
+        data["files_in_use"] = json!(held);
+    }
     repair::attach(&receipt.plan.repairs, ko, &mut output);
+    user_edits::saved::name_kept(&target.user_root, ko, true, &mut output);
     Ok(output)
 }
 

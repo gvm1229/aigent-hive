@@ -34,7 +34,6 @@ const SUPABASE_FREE_PROJECTS: usize = 2;
 const PAUSE: Duration = Duration::from_secs(5);
 /// New projects were ready within 20 seconds in the real tests.
 const READY_TRIES: usize = 18;
-const PASSWORD_TRIES: usize = 3;
 
 pub(super) struct ConnectOptions {
     pub(super) provider: CloudProvider,
@@ -47,6 +46,8 @@ pub(super) struct ConnectOptions {
     pub(super) plan: Option<PlanPage>,
     pub(super) address: Option<AddressAnswer>,
     pub(super) key_file: bool,
+    /// Supabase only: the user reset the database password on the website.
+    pub(super) password_changed: bool,
     pub(super) confirm: Option<String>,
 }
 
@@ -83,6 +84,7 @@ pub(super) fn connect(job: &mut Job<'_>, options: &ConnectOptions) -> Result<Con
         draft.confirmed = false;
     }
     draft.key_file |= options.key_file;
+    draft.password_was_visible &= !options.password_changed;
     draft.address = options.address.or(draft.address);
     draft.merge = options.merge.or(draft.merge);
 
@@ -151,8 +153,9 @@ pub(super) fn forget_place(draft: &mut Connection) {
     draft.plan_page = None;
 }
 
-/// Nothing to create when this service is connected and its key is here. A new reading of the
-/// Supabase plan is saved, because its CLI cannot tell the plan.
+/// Nothing to create when this service is connected and its key is here. A damaged key counts as
+/// a missing one: connecting makes another. A new reading of the Supabase plan is saved, because
+/// its CLI cannot tell the plan.
 fn already_connected(
     job: &mut Job<'_>,
     options: &ConnectOptions,
@@ -173,14 +176,20 @@ fn already_connected(
     }
     let name = job.key_name(cloud.provider, &cloud.target);
     let key = job.world.keys(connection.key_file).load(&name);
-    let Some(key) = key.map_err(|error| job.key_problem(error))? else {
-        return Ok(None);
+    let key = match key {
+        Ok(Some(key)) => key,
+        Ok(None) | Err(CredentialError::Invalid) => return Ok(None),
+        Err(error) => return Err(job.key_problem(cloud.provider, error)),
     };
     let computer = connection.computer_id.clone();
     let opened = job
         .world
         .open(cloud.provider, &cloud.target, key, &computer);
-    let problem = opened.and_then(|mut store| store.probe()).err();
+    let problem = match opened {
+        // Refused before anything was sent: the stored key does not have the form of a key.
+        Err(CloudError::InvalidTarget | CloudError::Unauthorized) => return Ok(None),
+        opened => opened.and_then(|mut store| store.probe()).err(),
+    };
     let problem = problem.map(|error| job.named(&connection, &cloud.target, error));
     if problem == Some(CloudError::ProjectGone) {
         // The user is here now, so go on as if nothing was connected: a new screen, a new project.
@@ -211,9 +220,7 @@ fn already_connected(
             });
         }
     }
-    if problem.is_none() && connection.password_was_visible {
-        replace_password(job, &mut connection, &cloud.target)?;
-    }
+    connection.password_was_visible &= !options.password_changed;
     connection.address = options.address.or(connection.address);
     job.records.save_connection(&connection)?;
     Ok(Some(Connected {
@@ -666,10 +673,10 @@ fn confirm(
 /// The first line of the confirmation screen: what the user agrees to.
 fn purpose(job: &Job<'_>, name: &str) -> String {
     match (job.join, job.language) {
-        (true, InterfaceLanguage::Ko) => format!("다른 컴퓨터가 쓰는 {name}의 Hive 지식을 이 컴퓨터에서도 쓸까요? 확인하기 전에는 아무것도 받거나 보내지 않습니다."),
-        (true, InterfaceLanguage::En) => format!("Use the Hive knowledge of your other computer in {name} here too? Nothing is received or sent before you confirm."),
-        (false, InterfaceLanguage::Ko) => format!("Hive 지식을 {name}에도 보관할까요? 확인하기 전에는 아무것도 만들거나 보내지 않습니다."),
-        (false, InterfaceLanguage::En) => format!("Keep a copy of your Hive knowledge in {name}? Nothing is created or sent before you confirm."),
+        (true, InterfaceLanguage::Ko) => format!("Hive 지식을 이 컴퓨터와, 다른 컴퓨터가 이미 쓰는 {name}에 함께 보관할까요? 확인하기 전에는 아무것도 받거나 보내지 않습니다."),
+        (true, InterfaceLanguage::En) => format!("Keep your Hive knowledge on this computer and in the {name} your other computer already uses, together? Nothing is received or sent before you confirm."),
+        (false, InterfaceLanguage::Ko) => format!("Hive 지식을 이 컴퓨터와 {name}에 함께 보관할까요? 확인하기 전에는 아무것도 만들거나 보내지 않습니다."),
+        (false, InterfaceLanguage::En) => format!("Keep your Hive knowledge on this computer and in {name} together? Nothing is created or sent before you confirm."),
     }
 }
 
@@ -772,8 +779,8 @@ fn confirmation_text(
     }
     lines.push(
         job.say(
-            "이 컴퓨터의 지식은 그대로 남고, 연결은 언제든 끊을 수 있습니다.",
-            "The knowledge on this computer stays, and you can disconnect at any time.",
+            "원본은 이 컴퓨터의 파일이라 인터넷 없이도 그대로 쓰고, 새 지식은 두 곳에 모두 저장합니다. 연결은 언제든 끊을 수 있습니다.",
+            "The files on this computer stay the original and work offline, and new knowledge is saved in both places. You can disconnect at any time.",
         )
         .to_owned(),
     );
@@ -821,7 +828,7 @@ fn check_key_store(job: &mut Job<'_>, draft: &mut Connection) -> Result<(), Stop
                 choices,
             ))
         }
-        Err(error) => Err(job.key_problem(error)),
+        Err(error) => Err(job.key_problem(draft.provider, error)),
     }
 }
 
@@ -839,7 +846,8 @@ fn create_project(
         creation_command(judgement, &region, draft.confirmed)
     };
     if provider == CloudProvider::Supabase {
-        // Hive never signs in with this password and keeps it nowhere; `replace_password` ends it.
+        // Hive never signs in with this password and keeps it nowhere. Only the user can end it
+        // (see `command::visible_password`).
         let password = new_password().map_err(|error| job.cloud_problem(provider, error))?;
         let password = Secret::new(password);
         command = command.map(|command| command.with_database_password(password));
@@ -880,6 +888,7 @@ fn creation_failed(job: &Job<'_>, provider: CloudProvider, failure: &CliFailure)
     let ko = job.language == InterfaceLanguage::Ko;
     let text = match failure {
         CliFailure::SignedOut => return job.sign_in(provider),
+        CliFailure::NpmFolderMissing | CliFailure::Npm(_) => return job.npm_problem(failure),
         CliFailure::FreeProjectsUsed if provider == CloudProvider::Supabase => {
             return free_projects_used(job);
         }
@@ -1002,10 +1011,6 @@ pub(super) fn supabase_keys(job: &mut Job<'_>, target: &str) -> Result<Secret, S
     )
 }
 
-/// Give a new project another database password, made inside the database so that no program on
-/// this computer ever sees it. Ends the one that was a command argument.
-const REPLACE_PASSWORD_SQL: &str = "do $$ begin execute format('alter role postgres password %L', replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')); end $$;\n";
-
 /// Run SQL in one Supabase project through the official program. Nothing secret is in it.
 fn run_sql(
     job: &mut Job<'_>,
@@ -1024,25 +1029,6 @@ fn run_sql(
     let path = file.into_temp_path();
     let command = supabase_install_command(target, &path.to_string_lossy(), confirmed);
     job.run(CloudProvider::Supabase, command)
-}
-
-/// End the password that was visible. A failure does not stop the connection: the record keeps
-/// it, the user hears about it, and the next `connect` tries again.
-fn replace_password(
-    job: &mut Job<'_>,
-    connection: &mut Connection,
-    target: &str,
-) -> Result<(), Stop> {
-    for attempt in 0..PASSWORD_TRIES {
-        if attempt > 0 {
-            job.world.wait(PAUSE);
-        }
-        if run_sql(job, target, REPLACE_PASSWORD_SQL, connection.confirmed)?.is_ok() {
-            connection.password_was_visible = false;
-            break;
-        }
-    }
-    Ok(())
 }
 
 fn open_supabase(
@@ -1075,10 +1061,6 @@ fn open_supabase(
     }
     if !ready {
         return Err(not_ready(job, provider));
-    }
-    if draft.password_was_visible {
-        replace_password(job, draft, target)?;
-        job.records.save_connecting(draft)?;
     }
     let output = supabase_keys(job, target)?;
     let key = official_cli::word(&output, "sb_secret_").ok_or_else(|| not_ready(job, provider))?;
@@ -1292,7 +1274,7 @@ fn finish(
     let old = job.records.connection();
     let name = job.key_name(provider, &target);
     let kept = job.world.keys(connection.key_file).save(&name, key);
-    kept.map_err(|error| job.key_problem(error))?;
+    kept.map_err(|error| job.key_problem(provider, error))?;
     connection.plan_checked_on = Some(job.today.clone());
     connection.plan_allowed_on = Some(job.today.clone());
     let cloud = CloudWikiPreferences { provider, target };

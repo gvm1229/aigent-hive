@@ -103,6 +103,11 @@ impl Repair {
         paths
     }
 
+    /// The user's versions of Hive files.
+    pub(super) fn changed(&self) -> impl Iterator<Item = (UserHost, String)> + '_ {
+        self.changed.iter().map(|path| (self.host, path.clone()))
+    }
+
     pub(super) fn removed(&self) -> impl Iterator<Item = &String> {
         self.proven.iter()
     }
@@ -124,6 +129,11 @@ impl Repair {
     }
 }
 
+/// A removal has no size limit for its result, so it names more files than an update.
+fn changed_names(paths: &[&String], ko: bool) -> String {
+    record_recovery::first_names(paths, 30, ko)
+}
+
 /// Which files of the user survive, and where.
 fn kept(repairs: &[Repair], ko: bool) -> String {
     let all = |list: fn(&Repair) -> &Vec<String>| repairs.iter().flat_map(list).collect::<Vec<_>>();
@@ -132,7 +142,7 @@ fn kept(repairs: &[Repair], ko: bool) -> String {
     if !changed.is_empty() {
         let (count, names, folder) = (
             changed.len(),
-            record_recovery::names(&changed, ko),
+            changed_names(&changed, ko),
             user_edits::FOLDER,
         );
         let line = if ko {
@@ -144,7 +154,7 @@ fn kept(repairs: &[Repair], ko: bool) -> String {
     }
     let moved = all(|repair| &repair.moved);
     if !moved.is_empty() {
-        let (count, names) = (moved.len(), record_recovery::names(&moved, ko));
+        let (count, names) = (moved.len(), changed_names(&moved, ko));
         let folder = repairs
             .iter()
             .find_map(|repair| repair.quarantine.as_deref())

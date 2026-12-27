@@ -11,6 +11,7 @@
 pub(crate) mod bot;
 pub(crate) mod channels;
 pub(crate) mod dashboard;
+pub(crate) mod missing;
 pub(crate) mod register;
 
 use super::{emit_action_result, ActionResult};

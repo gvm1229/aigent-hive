@@ -42,7 +42,9 @@ fn family_details(
         {
             effective_settings(&data["effective"], language, &mut out);
         }
-        "RepairProjectUpgrade" if data["moved_files"].is_array() => {
+        "RepairProjectUpgrade"
+            if data["moved_files"].is_array() || data["leftover_folder"].is_string() =>
+        {
             repair_details(data, ko, &mut out);
         }
         "PreviewDeveloperReport" if data["included"].is_array() => {
@@ -90,6 +92,13 @@ fn repair_details(data: &Value, ko: bool, out: &mut String) {
     }
     if let Some(backup) = data["backup"].as_str() {
         let _ = write!(out, "\n{}: {backup}", label_for(ko, "백업 위치", "Backup location"));
+    }
+    if let Some(folder) = data["leftover_folder"].as_str() {
+        let _ = if ko {
+            write!(out, "\n임시 폴더 {folder}는 다른 프로그램이 쓰고 있어 남겨 두었습니다. 다음 동기화나 고치기 때 Hive가 지웁니다.")
+        } else {
+            write!(out, "\nThe temporary folder {folder} is in use by another program and stays for now. Hive deletes it at the next sync or repair.")
+        };
     }
 }
 

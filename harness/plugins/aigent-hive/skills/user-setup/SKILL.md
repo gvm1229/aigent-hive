@@ -57,9 +57,10 @@ Global setup never authorizes project inspection or setup.
    `weekly` first, then `biweekly`, `monthly` and `off`, each with its `effect` in the interface
    language. Run the chosen choice's `command` (`hive knowledge optimize schedule --period ...`).
 8. When a wiki-section result has `data.cloud_sync.question_pending: true`, ask once where to keep
-   Hive knowledge: this computer only (`off`, default), then `neon` (recommended for a cloud copy),
-   `mongodb`, `supabase`, each with its `effect`. For a service run its `command` and follow the
-   cloud reference of `knowledge-manage`. `off` needs no command.
+   Hive knowledge: this computer only (`off`, default), or this computer and a cloud together:
+   `neon` (recommended), `mongodb`, `supabase`, each with its `effect`. Never word it as moving to a
+   cloud: the local files stay the original and work offline. For a service run its `command` and
+   follow the cloud reference of `knowledge-manage`. `off` needs no command.
 9. Only in a first setup, and only while no answer is saved, ask `user-other-computer` right after
    the language: does the user have Hive on another computer? For "first" or "separate" run
    `hive setup --join first|separate --user-root <home> --output json`, which saves the answer. After
