@@ -1000,7 +1000,7 @@ fn rebuild(
     })))
 }
 
-fn listed(paths: &[String]) -> Value {
+pub(super) fn listed(paths: &[String]) -> Value {
     json!({"count": paths.len(), "files": paths.iter().take(LISTED).collect::<Vec<_>>()})
 }
 

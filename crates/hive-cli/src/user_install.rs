@@ -50,6 +50,7 @@ use host_state::{
 pub(crate) use monitor_claim_retirement::{
     retire_monitor_config_claim, retire_monitor_state_claim,
 };
+pub(crate) use plugin_shape::ADDED as ADDED_FILES_FOLDER;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 pub(crate) use setup_lock::lock as lock_user_setup;
@@ -64,6 +65,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+pub(crate) use uninstall::QUARANTINED as REMOVAL_FOLDER;
 
 include!(concat!(env!("OUT_DIR"), "/historical_user_plugins.rs"));
 
@@ -2308,7 +2310,20 @@ fn aggregate_hosts(
     let mut changed_paths = Vec::new();
     let mut evidence = Vec::new();
     let mut host_results = Vec::new();
+    let mut message = multi_host_success_message(operation, mode).to_owned();
     for (host, result) in completed {
+        // A preview also says here what the apply settles first (OV170-392).
+        let settles = result
+            .data
+            .as_ref()
+            .is_some_and(|data| data["recovery"].is_string());
+        if let Some(plan) = result
+            .message
+            .strip_prefix(DRY_RUN_DONE)
+            .filter(|_| settles)
+        {
+            message = format!("{message}; {}: {}", host.as_str(), &plan["; ".len()..]);
+        }
         changed_paths.extend(result.changed_paths);
         evidence.extend(result.evidence);
         host_results.push(json!({
@@ -2329,7 +2344,7 @@ fn aggregate_hosts(
         status: "success",
         exit_code: 0,
         code: multi_host_success_code(operation, mode),
-        message: multi_host_success_message(operation, mode).to_owned(),
+        message,
         changed_paths,
         evidence,
         next_action: (mode == UserMode::DryRun).then(|| {
@@ -3569,14 +3584,14 @@ fn execute(
         recovered.extend(end_interrupted_replacement(arguments)?.1);
     }
     if arguments.mode == UserMode::DryRun {
-        if let Some(planned) = recovery_before_install(arguments)? {
-            return recovery_dry_run(operation, arguments, runner, planned);
+        if let Some((planned, files)) = recovery_before_install(arguments)? {
+            return recovery_dry_run(operation, arguments, runner, planned, &files);
         }
     }
     if record_recovery::damage(&arguments.root_cap, arguments.host).is_some() {
         match arguments.mode {
             UserMode::DryRun => {
-                return recovery_dry_run(operation, arguments, runner, &DAMAGED_RECORD)
+                return recovery_dry_run(operation, arguments, runner, &DAMAGED_RECORD, &[])
             }
             UserMode::Apply => {
                 // An older copy set aside for a skipped host belongs to the rebuilt record too.
@@ -3597,7 +3612,7 @@ fn execute(
     if matches!(&planned, Err(InstallError::Conflict(reason)) if reason.starts_with(OCCUPIED)) {
         match arguments.mode {
             UserMode::DryRun if user_edits::new_files::waiting(arguments)? => {
-                return recovery_dry_run(operation, arguments, runner, &OWN_FILES)
+                return recovery_dry_run(operation, arguments, runner, &OWN_FILES, &[])
             }
             UserMode::Apply if user_edits::new_files::make_room(arguments)? => {
                 planned = build_plan(arguments);
@@ -3652,6 +3667,8 @@ const TRANSACTION_ARCHIVED: &str = "hive.user-install-transaction-archived";
 /// The result field that says so after the install went on (OV170-337).
 const INTERRUPTED_TRANSACTION: &str = "interrupted_transaction";
 
+const DRY_RUN_DONE: &str = "user installation dry run completed";
+
 /// A repair that an apply makes before it plans the install.
 struct PlannedRecovery {
     code: &'static str,
@@ -3688,6 +3705,20 @@ const APP_COPY: PlannedRecovery = PlannedRecovery {
     detail: "Hive keeps your version of each changed file in place and lists it, and puts deleted files back",
 };
 
+const PLUGIN_FILES: PlannedRecovery = PlannedRecovery {
+    code: "hive.user-install-dry-run-plugin-files-planned",
+    name: "plugin-files",
+    does: "first settles files changed in Hive's plugin folder",
+    detail: "Hive keeps your version of each changed file, in place or in .hive/backups/user-edits/ where the app needs Hive's own file, and puts deleted files back",
+};
+
+const ADDED_FILES: PlannedRecovery = PlannedRecovery {
+    code: "hive.user-install-dry-run-added-files-planned",
+    name: "added-files",
+    does: "first moves items Hive did not install out of the plugin folder, because Antigravity replaces that folder as a whole",
+    detail: "the items go unread to .hive/quarantine/, the result names them, and every Hive file you changed keeps your version",
+};
+
 const OWN_FILES: PlannedRecovery = PlannedRecovery {
     code: "hive.user-install-dry-run-own-files-planned",
     name: "own-files",
@@ -3695,22 +3726,46 @@ const OWN_FILES: PlannedRecovery = PlannedRecovery {
     detail: "Hive copies those files to its backup folder, installs its own files there and lists yours as waiting to be merged",
 };
 
-/// What an apply settles before it looks at the install itself. Reads only.
+/// What an apply settles before it looks at the install itself, and the files it settles. Reads
+/// only.
 fn recovery_before_install(
     arguments: &UserArguments,
-) -> Result<Option<&'static PlannedRecovery>, InstallError> {
+) -> Result<Option<(&'static PlannedRecovery, Vec<String>)>, InstallError> {
     let (root, host) = (&arguments.root_cap, arguments.host);
     if has_open_transaction(arguments)? || claim_recovery::waiting(root, host) {
-        return Ok(Some(&INTERRUPTED_INSTALL));
+        return Ok(Some((&INTERRUPTED_INSTALL, Vec::new())));
     }
     if knowledge_files::waiting(arguments) {
-        return Ok(Some(&BLOCKED_KNOWLEDGE));
+        return Ok(Some((&BLOCKED_KNOWLEDGE, Vec::new())));
     }
-    // OV170-388: the user changed only the copy Antigravity loads.
-    let app_copy = host == UserHost::Antigravity
-        && record_recovery::damage(root, host).is_none()
-        && host_state::stage_can_be_settled(root);
-    Ok(app_copy.then_some(&APP_COPY))
+    // A setup applies its host without settling these files, so its preview still refuses them.
+    if arguments.setup_override.is_some()
+        || record_recovery::damage(root, host).is_some()
+        || pending_host::copy_is_away(root, selected_host(host))
+    {
+        return Ok(None);
+    }
+    let added = plugin_shape::waiting(&arguments.user_root, root, host)?;
+    let mut changed = plugin_shape::blocked(root, host);
+    changed.extend(user_edits::drifted_paths(root, host));
+    // OV170-388: the user changed only the copy Antigravity loads. A copy that cannot be compared
+    // keeps the installer's own refusal.
+    let app_copy =
+        host == UserHost::Antigravity && host_state::stage_differs(root).unwrap_or(false);
+    let planned = if !added.is_empty() {
+        (&ADDED_FILES, added)
+    } else if !changed.is_empty() {
+        (&PLUGIN_FILES, changed)
+    } else if app_copy {
+        (&APP_COPY, Vec::new())
+    } else {
+        return Ok(None);
+    };
+    // A whole reinstall or an adoption says more than the files settled before it.
+    let bigger = build_plan(arguments)
+        .err()
+        .is_some_and(|error| requires_preserving_reinstall(&error));
+    Ok((!bigger).then_some(planned))
 }
 
 /// A dry run changes nothing, so it only says what an apply will repair first.
@@ -3719,6 +3774,7 @@ fn recovery_dry_run(
     arguments: &UserArguments,
     runner: &impl CommandRunner,
     planned: &PlannedRecovery,
+    files: &[String],
 ) -> Result<ActionResult, InstallError> {
     let program = host_program(arguments.host);
     let executable = runner.qualify(program).map_err(|_| {
@@ -3727,16 +3783,25 @@ fn recovery_dry_run(
         ))
     })?;
     probe_supported_host_version(arguments.host, &executable, runner)?;
+    let mut message = format!("{DRY_RUN_DONE}; apply {}", planned.does);
+    let mut data = json!({
+        "host": arguments.host.as_str(),
+        "scope": "user",
+        "recovery": planned.name,
+    });
+    if !files.is_empty() {
+        let korean = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+        let names = record_recovery::names(&files.iter().collect::<Vec<_>>(), korean);
+        message = format!("{message}: {names}");
+        data["files"] = record_recovery::listed(files);
+    }
     Ok(ActionResult {
         schema_version: 1,
         action: action_name(operation, arguments.mode),
         status: "success",
         exit_code: 0,
         code: planned.code,
-        message: format!(
-            "user installation dry run completed; apply {}",
-            planned.does
-        ),
+        message,
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(format!(
@@ -3744,11 +3809,7 @@ fn recovery_dry_run(
             arguments.host.as_str(),
             planned.detail
         )),
-        data: Some(json!({
-            "host": arguments.host.as_str(),
-            "scope": "user",
-            "recovery": planned.name,
-        })),
+        data: Some(data),
     })
 }
 
@@ -3944,6 +4005,10 @@ fn execute_preserving_reinstall(
         })?;
     let (user_root, root_cap) = open_canonical_user_root(&arguments.user_root)?;
     let saved_at = format!("; recovery copy: {}", portable(&backup_relative));
+    // The backup leaves the plugin folders out, because Hive can install its own files again.
+    let mut kept = Vec::new();
+    plugin_shape::save_added(&user_root, &root_cap, &mut kept)
+        .map_err(|error| error.with_suffix(&saved_at))?;
     let removed = execute_uninstall(
         &UserUninstallArguments {
             user_root,
@@ -3960,6 +4025,7 @@ fn execute_preserving_reinstall(
     };
     "user-scope Hive installation completed after preserving knowledge and saved preferences"
         .clone_into(&mut reinstalled.message);
+    record_recovery::attach(&kept, crate::human_output::language(), &mut reinstalled);
     reinstalled.changed_paths.extend(removed.changed_paths);
     reinstalled.changed_paths.push(portable(&backup_relative));
     reinstalled.changed_paths.sort();
@@ -10539,6 +10605,7 @@ mod tests {
     mod own_files;
     mod plugin_damage;
     mod uninstall_repair;
+    mod user_files;
 
     #[test]
     fn relative_dot_user_root_is_accepted() {
@@ -12214,12 +12281,25 @@ mod tests {
         if set_aside.exists() {
             fs::rename(&set_aside, &backups).unwrap();
         }
+        // OV170-392: the reinstall deletes the plugin folders, and the backup leaves them out.
+        let added = temporary
+            .path()
+            .join(".hive/marketplaces/codex/mine/notes.txt");
+        fs::create_dir_all(added.parent().unwrap()).unwrap();
+        fs::write(&added, b"file of the user").unwrap();
         let repaired = execute(UserOperation::Install, &install, &runner)
             .expect("automatic preserving reinstall");
         assert_eq!(
             repaired.code,
             "hive.user-install-complete-after-preserving-reinstall"
         );
+        let moved = &repaired.data.as_ref().unwrap()["plugin_folder_recovery"][0]["added"];
+        let place = moved["moved"][0]["moved_to"].as_str().expect("moved item");
+        assert_eq!(
+            fs::read(temporary.path().join(place).join("notes.txt")).unwrap(),
+            b"file of the user"
+        );
+        assert!(repaired.message.contains(".hive/marketplaces/codex/mine"));
         assert_eq!(fs::read(&projects).unwrap(), projects_bytes);
         assert_eq!(fs::read(&runtime).unwrap(), b"user execution history");
         for path in &sentinels {

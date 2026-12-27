@@ -3,7 +3,7 @@
 use super::*;
 use crate::user_setup::InterfaceLanguage;
 
-const NOTES: &[u8] = b"my notes\n";
+pub(super) const NOTES: &[u8] = b"my notes\n";
 const BEFORE: &[u8] = b"My own rules.\r\n";
 const AFTER: &[u8] = b"More of mine, no newline at the end";
 
@@ -46,7 +46,7 @@ fn guidance_file(home: &Path, host: UserHost) -> PathBuf {
 }
 
 /// Installs the hosts into a home whose guidance files hold the user's own text.
-fn installed(hosts: &[UserHost]) -> (tempfile::TempDir, EveryHostRunner) {
+pub(super) fn installed(hosts: &[UserHost]) -> (tempfile::TempDir, EveryHostRunner) {
     let temporary = tempdir().expect("tempdir");
     let home = temporary.path();
     let names = hosts.iter().map(|host| host.as_str()).collect::<Vec<_>>();
@@ -71,25 +71,30 @@ fn installed(hosts: &[UserHost]) -> (tempfile::TempDir, EveryHostRunner) {
     (temporary, runner)
 }
 
-fn everything(home: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn everything(home: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     files_below(home, home, &mut files);
     files
 }
 
-fn holds(files: &BTreeMap<String, Vec<u8>>, folder: &str, bytes: &[u8]) -> bool {
+pub(super) fn holds(files: &BTreeMap<String, Vec<u8>>, folder: &str, bytes: &[u8]) -> bool {
     files
         .iter()
         .any(|(path, found)| path.starts_with(folder) && found == bytes)
 }
 
-fn uninstall(home: &Path, runner: &impl CommandRunner) -> ActionResult {
+pub(super) fn uninstall(home: &Path, runner: &impl CommandRunner) -> ActionResult {
     uninstall::run_for_test(home, "--confirm", runner)
         .unwrap_or_else(|error| panic!("uninstall: {}", error.message()))
 }
 
 /// Everything of Hive is gone; the program itself has no known owner in a test.
-fn assert_removed(home: &Path, hosts: &[UserHost], result: &ActionResult, context: &str) {
+pub(super) fn assert_removed(
+    home: &Path,
+    hosts: &[UserHost],
+    result: &ActionResult,
+    context: &str,
+) {
     assert_eq!(result.code, "hive.user-uninstall-pending", "{context}");
     let data = result.data.as_ref().expect("data");
     assert_eq!(data["steps"]["files"], "removed", "{context}: {data}");
@@ -530,7 +535,7 @@ fn uninstall_changes_nothing_when_it_cannot_finish() {
 }
 
 /// The folder of the copy an app loads.
-fn app_copy(home: &Path, host: UserHost) -> PathBuf {
+pub(super) fn app_copy(home: &Path, host: UserHost) -> PathBuf {
     match host {
         UserHost::Antigravity => home.join(ANTIGRAVITY_STAGE_RELATIVE),
         _ => home.join(format!(
@@ -768,22 +773,5 @@ fn an_install_preview_does_not_refuse_a_changed_antigravity_copy() {
         assert_eq!(applied.exit_code, 0, "{}", applied.message);
         assert_eq!(fs::read(&file).expect("edited copy"), edited);
         assert!(lost.is_file());
-
-        // A file Hive did not install still stops both, named and with a step.
-        fs::write(
-            home.join(ANTIGRAVITY_STAGE_RELATIVE).join("my-notes.txt"),
-            NOTES,
-        )
-        .expect("own file");
-        for mode in [UserMode::DryRun, UserMode::Apply] {
-            let refused = run(mode);
-            assert_eq!(refused.exit_code, 3, "{}", refused.message);
-            assert!(
-                refused.message.contains("my-notes.txt"),
-                "{}",
-                refused.message
-            );
-            assert!(refused.next_action.is_some());
-        }
     }
 }
