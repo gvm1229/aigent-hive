@@ -101,7 +101,9 @@ def run_case(work, name, shell, profile, extra=None, seconds=45):
                    "HTTPS_PROXY": proxy.url, "HTTP_PROXY": proxy.url, "ALL_PROXY": proxy.url,
                    "CLAUDE_CONFIG_DIR": str(folder / "claude"), "CODEX_HOME": str(folder / "codex"), **(extra or {})}
     binary = user / ".hive/runtime/usage-monitor/bin/hive"
-    shutil.copyfile(candidate, binary)
+    # Not copied by this process: a program that another thread starts meanwhile would hold the new
+    # file open for writing for a moment, and Linux then refuses to run it ("Text file busy").
+    subprocess.run(["cp", str(candidate), str(binary)], check=True, timeout=60)
     binary.chmod(0o755)
     describe = subprocess.run([str(binary), "setup", "--scope", "user", "--describe", "--output", "json"],
                               env=environment, cwd=user, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
