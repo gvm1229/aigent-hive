@@ -519,6 +519,10 @@ fn database_problem(code: &str, message: &str) -> CloudError {
         "53300" => CloudError::RateLimited(None),
         "57014" => CloudError::TimedOut,
         "57P01" | "57P02" | "57P03" => CloudError::Offline,
+        // The answers of a project that is gone or whose compute is turned off
+        // (https://neon.com/docs/connect/connection-errors).
+        _ if message.contains("endpoint could not be found") => CloudError::ProjectGone,
+        _ if message.contains("endpoint has been disabled") => CloudError::Paused,
         // Raised by schema.sql.
         _ if message.contains("needs a newer Hive") => CloudError::UpdateRequired,
         // Neon documents this text for full storage without naming its code.

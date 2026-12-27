@@ -548,11 +548,12 @@ pub(super) fn read_capability_optional(
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(io_internal(error)),
         Ok(metadata) if metadata.is_file() => {
-            let mut file =
-                open_capability_file_nofollow(&parent, &file_name).map_err(io_internal)?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes).map_err(io_internal)?;
-            Ok(Some(bytes))
+            hive_core::held_file::wait_for(relative.display(), || {
+                let mut bytes = Vec::new();
+                open_capability_file_nofollow(&parent, &file_name)?.read_to_end(&mut bytes)?;
+                Ok(Some(bytes))
+            })
+            .map_err(io_internal)
         }
         Ok(_) => Err(RenderError::Conflict(format!(
             "managed file path is occupied by a non-file: {}",

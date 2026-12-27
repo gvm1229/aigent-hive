@@ -33,9 +33,10 @@ use cap_std::fs::{Dir, OpenOptions};
 use hive_core::{
     ensure_consumer_target, ensure_no_symlink_ancestors,
     ensure_no_symlink_ancestors_for_hive_directive_projection,
-    ensure_no_symlink_ancestors_for_hive_skill_projection, is_hive_directive_projection_path,
-    is_hive_skill_projection_path, sha256_digest, validate_hive_directive_projection_relative,
-    validate_hive_skill_projection_relative, validate_project_relative, TargetGuardError,
+    ensure_no_symlink_ancestors_for_hive_skill_projection, held_file,
+    is_hive_directive_projection_path, is_hive_skill_projection_path, sha256_digest,
+    validate_hive_directive_projection_relative, validate_hive_skill_projection_relative,
+    validate_project_relative, TargetGuardError,
 };
 use hive_projection::{
     canonical_builtin_skill_name, compile_project_projection, compile_projection, embedded_catalog,
@@ -3111,6 +3112,8 @@ fn frozen_project_base_0_8_or_0_9(
         approved_optional_skills: Vec<SkillApproval>,
         #[serde(default)]
         project_profile: Option<hive_core::project_profile::ProjectProfile>,
+        #[serde(default)]
+        compact_layout: bool,
     }
 
     #[derive(Deserialize)]
@@ -3236,17 +3239,27 @@ fn frozen_project_base_0_8_or_0_9(
         )));
     }
     validate_skill_approvals(&answers.approved_optional_skills).map_err(as_verification)?;
-    let approved_ledger: SkillLedger = serde_yaml::from_slice(&read_target_required(
-        target_dir,
-        Path::new(".hive/config/approved-skills.yml"),
-        "historical approved optional Skill ledger",
-    )?)
-    .map_err(|error| {
-        RenderError::Verification(format!(
-            "invalid frozen {version} approved optional Skill ledger: {error}"
-        ))
-    })?;
-    if approved_ledger.skills != answers.approved_optional_skills {
+    let approvals = Path::new(".hive/config/approved-skills.yml");
+    let approved = match read_target_optional(target_dir, approvals)? {
+        // OV170-409: a compact project was set up without this file when it approved nothing.
+        None if answers.compact_layout && answers.approved_optional_skills.is_empty() => Vec::new(),
+        None => {
+            return Err(RenderError::Verification(format!(
+                "required installed historical approved optional Skill ledger is missing: {}",
+                approvals.display()
+            )))
+        }
+        Some(bytes) => {
+            serde_yaml::from_slice::<SkillLedger>(&bytes)
+                .map_err(|error| {
+                    RenderError::Verification(format!(
+                        "invalid frozen {version} approved optional Skill ledger: {error}"
+                    ))
+                })?
+                .skills
+        }
+    };
+    if approved != answers.approved_optional_skills {
         return Err(RenderError::Verification(format!(
             "frozen {version} optional Skill ledger differs from setup approval authority"
         )));
@@ -3406,6 +3419,14 @@ fn frozen_project_base_0_8_or_0_9(
     let adapter = format!("{MARKER_START}\n@AGENTS.md\n{MARKER_END}\n").into_bytes();
     files.insert("CLAUDE.md".to_owned(), adapter.clone());
     files.insert("GEMINI.md".to_owned(), adapter);
+    if answers.compact_layout {
+        // What setup of 0.15.1 to 0.16.1 left out of a compact project and of its record.
+        files.remove("GEMINI.md");
+        files.remove(".prettierignore");
+        if harness.primary_host != "claude" {
+            files.remove("CLAUDE.md");
+        }
+    }
     Ok(files)
 }
 
@@ -3856,7 +3877,9 @@ impl TargetRead for Path {
         let absolute = self.join(relative);
         match fs::symlink_metadata(&absolute) {
             Ok(metadata) if metadata.is_file() => {
-                fs::read(&absolute).map(Some).map_err(io_internal)
+                held_file::wait_for(relative.display(), || fs::read(&absolute))
+                    .map(Some)
+                    .map_err(io_internal)
             }
             Ok(_) => Err(RenderError::Conflict(format!(
                 "managed file path is occupied by a non-file: {}",
@@ -6495,6 +6518,7 @@ fn validate_projection_ownership<T: TargetRead + ?Sized>(
             .as_ref()
             .map(skill_delivery::encode)
             .transpose()?);
+    let mut exact = BTreeMap::new();
     reproduce_projection_ownership(
         Some(target),
         &active_bytes,
@@ -6505,8 +6529,9 @@ fn validate_projection_ownership<T: TargetRead + ?Sized>(
             .as_ref()
             .map(|preferences| preferences.selected_project_skills.as_slice()),
         providers.as_deref(),
-        |relative, label| read_target_required(target, relative, label),
+        |relative, label| read_projected_text(target, relative, label, &mut exact),
     )
+    .map(|owned| owned.with_exact_bytes(exact))
 }
 
 fn validate_release_projection_ownership<T: TargetRead + ?Sized>(
@@ -6537,6 +6562,7 @@ fn validate_release_projection_ownership<T: TargetRead + ?Sized>(
     let active_bytes = read_target_required(target, active_path, "active Skill projection ledger")?;
     let active_bytes = hive_core::project_store::record_line_ends(active_path, active_bytes);
     let effective_preferences = effective_preferences_from_harness(&harness)?;
+    let mut exact = BTreeMap::new();
     reproduce_projection_ownership(
         Some(target),
         &active_bytes,
@@ -6547,8 +6573,9 @@ fn validate_release_projection_ownership<T: TargetRead + ?Sized>(
             .as_ref()
             .map(|preferences| preferences.selected_project_skills.as_slice()),
         None,
-        |relative, label| read_target_required(target, relative, label),
+        |relative, label| read_projected_text(target, relative, label, &mut exact),
     )
+    .map(|owned| owned.with_exact_bytes(exact))
 }
 
 fn validate_full_historical_projection_ownership<T: TargetRead + ?Sized>(
@@ -6562,7 +6589,7 @@ fn validate_full_historical_projection_ownership<T: TargetRead + ?Sized>(
     for expected in historical.files {
         let relative = PathBuf::from(&expected.path);
         let installed = read_target_required(target, &relative, "projected historical file")?;
-        if installed != expected.content {
+        if installed != expected.content && !is_crlf_copy(&installed, &expected.content) {
             return Err(RenderError::Verification(format!(
                 "projected historical bytes changed: {}",
                 relative.display()
@@ -6585,6 +6612,35 @@ fn parse_active_skills(active_bytes: &[u8]) -> Result<ActiveSkills, RenderError>
         ));
     }
     Ok(active)
+}
+
+/// OV170-409: the text of installed files, for comparison with the text Hive wrote. A
+/// `core.autocrlf=true` checkout holds the same text with CRLF line ends (see [`is_crlf_copy`]);
+/// `exact` keeps the bytes on disk, which a later write must still find.
+fn read_projected_text<T: TargetRead + ?Sized>(
+    target: &T,
+    relative: &Path,
+    label: &str,
+    exact: &mut BTreeMap<PathBuf, Vec<u8>>,
+) -> Result<Vec<u8>, RenderError> {
+    let installed = read_target_required(target, relative, label)?;
+    let text = normalize_line_endings(&installed);
+    if !is_crlf_copy(&installed, &text) {
+        return Ok(installed);
+    }
+    exact.insert(relative.to_path_buf(), installed);
+    Ok(text)
+}
+
+impl ValidatedProjectionOwnership {
+    fn with_exact_bytes(mut self, exact: BTreeMap<PathBuf, Vec<u8>>) -> Self {
+        for (path, bytes) in exact {
+            if let Some(file) = self.files.get_mut(&path) {
+                *file = bytes;
+            }
+        }
+        self
+    }
 }
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -7494,7 +7550,7 @@ fn validate_editing_discipline(target: &Path) -> Result<(), RenderError> {
     let relative = Path::new(".hive/directives/00-editing-discipline.md");
     let current = read_target_required(target, relative, "editing discipline directive")
         .map_err(as_verification)?;
-    if current != EXPECTED {
+    if current != EXPECTED && !is_crlf_copy(&current, EXPECTED) {
         return Err(RenderError::Verification(
             "installed editing discipline directive differs from the shipped contract".to_owned(),
         ));
@@ -7601,7 +7657,8 @@ fn validate_installed_marker(
         &expected,
         local_overrides::Scope::Shared,
     )?;
-    if current != merged && !preserved.contains(relative) {
+    let same = current == merged || is_crlf_copy(&current, &merged);
+    if !same && !preserved.contains(relative) {
         return Err(RenderError::Verification(
             "installed AGENTS.md Hive marker is stale or malformed".to_owned(),
         ));
@@ -8246,6 +8303,9 @@ fn path_string(path: &Path) -> Result<String, RenderError> {
 fn io_internal(error: io::Error) -> RenderError {
     let message = error.to_string();
     drop(error);
+    if message.contains(held_file::HELD) {
+        return RenderError::Conflict(message);
+    }
     RenderError::Internal(message)
 }
 

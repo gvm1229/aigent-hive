@@ -10,6 +10,7 @@ use cap_fs_ext::{
 };
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
+use hive_core::held_file::{while_busy, LONG_ATTEMPTS};
 use hive_core::held_lock::open_lock_file;
 use hive_core::role::RoleDocument;
 use hive_core::run::{
@@ -656,30 +657,10 @@ const REPLACE_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 /// Three seconds: a hook ends after ten.
 const RUNTIME_LOCK_ATTEMPTS: u32 = 300;
 const OPEN_ATTEMPTS: u32 = 20;
-/// A virus scanner may hold a record just written for longer than a Hive reader does.
-const REPLACE_ATTEMPTS: u32 = 150;
 
 /// Windows refuses to open or replace a file for the moment another process replaces or scans it.
 fn while_replaced<T>(action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     while_busy(OPEN_ATTEMPTS, action)
-}
-
-fn while_busy<T>(attempts: u32, mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let mut attempt = 1;
-    loop {
-        match action() {
-            Err(error) if cfg!(windows) && attempt < attempts && is_busy(&error) => {
-                attempt += 1;
-                std::thread::sleep(REPLACE_PAUSE);
-            }
-            result => return result,
-        }
-    }
-}
-
-/// `ERROR_SHARING_VIOLATION` (32) and `ERROR_LOCK_VIOLATION` (33) have no stable kind.
-fn is_busy(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(32 | 33))
 }
 
 /// Replace a record with one rename. The caller holds the runtime lock.
@@ -716,7 +697,7 @@ fn replace_parent_file_with_hook(
                 }
             })
             .and_then(|()| {
-                while_busy(REPLACE_ATTEMPTS, || {
+                while_busy(LONG_ATTEMPTS, || {
                     parent.rename(&temporary.name, parent, destination)
                 })
             });
@@ -762,7 +743,7 @@ fn remove_unchanged(parent: &Dir, name: &OsStr, expected: &[u8]) -> io::Result<b
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     }
-    while_busy(REPLACE_ATTEMPTS, || parent.remove_file(name)).map(|()| true)
+    while_busy(LONG_ATTEMPTS, || parent.remove_file(name)).map(|()| true)
 }
 
 pub(crate) fn read_parent_file(

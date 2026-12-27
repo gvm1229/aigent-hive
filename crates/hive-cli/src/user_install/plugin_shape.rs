@@ -66,6 +66,7 @@ impl Cleared {
         let quarantine = claim_recovery::quarantine_folder(ADDED)?;
         for item in items {
             let target = claim_recovery::move_aside(root, &item, &quarantine.join(&item))?;
+            user_edits::saved::note_moved(root, self.host, &portable(&item), &target);
             self.added.push((portable(&item), target));
         }
         Ok(())
@@ -98,7 +99,7 @@ pub(super) fn added(root: &Dir, folder: &str, names: &Names) -> Vec<PathBuf> {
         .collect()
 }
 
-fn open_folder(root: &Dir, folder: &str) -> Option<Dir> {
+pub(super) fn open_folder(root: &Dir, folder: &str) -> Option<Dir> {
     let (parent, name) = capability_parent(root, Path::new(folder), false).ok()??;
     parent.open_dir_nofollow(name).ok()
 }

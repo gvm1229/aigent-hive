@@ -9,8 +9,8 @@ path in every delegation brief.
 - Run parallel worker sessions each with its own worktree and branch from `develop`; slot count
   and refill: [`orchestrator`](../../skills/orchestrator/SKILL.md). File overlap across worktrees
   is settled at merge ([development workflow](development-workflow.md#parallel-work-and-conflicts)).
-- Keep one merge queue (merge one PR at a time onto `develop`). Update (merge `develop` in, never
-  rebase) and run CI on only the PR at its head; leave later PRs stale until their turn.
+- Merge in batches ([rule](development-workflow.md#sessions)). Update (merge `develop` in, never
+  rebase) and run CI on only the PRs of the current batch; leave later PRs stale until their turn.
 - Worker feature PRs leave shared `docs/plans/`, fact fingerprints and `docs/state/CURRENT.md` alone;
   the coordinator writes them ([development workflow](development-workflow.md#documents-in-parallel-work)).
 - Use direct tool calls for known targets; delegate only independent work that would otherwise

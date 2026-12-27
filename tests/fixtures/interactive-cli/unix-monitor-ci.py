@@ -10,6 +10,9 @@ entry files) is real. It proves no behaviour of systemd itself.
 
 Both use a stand-in `codex` (version answer and a fixed `app-server` reply) as the sensor and a
 stand-in session process named `codex`. No provider, login, model or real host is used.
+
+CI runs `real` in the full run, and in the job `Usage monitor (Linux)` of a pull request that changes
+the monitor or this file (OV170-430).
 """
 import hashlib
 import json
@@ -451,7 +454,10 @@ def prepare_linux_user_session():
             "reason": blocked["autostart"]["reason"], "reason_ko": blocked["autostart"]["reason_ko"]}
         assert "systemd" in blocked["autostart"]["reason"], blocked
         assert blocked["scheduled_task_operation"] == "none-autostart-unavailable"
-        refused = monitor("enable", "--confirm", blocked["preview_digest"], expected=4)
+        # What `enable` would refuse shows its reason instead of a fingerprint (OV170-397).
+        assert "preview_digest" not in blocked, blocked
+        assert "monitor autostart unavailable" in blocked["enable_refusal"], blocked
+        refused = monitor("enable", "--confirm", "sha256:" + "0" * 64, expected=4)
         assert "monitor autostart unavailable" in refused["message"], refused
         assert not monitor_path.exists(), "a refused activation wrote a configuration"
         events.append({"refused_without_user_session": blocked["autostart"]["reason"]})

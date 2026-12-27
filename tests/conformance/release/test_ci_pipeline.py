@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -130,8 +131,42 @@ class PullRequestChecks(unittest.TestCase):
                 with self.subTest(path=path, base=base):
                     plan = CLASSIFY.decide("pull_request", base, ["docs/a.md", path])
                     self.assertEqual((plan["selection"], plan["quick"], plan["compile"]), ("quick", True, compiles))
-                    left = set(CLASSIFY.full_plan()) - {"selection", "quick", "compile"}
+                    left = set(CLASSIFY.full_plan()) - {"selection", "quick", "compile", "documentation"}
                     self.assertFalse(any(plan[name] for name in left))
+
+    def test_the_fast_checks_run_the_documentation_tests_of_the_changed_files(self) -> None:
+        lane = LANES.load_manifest()["documentation"]["modules"]
+        links = json.loads((ROOT / CLASSIFY.LINKS).read_text(encoding="utf-8"))
+        # Fast checks build no `hive`.
+        self.assertFalse(set(lane) & set(links["cli_modules"]))
+        for path, wanted in (("docs/guides/ci-pipeline.md", {"docs_wiki", "markdown_links"}),
+                             ("docs/state/PLAN.md", {"plan_state"}), ("AGENTS.md", {"product_rules"}),
+                             (".agents/directives/01-behavior.md", {"directive_reading", "approval_mentions"}),
+                             ("harness/template/.claude/skills/x/SKILL.md.jinja", set()),
+                             ("harness/skills/x/SKILL.md", set()), ("website/index.html", set())):
+            with self.subTest(path=path):
+                found = CLASSIFY.decide("pull_request", "develop", [path])["documentation"].split()
+                self.assertLessEqual({CLASSIFY.DOCUMENTATION_MODULES + "test_" + name
+                                      for name in wanted | {"removed_features"}}, set(found))
+                self.assertLessEqual(set(found), set(lane))
+        self.assertEqual(CLASSIFY.full_plan()["documentation"], "")
+
+    def test_a_change_of_the_usage_monitor_runs_its_linux_check(self) -> None:
+        for path, runs in (("crates/hive-cli/src/usage_monitor.rs", True),
+                           ("crates/hive-cli/src/usage_monitor/activation/preview.rs", True),
+                           ("tests/fixtures/interactive-cli/unix-monitor-ci.py", True),
+                           ("crates/hive-cli/src/usage.rs", False), ("docs/guides/usage-monitor.md", False)):
+            with self.subTest(path=path):
+                self.assertIs(CLASSIFY.decide("pull_request", "develop", ["docs/a.md", path])["monitor"], runs)
+        jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+        self.assertNotIn("unix-monitor-ci.py", str(jobs["quick"]))
+        self.assertEqual(jobs["monitor"]["needs"], "changes")
+        self.assertNotIn("continue-on-error", str(jobs["monitor"]))
+        runs = [step["run"] for step in jobs["monitor"]["steps"] if "run" in step]
+        self.assertEqual(runs, ["cargo build --bin hive --all-features --locked",
+                                "python tests/fixtures/interactive-cli/unix-monitor-ci.py real"])
+        # The full run keeps the same check in the Linux integration job.
+        self.assertIn(runs[-1], [step.get("run") for step in jobs["conformance"]["steps"]])
 
     def test_main_pushes_and_the_label_run_everything(self) -> None:
         paths = ["docs/guides/ci-pipeline.md"]
@@ -369,7 +404,7 @@ class DevelopFullRun(unittest.TestCase):
             "cancel-in-progress": "${{ " + main.replace("==", "!=")
                                   + " && github.event.action != 'labeled' && github.event.action != 'reopened' }}"})
 
-    def test_workflows_report_the_develop_run_and_require_it_before_a_test_build(self) -> None:
+    def test_the_workflow_reports_the_develop_run(self) -> None:
         ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         self.assertEqual(ci[True]["push"]["branches"], ["main", "develop"])
         self.assertEqual(ci["permissions"], {"contents": "read"})
@@ -380,13 +415,16 @@ class DevelopFullRun(unittest.TestCase):
             self.assertIn(part, report["if"])
         self.assertEqual(report["permissions"], {"actions": "read", "contents": "read", "issues": "write"})
         self.assertEqual(report["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
-        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+
+    def test_a_candidate_may_be_built_beside_the_full_run_behind_every_other_gate(self) -> None:
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertNotIn("develop-full-run.py", text)
+        release = yaml.safe_load(text)
         self.assertEqual(release["permissions"]["actions"], "read")
         gate = release["jobs"]["test-release-gate"]
-        step = next(step for step in gate["steps"] if "develop-full-run.py" in str(step.get("run")))
-        self.assertEqual(step["if"], "${{ inputs.channel == 'test' }}")
-        self.assertIn('require --sha "$GITHUB_SHA"', step["run"])
-        self.assertNotIn("continue-on-error", {**gate, **step})
+        self.assertEqual(gate["needs"], "public-stable-docs")
+        self.assertIn("scripts/check-test-release-gate.py", str(gate["steps"]))
+        self.assertNotIn("continue-on-error", str(gate))
         # Every job that builds or uploads waits for this gate, directly or through another job.
         jobs = release["jobs"]
         def waits(name: str) -> bool:
@@ -394,6 +432,71 @@ class DevelopFullRun(unittest.TestCase):
             needs = [needs] if isinstance(needs, str) else needs
             return "test-release-gate" in needs or any(map(waits, needs))
         self.assertEqual({name for name in jobs if not waits(name)}, {"public-stable-docs", "test-release-gate"})
+
+    def publication(self) -> tuple[dict, list[dict], int]:
+        """The publish job, its steps and the place of the step that requires the full run."""
+        path = ROOT / ".github/workflows/release-publish.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(set(jobs), {"publish"})
+        steps = jobs["publish"]["steps"]
+        places = [index for index, step in enumerate(steps) if "develop-full-run.py" in str(step.get("run"))]
+        self.assertEqual(len(places), 1)
+        return jobs["publish"], steps, places[0]
+
+    def test_a_test_publication_requires_the_full_run_before_anything_is_sent(self) -> None:
+        publish, steps, place = self.publication()
+        step = steps[place]
+        self.assertEqual(step["if"], "${{ inputs.channel == 'test' }}")
+        self.assertNotIn("continue-on-error", str(publish))
+        self.assertEqual(publish["permissions"]["actions"], "read")
+        self.assertEqual(step["env"], {"CANDIDATE_SHA": "${{ steps.candidate.outputs.sha }}",
+                                       "GH_TOKEN": "${{ github.token }}"})
+        # The same commit is checked out, and its candidate run must have succeeded.
+        before = steps[:place]
+        checkout = next(item for item in before if "actions/checkout@" in str(item.get("uses")))
+        self.assertEqual(checkout["with"]["ref"], step["env"]["CANDIDATE_SHA"])
+        candidate = next(item for item in before if item.get("id") == "candidate")
+        self.assertIn('test "$(jq -r .conclusion <<<"$metadata")" = "success"', candidate["run"])
+        self.assertIn(".head_sha", candidate["run"])
+        for sent in ("npm publish", "gh release create", "git push", "git tag"):
+            self.assertNotIn(sent, str(before))
+        # No later step runs after a refusal.
+        for item in steps[place + 1:]:
+            self.assertNotRegex(str(item.get("if", "")), r"always\(\)|failure\(\)|cancelled\(\)", item.get("name"))
+
+    def test_the_publish_step_refuses_every_full_run_that_did_not_pass_for_this_commit(self) -> None:
+        _, steps, place = self.publication()
+        program, script, *arguments = shlex.split(steps[place]["run"].replace("$CANDIDATE_SHA", self.sha))
+        self.assertEqual((program, script), ("python3", "scripts/ci/develop-full-run.py"))
+
+        def publishes(*runs: dict, gate: str = "success", answered: bool = True) -> bool:
+            asked = []
+
+            def gh(command, **_):
+                asked.append(command[-1])
+                answer = {"jobs": [job(1, FULL_RUN.GATE, gate)]} if "/jobs?" in command[-1] else {"workflow_runs": runs}
+                return subprocess.CompletedProcess(command, 0 if answered else 1, json.dumps(answer), "no answer")
+
+            with mock.patch.object(FULL_RUN.subprocess, "run", side_effect=gh), \
+                    mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": self.repository}), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = FULL_RUN.main(arguments)
+            self.assertIn(f"head_sha={self.sha}", asked[0])
+            return code == 0
+
+        self.assertTrue(publishes(self.run_record()))
+        for name, change in (("failed", {"conclusion": "failure"}), ("cancelled", {"conclusion": "cancelled"}),
+                             ("timed out", {"conclusion": "timed_out"}),
+                             ("still running", {"status": "in_progress", "conclusion": None}),
+                             ("waiting", {"status": "queued", "conclusion": None}),
+                             ("other commit", {"head_sha": "b" * 40}), ("pull request", {"event": "pull_request"}),
+                             ("other branch", {"head_branch": "main"})):
+            with self.subTest(run=name):
+                self.assertFalse(publishes(self.run_record(**change)))
+        self.assertFalse(publishes(), "a missing run")
+        self.assertFalse(publishes(self.run_record(), self.run_record(id=6, status="in_progress", conclusion=None)))
+        self.assertFalse(publishes(self.run_record(), gate="failure"))
+        self.assertFalse(publishes(self.run_record(), answered=False))
 
 
 def job(identifier, name, conclusion):
@@ -606,7 +709,8 @@ class WorkflowShape(unittest.TestCase):
                                   ("macos", "macos != '[]'"),
                                   ("rust", "rust != '[]'"), ("platform-unit", "unit != '[]'"),
                                   ("copier", "copier == 'true'"), ("platform-smoke", "smoke == 'true'"),
-                                  ("transfer-produce", "transfer == 'true'"), ("quick", "quick == 'true'")):
+                                  ("transfer-produce", "transfer == 'true'"), ("quick", "quick == 'true'"),
+                                  ("monitor", "monitor == 'true'")):
             with self.subTest(job=job_id):
                 self.assertEqual(jobs[job_id]["if"], f"needs.changes.outputs.{condition}")
                 output = condition.split(" ")[0]
@@ -622,9 +726,11 @@ class WorkflowShape(unittest.TestCase):
         quick = self.workflow["jobs"]["quick"]
         self.assertEqual((quick["runs-on"], "strategy" in quick), ("ubuntu-latest", False))
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["compile"], "${{ steps.classify.outputs.compile }}")
-        steps = {step["run"]: step.get("if") for step in quick["steps"] if "run" in step}
+        steps = {step["run"].splitlines()[-1]: step.get("if") for step in quick["steps"] if "run" in step}
         self.assertEqual(steps, {
             "python3 scripts/dev-check.py quick --base HEAD^1": None,
+            "python scripts/test-lanes.py --jobs 4 --modules ${{ needs.changes.outputs.documentation }}":
+                "needs.changes.outputs.documentation != ''",
             "cargo check --workspace --all-targets --all-features --locked": "needs.changes.outputs.compile == 'true'"})
 
     def test_linux_shards_hold_every_module_of_every_lane_exactly_once(self) -> None:
@@ -732,7 +838,7 @@ class WorkflowShape(unittest.TestCase):
 
     def test_gate_accepts_a_job_left_out_and_refuses_a_failed_one(self) -> None:
         names = [name for name in self.workflow["jobs"]["protected-merge-gate"]["env"] if name != "CHANGES"]
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 11)
         self.assertEqual(self.gate(), 0)
         self.assertEqual(self.gate(**dict.fromkeys(names, "false skipped")), 0)
         for name in names:

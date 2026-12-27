@@ -296,9 +296,9 @@ export, import, transfer, scan, graph, vector
     hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root
         <dir>] [--organization <id>] [--project <id>] [--region <region>]
         [--plan free|pro-spend-cap|team|unknown] [--address
-        always|this-place|seven-days] [--key-file yes] [--merge
-        cloud|one-by-one] [--confirm <code>] [--output json] (run it again after
-        each step; the result names the next one)
+        always|this-place|seven-days] [--key-file yes] [--password-changed yes]
+        [--merge cloud|one-by-one] [--confirm <code>] [--output json] (run it
+        again after each step; the result names the next one)
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address
         always|this-place|seven-days] [--allow-mass-delete yes] [--local-only
@@ -847,9 +847,9 @@ Full syntax
     hive knowledge cloud connect --provider neon|mongodb|supabase [--user-root
         <dir>] [--organization <id>] [--project <id>] [--region <region>]
         [--plan free|pro-spend-cap|team|unknown] [--address
-        always|this-place|seven-days] [--key-file yes] [--merge
-        cloud|one-by-one] [--confirm <code>] [--output json] (run it again after
-        each step; the result names the next one)
+        always|this-place|seven-days] [--key-file yes] [--password-changed yes]
+        [--merge cloud|one-by-one] [--confirm <code>] [--output json] (run it
+        again after each step; the result names the next one)
     hive knowledge cloud status [--user-root <dir>] [--output json]
     hive knowledge cloud sync [--user-root <dir>] [--address
         always|this-place|seven-days] [--allow-mass-delete yes] [--local-only

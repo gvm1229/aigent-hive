@@ -4,9 +4,10 @@ use super::{
     expected_codex_plugin_source_path, file_permissions, find_all, host_uninstall_root,
     is_managed_ownership, known_antigravity_plugin_state, open_canonical_user_root,
     owned_path_exists, probe_host_snapshot, probe_supported_host_version, read_installed_manifest,
-    read_optional_regular, remove_regular_if_exists, validate_antigravity_prestate, write_atomic,
-    HostStateSnapshot, InstallError, UserArguments, UserHost, UserMode, UserOwnershipManifest,
-    COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT, MAX_USER_FILE_BYTES, USER_MARKER_END, USER_MARKER_START,
+    read_optional_regular, remove_regular_if_exists, user_edits, validate_antigravity_prestate,
+    write_atomic, HostStateSnapshot, InstallError, UserArguments, UserHost, UserMode,
+    UserOwnershipManifest, COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT, MAX_USER_FILE_BYTES,
+    USER_MARKER_END, USER_MARKER_START,
 };
 use crate::usage::{CommandRunner, QualifiedExecutable, SystemCommandRunner};
 use crate::user_setup::SelectedHost;
@@ -375,6 +376,8 @@ pub(super) fn apply_using(
                     )
                 })?
         };
+        // The host drops its own plugin copy, with every file the user added there.
+        user_edits::saved::save_added(&cap, host)?;
         for (command, after) in steps.iter().skip(start) {
             if probe_host_snapshot(host, &exe, runner)? != observed {
                 return Err(InstallError::Conflict(
