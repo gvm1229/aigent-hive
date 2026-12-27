@@ -1023,6 +1023,44 @@ fn um_10_every_surface_shows_the_advice_and_a_session_start_only_a_change() {
     );
 }
 
+/// OV170-403: a session's own choice wins over the setting for every session, on and off, and a
+/// start that stays quiet is not remembered as said.
+#[test]
+fn the_choice_of_a_session_decides_its_start_advice() {
+    for tool in [
+        SelectedHost::Claude,
+        SelectedHost::Codex,
+        SelectedHost::Antigravity,
+    ] {
+        let root = all_hosts();
+        let stored = ToolReading::new(tool.as_str(), "test", NOW)
+            .with_limit(Limit::FiveHour, 90.0, NOW + 3_600)
+            .with_limit(Limit::Weekly, 90.0, NOW + 86_400);
+        store(root.path(), &stored);
+        let start =
+            |session: Option<&str>| session_start_line(root.path(), tool, session, NOW).is_some();
+        let choose = |session: &str, on: bool| {
+            let change = Switches {
+                advice: Some(on),
+                ..Switches::default()
+            };
+            crate::usage_monitor::reminder::switch_session(root.path(), session, change, NOW)
+                .unwrap();
+        };
+        choose("one", false);
+        assert!(!start(Some("one")), "{tool:?}");
+        assert!(start(Some("two")), "{tool:?}");
+        choose("one", true);
+        assert!(start(Some("one")), "{tool:?}");
+
+        crate::user_setup::set_usage_switches(root.path(), Some(false), None).unwrap();
+        choose("three", true);
+        assert!(start(Some("three")), "{tool:?}");
+        assert!(!start(Some("four")), "{tool:?}");
+        assert!(!start(None), "{tool:?}");
+    }
+}
+
 /// UM-11: whatever the advice is, a direct request and a direct tool call are never blocked.
 #[test]
 fn um_11_no_recommendation_blocks_direct_work() {
