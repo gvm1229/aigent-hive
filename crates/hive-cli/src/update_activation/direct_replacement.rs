@@ -1,4 +1,5 @@
 //! Finish only the exact retired image recorded by the Windows direct installer.
+use super::retired_images::{self, State};
 use super::{
     discover_direct, parse_package_version, sha256_digest, MAX_BINARY_BYTES, MAX_MANIFEST_BYTES,
 };
@@ -14,24 +15,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-const RECORD: &str = "share/aigent-hive/replacement-pending.json";
+pub(super) const RECORD: &str = "share/aigent-hive/replacement-pending.json";
 const RECEIPT: &str = "share/aigent-hive/install-receipt.json";
 const INSTALL_PENDING: &str = "share/aigent-hive/install-receipt.pending.json";
 /// Records set aside because they could not be finished: another prefix's identity, or a
 /// newer install that had to proceed while an older retired image was still locked. Their
 /// retired images are removed later, best effort, and never block an update.
-const RETIRED: &str = "share/aigent-hive/replacement-retired";
+pub(super) const RETIRED: &str = "share/aigent-hive/replacement-retired";
 #[cfg(windows)]
 const LEASE: &str = "share/aigent-hive/replacement-operation.lock";
-const LIMIT: u64 = 32 * 1024;
+pub(super) const LIMIT: u64 = 32 * 1024;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
+pub(super) struct Record {
     schema_version: u8,
     prefix_identity: String,
-    backup_name: String,
-    before_sha256: String,
+    pub(super) backup_name: String,
+    pub(super) before_sha256: String,
     after_sha256: String,
     before_package_version: String,
     after_package_version: String,
@@ -65,8 +66,8 @@ fn prefix_matches(root: &Dir, prefix: &Path, stored: &str) -> bool {
         || legacy_prefix_identity(root).is_some_and(|identity| identity == stored)
 }
 
-/// Move an unfinishable record aside. The retired image it names stays until `sweep_retired`
-/// can remove it; nothing here can fail the update.
+/// Move an unfinishable record aside. The retired image it names stays until
+/// `retired_images::sweep` can remove it; nothing here can fail the update.
 fn retire_record(root: &Dir, bytes: &[u8]) {
     let name = format!("{}.json", &sha256_digest(bytes)["sha256:".len()..][..32]);
     let target = Path::new(RETIRED).join(name);
@@ -75,78 +76,6 @@ fn retire_record(root: &Dir, bytes: &[u8]) {
     {
         let _ = remove(root, Path::new(RECORD), bytes);
     }
-}
-
-/// Best effort: remove retired images whose bytes still match their set-aside record, then the
-/// record. A locked or changed image is kept for a later run. Errors are ignored by design.
-/// Only records at least `min_age` old are touched; the removed paths are returned relative to
-/// the prefix so the Hades cleanup can name every one.
-fn sweep_retired(root: &Dir, min_age: Duration) -> Vec<PathBuf> {
-    use cap_fs_ext::DirExt;
-    let mut removed = Vec::new();
-    let Ok(directory) = root.open_dir_nofollow(RETIRED) else {
-        return removed;
-    };
-    let Ok(entries) = directory.entries() else {
-        return removed;
-    };
-    for entry in entries.flatten() {
-        if !old_enough(&entry, min_age) {
-            continue;
-        }
-        let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| {
-            Path::new(name)
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
-        }) else {
-            continue;
-        };
-        let relative = Path::new(RETIRED).join(name);
-        let Ok(Some(bytes)) = read(root, &relative, LIMIT) else {
-            continue;
-        };
-        let Ok(record) = decode(&bytes) else {
-            continue;
-        };
-        let backup = Path::new("bin").join(&record.backup_name);
-        match read(root, &backup, MAX_BINARY_BYTES) {
-            Ok(None) => {}
-            Ok(Some(image)) if sha256_digest(&image) == record.before_sha256 => {
-                if remove(root, &backup, &image).is_err() {
-                    continue;
-                }
-                removed.push(backup);
-            }
-            _ => continue,
-        }
-        if remove(root, &relative, &bytes).is_ok() {
-            removed.push(relative);
-        }
-    }
-    removed
-}
-
-/// Whether a retired record was set aside at least `min_age` ago. The age only gates the sweep;
-/// it is never part of a fingerprint.
-fn old_enough(entry: &cap_std::fs::DirEntry, min_age: Duration) -> bool {
-    min_age.is_zero()
-        || entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .is_ok_and(|modified| {
-                modified
-                    .into_std()
-                    .elapsed()
-                    .is_ok_and(|age| age >= min_age)
-            })
-}
-
-/// Hades automatic cleanup: sweep retired images under `prefix` whose records are at least
-/// `min_age` old. Returns the removed paths relative to the prefix.
-pub(crate) fn sweep_retired_at(prefix: &Path, min_age: Duration) -> Vec<PathBuf> {
-    crate::user_install::open_user_root_for_setup(prefix)
-        .map_or_else(|_| Vec::new(), |root| sweep_retired(&root, min_age))
 }
 
 pub(crate) fn run_scope(arguments: &[String]) -> ExitCode {
@@ -191,7 +120,7 @@ fn lease(root: &Dir) -> Result<cap_std::fs::File, String> {
         .map_err(|_| "replacement cleanup is busy or its lease conflicts; preserved".into())
 }
 
-fn read(root: &Dir, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn read(root: &Dir, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     crate::user_install::read_user_setup_file(root, path, limit)
 }
 
@@ -199,7 +128,7 @@ fn remove(root: &Dir, path: &Path, bytes: &[u8]) -> Result<(), String> {
     crate::user_install::replace_user_setup_file(root, path, Some(bytes), None)
 }
 
-fn decode(bytes: &[u8]) -> Result<Record, String> {
+pub(super) fn decode(bytes: &[u8]) -> Result<Record, String> {
     let record: Record = serde_json::from_slice(bytes).map_err(|_| "invalid replacement record")?;
     let nonce = record
         .backup_name
@@ -315,7 +244,7 @@ impl Pending {
     }
 }
 
-fn peek(root: &Dir, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn peek(root: &Dir, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     if let Some(bytes) = read(root, path, limit)? {
         return Ok(Some(bytes));
     }
@@ -405,7 +334,12 @@ fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>
         .ok_or("replacement prefix missing")?
         .to_path_buf();
     let root = crate::user_install::open_user_root_for_setup(&prefix)?;
-    report_swept(&sweep_retired(&root, Duration::ZERO));
+    let removed: Vec<PathBuf> = retired_images::sweep(&root, true)
+        .into_iter()
+        .filter(|item| item.state == State::Removed)
+        .map(|item| item.path)
+        .collect();
+    report_swept(&removed);
     if peek(&root, Path::new(RECORD), LIMIT)?.is_none() {
         return Ok(None);
     }
@@ -447,12 +381,8 @@ fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>
     }
     let record = decode(&bytes)?;
     let backup = Path::new("bin").join(&record.backup_name);
-    recover_claim(&root, &backup, MAX_BINARY_BYTES, |bytes, staged| {
-        if staged || sha256_digest(bytes) != record.before_sha256 {
-            return Err("retained replacement backup differs".into());
-        }
-        Ok(())
-    })?;
+    // The file recovery reads 16 MiB at most, and a program is larger.
+    retired_images::finish_interrupted_removal(&root, &backup, &record.before_sha256)?;
     recover_claim(
         &root,
         Path::new(RECEIPT),
@@ -1080,5 +1010,178 @@ mod tests {
             b"foreign content"
         );
         assert_eq!(fs::read(temp.path().join(RECORD)).unwrap(), before);
+    }
+
+    /// The set-aside record of `fixture` and its image, as an update leaves them.
+    fn retired_fixture() -> (tempfile::TempDir, PathBuf, Record, PathBuf) {
+        let (temp, executable, record) = fixture();
+        let retired = temp.path().join(RETIRED).join("a.json");
+        fs::create_dir_all(retired.parent().unwrap()).unwrap();
+        fs::rename(temp.path().join(RECORD), &retired).unwrap();
+        (temp, executable, record, retired)
+    }
+
+    fn claim_of(temp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let folder = crate::user_install::claim_name(&Path::new("bin").join(name));
+        let folder = temp.path().join("bin").join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder.join("claimed.bin")
+    }
+
+    /// OV170-393: a program that runs can be renamed but not deleted. The image stays under its
+    /// name with its record, `hive storage` lists it, and a later command removes both.
+    #[cfg(windows)]
+    #[test]
+    fn a_running_retired_image_keeps_its_record_until_a_later_command_removes_both() {
+        use std::os::windows::process::CommandExt;
+        let (temp, executable, mut record, retired) = retired_fixture();
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        fs::copy(system.join("PING.EXE"), &backup).unwrap();
+        record.before_sha256 = sha256_digest(&fs::read(&backup).unwrap());
+        fs::write(&retired, serde_json::to_vec(&record).unwrap()).unwrap();
+        let mut running = Command::new(&backup)
+            .args(["-n", "120", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .unwrap();
+        let roots = crate::cleanup::Roots {
+            hive: Vec::new(),
+            prefix: Some(temp.path().to_path_buf()),
+            temp: None,
+        };
+        let now = std::time::SystemTime::now();
+        let mut listed = Vec::new();
+        for _ in 0..2 {
+            assert!(load(&executable, None).unwrap().is_none());
+            crate::cleanup::run(&roots, now, true, 100);
+            listed.push(crate::cleanup::run(&roots, now, false, 100));
+        }
+        let kept = (backup.exists(), retired.exists());
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert_eq!(kept, (true, true));
+        for report in listed {
+            assert_eq!(report.pending.len(), 1, "{:?}", report.pending);
+            assert!(report.pending[0]["path"]
+                .as_str()
+                .unwrap()
+                .ends_with(&record.backup_name));
+            assert!(report.pending[0]["bytes"].as_u64().unwrap() > 1000);
+            assert!(report.candidates.is_empty(), "{:?}", report.candidates);
+        }
+        // Windows lets go of an ended program a moment later.
+        for _ in 0..50 {
+            crate::cleanup::run(&roots, now, true, 100);
+            if !backup.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!backup.exists() && !retired.exists());
+        assert_eq!(fs::read(&executable).unwrap(), b"new image");
+    }
+
+    /// OV170-393: what 0.17.0-test.15 to test.37 left: the image under a claim name, with its
+    /// record (right after such an update) or without one (after the next cleanup).
+    #[test]
+    fn images_that_earlier_versions_renamed_are_found_and_removed() {
+        for with_record in [true, false] {
+            let (temp, executable, record, retired) = retired_fixture();
+            let claimed = claim_of(&temp, &record.backup_name);
+            fs::rename(temp.path().join("bin").join(&record.backup_name), &claimed).unwrap();
+            if !with_record {
+                fs::remove_file(&retired).unwrap();
+            }
+            let shown = retired_images::sweep_at(temp.path(), false);
+            assert!(shown.iter().any(|item| item.path.ends_with("claimed.bin")
+                && item.bytes == 9
+                && item.state == State::Removable));
+            assert!(claimed.exists(), "a preview changes nothing");
+            assert!(load(&executable, None).unwrap().is_none());
+            assert!(!claimed.parent().unwrap().exists(), "{with_record}");
+            assert!(!retired.exists());
+            assert_eq!(fs::read(&executable).unwrap(), b"new image");
+            assert!(temp.path().join("bin/neighbor.txt").exists());
+        }
+    }
+
+    /// Only the exact name with nothing but the image inside is Hive's leftover.
+    #[test]
+    fn anything_else_beside_the_program_stays() {
+        let (temp, executable, record, retired) = retired_fixture();
+        let bin = temp.path().join("bin");
+        // The record says what the image was; these bytes are something else.
+        let changed = claim_of(&temp, &record.backup_name);
+        fs::write(&changed, b"not the old image").unwrap();
+        let shared = claim_of(&temp, "one");
+        fs::write(&shared, b"image").unwrap();
+        let mine = shared.with_file_name("mine.txt");
+        fs::write(&mine, b"mine").unwrap();
+        let mut kept = vec![changed, shared, mine];
+        for name in [
+            ".hive-user-claim-notes".to_owned(),
+            format!(".hive-user-claim-{}", "A".repeat(64)),
+            format!(".hive-user-claim-{}x", "a".repeat(64)),
+        ] {
+            fs::create_dir_all(bin.join(&name)).unwrap();
+            kept.push(bin.join(name).join("claimed.bin"));
+            fs::write(kept.last().unwrap(), b"user").unwrap();
+        }
+        // A link with Hive's exact name leads to a folder of the user.
+        let outside = crate::test_tempdir();
+        fs::write(outside.path().join("claimed.bin"), b"user").unwrap();
+        let link = claim_of(&temp, "two").parent().unwrap().to_path_buf();
+        fs::remove_dir(&link).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        #[cfg(windows)]
+        assert!(Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&link, &outside.path().to_path_buf()])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap()
+            .success());
+        kept.push(outside.path().join("claimed.bin"));
+        assert!(load(&executable, None).unwrap().is_none());
+        for path in &kept {
+            assert!(path.exists(), "{}", path.display());
+        }
+        assert!(fs::symlink_metadata(&link).is_ok());
+        assert!(retired.exists(), "its image is not gone");
+        let waiting = retired_images::sweep_at(temp.path(), true);
+        assert_eq!(waiting.len(), 3, "{waiting:?}");
+        assert!(waiting
+            .iter()
+            .all(|item| matches!(item.state, State::Kept(_))));
+    }
+
+    /// OV170-393: the image of a replacement that `hive update` still finishes belongs to that
+    /// update, also while it is renamed. Any size of it is finished there.
+    #[test]
+    fn the_image_of_an_unfinished_replacement_is_left_to_the_update() {
+        let (temp, executable, mut record) = fixture();
+        let image = vec![7_u8; 17 * 1024 * 1024];
+        record.before_sha256 = sha256_digest(&image);
+        fs::write(
+            temp.path().join(RECORD),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(temp.path().join("bin").join(&record.backup_name)).unwrap();
+        let claimed = claim_of(&temp, &record.backup_name);
+        fs::write(&claimed, &image).unwrap();
+        let items = retired_images::sweep_at(temp.path(), true);
+        assert!(matches!(items[..], [ref item] if matches!(item.state, State::Kept(_))));
+        assert!(claimed.exists());
+        let finished = finish_loaded(load(&executable, None).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(finished["state"], "complete");
+        assert!(!claimed.parent().unwrap().exists());
+        assert!(!temp.path().join(RECORD).exists());
     }
 }

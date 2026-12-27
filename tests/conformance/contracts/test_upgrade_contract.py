@@ -307,6 +307,75 @@ class InstallerPendingReplacement(unittest.TestCase):
             self.assertEqual([path.read_bytes() for path in retired], [record])
 
 
+INSTALLER_FILES = r"""
+$ErrorActionPreference = 'Stop'
+$errors = $null
+$tokens = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($env:HIVE_INSTALLER_PATH, [ref]$tokens, [ref]$errors)
+if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+foreach ($name in @("Copy-StagedProgram", "Move-InstallFile")) {
+    $function = $ast.Find({ param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+    if ($null -eq $function) { throw "installer function missing: $name" }
+    Invoke-Expression $function.Extent.Text
+}
+Copy-StagedProgram -Source $env:HIVE_NEW -Destination $env:HIVE_STAGED
+$written = (Get-Item -LiteralPath $env:HIVE_STAGED -Force).LastWriteTimeUtc
+if (([DateTime]::UtcNow - $written).TotalMinutes -gt 10) { throw "staged program dated $written" }
+# Another Hive command cleans the replaced program up at the same moment.
+function Remove-Item {
+    param([string]$LiteralPath, [switch]$Force)
+    [IO.File]::Delete($LiteralPath)
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Force
+}
+Move-InstallFile -Source $env:HIVE_STAGED -Destination $env:HIVE_PROGRAM -Replace $true
+"""
+
+
+class InstallerStagedProgram(unittest.TestCase):
+    """OV170-393: npm dates every packaged file 1985. The cleanup of installed Hive versions takes a
+    staged program with that date for an abandoned one, so both installers date it now."""
+
+    PACKAGED = 499162500
+
+    def test_the_windows_installer_dates_the_staged_program_now(self) -> None:
+        shell = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or shutil.which("pwsh")
+        if shell is None:
+            self.skipTest("PowerShell is not available on this host")
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            new, program = folder / "new.exe", folder / "hive.exe"
+            new.write_bytes(b"new program")
+            os.utime(new, (self.PACKAGED, self.PACKAGED))
+            program.write_bytes(b"old program")
+            process = subprocess.run(
+                [shell, "-NoProfile", "-NonInteractive", "-Command", INSTALLER_FILES],
+                env={**os.environ, "HIVE_INSTALLER_PATH": str(ROOT / "scripts/install.ps1"), "HIVE_NEW": str(new),
+                     "HIVE_STAGED": str(folder / ".hive-install-1"), "HIVE_PROGRAM": str(program)},
+                check=False, capture_output=True, text=True)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual({path.name: path.read_bytes() for path in folder.iterdir()},
+                             {"new.exe": b"new program", "hive.exe": b"new program"})
+
+    def test_the_shell_installer_dates_the_program_now(self) -> None:
+        shell = shutil.which("sh")
+        if shell is None or shutil.which("tar") is None:
+            self.skipTest("a POSIX shell with tar is not available on this host")
+        installer = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        extract = [line for line in installer.splitlines() if line.startswith("tar -x")]
+        self.assertEqual(len(extract), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            with tarfile.open(folder / "hive.tgz", "w:gz") as package:
+                for name in ("package/bin/hive", "package/LICENSE"):
+                    entry = tarfile.TarInfo(name)
+                    entry.mtime = self.PACKAGED
+                    package.addfile(entry)
+            subprocess.run([shell, "-c", extract[0]], cwd=folder, check=True, capture_output=True,
+                           env={**os.environ, "work": ".", "archive": "hive.tgz"})
+            self.assertLess(time.time() - (folder / "package/bin/hive").stat().st_mtime, 600)
+
+
 class EscapeCommandsOnDamagedState(Phase1CliTestCase):
     def progress(self, action: str) -> tuple[list[str], subprocess.CompletedProcess[str], dict]:
         command = [
@@ -1904,6 +1973,98 @@ class OverlappingProgramUpdates(HistoricalHandoffRuns):
             subprocess.run([self.npm, "install", "--prefix", str(cache.parent), f"aigent-hive@{self.NEW}"],
                            env=self.variables, cwd=self.work_root, check=True, capture_output=True)
         return next(cache.rglob(f"@aigent-hive/*/bin/{self.hive_binary.name}"))
+
+
+DIRECT_INSTALLER = r"""param([string]$Version = "@PRODUCT@",[string]$PackageVersion = "@PACKAGE@",[string]$Prefix,[switch]$DeferLockedBackup)
+$ErrorActionPreference = 'Stop'
+$errors = $null
+$tokens = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile("@INSTALLER@", [ref]$tokens, [ref]$errors)
+if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+foreach ($function in $ast.FindAll({ param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Invoke-Expression $function.Extent.Text }
+# Both programs are the source build, which knows only its own package version.
+function Test-HiveBinaryVersion { param($Path, $ExpectedVersion, $ExpectedPackageVersion) return $true }
+Publish-DirectInstall -Binary "@NEW@" -Prefix $Prefix -Version $Version -PackageVersion $PackageVersion `
+    -DeferLockedBackup:$DeferLockedBackup
+"""
+
+
+@unittest.skipUnless(os.name == "nt", "a source build takes a prepared direct installer only on Windows")
+class DirectUpdateWhileCommandsRun(HistoricalHandoffRuns):
+    """OV170-393: other Hive commands run all the time while a direct install updates itself. Their
+    cleanup leaves the staged program alone, and the old program is gone once nothing runs it."""
+
+    test_every_historical_handoff_form_runs_to_its_expected_result = None
+    start, finish = OverlappingProgramUpdates.start, OverlappingProgramUpdates.finish
+    OLD, NEW = OverlappingProgramUpdates.OLD, OverlappingProgramUpdates.NEW
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.outputs: dict[int, tuple] = {}
+        if b"HIVE_TEST_UPDATE_FIXTURE" not in self.hive_binary.read_bytes():
+            self.skipTest("only a source build of Hive reads its registry from a folder")
+        (ROOT / "tests/work").mkdir(exist_ok=True)
+        folder = tempfile.TemporaryDirectory(prefix="direct-", dir=ROOT / "tests/work", ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.work_root = Path(folder.name).resolve()
+        (self.work_root / "fixture-only").write_text("0.14.0-direct-fixture", encoding="utf-8")
+        self.home = self.installed_root("home")
+        self.bin, self.share = self.work_root / "prefix/bin", self.work_root / "prefix/share/aigent-hive"
+        self.bin.mkdir(parents=True)
+        self.share.mkdir(parents=True)
+        self.program = self.bin / "hive.exe"
+        shutil.copyfile(self.hive_binary, self.program)
+        product = self.NEW.split("-")[0]
+        (self.share / "install-receipt.json").write_text(json.dumps({
+            "schema_version": 1, "owner": "direct", "product": "aigent-hive", "version": product,
+            "package_version": self.OLD,
+            "artifact_sha256": "sha256:" + hashlib.sha256(self.program.read_bytes()).hexdigest()}), encoding="utf-8")
+        new = self.work_root / "new.exe"
+        new.write_bytes(self.program.read_bytes() + b"new")
+        os.utime(new, (InstallerStagedProgram.PACKAGED,) * 2)
+        self.new_digest = hashlib.sha256(new.read_bytes()).hexdigest()
+        (self.work_root / "registry.json").write_text(json.dumps({
+            "dist-tags": {"latest": "0.1.0", "test": self.NEW},
+            "versions": {"0.1.0": {"aigentHive": {"productVersion": "0.1.0"}},
+                         self.NEW: {"aigentHive": {"productVersion": product}}}}), encoding="utf-8")
+        installer = DIRECT_INSTALLER
+        for name, value in {"PRODUCT": product, "PACKAGE": self.NEW, "NEW": new,
+                            "INSTALLER": ROOT / "scripts/install.ps1"}.items():
+            installer = installer.replace(f"@{name}@", str(value))
+        (self.work_root / "installer.ps1").write_text(installer, encoding="utf-8")
+        self.variables = {**self.environment(self.home), "HIVE_TEST_UPDATE_FIXTURE": str(self.work_root)}
+
+    def ordinary_command(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [str(self.program), "knowledge", "subjects", "list", "--user-root", str(self.home), "--output", "json"],
+            env=self.variables, cwd=self.work_root, check=False, capture_output=True, stdin=subprocess.DEVNULL)
+
+    def test_the_update_succeeds_and_leaves_only_the_new_program(self) -> None:
+        update = self.start(self.program)
+
+        def keep_running() -> int:
+            ran = 0
+            while update.poll() is None:
+                # The program is missing for a moment while it is replaced.
+                with contextlib.suppress(OSError):
+                    ran += self.ordinary_command().returncode == 0
+            return ran
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            commands = [pool.submit(keep_running) for _ in range(4)]
+            self.assertGreater(sum(command.result() for command in commands), 0)
+        result = self.finish([update])[0]
+        self.assertEqual(result["data"]["steps"]["core"], "verified", result)
+        self.assertEqual(hashlib.sha256(self.program.read_bytes()).hexdigest(), self.new_digest)
+        # Windows lets go of an ended program a moment later.
+        deadline = time.monotonic() + 30
+        while (left := sorted(path.name for path in self.bin.iterdir())) != ["hive.exe"]:
+            self.assertLess(time.monotonic(), deadline, left)
+            time.sleep(0.5)
+            self.assertEqual(self.ordinary_command().returncode, 0)
+        self.assertEqual(list(self.share.glob("replacement-retired/*")), [])
+        self.assertFalse((self.share / "replacement-pending.json").exists())
 
 
 class NpmLauncherDuringAnUpdate(Phase1CliTestCase):

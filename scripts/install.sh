@@ -350,7 +350,9 @@ if ! tar -tvzf "$work/$archive" | awk 'substr($1, 1, 1) != "-" { exit 1 }'; then
   echo "release archive contains a nonregular entry" >&2
   exit 5
 fi
-tar -xzf "$work/$archive" -C "$work" package/bin/hive package/LICENSE
+# -m: the program is dated now. npm dates every packaged file 1985, `mv` keeps that date, and the
+# cleanup of installed Hive versions would take the staged program for an abandoned one (OV170-393).
+tar -xzmf "$work/$archive" -C "$work" package/bin/hive package/LICENSE
 binary="$work/package/bin/hive"
 if [ "$operating_system" = Darwin ] && [ -n "$authorized_team_id" ]; then
   codesign --verify --strict --verbose=2 "$binary"
