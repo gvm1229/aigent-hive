@@ -1187,6 +1187,18 @@ fn startup_checks(
     Ok(Some((initial, identity)))
 }
 
+/// Look for the bot token once at the start, so `status` names a missing one before a notice is
+/// lost. On its own thread: a slow login shell never delays the heartbeat.
+fn check_discord_token(user_root: &Path) {
+    let wanted = crate::usage_tools::load_config(user_root)
+        .is_some_and(|config| config.usage_monitor.discord.enabled);
+    if wanted {
+        thread::spawn(|| {
+            let _ = crate::discord::token::look_and_note();
+        });
+    }
+}
+
 fn controller_run(root: &PinnedTarget) -> Result<Value, AdapterError> {
     if usage_policy_disabled(root)? {
         return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
@@ -1216,6 +1228,9 @@ fn controller_run(root: &PinnedTarget) -> Result<Value, AdapterError> {
         Ok(())
     })?;
     let active = initial["app_count"].as_u64().is_none_or(|count| count > 0);
+    // launchd and systemd read no shell profile, where the bot token usually stands (OV170-418).
+    crate::discord::token::act_as_background_monitor();
+    check_discord_token(root.requested_path());
     // Claude Code and Antigravity: the last values they handed over (OV170-251).
     let _stored = stored::watch(root.requested_path());
     // The first reading of this process only re-baselines (OV170-053 follow-up).
@@ -1373,6 +1388,7 @@ fn controller_loop(
                 s.heartbeat = now();
                 s.heartbeat_uptime_ms = sensor::uptime_ms();
                 s.app_alive = active;
+                s.note_token_lookup(crate::discord::token::latest(), now());
                 let _ = s.observation_gap_monotonic(active, now(), sensor::uptime_ms());
                 Ok(())
             });

@@ -189,6 +189,11 @@ fn monitor_details(data: &Value, language: InterfaceLanguage, out: &mut String) 
     let _ = write!(out, "\n{running}: {}", yes_no(&data["controller_alive"]));
     let _ = write!(out, "\n{verified}: {}", yes_no(&data["monitoring_verified"]));
     let _ = write!(out, "\n{reading}: {health}");
+    // Only a running monitor knows whether it can find the token (OV170-418).
+    if let Some(token) = data["state"]["discord_token"]["result"].as_str().filter(|_| data["controller_alive"] == true) {
+        let label = label_for(ko, "모니터가 쓰는 Discord 봇 토큰", "Discord bot token for the monitor");
+        let _ = write!(out, "\n{label}: {}", crate::discord::token::describe(token, ko));
+    }
 }
 
 fn effective_settings(settings: &Value, language: InterfaceLanguage, out: &mut String) {

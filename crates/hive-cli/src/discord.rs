@@ -1,7 +1,8 @@
 //! Optional, outbound-only Discord notification for usage and other notices.
 //!
 //! Hive uses one Discord bot for every Discord purpose and no webhook. The bot token is read
-//! from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable at the moment of a call and is
+//! from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable at the moment of a call (the
+//! background monitor also asks the login shell for it, see `token`) and is
 //! never persisted, emitted, logged or added to a diagnostic report. The saved settings hold only
 //! plain channel IDs (OV170-060): one default channel and, for each message category the user
 //! split out, its own channel. Hive imposes no layout. Channel IDs are not secrets. Interactive
@@ -12,6 +13,7 @@ pub(crate) mod bot;
 pub(crate) mod channels;
 pub(crate) mod dashboard;
 pub(crate) mod register;
+pub(crate) mod token;
 
 use super::{emit_action_result, ActionResult};
 pub(crate) use crate::user_setup::DiscordCategory;
@@ -1064,7 +1066,7 @@ pub(crate) fn notify_held_run(
         enabled,
         channel_id,
         &payload_for(held, false),
-        |name| env::var(name).ok(),
+        token::resolve,
         https_transport,
     )
 }
@@ -1083,7 +1085,7 @@ pub(crate) fn notify_content(
         enabled,
         channel_id,
         content,
-        |name| env::var(name).ok(),
+        token::resolve,
         https_transport,
     )
 }
