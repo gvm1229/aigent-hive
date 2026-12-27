@@ -1333,5 +1333,7 @@ mod computers_tests;
 mod guide_tests;
 #[path = "real_service_tests.rs"]
 mod real_service_tests;
+#[path = "same_project_tests.rs"]
+mod same_project_tests;
 #[path = "upgrade_tests.rs"]
 mod upgrade_tests;

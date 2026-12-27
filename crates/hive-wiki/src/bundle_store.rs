@@ -19,6 +19,7 @@ use crate::portable::{
     encode_bundle, BundleEntryInput, BundleLimits, BundleRequest, BundleScope,
     BundleSourceIdentity, BundleSourceKind, PortableEntryClassification, ValidatedBundlePlan,
 };
+use crate::project_link;
 use crate::rag::{
     build_rag_index, parse_claim_markdown, render_claim_markdown, GenerationManifest,
     RagVisibility, MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
@@ -1455,7 +1456,7 @@ fn portable_registry_from_records(
         let mut aliases = record
             .aliases
             .iter()
-            .filter(|alias| !is_absolute_like(alias))
+            .filter(|alias| !is_absolute_like(alias) && project_link::may_travel(alias))
             .cloned()
             .collect::<Vec<_>>();
         aliases.sort_by(|left, right| {

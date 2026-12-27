@@ -1088,11 +1088,14 @@ fn reconcile_project_registry(
 
     let root = hive_wiki::shared::canonical_root(target)
         .map_err(|error| RenderError::Verification(error.to_string()))?;
-    let root_text = root.to_str().ok_or_else(|| {
-        RenderError::Unsupported("registered project root is not valid UTF-8".to_owned())
-    })?;
-    let digest = sha256_digest(root_text.as_bytes());
-    let project_id = format!("project-{}", &digest["sha256:".len()..][..24]);
+    if root.to_str().is_none() {
+        return Err(RenderError::Unsupported(
+            "registered project root is not valid UTF-8".to_owned(),
+        ));
+    }
+    // A project that shares its knowledge with another computer keeps the shared ID.
+    let project_id = hive_wiki::project_link::project_id_for(user_root, &root)
+        .map_err(|error| RenderError::Verification(error.to_string()))?;
     let language = match preferences.wiki_language.as_str() {
         "en" => KnowledgeLanguage::En,
         "ko" => KnowledgeLanguage::Ko,
