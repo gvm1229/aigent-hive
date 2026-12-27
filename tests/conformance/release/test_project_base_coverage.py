@@ -39,8 +39,11 @@ class ProjectBaseCoverageContract(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
         jobs = workflow["jobs"]
         for platform in ("unix", "windows"):
-            self.assertEqual(jobs[platform]["needs"], "predecessor-recovery")
+            # The builds run beside the recovery check; the package that ends the run waits for both.
+            self.assertEqual(jobs[platform]["needs"], "test-release-gate")
+            self.assertIn(platform, jobs["npm-umbrella"]["needs"])
             self.assertIn("scripts/qualify-project-predecessors.py", str(jobs[platform]["steps"]))
+        self.assertIn("predecessor-recovery", jobs["npm-umbrella"]["needs"])
         self.assertIn("--failure-tests", str(jobs["predecessor-recovery"]["steps"]))
         public = (ROOT / ".github/workflows/public-test-acceptance.yml").read_text(encoding="utf-8")
         self.assertIn("test_public_all_stable_predecessors_preserve_and_upgrade", public)

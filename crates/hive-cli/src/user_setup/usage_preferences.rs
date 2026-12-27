@@ -65,8 +65,7 @@ impl Default for WrapUpReminder {
             slow_down_remaining_percent: 20,
             // Not 0: with paid usage off the app no longer answers there.
             wrap_up_remaining_percent: 3,
-            // The other apps join after their real check.
-            apps: vec![SelectedHost::Claude],
+            apps: crate::usage_tools::TOOLS.to_vec(),
         }
     }
 }
@@ -476,7 +475,7 @@ mod tests {
         assert_eq!(reminder.slow_down_remaining_percent, 30);
         assert_eq!(reminder.wrap_up_remaining_percent, 3);
         assert!(reminder.early_enabled && reminder.paid_enabled);
-        assert_eq!(reminder.apps, [SelectedHost::Claude]);
+        assert_eq!(reminder.apps, crate::usage_tools::TOOLS);
         for refused in [
             json!({"wrap_up_remaining_percent": 0}),
             json!({"slow_down_remaining_percent": 100}),

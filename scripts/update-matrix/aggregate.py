@@ -9,6 +9,9 @@ Byte gate: every receipt must name the same candidate package version and npm in
 when an expected integrity is given (or required for the stable gate), it must equal the
 release receipt's tarball integrity. A moved `test` tag therefore cannot let a matrix of other
 bytes pass.
+
+Place gate: a receipt of a local virtual machine fails here. Only joined.py, which checks that
+GitHub never started that cell, may allow it.
 """
 
 from __future__ import annotations
@@ -102,11 +105,17 @@ def integrity_gate(receipts: list[dict], expected: str | None, *, require_expect
 
 
 def judge(planned: list[dict], receipts: list[dict], expected: str | None = None,
-          require_expected: bool = False) -> dict:
-    """Verdict, counts, table rows and failure lines for every planned job."""
+          require_expected: bool = False, local: frozenset = frozenset()) -> dict:
+    """Verdict, counts, table rows and failure lines for every planned job.
+
+    `local` names the (os, version) jobs that joined.py allows from a local virtual machine."""
     by_job = {(r["os"], r["version"]): r for r in receipts}
     counts: Counter[str] = Counter()
     rows, failures = [], []
+    for receipt in receipts:
+        kind = (receipt.get("place") or {}).get("kind", "github-hosted")
+        if kind != "github-hosted" and (receipt["os"], receipt["version"]) not in local:
+            failures.append(f"- {receipt['os']} {receipt['version']}: {kind} 영수증. 합친 판정(joined.py)에서만 허용")
     for job in planned:
         receipt = by_job.get((job["os"], job["version"]))
         if receipt is None:
@@ -121,7 +130,7 @@ def judge(planned: list[dict], receipts: list[dict], expected: str | None = None
             failures.append(f"- {job['os']} {job['version']}: 실행 {len(receipt['runs'])}개, 계획 {job['runs']}개")
         cells = ", ".join(f"{status} {count}" for status, count in sorted(statuses.items())) or "실행 없음"
         rows.append(f"| {job['os']} | {job['version']} | {job['bundle']} | {cells} | {receipt['verdict']} "
-                    f"| {receipt.get('run_attempt') or '-'} |")
+                    f"| {'로컬 VM' if (job['os'], job['version']) in local else receipt.get('run_attempt') or '-'} |")
         for run in receipt["runs"]:
             if run["status"] not in PASSING:
                 detail = run.get("reason") or "; ".join(run.get("violations", []))
@@ -133,8 +142,9 @@ def judge(planned: list[dict], receipts: list[dict], expected: str | None = None
 
 
 def summarize(planned: list[dict], receipts: list[dict], expected: str | None = None,
-              require_expected: bool = False, origin: dict | None = None) -> tuple[bool, str]:
-    result = judge(planned, receipts, expected, require_expected)
+              require_expected: bool = False, origin: dict | None = None,
+              local: frozenset = frozenset()) -> tuple[bool, str]:
+    result = judge(planned, receipts, expected, require_expected, local)
     passed, candidate, failures = result["passed"], result["candidate"], result["failures"]
     lines = ["## 갱신 행렬 결과", "",
              f"- 판정: {'통과' if passed else '실패'}",

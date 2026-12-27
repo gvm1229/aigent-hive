@@ -349,7 +349,7 @@ fn a_worker_note_reaches_the_commanding_session_from_another_worktree() {
         "--target",
         worker.to_str().unwrap(),
         "--task",
-        "OV1-2",
+        "OV170-232-uninstall-check",
         "--pull-request",
         "550",
         "--next",
@@ -382,7 +382,7 @@ fn a_worker_note_reaches_the_commanding_session_from_another_worktree() {
     let entries = list["data"]["handoffs"].as_array().unwrap();
     assert_eq!(entries.len(), 1, "{list}");
     assert_eq!(entries[0]["branch"], "feature/x");
-    assert_eq!(entries[0]["note"]["task"], "OV1-2");
+    assert_eq!(entries[0]["note"]["task"], "OV170-232-uninstall-check");
     assert_eq!(entries[0]["note"]["pull_request"], 550);
     assert_eq!(entries[0]["note"]["next"], "merge after review");
     assert_eq!(entries[0]["commits"][0]["subject"], "feat: worker result");

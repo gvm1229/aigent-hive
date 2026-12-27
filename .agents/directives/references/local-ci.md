@@ -13,6 +13,11 @@
   once; it covers every change up to that commit, and only it proves Apple silicon. Post its result table on the open `local-mac`
   check issue, then do the other `local-mac` issues. On a failure find the change that caused it and
   open its fix; keep the check open.
+- A macOS cell of the update matrix that GitHub never started for lack of a runner may run in a
+  disposable Tart virtual machine on that Mac (maintainer, 2026-12-28), only through
+  `scripts/update-matrix/local_vm.py` and in the same maintainer-opened session. The guard, the
+  comparison before first use and the joined verdict:
+  [update matrix](../../../docs/architecture/update-matrix.md#11-로컬-macos-가상-머신ov170-442).
 - Checks that alter an installation refuse a personal computer. `macos-hosted-checks.yml` runs them
   on GitHub before a stable release; no merge waits for it.
 - GitHub builds the Apple silicon package on an Intel Mac, which cannot run it. For each candidate

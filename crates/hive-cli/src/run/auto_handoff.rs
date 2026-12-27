@@ -885,7 +885,52 @@ fn clean(text: &str, limit: usize) -> String {
 
 /// No likely secret and no absolute path.
 fn publishable(text: &str) -> bool {
-    hive_wiki::check_no_likely_credentials(text.as_bytes()).is_ok() && !holds_absolute_path(text)
+    hive_wiki::check_no_likely_credentials(without_task_numbers(text).as_bytes()).is_ok()
+        && !holds_absolute_path(text)
+}
+
+/// The text with `x` for each digit of a task name such as `OV170-232-uninstall-check`. The
+/// secret check takes a long word that mixes letters and digits for a random key. Every other
+/// character stays, so key prefixes and `password:` are still found (OV170-398).
+fn without_task_numbers(text: &str) -> String {
+    text.split_inclusive(|character: char| {
+        character.is_whitespace() || "\"'`,;()[]:".contains(character)
+    })
+    .map(|part| {
+        let word = part.trim_end_matches(|character: char| !character.is_ascii_alphanumeric());
+        if is_task_name(word) {
+            part.replace(|character: char| character.is_ascii_digit(), "x")
+        } else {
+            part.to_owned()
+        }
+    })
+    .collect()
+}
+
+/// An ID such as `OV170-232`, then lowercase words, of which one may end in up to three digits.
+fn is_task_name(word: &str) -> bool {
+    let digits = |text: &str, most: usize| {
+        text.len() <= most && text.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let mut parts = word.split('-');
+    let (Some(area), Some(number)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let letters = area.trim_end_matches(|character: char| character.is_ascii_digit());
+    let mut numbered = 0;
+    (2..=10).contains(&letters.len())
+        && letters.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && digits(&area[letters.len()..], 4)
+        && !number.is_empty()
+        && digits(number, 5)
+        && parts.all(|part| {
+            let name = part.trim_end_matches(|character: char| character.is_ascii_digit());
+            numbered += usize::from(name.len() < part.len());
+            !part.is_empty()
+                && name.bytes().all(|byte| byte.is_ascii_lowercase())
+                && digits(&part[name.len()..], 3)
+        })
+        && numbered <= 1
 }
 
 fn holds_absolute_path(text: &str) -> bool {

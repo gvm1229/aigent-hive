@@ -302,7 +302,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "**A serious blocker: ask now.** Only a blocker that stops all later work counts.",
             # OV170-327: self-check before a question, and one approval covers its repeats.
             "**Check yourself right before every question.**",
-            "The question tool halts the whole session until the user answers, so mid-stage call it for nothing else.",
+            "The question tool halts the whole session until the user answers, so mid-stage call it only for this and the request check above.",
             "it is a decision, not a question: decide and log it",
             "never makes money, security, irreversible steps or product direction yours to decide",
             "**An approval covers its repeats:**",
@@ -932,19 +932,27 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn("Never end with steps for the user to run that you could run", text, path)
             self.assertIn("do the step yourself once approved; never leave it in a plan or notes unasked.", text, path)
             self.assertNotIn("list them at the end instead of doing them", text, path)
+            # OV170-427: a refused step is never handed over; OV170-426: a reversal is always asked.
+            self.assertIn("that you could run or that a guard refused", text, path)
+            self.assertIn("covers every later message too", text, path)
+            self.assertIn('reverse an earlier decision of the user are never "obvious"', text, path)
+            self.assertIn("change it, keep it or make an exception just this time", text, path)
+            self.assertIn("only for this and the request check above", text, path)
         for path in ("harness/directives/00-project-harness.md", "harness/template/.agents/directives/00-project-harness.md"):
             text = flat(path)
             self.assertIn("Never hand the user a step you can do yourself", text, path)
             self.assertIn("never park it in a plan or notes", text, path)
             self.assertIn("A step waiting only for a merge is your own follow-up", text, path)
             self.assertIn("A step a safety check refused is no exception: never bypass the check", text, path)
+            self.assertIn('or offer "you run it" in any option', text, path)
+            self.assertIn("name the rule that refused and its file", text, path)
             self.assertIn("try again before calling it blocked", text, path)
         brief = flat(".agents/skills/orchestrator/SKILL.md").split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
         self.assertIn("Every brief also carries the no-delegation rule", brief)
         self.assertIn("its report lists no commands for the user", brief)
         workflow = flat(".agents/directives/references/development-workflow.md")
         self.assertIn("Never hand the user a step you can run", workflow)
-        self.assertIn("A step a safety check refused is no exception: never bypass the check", workflow)
+        self.assertIn("A step a safety check refused is no exception: follow [that rule]", workflow)
         rust = (ROOT / "crates/hive-cli/src/user_directives.rs").read_text(encoding="utf-8")
         english = [line for line in rust.splitlines() if line.startswith("- Never hand the user a step you can do yourself")]
         korean = [line for line in rust.splitlines() if line.startswith("- 사용자에게 넘기기 과잉 금지")]
@@ -952,11 +960,36 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for words in (("2FA", "2단계 인증"), ("GUI you cannot drive", "조작 못 하는 화면"),
                       ("approval-required", "승인 필요"), ("choice question", "선택형 질문"),
                       ("never park an approval", "묻어 두기 금지"),
-                      ("safety check refused is no exception: never bypass", "안전장치가 막은 단계도 예외 아님: 우회 금지"),
-                      ("try again before calling it blocked", "막혔다고 말하기 전 재시도"),
                       ("your own follow-up after the merge", "병합 뒤 Agent의 후속 작업")):
             self.assertIn(words[0], english[0])
             self.assertIn(words[1], korean[0])
+
+        def lines(*starts: str) -> list[str]:
+            found = [[line for line in rust.splitlines() if start in line] for start in starts]
+            self.assertEqual([len(each) for each in found], [1, 1], starts)
+            return [each[0] for each in found]
+
+        # OV170-427: a refused step has its own line, so no agent recommends "you run it".
+        refused = lines("- When a permission rule, hook or safety check refuses a step", "안전장치가 막은 단계는 우회 금지")
+        for words in (("never bypass it", "우회 금지"),
+                      ('never offer \\"you run it\\" in any option', '어느 선택지에도 \\"사용자가 직접 실행\\"'),
+                      ("`! <command>`", "`! <명령>`"),
+                      ("First find and name the rule that refused and its file", "거부한 규칙과 그 파일을 먼저 찾아 밝히고"),
+                      ("(recommended) the lasting fix", "근본 해결을 승인 뒤 Agent가 실행(권장)"),
+                      ("leave the step undone", "또는 하지 않음"),
+                      ("try again before calling it blocked", "막혔다고 말하기 전 재시도")):
+            for word, line in zip(words, refused):
+                self.assertIn(word, line)
+        # OV170-426: the request check asks before an earlier decision is reversed, also in autonomous work.
+        intake = lines("- Take every request with a grain of salt", "- 요청은 실행 전에 걸러 들음")
+        for words in (("seems to reverse an earlier user decision, however obvious", "이전 결정을 뒤집는 듯하면 뻔해 보여도"),
+                      ("ask before changing anything", "바꾸기 전에 질문"),
+                      ("dated if known", "알면 날짜"),
+                      ("change it, keep it, or exception just this time", "바꿈·유지·이번만 예외"),
+                      ("go on with work the answer does not affect", "답과 무관한 일은 계속"),
+                      ("wins over `autonomous-workflow`", "`autonomous-workflow` 같은 무질문 규칙보다 우선")):
+            for word, line in zip(words, intake):
+                self.assertIn(word, line)
 
     def test_wake_rule_reaches_the_source_orchestrator_brief_and_directive(self) -> None:
         orchestrator = " ".join((ROOT / ".agents/skills/orchestrator/SKILL.md").read_text(encoding="utf-8").split())

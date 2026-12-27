@@ -33,6 +33,13 @@ impl OwnFolders {
             if let Some(rest) = folder.strip_prefix("/?/") {
                 *folder = rest.to_owned();
             }
+            // macOS has two names for these: `/private/var/x` is also `/var/x`, and a text may use
+            // either. The short one is found inside the long one too.
+            for system in ["/private/var/", "/private/tmp/", "/private/etc/"] {
+                if folder.starts_with(system) {
+                    folder.drain(.."/private".len());
+                }
+            }
             folder.truncate(folder.trim_end_matches('/').len());
         }
         // A whole disk as the folder would match every path on it.
@@ -194,5 +201,23 @@ mod tests {
             assert!(known.named_in(text.as_bytes()), "{text}");
         }
         assert!(!known.named_in(b"see /srv/data/apple"));
+    }
+
+    #[test]
+    fn both_macos_names_of_a_known_folder_count() {
+        let registry = CollectionRegistry {
+            schema_version: 1,
+            collections: Vec::new(),
+        };
+        for known in ["/private/var/folders/ab/work", "/var/folders/ab/work"] {
+            let known = OwnFolders::new(Path::new(known), &registry);
+            for text in [
+                "in /var/folders/ab/work.",
+                "in /private/var/folders/ab/work/x",
+            ] {
+                assert!(known.named_in(text.as_bytes()), "{text}");
+            }
+            assert!(!known.named_in(b"in /var/folders/ab/workshop"));
+        }
     }
 }
