@@ -1,0 +1,59 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000180",
+  "transcript_path": "/fixture/transcript.jsonl",
+  "cwd": "/fixture/project",
+  "scratchpad_dir": "/fixture/scratchpad",
+  "prompt_id": "00000000-0000-4000-8000-000000000181",
+  "effort": {
+    "level": "medium"
+  },
+  "session_name": "fixture session",
+  "model": {
+    "id": "claude-opus-5-6",
+    "display_name": "Opus 5.6"
+  },
+  "workspace": {
+    "current_dir": "/fixture/project",
+    "project_dir": "/fixture/project",
+    "added_dirs": []
+  },
+  "version": "2.1.358",
+  "output_style": {
+    "name": "Concise"
+  },
+  "cost": {
+    "total_cost_usd": 0,
+    "total_duration_ms": 16935,
+    "total_api_duration_ms": 0,
+    "total_lines_added": 0,
+    "total_lines_removed": 0
+  },
+  "context_window": {
+    "total_input_tokens": 67814,
+    "total_output_tokens": 16,
+    "context_window_size": 1000000,
+    "current_usage": {
+      "input_tokens": 2,
+      "output_tokens": 16,
+      "cache_creation_input_tokens": 67812,
+      "cache_read_input_tokens": 0
+    },
+    "used_percentage": 7,
+    "remaining_percentage": 93
+  },
+  "exceeds_200k_tokens": false,
+  "fast_mode": false,
+  "thinking": {
+    "enabled": true
+  },
+  "rate_limits": {
+    "five_hour": {
+      "used_percentage": 29,
+      "resets_at": 1800000000
+    },
+    "seven_day": {
+      "used_percentage": 44,
+      "resets_at": 1800057000
+    }
+  }
+}

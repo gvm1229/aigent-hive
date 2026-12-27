@@ -6165,15 +6165,150 @@ usage_monitor:
         );
     }
 
+    /// The real Claude Code 2.1.358 input. Only the project folder and the reset times change:
+    /// the first must exist and the second must lie ahead; their distance stays the real one.
+    fn real_status_line_input(project: &Path) -> Value {
+        let mut input: Value = serde_json::from_slice(include_bytes!(
+            "../../../tests/fixtures/usage-control/claude-statusline-2.1.358-input-2026-12-26.json"
+        ))
+        .unwrap();
+        for folder in ["project_dir", "current_dir"] {
+            assert!(input["workspace"][folder].is_string());
+            input["workspace"][folder] = json!(project.to_str().unwrap());
+        }
+        let ahead = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let first = input["rate_limits"]["five_hour"]["resets_at"]
+            .as_u64()
+            .unwrap();
+        for limit in ["five_hour", "seven_day"] {
+            let real = input["rate_limits"][limit]["resets_at"].as_u64().unwrap();
+            input["rate_limits"][limit]["resets_at"] = json!(ahead + (real - first));
+        }
+        input
+    }
+
+    /// OV170-180: what one input leaves behind on the production path: the stored windows, the
+    /// context record, and how long before its arrival the shared reading was measured.
+    fn status_line_outcome(input: &Value, project: &Path) -> Option<(Value, Value, bool)> {
+        let user = claude_user_root();
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(project.join(".hive/config")).unwrap();
+        fs::write(
+            project.join(super::CONFIG_PATH),
+            installed_config("claude", true, false),
+        )
+        .unwrap();
+        let recorded = capture_from(user.path(), &serde_json::to_vec(input).unwrap()).ok()?;
+        let json = |path: std::path::PathBuf| -> Value {
+            fs::read(path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or(Value::Null)
+        };
+        let capture = json(project.join(recorded.changed_paths.first()?));
+        let context = fs::read_dir(project.join(".hive/runtime/orchestrator/context"))
+            .ok()
+            .and_then(|mut files| files.next())
+            .map_or(Value::Null, |file| {
+                json(file.unwrap().path())["reading"].clone()
+            });
+        let sessions = json(
+            user.path()
+                .join(".hive/runtime/usage-readings/tools/claude-sessions.json"),
+        );
+        let clock = sessions["sessions"]
+            .as_object()
+            .and_then(|sessions| sessions.values().next().cloned())
+            .unwrap_or(Value::Null);
+        // The session had run for 16.9 seconds, and its API time is known.
+        let clocked = clock["api_ms"] == 0
+            && clock["seen_at"].as_u64().unwrap_or(0)
+                >= clock["measured_at"].as_u64().unwrap_or(0) + 16;
+        Some((capture["windows"].clone(), context, clocked))
+    }
+
+    /// OV170-180: the real input gives the values Hive recorded on that day, and each field the
+    /// parser uses matters: under another name the outcome is no longer the same.
+    #[test]
+    fn the_real_status_line_input_is_read_and_every_used_field_counts() {
+        let root = temporary_target();
+        let project = root.path().join("real");
+        let input = real_status_line_input(&project);
+        let expected = status_line_outcome(&input, &project).expect("the real input is recorded");
+        let windows = expected.0.as_array().unwrap();
+        assert_eq!(windows.len(), 2);
+        for (window, name, left, limit) in [
+            (&windows[0], "session", 71.0, "five_hour"),
+            (&windows[1], "weekly", 56.0, "seven_day"),
+        ] {
+            assert_eq!(window["name"], name);
+            assert_eq!(window["remaining_percent"], left);
+            assert_eq!(
+                window["resets_at_unix_seconds"],
+                input["rate_limits"][limit]["resets_at"]
+            );
+        }
+        assert_eq!(expected.1["tokens"], 67_814);
+        assert_eq!(expected.1["context_window"], 1_000_000);
+        assert_eq!(expected.1["used_percent"], 7.0);
+        assert!(expected.2, "the session totals date the reading");
+
+        for (index, (parent, field)) in [
+            ("", "session_id"),
+            ("", "version"),
+            ("", "workspace"),
+            ("", "rate_limits"),
+            ("", "context_window"),
+            ("", "cost"),
+            ("/rate_limits", "five_hour"),
+            ("/rate_limits", "seven_day"),
+            ("/rate_limits/five_hour", "used_percentage"),
+            ("/rate_limits/five_hour", "resets_at"),
+            ("/rate_limits/seven_day", "used_percentage"),
+            ("/rate_limits/seven_day", "resets_at"),
+            ("/context_window", "total_input_tokens"),
+            ("/context_window", "context_window_size"),
+            ("/context_window", "used_percentage"),
+            ("/cost", "total_api_duration_ms"),
+            ("/cost", "total_duration_ms"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let project = root.path().join(format!("renamed-{index}"));
+            let mut renamed = input.clone();
+            for folder in ["project_dir", "current_dir"] {
+                renamed["workspace"][folder] = json!(project.to_str().unwrap());
+            }
+            let object = renamed
+                .pointer_mut(parent)
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            let value = object.remove(field).expect("a field of the real input");
+            object.insert(format!("{field}_renamed"), value);
+            assert_ne!(
+                status_line_outcome(&renamed, &project).as_ref(),
+                Some(&expected),
+                "{parent}/{field}"
+            );
+        }
+        // Either folder name is enough, so both must be gone before nothing is recorded.
+        let mut renamed = input.clone();
+        renamed["workspace"] = json!({"project": "x", "current": "x"});
+        assert!(status_line_outcome(&renamed, &project).is_none());
+    }
+
     /// OV170-180 (design test 78): the status line's `context_window` is kept for its session
     /// beside the slot record, a broken one is reported without failing the usage capture, and
     /// the usage record is the same either way.
     #[test]
     fn seventy_eight_statusline_context_is_recorded_beside_the_slot_record_only() {
         use hive_core::session_context::{context_file_name, SessionContextRecord};
-        const FIXTURE: &[u8] = include_bytes!(
-            "../../../tests/fixtures/usage-control/claude-statusline-context-window-schema-2026-12-18.json"
-        );
         let user = claude_user_root();
         let root = temporary_target();
         let project = root.path().join("project");
@@ -6184,19 +6319,8 @@ usage_monitor:
             installed_config("claude", true, false),
         )
         .unwrap();
-        let reset = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            + 3600;
-        let mut input: Value = serde_json::from_slice(FIXTURE).unwrap();
+        let mut input = real_status_line_input(&project);
         let session = input["session_id"].as_str().unwrap().to_owned();
-        input["workspace"]["project_dir"] = json!(project.to_str().unwrap());
-        input["workspace"]["current_dir"] = json!(project.to_str().unwrap());
-        input["rate_limits"] = json!({
-            "five_hour": {"used_percentage": 10.0, "resets_at": reset},
-            "seven_day": {"used_percentage": 20.0, "resets_at": reset},
-        });
         let recorded = capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
         let data = recorded.data.as_ref().unwrap();
         assert_eq!(data["session_context"]["recorded"], true, "{data}");
@@ -6206,9 +6330,9 @@ usage_monitor:
         let record: SessionContextRecord =
             serde_json::from_slice(&fs::read(&stored).unwrap()).unwrap();
         assert_eq!(record.source.as_str(), "claude.statusline");
-        assert_eq!(record.reading.tokens, Some(15_500));
-        assert_eq!(record.reading.context_window, Some(200_000));
-        assert_eq!(record.reading.used_percent, Some(8.0));
+        assert_eq!(record.reading.tokens, Some(67_814));
+        assert_eq!(record.reading.context_window, Some(1_000_000));
+        assert_eq!(record.reading.used_percent, Some(7.0));
         let capture = project.join(&recorded.changed_paths[0]);
         let windows = |path: &Path| {
             let value: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();

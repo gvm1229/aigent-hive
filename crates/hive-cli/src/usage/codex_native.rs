@@ -1547,6 +1547,40 @@ mod tests {
         assert!(snapshot.recovery.is_some());
     }
 
+    // OV170-185: the real codex-cli 0.179.0 answer (Plus plan, read 2026-12-26 right after one
+    // turn) gives what the installed Hive showed: both windows full and no other limit.
+    #[test]
+    fn the_real_answer_of_the_host_check_reads_as_recorded() {
+        let response = parse_strict_native_json(include_bytes!(
+            "../../../../tests/fixtures/usage-control/codex-0.179.0-plus-rate-limits-2026-12-26.json"
+        ))
+        .expect("real answer parses");
+        let account = json!({"account": {"type": "chatgpt", "email": "private@example.invalid",
+            "planType": "plus"}});
+        let snapshot = normalize(&account, &response, "0.179.0", None, 1_800_000_010)
+            .expect("real answer normalizes");
+        let windows: Vec<_> = snapshot
+            .windows
+            .iter()
+            .map(|window| {
+                assert!((window.remaining_percent - 100.0).abs() < f64::EPSILON);
+                assert_eq!(window.recovery_signal, Some(RecoverySignal::Allowed));
+                (window.name, window.window_minutes, window.resets_at)
+            })
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                ("session", Some(300), 1_800_018_006),
+                ("weekly", Some(10_080), 1_800_604_806),
+            ]
+        );
+        assert_eq!(snapshot.model_windows.len(), 0);
+        let report = snapshot.recovery.as_ref().expect("official signals");
+        assert_eq!(report.blocked_windows, [] as [&str; 0]);
+        assert_eq!(report.contradiction, None);
+    }
+
     // Plan test 75 (1/3): a null or new duration is kept as an unknown-cadence window.
     #[test]
     fn seventy_five_null_or_new_duration_is_an_unknown_cadence_window() {

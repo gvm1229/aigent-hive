@@ -1222,7 +1222,7 @@ fn the_disk_floor_refuses_new_claims() {
 const DESKTOP_FIXTURE: &[u8] =
     include_bytes!("../../../../tests/fixtures/usage-control/ccd-get-usage-max-2026-12-16.json");
 const STATUSLINE_FIXTURE: &[u8] = include_bytes!(
-    "../../../../tests/fixtures/usage-control/claude-statusline-context-window-schema-2026-12-18.json"
+    "../../../../tests/fixtures/usage-control/claude-statusline-2.1.358-input-2026-12-26.json"
 );
 const CODEX_FIXTURE: &[u8] = include_bytes!(
     "../../../../tests/fixtures/usage-control/codex-0.179.0-thread-token-usage-updated-2026-12-26.json"
@@ -1330,11 +1330,11 @@ fn seventy_eight_three_source_fixtures_record_per_session_and_show_in_slot_statu
     );
     let second = context_of("t-2");
     assert_eq!(second["session"]["source"], "claude.statusline");
-    assert_eq!(second["session"]["tokens"], 15_500);
-    assert_eq!(second["session"]["used_percent"], 8.0);
+    assert_eq!(second["session"]["tokens"], 67_814);
+    assert_eq!(second["session"]["used_percent"], 7.0);
     assert_eq!(
         second["display"]["en"][0],
-        "context 8% (15,500 / 200,000 tokens, source: terminal status line)"
+        "context 7% (67,814 / 1,000,000 tokens, source: terminal status line)"
     );
     let third = context_of("t-3");
     assert_eq!(third["session"]["source"], "codex.thread-token-usage");
