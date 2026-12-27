@@ -12,59 +12,165 @@ fn created(computer: &Computer) -> usize {
 }
 
 #[test]
-fn a_new_supabase_project_gets_a_password_that_ends_at_once_and_is_kept_nowhere() {
+fn the_password_of_a_new_supabase_project_is_random_and_kept_nowhere() {
     let mut used = Vec::new();
     for _ in 0..2 {
         let mut computer = Computer::new();
-        let done = computer.connect("supabase");
+        computer.connect("supabase");
         assert_eq!(created(&computer), 1);
         assert_eq!(computer.world.passwords.len(), 1);
-        assert!(!computer.world.password_in_use);
         // `run` looks for the start of every made-up and generated secret in all results,
         // arguments, records and settings. The key store holds only the key of the data API.
         let password = computer.world.passwords[0].clone();
         assert!(password.len() >= 32);
         let keys = computer.world.keys.0.borrow();
         assert!(keys.values().all(|key| *key != password));
-        assert!(
-            !done.message.contains("database password"),
-            "{}",
-            done.message
-        );
-        assert!(
-            !computer
-                .records()
-                .connection()
-                .unwrap()
-                .password_was_visible
-        );
         used.push(password);
     }
     assert_ne!(used[0], used[1]);
 }
 
+/// OV170-412: the role Hive has may not change this password, so Hive does not try. It names the
+/// place, keeps the connection and stops telling once the user did it.
 #[test]
-fn a_password_that_could_not_be_replaced_is_said_and_replaced_later() {
+fn the_user_changes_the_visible_supabase_password_and_the_connection_goes_on() {
+    let page = format!("https://supabase.com/dashboard/project/{PROJECT}/database/settings");
     let mut computer = Computer::new();
-    computer.world.keep_password = true;
     let done = computer.connect("supabase");
-    assert!(
-        done.message
-            .contains("not replaced the database password of the new project"),
-        "{}",
-        done.message
-    );
-    assert!(computer.world.password_in_use);
-    computer.world.keep_password = false;
+    assert!(done.message.contains(&page), "{}", done.message);
+    let next = done.next_action.expect("the agent hears what to do");
+    let command = "connect --provider supabase --password-changed yes";
+    assert!(next.contains(command), "{next}");
+    // Until then it stays open, and everything works.
+    computer.remember("shell", "The user prefers a quiet shell");
+    assert_eq!(computer.run("sync").data.unwrap()["sent"], 1);
+    assert!(computer.run("status").message.contains(&page));
     let again = computer.run("connect --provider supabase");
     assert_eq!(again.code, "hive.cloud-connected");
-    assert!(
-        !again.message.contains("database password"),
-        "{}",
-        again.message
-    );
-    assert!(!computer.world.password_in_use);
+    assert!(again.message.contains(&page), "{}", again.message);
+
+    let keys = computer.world.keys.0.borrow().clone();
+    let ended = computer.run(command);
+    assert_eq!(ended.code, "hive.cloud-connected", "{}", ended.message);
+    assert!(!ended.message.contains(&page), "{}", ended.message);
+    assert!(!computer.run("status").message.contains(&page));
+    assert_eq!(*computer.world.keys.0.borrow(), keys, "the key is the same");
+    assert_eq!(computer.run("sync").code, "hive.cloud-synced");
+    assert_eq!(computer.world.refused_changes, 0);
     assert_eq!(created(&computer), 1);
+}
+
+#[test]
+fn a_damaged_key_is_said_once_and_connecting_again_repairs_it() {
+    for provider in CloudProvider::ALL {
+        for damage in [UNREADABLE, GARBLED] {
+            let mut computer = Computer::new();
+            computer.connect(provider.as_str());
+            let claims = computer.claims();
+            for key in computer.world.keys.0.borrow_mut().values_mut() {
+                damage.clone_into(key);
+            }
+            let stopped = computer.run("sync");
+            assert_eq!(stopped.code, "hive.cloud-credential-invalid");
+            assert!(stopped.message.contains("damaged"), "{}", stopped.message);
+            assert!(stopped.message.contains("keeps working"));
+            // Nothing sends the user to the step that just failed.
+            let note = computer.records().auto().problems[stopped.code]
+                .text
+                .clone();
+            assert!(!note.contains("cloud sync"), "{note}");
+            computer.remember("shell", "The user prefers a quiet shell");
+            assert_eq!(computer.run("status").exit_code, 0);
+
+            let done = computer.choose(&stopped, 0);
+            assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+            assert_eq!(computer.claims().len(), claims.len() + 1);
+            assert_eq!(computer.run("sync").code, "hive.cloud-synced");
+            let created = computer.world.ran.iter();
+            let created = created.filter(|line| line.contains("projects create"));
+            assert_eq!(created.count(), 1, "the same project");
+        }
+    }
+}
+
+#[test]
+fn npm_that_cannot_start_the_program_is_no_sign_in_problem() {
+    for (failure, code, said) in [
+        (
+            CliFailure::NpmFolderMissing,
+            "hive.cloud-npm-problem",
+            "its own folder is missing",
+        ),
+        (
+            CliFailure::Npm("EACCES".into()),
+            "hive.cloud-npm-problem",
+            "npm error EACCES",
+        ),
+        (
+            CliFailure::Unreachable,
+            "hive.cloud-offline",
+            "internet connection",
+        ),
+    ] {
+        let mut computer = Computer::new();
+        computer.world.broken_cli = Some(failure.clone());
+        let step = computer.run("connect --provider neon");
+        assert_eq!(step.code, code, "{failure:?}");
+        assert!(step.message.contains(said), "{}", step.message);
+        assert!(!step.message.contains("sign in"), "{}", step.message);
+        computer.world.broken_cli = None;
+        computer.connect("neon");
+
+        let mut computer = Computer::new();
+        let screen = computer.run("connect --provider supabase");
+        computer.world.refuse_creation = Some(failure.clone());
+        let step = computer.choose(&screen, 0);
+        if failure != CliFailure::Unreachable {
+            assert_eq!(step.code, code, "{failure:?}");
+        }
+    }
+}
+
+#[test]
+fn a_page_that_names_a_folder_stays_here_and_is_named() {
+    let mut computer = Computer::new();
+    let wiki = computer.root.path().join(".hive/knowledge/Wiki");
+    fs::create_dir_all(&wiki).unwrap();
+    let page = |body: &str| {
+        format!("---\nschema_version: 1\nid: tools\nkind: concept\nsummary: Tools\ntags:\n- stable\naliases: []\nsources: []\nlinks: []\ncontradictions: []\nstatus: active\ncreated_at: '2026-08-01T00:00:00Z'\nupdated_at: '2026-08-01T00:00:00Z'\n---\n\n{body}\n")
+    };
+    let text = page("The code is in C:\\Users\\someone\\app.");
+    fs::write(wiki.join("tools.md"), &text).unwrap();
+    let screen = computer.run("connect --provider neon");
+    assert!(
+        screen.message.contains("Files that stay here: 1"),
+        "{}",
+        screen.message
+    );
+    let done = computer.choose(&screen, 0);
+    assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
+    assert!(
+        done.message.contains("Files not sent: tools.md."),
+        "{}",
+        done.message
+    );
+    let database = computer.world.database(CloudProvider::Neon);
+    let sent = |word: &str| {
+        let database = database.borrow();
+        let mut items = database.items.values();
+        items.any(|item| item.content.contains(word))
+    };
+    assert!(sent("dark editor") && !sent("someone"));
+    assert_eq!(fs::read_to_string(wiki.join("tools.md")).unwrap(), text);
+
+    fs::write(
+        wiki.join("tools.md"),
+        page("The code is in the app folder."),
+    )
+    .unwrap();
+    let done = computer.run("sync");
+    assert!(!done.message.contains("not sent"), "{}", done.message);
+    assert!(sent("in the app folder"));
 }
 
 #[test]
@@ -76,12 +182,11 @@ fn the_password_of_a_project_hive_did_not_create_stays() {
         "hive-knowledge".into(),
         "ACTIVE_HEALTHY",
     ));
-    computer.world.password_in_use = true;
     let screen = computer.run("connect --provider supabase");
     let step = computer.choose(&screen, 0);
     let done = computer.choose(&step, 0);
     assert_eq!(done.code, "hive.cloud-connected", "{}", done.message);
-    assert!(computer.world.password_in_use);
+    assert!(!done.message.contains("dashboard"), "{}", done.message);
     assert_eq!(computer.world.passwords, Vec::<String>::new());
 }
 
@@ -165,6 +270,8 @@ fn a_deleted_project_is_no_temporary_error() {
             CloudError::Offline,
             CloudError::TimedOut,
             CloudError::Paused,
+            // What Neon answers from about two minutes after the deletion.
+            CloudError::Unauthorized,
         ] {
             let mut computer = Computer::new();
             computer.connect(provider.as_str());
@@ -184,6 +291,25 @@ fn a_deleted_project_is_no_temporary_error() {
             assert_eq!(computer.world.ran.len(), ran);
         }
     }
+}
+
+#[test]
+fn a_paused_project_is_called_paused() {
+    for error in [CloudError::Offline, CloudError::Unauthorized] {
+        let mut computer = Computer::new();
+        computer.connect("supabase");
+        computer.world.projects[0].3 = "INACTIVE";
+        computer.world.refuse_link.set(Some(error));
+        let result = computer.run("sync");
+        assert_eq!(result.code, "hive.cloud-paused", "{}", result.message);
+        assert!(result.message.contains("Resume"), "{}", result.message);
+    }
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.world.refuse_link.set(Some(CloudError::Paused));
+    let result = computer.run("sync");
+    assert_eq!(result.code, "hive.cloud-paused");
+    assert!(result.message.contains("compute"), "{}", result.message);
 }
 
 #[test]

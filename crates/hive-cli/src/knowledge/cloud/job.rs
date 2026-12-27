@@ -28,6 +28,14 @@ const GUIDES: &str = "https://github.com/gvm1229/aigent-hive/blob/main/docs/guid
 /// How long the look after a lost project may take.
 const LOOK: Duration = Duration::from_secs(15);
 
+/// What the official program says about a project whose database does not answer.
+enum Seen {
+    Gone,
+    Paused,
+    /// It is there, or nobody can tell, for example without internet or signed out.
+    NothingNew,
+}
+
 /// The reading command for the projects of one organization. Supabase lists those of all.
 pub(super) fn project_list(provider: CloudProvider, organization: &str) -> Vec<&str> {
     match provider {
@@ -165,30 +173,80 @@ impl Job<'_> {
         Ok(self.world.run(provider, &command, None))
     }
 
-    /// Run a reading command. A program that cannot read is signed out or offline.
+    /// Run a reading command. A program that cannot read is signed out, offline or was never
+    /// started.
     pub(super) fn read(
         &mut self,
         provider: CloudProvider,
         arguments: &[&str],
     ) -> Result<Secret, Stop> {
         self.run(provider, read_command(provider, arguments))?
-            .map_err(|_| self.sign_in(provider))
+            .map_err(|failure| self.unread(provider, &failure))
     }
 
-    /// Whether the signed-in account answers and does not list this project. `false` also when
-    /// nobody can tell, for example without internet or signed out.
-    fn is_gone(&mut self, provider: CloudProvider, organization: &str, target: &str) -> bool {
+    /// Why the official program could not read. Only what is left over can be a missing sign-in.
+    fn unread(&self, provider: CloudProvider, failure: &CliFailure) -> Stop {
+        match failure {
+            CliFailure::Unreachable => self.cloud_problem(provider, CloudError::Offline),
+            CliFailure::NpmFolderMissing | CliFailure::Npm(_) => self.npm_problem(failure),
+            _ => self.sign_in(provider),
+        }
+    }
+
+    /// npm did not start the official program, so signing in would not help.
+    pub(super) fn npm_problem(&self, failure: &CliFailure) -> Stop {
+        let ko = self.language == InterfaceLanguage::Ko;
+        let text = match failure {
+            CliFailure::NpmFolderMissing if cfg!(windows) => self
+                .say(
+                    "공식 프로그램을 실행하는 npm이 자기 폴더를 찾지 못해 시작하지 못했습니다. 로그인 문제가 아닙니다. 새 Windows 사용자에게는 이 폴더가 아직 없을 수 있습니다. 파일 탐색기의 주소 창에 `%APPDATA%`를 넣어 열고 그 안에 `npm` 폴더를 만든 뒤 같은 명령을 다시 실행하세요. npm의 폴더를 따로 정해 두었다면 `npm config get prefix`가 알려 주는 폴더를 만드세요.",
+                    "npm, which runs the official program, could not start because its own folder is missing. This is not a sign-in problem. A new Windows user may not have that folder yet. Open `%APPDATA%` in the address bar of File Explorer, create a folder named `npm` in it, then run the same command again. If you chose another folder for npm, create the one that `npm config get prefix` names.",
+                )
+                .to_owned(),
+            CliFailure::NpmFolderMissing => self
+                .say(
+                    "공식 프로그램을 실행하는 npm이 자기 폴더를 찾지 못해 시작하지 못했습니다. 로그인 문제가 아닙니다. `npm config get prefix`가 알려 주는 폴더와 그 안의 `lib` 폴더를 만든 뒤 같은 명령을 다시 실행하세요.",
+                    "npm, which runs the official program, could not start because its own folder is missing. This is not a sign-in problem. Create the folder that `npm config get prefix` names, with a folder `lib` in it, then run the same command again.",
+                )
+                .to_owned(),
+            CliFailure::Npm(code) if ko => format!("npm이 공식 프로그램을 시작하지 못했습니다(npm 오류 {code}). 로그인 문제가 아닙니다. `npm -v`가 되는지 확인하고, 안 되면 Node.js를 다시 설치한 뒤 같은 명령을 다시 실행하세요."),
+            _ => {
+                let code = match failure {
+                    CliFailure::Npm(code) => code.as_str(),
+                    _ => "?",
+                };
+                format!("npm could not start the official program (npm error {code}). This is not a sign-in problem. Check that `npm -v` works, install Node.js again if it does not, then run the same command again.")
+            }
+        };
+        let local = self.say(
+            "이 컴퓨터의 지식은 그대로 쓸 수 있습니다.",
+            "The knowledge on this computer keeps working.",
+        );
+        Stop::Failed {
+            code: "hive.cloud-npm-problem",
+            text: format!("{text} {local}"),
+        }
+    }
+
+    fn look(&mut self, provider: CloudProvider, organization: &str, target: &str) -> Seen {
         let command = read_command(provider, &project_list(provider, organization));
         let command = command.map(|command| command.within(LOOK));
         let Ok(Ok(output)) = self.run(provider, command) else {
-            return false;
+            return Seen::NothingNew;
         };
-        official_cli::listed_whole(&output)
-            .is_some_and(|list| !list.iter().any(|project| project.id == target))
+        let Some(list) = official_cli::listed_whole(&output) else {
+            return Seen::NothingNew;
+        };
+        match list.iter().find(|project| project.id == target) {
+            None => Seen::Gone,
+            Some(project) if project.is_paused() => Seen::Paused,
+            Some(_) => Seen::NothingNew,
+        }
     }
 
-    /// A deleted project answers like a broken service or a missing internet connection, so
-    /// after such an error the official program is asked whether the project still exists.
+    /// A deleted or paused project answers like a broken service, a missing internet connection
+    /// or, in Neon, a wrong password. So after such an error the official program is asked what
+    /// became of the project.
     pub(super) fn named(
         &mut self,
         connection: &Connection,
@@ -198,6 +256,7 @@ impl Job<'_> {
         let unclear = matches!(
             error,
             CloudError::Service(_)
+                | CloudError::Unauthorized
                 | CloudError::Database
                 | CloudError::InvalidResponse
                 | CloudError::Paused
@@ -205,10 +264,13 @@ impl Job<'_> {
                 | CloudError::Offline
         );
         let organization = connection.organization.as_deref().unwrap_or_default();
-        if unclear && self.is_gone(connection.provider, organization, target) {
-            CloudError::ProjectGone
-        } else {
-            error
+        if !unclear {
+            return error;
+        }
+        match self.look(connection.provider, organization, target) {
+            Seen::Gone => CloudError::ProjectGone,
+            Seen::Paused => CloudError::Paused,
+            Seen::NothingNew => error,
         }
     }
 
@@ -313,7 +375,36 @@ impl Job<'_> {
         }
     }
 
-    pub(super) fn key_problem(&self, error: CredentialError) -> Stop {
+    /// The stored key cannot be read or used. Only a new one helps, and `connect` makes it.
+    pub(super) fn key_damaged(&self, provider: CloudProvider) -> Stop {
+        let name = provider.name();
+        let command = self.connect_command(provider, &[]);
+        let text = if self.language == InterfaceLanguage::Ko {
+            format!("이 컴퓨터에 보관한 {name} 접속 정보(key)가 깨져서 쓸 수 없습니다. 멈춘 것은 클라우드와 맞추는 일뿐이고, 이 컴퓨터의 지식은 그대로 쓸 수 있습니다. `{command}`로 다시 연결하면 Hive가 접속 정보를 새로 만듭니다.")
+        } else {
+            format!("The {name} key stored on this computer is damaged and cannot be used. Only the sync with the cloud stopped. The knowledge on this computer keeps working. Connect again with `{command}`, and Hive makes a new key.")
+        };
+        let choices = vec![
+            Choice {
+                label: self
+                    .say("다시 연결하기(권장)", "Connect again (recommended)")
+                    .to_owned(),
+                command: Some(command),
+            },
+            Choice {
+                label: self
+                    .say(
+                        "나중에 하기(이 컴퓨터의 지식만 사용)",
+                        "Later (use only the knowledge on this computer)",
+                    )
+                    .to_owned(),
+                command: None,
+            },
+        ];
+        question(CredentialError::Invalid.code(), text, choices)
+    }
+
+    pub(super) fn key_problem(&self, provider: CloudProvider, error: CredentialError) -> Stop {
         let text = match error {
             CredentialError::Unavailable => self.say(
                 "이 컴퓨터의 비밀번호 보관소를 쓸 수 없어 멈췄습니다. 화면에 로그인한 세션에서 다시 실행하세요.",
@@ -323,10 +414,7 @@ impl Job<'_> {
                 "이 컴퓨터의 비밀번호 보관소가 잠겨 있거나 요청을 거부했습니다. 잠금을 풀고 다시 실행하세요.",
                 "The credential store of this computer is locked or refused. Unlock it, then try again.",
             ),
-            CredentialError::Invalid => self.say(
-                "보관한 접속 정보가 올바르지 않습니다. `hive knowledge cloud connect`로 다시 연결하세요.",
-                "The stored sign-in data is damaged. Connect again with `hive knowledge cloud connect`.",
-            ),
+            CredentialError::Invalid => return self.key_damaged(provider),
         };
         Stop::Failed {
             code: error.code(),
@@ -339,12 +427,14 @@ impl Job<'_> {
         let ko = self.language == InterfaceLanguage::Ko;
         let name = provider.name();
         let why = match (error, ko) {
-            (CloudError::Unauthorized, true) => format!("{name}이(가) 이 컴퓨터의 접속 정보를 받지 않습니다. 다른 컴퓨터에서 이 컴퓨터를 뺐거나 key를 바꿨을 수 있습니다. 계속 쓰려면 `{}`로 다시 연결하세요.", self.connect_command(provider, &[])),
-            (CloudError::Unauthorized, false) => format!("{name} does not accept the key of this computer. Another computer may have removed this one or replaced the key. To go on using it, connect again with `{}`.", self.connect_command(provider, &[])),
+            (CloudError::Unauthorized, true) => format!("{name}이(가) 이 컴퓨터의 접속 정보를 받지 않습니다. 다른 컴퓨터에서 이 컴퓨터를 뺐거나 key를 바꿨을 수 있고, 프로젝트가 삭제되었을 수도 있습니다. 계속 쓰려면 `{}`로 다시 연결하세요.", self.connect_command(provider, &[])),
+            (CloudError::Unauthorized, false) => format!("{name} does not accept the key of this computer. Another computer may have removed this one or replaced the key, or the project was deleted. To go on using it, connect again with `{}`.", self.connect_command(provider, &[])),
             (CloudError::RateLimited(Some(seconds)), true) => format!("{name}에 요청이 몰렸습니다. {seconds}초 뒤에 다시 실행하세요."),
             (CloudError::RateLimited(Some(seconds)), false) => format!("{name} got too many requests. Try again in {seconds} seconds."),
             (CloudError::RateLimited(None), true) => format!("{name}에 요청이 몰렸습니다. 잠시 뒤에 다시 실행하세요."),
             (CloudError::RateLimited(None), false) => format!("{name} got too many requests. Try again a little later."),
+            (CloudError::Paused, true) if provider == CloudProvider::Neon => format!("{name} 프로젝트의 데이터베이스가 꺼져 있습니다. {name} 웹 화면에서 `{PROJECT_NAME}`의 데이터베이스(compute)를 다시 켠 뒤 실행하세요."),
+            (CloudError::Paused, false) if provider == CloudProvider::Neon => format!("The database of the {name} project is turned off. Turn the compute of `{PROJECT_NAME}` on again on the {name} website, then try again."),
             (CloudError::Paused, true) => format!("{name} 프로젝트가 오래 쓰이지 않아 멈춰 있거나 삭제되었습니다. {name} 웹 화면에서 `{PROJECT_NAME}`을 다시 켠 뒤 실행하세요."),
             (CloudError::Paused, false) => format!("The {name} project is paused because it was not used for a while, or it was deleted. Resume `{PROJECT_NAME}` on the {name} website, then try again."),
             (CloudError::ProjectGone, true) => format!("이 컴퓨터가 쓰던 {name} 프로젝트가 지금 로그인한 계정에 없습니다. 프로젝트가 삭제되었거나 다른 계정으로 로그인한 상태입니다. 다른 계정이라면 원래 계정으로 로그인한 뒤 다시 실행하세요. 삭제했다면 `{}`로 새 프로젝트에 연결하세요. 이 컴퓨터의 지식을 다시 올립니다.", self.connect_command(provider, &[])),

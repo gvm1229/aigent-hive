@@ -2,7 +2,9 @@
 
 [한국어](multiple-computers.md)
 
-Use the Hive knowledge you recorded at home on your work computer too. A copy of the knowledge goes into your own free cloud account, and Hive keeps the connected computers in step by itself.
+Use the Hive knowledge you recorded at home on your work computer too. The knowledge is kept on your computer and in your own free cloud account together, and Hive keeps the connected computers in step by itself.
+
+The files on each computer always stay the original. The cloud never replaces them, and new knowledge is saved in both places. Recording and searching work offline, and Hive sends the rest by itself once the internet is back.
 
 ## Before you start
 
@@ -11,6 +13,7 @@ Use the Hive knowledge you recorded at home on your work computer too. A copy of
 - Price: free plans only. Hive never pays for anything and never creates a paid resource
 - What goes up: global knowledge, project knowledge, knowledge marked confidential, and the settings that follow you
 - Who can read it: anyone who can open that cloud account. There is no end-to-end encryption, which would let only you read it
+- What stays here: knowledge and pages that hold text like a password, or a folder of a computer such as `C:\Users\name\notes`. Only those files stay on this computer, and the result of the sync names them. Hive never changes your text without telling you
 - What you do yourself: sign in and allow access, in your own browser or terminal
 - Never paste a password, a code or a key into an AI chat. Hive does not ask for one at any step
 
@@ -55,7 +58,7 @@ npx neon@9.23.0 login --keyring
 Run the command of step 1 again. Hive shows what it would send. Nothing is created or sent before you confirm.
 
 ```text
-Keep a copy of your Hive knowledge in Neon? Nothing is created or sent before you confirm.
+Keep your Hive knowledge on this computer and in Neon together? Nothing is created or sent before you confirm.
 - Place: a new project `hive-knowledge` in the organization Home, region <region>
 - Price: the free plan is confirmed
 - Knowledge to send: 1 global, 0 from projects. This includes 0 marked confidential
@@ -68,7 +71,7 @@ Keep a copy of your Hive knowledge in Neon? Nothing is created or sent before yo
 Copy the command below choice 1 from your screen and run it. When it is done:
 
 ```text
-Connected to Neon.
+Connected to Neon. Your knowledge is kept on this computer and in Neon together. The files here stay the original and work offline.
 From now on Hive syncs by itself in the background when a session starts and after knowledge is recorded. Turn it off with `hive knowledge cloud auto off`.
 ```
 
@@ -76,10 +79,18 @@ If anything stopped on the way, run the command of step 1 again. It goes on wher
 
 ### The database password of the Supabase project
 
-Supabase wants a database password for every new project. Hive makes a random one and does not show, log or save it. You have nothing to type or remember.
+Supabase wants a database password for every new project. Hive makes a random one and does not show, log or save it. After Hive created a new project, you change this password once on the website yourself.
 
 - Note: the official Supabase program takes this password only as a part of its command. For the few seconds in which the project is created, other programs on the same computer can see it. Security software that records every command may keep it
-- What Hive does: once the project runs, Hive replaces the password with a new one inside the database. If that fails, the result of connecting says so, and running the connect command again retries. If you need a password yourself, reset it in the database settings on the Supabase website
+- Why you: Supabase lets nobody but you change this password, and only on its website
+- Where: on the Supabase website, the project `hive-knowledge` → Database → Settings → Database password. The result of connecting shows the address
+- The connection keeps working after the change. Hive does not use this password, so nobody needs the new one
+
+After the change, this ends the reminder:
+
+```console
+hive knowledge cloud connect --provider supabase --password-changed yes
+```
 
 ## The choice when you update
 
@@ -93,15 +104,17 @@ hive update
   Keep a copy of your Hive knowledge in a cloud too?
 …
     1. Keep it on this computer only (default)
-    2. Start a cloud copy (a spare if this computer breaks or gets lost)
-    3. Another computer of mine has one already
+    2. Keep it on this computer and in a cloud together (the files here stay the
+       original and work offline)
+    3. Keep it on this computer and in the cloud my other computer uses together
+       (the files here stay the original and work offline)
     4. Decide later
 ```
 
 | Answer | Choose it when | What happens |
 | --- | --- | --- |
-| 1 | You use one computer and need no copy | Everything stays as it is. Hive does not ask again |
-| 2 | This is the first computer, or you want a copy | Go on with [Connect for the first time](#connect-for-the-first-time) |
+| 1 | You use one computer and need no cloud | Everything stays as it is. Hive does not ask again |
+| 2 | This is the first computer, or you want to be safe if it breaks or gets lost | Go on with [Connect for the first time](#connect-for-the-first-time) |
 | 3 | Another computer is connected already | Go on with [Add another computer](#add-another-computer) |
 | 4 | You are not sure yet | Nothing changes. The next update asks once more |
 
@@ -133,7 +146,7 @@ npm install -g aigent-hive
 
 ### 3. Finish the first setup there
 
-Skip this if the computer is set up already. To the question `Do you use Hive on another computer?`, answer `Yes, and I want that knowledge here too`, then choose your service.
+Skip this if the computer is set up already. To the question `Do you use Hive on another computer?`, choose the answer that starts with `Yes, keep it on this computer and in that cloud together`, then choose your service.
 
 ```console
 hive setup
@@ -148,7 +161,7 @@ hive setup --join neon
 ```
 
 ```text
-Use the Hive knowledge of your other computer in Neon here too? Nothing is received or sent before you confirm.
+Keep your Hive knowledge on this computer and in the Neon your other computer already uses, together? Nothing is received or sent before you confirm.
 - Place: the existing project `hive-knowledge` in the organization Home
 - Price: the free plan is confirmed
 - Knowledge to receive: last sync 2026-12-25, 1 pieces of knowledge
@@ -414,6 +427,6 @@ Neon keeps a deleted project for a while so that it can be recovered.
 ## What was checked
 
 - Checked: the commands and screens of this guide. On 2026-12-26 we ran connecting, syncing both ways, conflicts, shared settings and disconnecting on real Neon, MongoDB Atlas and Supabase accounts, with separate user folders on one Windows 11 computer
-- Not checked: creating a new project and replacing its password on the real Supabase with the corrected Hive. It failed in `0.17.0-test.33`
+- Not checked: a sync after resetting the database password on the real Supabase website. Creating a new project and connecting to it was checked with `0.17.0-test.37`
 - Not checked yet: two physically different computers, macOS and Linux, running inside the AI apps, and the screens after a free limit is exceeded
 - If your screen differs from this guide, follow the screen
