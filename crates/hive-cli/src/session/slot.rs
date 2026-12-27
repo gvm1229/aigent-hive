@@ -1747,11 +1747,7 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
         .to_owned()
     });
     // Said here because a rule that lives only in the Skill text was forgotten (OV170-386).
-    let title = title::step(
-        host,
-        crate::usage_control::in_claude_desktop_app(),
-        speaks_korean(arguments.user_root.as_deref()),
-    );
+    let title = title::step(host, crate::usage_control::in_claude_desktop_app(), korean);
     Ok(result(
         Action::Takeover,
         "hive.slot-generation-taken",

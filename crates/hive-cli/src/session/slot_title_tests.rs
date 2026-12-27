@@ -68,17 +68,25 @@ fn the_desktop_app_session_is_told_to_set_its_title_now() {
 
 #[test]
 fn the_title_step_comes_before_the_carried_over_reservations() {
-    let repo = repo();
-    takeover(&repo, "claude", "0", true);
-    let claimed = repo.claim(1, "t-1");
-    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
-    let taken = takeover(&repo, "claude", "1", true);
-    let next = taken["next_action"].as_str().unwrap();
-    let title = next.find(TOOL).unwrap();
-    assert!(
-        title < next.find("carried-over worktrees").unwrap(),
-        "{next}"
-    );
+    for (korean, carried) in [
+        (false, "record the carried-over worktrees"),
+        (true, "이어받은 작업 폴더를 지우기 전에"),
+    ] {
+        let repo = repo();
+        if korean {
+            speak_korean(&repo);
+        }
+        takeover(&repo, "claude", "0", true);
+        let claimed = repo.claim(1, "t-1");
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        let taken = takeover(&repo, "claude", "1", true);
+        let next = taken["next_action"].as_str().unwrap();
+        assert!(
+            next.find(TOOL).unwrap() < next.find(carried).unwrap(),
+            "{next}"
+        );
+        assert_eq!(next.contains("carried-over"), !korean, "{next}");
+    }
 }
 
 /// Only the desktop app gets a step; the others get a plain "nothing to do", with no tool name.
