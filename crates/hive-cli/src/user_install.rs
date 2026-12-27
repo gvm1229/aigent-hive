@@ -5490,9 +5490,9 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig, host: UserHost) -> S
     }
     // OV170-188: the disk floor every new automatic work passes.
     rules.push_str(if ko {
-        "- 새 자동 작업(작업자 자리·루프 반복·이어 하는 실행) 전 디스크 여유 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
+        "- 새 자동 작업(작업자 자리·이어 하는 실행) 전 디스크 여유 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
     } else {
-        "- Before new automatic work (worker slot, loop iteration, resumed run), check free disk space: Hive refuses it while the work folder's or user root's drive has less than 10% of its size free or cannot be measured (`hive.disk-floor`, `hive.disk-unmeasured`). Work the user asks for directly only gets a notice; running work goes on. See `hive storage`.\n"
+        "- Before new automatic work (worker slot, resumed run), check free disk space: Hive refuses it while the work folder's or user root's drive has less than 10% of its size free or cannot be measured (`hive.disk-floor`, `hive.disk-unmeasured`). Work the user asks for directly only gets a notice; running work goes on. See `hive storage`.\n"
     });
     rules.push_str(if ko {
         "- `.hive/`가 없는 프로젝트에서는 사용자가 요청하지 않는 한 프로젝트용 Hive 설정·실행 명령 사용과 설치 권유 금지. 지식 조회·기록과 갱신 확인 같은 사용자 범위 작업만 수행.\n- 다른 도구·하네스의 설정·훅·지침 파일은 사용자가 요청하지 않는 한 변경 금지.\n"
@@ -14231,6 +14231,37 @@ pub(crate) mod tests {
                     unscoped_remember_commands(inside),
                     Vec::<String>::new(),
                     "{name}"
+                );
+            }
+        }
+    }
+
+    /// OV170-432: the disk line of 0.17.0-test.38 named the removed Hive loop. The markers, not
+    /// the words, make a block Hive's, so an update replaces it and keeps the user's bytes.
+    #[test]
+    fn test38_guidance_that_names_the_removed_loop_is_replaced() {
+        use crate::user_setup::InterfaceLanguage;
+        for (language, new, old) in [
+            (
+                InterfaceLanguage::Ko,
+                "작업자 자리·이어 하는 실행)",
+                "작업자 자리·루프 반복·이어 하는 실행)",
+            ),
+            (
+                InterfaceLanguage::En,
+                "(worker slot, resumed run)",
+                "(worker slot, loop iteration, resumed run)",
+            ),
+        ] {
+            for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
+                let block = render_user_guidance(host, Some(&operational_config(language)), false);
+                let text = std::str::from_utf8(&block).expect("UTF-8");
+                assert_eq!(text.matches(new).count(), 1);
+                let released = format!("before\n{}after\n", text.replace(new, old));
+                let expected = format!("before\n{text}after\n");
+                assert_eq!(
+                    merge_user_marker(released.as_bytes(), &block),
+                    expected.as_bytes()
                 );
             }
         }
