@@ -60,9 +60,10 @@ pub(super) fn retire_disabled(root: &PinnedTarget) -> Result<bool, AdapterError>
     store.save(&record)?;
     Ok(true)
 }
+pub(super) use journal::{peek, Record};
 pub(super) use runner::enable;
 #[cfg(test)]
-pub(super) use runner::tests::{activate_fixture, fixture};
+pub(super) use runner::tests::{activate_fixture, fixture, stop_before_registration};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

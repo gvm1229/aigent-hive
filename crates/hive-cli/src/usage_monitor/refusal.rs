@@ -49,7 +49,6 @@ const SENTENCES: &[(&[&str], &str)] = &[
     (
         &[
             "turn on the usage monitor and the background measurement in setup first",
-            "monitor activation policy is disabled",
         ],
         "먼저 설정에서 사용량 모니터와 백그라운드 측정을 켜 주세요.",
     ),
@@ -543,6 +542,7 @@ mod tests {
             ("systemd.rs", include_str!("os/systemd.rs")),
             ("process.rs", include_str!("os/process.rs")),
             ("preferences.rs", include_str!("preferences.rs")),
+            ("readiness.rs", include_str!("readiness.rs")),
             ("transition.rs", include_str!("transition.rs")),
             ("upgrade.rs", include_str!("upgrade.rs")),
             (
