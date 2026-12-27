@@ -176,9 +176,7 @@ V09_RUNTIME_FILES = (
     "crates/hive-cli/src/knowledge.rs",
     "crates/hive-cli/src/knowledge_scan.rs",
     "crates/hive-cli/src/knowledge_transfer.rs",
-    "crates/hive-cli/src/loop_engineering.rs",
     "crates/hive-core/Cargo.toml",
-    "crates/hive-core/src/loop_graph.rs",
     "crates/hive-wiki/Cargo.toml",
     "crates/hive-wiki/src/bundle_io.rs",
     "crates/hive-wiki/src/collection.rs",
@@ -194,8 +192,6 @@ V09_RUNTIME_FILES = (
     "harness/skills/knowledge-manage/references/promote.md",
     "harness/skills/knowledge-recall/SKILL.md",
     "schemas/host-capability.schema.json",
-    "schemas/loop-dispatch.schema.json",
-    "schemas/loop-graph.schema.json",
 )
 V09_DIRECTIVE_FILES = (
     ".agents/directives/00-editing-discipline.md",
@@ -344,9 +340,7 @@ def v09_runtime_paths() -> list[Path]:
                 )
     for pattern in (
         "crates/hive-cli/src/knowledge*.rs",
-        "crates/hive-cli/src/loop_*.rs",
         "crates/hive-core/src/host_capability*.rs",
-        "crates/hive-core/src/loop_*.rs",
         "crates/hive-wiki/src/bundle*.rs",
         "crates/hive-wiki/src/collection*.rs",
         "crates/hive-wiki/src/portable*.rs",
@@ -355,7 +349,6 @@ def v09_runtime_paths() -> list[Path]:
         "crates/hive-wiki/src/store*.rs",
         "schemas/host-capability*.schema.json",
         "schemas/knowledge-*.schema.json",
-        "schemas/loop-*.schema.json",
     ):
         paths.update(path for path in REPOSITORY_ROOT.glob(pattern) if path.is_file())
     return sorted(paths)
@@ -599,8 +592,6 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         required_runtime = {
             "crates/hive-cli/src/knowledge.rs",
             "crates/hive-cli/src/knowledge_scan.rs",
-            "crates/hive-cli/src/loop_engineering.rs",
-            "crates/hive-core/src/loop_graph.rs",
             "crates/hive-wiki/src/bundle_io.rs",
             "crates/hive-wiki/src/portable.rs",
             "crates/hive-wiki/src/rag.rs",
@@ -613,8 +604,6 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             "harness/skills/knowledge-recall/SKILL.md",
             "schemas/knowledge-bundle-manifest.schema.json",
             "schemas/knowledge-scan-result.schema.json",
-            "schemas/loop-dispatch.schema.json",
-            "schemas/loop-graph.schema.json",
             *V09_DIRECTIVE_FILES,
         }
         self.assertTrue(

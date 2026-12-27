@@ -655,6 +655,8 @@ fn summary_lines(answers: &Value, listed: &[ListedChannel], korean: bool) -> Vec
                 category.label(korean),
                 channel_name(listed, id, korean)
             )),
+            // Nothing is sent to an unset loop channel since `hive loop` is gone (OV170-432).
+            None if category == DiscordCategory::Loop => {}
             None => rest = true,
         }
     }
@@ -883,8 +885,8 @@ mod tests {
             json!("200000000000000002");
         assert_eq!(
             presented_labels(
-                "discord-channel-loop",
-                Some(DiscordCategory::Loop),
+                "discord-channel-decision",
+                Some(DiscordCategory::Decision),
                 &answers,
                 true
             )[1..3],
@@ -926,8 +928,8 @@ mod tests {
             "layout": "split", "default_channel_id": "100000000000000001"}}});
         layout::force_decoration(true);
         let labels = presented_labels(
-            "discord-channel-loop",
-            Some(DiscordCategory::Loop),
+            "discord-channel-decision",
+            Some(DiscordCategory::Decision),
             &answers,
             false,
         );

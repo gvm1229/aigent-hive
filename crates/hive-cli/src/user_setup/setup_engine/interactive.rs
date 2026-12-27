@@ -2831,13 +2831,13 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = notification_progress(&store);
         // Split, #sessions as default, #usage-monitor for alerts, Enter keeps the default for
-        // the other three kinds, confirm the summary.
+        // the other kinds, confirm the summary.
         let screen = notifications(
             &store,
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("split-maintainer", &screen);
         assert!(
@@ -2870,41 +2870,45 @@ mod tests {
         // and a resumed setup does not ask it again.
         assert_eq!(discord.category_channels.len(), 1);
         let catalog = catalog().unwrap();
-        let loop_question = catalog
+        let decision = catalog
             .questions
             .iter()
-            .find(|q| q.id == "discord-channel-loop")
+            .find(|q| q.id == "discord-channel-decision")
             .unwrap();
-        assert!(answered(&progress, loop_question));
+        assert!(answered(&progress, decision));
+        // The channel of the removed `hive loop` is no longer asked (OV170-432).
+        assert!(catalog
+            .questions
+            .iter()
+            .all(|q| q.id != "discord-channel-loop"));
+        assert!(!screen.contains("loop notifications"), "{screen}");
     }
 
     #[test]
-    fn discord_split_can_use_four_channels_or_group_kinds_without_retyping_ids() {
-        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageMonitor};
+    fn discord_split_can_use_own_channels_or_group_kinds_without_retyping_ids() {
+        use user_setup::DiscordCategory::{Decision, Mediation, UsageMonitor};
         // Choices in the category questions: 1 Default, 2 #sessions (already the default),
         // 3 #usage-monitor, 4 #loops, 5 #decisions, 6 #mediation, 7 Enter a channel ID.
         for (name, picks, expected, summary) in [
             (
-                "split-all-four",
-                "3\n4\n5\n6\n",
+                "split-all",
+                "3\n5\n6\n",
                 [
                     "200000000000000002",
-                    "300000000000000003",
                     "400000000000000004",
                     "500000000000000005",
                 ],
-                "mediation notices → #mediation\n  worker slot dashboard → #loops\n    1. Yes",
+                "mediation notices → #mediation\n  worker slot dashboard → #decisions\n    1. Yes",
             ),
             (
-                "split-2-1-1",
-                "3\n3\n5\n1\n",
+                "split-2-1",
+                "3\n3\n1\n",
                 [
                     "200000000000000002",
                     "200000000000000002",
-                    "400000000000000004",
                     SESSIONS,
                 ],
-                "decision questions answered by reaction → #decisions\n  worker slot dashboard → #usage-monitor\n  everything else → #sessions",
+                "decision questions answered by reaction → #usage-monitor\n  worker slot dashboard → #usage-monitor\n  everything else → #sessions",
             ),
         ] {
             let root = tempfile::tempdir().unwrap();
@@ -2920,12 +2924,46 @@ mod tests {
             save_transcript(name, &screen);
             assert!(screen.contains(summary), "{screen}");
             let discord = saved_discord(&progress);
-            for (category, id) in [UsageMonitor, Loop, Decision, Mediation].into_iter().zip(expected) {
+            for (category, id) in [UsageMonitor, Decision, Mediation].into_iter().zip(expected) {
                 assert_eq!(discord.channel_for(category), Some(id), "{name}");
             }
             // No ID was typed: every pick was a number.
             assert!(!screen.contains("Enter the ID"), "{screen}");
         }
+    }
+
+    /// OV170-432: a loop channel saved for the removed `hive loop` outlives a setup that no longer
+    /// asks for it, and the slot dashboard still follows it.
+    #[test]
+    fn a_saved_loop_channel_is_kept_without_being_asked() {
+        use user_setup::DiscordCategory::{Decision, Loop, Orchestrator};
+        const LOOPS: &str = "300000000000000003";
+        const LOOP_KEY: &str = "/usage_monitor/discord/category_channels/loop";
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        let record = json!({"origin": "explicit", "input_channel": "answers-file",
+            "scope": "user", "question_id": "discord-channel-loop", "question_revision": 1,
+            "policy_version": "0.17.0", "changed_in_version": "0.17.0", "decided_at": 1,
+            "value_digest": hive_core::sha256_digest(json!(LOOPS).to_string().as_bytes())});
+        let discord = &mut progress.answers["usage_monitor"]["discord"];
+        discord["category_channels"] = json!({"loop": LOOPS});
+        progress.answers["preference_decisions"][LOOP_KEY] = record.clone();
+        // Split, #sessions as default, every kind keeps its first choice, confirm.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n2\n1\n\n\n\n\n\n\n\n\n\n1\n1\n",
+        );
+        assert!(!screen.contains("Discord loop channel"), "{screen}");
+        assert_eq!(progress.answers["preference_decisions"][LOOP_KEY], record);
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.category_channels.len(), 1);
+        assert_eq!(discord.channel_for(Loop), Some(LOOPS));
+        assert_eq!(discord.channel_for(Orchestrator), Some(LOOPS));
+        assert_eq!(discord.channel_for(Decision), Some(SESSIONS));
     }
 
     #[test]
@@ -2941,7 +2979,7 @@ mod tests {
             &mut progress,
             root.path(),
             unreachable_discord,
-            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("fallback", &screen);
         assert_eq!(
@@ -2981,7 +3019,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n\n2\n1\n\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n2\n1\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("summary-back", &screen);
         assert_eq!(
@@ -3053,7 +3091,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("back-layout", &screen);
         assert_eq!(

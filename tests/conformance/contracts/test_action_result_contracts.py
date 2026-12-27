@@ -16,7 +16,6 @@ from jsonschema import Draft202012Validator, FormatChecker
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = ROOT / "schemas" / "action-result.schema.json"
 KNOWLEDGE_SOURCE = ROOT / "crates" / "hive-cli" / "src" / "knowledge.rs"
-LOOP_SOURCE = ROOT / "crates" / "hive-cli" / "src" / "loop_engineering.rs"
 
 EXPECTED_ACTIONS = {
     "Summon",
@@ -128,13 +127,6 @@ EXPECTED_ACTIONS = {
     "DeleteKnowledge",
     "SuppressKnowledge",
     "RebuildKnowledgeIndex",
-    "Loop",
-    "InitializeLoop",
-    "ValidateLoop",
-    "CheckpointLoop",
-    "SteerLoop",
-    "PrepareLoopDispatch",
-    "RecoverLoop",
     "LintSourceWiki",
     "QuerySourceWiki",
     "RebuildSourceWikiIndex",
@@ -145,15 +137,12 @@ EXPECTED_ACTIONS = {
 }
 
 EXPECTED_KNOWLEDGE_ACTIONS = {action for action in EXPECTED_ACTIONS if "Knowledge" in action}
-EXPECTED_LOOP_ACTIONS = {
-    "Loop",
-    "InitializeLoop",
-    "ValidateLoop",
-    "CheckpointLoop",
-    "SteerLoop",
-    "PrepareLoopDispatch",
-    "RecoverLoop",
-}
+# `hive loop` was removed in 0.17.0 (OV170-432): each of its 14 actions, and any other word, only
+# names what to use now.
+REMOVED_LOOP_ACTIONS = (
+    "start", "status", "record", "stop", "ask", "answer", "wait", "resume",
+    "initialize", "validate", "checkpoint", "steer", "prepare", "recover",
+)
 GENERIC_EVIDENCE_KINDS = {
     "command",
     "file",
@@ -164,23 +153,7 @@ GENERIC_EVIDENCE_KINDS = {
     "user-setup-catalog",
     "setup-questions",
     "session-manifest",
-}
-EXPECTED_LOOP_EVIDENCE_KINDS = {
-    "loop-graph",
-    "loop-evidence",
-    "usage-authorization",
-    "capability-resolution",
     "run-status",
-    "prepared-dispatch",
-}
-LOOP_COMMAND_ACTIONS = {
-    ("unknown",): "Loop",
-    ("initialize",): "InitializeLoop",
-    ("validate",): "ValidateLoop",
-    ("checkpoint",): "CheckpointLoop",
-    ("steer",): "SteerLoop",
-    ("prepare",): "PrepareLoopDispatch",
-    ("recover",): "RecoverLoop",
 }
 
 
@@ -202,22 +175,14 @@ class ActionResultActionTests(unittest.TestCase):
         knowledge += KNOWLEDGE_SOURCE.with_name("vector.rs").read_text(encoding="utf-8")
         cloud = KNOWLEDGE_SOURCE.with_suffix("") / "cloud/command.rs"
         knowledge += cloud.read_text(encoding="utf-8")
-        loop = LOOP_SOURCE.read_text(encoding="utf-8")
         knowledge_actions = set(
             re.findall(r'"([A-Z][A-Za-z]*Knowledge[A-Za-z]*)"', knowledge)
         )
-        loop_actions = set(
-            re.findall(
-                r'"(Loop|[A-Z][A-Za-z]+Loop|PrepareLoopDispatch)"',
-                loop,
-            )
-        )
         self.assertEqual(knowledge_actions, EXPECTED_KNOWLEDGE_ACTIONS)
-        self.assertEqual(loop_actions, EXPECTED_LOOP_ACTIONS)
         schema_actions = set(
             json.loads(SCHEMA.read_text(encoding="utf-8"))["properties"]["action"]["enum"]
         )
-        self.assertTrue(knowledge_actions | loop_actions <= schema_actions)
+        self.assertTrue(knowledge_actions <= schema_actions)
 
     def test_new_knowledge_actions_validate_and_unknown_action_is_rejected(self) -> None:
         schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
@@ -247,24 +212,15 @@ class ActionResultActionTests(unittest.TestCase):
             list(validator.iter_errors({**base, "action": "ForgeKnowledgeAuthority"}))
         )
 
-    def test_schema_covers_generic_and_loop_evidence_kinds(self) -> None:
-        loop = LOOP_SOURCE.read_text(encoding="utf-8")
-        emitted_kinds = set(
-            re.findall(r'(?<![A-Za-z])Evidence\s*\{\s*kind:\s*"([a-z-]+)"', loop)
-        )
-        self.assertEqual(emitted_kinds, EXPECTED_LOOP_EVIDENCE_KINDS)
-
+    def test_schema_covers_the_evidence_kinds(self) -> None:
         schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
         schema_kinds = set(
             schema["properties"]["evidence"]["items"]["properties"]["kind"]["enum"]
         )
-        self.assertEqual(
-            schema_kinds,
-            GENERIC_EVIDENCE_KINDS | EXPECTED_LOOP_EVIDENCE_KINDS,
-        )
+        self.assertEqual(schema_kinds, GENERIC_EVIDENCE_KINDS)
 
 
-class LoopActionResultCliTests(unittest.TestCase):
+class ActionResultCliTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         configured_binary = os.environ.get("HIVE_BIN")
@@ -298,9 +254,9 @@ class LoopActionResultCliTests(unittest.TestCase):
         self.assertEqual(result["changed_paths"], [])
         self.assertFalse((ROOT / ".hive/runs/synthetic-review").exists())
 
-    def test_every_loop_action_emits_a_complete_schema_valid_result(self) -> None:
-        for arguments, expected_action in LOOP_COMMAND_ACTIONS.items():
-            with self.subTest(action=expected_action):
+    def test_every_removed_loop_action_emits_a_complete_schema_valid_result(self) -> None:
+        for arguments in ((), ("unknown",), ("--help",), *((action,) for action in REMOVED_LOOP_ACTIONS)):
+            with self.subTest(arguments=arguments):
                 command = [
                     str(self.hive_binary),
                     "loop",
@@ -325,14 +281,13 @@ class LoopActionResultCliTests(unittest.TestCase):
                     )
 
                 self.validator.validate(result)
-                self.assertEqual(result["action"], expected_action)
+                self.assertEqual(result["action"], "UnknownAction")
+                self.assertEqual(result["code"], "hive.loop-removed")
                 self.assertEqual(result["status"], "error")
                 self.assertEqual(result["exit_code"], 2)
                 self.assertEqual(process.returncode, result["exit_code"])
-                self.assertEqual(
-                    result["data"],
-                    {"prepared_only": True, "spawned": False},
-                )
+                self.assertEqual(result["changed_paths"], [])
+                self.assertEqual(result["data"], {"removed_command": "hive loop"})
 
 
 if __name__ == "__main__":

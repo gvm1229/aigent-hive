@@ -282,30 +282,6 @@ VerifyWork
 ko: 작업 결과 확인 완료.
 en: Success. Work result checked.
 
-InitializeLoop
-ko: 반복 작업 초기화 완료.
-en: Success. Repeated work initialized.
-
-ValidateLoop
-ko: 반복 작업 상태 확인 완료.
-en: Success. Repeated work state checked.
-
-CheckpointLoop
-ko: 반복 작업 진행 저장 완료.
-en: Success. Repeated work progress saved.
-
-SteerLoop
-ko: 반복 작업 방향 변경 처리 완료.
-en: Success. Repeated work direction processed.
-
-PrepareLoopDispatch
-ko: 반복 작업의 전달 준비 완료.
-en: Success. Repeated work delivery prepared.
-
-RecoverLoop
-ko: 반복 작업 복구 처리 완료.
-en: Success. Repeated work recovery processed.
-
 OrchestrationStatus
 ko: 작업 조율 상태 확인 완료.
 en: Success. Coordination state inspected.

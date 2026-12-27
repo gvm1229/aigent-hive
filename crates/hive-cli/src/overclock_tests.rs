@@ -954,7 +954,7 @@ fn every_result_speaks_the_saved_language() {
                 "overclock is off (user-off); new workers are limited to 3 again",
                 "overclock is off (it was not on); nothing was renewed",
                 "overclock is off",
-                "task nobody is neither in the slot record nor an autonomous loop",
+                "task nobody is not in the slot record",
             ],
         ),
         (
@@ -969,7 +969,7 @@ fn every_result_speaks_the_saved_language() {
                 "overclock을 끔(이유: 사용자의 끄기). 새 작업자는 다시 3개까지",
                 "overclock이 꺼져 있어(이유: 켜져 있지 않았음) 아무것도 갱신하지 않음",
                 "overclock이 꺼져 있음",
-                "nobody 작업은 자리 기록에도 자율 루프에도 없음",
+                "nobody 작업은 자리 기록에 없음",
             ],
         ),
     ] {

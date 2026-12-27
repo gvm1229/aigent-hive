@@ -40,6 +40,7 @@ Accepted product decision과 선택 근거의 정본.
 | 사용자의 돈을 쓰지 않는 규칙 | [ADR-0034](ADR-0034-never-spend-user-money.md) |
 | 정식판 직전 검토의 1회용 허가 | [ADR-0035](ADR-0035-pre-stable-review-permit.md) |
 | 다른 컴퓨터의 같은 프로젝트 알아보기 | [ADR-0036](ADR-0036-same-project-on-other-computers.md) |
+| `hive loop` 삭제와 앱의 목표 모드 | [ADR-0037](ADR-0037-remove-hive-loop.md) |
 | 구독자 main PR 승인 | [2026-11-12 결정](subscriber-approval-via-main-2026-11-12.md) |
 | Actions의 PR 생성·승인 허용은 끈 채 유지 | [2026-12-23 결정](actions-pr-permission-off.md) |
 | main 설정 두 파일 선반영 예외 | [2026-12-18 결정](main-attribution-cherry-pick-2026-12-18.md) |

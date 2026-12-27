@@ -641,10 +641,6 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("run", Group::Advanced, "작업 체크포인트·재개·종료 확인", "Checkpoint, resume or close work",
         &["checkpoint", "resume", "closure", "continuation", "policy-review", "auto-handoff"], RUN_OPTIONS,
         &["hive run closure --target . --run <run-id>", "hive run auto-handoff show --target ."]),
-    command("loop", Group::Advanced, "자율 루프와 작업 그래프 관리", "Run autonomous loops and manage loop graphs",
-        &["start", "status", "record", "stop", "ask", "answer", "wait", "resume", "initialize", "validate", "checkpoint", "steer", "prepare", "recover"],
-        &["--cancel-receipt", "--choice", "--decision", "--event", "--goal", "--graph", "--interval", "--loop", "--mode", "--receipts", "--request", "--run", "--scorecard", "--target", "--user-root"],
-        &["hive loop start --goal goal.md --scorecard scorecard.json --target .", "hive loop status --loop <id> --target .", "hive loop answer --loop <id> --decision <id> --target ."]),
     command("orchestration", Group::Advanced, "여러 작업 배정·조율", "Assign and coordinate work",
         &["status", "plan", "dispatch", "receipt", "cancel", "recover", "authority", "migrate"],
         ORCHESTRATION_OPTIONS, &["hive orchestration status --target ."]),
@@ -711,6 +707,40 @@ pub(crate) fn renamed_command(arguments: &[String]) -> Option<ExitCode> {
         next_action: Some(new.clone()),
         data: Some(serde_json::json!({"retired_command": old, "replacement": new})),
     }))
+}
+
+/// `hive loop` ran 14 actions until 0.17.0 (OV170-432). Whatever follows the word, one line names
+/// what to use now and the command ends with 2. It reads and writes no file, so the records an
+/// older Hive left in `.hive/loops/` and `.hive/runs/*/graph/` stay as they are.
+pub(crate) fn removed_command(arguments: &[String]) -> Option<ExitCode> {
+    if arguments.first()? != "loop" {
+        return None;
+    }
+    let message = removed_loop_text(crate::human_output::language());
+    if !crate::human_output::machine() {
+        eprintln!("{message}");
+        return Some(ExitCode::from(2));
+    }
+    Some(crate::emit_action_result(&crate::ActionResult {
+        schema_version: 1,
+        action: "UnknownAction",
+        status: "error",
+        exit_code: 2,
+        code: "hive.loop-removed",
+        message: message.to_owned(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(serde_json::json!({"removed_command": "hive loop"})),
+    }))
+}
+
+fn removed_loop_text(language: InterfaceLanguage) -> &'static str {
+    if language == InterfaceLanguage::Ko {
+        "`hive loop`는 0.17.0에서 삭제. 앱의 `/goal`이나 `autonomous-workflow` Skill 사용. 남은 기록은 그대로 보존"
+    } else {
+        "`hive loop` was removed in 0.17.0. Use the app's `/goal` or the `autonomous-workflow` Skill. Existing records stay as they are"
+    }
 }
 
 pub(crate) fn moved_command(arguments: &[String]) -> Option<ExitCode> {

@@ -1,4 +1,4 @@
-//! Learn who answers autonomous-loop decision questions by one reaction (OV170-074).
+//! Learn who answers decision questions by one reaction (OV170-074).
 //!
 //! The Hive bot posts one message, adds ✅ itself, and polls the users of that one reaction on
 //! that one message until a person who is not the bot presses it or the time runs out. The first
@@ -7,7 +7,7 @@
 //! never read. The token is read by the caller's bot and never appears in a result or error.
 
 use super::bot::{BotError, DiscordBot};
-use hive_core::loop_decision::APPROVE_EMOJI;
+use hive_core::discord_decision::APPROVE_EMOJI;
 use std::time::Duration;
 
 /// How often the reaction is read while waiting.
@@ -37,7 +37,7 @@ impl RegisterError {
 
     /// One plain line for a person, in the interface language.
     pub(crate) fn describe(self, korean: bool) -> String {
-        let token = hive_core::loop_decision::DISCORD_BOT_TOKEN_ENV;
+        let token = hive_core::discord_decision::DISCORD_BOT_TOKEN_ENV;
         match (self, korean) {
             (Self::TimedOut, true) => "제한 시간 안에 ✅ 반응이 없어 등록하지 않았습니다.".into(),
             (Self::TimedOut, false) => {
@@ -109,11 +109,11 @@ pub(crate) fn request_content(timeout: Duration, korean: bool) -> String {
     let wait = seconds_text(timeout, korean);
     if korean {
         format!(
-            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문(자율 루프)에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  {wait}"
+            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  {wait}"
         )
     } else {
         format!(
-            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions (autonomous loops)\n\n👤 Only the first person to press it is registered\n⏳ Time limit  {wait}"
+            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions\n\n👤 Only the first person to press it is registered\n⏳ Time limit  {wait}"
         )
     }
 }
@@ -358,11 +358,11 @@ pub(crate) mod tests {
         }
         assert_eq!(
             request_content(Duration::from_secs(120), true),
-            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문(자율 루프)에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  120초"
+            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n\n👆 이 메시지의 ✅ 반응 누르기\n🗳️ Hive 결정 질문에 답하는 사람으로 등록\n\n👤 처음 누른 한 사람만 등록\n⏳ 제한 시간  120초"
         );
         assert_eq!(
             request_content(Duration::from_secs(120), false),
-            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions (autonomous loops)\n\n👤 Only the first person to press it is registered\n⏳ Time limit  120 seconds"
+            "🙋 **Aigent Hive decision answerer registration**\n\n👆 Press ✅ on this message\n🗳️ You then answer Hive decision questions\n\n👤 Only the first person to press it is registered\n⏳ Time limit  120 seconds"
         );
         for korean in [true, false] {
             for text in [

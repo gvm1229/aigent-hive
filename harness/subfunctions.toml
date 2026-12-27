@@ -39,7 +39,7 @@ summary_ko = "저장한 계획을 구현하고 결과 코드를 정리"
 ownership_ko = "구현"
 role = "worker"
 aliases = ["Hephaestus"]
-commands = ["role", "agent", "run", "loop"]
+commands = ["role", "agent", "run"]
 skills = ["hephaistos", "ai-slop-cleaner", "custom-subagent-create", "ship"]
 steps = ["Follow the saved implementation plan and required checks. Use ai-slop-cleaner only for selected code review or cleanup, and ship only for verified focused commits."]
 
