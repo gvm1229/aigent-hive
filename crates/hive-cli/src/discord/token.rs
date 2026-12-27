@@ -125,6 +125,7 @@ fn ask_login_shell() -> Result<Option<String>, Missing> {
 }
 
 #[cfg(any(not(unix), test))]
+#[allow(clippy::unnecessary_wraps)] // The same signature as the real question above.
 fn ask_login_shell() -> Result<Option<String>, Missing> {
     Ok(None)
 }
