@@ -21,8 +21,10 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod location;
 mod relocate;
+pub(crate) mod skipped;
 pub(crate) use location::BackupLocation;
 pub(crate) use relocate::move_command;
+use skipped::{Skipped, Why};
 
 const MANIFEST: &str = "manifest.json";
 const FILE_LIMIT: u64 = 128 * 1024 * 1024;
@@ -202,12 +204,23 @@ pub(super) fn create(
     operation: &str,
     affected: impl IntoIterator<Item = PathBuf>,
 ) -> Result<Option<PathBuf>, InstallError> {
+    save(root, operation, affected, false).map(|(folder, _)| folder)
+}
+
+/// [`create`], and what it left out. With `past_unreadable`, a derived record that this account
+/// may not read is left out as well instead of ending the backup (OV170-394).
+fn save(
+    root: &Dir,
+    operation: &str,
+    affected: impl IntoIterator<Item = PathBuf>,
+    past_unreadable: bool,
+) -> Result<(Option<PathBuf>, Vec<Skipped>), InstallError> {
     let affected: BTreeSet<PathBuf> = affected.into_iter().collect();
     let mut paths = standard_paths(root)?;
     paths.extend(affected.iter().cloned());
 
     let mut copies = Vec::new();
-    let mut skipped = Vec::new();
+    let mut left_out = Vec::new();
     let mut total = 0_u64;
     for path in paths {
         if path
@@ -235,7 +248,7 @@ pub(super) fn create(
             Ok(None) => continue,
             // A linked or oversized file that this operation does not write is only noted.
             Err(InstallError::Conflict(_)) if !affected.contains(&path) => {
-                skipped.push(portable(&path));
+                left_out.push(Skipped::new(&path, Why::LinkOrTooLarge));
                 continue;
             }
             // So is a host file its running app holds open: nobody can write it either, and an
@@ -245,7 +258,15 @@ pub(super) fn create(
                     && HOST_FILES.iter().any(|file| path == Path::new(file))
                     && super::file_locked_or_busy(error.message()) =>
             {
-                skipped.push(portable(&path));
+                left_out.push(Skipped::new(&path, Why::InUse));
+                continue;
+            }
+            Err(error)
+                if past_unreadable
+                    && skipped::unreadable(&error)
+                    && registered_derived(&path).is_ok() =>
+            {
+                left_out.push(Skipped::new(&path, Why::NoPermission));
                 continue;
             }
             Err(error) => {
@@ -262,7 +283,7 @@ pub(super) fn create(
         copies.push((path, bytes, executable));
     }
     if copies.is_empty() {
-        return Ok(None);
+        return Ok((None, left_out));
     }
 
     let created_at = unix_seconds()?;
@@ -274,9 +295,9 @@ pub(super) fn create(
         operation,
         created_at,
         copies,
-        skipped,
+        left_out.iter().map(|file| file.path.clone()).collect(),
     )?;
-    Ok(Some(location.entry(&name)))
+    Ok((Some(location.entry(&name)), left_out))
 }
 
 /// The saved backup folder, created when missing.
@@ -926,10 +947,23 @@ fn restore(
     Ok(result)
 }
 
-/// The first step of `hive update`, before settings or projections change.
-pub(crate) fn before_update(user_root: &Path) -> Result<Option<PathBuf>, String> {
+/// The first step of `hive update`, before settings or projections change. Returns the files
+/// that are not in the backup. A derived record that may not be read moves only after the rest
+/// was saved, so a failed backup still changed nothing.
+pub(crate) fn before_update(user_root: &Path) -> Result<Vec<Skipped>, String> {
     open_canonical_user_root(user_root)
-        .and_then(|(_, root)| create(&root, "update", Vec::new()))
+        .and_then(|(_, root)| {
+            let (_, mut left_out) = save(&root, "update", Vec::new(), true)?;
+            // The backup never held the setup progress, but the update reads it.
+            let progress = Path::new(crate::user_setup::USER_PROGRESS);
+            if read_optional_regular(&root, progress, FILE_LIMIT)
+                .is_err_and(|error| skipped::unreadable(&error))
+            {
+                left_out.push(Skipped::new(progress, Why::NoPermission));
+            }
+            skipped::set_aside(&root, &mut left_out);
+            Ok(left_out)
+        })
         .map_err(|error| error.message().to_owned())
 }
 
@@ -1337,6 +1371,67 @@ mod tests {
         assert!(!user.join(location::DEFAULT_DIR).exists());
         choose(&user, Path::new("relative/folder"));
         assert!(create(&root, "install", Vec::new()).is_err());
+    }
+
+    /// OV170-394: Hive never leaves a user's file out of the backup without a word, and moves
+    /// nothing when the backup fails.
+    #[test]
+    fn a_user_file_without_read_permission_stops_the_update_before_any_change() {
+        let (_temporary, user, _root) = seeded();
+        let record = ".hive/install/codex.json";
+        fs::create_dir_all(user.join(".hive/install")).unwrap();
+        fs::write(user.join(record), b"{}").unwrap();
+        let (Some(_projects), Some(_record)) = (
+            skipped::NoRead::new(&user.join(PROJECTS)),
+            skipped::NoRead::new(&user.join(record)),
+        ) else {
+            return;
+        };
+        let refused = before_update(&user).unwrap_err();
+        assert!(refused.contains("nothing was changed"), "{refused}");
+        assert_eq!(skipped::denied_path(&refused).as_deref(), Some(PROJECTS));
+        assert!(user.join(record).exists());
+        assert!(!user.join(".hive/quarantine").exists());
+        assert!(!user.join(location::DEFAULT_DIR).exists());
+    }
+
+    /// The manifest and the report name what is missing, and other operations stay strict.
+    #[test]
+    fn a_backup_past_an_unreadable_record_says_it_is_not_complete() {
+        let (_temporary, user, root) = seeded();
+        let record = ".hive/install/codex.json";
+        fs::create_dir_all(user.join(".hive/install")).unwrap();
+        fs::write(user.join(record), b"{}").unwrap();
+        let Some(mut denied) = skipped::NoRead::new(&user.join(record)) else {
+            return;
+        };
+        assert!(create(&root, "uninstall", Vec::new()).is_err());
+        let (saved, left_out) = save(&root, "update", Vec::new(), true).unwrap();
+        let folder = saved.unwrap();
+        assert_eq!(left_out.len(), 1);
+        assert!(user.join(record).exists());
+        let manifest: Manifest =
+            serde_json::from_slice(&fs::read(user.join(folder).join(MANIFEST)).unwrap()).unwrap();
+        assert_eq!(manifest.skipped, [record]);
+        let moved = before_update(&user).unwrap();
+        let target = moved[0].moved_to.clone().expect("moved");
+        denied.moved_to(user.join(&target));
+        let mut result = success("Test", "hive.test", "done");
+        skipped::attach(
+            &moved,
+            crate::user_setup::InterfaceLanguage::Ko,
+            &mut result,
+        );
+        assert!(result.message.contains(record), "{}", result.message);
+        assert!(
+            result.message.contains("백업에 넣지 못한"),
+            "{}",
+            result.message
+        );
+        assert_eq!(
+            result.data.unwrap()["backup_skipped"][0]["moved_to"],
+            target
+        );
     }
 
     #[test]

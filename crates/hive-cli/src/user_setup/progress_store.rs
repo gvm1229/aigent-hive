@@ -21,7 +21,7 @@ pub(super) use questions::QuestionBinding;
 
 const LEGACY_PROGRESS: &str = ".hive/config/user-setup-progress.yml";
 const CLEAR_REASON: &str = "setup progress cleared";
-const USER_PROGRESS: &str = ".hive/config/setup-progress/user.yml";
+pub(crate) const USER_PROGRESS: &str = ".hive/config/setup-progress/user.yml";
 const QUESTION_REVISION: u32 = 1;
 
 /// The setup target a record belongs to. `target_id` is derived from `scope` and
