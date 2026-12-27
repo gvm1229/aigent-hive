@@ -233,18 +233,19 @@ Hook 금지 기능:
 - 근거: 사용자가 말하지 않아도 작업마다 인계하라는 유지관리자 요구([OV170-239](../research/overhaul/OV170-239.md))
 - 계약 시험: 훅 명령 고정, 계속 실행·대화 읽기 코드 0건
 
-명시 예외(0.17.0, OV170-258): Claude 플러그인 선언의 마무리 알림 훅 1개(`PostToolBatch`).
+명시 예외(0.17.0, OV170-258·441): 세 호스트 플러그인 선언의 마무리 알림 훅 각 1개(Claude `PostToolBatch`, Codex `PostToolUse`, Antigravity `PreInvocation`).
 
-- 동작: `hive usage monitor remind --host claude --event PostToolBatch`. 저장된 사용량 값이 정한 단계에 닿았을 때만 줄이기·마무리·유료 사용 확인을 부탁하는 글을 `additionalContext`로 추가. 같은 단계는 세션당 한 번, 마무리와 유료 사용 단계는 작업이 이어지는 동안 10분마다 다시
+- 동작: `hive usage monitor remind --host <호스트> --event <이벤트>`. 저장된 사용량 값이 정한 단계에 닿았을 때만 줄이기·마무리·유료 사용 확인을 부탁하는 글을 `additionalContext`(Antigravity는 `injectSteps`의 `systemMessage`)로 추가. 같은 단계는 세션당 한 번, 마무리와 유료 사용 단계는 작업이 이어지는 동안 10분마다 다시
 - 성격: 부탁이며 강제 아님. 사용자가 계속하라고 하면 그 말이 우선이고, `hive usage monitor continue --session <id>` 뒤에는 그 세션의 초기화 전까지 같은 알림 0건. 같은 명령이 사용량 훅의 새 세션·하위 에이전트 보류도 해제(OV170-298)
-- 읽는 값: 훅 입력의 세션 ID·하위 에이전트 ID·폴더와 저장된 사용량 기록. 요청 글·도구 입력·도구 결과의 저장과 판단 없음
+- 읽는 값: 훅 입력의 세션 ID·하위 에이전트 ID·폴더, Antigravity의 모델 이름과 호출 순번, 저장된 사용량 기록. 요청 글·도구 입력·도구 결과의 저장과 판단 없음
 - 쓰기: 세션마다 `~/.hive/runtime/usage-reminders/`의 기록 1개(단계와 시각, 세션 ID는 지문만). 14일 지난 기록은 자동 삭제
 - 금지 유지: `decision`·`permissionDecision`·`continue`·`terminationBehavior` 출력, 입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
 - 실패: 빈 답 `{}`과 종료 코드 0
 - 동의: 사용량 모니터를 켠 사용자에게 기본 활성. 설정 질문, `HIVE_WRAP_UP_REMINDER=off` 또는 플러그인 비활성화로 끄기
-- Codex·Antigravity: 출력 형식만 준비, 훅 등록 없음
+- Codex: 사용자의 훅 허락 뒤에만 실행. 허락 안내는 기존 안내(OV170-402) 하나로 처리. `PostToolUse`의 종료 코드 2는 도구 결과를 바꾸므로 명령 끝의 `|| exit 0`으로 항상 0. Windows는 `commandWindows`로 `cmd` 실행
+- Antigravity: 턴의 첫 모델 호출(`invocationNum == 0`)과 다른 모델 묶음의 값에는 빈 답
 - 근거: 한도를 다 쓰기 전에 AI 에이전트에게 마무리를 부탁하라는 유지관리자 요구([OV170-258](../research/overhaul/OV170-258.md))
-- 계약 시험: 훅 명령 1개 고정, 도구·요청·턴을 멈추는 출력 0건
+- 계약 시험: 호스트마다 훅 명령 1개 고정, 도구·요청·턴을 멈추는 출력 0건
 
 명시 예외(0.17.0, OV170-263): Claude 플러그인 선언의 세션 제목 훅 1개(`UserPromptSubmit`).
 
@@ -276,7 +277,7 @@ Hook 금지 기능:
 명시 예외(Antigravity 호환성): Antigravity 플러그인 루트 `hooks.json`의 비재호출 훅(`SessionStart`, `PreInvocation`, `PreToolUse`, 기록 전용 `Stop`).
 
 - `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, `hive knowledge rule-reminder --host antigravity --stdin-json`, 위 자동 인계 훅
-- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (`invocationNum == 0`에만 조회)
+- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (`invocationNum == 0`에만 조회), `hive usage monitor remind --host antigravity --event PreInvocation --stdin-json`(그 뒤 호출에만 전달)
 - `PreToolUse`: `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command` 대상 `hive workspace hook pre-tool --host antigravity --stdin-json`, `ask_question` 대상 `hive knowledge rule-reminder --host antigravity --stdin-json`, `*` 대상 `hive usage monitor hook --host antigravity --event PreToolUse --stdin-json`
 - `OV170-028` 준수: Antigravity용 `Stop` 재호출·계속 훅과 제3자 자동 실행 훅 추가 금지. 모든 `PreToolUse` 파일·실행 검사는 통과 시 `decision` 없이 답해 호스트 기본 권한 확인에 맡김(OV170-376). `"ask"`는 호출마다 허락 창을 띄우고, `"auto_approve"`는 허락을 건너뛰므로 둘 다 사용 금지(`ask_question` 규칙 상기만 `"allow"` 반환)
 
