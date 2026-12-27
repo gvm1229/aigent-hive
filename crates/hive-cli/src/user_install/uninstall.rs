@@ -26,6 +26,7 @@ mod repair;
 pub(crate) use remaining::lines as remaining_lines;
 pub(super) use removal::complete_helper;
 pub(crate) use removal::unfinished_notice;
+pub(crate) use repair::QUARANTINED;
 
 const PRESERVED: &[&str] = &[
     ".hive/knowledge",

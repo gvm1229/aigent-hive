@@ -994,22 +994,6 @@ pub(super) fn stage_differs(root: &Dir) -> Result<bool, InstallError> {
     )
 }
 
-/// Whether the copy differs only by files of Hive that were changed or deleted.
-pub(super) fn stage_can_be_settled(root: &Dir) -> bool {
-    // Anything that cannot be compared keeps the installer's own refusal.
-    let Ok(Some((expected, observed, other))) = compare_stage(root) else {
-        return false;
-    };
-    other.is_empty()
-        && observed.files != expected.files
-        && observed.files.contains_key(Path::new("plugin.json"))
-        && observed
-            .files
-            .keys()
-            .all(|path| expected.files.contains_key(path))
-        && observed.directories.is_subset(&expected.directories)
-}
-
 /// A removal lists and saves every item of the copy by name and must not go through a link, so
 /// a copy it cannot list completely stops it before anything changes.
 pub(super) fn require_listable_stage(root: &Dir) -> Result<(), InstallError> {
