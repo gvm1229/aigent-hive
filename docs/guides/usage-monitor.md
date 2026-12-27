@@ -73,7 +73,7 @@ hive usage monitor set --advice off --automatic-limit off
 
 - 따로 또는 함께 사용. 다시 켜기는 `on`
 - `--session <세션 ID>`를 붙이면 그 세션만, 없으면 모든 세션. 세션의 선택이 전체 설정보다 우선
-- 측정과 Discord의 하한·초기화 알림은 유지. 자율 루프에 따로 정한 예산 하한도 유지
+- 측정과 Discord의 하한·초기화 알림은 유지
 - 저장 위치: `usage_monitor.advice_enabled`, `usage_monitor.automatic_limit_enabled`
 
 ## 이 세션만 끄기
@@ -92,7 +92,7 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 
 - 다섯 상태: `defer-large`(주간 한도가 시간보다 빨리 줄어듦, 1자리·작은 일만), `large-now`(5시간 한도 넉넉, 3자리), `wait-reset`(5시간 한도가 적고 30분 안에 초기화, 0자리·초기화 뒤 재개), `small-only`(5시간 한도 부족, 1–2자리), `normal`(긴 한도만 있음, 3자리)
 - 새 자동 작업의 시작이 0건인 때: 정한 기준 도달(`hive.usage-auto-threshold`), 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하(`hive.usage-auto-weekly-floor`, 5% 미만의 주간 기준을 정했으면 그 기준 적용), 소진(`hive.usage-auto-exhausted`), 곧 초기화(`hive.usage-auto-wait-reset`). 크레딧이나 추가 요금으로 하한 이동 0건
-- 측정 없음: 잴 수 없는 환경이면 세 앱 모두 한 번 알린 뒤 시작(아래 "사용량을 잴 수 없는 환경의 한 번 알림"). 손상된 값, Claude의 전달을 기다리는 세션은 새 작업자 자리, `msg` 흐름 단계, 하위 에이전트 허가 0건. `hive run resume`과 자율 루프는 경고 뒤 계속
+- 측정 없음: 잴 수 없는 환경이면 세 앱 모두 한 번 알린 뒤 시작(아래 "사용량을 잴 수 없는 환경의 한 번 알림"). 손상된 값, Claude의 전달을 기다리는 세션은 새 작업자 자리, `msg` 흐름 단계, 하위 에이전트 허가 0건. `hive run resume`은 경고 뒤 계속
 - 프로젝트 기준이 전역보다 높으면 그 값이 그 프로젝트의 주간 하한(`weekly_floor_source: project`)
 
 조절값(`usage_monitor.auto`, 도구별 `usage_monitor.tools.<도구>.auto`로 덮어쓰기 가능). 변경: `hive usage monitor set [--tool <도구>] --auto weekly_floor_percent=10`. 범위 밖이나 모르는 키는 거부하고 파일 유지:
@@ -180,14 +180,14 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 - 쉬운 설명: 놀이기구 표와 비슷. 표(허가)는 한 사람(세션·프로세스), 한 놀이기구(작업 종류·작업 ID)에 한 번만 쓸 수 있고 60초가 지나거나 규칙(정책)이 바뀌면 못 씀. 직접 시킨 일의 통과와 그 일에서 넘겨주는 다음 일(위임)의 표는 별개
 - 명령: `hive usage authorize --kind <종류> --task-id <ID> --target <폴더> --session-id <ID> --process-id <PID>`가 표를 주고(`hive.usage-automatic-authorized`, `data.permit`), 시작 직전에 `hive usage authorize consume --permit <ID> ...`가 표를 씀(`hive.usage-permit-consumed`). 표는 `.hive/runtime/usage-permits/`에 저장, 쓴 표·만료 뒤 12시간 지난 표는 새 표를 줄 때 정리
 - 표를 저장하지 못할 때(OV170-368): 검사의 답은 그대로. 통과한 작업은 종료 0으로 시작 가능하고 `data.warning_code`는 `hive.usage-permit-unsaved`, `data.warning`에 파일 위치와 원인. `data.permit`이 비어 있으면 `consume` 없이 한 번 시작. 잃는 것: 나중 검사와 훅이 그 표를 못 봄. 썼다는 기록만 실패하면 표가 만료될 때까지(최대 60초) 쓰지 않은 표로 보임. 측정된 한도의 거부는 그대로 거부
-- 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`hive msg` 중개 작업자, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
+- 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(옛 허가 기록을 읽기 위한 이름), `run-resume`(`hive run resume`), `lane`(`hive msg` 중개 작업자, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
 - 거부 코드: `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 기준 도달 `hive.usage-auto-threshold`, 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`
 - 측정 없음(OV170-329): 모든 종류 통과. 표의 `usage_code`는 `hive.usage-observation-warning`, `measurement_trust`는 `unmeasured`, `report_label`은 "사용량 미확인 상태". 손상된 값과 오래된 값도 측정 없음으로 처리
 - 세션 자신의 값과 사용자 전역 값이 모두 있을 때: 한도마다 더 늦게 잰 값으로 판정. 쉬던 세션이 다시 보낸 옛 값은 처음 잰 시각으로 취급
 - 초기화권으로 한도가 다시 차면 그 한도의 진행 허락 종료. 다시 기준에 닿으면 새로 질문
 - 세션 자신의 값이 없을 때: 같은 도구의 사용자 전역 최신 값(15분 이내)으로 판정. 같은 계정의 모든 화면이 한도를 공유하기 때문. 기준을 넘은 Claude 값은 오래되어도 초기화 전까지 유효
 - 통과로 남는 것: 사용자가 고른 세션 해제(`hive.usage-session-bypassed`)와 모니터 끔(`hive.usage-disabled`·`hive.usage-preflight-disabled`). 표의 `usage_code`에 기록
-- 바뀐 호출부: `hive run resume`은 이 검사를 직접 부르고 실행 허가 기록(`dispatch-authorizations`)을 쓰기 직전에 표를 씀(기록의 `usage_permit_id`). 자율 루프의 준비는 그 실행 허가를 다시 확인. `hive msg flow start|advance|requeue`와 `hive msg ack`은 Hive 프로젝트에서 사용량 모니터가 켜져 있으면 `--session-id`·`--process-id`가 필요하고, 없거나 거부되면 단계 메시지 생성 0건(`hive.msg-flow-usage-session-required` 또는 거부 코드). 거부된 `flow start`의 파일 쓰기 0건
+- 바뀐 호출부: `hive run resume`은 이 검사를 직접 부르고 실행 허가 기록(`dispatch-authorizations`)을 쓰기 직전에 표를 씀(기록의 `usage_permit_id`). `hive msg flow start|advance|requeue`와 `hive msg ack`은 Hive 프로젝트에서 사용량 모니터가 켜져 있으면 `--session-id`·`--process-id`가 필요하고, 없거나 거부되면 단계 메시지 생성 0건(`hive.msg-flow-usage-session-required` 또는 거부 코드). 거부된 `flow start`의 파일 쓰기 0건
 - 도구별 훅: 직접 도구 호출과 요청은 하한 아래여도 멈추지 않고 안내 한 줄(Claude `systemMessage`, Antigravity `PreToolUse`의 `reason`). 하위 에이전트·세션을 띄우는 Claude 도구(`Agent`·`Task`·`Workflow`·`mcp__ccd_session__start_session`·`mcp__ccd_session__hand_off_to_session`)만 판정(OV170-234, 유지관리자 결정 D2): 그 세션의 쓰지 않은 `subagent` 표가 있으면 그 표를 쓰고 통과. 그 밖의 거부 조건은 하나뿐: 실제로 잰 값이 사용자가 정한 선을 넘었고(`hive.usage-auto-threshold`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`) 그 한도가 아직 초기화 전. 측정 없음·초기화가 지난 값·5시간 속도 조절만 걸린 경우는 통과와 한 줄 알림. 기록 나이는 따지지 않음(이유: 한 창 안의 사용량은 증가만 가능). `hive usage relay`로 넘긴 데스크톱 값도 사용자 루트의 도구별 기록(`.hive/runtime/usage-readings/tools/claude.json`)에도 저장, 훅의 판정 근거로 사용. `hive usage session --action disable`로 끈 세션은 통과
 - 한계: 훅이 없는 호스트(Codex, 훅이 등록되지 않은 Antigravity)와 Antigravity의 하위 에이전트 도구(훅 문서에 이름 없음)는 Skill 문장과 이 검사 명령만으로 지킴. 호스트가 띄우는 하위 에이전트를 Hive가 직접 막지 못함. 훅은 세션만 알고 프로세스는 모르므로 `subagent` 표는 같은 세션의 어느 프로세스든 사용 가능. 전달 값은 에이전트가 넣는 값이라 위조의 완전한 차단은 불가(OV170-175와 동일)
 
@@ -199,8 +199,8 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 - 대상 아님(`hive.usage-exception-not-eligible`): 측정값이 있는 세션(데스크톱 Code 탭의 구독 계정 포함, 플러그인이 자동 측정), 일시적 실패(`unavailable` 전달, 낡은 상태 줄 기록), 미확인 환경(Team·Enterprise, Antigravity IDE), 세션 해제를 이미 고른 세션. 이때는 측정을 고치는 것이 해결 방법
 - 판정 근거 미확인: 터미널 Claude의 API 키·Bedrock·Vertex와 Gemini API 키로 쓰는 Antigravity는 호스트가 "측정 대상 없음"을 알려 주는 경로를 아직 찾지 못함(상태 줄 입력에는 `rate_limits`가 빠질 뿐 계정 종류 필드가 없고, Antigravity 콜백에도 계정 종류 필드가 없음). 확정 전까지 일시적 실패와 같은 쪽(더 엄격한 쪽)으로 처리. 확인한 경로는 [OV170-173 기록](../research/overhaul/OV170-173.md)
 - 순서: 먼저 `hive usage exception grant --kind structural-unavailable --preview --session-id <ID> --process-id <PID> [--target <폴더>]`로 미리보기(결과 `hive.usage-structurally-unavailable`, `data.confirm` 확인 지문, 자리 수, 시간, 근거). 사용자가 이 세션에 한해 분명히 허락했을 때만 `... --confirm <확인 지문>`(결과 `hive.usage-structural-exception`). 이어가기·급함·목표 문구는 허락이 아님(세션 해제와 같은 규칙). 지문은 세션·프로세스·정책 지문·근거·시간 설정에 묶여, 그중 하나라도 바뀌면 다시 미리보기
-- 효과: 자동 실행 허가 검사(`hive usage authorize`)가 `hive.usage-structural-exception`으로 통과하고 표(`data.permit`)에 `allowed_slots`(= `min(unknown_pace_slots, 2)`)와 `report_label` 기록. 서로 다른 `slot` 작업은 허락 하나당 2개까지, 세 번째는 거부(같은 작업 ID의 재확인은 같은 자리). 자리를 쓰지 않는 작업(검토자 등)도 같은 표시로 통과. 루프 예산·정책·프로젝트 기준 같은 다른 제한은 그대로
-- 보고: 허락 중의 모든 지휘·루프 보고와 현황판에 `report_label`("사용량 미확인 상태", 영어 설정은 `usage unconfirmed`)
+- 효과: 자동 실행 허가 검사(`hive usage authorize`)가 `hive.usage-structural-exception`으로 통과하고 표(`data.permit`)에 `allowed_slots`(= `min(unknown_pace_slots, 2)`)와 `report_label` 기록. 서로 다른 `slot` 작업은 허락 하나당 2개까지, 세 번째는 거부(같은 작업 ID의 재확인은 같은 자리). 자리를 쓰지 않는 작업(검토자 등)도 같은 표시로 통과. 정책·프로젝트 기준 같은 다른 제한은 그대로
+- 보고: 허락 중의 모든 지휘 보고와 현황판에 `report_label`("사용량 미확인 상태", 영어 설정은 `usage unconfirmed`)
 - 끝나는 조건: 허락 뒤 12시간(설정 `usage_monitor.structural_exception_hours`, 1–24), 정책 변경(하한 등), 유효한 측정 도착(그때부터 일반 규칙), `hive usage exception revoke --session-id <ID>`. 다른 세션·같은 세션의 다른 프로세스(하위 에이전트)·다음 세션은 기록을 쓰지 못함
 - 확인: `hive usage exception status --session-id <ID> --process-id <PID>`가 지금 상태(세 결과 코드 중 하나), 쓴 자리 수, 끝나는 시각 표시
 - 알림: 허락·종료(만료·정책 변경·측정 도착)·취소 때 `usage-monitor` 경로 Discord 알림 1건씩
@@ -236,7 +236,6 @@ hive usage session --target <폴더> --host <앱> --session-id <세션 ID> --pro
 - 같은 판단을 두 곳에서 사용: 자동 재개의 초기화 판단과 백그라운드 측정의 한도별 초기화 사건(`reset_windows`). 신호가 있으면 백그라운드 측정도 초기화 시각 경과만으로는 초기화 사건 없음. 앞선 측정이 낡았으면(유효 시간 경과) 그 신호도 비교 대상 제외
 - 결과 표시: 허용 결과(`hive.usage-allowed`)의 `data.recovery_source`(`official`·`inferred`)와 `data.recovery`(받은 신호, 막힌 한도, 모순)
 - 근거 원문: openai/codex 저장소 `codex-rs/app-server-protocol/schema/typescript/v2/`의 `GetAccountRateLimitsResponse.ts`·`RateLimitSnapshot.ts`·`RateLimitReachedType.ts`(2026-12-16 열람, 마지막 변경 2026-09-02). `ordinaryUsageAllowed` 설명: "Null means unavailable; clients must not infer recovery from percentages or reset times"
-- 자율 루프의 하한 정지 뒤 자동 재개(OV170-111): 재개 직전의 새 측정에 공식 신호가 `blocked`·`unknown`인 한도가 있으면 남은 비율이 하한 위여도 대기 유지. 신호가 없거나 `allowed`면 기존 조건(하한 + 5%) 그대로. 읽을 수 없는 신호 값은 `unknown` 취급. `auto-wait-reset`(OV170-167)은 그 항목에서 같은 규칙 적용
 - 미확인: Codex가 100 초과 값을 실제로 보내는 빈도(실측 없음)
 
 ### Codex 지출 한도(OV170-176)
@@ -268,7 +267,7 @@ Codex는 한도 창의 길이(`windowDurationMins`)와 초기화 시각(`resetsA
 - 길이 미상 창: 길이가 null·없음·새 값(예: 1,440분)이면 창 하나로 기록. 이름은 `provider`, 한도 묶음은 자리마다 따로(`unknown-cadence-primary`·`unknown-cadence-secondary`), 창 길이는 비움. 5시간·주간 창과 다른 묶음이라 서로 충돌 0건
 - 그대로 쓰는 것: 남은 비율, 초기화 시각, 하한(고른 기준 중 가장 엄한 값), 공식 회복 신호(`ordinaryUsageAllowed`·`rateLimitReachedType`)
 - 빼는 것: 속도 계산. 창 길이를 모르면 "초기화까지 남은 시간의 비율" 계산 불가. 길이가 숫자여도 Hive가 모르는 길이면 같은 취급
-- 초기화 시각 미상: `resetsAt`이 null·없음이면 "초기화 시각 미상"으로 기록. 판정에는 지나지 않는 표시값(9999-12-31 UTC, `UNKNOWN_RESET_UNIX_SECONDS`) 사용, 낡은 측정 취급 없음. 그 값의 날짜 표시 금지: 자율 루프 하한 정지 알림은 날짜 대신 "사용량 초기화 시각 미상" 표시, 재개 목표 시각 없음
+- 초기화 시각 미상: `resetsAt`이 null·없음이면 "초기화 시각 미상"으로 기록. 판정에는 지나지 않는 표시값(9999-12-31 UTC, `UNKNOWN_RESET_UNIX_SECONDS`) 사용, 낡은 측정 취급 없음. 그 값의 날짜 표시 금지
 - 초기화 시각 미상 창의 회복: 공식 신호로만 판단. 신호가 없는 옛 app-server에서 남은 비율이 오르면 회복이 아니라 측정 불명(`hive.usage-unknown`) 처리, 자동 실행만 차단. 백그라운드 측정도 이 창의 초기화 시각으로 초기화 사건 짐작 금지
 - 계속 형식 오류인 것: 길이 0·음수·문자열, 같은 자리 두 번(예: 300분 두 개), 지난 초기화 시각(`Stale`)
 - 기존 300·10,080·43,200분 창은 결과 변화 없음
@@ -418,7 +417,7 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 | CLI 형식 | Codex 0.178.0 스키마는 위 openai/codex 저장소의 생성 스키마로 확인, 지출 한도는 `codex app-server generate-json-schema`(codex-cli 0.178.0, 2026-12-16)로 확인 | `SpendControlLimitSnapshot`(`limit`·`used`·`remainingPercent`·`resetsAt`·`unit`), `spendControlReached` |
 | 상태 줄 입력 | 공식 문서 [Status line](https://code.claude.com/docs/en/statusline) | `rate_limits`는 Pro·Max·Ultra 또는 gateway에서만, 모델별 필드 없음, `spend_limit`은 100 초과 가능 |
 
-- 이 표의 환경에서 새 자동 작업은 아래 "앱별 자동 작업의 시작" 규칙 적용. `run-resume`과 자율 루프는 경고 뒤 계속. "측정 대상 없음"인 계정은 `hive.usage-structurally-unavailable`로 막히고, 사용자가 그 세션에 한해 허락하면 위 "구조적 측정 불가 예외"로 자리 2개까지 진행
+- 이 표의 환경에서 새 자동 작업은 아래 "앱별 자동 작업의 시작" 규칙 적용. `run-resume`은 경고 뒤 계속. "측정 대상 없음"인 계정은 `hive.usage-structurally-unavailable`로 막히고, 사용자가 그 세션에 한해 허락하면 위 "구조적 측정 불가 예외"로 자리 2개까지 진행
 
 ## 백그라운드 측정(Windows)
 
@@ -474,15 +473,14 @@ hive usage monitor disable --user-root <사용자 폴더>
 - 저장된 알림 선택 `usage_monitor.popup_enabled`는 Discord 알림 요청으로 해석. Discord 사용량 알림을 켜 두면 이 선택 없이도 전송
 - Windows 예약 작업: `conhost.exe --headless`로 백그라운드 측정을 창 없이 시작. `hive update`가 옛 `powershell.exe -WindowStyle Hidden` 예약 작업을 정확히 지우고 새 방식으로 등록
 - 옛 백그라운드 측정 사본 교체: 성공한 모든 갱신(`hive update`, 설정 갱신 완료)과 `npm install -g` 뒤 첫 일반 명령이 저장된 백그라운드 측정 버전이 지금 프로그램보다 낮으면 같은 절차(소유 확인·실행 파일 배치·예약 작업 교체·정상 관측 확인)로 교체. 고른 호스트와 무관, 같은 버전의 호스트 설치 기록 하나 필요. 읽기 전용 명령(`--check`·`--help`·`--version`, `doctor`, `check-target`, `knowledge prompt-context`)과 훅은 제외, 더 낮은 프로그램으로의 교체 없음, 실패 뒤 10분 재시도 대기. `hive doctor`의 `data.usage_monitor`와 `hive usage monitor status`의 `program_version`·`monitor_version_matches`로 버전 확인
-- 결정 질문에 답할 사람: `usage_monitor.discord.allowed_user_ids`(Discord 사용자 ID 0–8개). `hive discord register` 또는 설정의 "결정 질문에 답할 사람" 단계에서 봇 메시지의 ✅를 처음 누른 사람을 저장. 찾은 ID를 항상 표시. 반복 작업 scorecard의 `decision_channel.allowed_user_ids`가 있으면 그 목록 우선, 어디에도 없으면 `hive.loop-decision-users-not-configured`와 Discord 호출 0건([OV170-074](../research/overhaul/OV170-074.md))
+- 결정 질문에 답할 사람: `usage_monitor.discord.allowed_user_ids`(Discord 사용자 ID 0–8개). `hive discord register` 또는 설정의 "결정 질문에 답할 사람" 단계에서 봇 메시지의 ✅를 처음 누른 사람을 저장. 찾은 ID를 항상 표시. ([OV170-074](../research/overhaul/OV170-074.md))
 - 채널 고르기: 봇이 가져온 목록에서 이름으로 선택. 다른 메시지 종류에 이미 고른 채널도 목록에 남기고 다른 글자 색으로 표시
 - 메시지 구분: 모든 Hive Discord 메시지 맨 앞에 굵은 구분선(`━━━━━━━━━━━━━━━━`) 한 줄
 - 답이 없을 때: `usage_monitor.discord.no_reply_mode`(`auto`·`manual`·`independent`, 없으면 `auto`)와 기다리는 시간 `usage_monitor.discord.decision_wait_seconds`(60–86400초, 없으면 1800초). 설정의 "답이 없을 때"·"기다리는 시간" 단계(30분·1시간·4시간·24시간·분 단위 직접 입력)에서 선택, Discord 알림을 끄면 함께 제거([OV170-075](../research/overhaul/OV170-075.md))
-  - 자동: 루프를 시작하는 AI 에이전트가 루프마다 `decision_channel.on_timeout`을 정함. 중요하거나 되돌릴 수 없는 결정은 `pause`, 나머지는 `independent-work`
-  - 직접 승인: 모든 질문에 `pause`. 질문부터 답까지 모든 작업 정지, 백그라운드 에이전트 실행 금지, `hive loop wait`(모델 호출 없는 감시, 기본 30초·10–300초 간격)로 대기. 대기 중 `hive loop record`의 `continued`·`planned`·`critiqued`는 `hive.loop-decision-holding`으로 거부. 자동에서 루프가 `pause`를 고른 질문도 같은 대기
-  - 독립 작업: 모든 질문에 `independent-work`
-  - 시간: 점수표의 `timeout_seconds`가 있으면 그 값, 없으면 저장 값, 둘 다 없으면 30분. 저장 값이 상한이라 더 긴 점수표 값은 저장 값으로 줄임
-  - 시간 초과로 멈춘 루프: 이후 Discord 반응 무시. AI 에이전트 세션에서 받은 답을 `hive loop resume --choice <선택지>`로 기록하고 재개
+  - 자동: 질문하는 AI 에이전트가 질문마다 정함. 중요하거나 되돌릴 수 없는 결정은 멈추고 나머지는 계속
+  - 직접 승인: 질문마다 답이 올 때까지 모든 작업 정지
+  - 독립 작업: 답이 필요 없는 작업을 계속
+  - 지금 판에는 결정 질문을 보내는 명령 없음. 저장한 선택은 유지
 - 작업자 자리 현황판([OV170-169](../plans/active/0.17.0-usage-auto.md)): orchestrator가 작업자를 나눠 쓸 때 자리 상태를 메시지 1개로 보여 줌
   - 켜기: 설정의 "자리 현황판" 단계에서 켜기(`usage_monitor.discord.dashboard: on`, 기본은 끄기). 채널 순서(OV170-373): `orchestrator` → `loop` → `decision` → `mediation` 채널 → 기본 채널. 채널을 종류별로 나눈 설정(`layout: split`)에서 정해 둔 첫 채널 사용. 모두 없으면 한 번만 알리고 현황판 없이 계속
   - 켜기 전 확인: 켜기 질문, 적용 전 화면, `--dry-run`·`--apply` 결과의 `data.discord_dashboard`가 현황판이 갈 채널 ID를 표시

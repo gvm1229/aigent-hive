@@ -153,7 +153,7 @@ Hive는 Gemini Antigravity를 Codex·Claude Code보다 좁은 범위로 지원.
 - **되는 일:** Hive가 Antigravity에 Skill과 지침을 설치. 이후 사람이 `agy`나 Antigravity 앱을 다른
   앱처럼 직접 사용. Antigravity가 스스로 보내는 사용량 숫자는 Hive가 확인
 - **Hive가 Antigravity로 절대 하지 않는 일:** Hive가 스스로 Antigravity를 켜거나 조종하는 일. 작업자로
-  일 맡기기, 다른 앱의 결과 검토·판정, 자율 루프, 자동 재시작 모두 해당. Codex와 Claude Code는
+  일 맡기기, 다른 앱의 결과 검토·판정, 자동 재시작 모두 해당. Codex와 Claude Code는
   각자의 공식 명령줄·훅 기능이 이런 사용을 허용하므로 이 일들도 담당 가능
 - **이유:** Google [Antigravity 약관](https://antigravity.google/terms)(2026-12-17 확인)은 수정하지 않은
   Antigravity CLI를 다른 도구에서 부르는 일은 허용. 다만 Antigravity 로그인 토큰을 다른 소프트웨어에서
@@ -173,7 +173,7 @@ AI 앱 사이의 호출 가운데 기술적으로는 가능해도 Hive가 일부
 | 호출 | 약관 내용 | Hive의 처리 |
 | --- | --- | --- |
 | Hive나 다른 앱이 Claude 구독 로그인으로 `claude -p`(Claude Code의 비대화형 실행) 실행 | Anthropic [소비자 약관](https://www.anthropic.com/legal/consumer-terms) 3조: API 키 사용이나 Anthropic의 명시적 허용이 없으면 봇·스크립트 같은 자동 방식의 접근 금지. [Claude Code 법률 안내](https://code.claude.com/docs/en/legal-and-compliance): 구독 로그인은 Claude Code의 일반 사용용, Claude를 쓰는 제품은 API 키 사용, Anthropic은 사전 통지 없이 제재 가능. 두 문서 모두 이 호출의 허용·금지 명시 없음 | 약관이 분명히 허용할 때까지 사용 보류 |
-| Hive가 `agy`나 Antigravity 앱을 작업자·검토자·루프로 실행 | Google [Antigravity 약관](https://antigravity.google/terms) 6조: 수정하지 않은 Antigravity CLI의 헤드리스 실행은 다른 도구에서 불러도 허용. Antigravity 로그인 토큰의 다른 소프트웨어 사용, 모델 중계 서버로 바꾸기, 요금제 공유는 금지. 어기면 Antigravity 사용 정지 가능 | 사용 안 함: 허용 범위를 Hive가 아직 시험하지 않았고, 그때까지 유지관리자가 꺼 둠 |
+| Hive가 `agy`나 Antigravity 앱을 작업자·검토자로 실행 | Google [Antigravity 약관](https://antigravity.google/terms) 6조: 수정하지 않은 Antigravity CLI의 헤드리스 실행은 다른 도구에서 불러도 허용. Antigravity 로그인 토큰의 다른 소프트웨어 사용, 모델 중계 서버로 바꾸기, 요금제 공유는 금지. 어기면 Antigravity 사용 정지 가능 | 사용 안 함: 허용 범위를 Hive가 아직 시험하지 않았고, 그때까지 유지관리자가 꺼 둠 |
 | 앱의 로그인 토큰이나 자격 증명 파일을 읽거나 다시 사용 | Anthropic 법률 안내: Claude 로그인 토큰을 모으거나 저장하거나 중계하는 도구 금지. Antigravity 약관 6조 (a): 그 토큰의 다른 소프트웨어 사용 금지. OpenAI [Codex 로그인 안내](https://learn.chatgpt.com/docs/auth): `~/.codex/auth.json`을 비밀번호처럼 취급 | 항상 거부 |
 
 0.17.0부터 Hive는 다른 제공자를 쓰기 직전마다 세 가지를 차례로 확인: `hive setup`의 `user-providers`

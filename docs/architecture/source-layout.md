@@ -139,11 +139,6 @@ limited·expired·reused authorization은 brief 없이 `usage_unknown|usage-limi
 recovery로 종료. Hive 밖에서 capture된 JSON replay는 막을 수 없으므로 실제
 host/orchestration owner의 authorization ID 단일 소비 필수.
 
-Loop dispatch의 추가 gate: `hive loop checkpoint`의 authenticated usage evidence와
-exact run authorization locator·digest 결합 뒤 `hive loop prepare` 재검증. 결과는
-`.hive/runs/<run-id>/graph/prepared/`의 `prepared_only: true`, `spawned: false` record.
-Hive의 host process·model·subagent spawn 0건.
-
 `hive-core::judge`는 clean-context `JudgePackage`, verdict 전 digest-bound
 `JudgeAssignment`, assignment-bound final verdict와 verdict 후 별도
 `HumanApproval`을 검증. `hive-core::judge_auth`는 consumer target 밖의
@@ -309,23 +304,11 @@ Required capability의
 mutation 0건. Existing run의 missing·incompatible·version·evidence drift: owner 변경
 없음.
 
-Canonical loop graph:
-
-```text
-.hive/runs/<run-id>/graph/
-├── CURRENT.md
-├── revisions/<16-digit-revision>.md
-└── prepared/<usage-authorization-id>.json
-```
-
-`hive loop initialize|validate|checkpoint|steer|prepare|recover`: immutable DAG revision,
-cycle·self-edge·unreachable·orphan criterion gate, evidence-bound success edge, independent
-verification role, bounded retry·backoff·failure fingerprint, explicit steering과 terminal
-`blocked|failed|complete` 계약. `prepare`: one-time usage/run authorization, current STATUS,
-role, fresh capability와 전체 evidence의 optimistic validation 뒤 data-only record 생성.
-현재 baseline의 scheduler·process spawn·tmux·OMX/OMC command·Stop continuation 0건.
-후속 native logical scheduler는 direct process spawn 없이 host envelope 사용. 세부 state와
-exit contract: [`run-lifecycle.md`](run-lifecycle.md).
+반복 작업은 앱 담당: 앱의 `/goal`이나 `autonomous-workflow` Skill 사용. Hive의 반복 상태
+기록은 0.17.0에서 삭제([ADR-0037](../decisions/ADR-0037-remove-hive-loop.md)). Scheduler·
+process spawn·tmux·OMX/OMC command·Stop continuation 0건. 후속 native logical scheduler는
+direct process spawn 없이 host envelope 사용. 세부 state와 exit contract:
+[`run-lifecycle.md`](run-lifecycle.md).
 
 ## Phase 6 attested release와 update
 

@@ -5,7 +5,7 @@ topic_slug: judge-verification
 language: en
 counterpart: ../ko/judge-verification.md
 title: "Judge Verification Boundary"
-summary: "Hive re-verifies an externally signed Ed25519 Judge quorum before accepting loop terminal evidence."
+summary: "The verification boundary of an externally signed Ed25519 Judge quorum."
 tags: [judge, security, verification]
 aliases: ["Ed25519 judge quorum"]
 sources:
@@ -21,9 +21,7 @@ status: active
 # Judge Verification Boundary
 
 Hive packages bounded evidence and verifies externally signed assignments, verdicts,
-and critical human approvals; it never owns private keys or signs artifacts. A loop
-Judge verifier must bind a v2 quorum request digest, an external protected trust root,
-and its exact run, revision, node, attempt, and evidence ID. Hive re-evaluates the
-Ed25519 quorum and accepts the evidence only for an authenticated PASS with the same
-subject. A bare authentication flag, an unsigned request, changed request bytes, or a
+and critical human approvals; it never owns private keys or signs artifacts. A PASS
+counts only when the Ed25519 quorum of a v2 quorum request verifies against an external
+protected trust root. A bare authentication flag, an unsigned request, changed request bytes, or a
 target-contained trust root cannot authorize completion.

@@ -1,10 +1,9 @@
-# Durable run and loop lifecycle
+# Durable run lifecycle
 
 ## 소유 경계
 
-- Hive 소유: `.hive/runs/<run-id>/`의 tracked Markdown, immutable graph revision,
-  evidence 검증, checkpoint·resume·steering·prepare 계약과 예정된 event reducer·logical
-  scheduler·lease·receipt·cancel·team·multi-goal state
+- Hive 소유: `.hive/runs/<run-id>/`의 tracked Markdown, evidence 검증, checkpoint·resume
+  계약과 예정된 event reducer·logical scheduler·lease·receipt·cancel·team·multi-goal state
 - Host 소유: model 실행, subagent 생성, native task identity와 declarative envelope 소비
 - Hive 금지 범위: model call, model·subagent process spawn, provider session daemon,
   provider API·credential, `omx|omc` command 호출
@@ -26,13 +25,7 @@
 ├── PLAN.md
 ├── STATUS.md
 ├── HANDOFF.md
-├── evidence/
-└── graph/
-    ├── CURRENT.md
-    ├── revisions/
-    │   └── <16-digit-revision>.md
-    └── prepared/
-        └── <usage-authorization-id>.json
+└── evidence/
 ```
 
 - `PLAN.md`: checkbox criterion ID 기준의 required acceptance 정본
@@ -40,10 +33,7 @@
   frontmatter와 exact Markdown body
 - `HANDOFF.md`: 여러 active role이 공유하는 역할별 handoff envelope;
   [`role-lifecycle.md`](role-lifecycle.md)의 strict RFC 3339 `date-time` 계약
-- `evidence/`: checkpoint와 graph transition이 참조하는 bounded local file
-- `graph/revisions/`: content-bound immutable graph revision chain
-- `graph/CURRENT.md`: exact current revision과 digest pointer
-- `graph/prepared/`: host-owned dispatch 직전의 one-time authorization-bound data record
+- `evidence/`: checkpoint가 참조하는 bounded local file
 - Resume 정본 제외 대상: SQLite, transcript, host runtime state
 
 Evidence locator의 exact 형식:
@@ -52,42 +42,24 @@ Evidence locator의 exact 형식:
 .hive/runs/<run-id>/evidence/<safe-relative-file>#sha256:<64-lowercase-hex>
 ```
 
-각 passed criterion의 `criterion_evidence` 필수. Checkpoint, resume, loop validation과
-prepare에서 referenced file의 no-follow bounded read와 exact digest 재계산. Missing,
-unsafe, stale 또는 tampered evidence: status write·graph transition·dispatch preparation
-차단.
+각 passed criterion의 `criterion_evidence` 필수. Checkpoint와 resume에서 referenced
+file의 no-follow bounded read와 exact digest 재계산. Missing, unsafe, stale 또는
+tampered evidence: status write·dispatch preparation 차단.
 
-## Loop graph lifecycle
+## 반복 작업
 
-| Command | 현재 계약 |
-| --- | --- |
-| `hive loop initialize` | revision 1, `CURRENT.md`, immutable graph source의 원자적 초기화 |
-| `hive loop validate` | current pointer·revision chain·DAG·evidence·terminal invariant 검증 |
-| `hive loop checkpoint` | attempt, evidence, retry 또는 terminal outcome의 새 immutable revision |
-| `hive loop steer` | user-bound proposal과 영향 edge를 포함한 명시적 graph revision |
-| `hive loop prepare` | exact node·retry·steering dispatch의 data-only 준비 |
-| `hive loop recover` | bounded revision chain과 current state의 fresh-session 복구 |
-
-Graph static gate:
-
-- cycle·self-edge·unreachable node·orphan acceptance criterion 거부
-- success edge마다 exact evidence predicate와 독립 verification role 필수
-- node별 bounded retry, deterministic backoff, 동일 failure fingerprint 반복 중지
-- terminal outcome: `blocked|failed|complete`
-- steering 필수 결합: base revision·reason·affected edge·user boundary·proposal digest
-- steering에 의한 기존 revision 수정 없음; 새 immutable revision만 허용
-- 전체 revision-chain recovery 상한: 32 MiB
+- 반복은 앱 담당: 앱의 `/goal`이나 `autonomous-workflow` Skill 사용
+- Hive의 반복 상태 기록과 graph는 0.17.0에서 삭제([ADR-0037](../decisions/ADR-0037-remove-hive-loop.md))
 
 ## Fresh capability input
 
-Checkpoint, resume와 loop prepare의 명시적 fresh capability JSON 필수. Capability path의
+Checkpoint와 resume의 명시적 fresh capability JSON 필수. Capability path의
 no-follow regular-file preflight, nonblocking·no-follow open, opened handle의 type·identity,
 size·`mtime`·read length 안정성 검증. 미래 `mtime` 또는 60초 이상 stale evidence:
 JSON parse, owner resolution·continuity, status write와 dispatch preparation 전 거부.
 
-Graph의 capability snapshot과 current host resolution의 exact digest 결합. Required
-capability의 minimum support 미달: exact `host_capability_unsupported`, prepared record
-및 다른 mutation 0건.
+Required capability의 minimum support 미달: exact `host_capability_unsupported`, mutation
+0건.
 
 ## Run checkpoint
 
@@ -103,7 +75,7 @@ handoff 검증 뒤 `STATUS.md` 하나의 optimistic transaction.
 
 Owner pin의 full object: `host`, `host_version`, `surface`, `external_runtime`,
 `resolved_owner`, `resolution_evidence_digest`, `subagent_support`. 이후 checkpoint,
-resume와 loop prepare에서 불변.
+resume에서 불변.
 
 신규 `STATUS.md`와 shared `HANDOFF.md`의 첫 publish: exclusive hard-link primitive,
 published inode 확인, foreign racing destination 보존, exact recovery link 또는 rollback.
@@ -143,11 +115,7 @@ Automatic dispatch boundary:
 1. `hive usage check`: current session의 사용량 preflight
 2. `hive run resume --dispatch-intent automatic`: exact run revision·role·brief 하나에
    one-time authorization 하나 발급
-3. `hive loop checkpoint`: exact authorization locator·digest와 usage evidence의 graph
-   revision 결합
-4. `hive loop prepare`: current graph·전체 evidence·STATUS owner·active role·fresh
-   capability·authorization의 optimistic 재검증
-5. Host: exact prepared binding의 실제 실행과 authorization ID 단일 소비
+3. Host: exact brief의 실제 실행과 authorization ID 단일 소비
 
 Session window 우선, session 부재 시 exact single weekly fallback. History 위치:
 `.hive/runtime/usage-history/<account-digest>.json`. Measurement/reset 역행, 동일 reset의
@@ -163,25 +131,12 @@ ID 단일 소비 필수.
 
 ## Prepare-only host dispatch
 
-`hive loop prepare` 결과:
-
-- `.hive/runs/<run-id>/graph/prepared/<usage-authorization-id>.json`의 durable record
-- `prepared_only: true`, `spawned: false`
-- graph revision·graph digest·dispatch kind·node 또는 steering·attempt·role·brief digest
-  결합
-- capability snapshot·fresh resolution digest, usage evidence ID, run dispatch
-  authorization digest 결합
-- publish 전후 `CURRENT.md`, `STATUS.md`, capability, evidence, authorization의 optimistic
-  recheck
-- publish 후 drift: 새 prepared record rollback
-- 동일 exact request: idempotent no-op
-
-Hive의 host process·model·subagent 실행 0건. Prepared record는 실행 명령이 아닌 exact
+Hive의 host process·model·subagent 실행 0건. Brief와 authorization은 실행 명령이 아닌 exact
 host-owned dispatch data.
 
 ## Hive-native orchestration 전환
 
-현재 prepare-only graph 위의 default-off 확장 계획:
+현재 prepare-only 계약 위의 default-off 확장 계획:
 
 - Immutable event revision + `EVENT-CURRENT.toml` 단일 commit
 - Exact target·expected head·control epoch·authenticated one-time authority
