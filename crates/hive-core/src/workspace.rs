@@ -249,6 +249,21 @@ pub fn local_date_at(unix_seconds: u64, offset_minutes: i64) -> String {
     civil_date(local.div_euclid(86_400))
 }
 
+/// `YYYY-MM-DD HH:MM` of a Unix time seen from a time zone `offset_minutes` east of UTC.
+#[must_use]
+pub fn local_minute_at(unix_seconds: u64, offset_minutes: i64) -> String {
+    let local = i64::try_from(unix_seconds)
+        .unwrap_or(i64::MAX)
+        .saturating_add(offset_minutes.saturating_mul(60));
+    let rest = local.rem_euclid(86_400);
+    format!(
+        "{} {:02}:{:02}",
+        civil_date(local.div_euclid(86_400)),
+        rest / 3_600,
+        rest % 3_600 / 60
+    )
+}
+
 /// Minutes east of UTC for the computer's current local time, if the system tells.
 #[must_use]
 pub fn local_offset_minutes() -> Option<i64> {

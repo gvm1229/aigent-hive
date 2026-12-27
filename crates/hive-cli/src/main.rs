@@ -38,6 +38,7 @@ mod judge;
 mod knowledge;
 mod knowledge_scan;
 mod korean;
+mod local_time;
 mod loop_engineering;
 mod migration;
 mod msg;

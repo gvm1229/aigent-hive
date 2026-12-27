@@ -821,7 +821,7 @@ fn loop_notice(
 }
 
 /// The usage-floor pause notice (OV170-111). A known resume time is the large heading, in
-/// the reader's own time zone (`<t:N:F>`) with the UTC text beside it.
+/// the reader's own time zone (`<t:N:F>`) with the local time of this computer beside it.
 fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String {
     let manual = pause
         .blocked_hosts
@@ -856,7 +856,7 @@ fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String 
             }
             .to_owned(),
             format!("# ⏰ <t:{at}:F>"),
-            format!("({})", crate::discord::utc_time(at)),
+            crate::local_time::local_time(at),
         ]
     } else if manual {
         Vec::new()
@@ -1701,18 +1701,18 @@ mod review_fix_tests {
                 text.lines().any(|line| line == "# ⏰ <t:1765000000:F>"),
                 "{text}"
             );
-            assert!(text.contains("(2025-12-06 05:46:40 UTC)"), "{text}");
+            assert!(text.contains("2025-12-06 14:46 (UTC+09:00)"), "{text}");
             assert!(!text.contains(crate::discord::MESSAGE_SEPARATOR));
             let resumed = resume_notice_text("site", korean);
             assert!(resumed.starts_with("🎉 **"), "{resumed}");
         }
         assert_eq!(
             pause_notice_text("site", &timed, true),
-            "⏸️ **자율 루프 일시 정지**\n\n🔁 루프  `site`\n💬 남은 사용량이 설정한 하한에 닿음\n\n🔄 사용량 초기화 예정 시각\n# ⏰ <t:1765000000:F>\n(2025-12-06 05:46:40 UTC)\n\n▶️ 초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동 재개\n🔔 재개하면 다시 알림"
+            "⏸️ **자율 루프 일시 정지**\n\n🔁 루프  `site`\n💬 남은 사용량이 설정한 하한에 닿음\n\n🔄 사용량 초기화 예정 시각\n# ⏰ <t:1765000000:F>\n2025-12-06 14:46 (UTC+09:00)\n\n▶️ 초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동 재개\n🔔 재개하면 다시 알림"
         );
         assert_eq!(
             pause_notice_text("site", &timed, false),
-            "⏸️ **Autonomous loop paused**\n\n🔁 Loop  `site`\n💬 Remaining usage reached the floor\n\n🔄 Usage resets at\n# ⏰ <t:1765000000:F>\n(2025-12-06 05:46:40 UTC)\n\n▶️ After the reset, once fresh readings have room, the official `/loop` or scheduled task resumes it\n🔔 You get another notice then"
+            "⏸️ **Autonomous loop paused**\n\n🔁 Loop  `site`\n💬 Remaining usage reached the floor\n\n🔄 Usage resets at\n# ⏰ <t:1765000000:F>\n2025-12-06 14:46 (UTC+09:00)\n\n▶️ After the reset, once fresh readings have room, the official `/loop` or scheduled task resumes it\n🔔 You get another notice then"
         );
         assert_eq!(
             resume_notice_text("site", true),

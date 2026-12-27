@@ -1479,7 +1479,7 @@ fn thirteen_a_third_claim_is_refused_when_two_slots_are_allowed() {
         message.contains("usage auto state small-only (hive.usage-auto-small-only); next reset 2"),
         "{message}"
     );
-    assert!(message.ends_with(" UTC"), "{message}");
+    assert!(message.ends_with(" (UTC+09:00)"), "{message}");
     assert_eq!(message.lines().count(), 1, "{message}");
 }
 
@@ -1871,7 +1871,7 @@ fn the_three_pacing_refusals_speak_the_saved_language() {
             assert_eq!(refused["exit_code"], 3);
             let data = &refused["data"];
             let reset = data["held_by"][0]["resets_at_unix_seconds"].as_u64();
-            let reset = crate::discord::utc_time(reset.unwrap());
+            let reset = crate::local_time::local_time(reset.unwrap());
             let ending = if language == "ko" {
                 format!(". 시작을 막은 한도: 5시간 한도(session) 35% 남음, 초기화 시각 {reset}. 사용량 auto 상태 small-only(hive.usage-auto-small-only), 다음 초기화 시각 {reset}")
             } else {
