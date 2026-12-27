@@ -760,6 +760,12 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 (models, "Only you may run on tier 1 (`tier` below). All others (cloud, guide, read-only) run on tier "
                          "2 or lower, except a pre-stable review [with a permit]"
                          "(references/worker-sessions.md#pre-stable-review)."),
+                # OV170-387 (maintainer, 2026-12-27): allowed, never required.
+                (models, "Your model is the user's choice; the table's `orchestrator` answer is only the default. "
+                         "Tier 1 is allowed for you, never required: do not ask for it or switch to it."),
+                (details, "Only the commanding session may run on tier 1, and it does not have to: the user picks its "
+                          "model, and tier 2 is the default."),
+                (details, "never write it as needed in a handoff or start prompt for the next commanding session."),
                 (details, "The only exception: the one review round right before a stable release, when the project's "
                           "own rules ask for a tier 1 reviewer. Every other helper, worker and guide session stays at "
                           "tier 2 or lower."),
