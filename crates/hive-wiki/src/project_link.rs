@@ -23,6 +23,9 @@ use std::path::{Path, PathBuf};
 const PREFIX: &str = "zz-hive-";
 /// A computer with a folder of this project, followed by what identifies that folder.
 const MEMBER: &str = "zz-hive-at-";
+/// The same, but told by a computer that brought the project from another cloud. The computer
+/// itself never said it in this cloud and may have another address by now.
+const CARRIED: &str = "zz-hive-was-";
 /// A computer whose user took its folder out of this project.
 const LEFT: &str = "zz-hive-out-";
 /// What the user or an earlier connection says about another collection.
@@ -119,6 +122,9 @@ pub enum ProjectAnswer {
 pub struct ProjectLinks {
     /// The computers with a folder of this project.
     pub members: BTreeMap<String, ProjectEvidence>,
+    /// Computers of another cloud with a folder of this project. This proves nothing here, so it
+    /// only leads to a question, and each of them recognizes itself by it.
+    pub carried: BTreeMap<String, ProjectEvidence>,
     /// Computers that left, with the number of the latest time.
     pub left: BTreeMap<String, u32>,
     /// Statements about other collections, each with its number.
@@ -181,7 +187,9 @@ impl ProjectLinks {
             ELSEWHERE => self.elsewhere = true,
             MOVED => self.moved = true,
             _ => {
-                if let Some(rest) = alias.strip_prefix(MEMBER) {
+                let member = alias.strip_prefix(MEMBER).map(|rest| (rest, true));
+                let carried = || Some((alias.strip_prefix(CARRIED)?, false));
+                if let Some((rest, told_here)) = member.or_else(carried) {
                     let (member, value) = rest.split_at_checked(16)?;
                     if !is_hex(member, 16) {
                         return None;
@@ -195,7 +203,12 @@ impl ProjectLinks {
                             Some((kind, digest.to_owned()))
                         }
                     };
-                    let known = self.members.entry(member.to_owned()).or_default();
+                    let list = if told_here {
+                        &mut self.members
+                    } else {
+                        &mut self.carried
+                    };
+                    let known = list.entry(member.to_owned()).or_default();
                     match value {
                         Some(("-k", digest)) => {
                             known.keys.insert(digest);
@@ -243,26 +256,15 @@ impl ProjectLinks {
 
     fn aliases(&self) -> Vec<String> {
         let mut aliases = Vec::new();
-        for (member, evidence) in &self.members {
-            aliases.push(format!("{MEMBER}{member}"));
-            aliases.extend(
-                evidence
-                    .keys
-                    .iter()
-                    .map(|key| format!("{MEMBER}{member}-k{key}")),
-            );
-            aliases.extend(
-                evidence
-                    .roots
-                    .iter()
-                    .map(|root| format!("{MEMBER}{member}-r{root}")),
-            );
-            aliases.extend(
-                evidence
-                    .name
-                    .iter()
-                    .map(|name| format!("{MEMBER}{member}-n{name}")),
-            );
+        let members = self.members.iter().map(|one| (MEMBER, one));
+        let carried = self.carried.iter().map(|one| (CARRIED, one));
+        for (prefix, (member, evidence)) in members.chain(carried) {
+            let start = format!("{prefix}{member}");
+            let keys = evidence.keys.iter().map(|key| format!("{start}-k{key}"));
+            let roots = evidence.roots.iter().map(|root| format!("{start}-r{root}"));
+            let name = evidence.name.iter().map(|name| format!("{start}-n{name}"));
+            aliases.extend(keys.chain(roots).chain(name));
+            aliases.push(start);
         }
         for (member, number) in &self.left {
             aliases.push(format!("{LEFT}{member}-{number}"));
@@ -307,6 +309,17 @@ impl ProjectLinks {
         self.members
             .values()
             .any(|known| !known.keys.is_disjoint(keys))
+    }
+
+    /// Every computer with a folder of this project, also those of another cloud.
+    fn everyone(&self) -> impl Iterator<Item = (&String, &ProjectEvidence)> {
+        self.members.iter().chain(&self.carried)
+    }
+
+    /// Whether some computer has, or had in another cloud, a folder of this project.
+    #[must_use]
+    pub fn is_used(&self) -> bool {
+        self.everyone().next().is_some()
     }
 
     /// Say something about `other` that counts from now on.
@@ -374,19 +387,19 @@ pub fn relation(left: &CollectionRecord, right: &CollectionRecord) -> ProjectRel
         None => {}
     }
     let (a, b) = (ProjectLinks::of(left), ProjectLinks::of(right));
-    let pairs = || {
-        let theirs = &b.members;
-        a.members
-            .values()
-            .flat_map(move |mine| theirs.values().map(move |other| (mine, other)))
-    };
-    if pairs().any(|(mine, other)| mine.shares_key(other)) {
+    // Only what a computer said in this cloud is proof.
+    if a.members.values().any(|mine| b.has_key(&mine.keys)) {
         return ProjectRelation::Same;
     }
-    let close = pairs().any(|(mine, other)| {
+    let mut pairs = a
+        .everyone()
+        .flat_map(|(_, mine)| b.everyone().map(move |(_, other)| (mine, other)));
+    let close = pairs.any(|(mine, other)| {
         let one_without_history = mine.roots.is_empty() || other.roots.is_empty();
         let same_name = mine.name.is_some() && mine.name == other.name;
-        !mine.roots.is_disjoint(&other.roots) || (one_without_history && same_name)
+        mine.shares_key(other)
+            || !mine.roots.is_disjoint(&other.roots)
+            || (one_without_history && same_name)
     });
     if close {
         ProjectRelation::Unsure
@@ -540,9 +553,11 @@ impl CloudProjects {
     }
 
     pub(crate) fn mine(&self, links: &ProjectLinks) -> Option<ProjectEvidence> {
-        let own = links.members.get(&self.member);
-        let earlier = || self.earlier.iter().find_map(|name| links.members.get(name));
-        own.or_else(earlier).cloned()
+        let find = |list: &BTreeMap<String, ProjectEvidence>| {
+            let earlier = || self.earlier.iter().find_map(|name| list.get(name));
+            list.get(&self.member).or_else(earlier).cloned()
+        };
+        find(&links.members).or_else(|| find(&links.carried))
     }
 
     /// What identified the folder here when this record was written.
@@ -558,11 +573,11 @@ impl CloudProjects {
         own.map(|(_, number)| *number).max().unwrap_or(0)
     }
 
-    /// The other computers with a folder of this project.
+    /// The other computers with a folder of this project, also those of another cloud.
     #[must_use]
     pub fn others<'a>(&self, links: &'a ProjectLinks) -> Vec<&'a ProjectEvidence> {
-        let members = links.members.iter();
-        members
+        links
+            .everyone()
             .filter(|(member, _)| !self.is_me(member))
             .map(|(_, evidence)| evidence)
             .collect()
@@ -574,12 +589,35 @@ impl CloudProjects {
             return;
         }
         let before = self.mine(links);
+        let told_here = links.members.keys().any(|member| self.is_me(member));
         links.members.retain(|member, _| !self.is_me(member));
-        if belongs {
-            let now = self.evidence.get(id).cloned().or(before);
-            links
-                .members
-                .insert(self.member.clone(), now.unwrap_or_default());
+        links.carried.retain(|member, _| !self.is_me(member));
+        if !belongs {
+            return;
+        }
+        let member = self.member.clone();
+        match (self.evidence.get(id), before) {
+            // The folder cannot be read now, so this cloud hears nothing new about it.
+            (None, Some(before)) if !told_here => links.carried.insert(member, before),
+            (now, before) => {
+                let now = now.cloned().or(before);
+                links.members.insert(member, now.unwrap_or_default())
+            }
+        };
+    }
+
+    /// The cloud does not have this project yet. What the other computers said in an earlier
+    /// cloud goes along, but only they can say it here.
+    pub(crate) fn carry(&self, id: &str, links: &mut ProjectLinks) {
+        for (member, evidence) in std::mem::take(&mut links.members) {
+            // A folder here that cannot be read now has nothing new to say either.
+            let told_here = self.is_me(&member) && self.evidence.contains_key(id);
+            let list = if told_here {
+                &mut links.members
+            } else {
+                &mut links.carried
+            };
+            list.insert(member, evidence);
         }
     }
 
@@ -596,6 +634,10 @@ impl CloudProjects {
     ) -> bool {
         let mine = self.mine(cloud);
         let others = self.others(cloud);
+        let proven = |now: &ProjectEvidence| {
+            let mut told_here = cloud.members.iter();
+            told_here.any(|(member, other)| !self.is_me(member) && other.shares_key(now))
+        };
         let Some(now) = self.evidence.get(id) else {
             // The folder cannot be read now, so nothing new can be concluded.
             return mine.is_none() && (apart || !agreed);
@@ -612,12 +654,10 @@ impl CloudProjects {
             Some(mine) => {
                 // Another computer with a copy of this user folder writes under the same name.
                 let foreign = last.is_some_and(|last| *last != mine) && mine != *now;
-                foreign
-                    || !(mine.still(now, &others)
-                        || others.iter().any(|other| other.shares_key(now)))
+                foreign || !(mine.still(now, &others) || proven(now))
             }
             None if others.is_empty() => apart || !agreed,
-            None => !others.iter().any(|other| other.shares_key(now)),
+            None => !proven(now),
         }
     }
 }
@@ -660,6 +700,7 @@ pub(crate) fn overtaken(
 pub(crate) fn learn(record: &mut CollectionRecord, cloud: &ProjectLinks) {
     let mut links = ProjectLinks::of(record);
     links.members.clone_from(&cloud.members);
+    links.carried.clone_from(&cloud.carried);
     links.unknown.clone_from(&cloud.unknown);
     links.hear_all(cloud);
     links.write(record);
@@ -667,10 +708,44 @@ pub(crate) fn learn(record: &mut CollectionRecord, cloud: &ProjectLinks) {
 
 /// Whether a copy of another computer's project here is the project the cloud has.
 pub(crate) fn familiar(record: &CollectionRecord, cloud: &ProjectLinks) -> bool {
-    let known = ProjectLinks::of(record).members;
-    cloud.members.iter().any(|(member, evidence)| {
-        known.get(member) == Some(evidence) || known.values().any(|one| one.shares_key(evidence))
-    })
+    let known = ProjectLinks::of(record);
+    let same_folder = cloud.everyone().any(|(member, evidence)| {
+        known
+            .everyone()
+            .any(|(name, one)| (name, one) == (member, evidence) || one.shares_key(evidence))
+    });
+    // A project that moved has no folder any more, but both know where it went.
+    same_folder
+        || known.answers.iter().any(|(other, said)| {
+            said.1 == ProjectAnswer::Same && cloud.answers.get(other) == Some(said)
+        })
+}
+
+/// The cloud uses the name `id` for a project that nothing connects with the one known here under
+/// it. What called that one the same as others was not about the project of the cloud.
+/// `empty`: neither a folder nor knowledge here is left under the name.
+pub(crate) fn forget_sameness(registry: &mut CollectionRegistry, id: &str, empty: bool) {
+    for record in &mut registry.collections {
+        let mut links = ProjectLinks::of(record);
+        if record.collection_id == id {
+            if !empty {
+                continue;
+            }
+            links = ProjectLinks {
+                elsewhere: true,
+                ..ProjectLinks::default()
+            };
+        } else {
+            let said = links.answers.get(id);
+            if said.is_some_and(|(_, answer)| *answer == ProjectAnswer::Same) {
+                links.answers.remove(id);
+            }
+            links.from = links.from.filter(|from| from != id);
+        }
+        if links != ProjectLinks::of(record) {
+            links.write(record);
+        }
+    }
 }
 
 /// The aliases of a cloud record together with what is known here.
@@ -1066,6 +1141,7 @@ impl RagStore {
         if old.here {
             // What the other computers say is about their project, not about what moves.
             old.members.clear();
+            old.carried.clear();
             old.answers.clear();
         }
         let to = change.own_place(from, None)?;

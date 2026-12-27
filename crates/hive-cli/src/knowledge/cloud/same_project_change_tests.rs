@@ -6,6 +6,7 @@ use crate::knowledge::cloud::cost::CloudProvider;
 use hive_wiki::bundle_io::BundlePublishMode;
 use hive_wiki::bundle_store::{export_bundle, import_bundle, BundleImportMode};
 use hive_wiki::cloud_sync::CloudItem;
+use hive_wiki::collection::CollectionRecord;
 use hive_wiki::portable::{BundleLimits, BundleScope};
 use hive_wiki::shared::canonical_root;
 use hive_wiki::store::RagStore;
@@ -46,9 +47,8 @@ fn joined() -> (Computer, PathBuf, Computer, PathBuf) {
 
 /// Give the project in `folder` the identifier another project has, as one path on two
 /// computers does.
-fn same_path(computer: &Computer, folder: &Path, other: &Computer, theirs: &Path) {
+fn same_path(computer: &Computer, folder: &Path, new: &CollectionRecord) {
     let old = computer.collection(folder).unwrap();
-    let new = other.collection(theirs).unwrap();
     for name in ["collections.yml", "projects.yml"] {
         let file = computer.root.path().join(".hive/config").join(name);
         let text = fs::read_to_string(&file).unwrap();
@@ -130,7 +130,7 @@ fn the_same_path_in_another_cloud_is_asked_again() {
     let there = two.place("b/app");
     repository(&there, "blog", Some(BLOG));
     two.set_up(&there);
-    same_path(&two, &there, &one, &here);
+    same_path(&two, &there, &one.collection(&here).unwrap());
     two.note(&there, "test.tool", "The tests use armadillo");
     two.settle_down();
     two.settle_down();
@@ -202,6 +202,153 @@ fn knowledge_of_an_unknown_project_stops_nobody() {
     two.settle_down();
     let store = RagStore::open(two.root.path()).unwrap();
     assert_eq!(store.load_collection_claims(&id).unwrap().len(), 1);
+}
+
+/// A computer with a cloud of its own, which is another project of the service.
+fn another_cloud() -> Computer {
+    let mut computer = Computer::new();
+    computer.world.renewed = Some("project-2");
+    computer.connect("neon");
+    computer
+}
+
+/// Go on with the cloud of `other`.
+fn go_to(computer: &mut Computer, other: &Computer) {
+    assert_eq!(computer.run("disconnect").code, "hive.cloud-disconnected");
+    computer.use_account_of(other);
+    let mut screen = computer.join("neon");
+    while computer.records().connection().is_none() {
+        screen = computer.choose(&screen, 0);
+    }
+    let sent = computer.run("sync --local-only upload");
+    assert_eq!(sent.code, "hive.cloud-synced", "{}", sent.message);
+}
+
+/// Found by random orders (seed 1077): one computer leaves the address and says so, and the other
+/// one, which did not hear it, takes the old address to another cloud. Only the computer itself
+/// can say there which address its folder has.
+#[test]
+fn an_address_told_to_an_earlier_cloud_proves_nothing_in_another_one() {
+    for changed in [true, false] {
+        let (mut one, mut two) = pair();
+        let here = one.place("a/blog");
+        repository(&here, "starter", Some(STARTER));
+        one.set_up(&here);
+        one.note(&here, "blog.tool", "The blog uses zebrafish");
+        one.settle_down();
+        two.settle_down();
+        let there = clone(&two, &here, "shop", Some(STARTER));
+        two.set_up(&there);
+        two.note(&there, "shop.tool", "The shop uses armadillo");
+        if changed {
+            address(&here, BLOG);
+            one.settle_down();
+        }
+        let other = another_cloud();
+        go_to(&mut two, &other);
+        two.settle_down();
+        assert!(!two.finds(&there, "zebrafish"));
+        assert!(two.questions());
+        go_to(&mut one, &other);
+        exchange(&mut one, &mut two);
+        if changed {
+            assert!(!two.finds(&there, "zebrafish") && !one.finds(&here, "armadillo"));
+            two.answer(false);
+            exchange(&mut one, &mut two);
+        }
+        // The same address, said by both in this cloud, is proof as ever.
+        assert_eq!(two.finds(&there, "zebrafish"), !changed);
+        assert_eq!(one.finds(&here, "armadillo"), !changed);
+        assert!(!one.questions() && !two.questions());
+    }
+}
+
+/// A folder whose project is in doubt, or whose address changed since the last sync, becomes no
+/// member just because the next cloud does not know the project yet.
+#[test]
+fn a_changed_address_is_asked_in_another_cloud_as_well() {
+    for (known_before, same) in [(true, false), (false, true)] {
+        let (mut one, here, mut two, there) = joined();
+        address(&there, BLOG);
+        if known_before {
+            two.settle_down();
+        }
+        two.note(&there, "new.tool", "The new part uses walrus");
+        one.note(&here, "old.tool", "The old part uses pelican");
+        let other = another_cloud();
+        go_to(&mut two, &other);
+        go_to(&mut one, &other);
+        exchange(&mut one, &mut two);
+        assert!(!one.finds(&here, "walrus") && !two.finds(&there, "pelican"));
+        two.answer(same);
+        exchange(&mut one, &mut two);
+        assert_eq!(one.finds(&here, "walrus"), same);
+        assert_eq!(two.finds(&there, "pelican"), same);
+        assert!(two.finds(&there, "armadillo") && two.finds(&there, "walrus"));
+        assert!(one.finds(&here, "zebrafish") && one.finds(&here, "pelican"));
+        assert!(!one.questions() && !two.questions());
+    }
+}
+
+/// Two connected computers that both go on with another cloud are not asked again.
+#[test]
+fn a_connection_goes_along_to_another_cloud() {
+    let (mut one, here, mut two, there) = joined();
+    let other = another_cloud();
+    go_to(&mut two, &other);
+    assert!(two.finds(&there, "zebrafish"));
+    go_to(&mut one, &other);
+    two.note(&there, "new.tool", "The new part uses walrus");
+    exchange(&mut one, &mut two);
+    assert!(one.finds(&here, "walrus"));
+    assert_eq!(one.facts(&here), two.facts(&there));
+    assert!(!one.questions() && !two.questions());
+}
+
+/// "The same project" was said about names that come from folder paths. In another cloud the name
+/// the project had before can belong to a project of somebody else.
+#[test]
+fn a_connection_does_not_reach_the_old_name_in_another_cloud() {
+    let (mut one, mut two) = pair();
+    let here = one.place("a/app");
+    repository(&here, "app", Some(APP));
+    one.set_up(&here);
+    one.note(&here, "build.tool", "The build uses zebrafish");
+    let there = clone(&two, &here, "app", Some(APP));
+    two.set_up(&there);
+    two.note(&there, "test.tool", "The tests use armadillo");
+    let before = [&(&one, &here), &(&two, &there)].map(|(at, folder)| at.collection(folder));
+    exchange(&mut one, &mut two);
+    let shared = one.id_of(&here);
+    assert_eq!(two.id_of(&there), shared);
+    let [first, second] = before.map(Option::unwrap);
+    let (mut moved, folder, old) = if first.collection_id == shared {
+        (two, there, second)
+    } else {
+        (one, here, first)
+    };
+    assert_ne!(old.collection_id, shared);
+
+    let mut three = another_cloud();
+    let recipes = three.place("c/recipes");
+    repository(&recipes, "recipes", Some(BLOG));
+    three.set_up(&recipes);
+    same_path(&three, &recipes, &old);
+    three.note(&recipes, "cook.tool", "The recipes use walrus");
+    three.settle_down();
+    go_to(&mut moved, &three);
+    exchange(&mut moved, &mut three);
+    assert_eq!(three.id_of(&recipes), old.collection_id);
+    assert!(!three.finds(&recipes, "zebrafish") && !three.finds(&recipes, "armadillo"));
+    assert!(!moved.finds(&folder, "walrus"));
+    assert!(!moved.questions() && !three.questions());
+    // Leaving the connection does not lead back to a name that is taken now.
+    let line = format!("separate --target {} --confirm yes", folder.display());
+    let done = moved.run(&line);
+    assert_eq!(done.code, "hive.cloud-separated", "{}", done.message);
+    exchange(&mut moved, &mut three);
+    assert_ne!(moved.id_of(&folder), old.collection_id);
+    assert!(!moved.finds(&folder, "walrus") && three.finds(&recipes, "walrus"));
 }
 
 fn export(computer: &Computer, name: &str) -> PathBuf {

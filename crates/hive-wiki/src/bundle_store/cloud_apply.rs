@@ -30,8 +30,8 @@ use crate::collection::{
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
 use crate::project_link::{
-    arrived, claim_id_in, familiar, joined_aliases, learn, may_travel, overtaken, relation,
-    CloudProjects, ProjectLinks, ProjectRelation,
+    arrived, claim_id_in, familiar, forget_sameness, joined_aliases, learn, may_travel, overtaken,
+    relation, CloudProjects, ProjectLinks, ProjectRelation,
 };
 use crate::rag::{
     claim_digest, is_retired, render_claim_markdown, AssertionStatus, CanonicalClaim,
@@ -710,14 +710,40 @@ impl RecordMerge {
                 .cloned(),
         );
         // Every record counts, also an unchanged one: the registry here can be older.
-        for item in merge.cloud.values().cloned().collect::<Vec<_>>() {
-            merge.meet(read_record(&item)?, request, files)?;
+        let records = merge.cloud.values().cloned().collect::<Vec<_>>();
+        let mut forgot = false;
+        for item in &records {
+            forgot |= merge.meet(read_record(item)?, request, files)?;
+        }
+        if forgot {
+            // What the records of this cloud say about each other stays.
+            for item in &records {
+                let record = read_record(item)?;
+                let mut known = merge.registry.collections.iter_mut();
+                let known = known.find(|known| known.collection_id == record.collection_id);
+                if let Some(known) =
+                    known.filter(|_| !merge.divergent.contains(&item.collection_id))
+                {
+                    learn(known, &ProjectLinks::read(&record.aliases));
+                }
+            }
         }
         let projects = request.projects;
         for known in &mut merge.registry.collections {
             let mut links = ProjectLinks::of(known);
             if links == ProjectLinks::default() {
                 continue;
+            }
+            let id = &known.collection_id;
+            if !merge.in_cloud.contains(id) && !projects.member.is_empty() {
+                projects.carry(id, &mut links);
+                // This cloud confirmed nothing yet, and a changed folder is no member by itself.
+                if links.here
+                    && !projects.others(&links).is_empty()
+                    && projects.in_doubt(id, &links, None, false, false)
+                {
+                    merge.divergent.insert(id.clone());
+                }
             }
             let belongs = links.here && !merge.divergent.contains(&known.collection_id);
             projects.sign(&known.collection_id, &mut links, belongs);
@@ -732,13 +758,14 @@ impl RecordMerge {
         Ok(merge)
     }
 
-    /// Compare one record of the cloud with the collection here.
+    /// Compare one record of the cloud with the collection here. Returns whether something known
+    /// from before does not count for this cloud.
     fn meet(
         &mut self,
         record: PortableCollectionRecord,
         request: &CloudSyncRequest<'_>,
         files: &LocalFiles,
-    ) -> Result<(), WikiError> {
+    ) -> Result<bool, WikiError> {
         let id = record.collection_id;
         let Some(known) = self
             .registry
@@ -758,7 +785,7 @@ impl RecordMerge {
                 explicitly_detached: false,
                 extra_locators: Vec::new(),
             });
-            return Ok(());
+            return Ok(false);
         };
         let mut cloud = ProjectLinks::read(&record.aliases);
         if ProjectLinks::of(known).here {
@@ -774,6 +801,8 @@ impl RecordMerge {
         let agreed = request.state.collections.contains(&id);
         let apart = request.state.divergent.contains(&id);
         let mine = ProjectLinks::of(known);
+        // Nothing is left here under this name, but others can still be called the same.
+        let mut emptied = false;
         let doubt =
             if known.kind != record.kind || known.source_project_id != record.source_project_id {
                 true
@@ -792,22 +821,32 @@ impl RecordMerge {
                 // A copy of a project of another computer. In another cloud the same folder path can
                 // name something else.
                 let ours = files.claims_of(&id).collect::<BTreeSet<_>>();
-                (apart || !agreed)
-                    && !ours.is_empty()
+                let strange = (apart || !agreed)
                     && !familiar(known, &cloud)
                     && !request
                         .pulled
                         .iter()
-                        .any(|item| ours.contains(item.path.as_str()))
+                        .any(|item| ours.contains(item.path.as_str()));
+                emptied = strange && ours.is_empty();
+                strange && !ours.is_empty()
             };
+        let forget = emptied || (doubt && !agreed);
+        if forget {
+            forget_sameness(&mut self.registry, &id, emptied);
+        }
         if doubt {
             // The same folder path on two computers gives the same ID to projects that may have
             // nothing in common.
             self.divergent.insert(id);
-        } else {
+        } else if let Some(known) = self
+            .registry
+            .collections
+            .iter_mut()
+            .find(|known| known.collection_id == id)
+        {
             learn(known, &cloud);
         }
-        Ok(())
+        Ok(forget)
     }
 
     /// Records the cloud does not have, or that say something new here.

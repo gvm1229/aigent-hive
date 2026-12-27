@@ -39,8 +39,10 @@ struct Folder {
     path: PathBuf,
     /// Facts recorded here, with the step.
     facts: Vec<(String, usize)>,
-    /// Addresses with their history that each cloud was told last.
+    /// Addresses with their history that its own computer told each cloud last.
     synced: [BTreeSet<String>; 2],
+    /// The same for the latest sync with any cloud.
+    told: BTreeSet<String>,
     /// Hive still knows it.
     listed: bool,
 }
@@ -102,6 +104,8 @@ impl World {
             computers.push(next);
         }
         let mut other = Computer::new();
+        // Another account, so another project of the service.
+        other.world.renewed = Some("project-2");
         other.connect("neon");
         Self {
             clouds: vec![0; computers.len()],
@@ -152,6 +156,7 @@ impl World {
             path,
             facts: Vec::new(),
             synced: <[BTreeSet<String>; 2]>::default(),
+            told: BTreeSet::new(),
             listed: true,
         });
         self.linked.push(BTreeSet::from([self.folders.len() - 1]));
@@ -252,6 +257,7 @@ impl World {
                 }
             }
             self.note_change(folder, cloud, &keys);
+            self.folders[folder].told.clone_from(&keys);
             self.folders[folder].synced[cloud] = keys;
         }
         let mut result = self.computers[computer].run("sync");
@@ -288,7 +294,7 @@ impl World {
                     .retain(|cut| cut.said || (cut.one != folder && cut.one != other));
             }
         }
-        let before = &self.folders[folder].synced[cloud];
+        let before = &self.folders[folder].told;
         let Some(collection) = self.collection(folder) else {
             return;
         };
@@ -482,11 +488,8 @@ impl World {
         assert_eq!(one.run("disconnect").code, "hive.cloud-disconnected");
         one.use_account_of(&self.accounts[new]);
         self.clouds[computer] = new;
-        // It brings its copies of all projects, with what identified them.
-        for folder in &mut self.folders {
-            let known = folder.synced[old].clone();
-            folder.synced[new].extend(known);
-        }
+        // It brings its copies of all projects. They prove nothing there: what identifies a
+        // folder can only its own computer say, because the address can be another one by now.
         self.connect(computer);
     }
 
@@ -751,7 +754,7 @@ fn play(usual: &[u64], count: usize) {
 
 #[test]
 fn two_computers_in_any_order_keep_the_promises() {
-    play(&[1, 17], 2);
+    play(&[1, 17, 1077], 2);
 }
 
 #[test]

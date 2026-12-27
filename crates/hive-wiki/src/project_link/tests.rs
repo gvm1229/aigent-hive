@@ -181,6 +181,45 @@ fn a_folder_belongs_to_a_cloud_project_only_with_proof_or_an_answer() {
     assert!(me("k1 r1").in_doubt(id, &copied, Some(&found("k1 r1")), true, false));
 }
 
+/// Another cloud heard of this computer only from somebody else.
+#[test]
+fn what_an_earlier_cloud_heard_leads_to_a_question_at_most() {
+    let mut brought = with("a", &[(ONE, "k1 r1")]);
+    let two = CloudProjects {
+        member: TWO.to_owned(),
+        ..CloudProjects::default()
+    };
+    let mut links = ProjectLinks::of(&brought);
+    two.carry("a", &mut links);
+    links.write(&mut brought);
+    assert_eq!(ProjectLinks::of(&brought), links);
+    assert!(links.members.is_empty() && links.is_used() && !links.has_key(&found("k1").keys));
+    let folder = with("b", &[(TWO, "k1 r1")]);
+    assert_eq!(relation(&brought, &folder), ProjectRelation::Unsure);
+    assert_eq!(relation(&folder, &brought), ProjectRelation::Unsure);
+    let now = |member: &str, evidence: &str| CloudProjects {
+        member: member.to_owned(),
+        evidence: BTreeMap::from([("a".to_owned(), found(evidence))]),
+        ..CloudProjects::default()
+    };
+    assert!(now(TWO, "k1 r1").in_doubt("a", &links, None, false, false));
+    // The computer itself recognizes its project, and from then on its word is proof.
+    let one = now(ONE, "k1 r1");
+    assert!(!one.in_doubt("a", &links, None, false, false));
+    // A folder that cannot be read now says nothing new.
+    let away = CloudProjects {
+        evidence: BTreeMap::new(),
+        ..one.clone()
+    };
+    let before = links.clone();
+    away.sign("a", &mut links, true);
+    assert_eq!(links, before);
+    one.sign("a", &mut links, true);
+    assert!(links.carried.is_empty());
+    links.write(&mut brought);
+    assert_eq!(relation(&brought, &folder), ProjectRelation::Same);
+}
+
 #[test]
 fn marks_of_this_computer_never_travel() {
     let marks = ProjectLinks {

@@ -356,7 +356,7 @@ impl Overview {
             .filter(|record| {
                 state.collections.contains(&record.collection_id)
                     && (record.collection_id == own.collection_id
-                        || !ProjectLinks::of(record).members.is_empty())
+                        || ProjectLinks::of(record).is_used())
             })
             .map(|record| record.collection_id.as_str())
             .min()
