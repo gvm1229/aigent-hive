@@ -219,6 +219,9 @@ pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult
     if data["discord_dashboard"].is_object() {
         summary["discord_dashboard"] = data["discord_dashboard"].clone();
     }
+    if data["discord_missing"].is_object() {
+        summary["discord_missing"] = data["discord_missing"].clone();
+    }
     let monitor = data
         .get("actual_monitor_state")
         .or_else(|| data.get("monitor_state"))

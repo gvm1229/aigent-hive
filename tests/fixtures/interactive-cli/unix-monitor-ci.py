@@ -10,6 +10,9 @@ entry files) is real. It proves no behaviour of systemd itself.
 
 Both use a stand-in `codex` (version answer and a fixed `app-server` reply) as the sensor and a
 stand-in session process named `codex`. No provider, login, model or real host is used.
+
+CI runs `real` in the full run, and in the job `Usage monitor (Linux)` of a pull request that changes
+the monitor or this file (OV170-430).
 """
 import hashlib
 import json
