@@ -776,9 +776,10 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         for forbidden in ('"agy"', '"claude").arg', '"codex").arg', '"gemini"', "Command::new(\"hive\")"):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)
-        # The only process the hook starts is Git, through the shared isolated Git helper.
+        # The only process the hook starts is Git, through the shared isolated Git helper: once for
+        # text answers and once for the exact bytes of a committed file (OV170-408).
         self.assertEqual(text.count("Command::new("), 0)
-        self.assertEqual(text.count("crate::user_install::git_command()"), 1)
+        self.assertEqual(text.count("crate::user_install::git_command()"), 2)
 
     def test_workspace_hooks_are_bounded_and_move_nothing(self) -> None:
         # Documented exception (docs/architecture/hook-consent.md, OV170-048/049).
