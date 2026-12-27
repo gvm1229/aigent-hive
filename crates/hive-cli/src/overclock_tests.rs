@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::session::slot::tests::{
-    code, forget_local_measurement, hive_project, repo, run_at, Repo, START, WORKER_MODEL,
+    code, forget_local_measurement, hive_project, repo, run_at, speak, Repo, START, WORKER_MODEL,
 };
 use crate::usage_control::{write_test_capture, TEST_SESSION};
 use crate::user_setup::InterfaceLanguage;
@@ -936,4 +936,68 @@ fn oc_29_the_same_sessions_takeover_keeps_overclock_on() {
     assert_eq!(code(&taken), "hive.slot-generation-taken", "{taken}");
     assert_eq!(taken["data"]["overclock"]["state"], "on", "{taken}");
     assert!(switch_path(&repo).exists());
+}
+
+/// OV170-405: the message and the next step of every result speak the saved language.
+#[test]
+fn every_result_speaks_the_saved_language() {
+    for (language, texts) in [
+        (
+            "en",
+            [
+                "no orchestrator holds the slot record, so there is no worker limit to lift",
+                "overclock is already off",
+                "overclock is on for 240 minutes; tell the user every end condition",
+                "overclock is already on; nothing changed",
+                "overclock is on",
+                "the overclock lease runs to ",
+                "overclock is off (user-off); new workers are limited to 3 again",
+                "overclock is off (it was not on); nothing was renewed",
+                "overclock is off",
+                "task nobody is neither in the slot record nor an autonomous loop",
+            ],
+        ),
+        (
+            "ko",
+            [
+                "작업자 자리 기록을 맡은 지휘 세션이 없어 풀 작업자 상한이 없음",
+                "overclock은 이미 꺼져 있음",
+                "overclock을 240분 동안 켬. 끝나는 조건을 모두 사용자에게 알리기",
+                "overclock이 이미 켜져 있어 아무것도 바꾸지 않음",
+                "overclock이 켜져 있음",
+                "overclock 임대 기한: ",
+                "overclock을 끔(이유: 사용자의 끄기). 새 작업자는 다시 3개까지",
+                "overclock이 꺼져 있어(이유: 켜져 있지 않았음) 아무것도 갱신하지 않음",
+                "overclock이 꺼져 있음",
+                "nobody 작업은 자리 기록에도 자율 루프에도 없음",
+            ],
+        ),
+    ] {
+        let alone = repo_without_orchestrator();
+        speak(&alone, language);
+        let repo = ready();
+        speak(&repo, language);
+        let results = [
+            overclock(&alone, &["on"], *START),
+            overclock(&repo, &["off"], *START),
+            overclock(&repo, &["on"], *START),
+            overclock(&repo, &["on"], *START),
+            overclock(&repo, &["status"], *START),
+            overclock(&repo, &["renew"], *START),
+            overclock(&repo, &["off"], *START),
+            overclock(&repo, &["renew"], *START),
+            overclock(&repo, &["status"], *START),
+            overclock(&repo, &["on", "--task", "nobody"], *START),
+        ];
+        for (result, text) in results.iter().zip(texts) {
+            let message = result["message"].as_str().unwrap();
+            assert!(message.starts_with(text), "{message}");
+            for shown in [&result["message"], &result["next_action"]] {
+                if let Some(shown) = shown.as_str() {
+                    let korean = crate::human_output::has_hangul(shown);
+                    assert_eq!(korean, language == "ko", "{shown}");
+                }
+            }
+        }
+    }
 }

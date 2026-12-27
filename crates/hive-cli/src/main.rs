@@ -958,6 +958,7 @@ fn run_setup(arguments: &[String]) -> ExitCode {
             )))
         }
     };
+    let korean = human_output::language() == user_setup::InterfaceLanguage::Ko;
     let parsed = parse_setup(&filtered);
     let result = match parsed {
         Ok(arguments) => {
@@ -978,10 +979,23 @@ fn run_setup(arguments: &[String]) -> ExitCode {
                         SetupMode::Validate => "hive.setup-valid",
                     },
                     message: match setup_mode {
-                        SetupMode::DryRun => "setup dry run completed".to_owned(),
-                        SetupMode::Apply => "consumer harness setup completed".to_owned(),
-                        SetupMode::Validate => "installed consumer harness is valid".to_owned(),
-                    },
+                        SetupMode::DryRun => bilingual::either(
+                            korean,
+                            "프로젝트 설정 미리 보기 완료. 바뀐 것은 없음",
+                            "setup dry run completed",
+                        ),
+                        SetupMode::Apply => bilingual::either(
+                            korean,
+                            "프로젝트 설정 적용 완료",
+                            "consumer harness setup completed",
+                        ),
+                        SetupMode::Validate => bilingual::either(
+                            korean,
+                            "설치된 프로젝트 설정에 문제가 없음",
+                            "installed consumer harness is valid",
+                        ),
+                    }
+                    .to_owned(),
                     changed_paths: outcome.changed_paths,
                     evidence: vec![
                         Evidence {
@@ -998,10 +1012,10 @@ fn run_setup(arguments: &[String]) -> ExitCode {
                     next_action: None,
                     data: Some(capabilities),
                 },
-                Err(error) => failure_result(&error),
+                Err(error) => user_setup::project_file_failure(failure_result(&error), error),
             }
         }
-        Err(error) => failure_result(&error),
+        Err(error) => user_setup::project_file_failure(failure_result(&error), error),
     };
     let result = user_setup::setup_summary(result, summary);
     emit_json_result(&result);

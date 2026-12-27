@@ -14,8 +14,9 @@ use super::slot::{
     WorkerLimit, MAX_RECORD_BYTES,
 };
 use super::{emit, open_or_create_directory, SessionResult};
+use crate::bilingual::{self, either};
 use crate::usage_control::{
-    usage_view, AutomaticKind, AutomaticRequest, UsageView, POLICY_CHANGED,
+    speaks_korean, usage_view, AutomaticKind, AutomaticRequest, UsageView, POLICY_CHANGED,
     STRUCTURALLY_UNAVAILABLE, USAGE_UNKNOWN,
 };
 use cap_std::fs::Dir;
@@ -62,6 +63,13 @@ struct Arguments {
     task: Option<String>,
 }
 
+impl Arguments {
+    /// Whether the answer is in Korean, the user's saved language (OV170-405).
+    fn korean(&self) -> bool {
+        speaks_korean(self.user_root.as_deref())
+    }
+}
+
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.is_empty()
         || arguments
@@ -73,7 +81,15 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     let result = match parse(arguments) {
         Ok((action, parsed)) => execute(action, &parsed, now()).unwrap_or_else(|message| {
-            failure(action, "hive.overclock-blocked", "conflict", 3, message)
+            let korean = parsed.korean();
+            failure(
+                action,
+                "hive.overclock-blocked",
+                "conflict",
+                3,
+                bilingual::error(message, korean),
+                korean,
+            )
         }),
         Err((action, message)) => {
             let code = if message.starts_with("--for ") {
@@ -81,7 +97,15 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             } else {
                 "hive.invalid-input"
             };
-            failure(action, code, "error", 2, message)
+            let korean = bilingual::asks_korean(arguments);
+            failure(
+                action,
+                code,
+                "error",
+                2,
+                bilingual::error(message, korean),
+                korean,
+            )
         }
     };
     emit(&result);
@@ -578,6 +602,7 @@ fn failure(
     status: &'static str,
     exit_code: u8,
     message: String,
+    korean: bool,
 ) -> SessionResult {
     SessionResult {
         schema_version: 1,
@@ -589,8 +614,12 @@ fn failure(
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "leave overclock as it is; nothing changed. Fix the problem the message names (a damaged record file, a missing folder or a wrong option), then check `hive overclock status`"
-                .to_owned(),
+            either(
+                korean,
+                "overclock은 그대로 두기. 바뀐 것은 없음. 위에 나온 문제(손상된 기록 파일, 없는 폴더, 잘못된 옵션)를 고친 뒤 `hive overclock status` 명령으로 확인하기",
+                "leave overclock as it is; nothing changed. Fix the problem the message names (a damaged record file, a missing folder or a wrong option), then check `hive overclock status`",
+            )
+            .to_owned(),
         ),
         data: None,
     }
@@ -711,22 +740,32 @@ fn last_history(root: &Dir) -> Option<History> {
 }
 
 fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionResult, String> {
+    let korean = arguments.korean();
     let checkout = resolve_checkout(&arguments.target)?;
     if action == Action::On && checkout.git_common.is_none() {
         return Ok(refused(
             action,
             "hive.overclock-not-available",
-            "this folder is not a Git repository: it has one writing worker, so overclock has nothing to lift".to_owned(),
-            "work with the one worker; overclock needs a Git repository",
+            either(
+                korean,
+                "Git 저장소가 아닌 폴더라 작업자가 1개뿐이므로 overclock으로 풀 상한이 없음",
+                "this folder is not a Git repository: it has one writing worker, so overclock has nothing to lift",
+            )
+            .to_owned(),
+            either(
+                korean,
+                "작업자 1개로 진행하기. overclock에는 Git 저장소가 필요함",
+                "work with the one worker; overclock needs a Git repository",
+            ),
         ));
     }
     let root = match open_record(&checkout) {
         Ok(root) => root,
-        Err(problem) => return Ok(record_refusal(action, &problem)),
+        Err(problem) => return Ok(record_refusal(action, problem, korean)),
     };
     let _lock = match lock(&root) {
         Ok(lock) => lock,
-        Err(problem) => return Ok(record_refusal(action, &problem)),
+        Err(problem) => return Ok(record_refusal(action, problem, korean)),
     };
     let record = Record::open(&checkout, &root, now)?;
     match action {
@@ -739,17 +778,18 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
 
 /// The slot record overclock lives in cannot be used: its own code, the reason and the next
 /// step (OV170-235).
-fn record_refusal(action: Action, problem: &RecordProblem) -> SessionResult {
+fn record_refusal(action: Action, problem: RecordProblem, korean: bool) -> SessionResult {
     let code = match problem.kind {
         RecordProblemKind::Unavailable => "hive.overclock-record-unavailable",
         RecordProblemKind::Locked => "hive.overclock-record-locked",
     };
-    refused(
-        action,
-        code,
-        format!("{}; overclock changed nothing", problem.reason),
-        &problem.next,
-    )
+    let (reason, next) = problem.words(korean);
+    let message = either(
+        korean,
+        format!("{reason}. overclock은 바뀌지 않음"),
+        format!("{reason}; overclock changed nothing"),
+    );
+    refused(action, code, message, &next)
 }
 
 fn refused(action: Action, code: &'static str, message: String, next: &str) -> SessionResult {
@@ -766,6 +806,7 @@ fn refused(action: Action, code: &'static str, message: String, next: &str) -> S
 }
 
 fn off(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let korean = arguments.korean();
     let limit =
         worker_limit(record.checkout, arguments.user_root.as_deref()).unwrap_or(WorkerLimit {
             limit: Some(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
@@ -799,13 +840,28 @@ fn off(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Stri
     };
     let (message, changed) = match &ended {
         Some(ended) => (
-            format!(
-                "overclock is off ({}); new workers are limited to {capacity} again and running workers go on",
-                ended.reason.as_str()
+            either(
+                korean,
+                format!(
+                    "overclock을 끔(이유: {}). 새 작업자는 다시 {capacity}개까지이고, 일하는 작업자는 계속 진행",
+                    ended.reason.words().0
+                ),
+                format!(
+                    "overclock is off ({}); new workers are limited to {capacity} again and running workers go on",
+                    ended.reason.as_str()
+                ),
             ),
             ended.changed.clone(),
         ),
-        None => ("overclock is already off".to_owned(), Vec::new()),
+        None => (
+            either(
+                korean,
+                "overclock은 이미 꺼져 있음",
+                "overclock is already off",
+            )
+            .to_owned(),
+            Vec::new(),
+        ),
     };
     Ok(result(
         Action::Off,
@@ -841,13 +897,24 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         usage: usage.as_ref(),
         disk: disk_percent(record.checkout),
     };
+    let korean = arguments.korean();
     let (code, message) = match (&evaluation.on, &evaluation.ended) {
-        (Some(_), _) => ("hive.overclock-on", "overclock is on".to_owned()),
+        (Some(_), _) => (
+            "hive.overclock-on",
+            either(korean, "overclock이 켜져 있음", "overclock is on").to_owned(),
+        ),
         (None, Some(ended)) => (
             "hive.overclock-ended",
-            format!("overclock ended now ({})", ended.reason.as_str()),
+            either(
+                korean,
+                format!("overclock이 방금 끝남(이유: {})", ended.reason.words().0),
+                format!("overclock ended now ({})", ended.reason.as_str()),
+            ),
         ),
-        (None, None) => ("hive.overclock-off", "overclock is off".to_owned()),
+        (None, None) => (
+            "hive.overclock-off",
+            either(korean, "overclock이 꺼져 있음", "overclock is off").to_owned(),
+        ),
     };
     Ok(result(
         Action::Status,
@@ -862,6 +929,7 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
 }
 
 fn renew(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let korean = arguments.korean();
     let current = record.current()?.map(|current| current.generation);
     let evaluation = evaluate(
         record,
@@ -890,10 +958,18 @@ fn renew(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             "success",
             0,
             "hive.overclock-on",
-            format!(
-                "the overclock lease runs to {}; renew again within {} minutes",
-                format_utc(times.lease_expires_at),
-                RENEW_EVERY_SECONDS / 60
+            either(
+                korean,
+                format!(
+                    "overclock 임대 기한: {}. {}분 안에 다시 갱신하기",
+                    format_utc(times.lease_expires_at),
+                    RENEW_EVERY_SECONDS / 60
+                ),
+                format!(
+                    "the overclock lease runs to {}; renew again within {} minutes",
+                    format_utc(times.lease_expires_at),
+                    RENEW_EVERY_SECONDS / 60
+                ),
             ),
             evaluation.changed.clone(),
             None,
@@ -903,27 +979,93 @@ fn renew(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             }),
         ));
     }
-    let reason = evaluation
-        .ended
-        .as_ref()
-        .map_or("it was not on", |ended| ended.reason.as_str());
+    let reason = evaluation.ended.as_ref().map_or(
+        either(korean, "켜져 있지 않았음", "it was not on"),
+        |ended| either(korean, ended.reason.words().0, ended.reason.as_str()),
+    );
     Ok(result(
         Action::Renew,
         "blocked",
         3,
         "hive.overclock-off",
-        format!("overclock is off ({reason}); nothing was renewed"),
+        either(
+            korean,
+            format!("overclock이 꺼져 있어(이유: {reason}) 아무것도 갱신하지 않음"),
+            format!("overclock is off ({reason}); nothing was renewed"),
+        ),
         evaluation.changed.clone(),
         Some(
-            "go back to the setting limit and tell the user why overclock ended; only the user turns it on again"
-                .to_owned(),
+            either(
+                korean,
+                "설정한 상한으로 돌아가고 overclock이 끝난 이유를 사용자에게 알리기. 다시 켜는 것은 사용자만 정함",
+                "go back to the setting limit and tell the user why overclock ended; only the user turns it on again",
+            )
+            .to_owned(),
         ),
         data(&view),
     ))
 }
 
+/// Why `--task` names no running work: it is finished or unknown.
+fn unusable_task(
+    record: &Record<'_>,
+    task_id: &str,
+    korean: bool,
+) -> Result<Option<SessionResult>, String> {
+    let running = either(
+        korean,
+        "아직 진행 중인 작업을 적거나 --task를 빼기",
+        "name a task that is still running, or leave out --task",
+    );
+    let (message, next) = match record.find_task(task_id)? {
+        TaskRecord::Reserved(_) => return Ok(None),
+        TaskRecord::Done(_) | TaskRecord::Trimmed(_) => (
+            either(
+                korean,
+                format!("{task_id} 작업은 이미 끝남"),
+                format!("task {task_id} already finished"),
+            ),
+            running,
+        ),
+        TaskRecord::Unknown => {
+            match crate::autonomous_loop::loop_finished(&record.checkout.target, task_id) {
+                Some(false) => return Ok(None),
+                Some(true) => (
+                    either(
+                        korean,
+                        format!("자율 루프 {task_id}은(는) 이미 멈춤"),
+                        format!("autonomous loop {task_id} already stopped"),
+                    ),
+                    running,
+                ),
+                None => (
+                    either(
+                        korean,
+                        format!("{task_id} 작업은 자리 기록에도 자율 루프에도 없음"),
+                        format!(
+                            "task {task_id} is neither in the slot record nor an autonomous loop"
+                        ),
+                    ),
+                    either(
+                        korean,
+                        "자리 기록이나 `hive loop status`에 나오는 작업을 적거나 --task를 빼기",
+                        "name a task the slot record or `hive loop status` knows, or leave out --task",
+                    ),
+                ),
+            }
+        }
+    };
+    Ok(Some(refused(
+        Action::On,
+        "hive.overclock-task-unknown",
+        message,
+        next,
+    )))
+}
+
 #[allow(clippy::too_many_lines)]
 fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let korean = arguments.korean();
     let evaluation = evaluate(
         record,
         &Checks {
@@ -936,52 +1078,39 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
         return Ok(refused(
             Action::On,
             "hive.overclock-already-on",
-            "overclock is already on; nothing changed".to_owned(),
-            "to change it, run `hive overclock off`, then `hive overclock on` again so its end conditions are shown again",
+            either(
+                korean,
+                "overclock이 이미 켜져 있어 아무것도 바꾸지 않음",
+                "overclock is already on; nothing changed",
+            )
+            .to_owned(),
+            either(
+                korean,
+                "바꾸려면 `hive overclock off`를 실행한 뒤 `hive overclock on`을 다시 실행해 끝나는 조건을 다시 보여 주기",
+                "to change it, run `hive overclock off`, then `hive overclock on` again so its end conditions are shown again",
+            ),
         ));
     }
     let Some(current) = record.current()?.filter(|current| current.owner.is_some()) else {
         return Ok(refused(
             Action::On,
             "hive.overclock-no-orchestrator",
-            "no orchestrator holds the slot record, so there is no worker limit to lift".to_owned(),
-            "start orchestrating first (`hive session slot takeover`), then turn overclock on",
+            either(
+                korean,
+                "작업자 자리 기록을 맡은 지휘 세션이 없어 풀 작업자 상한이 없음",
+                "no orchestrator holds the slot record, so there is no worker limit to lift",
+            )
+            .to_owned(),
+            either(
+                korean,
+                "먼저 지휘를 시작한 뒤(`hive session slot takeover`) overclock 켜기",
+                "start orchestrating first (`hive session slot takeover`), then turn overclock on",
+            ),
         ));
     };
     if let Some(task_id) = &arguments.task {
-        match record.find_task(task_id)? {
-            TaskRecord::Reserved(_) => {}
-            TaskRecord::Done(_) | TaskRecord::Trimmed(_) => {
-                return Ok(refused(
-                    Action::On,
-                    "hive.overclock-task-unknown",
-                    format!("task {task_id} already finished"),
-                    "name a task that is still running, or leave out --task",
-                ))
-            }
-            TaskRecord::Unknown => {
-                match crate::autonomous_loop::loop_finished(&record.checkout.target, task_id) {
-                    Some(false) => {}
-                    Some(true) => {
-                        return Ok(refused(
-                            Action::On,
-                            "hive.overclock-task-unknown",
-                            format!("autonomous loop {task_id} already stopped"),
-                            "name a task that is still running, or leave out --task",
-                        ))
-                    }
-                    None => {
-                        return Ok(refused(
-                            Action::On,
-                            "hive.overclock-task-unknown",
-                            format!(
-                                "task {task_id} is neither in the slot record nor an autonomous loop"
-                            ),
-                            "name a task the slot record or `hive loop status` knows, or leave out --task",
-                        ))
-                    }
-                }
-            }
+        if let Some(refusal) = unusable_task(record, task_id, korean)? {
+            return Ok(refusal);
         }
     }
     let user_root = arguments.user_root.as_deref();
@@ -990,7 +1119,11 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
             Action::On,
             "hive.overclock-blocked-disk",
             stop,
-            "free disk space first (`hive storage`, `hive prune --dry-run`); overclock never passes the disk floor",
+            either(
+                korean,
+                "먼저 디스크 공간을 비우기(`hive storage`, `hive prune --dry-run`). overclock은 디스크 여유 하한을 넘지 않음",
+                "free disk space first (`hive storage`, `hive prune --dry-run`); overclock never passes the disk floor",
+            ),
         ));
     }
     let mut usage = usage_of(record, arguments)?.unwrap_or_default();
@@ -1008,7 +1141,11 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
             Action::On,
             "hive.overclock-blocked-usage",
             format!("{code}: {reason}"),
-            "wait until the usage monitor allows automatic work; overclock never passes that limit",
+            either(
+                korean,
+                "사용량 모니터가 자동 작업을 허용할 때까지 기다리기. overclock은 그 제한을 넘지 않음",
+                "wait until the usage monitor allows automatic work; overclock never passes that limit",
+            ),
         ));
     }
     let limit = worker_limit(record.checkout, user_root)?;
@@ -1052,23 +1189,54 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
         "success",
         0,
         "hive.overclock-on",
-        format!(
-            "overclock is on for {} minutes; tell the user every end condition{}",
+        turned_on_words(
             limit_seconds / 60,
-            match unknown {
-                Some(code) => format!(". Claims are refused for now ({code})"),
-                None if usage.state.as_deref() == Some(USAGE_UNKNOWN) =>
-                    ". Usage is not known now; claims go on, and the first reading that shows a limit ends overclock".to_owned(),
-                None => String::new(),
-            }
+            unknown.as_deref(),
+            usage.state.as_deref() == Some(USAGE_UNKNOWN),
+            korean,
         ),
         changed,
-        Some(format!(
-            "tell the user each end condition, then run `hive overclock renew` at least every {} minutes while orchestrating",
-            RENEW_EVERY_SECONDS / 60
+        Some(either(
+            korean,
+            format!(
+                "끝나는 조건을 하나씩 사용자에게 알리고, 지휘하는 동안 적어도 {}분마다 `hive overclock renew` 실행하기",
+                RENEW_EVERY_SECONDS / 60
+            ),
+            format!(
+                "tell the user each end condition, then run `hive overclock renew` at least every {} minutes while orchestrating",
+                RENEW_EVERY_SECONDS / 60
+            ),
         )),
         data(&view),
     ))
+}
+
+/// The message of a successful `on`: how long, and what unknown usage means for claims.
+fn turned_on_words(
+    minutes: u64,
+    refused: Option<&str>,
+    usage_unknown: bool,
+    korean: bool,
+) -> String {
+    let usage = match refused {
+        Some(code) => either(
+            korean,
+            format!(". 지금은 자리 예약이 거부됨({code})"),
+            format!(". Claims are refused for now ({code})"),
+        ),
+        None if usage_unknown => either(
+            korean,
+            ". 지금 사용량을 알 수 없음. 자리 예약은 계속되고, 한도에 닿은 값이 처음 재어지면 overclock이 끝남",
+            ". Usage is not known now; claims go on, and the first reading that shows a limit ends overclock",
+        )
+        .to_owned(),
+        None => String::new(),
+    };
+    either(
+        korean,
+        format!("overclock을 {minutes}분 동안 켬. 끝나는 조건을 모두 사용자에게 알리기{usage}"),
+        format!("overclock is on for {minutes} minutes; tell the user every end condition{usage}"),
+    )
 }
 
 /// Four hex digits for the switch ID, from the clock's nanoseconds and the process.

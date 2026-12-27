@@ -825,6 +825,11 @@ pub(super) enum RecordProblemKind {
 }
 
 impl RecordProblem {
+    /// The reason and the next step, in the saved language.
+    pub(super) fn words(self, korean: bool) -> (String, String) {
+        either(korean, self.korean, (self.reason, self.next))
+    }
+
     fn unavailable(reason: String, next: String, korean: (String, String)) -> Self {
         Self {
             kind: RecordProblemKind::Unavailable,
@@ -1303,7 +1308,7 @@ fn record_refusal(action: Action, problem: RecordProblem, korean: bool) -> Sessi
         RecordProblemKind::Unavailable => "hive.slot-record-unavailable",
         RecordProblemKind::Locked => "hive.slot-record-locked",
     };
-    let (reason, next) = either(korean, problem.korean, (problem.reason, problem.next));
+    let (reason, next) = problem.words(korean);
     refused(action, code, reason, &next)
 }
 
@@ -2119,15 +2124,17 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         .as_ref()
         .map(|data| &data["auto"])
         .filter(|bundle| bundle["state"].is_string());
-    let report = bundle.map(|bundle| auto_report(bundle, choice.korean));
     if let Some(bundle) = bundle {
         record.auto.replace(Some(dashboard::auto_snapshot(
             Some(bundle),
             "hive.usage-allowed",
         )));
     }
-    let with_report = |message: String| match &report {
-        Some(report) => format!("{message}. {report}"),
+    let with_report = |message: String, reset_named: bool| match bundle {
+        Some(bundle) => format!(
+            "{message}. {}",
+            auto_report(bundle, reset_named, choice.korean)
+        ),
         None => message,
     };
     // OV170-334: the three pacing refusals below obey the user's go-ahead for this session.
@@ -2141,7 +2148,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         let code = "hive.slot-usage-limit";
         return Ok(with_end(
             if exception {
-                refused(Action::Claim, code, with_report(message), next)
+                refused(Action::Claim, code, with_report(message, false), next)
             } else {
                 pacing.refusal(code, &message, next, &with_report)
             },
@@ -2304,7 +2311,9 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             // (OV170-334) or a model's own limit. Never `false` beside its code (OV170-372).
             "user_go_ahead": go_ahead,
             // Reported when `auto` reduced the slots or lowered the tier (design test 17).
-            "report": report.filter(|_| lowered || allowed < hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            "report": bundle
+                .filter(|_| lowered || allowed < hive_core::slot_ledger::DEFAULT_WRITING_SLOTS)
+                .map(|bundle| auto_report(bundle, false, choice.korean)),
         }),
     );
     answer.evidence.push(Evidence {
@@ -2488,7 +2497,7 @@ impl<'a> Pacing<'a> {
         code: &'static str,
         message: &str,
         otherwise: &str,
-        with_report: &dyn Fn(String) -> String,
+        with_report: &dyn Fn(String, bool) -> String,
     ) -> SessionResult {
         let korean = self.choice.korean;
         let limits = self
@@ -2529,7 +2538,7 @@ impl<'a> Pacing<'a> {
         let mut answer = refused(
             self.choice.action,
             code,
-            with_report(message),
+            with_report(message, !limits.is_empty()),
             &format!(
                 "{otherwise}. {}",
                 session_choice::next_step(host, session, used_up, korean)
@@ -2543,24 +2552,35 @@ impl<'a> Pacing<'a> {
     }
 }
 
-/// The one line `auto` adds when it holds work back (design test 17): its state, reason code and
-/// next reset, in the saved language.
-fn auto_report(bundle: &Value, korean: bool) -> String {
-    let reset = bundle["wait"]["until_unix_seconds"].as_u64().or_else(|| {
-        bundle["windows"]
-            .as_array()?
-            .iter()
-            .filter_map(|window| window["resets_at_unix_seconds"].as_u64())
-            .min()
-    });
+/// The one line `auto` adds when it holds work back (design test 17): its state, its reason code
+/// and, only when the refusal names no reset of its own, the reset to wait for (OV170-405).
+fn auto_report(bundle: &Value, reset_named: bool, korean: bool) -> String {
     let state = bundle["state"].as_str().unwrap_or("unknown");
     let reason = bundle["reason_code"].as_str().unwrap_or("unknown");
-    let reset = reset_time(reset, korean);
-    if korean {
-        format!("사용량 auto 상태 {state}({reason}), 다음 초기화 시각 {reset}")
-    } else {
-        format!("usage auto state {state} ({reason}); next reset {reset}")
+    let line = either(
+        korean,
+        format!("사용량 auto 상태 {state}({reason})"),
+        format!("usage auto state {state} ({reason})"),
+    );
+    if reset_named {
+        return line;
     }
+    let reset = bundle["block"]["resets_at_unix_seconds"]
+        .as_u64()
+        .or_else(|| bundle["wait"]["until_unix_seconds"].as_u64())
+        .or_else(|| {
+            bundle["windows"]
+                .as_array()?
+                .iter()
+                .filter_map(|window| window["resets_at_unix_seconds"].as_u64())
+                .min()
+        });
+    let reset = reset_time(reset, korean);
+    either(
+        korean,
+        format!("{line}, 다음 초기화 시각 {reset}"),
+        format!("{line}; next reset {reset}"),
+    )
 }
 
 /// A worker's model as `claim` and `update --model` judge it: both use the same two rules
@@ -2626,7 +2646,7 @@ impl ModelChoice<'_> {
     fn own_limit(
         &self,
         bundle: Option<&Value>,
-        with_report: &dyn Fn(String) -> String,
+        with_report: &dyn Fn(String, bool) -> String,
     ) -> Result<bool, Box<SessionResult>> {
         let Some(limit) = self.tight_limit(bundle) else {
             return Ok(false);
@@ -2658,7 +2678,7 @@ impl ModelChoice<'_> {
         Err(Box::new(refused(
             self.action,
             "hive.slot-model-limit",
-            with_report(message),
+            with_report(message, true),
             &format!(
                 "{otherwise}. {}",
                 session_choice::next_step(self.host, self.session_id, limit.used_up, self.korean)
@@ -2710,12 +2730,12 @@ fn changed_model_refusal(
         run_id: None,
         account: None,
     });
-    let report = bundle
-        .as_ref()
-        .map(|bundle| auto_report(bundle, choice.korean));
     Ok(choice
-        .own_limit(bundle.as_ref(), &|message| match &report {
-            Some(report) => format!("{message}. {report}"),
+        .own_limit(bundle.as_ref(), &|message, reset_named| match &bundle {
+            Some(bundle) => format!(
+                "{message}. {}",
+                auto_report(bundle, reset_named, choice.korean)
+            ),
             None => message,
         })
         .err()

@@ -141,6 +141,21 @@ pub(in crate::user_setup) fn failure(
     result
 }
 
+/// Project setup from an answers file keeps its exact English cause as the message. A Korean
+/// reader gets the guidance of [`failure`] instead, with that cause beside it (OV170-405).
+pub(in crate::user_setup) fn project_file_failure(
+    mut result: ActionResult,
+    error: &SetupError,
+    language: InterfaceLanguage,
+) -> ActionResult {
+    if language == InterfaceLanguage::Ko && !crate::human_output::has_hangul(&result.message) {
+        let explained = failure(error, language);
+        result.message = explained.message;
+        result.data = explained.data;
+    }
+    result
+}
+
 /// The cause for a person, and for a localized monitor refusal also its stable English text.
 fn diagnostic(message: &str, language: InterfaceLanguage) -> Value {
     let shown = refusal::in_language(message, language);

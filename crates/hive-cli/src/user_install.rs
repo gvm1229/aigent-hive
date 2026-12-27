@@ -4109,7 +4109,10 @@ fn execute_preserving_reinstall(
         .clone_into(&mut reinstalled.message);
     record_recovery::attach(&kept, crate::human_output::language(), &mut reinstalled);
     reinstalled.changed_paths.extend(removed.changed_paths);
-    reinstalled.changed_paths.push(portable(&backup_relative));
+    // The final slash marks a folder, as in every other result.
+    reinstalled
+        .changed_paths
+        .push(format!("{}/", portable(&backup_relative)));
     reinstalled.changed_paths.sort();
     reinstalled.changed_paths.dedup();
     let backup_value = json!(portable(&backup_relative));
@@ -12400,6 +12403,15 @@ pub(crate) mod tests {
             .expect("backup location reported")
             .to_owned();
         assert!(backup.starts_with("hive-backups/"), "{backup}");
+        // OV170-405: the notice counts a path with a final slash as a folder, not as a file.
+        assert!(repaired.changed_paths.contains(&format!("{backup}/")));
+        for path in &repaired.changed_paths {
+            assert_eq!(
+                path.ends_with('/'),
+                temporary.path().join(path).is_dir(),
+                "{path}"
+            );
+        }
         assert_eq!(
             fs::read(
                 temporary

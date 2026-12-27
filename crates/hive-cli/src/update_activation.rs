@@ -898,7 +898,13 @@ fn update_flow_with_projection_channel(
     // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
     // stops the new program from being installed; the saved hosts are read after it.
     let installed_owner = rescue.as_ref().unwrap_or(&owner);
-    write_prompt(output, context.language, installed_owner, &target)?;
+    write_prompt(
+        output,
+        context.language,
+        installed_owner,
+        &target,
+        !selection.confirmed,
+    )?;
     if !selection.confirmed {
         // Nobody waits while a person reads the question.
         context.turn.release();
@@ -1644,7 +1650,14 @@ fn write_prompt(
     language: Language,
     owner: &InstallOwner,
     target: &PackageVersion,
+    asks: bool,
 ) -> Result<(), String> {
+    // An approved run asks nothing, so it says only what it does (OV170-405).
+    let question = match (asks, language) {
+        (false, _) => "",
+        (true, Language::En) => "Proceed? [y/N]: ",
+        (true, Language::Ko) => "진행할까요? [y/N]: ",
+    };
     let command = match owner {
         InstallOwner::Npm { .. } => format!("npm install -g aigent-hive@{}", target.exact),
         InstallOwner::Direct { .. } if cfg!(windows) => format!(
@@ -1659,7 +1672,7 @@ fn write_prompt(
     match language {
         Language::En => write!(
             output,
-            "Aigent Hive update available: {} -> {}\nInstall owner: {}\nExact operation: {}\nUser projection refresh: {}\nProceed? [y/N]: ",
+            "Aigent Hive update available: {} -> {}\nInstall owner: {}\nExact operation: {}\nUser projection refresh: {}\n{question}",
             owner.package_version().exact,
             target.exact,
             owner.label(),
@@ -1668,7 +1681,7 @@ fn write_prompt(
         ),
         Language::Ko => write!(
             output,
-            "Aigent Hive 갱신 가능: {} -> {}\n설치 소유자: {}\n정확한 작업: {}\n사용자 투영 갱신: {}\n진행할까요? [y/N]: ",
+            "Aigent Hive 갱신 가능: {} -> {}\n설치 소유자: {}\n정확한 작업: {}\n사용자 투영 갱신: {}\n{question}",
             owner.package_version().exact,
             target.exact,
             owner.label(),
@@ -3158,6 +3171,42 @@ unknown_future_field: 1
             assert!(!shown.contains("npm install"), "{shown}");
         }
         rescue::TEST_PATH.with(|path| path.replace(None));
+    }
+
+    /// OV170-405: a run that is already confirmed asks nothing, so it shows no question.
+    #[test]
+    fn only_an_unconfirmed_update_shows_the_question() {
+        let target = stable_package();
+        let (_root, binary) = npx_cache_program(&target);
+        for (language, question) in [(Language::En, "Proceed?"), (Language::Ko, "진행할까요?")]
+        {
+            for confirmed in [false, true] {
+                let user_root = tempdir().expect("user root");
+                let mut shown = Vec::new();
+                let _ = update_flow_with_projection_channel(
+                    &UpdateFlowContext {
+                        executable: &binary,
+                        user_root: user_root.path(),
+                        language,
+                        turn: &turn::Turn::none(),
+                    },
+                    &metadata(&target),
+                    &FakeInstaller::default(),
+                    &FakeProjectionRefresher::ready(&["codex"]),
+                    UpdateSelection {
+                        channel: UpdateChannel::Stable,
+                        confirmed,
+                    },
+                    &mut Cursor::new(b"n\n".to_vec()),
+                    &mut shown,
+                    &mut output::CoreUpdate::default(),
+                );
+                let shown = String::from_utf8(shown).expect("prompt is UTF-8");
+                assert!(shown.contains("npm install -g aigent-hive@"), "{shown}");
+                assert_eq!(shown.contains(question), !confirmed, "{shown}");
+                assert_eq!(shown.contains("[y/N]"), !confirmed, "{shown}");
+            }
+        }
     }
 
     // #407 결함 13 재현

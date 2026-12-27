@@ -1,5 +1,9 @@
 //! Opt-in setup summaries keep full diagnostic contracts available without repeating their data.
-use crate::{user_setup::SetupError, ActionResult};
+use crate::{
+    bilingual::either,
+    user_setup::{InterfaceLanguage, SetupError},
+    ActionResult,
+};
 use serde_json::{json, Map, Value};
 
 pub(crate) fn arguments(input: &[String]) -> Result<(Vec<String>, bool), SetupError> {
@@ -175,11 +179,27 @@ fn add_status_summary(code: &str, data: &Value, summary: &mut Value) {
     }
 }
 
+/// How to look at the full result, in the language of the result (OV170-405).
+fn details(korean: bool) -> &'static str {
+    either(
+        korean,
+        "같은 폴더 옵션으로 --show --summary --output json을 실행해 결과를 확인하세요. 자세한 내용이 꼭 필요할 때만 --summary를 빼세요. 결과를 보려고 --apply를 다시 실행하지 마세요.",
+        "Verify with --show --summary --output json using the same explicit roots. Omit --summary only for an explicit detailed inspection. Do not repeat apply to inspect its result.",
+    )
+}
+
 pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult {
     if !requested {
         return result;
     }
     let data = result.data.take().unwrap_or(Value::Null);
+    let korean = [&data, &data["stored"]]
+        .into_iter()
+        .find_map(|value| value["interface_language"].as_str())
+        .map_or_else(
+            || crate::human_output::language() == InterfaceLanguage::Ko,
+            |language| language == "ko",
+        );
     let status = matches!(result.code, "hive.setup-shown" | "hive.project-setup-shown");
     let stored = &data["stored"];
     let changed = result.changed_paths.len();
@@ -188,7 +208,7 @@ pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult
         "summary":true,"summary_kind":if status {"status"} else {"completion"},
         "model_calls":0,"model_work_started":false,"verification_scope":"configuration-and-owned-projections","authorizes_dispatch":false,"changed_path_count":changed,
         "changed_paths_omitted":changed>0,"evidence_count":evidence_count,
-        "details":"Verify with --show --summary --output json using the same explicit roots. Omit --summary only for an explicit detailed inspection. Do not repeat apply to inspect its result."
+        "details":details(korean)
     });
     if status {
         add_status_summary(result.code, &data, &mut summary);
@@ -234,13 +254,12 @@ pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult
     result.changed_paths.clear();
     result.evidence.clear();
     if result.message.len() > 768 {
-        result.message =
-            if data["interface_language"] == "ko" || stored["interface_language"] == "ko" {
-                "설정 결과의 상세 정보는 기존 전체 조회 명령으로 확인할 수 있습니다."
-            } else {
-                "Setup result details are available through the unchanged full result contract."
-            }
-            .into();
+        result.message = if korean {
+            "설정 결과의 상세 정보는 기존 전체 조회 명령으로 확인할 수 있습니다."
+        } else {
+            "Setup result details are available through the unchanged full result contract."
+        }
+        .into();
         summary["message_omitted"] = json!(true);
     }
     if result
@@ -262,7 +281,7 @@ pub(crate) fn compact(mut result: ActionResult, requested: bool) -> ActionResult
             json!({"summary":true,"summary_kind":if status {"status"}else{"completion"},
             "details_omitted":true,"changed_path_count":changed,"evidence_count":evidence_count,
             "model_calls":0,"authorizes_dispatch":false,
-            "details":"Verify with --show --summary --output json using the same targets. Omit --summary only for an explicit detailed inspection; do not repeat apply."}),
+            "details":details(korean)}),
         );
     }
     result
