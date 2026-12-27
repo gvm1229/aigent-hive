@@ -300,11 +300,11 @@ def enable():
     return preview["preview_digest"], result
 
 
-def running(program):
-    """The processes whose command line names `program`, read from the process table."""
+def running(*words):
+    """The processes whose command line holds every one of `words`, read from the process table."""
     listed = subprocess.run(["ps", "-axww", "-o", "pid=,command="], env=environment, stdin=subprocess.DEVNULL,
                             capture_output=True, check=True, timeout=30).stdout.decode(errors="replace")
-    return [int(line.split(None, 1)[0]) for line in listed.splitlines() if str(program) in line]
+    return [int(line.split(None, 1)[0]) for line in listed.splitlines() if all(str(word) in line for word in words)]
 
 
 def uninstall_while_the_monitor_runs():
@@ -352,7 +352,9 @@ def uninstall_while_the_monitor_runs():
             assert entries == [files[0]], entries
             state = status()
             controller = state["state"]["controller_pid"]
-            assert state["controller_alive"] and running(runtime) == [controller], (running(runtime), state)
+            # The controller's helper process that asks Codex runs from the same staged copy.
+            controllers = running(runtime, "usage monitor run")
+            assert state["controller_alive"] and controllers == [controller], (controllers, state)
             return controller
 
         controller = still_running()
@@ -362,20 +364,26 @@ def uninstall_while_the_monitor_runs():
         assert invoke(*arguments, expected=2)["code"] == "hive.uninstall-needs-input"
         assert still_running() == controller and unchanged(), "an unconfirmed removal changed something"
 
+        processes = running(runtime)
         removed = invoke(*arguments, "--confirm")
-        left = running(runtime)
+        finished = time.monotonic()
+        left = running(runtime, "usage monitor run")
         assert removed["code"] == "hive.user-uninstall-complete", removed
         assert removed["data"]["steps"]["monitor"] == "stopped" and removed["data"]["completion_verified"], removed
         assert_unregistered(name, files)
-        assert left == [], f"a monitor process outlived the removal: {left}"
-        wait_for("the end of the monitor's sensor process", lambda: not running(fake_bin / "codex"), 15)
+        assert left == [], f"a monitor controller outlived the removal: {left}"
+        # The helper and its Codex process end by themselves when the controller's pipe closes.
+        wait_for("the end of the monitor's helper processes",
+                 lambda: not running(runtime) and not running(fake_bin / "codex"), 15)
+        helpers = round(time.monotonic() - finished, 1)
         assert not installed.exists() and not receipt.exists() and not any((runtime / "bin").glob("*"))
         assert json.loads(monitor_path.read_text())["enabled"] is False
         assert unchanged(), [str(path) for path, data in kept.items()
                              if not path.is_file() or path.read_bytes() != data]
         events.append({"uninstalled_while_running": {"entry": name, "controller_before": controller,
             "exit_code": 0, "code": removed["code"], "steps": removed["data"]["steps"], "autostart_files_left": 0,
-            "service_manager_knows_entry": False, "monitor_processes_left": left,
+            "service_manager_knows_entry": False, "processes_before": len(processes),
+            "controllers_left": left, "helpers_gone_within_seconds": helpers,
             "kept_unchanged": [path.name for path in kept]}})
     finally:
         foreign.unlink(missing_ok=True)
