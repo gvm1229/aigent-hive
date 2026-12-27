@@ -121,6 +121,15 @@ jobs:
           ref: ${{ steps.candidate.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # Pull requests run only fast checks: the full run of this exact commit is the proof that every
+      # test passes (OV170-287). The candidate may be built beside that run (OV170-430), so a run that
+      # is missing, failed, cancelled, unfinished or of another commit stops the publication here.
+      - name: Require the passed full CI run of the exact candidate commit before a test publication
+        if: ${{ inputs.channel == 'test' }}
+        env:
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/develop-full-run.py require --sha "$CANDIDATE_SHA"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24"

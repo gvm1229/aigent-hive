@@ -317,7 +317,7 @@ impl Evidence {
         }
     }
 
-    fn knows_path(&self, path: &str) -> bool {
+    pub(super) fn knows_path(&self, path: &str) -> bool {
         self.shipped.contains_key(path)
             || self.installed.contains_key(path)
             || path
@@ -1005,13 +1005,17 @@ pub(super) fn listed(paths: &[String]) -> Value {
 }
 
 pub(super) fn names(paths: &[&String], korean: bool) -> String {
+    first_names(paths, 3, korean)
+}
+
+pub(super) fn first_names(paths: &[&String], most: usize, korean: bool) -> String {
     let shown = paths
         .iter()
-        .take(3)
+        .take(most)
         .map(|path| path.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    match (paths.len().saturating_sub(3), korean) {
+    match (paths.len().saturating_sub(most), korean) {
         (0, _) => shown,
         (more, true) => format!("{shown} 외 {more}개"),
         (more, false) => format!("{shown} and {more} more"),

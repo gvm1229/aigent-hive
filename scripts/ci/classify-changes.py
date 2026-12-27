@@ -12,6 +12,8 @@ outputs and decides nothing itself:
 - selection: "all" or "quick".
 - quick: "true" when the fast checks replace the complete run. compile: "true" when they
   also compile the Rust workspace.
+- documentation: the modules of the documentation lane that the fast checks run, "" for none.
+- monitor: "true" when a pull request changes the usage monitor, whose Linux check then runs too.
 - conformance, windows, macos, rust, unit: the job matrix of each test job, [] when it is left out.
 - rust_packages, unit_packages: the Cargo package arguments of the two Rust jobs.
 - copier, smoke, transfer: "true" or "false".
@@ -41,6 +43,10 @@ TIMES = "tests/conformance/lane-times.json"
 COMPILE_INPUTS = ("crates/*", "harness/*", "schemas/*", "tests/fixtures/*", "vendor/*", "Cargo.toml", "Cargo.lock",
                   "rust-toolchain.toml", ".cargo/*",
                   "docs/research/overhaul/OVX-002-inputs.json")
+
+# A pull request that changes one of these runs the real Linux check of the usage monitor.
+MONITOR_PATHS = ("crates/hive-cli/src/usage_monitor*", "tests/fixtures/interactive-cli/unix-monitor-ci.py")
+DOCUMENTATION_MODULES = "tests.conformance.documentation."
 
 # Markdown under these roots is compiled into the binary or read by builds and tests.
 PRODUCT_MARKDOWN_ROOTS = ("harness/", "crates/", "vendor/", "tests/fixtures/", "schemas/", "packaging/")
@@ -244,7 +250,7 @@ def shards(total: int) -> list[str]:
 def full_plan() -> dict:
     """Every job with every test. These jobs contain the fast checks."""
     return {
-        "selection": "all", "quick": False, "compile": False,
+        "selection": "all", "quick": False, "compile": False, "documentation": "", "monitor": False,
         "conformance": FULL_CONFORMANCE,
         "windows": [{"shard": shard, "modules": " ".join(WINDOWS_MODULES)} for shard in shards(WINDOWS_SHARDS)],
         "macos": MACOS_CHECKS,
@@ -254,11 +260,14 @@ def full_plan() -> dict:
     }
 
 
-def quick_plan(paths: list[str], compiled: frozenset[str]) -> dict:
+def quick_plan(paths: list[str], compiled: frozenset[str], base: str = "") -> dict:
     """Only the fast checks; the full run after the merge runs the tests."""
+    chosen = select(paths, read_tables(base), read_inventory())["modules"]
     return {
         "selection": "quick", "quick": True,
         "compile": any(matches(path, COMPILE_INPUTS) or path in compiled for path in paths),
+        "documentation": " ".join(name for name in chosen if name.startswith(DOCUMENTATION_MODULES)),
+        "monitor": any(matches(path, MONITOR_PATHS) for path in paths),
         "conformance": [], "windows": [], "macos": [], "rust": [], "rust_packages": "", "unit": [], "unit_packages": "",
         "copier": False, "smoke": False, "transfer": False,
     }
@@ -340,7 +349,7 @@ def read_tables(base: str) -> list[dict]:
     return tables
 
 
-def decide(event: str, base_ref: str, paths: list[str], full: bool = False) -> dict:
+def decide(event: str, base_ref: str, paths: list[str], full: bool = False, base: str = "") -> dict:
     """Return every output of the classification."""
     compiled = compiled_markdown()
     decision = classify(event, paths, compiled)
@@ -349,7 +358,7 @@ def decide(event: str, base_ref: str, paths: list[str], full: bool = False) -> d
     if base_ref == "main" or full:
         why = "a pull request into `main` runs everything" if base_ref == "main" else "the label `full-ci` asks for it"
         return {**decision, "scope": "product", "platform": "full", **full_plan(), "why": why}
-    return {**decision, **quick_plan(paths, compiled), "why": "fast checks only; the worker runs the related tests"}
+    return {**decision, **quick_plan(paths, compiled, base), "why": "fast checks only; the worker runs the related tests"}
 
 
 def changed_paths(base: str, head: str) -> list[str]:
@@ -358,7 +367,7 @@ def changed_paths(base: str, head: str) -> list[str]:
     return [line for line in output.splitlines() if line]
 
 
-OUTPUTS = ("scope", "platform", "selection", "quick", "compile", "conformance", "windows", "macos", "rust",
+OUTPUTS = ("scope", "platform", "selection", "quick", "compile", "documentation", "monitor", "conformance", "windows", "macos", "rust",
            "rust_packages",
            "unit", "unit_packages", "copier", "smoke", "transfer")
 
@@ -387,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
             paths = changed_paths(args.base, args.head)
         else:
             paths = []
-        result = decide(args.event, args.base_ref, paths, args.full == "true")
+        result = decide(args.event, args.base_ref, paths, args.full == "true", args.base)
     except Exception as error:  # noqa: BLE001 - any error in the decision runs everything
         reason = f"the classification failed, so everything runs: {type(error).__name__}: {error}"
         print(f"::warning::{reason}".replace("\n", " "))
