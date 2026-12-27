@@ -31,6 +31,29 @@ REMOVED = re.compile(
     re.IGNORECASE,
 )
 
+# OV170-433: `hive loop` and its refusal codes. `hive-loop-engineering` is a retired Skill name
+# and `hive.loop-removed` is the code that answers the removed command today.
+REMOVED_LOOP = re.compile(r"hive[ _-]loop(?!-engineering)|hive\.loop-(?!removed)", re.IGNORECASE)
+
+# Records that may still name `hive loop`. Every other removed name stays refused in them.
+LOOP_EXCEPTIONS = {
+    r"docs/research/": "research records say what was run at that time",
+    r"docs/archive/": "archived plans",
+    r"docs/plans/active/0\.17\.0-trusted-workflow\.md$": "the plan that defines the removal",
+    r"docs/plans/active/0\.17\.0-autonomous-loop\.md$": "the plan that built the removed commands",
+    r"docs/plans/active/0\.17\.0-loop-resume-rename\.md$": "history of a rename inside the removed commands",
+    r"docs/plans/active/0\.17\.0-orchestrator-skill\.md$": "closed item of the disk check that named the loop",
+    r"docs/plans/active/0\.17\.0-skills-browser\.md$": "closed item that kept the loop commands at that time",
+    r"docs/plans/active/0\.17\.0-usage-auto\.md$": "closed item about how the loop used the usage advice",
+    r"docs/plans/details/score-driven-improvement/03-workflow\.md$": "workflow of an earlier plan",
+    r"docs/plans/orchestrator-skill-design\.md$": "design record written before the removal",
+    r"docs/plans/overclock-mode-design\.md$": "design record written before the removal",
+    r"docs/plans/persistent-mode\.md$": "plan written before the removal, its loop items are excluded",
+}
+LOOP_ALLOWED = re.compile("|".join(f"(?:{pattern})" for pattern in LOOP_EXCEPTIONS))
+# The statement that it was removed, as the state documents write it.
+LOOP_REMOVAL_NOTE = re.compile(r"`hive loop` 삭제|ADR-0037-remove-hive-loop\.md")
+
 # The only paths that may keep a removed name, and why.
 EXCEPTIONS = {
     r"docs/decisions/": "decision records explain what was removed and why",
@@ -58,11 +81,15 @@ DATA = re.compile(r"harness/skills/(?:retired-names|historical-builtins)\.yml$")
 def named_lines(relative: str, text: str) -> list[str]:
     if ALLOWED.match(relative) or DATA.match(relative):
         return []
-    return [
-        f"{relative}:{number}: {match.group(0)}"
-        for number, line in enumerate(text.splitlines(), 1)
-        if (match := REMOVED.search(LINKED_FILES.sub("", line)))
-    ]
+    loop_allowed = LOOP_ALLOWED.match(relative)
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        match = REMOVED.search(LINKED_FILES.sub("", line))
+        if not match and not loop_allowed:
+            match = REMOVED_LOOP.search(LOOP_REMOVAL_NOTE.sub("", line))
+        if match:
+            found.append(f"{relative}:{number}: {match.group(0)}")
+    return found
 
 
 class RemovedFeatureTests(unittest.TestCase):
@@ -93,10 +120,23 @@ class RemovedFeatureTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(named_lines("docs/guides/example.md", text), [])
 
+    def test_the_removed_loop_is_refused_outside_its_records(self) -> None:
+        for name in ("`hive loop status`", "run hive loop", "HIVE_LOOP", "hive.loop-decision-holding",
+                     "`hive loop` 사용", "../decisions/hive-loop.md"):
+            with self.subTest(name=name):
+                self.assertTrue(named_lines("docs/guides/example.md", name))
+                self.assertTrue(named_lines("docs/plans/active/0.17.0-release.md", name))
+                self.assertEqual(named_lines("docs/plans/persistent-mode.md", name), [])
+        for text in ("`hive-loop-engineering`", "hive.loop-removed", "결함 수정과 `hive loop` 삭제",
+                     "[ADR](../decisions/ADR-0037-remove-hive-loop.md)"):
+            with self.subTest(text=text):
+                self.assertEqual(named_lines("docs/guides/example.md", text), [])
+        self.assertTrue(named_lines("docs/plans/persistent-mode.md", "hard-cap"))
+
     def test_every_exception_still_matches_a_file(self) -> None:
         listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True)
         paths = listed.stdout.decode("utf-8").split("\0")
-        for pattern in EXCEPTIONS:
+        for pattern in (*EXCEPTIONS, *LOOP_EXCEPTIONS):
             with self.subTest(pattern=pattern):
                 self.assertTrue(any(re.match(pattern, path) for path in paths))
 

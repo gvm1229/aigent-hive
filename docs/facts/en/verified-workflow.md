@@ -26,4 +26,4 @@ canonical run creation, intentional failure then successful retry, a separate ho
 receipt, fresh-process/session recovery, and terminal cancellation in one receipt. It proves CLI
 process recovery, not a Codex desktop restart, and gives no quorum authority to one Judge receipt.
 
-0.17.0: the product Skill became `autonomous-workflow`. The old name routes to it with `renamed_from`; the loop state machine stays in the `hive loop` CLI.
+0.17.0: the product Skill became `autonomous-workflow`. The old name routes to it with `renamed_from`; repeat work with the app's `/goal` or this Skill.

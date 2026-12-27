@@ -214,15 +214,13 @@ check in order.
 ### 3.11 One Discord bot replaces the webhook
 
 - What changed: Hive uses one Discord bot for every Discord purpose (usage monitor notices,
-  mediation notices, autonomous-loop decisions) and no webhook. The token is always read from the
+  mediation notices, decision questions) and no webhook. The token is always read from the
   user environment variable `HIVE_DISCORD_BOT_TOKEN`; the user never chooses a variable name.
   The settings hold only plain channel IDs, which are not secrets.
 - Automatic: a saved `usage_monitor.discord.webhook_url_env` and its choice record are dropped
   when Hive reads the settings. Discord stays enabled, and alerts report
   `channel-not-configured` until a channel ID is saved. A project `harness.toml` that still has
   `discord_webhook_url_env` is accepted and the value is ignored until the next project sync.
-  An autonomous-loop `decision_channel.bot_token_env` equal to `HIVE_DISCORD_BOT_TOKEN` is
-  ignored; any other name is refused with a message that names `HIVE_DISCORD_BOT_TOKEN`.
 - Agent action: tell the user to create one bot (Developer Portal → New Application → Bot →
   Reset Token; OAuth2 URL with scope `bot` and View Channel, Send Messages, Add Reactions,
   Read Message History; invite it to their server), set `HIVE_DISCORD_BOT_TOKEN` themselves,
@@ -235,10 +233,10 @@ check in order.
 - What changed: Hive imposes no channel layout. The user setting `usage_monitor.discord` holds one
   default channel (`default_channel_id`) and, with `layout: split`, an own channel for each
   category given one (`category_channels.<category>`; no entry means the default).
-  Categories: `usage-monitor` (reached thresholds and quota resets), `loop` (autonomous-loop
-  status), `decision` (questions answered by an emoji reaction) and `mediation` (`hive msg`
-  notices). A category goes to its own channel when set, else to the default. An autonomous loop's
-  `decision_channel.channel_id` is now optional and, when set, still wins for that loop. With no
+  Categories: `usage-monitor` (reached thresholds and quota resets), `decision` (questions answered by an emoji
+  reaction), `mediation` (`hive msg` notices) and `orchestrator` (the worker slot dashboard). A
+  saved `loop` channel stays, and the dashboard still follows it. A category goes to its own
+  channel when set, else to the default. With no
   channel at all the outcome is `channel-not-configured` and Discord is not called.
 - Automatic: a saved single `usage_monitor.discord.channel_id` (and its choice record) moves to
   `default_channel_id` when Hive reads the settings, so every message keeps arriving where it
@@ -249,14 +247,11 @@ check in order.
   Discord calls with `HIVE_DISCORD_BOT_TOKEN`), so the user picks instead of typing IDs. Each kind
   offers "Default" first, and a summary is confirmed before saving. Without the token, network or
   a visible channel it asks for channel IDs. Agents and answer files set the IDs directly.
-  Example: default `#sessions` for loop, decision and mediation messages, and only usage
+  Example: default `#sessions` for decision and mediation messages, and only usage
   notices in `#usage-monitor`. Test each route with
-  `hive discord test --category <usage-monitor|loop|decision|mediation>`.
+  `hive discord test --category <usage-monitor|decision|mediation|orchestrator>`.
 - Decision answerers (OV170-074): new optional user key `usage_monitor.discord.allowed_user_ids`
-  (0 to 8 unique Discord user IDs, absent while empty, removed when Discord is turned off). An
-  autonomous loop's `decision_channel.allowed_user_ids` is now optional; without it the saved list
-  answers, and with neither `hive loop ask` reports `hive.loop-decision-users-not-configured`
-  without calling Discord. A list already in a scorecard keeps the loop fingerprint and wins.
+  (0 to 8 unique Discord user IDs, absent while empty, removed when Discord is turned off).
   To fill the key, the user runs `hive discord register` (or the new setup step "Decision
   answerer"): the bot posts one message in the decision channel, and the first person who presses
   the check-mark reaction is saved. The found ID is always shown so the user can check it is theirs.
@@ -267,24 +262,12 @@ check in order.
   `auto`), and `usage_monitor.discord.decision_wait_seconds` is 60 to 86400 (absent means 1800).
   Both are removed when Discord is turned off. Setup asks them after "Decision answerer" as
   "When nobody answers" and "Waiting time" (30 minutes, 1 hour, 4 hours, 24 hours or typed
-  minutes). An existing setup without them keeps the old behaviour: each loop's own
-  `on_timeout`, else independent work, and 30 minutes.
-  - `auto`: the agent that starts a loop sets `decision_channel.on_timeout` per loop: `pause`
-    for important or irreversible decisions, `independent-work` otherwise.
-  - `manual`: every decision request pauses. From `hive loop ask` until the answer, the agent
-    stops all work, starts no background agents and runs `hive loop wait --loop <id> --decision
-    <id> --target .` (a model-free poll every 30 seconds by default, 10 to 300). Meanwhile
-    `hive loop record` refuses `continued`, `planned` and `critiqued` events with
-    `hive.loop-decision-holding`. The same hold applies in `auto` when the loop chose `pause`.
-  - `independent`: every request keeps working on items that do not need the answer.
-  - The loop's `decision_channel.timeout_seconds` and `on_timeout` are now optional. Existing
-    loop records hold both values explicitly, so their fingerprint stays the same. A loop value
-    longer than the saved waiting time is cut to it.
-  - A loop paused by the deadline ignores later Discord reactions. When the user answers in the
-    AI agent session, the agent runs `hive loop resume --loop <id> --decision <id> --choice
-    <label-or-emoji> --target .`, which records the answer and runs the loop again.
-  - `hive loop` now exits with the result's `exit_code`. A refused or failed result such as
-    `hive.loop-decision-holding` (3) or `hive.loop-decision-unreachable` (5) no longer exits 0.
+  minutes).
+  - `auto`: the agent that asks decides per question. It pauses for important or irreversible
+    decisions and keeps working otherwise.
+  - `manual`: every question stops all work until the answer.
+  - `independent`: work that does not need the answer continues.
+  - No command in this version sends a decision question yet. The saved values are kept.
   - Agent action: none required. To change the choice, point to
     `hive setup --scope user --section notifications` in a terminal.
 
@@ -346,6 +329,13 @@ check in order.
 - A cloud that cannot be reached is no failed update. Report it and go on.
 - Before a downgrade below 0.17.0: restore the backed-up `~/.hive/config/user-feature-answers.yml`.
   Older releases refuse its `schema_version: 2`.
+
+### 3.16 `hive loop` is removed (OV170-432)
+
+- What changed: every `hive loop` command ends with `hive.loop-removed` and exit 2. To repeat work
+  until it is done, use the app's `/goal` or the `autonomous-workflow` Skill.
+- Old records: Hive does not read, move or delete `.hive/loops` or `.hive/runs/*/graph`.
+- Agent action: tell the user if their notes or scripts call `hive loop`.
 
 ## Step 4. Project-level migrations
 
@@ -548,9 +538,7 @@ The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
 | `hive.user-install-conflict` | An installed file lacks exact Hive ownership | Report the path. Do not delete it. |
 | `hive.user-install-verification-failed` | The installed files differ from the plan | Run the dry run of 3.1 and report. |
 | `hive.msg-flow-provider-refused` | A stored flow step uses Gemini or Antigravity | Tell the user; the user picks another provider (3.7). |
-| `hive.loop-decision-holding` | A decision request with `pause` is waiting, so no new loop work starts | Start no work and no background agents. Run `hive loop wait` until the answer or the deadline (3.12). |
-| `hive.loop-decision-not-paused` | `hive loop resume` named a loop that this decision's timeout did not pause | Check `hive loop status`; resume only the decision that paused the loop. |
-| `hive.loop-decision-invalid-choice` | The `--choice` is not one of the decision's options | Use an option label or its reaction emoji from `data.options`. |
+| `hive.loop-removed` | A `hive loop` command, removed in 0.17.0 (3.16) | Use the app's `/goal` or the `autonomous-workflow` Skill. |
 
 ## If something went wrong
 
