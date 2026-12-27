@@ -397,7 +397,7 @@ fn two_copies(paths: &[&str]) -> UpdateError {
     };
     UpdateError::Conflict(format!(
         "{} exist both as old files and inside {SETTINGS_PATH} or {LOCK_PATH} with different text; \
-         they hold {what}, so Hive changes nothing: delete the copy you do not want, then run `hive project sync --target \"<project>\"`",
+         they hold {what}, so Hive changes nothing: move the old file out of .hive/ to keep it as your copy, commit that, then run `hive project sync --target \"<project>\"`",
         paths.join(", ")
     ))
 }

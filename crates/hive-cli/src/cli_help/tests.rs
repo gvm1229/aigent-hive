@@ -154,6 +154,8 @@ fn option_literals(text: &str) -> BTreeSet<String> {
 /// programs (git, npm, host CLIs) or rejected test inputs, never Hive options.
 #[rustfmt::skip]
 const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
+    // The next step of a refusal that had none (OV170-425).
+    (&["refusal_next.rs"], &["project"], &["--ours", "--theirs"]),
     (&["main.rs"], &["setup", "update", "usage", "advanced", "hook"], &[]),
     (&["user_setup.rs", "user_setup"], &["setup"], &[]),
     // `--marketplace` belongs to `codex plugin list` (OV170-260).

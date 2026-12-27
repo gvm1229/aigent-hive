@@ -51,6 +51,7 @@ mod policy;
 mod project_catalog;
 mod project_upgrade;
 mod real_home_guard;
+mod refusal_next;
 mod report;
 mod role;
 mod roster;
@@ -1908,9 +1909,14 @@ fn logical_action_name(action: LogicalAction) -> &'static str {
 }
 
 fn emit_action_result(result: &ActionResult) -> ExitCode {
+    // Deleted Hive files that this command put back are named (OV170-425).
+    let mut result = result.clone();
+    user_install::user_edits::attach_restored(&mut result);
+    let result = &result;
     let refused = (result.exit_code != 0 && result.next_action.is_none())
         .then(|| unwritable::next_step(&result.message))
-        .flatten();
+        .flatten()
+        .or_else(|| user_setup::unreadable_user_file_step(result));
     if let Some(next) = refused {
         emit_json_result(&ActionResult {
             next_action: Some(next),

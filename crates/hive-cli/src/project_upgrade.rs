@@ -348,6 +348,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             result.message.push_str(pages::TRACKED_NOTICE);
         }
         name_target(Path::new(target), &mut result);
+        settle_next(Path::new(target), &mut result);
         repair::point_to_repair(Path::new(target), &mut result);
     }
     emit(&result);
@@ -3946,6 +3947,14 @@ fn name_target(target: &Path, result: &mut ProjectResult) {
     result.next_action.iter_mut().for_each(named);
 }
 
+/// Give a refusal that only says its action in the message a `next_action` (OV170-425).
+fn settle_next(target: &Path, result: &mut ProjectResult) {
+    if result.status != "success" {
+        let target = plain_root(target).display().to_string();
+        crate::refusal_next::project(&mut result.message, &mut result.next_action, &target);
+    }
+}
+
 /// A project root as a person or a command reads it: no Windows `\\?\` form, which a root found
 /// from a subfolder has.
 fn plain_root(root: &Path) -> PathBuf {
@@ -6674,6 +6683,65 @@ mod tests {
         let line = sync::hook_notice(&failed).2.unwrap();
         assert_eq!(line.matches('`').count() % 2, 0, "{line}");
         assert!(line.contains(&command), "{line}");
+    }
+
+    /// OV170-425: the refusals of a real project name one next step and say it once.
+    #[test]
+    fn a_refused_project_names_its_next_step() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        let refused = || {
+            let mut failed = failure(&sync::sync(&root).unwrap_err());
+            name_target(&root, &mut failed);
+            settle_next(&root, &mut failed);
+            (failed.message, failed.next_action.unwrap_or_default())
+        };
+        let settings = fs::read_to_string(root.join(sync::PROJECT_TOML)).unwrap();
+        for (broken, step) in [
+            (None, "restore .hive/project.toml from Git"),
+            (
+                Some(format!("{settings}<<<<<<< a\n=======\n>>>>>>> b\n")),
+                "resolve the Git conflict markers",
+            ),
+        ] {
+            match broken {
+                Some(text) => fs::write(root.join(sync::PROJECT_TOML), text).unwrap(),
+                None => fs::remove_file(root.join(sync::PROJECT_TOML)).unwrap(),
+            }
+            commit_all(&root);
+            let (message, next) = refused();
+            assert!(next.starts_with(step), "{next}");
+            assert!(next.contains("hive project sync --target"), "{next}");
+            assert!(!message.contains("hive project sync"), "{message}");
+        }
+        fs::write(root.join(sync::PROJECT_TOML), settings).unwrap();
+        fs::write(
+            root.join(".hive/config/role-seeds.yml"),
+            b"schema_version: 1\n# an old copy\n",
+        )
+        .unwrap();
+        commit_all(&root);
+        let (message, next) = refused();
+        assert!(
+            next.starts_with("move the old file out of .hive/"),
+            "{next}"
+        );
+        assert!(!message.contains("then run"), "{message}");
+        // Following the step settles it.
+        fs::rename(
+            root.join(".hive/config/role-seeds.yml"),
+            root.join("role-seeds.copy.yml"),
+        )
+        .unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
     }
 
     /// OV170-425: without Git, `upgrade --apply` names only files it really changed.
