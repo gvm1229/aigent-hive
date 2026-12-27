@@ -2,6 +2,7 @@
 //! hears it again only when the judgment changed (OV170-318). What each session heard is kept in
 //! `.hive/runtime/usage-readings/tools/recommendations.json`.
 use super::{korean, load_config, reading, tool_name};
+use crate::usage_monitor::session_choice::Choices;
 use crate::user_setup::SelectedHost;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,14 +23,18 @@ struct Said {
 
 /// One line for `tool`, or `None` without a current value or when this session already heard
 /// this judgment. Without a session name the line is said. A judgment that cannot be recorded
-/// is not said, so it never repeats at every start.
+/// is not said, so it never repeats at every start. The session's own choice to hear advice wins
+/// over the setting for every session (OV170-403).
 pub(crate) fn session_start_line(
     user_root: &Path,
     tool: SelectedHost,
     session: Option<&str>,
     now: u64,
 ) -> Option<String> {
-    let config = load_config(user_root).filter(|config| config.selected_hosts.contains(&tool))?;
+    let mut config =
+        load_config(user_root).filter(|config| config.selected_hosts.contains(&tool))?;
+    config.usage_monitor.advice_enabled =
+        Some(Choices::read(&config, user_root, session, now).advice);
     let korean = korean(&config);
     let advice = crate::usage_control::recommend_reading(
         &config.usage_monitor,
