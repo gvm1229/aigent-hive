@@ -5,8 +5,8 @@ Pull requests run only fast checks, so the full run after the merge is the proof
 everything passes. A new push cancels the full run of the commit before it, so only the newest
 commit is sure to get a result. A cancelled run proves nothing: it is no pass and no failure.
 
-- require: exit 0 only when the full run of exactly this commit passed. release.yml calls
-  it before it builds a numbered test.
+- require: exit 0 only when the full run of exactly this commit passed. release-publish.yml calls
+  it before it publishes a numbered test; the build of the candidate may run at the same time.
 - report: keep one GitHub issue open while the full run fails. Only the newest `develop`
   commit counts: its failure creates or updates the issue, and its pass closes it.
 """
@@ -88,7 +88,7 @@ def body(sha: str, run_url: str, run_id: int, failed: list[dict]) -> str:
         "- 실제 실패: `develop`에서 새 브랜치로 수정. 작업자의 관련 시험 선택이 이 실패를 놓쳤다면"
         " `tests/conformance/test-links.json`의 연결도 추가",
         "- 고친 커밋의 전체 실행이 통과하면 이 글은 자동으로 닫힘",
-        "", "이 글이 열린 동안 시험판 게시 금지. `release.yml`도 해당 커밋의 전체 통과를 확인", ""])
+        "", "이 글이 열린 동안 시험판 게시 금지. `release-publish.yml`도 해당 커밋의 전체 통과를 확인", ""])
 
 
 def report(repository: str, sha: str, run_id: int, run_url: str, passed: bool, api=gh) -> str:

@@ -6,12 +6,13 @@
 
 | 시점 | 실행하는 시험 |
 | --- | --- |
-| `develop`으로 가는 PR | 시험 없음. 빠른 검사만. 관련 시험은 [작업자가 직접 실행](#작업자의-관련-시험) |
+| `develop`으로 가는 PR | 빠른 검사와 관련 문서 시험. 사용량 모니터를 바꾼 PR은 Linux 모니터 확인 추가. 나머지 관련 시험은 [작업자가 직접 실행](#작업자의-관련-시험) |
 | `full-ci` 표시를 붙인 PR | 전체 |
 | `main`으로 가는 PR | 전체 |
 | `develop` push | 전체. 최신 커밋만. 새 push가 이전 커밋의 실행을 취소 |
 | `main` push | 전체. 커밋마다 따로 실행 |
-| 번호 시험판 제작(`release.yml`) | 같은 커밋의 `develop` 전체 실행 통과와 사실 문서 지문의 일치 확인 뒤 시작 |
+| 번호 시험판 제작(`release.yml`) | 사실 문서 지문의 일치 확인 뒤 시작. 같은 커밋의 `develop` 전체 실행과 동시 진행 가능 |
+| 번호 시험판 게시(`release-publish.yml`) | 같은 커밋의 `develop` 전체 실행과 제작 실행이 모두 통과한 뒤에만 진행 |
 
 ## PR의 빠른 검사
 
@@ -19,8 +20,13 @@
 
 - `python scripts/dev-check.py quick`: Rust 서식, 계획·지침·링크·공개 문서·출시 노트·사실 문서·문체 검사
 - `cargo check --workspace --all-targets --all-features --locked`: Rust 빌드가 읽는 파일을 바꾼 PR에서만 실행
+- 문서 시험: `documentation` 묶음에서 바뀐 파일을 읽는 모듈만 실행. `hive` 빌드 불필요. 어떤 파일을 바꿔도 삭제한 기능의 이름 검사(`test_removed_features`) 포함
 - 별도 작업 파일의 기존 검사 유지: 브랜치 이름과 커밋 작성자(`Branch policy`), 모델 표
-- 정적 분석(`cargo clippy`)과 모든 시험: `develop` 전체 실행에서만 실행. Windows 전용 코드의 컴파일도 동일
+- 정적 분석(`cargo clippy`)과 나머지 시험: `develop` 전체 실행에서만 실행. Windows 전용 코드의 컴파일도 동일
+
+### 사용량 모니터 확인
+
+`Usage monitor (Linux)` 작업. `crates/hive-cli/src/usage_monitor*`나 `unix-monitor-ci.py`를 바꾼 PR에서만 실행. `hive`를 빌드하고 실제 systemd 사용자 세션으로 켜기·끄기·삭제 확인. 약 4–5분이라 빠른 검사와 나란히 실행. 전체 실행에서는 Linux 통합 작업이 같은 확인 담당.
 
 ### PR에서 전체 실행 요청
 
@@ -58,6 +64,8 @@ python scripts/test-lanes.py --related --base origin/develop </dev/null
 | `platform` | `full`이면 Windows에서 결과가 달라질 수 있는 변경. `skip`은 모든 제품 경로가 Linux 전용 목록에 속할 때만 |
 | `selection` | `all`(전체) 또는 `quick`(빠른 검사만) |
 | `quick`·`compile` | 빠른 검사 작업의 실행 여부, 그 안의 Rust 컴파일 확인 여부 |
+| `documentation` | 빠른 검사가 실행할 문서 시험 모듈의 이름 |
+| `monitor` | 사용량 모니터 확인의 실행 여부 |
 | `macos` | macOS 작업의 목록. 작업마다 `scripts/mac-local-checks.py`의 단계 이름과 조각 번호 |
 | `conformance`·`windows` | Python 시험 작업의 목록. 작업마다 모듈 이름과 조각 번호 |
 | `rust`·`rust_packages`, `unit`·`unit_packages` | Linux·Windows Rust 시험의 조각과 패키지 |
@@ -90,8 +98,8 @@ python scripts/test-lanes.py --related --base origin/develop </dev/null
 - `Report the develop full run` 작업이 `develop-full-run` 표시가 붙은 이슈 하나를 생성하거나 갱신. 내용은 커밋, 실행 주소, 실패한 작업
 - 최신 `develop` 커밋의 결과만 반영. 실패하면 생성·갱신, 통과하면 자동 종료
 - 새 push로 취소된 실행: 실패도 통과도 아님. 이슈 변경 없음
-- 이슈가 열린 동안 시험판 게시 금지. `release.yml`은 해당 커밋의 전체 통과가 없거나 실행 중이면 중단(`scripts/ci/develop-full-run.py require`). 취소된 실행도 통과가 아니므로 중단
-- 시험판 제작 전: 병합을 멈추고 최신 `develop` 커밋의 전체 실행 완료까지 대기. 이전 커밋의 실행을 다시 시작하면 최신 커밋의 실행이 취소되므로 금지
+- 이슈가 열린 동안 시험판 게시 금지. `release-publish.yml`은 해당 커밋의 전체 통과가 없거나 실행 중이면 중단(`scripts/ci/develop-full-run.py require`). 취소된 실행도 통과가 아니므로 중단
+- 시험판 제작: 전체 실행의 완료를 기다리지 않고 시작 가능. 게시가 끝날 때까지 병합 금지. 새 병합은 전체 실행을 취소해 게시 불가. 이전 커밋의 실행을 다시 시작하면 최신 커밋의 실행이 취소되므로 금지
 
 ## macOS 검사
 

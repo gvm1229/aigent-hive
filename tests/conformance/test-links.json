@@ -4096,6 +4096,7 @@
    ".github/workflows/ci-runner-retry.yml",
    ".github/workflows/ci.yml",
    ".github/workflows/macos-hosted-checks.yml",
+   ".github/workflows/release-publish.yml",
    ".github/workflows/release.yml",
    "Cargo.lock",
    "Cargo.toml",
@@ -4246,6 +4247,7 @@
    "tests/conformance/security/test_ownership_hostile.py",
    "tests/conformance/security/test_setup_security.py",
    "tests/conformance/security/test_usage_monitor.py",
+   "tests/fixtures/interactive-cli/unix-monitor-ci.py",
    "tests/fixtures/managed-blocks/*",
    "tests/fixtures/release/migrations/*",
    "tests/fixtures/setup/scaffold-expected/reviewer-role.md"
