@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -273,9 +275,31 @@ class HostRunner(unittest.TestCase):
         self.assertEqual(cell[cell.index("--product-version") + 1], "0.17.0")
         self.assertIn("-i", cell)
 
+    def test_a_commit_larger_than_one_exec_can_carry_arrives_whole(self):
+        self.request["cells"] = ["0.11.0"]
+        self.archive.write_bytes(os.urandom(1024) * (40 * 1024) + b"end")
+        self.assertEqual(self.run_cells("pass")[0]["problems"], [])
+        arrived = next(self.state.glob("commit-*.tar"))
+        self.assertEqual(arrived.read_bytes(), self.archive.read_bytes())
+
+    @unittest.skipUnless(Path("/usr/bin/shasum").is_file(), "the guest's own commands exist only on a Mac")
+    def test_the_guest_unpacks_only_the_archive_of_the_host(self):
+        (self.folder / "file").write_text("content", encoding="utf-8")
+        subprocess.run(["tar", "-cf", str(self.archive), "-C", str(self.folder), "file"], check=True)
+        data, guest = self.archive.read_bytes(), self.folder / "guest"
+        for given, passes in ((data, True), (data[:-512], False)):
+            with self.subTest(passes=passes):
+                for part in (given[:700], given[700:]):
+                    subprocess.run(["/bin/sh", "-c", local_vm.ADD_PART, "sh", str(guest)], input=part, check=True)
+                result = subprocess.run(["/bin/sh", "-c", local_vm.UNPACK, "sh", str(guest), hashlib.sha256(data).hexdigest()],
+                                        capture_output=True, check=False)
+                self.assertEqual((result.returncode == 0, (guest / "source/file").is_file()), (passes, passes))
+                shutil.rmtree(guest)
+
     def test_the_clone_is_deleted_after_every_kind_of_failure(self):
         self.request["cells"] = ["0.11.0"]
-        for mode, text in (("cell-fails", "verdict fail"), ("clone-fails", "no space left"), ("no-agent", "guest agent")):
+        for mode, text in (("cell-fails", "verdict fail"), ("clone-fails", "no space left"), ("no-agent", "guest agent"),
+                           ("loses-part", "differs from the one of the host")):
             with self.subTest(mode):
                 self.request["boot_timeout"] = 1 if mode == "no-agent" else 20
                 self.output = self.folder / mode
