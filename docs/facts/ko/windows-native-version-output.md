@@ -9,7 +9,7 @@ summary: "정확한 버전 출력의 UTF-8 해석과 호출자 문자 설정 복
 tags: [encoding, installation, windows]
 aliases: []
 sources:
-  - "repo:scripts/install.ps1#sha256:39163e604118c32ed70b4c591aed9feb13c8e44a6bbc7bb61093cfe9508d7f2e"
+  - "repo:scripts/install.ps1#sha256:4075faac7eb9512af81fd04095376bad72f98e64e01821f12baee52b7bca262a"
   - "repo:tests/results/runs/20261029T223136-9775bcc685b1.md#sha256:0026fabac51fcd69914724f52efcbe3dc2b84aa9370f5f0ca8c389b657914806"
   - "repo:tests/results/runs/20261029T223512-967275e97cca.md#sha256:edb5ca20375ade65d829c7df22a353456f0d4e7f1c5b517ef848ba42597d93a4"
 links: [windows-direct-replacement, windows-powershell-module-isolation]

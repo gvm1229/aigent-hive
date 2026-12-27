@@ -10,7 +10,7 @@ tags: [knowledge, lint, policy]
 aliases: ["--keep-global", "전역 오염 방지"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/project_mentions.rs#sha256:a9b98cfa160ce872c314bd849078ede3154ca361500f32c51519b796c7a2f226"
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:be10251ba22af74526b0ca11b0772ca0b1065bbb47ae9bba8439c68a39e96f65"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:4132ff45f7ce2e09f51c28a9210211078a6d4ebf7de287a547c5e6c080b1d36c"
   - "repo:crates/hive-cli/src/knowledge/remember/global_guard.rs#sha256:e3c1796fe84780704d34f6848c4dba6391c7dc9212db70e5b5bd888ea7524b1f"
   - "repo:crates/hive-wiki/src/optimize.rs#sha256:f1575c2b8a36dabfb19556af7c113dd11573df9507bc1cb98e6eb91c5a8052db"
 links: [remember-scope-required]

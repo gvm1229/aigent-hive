@@ -9,7 +9,7 @@ summary: "설치 없는 opt-in 일일 update 확인."
 tags: [discovery, update]
 aliases: ["일일 update 확인"]
 sources:
-  - "repo:crates/hive-cli/src/update_discovery.rs#sha256:43439c5e7e64b0e35bf4583101d6057ac628b1d78b388bf46de5ce8bde7aa3bd"
+  - "repo:crates/hive-cli/src/update_discovery.rs#sha256:f114a50eae91bf168cb8e9b381f966814a07fba99fbe954f6cb882b5847bf41e"
 links: [global-onboarding, test-distribution]
 reviewed_revision: "git:bd6d9249b8641590269d32deb97d13b2816ba75e"
 status: active

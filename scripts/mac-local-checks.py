@@ -35,7 +35,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 HIVE = "target/debug/hive"
-CRATES = ("-p", "hive-core", "-p", "hive-render", "-p", "hive-update", "-p", "hive-cli")
+CRATES = ("-p", "hive-core", "-p", "hive-wiki", "-p", "hive-render", "-p", "hive-update",
+          "-p", "hive-cli")
 TRANSFER_INPUT = "tests/work/transfer-input"
 
 

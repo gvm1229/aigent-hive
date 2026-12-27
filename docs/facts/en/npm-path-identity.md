@@ -9,7 +9,7 @@ summary: "Canonical ownership checks keep the original npm argument spelling."
 tags: [npm, preservation, uninstall, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/update_activation/removal.rs#sha256:6302d4abc221ecfbcbc4b1b8b07dc22a4403fbd66ca99ba8c539d1988b045e79"
+  - "repo:crates/hive-cli/src/update_activation/removal.rs#sha256:c6bb8af8f9d43c893079d11e7a4c12ca1735eff96231e4876ad37332d33a5ba4"
   - "repo:tests/results/runs/20261028T032255-d34a85916924.md#sha256:9838c31c45fc49982c643fcf1aa444eca433bcd61bb436c7f8bbf7d51cbe4bf1"
 links: [hive-preserving-uninstall]
 reviewed_revision: "git:4f4d621911ee0c15efab21a4e7d27b7022ea1101"
