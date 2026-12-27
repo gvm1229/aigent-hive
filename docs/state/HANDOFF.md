@@ -30,7 +30,7 @@
 - Windows PC: 38번 설치(2026-12-28 00:21). 갱신 종료 0, `hive doctor` 종료 0, 앱 설정 6개 그대로, 모니터 교체와 측정 확인
 - 맥: 37번 설치(2026-12-27 22:21). 38번은 미설치
 - 확인 결과와 증명하지 못한 범위: [37·38번 기록](../research/overhaul/0.17.0-person-checks-results-4.md)
-- `develop` `9268cee80`의 전체 실행 52181914467: 준비 시점에 결과 미확인
+- `develop` `9268cee80`의 전체 실행 52181914467: `Conformance (Linux · integration · 2/2)` 실패. `test_project_sync`의 한 시험이 거부 메시지에서 "restore it from Git"을 찾지 못함. Windows에서도 같은 실패. 준비 시점에 다른 작업은 실행 중
 
 ### 39번에 드는 변경
 
@@ -48,7 +48,7 @@
 
 ## 3. 다음 할 일: 39번
 
-1. #846과 #835의 병합. 그 뒤 두 PR의 출시 노트 추가, 사실 문서와 시험 의도의 지문 갱신. #835의 문구는 `SCOPE-124`의 "한 번 질문" 문장을 대체
+1. 위의 실패한 시험 수정. #846과 #835의 병합. 그 뒤 두 PR의 출시 노트 추가, 사실 문서와 시험 의도의 지문 갱신. #835의 문구는 `SCOPE-124`의 "한 번 질문" 문장을 대체
 2. `develop` 전체 실행 통과 확인 뒤 39번 빌드, 공개, 공개판 확인, 갱신 행렬
 3. 백업 뒤 Windows PC를 39번으로 갱신([절차](../../.agents/directives/references/development-workflow.md))
    - 37번 이하에서 지휘 세션으로 등록한 Codex 앱 세션은 갱신 뒤 `hive session slot takeover`를 한 번 실행([이유](../research/overhaul/OV170-395.md#이전-판이-기록한-지휘-세션))
