@@ -7,6 +7,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -45,8 +47,7 @@ class StalledProjects(Phase1CliTestCase):
                       f"stdout: {process.stdout[-2000:]}\nstderr: {process.stderr[-2000:]}")
         return process
 
-    def interrupted(self, name: str) -> tuple[Path, dict]:
-        """An upgrade stopped after half of its files; returns the project and its journal."""
+    def predecessor(self, name: str) -> Path:
         metadata = json.loads((PREDECESSOR / "manifest.json").read_bytes())
         archive = PREDECESSOR / metadata["archive"]
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), metadata["sha256"])
@@ -55,6 +56,14 @@ class StalledProjects(Phase1CliTestCase):
             package.extractall(target)
         agents = target / "AGENTS.md"
         agents.write_bytes(agents.read_bytes() + USER_LINE)
+        return target
+
+    def interrupted(self, name: str) -> tuple[Path, dict]:
+        """An upgrade stopped after half of its files; returns the project and its journal."""
+        target = self.predecessor(name)
+        return target, self.interrupt(target)
+
+    def interrupt(self, target: Path) -> dict:
         upgrade = ("project", "upgrade", "--target", str(target))
         planned = json.loads(self.hive(*upgrade, "--dry-run").stdout)
         half = len(planned["changed_paths"]) // 2
@@ -65,7 +74,7 @@ class StalledProjects(Phase1CliTestCase):
         applied = [change for change in journal["changes"]
                    if digest(target / change["path"]) == change["after_digest"]]
         self.assertEqual(len(applied), half)
-        return target, journal
+        return journal
 
     def user_edited(self, name: str = "user-edited") -> tuple[Path, str]:
         """The user changed a file the stopped upgrade had already written."""
@@ -298,6 +307,83 @@ class ProjectRepairConformance(StalledProjects):
         for entry in directives:
             self.assertNotIn(old.strip(), (target / entry["path"]).read_text(encoding="utf-8"))
 
+    def test_an_edited_new_file_does_not_leave_the_others_old(self) -> None:
+        """OV170-407: 0.16.1 never had this file; the repair called every old file the user's."""
+        target, journal = self.interrupted("edited-new-file")
+        edited = next(change["path"] for change in journal["changes"]
+                      if change["before_digest"] is None and change["path"].endswith(".md")
+                      and change["path"].startswith(".agents/skills/")
+                      and digest(target / change["path"]) == change["after_digest"])
+        (target / edited).write_bytes((target / edited).read_bytes() + USER_LINE)
+        data = self.repair(target)["data"]
+        self.assertEqual([entry["path"] for entry in data["files"]], [edited])
+        done = self.finish(target, data["repair_id"], self.merge_all(target, data))
+        self.assert_repaired(target, done)
+        self.assertTrue((target / edited).read_bytes().endswith(USER_LINE))
+        old = [change["path"] for change in journal["changes"]
+               if change["path"] != edited and not change["path"].startswith(".hive/")
+               and digest(target / change["path"]) != change["after_digest"]]
+        self.assertEqual(old, [], "these files kept their 0.16.1 text")
+
+    def git(self, target: Path, *arguments: str) -> None:
+        subprocess.run(["git", "-C", str(target), "-c", "user.name=t", "-c", "core.autocrlf=false",
+                        "-c", "user.email=t@example.invalid", *arguments], check=True,
+                       capture_output=True)
+
+    def test_a_text_the_upgrade_merged_is_no_uncommitted_change_of_the_user(self) -> None:
+        """OV170-409: the line was committed before; the new Hive text beside it is Hive's."""
+        target = self.predecessor("merged-by-hive")
+        edited = ".agents/directives/00-project-harness.md"
+        (target / edited).write_bytes((target / edited).read_bytes() + USER_LINE)
+        self.git(target, "init", "-q")
+        self.git(target, "add", "-A")
+        self.git(target, "commit", "-q", "-m", "installed")
+        committed = (target / edited).read_bytes()
+        self.interrupt(target)
+        merged = (target / edited).read_bytes()
+        self.assertNotEqual(merged, committed, "the stopped upgrade merged this file")
+        (target / JOURNAL).write_bytes(b"{broken")
+
+        needed = self.repair(target)
+        self.assertEqual(needed["code"], "hive.project-repair-needed", needed)
+        self.assertEqual(needed["data"]["files"], [], "nothing is left to decide")
+        done = self.finish(target, needed["data"]["repair_id"], [])
+        self.assert_repaired(target, done)
+        self.assertEqual((target / edited).read_bytes(), merged)
+
+        # What the person really has not committed still makes the repair wait.
+        other = self.predecessor("really-uncommitted")
+        self.git(other, "init", "-q")
+        self.git(other, "add", "-A")
+        self.git(other, "commit", "-q", "-m", "installed")
+        self.interrupt(other)
+        (other / JOURNAL).write_bytes(b"{broken")
+        (other / edited).write_bytes((other / edited).read_bytes() + USER_LINE)
+        waits = self.repair(other)
+        self.assertEqual(waits["code"], "hive.project-repair-waits", waits)
+        self.assertEqual(waits["data"]["files"], [edited])
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows keeps a folder in use")
+    def test_a_shell_inside_the_material_folder_does_not_fail_the_repair(self) -> None:
+        """OV170-415: the agent reads the material from inside its folder."""
+        target, edited = self.user_edited("inside")
+        needed = self.repair(target)
+        good = self.merge_all(target, needed["data"])
+        folder = target / needed["data"]["materials"]
+        shell = subprocess.Popen([sys.executable, "-c", "input()"], cwd=folder,
+                                 stdin=subprocess.PIPE)
+        try:
+            done = self.finish(target, needed["data"]["repair_id"], good)
+            self.assertEqual((done["exit_code"], done["code"]), (0, "hive.project-repaired"), done)
+            self.assertIn(".hive/runtime/project-repair", done["message"])
+            self.assertIn(".hive/project.lock", done["changed_paths"])
+            self.assertEqual((target / edited).read_text(encoding="utf-8"), good[0]["content"])
+            self.assertTrue(folder.is_dir())
+        finally:
+            shell.communicate(b"\n")
+        self.assertEqual(self.repair(target)["code"], "hive.project-repair-none")
+        self.assertFalse((target / ".hive/runtime/project-repair").exists())
+
     def test_the_notice_names_the_repair_until_it_is_done(self) -> None:
         """OV170-306: doctor and a session start tell the agent the command, then stop."""
         target, edited = self.user_edited("noticed")
@@ -326,7 +412,10 @@ class ProjectRepairConformance(StalledProjects):
         [stalled] = found["data"]["stalled_projects"]
         self.assertEqual(stalled["reason"], "user-edited")
         self.assertIn(edited, stalled["files"])
-        self.assertNotIn("hive project repair", run("doctor"), "a person gets no command")
+        # OV170-409: an agent that reads the text form gets the command too.
+        text = run("doctor")
+        self.assertIn("hive project repair --target", text)
+        self.assertIn(str(target), text)
 
         needed = self.repair(target)
         done = self.finish(target, needed["data"]["repair_id"], self.merge_all(target, needed["data"]))
