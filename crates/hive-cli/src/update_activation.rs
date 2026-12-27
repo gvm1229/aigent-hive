@@ -11,8 +11,12 @@ mod turn;
 pub(crate) use direct_replacement::defer_after_handoff as defer_replacement_cleanup;
 pub(crate) use direct_replacement::run_scope as run_replacement_scope;
 pub(crate) use direct_replacement::run_worker as run_replacement_cleanup;
+pub(crate) use direct_replacement::settle_at as settle_replacement;
 pub(crate) use removal::remove_owned_core;
-pub(crate) use retired_images::{sweep_at as sweep_retired_images, State as RetiredImage};
+pub(crate) use retired_images::{
+    sweep_at as sweep_retired_images, Item as RetiredItem, State as RetiredImage,
+    UNFINISHED as REPLACEMENT_UNFINISHED,
+};
 
 use crate::usage::{CommandRunner, SystemCommandRunner};
 use hive_core::setup::{InteractionMode, InteractionRequest};
@@ -425,7 +429,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     let turn = turn::Turn::new(folder.as_deref(), language);
     // An update that runs now finishes its own replacement.
     if arguments.handoff_executable.is_none() && turn.try_take() {
-        resume_direct_replacement(&running);
+        resume_direct_replacement(&rescue::replaced_program(&running));
         turn.release();
     }
     // An interrupted setup is finished after the handoff: the newest program's update
@@ -510,10 +514,11 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         &core_update,
     );
     if core_update.status == "verified" && turn.take().is_ok() {
-        match direct_replacement::finish(executable, None, false) {
+        let replaced = rescue::replaced_program(executable);
+        match direct_replacement::finish(&replaced, None, false) {
             Ok(Some(view)) => {
                 let failure = if view["state"] == "after-process-exit" {
-                    direct_replacement::spawn(executable, &view).err()
+                    direct_replacement::spawn(&replaced, &view).err()
                 } else {
                     None
                 };
@@ -898,7 +903,8 @@ fn update_flow_with_projection_channel(
     // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
     // stops the new program from being installed; the saved hosts are read after it.
     let installed_owner = rescue.as_ref().unwrap_or(&owner);
-    write_prompt(output, context.language, installed_owner, &target)?;
+    let asks = !selection.confirmed;
+    write_prompt(output, context.language, installed_owner, &target, asks)?;
     if !selection.confirmed {
         // Nobody waits while a person reads the question.
         context.turn.release();
@@ -1644,7 +1650,14 @@ fn write_prompt(
     language: Language,
     owner: &InstallOwner,
     target: &PackageVersion,
+    asks: bool,
 ) -> Result<(), String> {
+    // An approved run asks nothing, so it says only what it does (OV170-405).
+    let question = match (asks, language) {
+        (false, _) => "",
+        (true, Language::En) => "Proceed? [y/N]: ",
+        (true, Language::Ko) => "진행할까요? [y/N]: ",
+    };
     let command = match owner {
         InstallOwner::Npm { .. } => format!("npm install -g aigent-hive@{}", target.exact),
         InstallOwner::Direct { .. } if cfg!(windows) => format!(
@@ -1659,7 +1672,7 @@ fn write_prompt(
     match language {
         Language::En => write!(
             output,
-            "Aigent Hive update available: {} -> {}\nInstall owner: {}\nExact operation: {}\nUser projection refresh: {}\nProceed? [y/N]: ",
+            "Aigent Hive update available: {} -> {}\nInstall owner: {}\nExact operation: {}\nUser projection refresh: {}\n{question}",
             owner.package_version().exact,
             target.exact,
             owner.label(),
@@ -1668,7 +1681,7 @@ fn write_prompt(
         ),
         Language::Ko => write!(
             output,
-            "Aigent Hive 갱신 가능: {} -> {}\n설치 소유자: {}\n정확한 작업: {}\n사용자 투영 갱신: {}\n진행할까요? [y/N]: ",
+            "Aigent Hive 갱신 가능: {} -> {}\n설치 소유자: {}\n정확한 작업: {}\n사용자 투영 갱신: {}\n{question}",
             owner.package_version().exact,
             target.exact,
             owner.label(),
@@ -2061,6 +2074,43 @@ unknown_future_field: 1
         assert!(String::from_utf8(output)
             .expect("output")
             .contains("no files were changed"));
+    }
+
+    /// OV170-410: `--confirm` answers before the update starts, so no question is shown.
+    #[test]
+    fn a_confirmed_update_shows_no_question() {
+        for language in [Language::En, Language::Ko] {
+            let current = package(1);
+            let target = stable_package();
+            let (root, binary) = fake_npm_install(&current);
+            let installer = FakeInstaller {
+                calls: RefCell::new(Vec::new()),
+                manifest: Some(root.path().join("package.json")),
+            };
+            let mut output = Vec::new();
+            update_flow_with_projection_channel(
+                &UpdateFlowContext {
+                    executable: &binary,
+                    user_root: Path::new(""),
+                    language,
+                    turn: &turn::Turn::none(),
+                },
+                &metadata(&target),
+                &installer,
+                &NoopProjectionRefresher,
+                UpdateSelection {
+                    channel: UpdateChannel::Stable,
+                    confirmed: true,
+                },
+                &mut Cursor::new(Vec::new()),
+                &mut output,
+                &mut output::CoreUpdate::default(),
+            )
+            .expect("installed");
+            let shown = String::from_utf8(output).expect("output");
+            assert!(!shown.contains("[y/N]"), "{shown}");
+            assert!(shown.contains(&target), "{shown}");
+        }
     }
 
     #[test]
@@ -3158,6 +3208,42 @@ unknown_future_field: 1
             assert!(!shown.contains("npm install"), "{shown}");
         }
         rescue::TEST_PATH.with(|path| path.replace(None));
+    }
+
+    /// OV170-405: a run that is already confirmed asks nothing, so it shows no question.
+    #[test]
+    fn only_an_unconfirmed_update_shows_the_question() {
+        let target = stable_package();
+        let (_root, binary) = npx_cache_program(&target);
+        for (language, question) in [(Language::En, "Proceed?"), (Language::Ko, "진행할까요?")]
+        {
+            for confirmed in [false, true] {
+                let user_root = tempdir().expect("user root");
+                let mut shown = Vec::new();
+                let _ = update_flow_with_projection_channel(
+                    &UpdateFlowContext {
+                        executable: &binary,
+                        user_root: user_root.path(),
+                        language,
+                        turn: &turn::Turn::none(),
+                    },
+                    &metadata(&target),
+                    &FakeInstaller::default(),
+                    &FakeProjectionRefresher::ready(&["codex"]),
+                    UpdateSelection {
+                        channel: UpdateChannel::Stable,
+                        confirmed,
+                    },
+                    &mut Cursor::new(b"n\n".to_vec()),
+                    &mut shown,
+                    &mut output::CoreUpdate::default(),
+                );
+                let shown = String::from_utf8(shown).expect("prompt is UTF-8");
+                assert!(shown.contains("npm install -g aigent-hive@"), "{shown}");
+                assert_eq!(shown.contains(question), !confirmed, "{shown}");
+                assert_eq!(shown.contains("[y/N]"), !confirmed, "{shown}");
+            }
+        }
     }
 
     // #407 결함 13 재현

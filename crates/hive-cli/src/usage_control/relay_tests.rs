@@ -849,3 +849,71 @@ fn ov170_234_a_relay_also_updates_the_reading_the_host_hook_reads() {
     // OV170-258: the wrap-up reminder tells known paid usage from possible paid usage.
     assert_eq!(stored.paid_usage_on, Some(false));
 }
+
+fn speak(workspace: &Workspace, language: &str) {
+    let path = workspace.user.path().join(".hive/config/user-setup.yml");
+    let mut global: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    global["interface_language"] = json!(language);
+    fs::write(&path, serde_yaml::to_string(&global).unwrap()).unwrap();
+}
+
+/// OV170-405: every relay result speaks the saved language; codes and data stay the same.
+#[test]
+fn relay_results_speak_the_saved_language() {
+    let now = now_unix();
+    let reset = now + 3_600;
+    for language in ["en", "ko"] {
+        let workspace = workspace();
+        speak(&workspace, language);
+        let own = arguments(&workspace, "spoken", 31);
+        let missing = status_at(&own, now);
+        let recorded = relay_at(&own, &answer(40, 50, reset), now);
+        let results = [
+            (missing, RELAY_REQUIRED, "no relay", "전달된 값도 없음"),
+            (recorded, RECORDED, "is recorded", "120초 동안"),
+            (
+                status_at(&own, now + 1),
+                CURRENT,
+                "admits up to 3",
+                "3개까지",
+            ),
+            (
+                relay_at(&own, &answer(31, 50, reset), now + 1),
+                REGRESSION,
+                "from 40% to 31%",
+                "40%에서 31%로",
+            ),
+            (
+                relay_at(
+                    &arguments(&workspace, "spoken", 32),
+                    &answer(41, 50, reset),
+                    now + 1,
+                ),
+                SESSION_MISMATCH,
+                "another process",
+                "다른 프로세스",
+            ),
+            (
+                relay_at(&own, br#"{"plan": 1}"#, now),
+                SCHEMA_UNKNOWN,
+                "does not know",
+                "모르는 형식",
+            ),
+        ];
+        for (result, code, english, korean) in results {
+            assert_eq!(result.code, code, "{}", result.message);
+            let shown = if language == "ko" { korean } else { english };
+            assert!(result.message.contains(shown), "{}", result.message);
+            for text in [Some(&result.message), result.next_action.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                assert_eq!(
+                    crate::human_output::has_hangul(text),
+                    language == "ko",
+                    "{text}"
+                );
+            }
+        }
+    }
+}

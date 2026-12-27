@@ -37,7 +37,7 @@ fn damage_record(home: &Path, host: UserHost, damage: &str) {
     }
 }
 
-fn guidance_file(home: &Path, host: UserHost) -> PathBuf {
+pub(super) fn guidance_file(home: &Path, host: UserHost) -> PathBuf {
     home.join(match host {
         UserHost::Codex => ".codex/AGENTS.md",
         UserHost::Claude => ".claude/CLAUDE.md",

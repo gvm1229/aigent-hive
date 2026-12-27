@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use cap_std::fs::Dir;
 use hive_wiki::left_out::{self, LeftOutReason};
 
+use super::backup::skipped;
 use super::{InstallError, UserArguments, MAX_USER_FILE_BYTES, ROOT_KNOWLEDGE_SEEDS};
 use crate::user_setup::{markdown_wiki_on, UserSetupConfig, WikiPreferences};
 use crate::{knowledge, ActionResult};
@@ -59,8 +60,15 @@ pub(super) fn clear_installed(root: &Dir) -> Result<(), InstallError> {
 
 /// What sits in the place of `relative`, or of a folder on the way to it. A linked folder is not
 /// named: the install refuses it, because moving it could look like losing all knowledge.
-fn blocked(root: &Dir, relative: &str) -> Result<Option<PathBuf>, String> {
-    left_out::first_blocked(root, Path::new(relative), MAX_USER_FILE_BYTES)
+pub(super) fn blocked(root: &Dir, relative: &str) -> Result<Option<PathBuf>, String> {
+    let found = left_out::first_blocked(root, Path::new(relative), MAX_USER_FILE_BYTES);
+    // Windows may also hide what kind of file a closed one is; the guide then stays (OV170-423).
+    if relative == skipped::DISCORD_GUIDE
+        && matches!(&found, Err(error) if skipped::access_denied(&error.to_string()))
+    {
+        return Ok(None);
+    }
+    found
         .map(|found| {
             found
                 .filter(|item| !item.linked_folder)

@@ -8,7 +8,8 @@
 //! command) and the command's result names every removed item in a Hades notice; `hive storage`
 //! lists what is still waiting and why, and `hive prune` previews and runs the same rules.
 use hive_core::state_registry::{
-    Base, Cleanup, CleanupTarget, CLEANUP_TARGETS, REPLACEMENT_RETIRED, STALE_AFTER_DAYS,
+    Base, Cleanup, CleanupTarget, CLEANUP_TARGETS, REPLACEMENT_PENDING, REPLACEMENT_RETIRED,
+    STALE_AFTER_DAYS,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -179,14 +180,21 @@ fn show(path: &Path) -> String {
 }
 
 fn pending(path: &Path, target: &CleanupTarget, reason: &str, at: Option<u64>) -> Value {
-    json!({
+    let mut item = json!({
         "path": show(path),
         "kind": target.report_name,
         "reason": reason,
         "removable_after_unix": at,
         "removable_on": at.map(|seconds| hive_core::workspace::civil_date(
             i64::try_from(seconds / DAY).unwrap_or(i64::MAX))),
-    })
+    });
+    // What an installer left can be as large as the program, so its size is shown (OV170-421).
+    if target.base == Base::InstallPrefix {
+        if let Ok(file) = fs::symlink_metadata(path) {
+            item["bytes"] = json!(if file.is_file() { file.len() } else { 0 });
+        }
+    }
+    item
 }
 
 /// A folder that exists, or any other entry, counts; an empty folder does not.
@@ -261,6 +269,8 @@ pub(crate) fn run_with(
                 worktrees::sweep(target, base, now, apply, limit, &mut report);
             } else if target.cleanup == Cleanup::Orphaned {
                 orphans::sweep(target, base, apply, limit, &mut report);
+            } else if target.folder == REPLACEMENT_PENDING {
+                unfinished_replacement(target, base, apply, &mut report);
             } else if target.folder == REPLACEMENT_RETIRED {
                 retired_images(target, base, apply, &mut report);
             } else {
@@ -341,15 +351,40 @@ fn written(target: &CleanupTarget, metadata: &fs::Metadata) -> std::io::Result<S
     Ok(placed.map_or(modified, |placed| modified.max(placed)))
 }
 
+/// What the last program replacement left (OV170-421). An update that runs holds the lock, and
+/// then nothing is touched.
+fn unfinished_replacement(target: &CleanupTarget, base: &Path, apply: bool, report: &mut Report) {
+    let turn = target
+        .lock
+        .map_or(Ok(None), |lock| try_lock(&under(base, lock)));
+    let items = crate::update_activation::settle_replacement(base, apply && turn.is_ok());
+    old_programs(target, base, apply, items, report);
+}
+
 /// Old program images of the direct installer. No age decides here: an image goes once no program
 /// runs from it, and until then it is listed with its size.
 fn retired_images(target: &CleanupTarget, base: &Path, apply: bool, report: &mut Report) {
-    use crate::update_activation::{sweep_retired_images, RetiredImage};
     let free = target
         .lock
         .is_none_or(|lock| try_lock(&under(base, lock)).is_ok());
-    for item in sweep_retired_images(base, apply && free) {
+    let items = crate::update_activation::sweep_retired_images(base, apply && free);
+    old_programs(target, base, apply, items, report);
+}
+
+/// Reports old programs and their records. A file an earlier rule named is not named again.
+fn old_programs(
+    target: &CleanupTarget,
+    base: &Path,
+    apply: bool,
+    items: Vec<crate::update_activation::RetiredItem>,
+    report: &mut Report,
+) {
+    use crate::update_activation::{RetiredImage, REPLACEMENT_UNFINISHED};
+    for item in items {
         let path = under(base, &item.path.to_string_lossy().replace('\\', "/"));
+        if report.lists(&show(&path)) {
+            continue;
+        }
         match item.state {
             RetiredImage::Removed => report.removed_because(
                 show(&path),
@@ -369,6 +404,8 @@ fn retired_images(target: &CleanupTarget, base: &Path, apply: bool, report: &mut
                 let mut waiting = pending(&path, target, reason, None);
                 waiting["bytes"] = json!(item.bytes);
                 waiting["running"] = json!(item.state == RetiredImage::Running);
+                waiting["update_finishes"] =
+                    json!(item.state == RetiredImage::Kept(REPLACEMENT_UNFINISHED));
                 report.pending.push(waiting);
             }
         }

@@ -187,6 +187,9 @@ pub(super) struct Evidence {
     written: BTreeMap<String, Vec<String>>,
     /// What each install found in a file's place, newest first.
     replaced: Vec<(String, String)>,
+    /// What the oldest install of a path put where nothing was. It is Hive's: no change of the
+    /// user can exist before Hive first made the file (OV170-410).
+    created: BTreeMap<String, Option<String>>,
 }
 
 impl Evidence {
@@ -213,6 +216,7 @@ impl Evidence {
         let mut installed = BTreeMap::<String, Vec<String>>::new();
         let mut written = BTreeMap::<String, Vec<String>>::new();
         let mut replaced = Vec::new();
+        let mut created = BTreeMap::new();
         let folder = format!(".hive/backups/user-install/{}", host.as_str());
         let saved = user_edits::SavedVersions::read(root);
         for name in user_edits::read_folder(root, &folder).iter().rev() {
@@ -225,6 +229,9 @@ impl Evidence {
                 continue;
             };
             for entry in backup.entries {
+                // Newest first, so the oldest install has the last word.
+                let made = entry.installed_digest.clone();
+                created.insert(entry.path.clone(), made.filter(|_| entry.digest.is_none()));
                 if let Some(digest) = entry.digest {
                     if entry.installed_digest.as_ref() != Some(&digest) {
                         replaced.push((entry.path.clone(), digest));
@@ -253,6 +260,7 @@ impl Evidence {
             installed,
             written,
             replaced,
+            created,
         }
     }
 
@@ -351,6 +359,11 @@ impl Evidence {
                 .installed
                 .get(path)
                 .is_some_and(|known| known.iter().any(|known| known == digest))
+            || self
+                .created
+                .get(path)
+                .and_then(Option::as_deref)
+                .is_some_and(|known| known == digest)
     }
 
     /// Whether this program or a published release ships these bytes for `path`. No file on
@@ -1185,4 +1198,21 @@ pub(crate) fn notice(
         (true, false) => format!("Aigent Hive: Hive 설치 기록이 망가졌습니다: {hosts}. AI 에이전트 세션을 열면 에이전트가 기록을 다시 만듭니다"),
         (false, false) => format!("Aigent Hive: the Hive install record is damaged: {hosts}. Open an AI agent session and the agent rebuilds it"),
     })
+}
+
+/// For `hive doctor`: the text form is read by a person, and also by an agent that ran it without
+/// `--output json`, so it keeps the command (OV170-410).
+pub(crate) fn doctor_notice(
+    user_root: &Path,
+    damaged: &[(&'static str, Damage)],
+    korean: bool,
+    machine: bool,
+) -> Option<String> {
+    let agent = notice(user_root, damaged, korean, true)?;
+    if machine {
+        return Some(agent);
+    }
+    let person = notice(user_root, damaged, korean, false)?;
+    let task = agent.split_once('\n').map_or("", |(_, task)| task);
+    Some(format!("{person}\n{task}"))
 }

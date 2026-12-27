@@ -1,7 +1,8 @@
 """Stand-in for Tart: `<state folder> <mode>` first, then the arguments of a real `tart` call.
 
-Modes: pass, cell-fails, no-agent, clone-fails, undeletable, hangs. Every call is logged."""
+Modes: pass, cell-fails, no-agent, clone-fails, undeletable, hangs, loses-part. Every call is logged."""
 
+import hashlib
 import json
 import sys
 import time
@@ -43,8 +44,17 @@ elif args[0] == "exec":
     machine, text = machines / name, " ".join(rest)
     if not running(name) or mode == "no-agent":
         sys.exit(1)
-    if "/usr/bin/tar -xf -" in text:
-        (machine / "commit.tar").write_bytes(sys.stdin.buffer.read())
+    if '>> "$1/commit.tar"' in text:
+        part = sys.stdin.buffer.read()
+        if len(part) > 32 * 1024 ** 2:
+            sys.exit("Error: unavailable (14): Transport became inactive")
+        with (machine / "commit.tar").open("ab") as archive:
+            archive.write(part[:-1] if mode == "loses-part" else part)
+    elif "/usr/bin/tar -xf" in text:
+        arrived = (machine / "commit.tar").read_bytes()
+        if hashlib.sha256(arrived).hexdigest() != rest[-1]:
+            sys.exit("the archive in the clone differs from the one of the host")
+        (state / f"commit-{name}.tar").write_bytes(arrived)
     elif '> "$1/clone.json"' in text:
         (machine / "clone.json").write_bytes(sys.stdin.buffer.read())
         (state / f"marker-{name}.json").write_bytes((machine / "clone.json").read_bytes())

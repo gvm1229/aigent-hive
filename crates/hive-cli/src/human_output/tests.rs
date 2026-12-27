@@ -93,6 +93,38 @@ fn storage_lists_the_old_program_that_still_runs() {
     assert!(!english.contains("C:/p/other"), "{english}");
 }
 
+/// OV170-421: an old program that waits for the end of a replacement is shown like any other.
+#[test]
+fn storage_lists_the_old_program_of_an_unfinished_replacement() {
+    let value = json!({"action":"ReportStorage","status":"success","exit_code":0,"message":"x",
+        "data":{"total_bytes":1,"categories":[],"cleanup_candidates":[
+            {"path":"C:/p/bin/ready","kind":"retired program image","bytes":9}],"pending":[
+            {"path":"C:/p/bin/old","kind":"retired program image","bytes":53_182_976,
+             "running":false,"update_finishes":true},
+            {"path":"C:/p/share/r.json","kind":"retired program image","bytes":400,
+             "running":false,"update_finishes":true},
+            {"path":"C:/p/bin/copy","kind":"replaced program copy","bytes":53_182_976}]}});
+    for (language, waits, copy, record) in [
+        (
+            InterfaceLanguage::Ko,
+            "다음 `hive update`가 마무리한 뒤 삭제 (C:/p/bin/old)",
+            "필요 없어지면 자동으로 삭제 (C:/p/bin/copy)",
+            "프로그램 교체 기록",
+        ),
+        (
+            InterfaceLanguage::En,
+            "the next `hive update` finishes it and removes this (C:/p/bin/old)",
+            "removed automatically once none does (C:/p/bin/copy)",
+            "Record of a program replacement",
+        ),
+    ] {
+        let text = render(&value, language, "storage");
+        for wanted in [waits, copy, record, "C:/p/bin/ready"] {
+            assert!(text.contains(wanted), "{wanted}: {text}");
+        }
+    }
+}
+
 /// OV170-373: a setup preview says once where the slot dashboard would go.
 #[test]
 fn a_setup_preview_names_the_dashboard_channel_once() {

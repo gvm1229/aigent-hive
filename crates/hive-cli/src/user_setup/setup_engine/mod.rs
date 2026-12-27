@@ -26,6 +26,7 @@ pub(in crate::user_setup) use cloud_question::after_update as ask_cloud_copy_aft
 pub(in crate::user_setup) use file_input::FileOptions;
 pub(in crate::user_setup) use file_input::{execute as execute_file, file_options};
 pub(in crate::user_setup) use project::execute_file as execute_project_file;
+pub(in crate::user_setup) use project::project_error;
 pub(in crate::user_setup) use project::run as run_project;
 mod discord_channels;
 mod discord_decision_user;

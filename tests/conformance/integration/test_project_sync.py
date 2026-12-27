@@ -254,6 +254,36 @@ class ProjectSyncConformance(Phase1CliTestCase):
                 self.assertEqual((target / skill).read_bytes().replace(b"\r\n", b"\n"),
                                  (source / skill).read_bytes())
 
+    def test_an_edited_skill_never_stops_a_later_setup(self) -> None:
+        """OV170-410: the record of the kept edit stopped every setup that changed a setting."""
+        for host, capabilities in (("codex", "capabilities-codex-host-native.json"),
+                                   ("claude", "capabilities-claude-host-native.json"),
+                                   ("antigravity", "capabilities-antigravity-absent.json")):
+            with self.subTest(host=host):
+                answers = self.work_root / f"{host}.yml"
+                fixture = REPOSITORY_ROOT / "tests/fixtures/setup/answers-no-role-no-hook.yml"
+                answers.write_text(fixture.read_text(encoding="utf-8").replace(
+                    "primary_host: codex", f"primary_host: {host}"), encoding="utf-8")
+                target = self.work_root / f"edited-{host}"
+                target.mkdir()
+                process, result = self.invoke_setup(target, answers=answers, capabilities=capabilities)
+                self.assertEqual(process.returncode, 0, result)
+                skills = ".claude/skills" if host == "claude" else ".agents/skills"
+                skill = target / skills / "prompt-refine/SKILL.md"
+                mine = skill.read_bytes() + b"\nMy own step.\n"
+                skill.write_bytes(mine)
+                renamed = self.work_root / f"{host}-renamed.yml"
+                renamed.write_text(answers.read_text(encoding="utf-8").replace(
+                    "project_name: ", "project_name: renamed-"), encoding="utf-8")
+                for chosen in (answers, renamed, answers):
+                    process, result = self.invoke_setup(target, answers=chosen, capabilities=capabilities)
+                    self.assertEqual((process.returncode, result["code"]),
+                                     (0, "hive.setup-complete"), result)
+                    self.assertEqual(skill.read_bytes(), mine)
+                process, result = self.invoke_setup(
+                    target, answers=answers, capabilities=capabilities, mode="--validate")
+                self.assertEqual(process.returncode, 0, result)
+
     def minimal_predecessor(self, name: str) -> Path:
         """What 0.16.1 set up when the host plugin provided the Skills: a few files, no copies."""
         target = self.predecessor(name)

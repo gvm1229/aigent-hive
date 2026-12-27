@@ -8,7 +8,7 @@
 //! [`sweep`] therefore never renames. An image goes in one step, or it stays where it is with its
 //! record. It also ends what those versions left: `bin/.hive-user-claim-<64 hex>/claimed.bin`,
 //! with or without a record. Nothing else in `bin` is touched, and no link is followed.
-use super::direct_replacement::{decode, peek, read, LIMIT, RECORD, RETIRED};
+use super::direct_replacement::{decode, peek, read, Record, LIMIT, RECORD, RETIRED};
 use super::{sha256_digest, MAX_BINARY_BYTES};
 use crate::user_install::{claim_name, remove_emptied_dir};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
@@ -24,7 +24,8 @@ const CLAIMED: &str = "claimed.bin";
 
 const CHANGED: &str = "its content is not the program Hive set aside; Hive leaves it alone";
 const FOREIGN: &str = "a link, or it holds something Hive did not put there; Hive leaves it alone";
-const UNFINISHED: &str = "the last program replacement is not finished; `hive update` finishes it";
+pub(crate) const UNFINISHED: &str =
+    "the last program replacement is not finished; `hive update` finishes it";
 const UNINSTALL: &str = "a program removal was cut off here; `hive uninstall` finishes it";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +155,30 @@ pub(super) fn sweep(root: &Dir, apply: bool) -> Vec<Item> {
         }
     }
     items
+}
+
+/// The old program that `record` names, under its own name or the name of a removal that was cut
+/// off. Looks only.
+pub(super) fn images_of(root: &Dir, record: &Record) -> Vec<Item> {
+    let Ok(bin) = root.open_dir_nofollow(BIN) else {
+        return Vec::new();
+    };
+    let image = Path::new(BIN).join(&record.backup_name);
+    let claim = claim_name(&image);
+    let digest = Some(record.before_sha256.as_str());
+    [
+        (
+            image,
+            settle(&bin, OsStr::new(&record.backup_name), digest, false),
+        ),
+        (
+            claimed_path(&claim),
+            settle_claim(&bin, &claim, digest, false),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(path, found)| found.map(|(bytes, state)| Item { path, bytes, state }))
+    .collect()
 }
 
 /// Ends a removal of `relative` that stopped after the rename: the file must not count as gone

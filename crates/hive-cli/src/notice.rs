@@ -735,6 +735,14 @@ fn count(items: &[Item], outcome: Outcome) -> usize {
     items.iter().filter(|item| item.outcome == outcome).count()
 }
 
+/// A path that ends with a slash is a whole folder a result names once, such as a bundled source
+/// an update copies; it is counted apart from the files (OV170-405).
+fn split_folders(items: Vec<Item>) -> (Vec<Item>, Vec<Item>) {
+    items
+        .into_iter()
+        .partition(|item| !item.target.ends_with('/'))
+}
+
 /// Whether the result's notice is the one-line "nothing to do" form: no item was done, planned
 /// or failed. That line names no cause, so the result's own message must stay beside it.
 pub(crate) fn reports_nothing(value: &Value) -> bool {
@@ -745,6 +753,33 @@ pub(crate) fn reports_nothing(value: &Value) -> bool {
                 .filter_map(Item::from_value)
                 .all(|item| item.outcome == Outcome::Skipped)
         })
+}
+
+/// The folder count of the first line, then the items: files first, folded after `MAX_SHOWN`.
+fn push_folded(out: &mut String, mut items: Vec<Item>, folders: Vec<Item>, action: &str, ko: bool) {
+    if !folders.is_empty() {
+        let count = folders.len();
+        if ko {
+            write!(out, ", 폴더 {count}개")
+        } else {
+            write!(out, ", folders: {count}")
+        }
+        .expect("formatting a String");
+    }
+    items.extend(folders);
+    push_items(out, &items, action, ko, MAX_SHOWN);
+    if items.len() > MAX_SHOWN {
+        let rest = items.len() - MAX_SHOWN;
+        if ko {
+            write!(out, "\n- 외 {rest}개(전체 목록: 같은 명령에 --output json)")
+        } else {
+            write!(
+                out,
+                "\n- and {rest} more (full list: rerun with --output json)"
+            )
+        }
+        .expect("formatting a String");
+    }
 }
 
 /// Human notice block, or `None` when the result carries no notice.
@@ -767,17 +802,23 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     };
     // Omitted paths are counted but cannot be listed.
     let omitted = omitted_paths(value);
+    let (items, folders) = if words.operation == CHANGE.operation {
+        split_folders(items)
+    } else {
+        (items, Vec::new())
+    };
     let (done, skipped, failures, planned) = (
         count(&items, Outcome::Done) + omitted,
         count(&items, Outcome::Skipped),
         count(&items, Outcome::Failed),
         count(&items, Outcome::Planned),
     );
+    let previewing = done == 0 && (planned > 0 || count(&folders, Outcome::Planned) > 0);
     let versions = (
         value["data"]["from_version"].as_str(),
         value["data"]["to_version"].as_str(),
     );
-    if done == 0 && failures == 0 && planned == 0 {
+    if done == 0 && failures == 0 && planned == 0 && folders.is_empty() {
         let mut line = format!("{called} · {}", pick(words.nothing));
         if skipped > 0 {
             if ko {
@@ -801,7 +842,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
                 format!("project Hive {from} → {to}, files")
             }
         }
-        _ if planned > 0 && done == 0 => pick(words.planned).to_owned(),
+        _ if previewing => pick(words.planned).to_owned(),
         _ => pick(words.operation).to_owned(),
     };
     let total = items.len() + omitted;
@@ -810,25 +851,17 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     } else {
         format!("{called} · {operation}: {total}")
     };
-    push_items(&mut out, &items, action, ko, MAX_SHOWN);
-    if items.len() > MAX_SHOWN {
-        let rest = items.len() - MAX_SHOWN;
-        if ko {
-            write!(out, "\n- 외 {rest}개(전체 목록: 같은 명령에 --output json)")
-        } else {
-            write!(
-                out,
-                "\n- and {rest} more (full list: rerun with --output json)"
-            )
-        }
-        .expect("formatting a String");
-    }
+    let folder_count = folders.len();
+    push_folded(&mut out, items, folders, action, ko);
     let mut parts = Vec::new();
-    if planned > 0 {
+    if planned > 0 || previewing {
         parts.push(format!("{} {planned}", pick(words.planned)));
     }
-    if done > 0 || planned == 0 {
+    if done > 0 || !(previewing || planned > 0) {
         parts.push(format!("{} {done}", pick(words.done)));
+    }
+    if folder_count > 0 {
+        parts.push(format!("{} {folder_count}", pick(("폴더", "folders"))));
     }
     parts.push(format!("{} {skipped}", pick(words.skipped)));
     if failures > 0 {
@@ -1275,6 +1308,39 @@ mod tests {
             render(&value, InterfaceLanguage::Ko).unwrap(),
             "Hive 호출 · 파일 변경 2개\n- a.md\n- b.md (실패: locked)\n결과: 변경 1, 건너뜀 0, 실패 1"
         );
+    }
+
+    /// OV170-405: an update names a bundled source once, as its folder. A folder is no file.
+    #[test]
+    fn folders_are_counted_apart_from_files() {
+        let paths = [
+            ".agents/skills/design-curate/SKILL.md",
+            ".agents/skills/design-curate/references/conflicts.md",
+            ".agents/skills/design-curate/references/upstream/hallmark/",
+        ];
+        let mut value = result("UpdateHiveUser", json!({}), &paths);
+        decorate(&mut value, "update");
+        for (language, first, last) in [
+            (
+                InterfaceLanguage::Ko,
+                "Eileithyia 호출 · 파일 변경 2개, 폴더 1개",
+                "결과: 변경 2, 폴더 1, 건너뜀 0",
+            ),
+            (
+                InterfaceLanguage::En,
+                "Eileithyia called · change files: 2, folders: 1",
+                "Result: changed 2, folders 1, skipped 0",
+            ),
+        ] {
+            let text = render(&value, language).unwrap();
+            assert_eq!(text.lines().next(), Some(first));
+            assert_eq!(text.lines().last(), Some(last));
+        }
+        let mut only_folder = result("UpdateHiveUser", json!({}), &paths[2..]);
+        decorate(&mut only_folder, "update");
+        let text = render(&only_folder, InterfaceLanguage::Ko).unwrap();
+        assert!(text.contains("· 파일 변경 0개, 폴더 1개\n"), "{text}");
+        assert!(text.ends_with("결과: 변경 0, 폴더 1, 건너뜀 0"), "{text}");
     }
 
     #[test]

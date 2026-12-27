@@ -16,6 +16,7 @@ host and the local network. How to prepare the image: docs/architecture/update-m
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -45,7 +46,17 @@ GUEST_FOLDER = f"{place.VM_HOME}/{place.RUN_FOLDER}"
 # Nothing from the host's environment reaches the guest: `env -i` starts from an empty one.
 GUEST_ENV = ("/usr/bin/env", "-i", f"HOME={place.VM_HOME}", f"USER={place.VM_USER}", f"LOGNAME={place.VM_USER}",
              "LANG=en_US.UTF-8", f"PATH={place.TOOLS}:{place.SYSTEM_PATH}")
-UNPACK = 'umask 077; mkdir -p "$1/source" && exec /usr/bin/tar -xf - -C "$1/source"'
+# Tart 2.43.0 ends one `exec` with "Transport became inactive" when its input is too long: 32 MiB
+# arrived, 64 MiB and the 86 MB commit did not (measured 2026-12-28). So the archive goes in parts.
+PART_BYTES = 16 * 1024 ** 2
+ADD_PART = 'umask 077; mkdir -p "$1/source" && exec /bin/cat >> "$1/commit.tar"'
+# A lost or cut part must never be tested: only the archive of the host is unpacked.
+UNPACK = '''set -eu
+given=$(/usr/bin/shasum -a 256 "$1/commit.tar")
+[ "${given%% *}" = "$2" ] || { echo "the archive in the clone differs from the one of the host"; exit 1; }
+/usr/bin/tar -xf "$1/commit.tar" -C "$1/source"
+exec /bin/rm "$1/commit.tar"
+'''
 WRITE_MARKER = 'umask 077; exec /bin/cat > "$1/clone.json"'
 RUN_CELL = '''set -eu
 folder=$1; shift
@@ -74,26 +85,22 @@ class Tart:
         return subprocess.Popen([*self.command, *args], stdin=stdin, stdout=stdout, stderr=stderr, env=self.env,
                                 start_new_session=os.name != "nt")
 
-    def call(self, *args: str, data: bytes | None = None, source: Path | None = None, log=None, timeout: float = 120,
+    def call(self, *args: str, data: bytes | None = None, log=None, timeout: float = 120,
              cleanup: bool = False) -> tuple[int | None, bytes]:
         """(exit code, output). The exit code is None after a timeout or a stop."""
         with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as captured:
             if data is not None:
                 given.write(data)
                 given.seek(0)
-            stdin = source.open("rb") if source else given if data is not None else subprocess.DEVNULL
-            try:
-                process = self.start(*args, stdin=stdin, stdout=log or captured, stderr=log or subprocess.STDOUT)
-                deadline = time.monotonic() + timeout
-                while process.poll() is None:
-                    if time.monotonic() > deadline or (self.stop.is_set() and not cleanup):
-                        process.kill()
-                        process.wait()
-                        return None, b""
-                    time.sleep(0.05)
-            finally:
-                if source:
-                    stdin.close()
+            process = self.start(*args, stdin=subprocess.DEVNULL if data is None else given, stdout=log or captured,
+                                 stderr=log or subprocess.STDOUT)
+            deadline = time.monotonic() + timeout
+            while process.poll() is None:
+                if time.monotonic() > deadline or (self.stop.is_set() and not cleanup):
+                    process.kill()
+                    process.wait()
+                    return None, b""
+                time.sleep(0.05)
             captured.seek(0)
             return process.returncode, captured.read()
 
@@ -153,7 +160,12 @@ def run_cell(tart: Tart, request: dict, version: str, archive: Path, output: Pat
                     raise Failed("the clone did not start or its guest agent does not answer")
                 time.sleep(request["boot_poll"])
             guest = ("exec", "-i", name, *GUEST_ENV, "/bin/sh", "-c")
-            tart.must("copy the commit into the clone", *guest, UNPACK, "sh", GUEST_FOLDER, source=archive, timeout=900)
+            digest = hashlib.sha256()
+            with archive.open("rb") as commit:
+                while part := commit.read(PART_BYTES):
+                    digest.update(part)
+                    tart.must("copy the commit into the clone", *guest, ADD_PART, "sh", GUEST_FOLDER, data=part, timeout=300)
+            tart.must("unpack the commit in the clone", *guest, UNPACK, "sh", GUEST_FOLDER, digest.hexdigest(), timeout=900)
             marker = {"schema_version": 1, "nonce": nonce, "clone": name, "commit": request["commit"], "os": "macos",
                       "version": version, "package_version": request["package_version"]}
             tart.must("write the clone marker", *guest, WRITE_MARKER, "sh", GUEST_FOLDER,
