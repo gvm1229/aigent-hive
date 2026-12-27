@@ -337,6 +337,34 @@ check in order.
 - Old records: Hive does not read, move or delete `.hive/loops` or `.hive/runs/*/graph`.
 - Agent action: tell the user if their notes or scripts call `hive loop`.
 
+### 3.17 The wrap-up reminder reaches all three apps (OV170-441)
+
+- What changed: the request to finish before a quota runs out now goes to Claude Code, Codex and
+  Antigravity. It is a request, not a guarantee. With no saved choice all selected apps get it. A
+  saved choice of Claude Code only stays.
+- Codex delivers it only after the user approves Hive's hooks (3.18). Antigravity delivers it only
+  while its CLI has a measurement from the last 15 minutes.
+- Agent action: none required. To add an app or to turn the reminder off, point to
+  `hive setup --scope user --section usage`. `HIVE_WRAP_UP_REMINDER=off` also turns it off.
+
+### 3.18 Codex asks again before it runs Hive's hooks (OV170-402)
+
+- What changed: Codex holds back the hooks of a plugin whose files changed, until the user approves
+  them again. An update changes Hive's files, so Hive's session notices, automatic handoff and
+  wrap-up reminder can stop without a message. The update result and `hive doctor`
+  (`hive.doctor-codex-hooks-held`) now say so.
+- Agent action: tell the user to approve Hive's hooks, in `/hooks` in the Codex terminal or in
+  `Settings > Hooks` in the app. Only the user approves. Never write the approval record and never
+  use an option that skips the approval.
+
+### 3.19 Ask before a request reverses an earlier decision (OV170-426)
+
+- What changed: a new rule in the Hive guidance block. When a new request seems to reverse an
+  earlier decision of the user, the agent asks before it changes anything, also during
+  `autonomous-workflow`. It shows the earlier decision and the new words, and offers: change it,
+  keep it, or an exception this time.
+- Agent action: apply the rule, also while you finish this update.
+
 ## Step 4. Project-level migrations
 
 Do these steps in each project that has a `.hive/` folder.
@@ -529,6 +557,7 @@ The `project-refresh` Skill has the full steps under "Stopped upgrade repair".
 | `hive.update-repair-needed` | New Hive content waits for Hive files that the user changed | Merge them as step 2 of "Update the program" says. |
 | `hive.update-repair-refused` | A decision is missing or breaks a rule; nothing changed | Correct each entry of `data.problems` as its `fix` says, then finish again. |
 | `hive.update-repair-failed` | A host refused the merged files; its files are back | Correct what the message names, then run `hive update repair --output json` again. |
+| `hive.doctor-codex-hooks-held` | Codex holds back Hive's hooks until the user approves them | Follow 3.18. |
 | `hive.doctor-files-unreadable` | This account may not read the Hive files in `data.unreadable_files` | Tell the user which files. Hive never changes permissions. After the user gives this account permission to read and write them, run `hive update`. |
 | `hive.doctor-install-record-damaged` | The record of the Hive files installed in an app is damaged or gone | Run the `hive install` command from `next_action` yourself. It rebuilds the record and keeps the content of files that the user changed. |
 | `hive.cloud-update-unfinished` | A project still waits for its conversion, so the optional cloud copy pauses | Finish the update first: run `hive update` and follow what it names. The knowledge on this computer keeps working. |
