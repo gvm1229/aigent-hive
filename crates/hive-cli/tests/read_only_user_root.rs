@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 const SESSION: &str = "--session-id 11111111-2222-4333-8444-555555555555 --process-id 1";
 
+/// A finished setup that keeps the network out: no update check.
+const SETUP: &str = "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n";
+
 /// Command line and the result code on an ordinary user root. `{u}` is the user root, `{p}` a
 /// folder other commands use too, `{e}` an empty folder, `{r}` a registered project and `{s}` a session binding. An empty code
 /// means that the answer depends on the computer; it must still be the same both times.
@@ -273,11 +276,7 @@ impl Computer {
         ] {
             std::fs::create_dir_all(computer.path(name)).expect("folder");
         }
-        std::fs::write(
-            computer.path("home/.hive/config/user-setup.yml"),
-            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_monitor:\n  enabled: true\n  threshold_remaining_percent: 20\n",
-        )
-        .expect("setup");
+        std::fs::write(computer.path("home/.hive/config/user-setup.yml"), SETUP).expect("setup");
         // No network in a test.
         std::fs::write(
             computer.path("home/.hive/roster.toml"),
@@ -377,6 +376,91 @@ fn every_read_command_answers_the_same_without_write_access() {
     files(&computer.path("home"), &mut after);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(before == after, "a read changed the user root");
+}
+
+/// OV170-414: `READS` runs `update --check` with the check turned off, so it never reaches the
+/// record. Here the check is on, with no record, with an old one, and with one that a killed
+/// check left in its claim folder. The registry answer comes from the debug-only fixture.
+#[cfg(debug_assertions)]
+#[test]
+fn an_update_check_answers_whatever_record_it_cannot_replace() {
+    const RUNTIME: &str = "home/.hive/runtime";
+    const CLAIM: &str =
+        ".hive-user-claim-1d8e6b033aadfe005e5f691c616484d35e9b7cd3d1d72232ce362892bedd82c8";
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/work");
+    std::fs::create_dir_all(&work).expect("work folder");
+    let folder = tempfile::Builder::new()
+        .prefix("update-check-")
+        .tempdir_in(work.canonicalize().expect("work folder"))
+        .expect("fixture");
+    let path = |name: &str| folder.path().join(name);
+    let program = path(if cfg!(windows) { "hive.exe" } else { "hive" });
+    let built = support::hive().get_program().to_owned();
+    std::fs::copy(built, &program).expect("program");
+    std::fs::write(path("fixture-only"), "0.14.0-direct-fixture").expect("marker");
+    std::fs::write(
+        path("registry.json"),
+        r#"{"dist-tags":{"latest":"99.0.0","test":"99.0.0-test.1"},"versions":{}}"#,
+    )
+    .expect("registry");
+    std::fs::create_dir_all(path("home/.hive/config")).expect("config");
+    std::fs::write(
+        path("home/.hive/config/user-setup.yml"),
+        SETUP.replace(
+            "update_check:\n  enabled: false",
+            "update_check:\n  enabled: true",
+        ),
+    )
+    .expect("setup");
+    let record = format!(
+        r#"{{"installed_version":"{}","last_success_unix":1,"latest_version":"0.1.0","schema_version":2}}"#,
+        env!("CARGO_PKG_VERSION")
+    );
+    for state in ["", "update-check.json", &format!("{CLAIM}/claimed.bin")] {
+        let runtime = path(RUNTIME);
+        let _ = std::fs::remove_dir_all(&runtime);
+        std::fs::create_dir_all(&runtime).expect("runtime");
+        if !state.is_empty() {
+            let file = runtime.join(state);
+            std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+            std::fs::write(file, &record).expect("record");
+        }
+        let mut before = BTreeMap::new();
+        files(&path("home"), &mut before);
+        let Some(denied) = Denied::new(&path("home")) else {
+            eprintln!("skipped: this account may write everywhere");
+            return;
+        };
+        // Same disposable environment as `support::hive`, but the fixture's own program.
+        let mut command = std::process::Command::new(&program);
+        for (name, value) in support::hive().get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        let output = command
+            .env("HOME", path("home"))
+            .env("USERPROFILE", path("home"))
+            .env("HIVE_TEST_UPDATE_FIXTURE", folder.path())
+            .current_dir(folder.path())
+            .args(["update", "--check", "--output", "json", "--user-root"])
+            .arg(path("home"))
+            .output()
+            .expect("run Hive");
+        drop(denied);
+        let value: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        assert_eq!(output.status.code(), Some(0), "{state}: {value}");
+        assert_eq!(code(&value), "hive.update-available", "{state}: {value}");
+        assert_eq!(
+            value["not_refreshed"]["items"],
+            serde_json::json!(["update-check-record"]),
+            "{state}: {value}"
+        );
+        let mut after = BTreeMap::new();
+        files(&path("home"), &mut after);
+        assert!(before == after, "{state}: the check changed the user root");
+    }
 }
 
 #[test]
