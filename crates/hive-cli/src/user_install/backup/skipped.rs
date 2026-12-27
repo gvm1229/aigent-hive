@@ -167,7 +167,8 @@ impl NoRead {
         guard.set(true);
         assert!(path.symlink_metadata().is_ok(), "{}", path.display());
         if std::fs::read(path).is_ok() {
-            assert!(cfg!(unix), "the deny entry had no effect");
+            let system = std::env::consts::OS;
+            assert_ne!(system, "windows", "the deny entry had no effect");
             eprintln!("skipped: this account (root) reads a file without permission");
             return None;
         }

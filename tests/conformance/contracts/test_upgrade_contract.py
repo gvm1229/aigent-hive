@@ -1349,11 +1349,13 @@ class DamagedUserProjectionRecordHeals(HistoricalHandoffRuns):
 def no_read_permission(root: Path, *relatives: str):
     """Takes the permission to read files away and gives it back wherever Hive moved them, so the
     disposable folder can be deleted."""
+    modes = {root / relative: (root / relative).stat().st_mode & 0o777 for relative in relatives}
+
     def grant(path: Path) -> None:
         if os.name == "nt":
             subprocess.run(["icacls", str(path), "/remove:d", "*S-1-1-0"], check=True, capture_output=True)
         else:
-            path.chmod(0o600)
+            path.chmod(modes.get(path, 0o600) if path.stat().st_mode & 0o777 == 0 else path.stat().st_mode & 0o777)
 
     try:
         for relative in relatives:
