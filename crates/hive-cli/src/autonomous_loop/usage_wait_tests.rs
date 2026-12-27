@@ -305,7 +305,7 @@ fn test_22_outside_a_loop_wait_reset_names_the_reset_time_and_the_official_resum
     for korean in [true, false] {
         for host in ["claude", "codex"] {
             let text = crate::usage_control::wait_reset_guidance(host, until, korean);
-            assert!(text.contains("2025-12-06 05:46:40 UTC"), "{text}");
+            assert!(text.contains("2025-12-06 14:46 (UTC+09:00)"), "{text}");
             for word in forbidden {
                 assert!(!text.contains(word), "{host} {korean}: {text}");
             }

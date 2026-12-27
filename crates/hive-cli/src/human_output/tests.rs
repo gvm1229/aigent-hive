@@ -1,6 +1,26 @@
 use super::*;
 use serde_json::json;
 
+/// OV170-384: a reset time in the data is a local time for a person; the data keeps its number.
+#[test]
+fn a_reset_time_in_the_details_is_local() {
+    let value = json!({"action":"Unlisted","status":"success","exit_code":0,
+        "data":{"windows":[{"resets_at":1_798_351_200_u64}]}});
+    for (language, shown) in [
+        (
+            InterfaceLanguage::Ko,
+            "초기화 시각: 2026-12-27 15:00 (UTC+09:00)",
+        ),
+        (
+            InterfaceLanguage::En,
+            "Reset time: 2026-12-27 15:00 (UTC+09:00)",
+        ),
+    ] {
+        let text = render(&value, language, "usage");
+        assert!(text.contains(shown), "{text}");
+    }
+}
+
 #[test]
 fn bilingual_action_family_snapshots() {
     let mut snapshot = String::new();

@@ -554,7 +554,7 @@ fn notices_name_the_usage_unconfirmed_state() {
     let granted = notice(Event::Granted, "ko");
     assert_eq!(
         granted,
-        "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n\n🔍 사용량을 잴 대상이 없는 계정\n🤖 이번 세션만 자동 작업 허용\n👷 자리 2개까지\n\n⏰ 끝나는 때\n# <t:1900000000:F>\n(2030-03-17 17:46:40 UTC)\n\n📁 프로젝트  project-a\n💻 호스트  Claude Code\n\n🔧 취소  `hive usage exception revoke`"
+        "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n\n🔍 사용량을 잴 대상이 없는 계정\n🤖 이번 세션만 자동 작업 허용\n👷 자리 2개까지\n\n⏰ 끝나는 때\n# <t:1900000000:F>\n2030-03-18 02:46 (UTC+09:00)\n\n📁 프로젝트  project-a\n💻 호스트  Claude Code\n\n🔧 취소  `hive usage exception revoke`"
     );
     assert_eq!(
         notice(Event::Ended, "en"),
