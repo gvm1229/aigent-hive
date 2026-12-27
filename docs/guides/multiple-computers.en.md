@@ -229,12 +229,21 @@ The answer applies to every connected computer.
 - When it is not certain, as with a fork, a copy, a repository with a new address or a folder without Git, Hive asks once whether it is the same project. Until the answer, the knowledge stays apart
 - When the address or the history of a shared folder changes, Hive stops sharing and asks once whether it is still the same project
 - The repository address is neither stored nor sent. Hive compares fingerprints only
+- Connections and answers count only for the cloud you use now. With another cloud Hive checks again and asks once for every project that is not certain. When you return to the first cloud, your earlier answers count again
 
 If two different projects were connected by mistake, run `hive knowledge cloud separate --target <project folder>` on the computer whose folder should leave. Hive shows first what goes where, and after your answer it makes a backup and separates them.
 
 - Knowledge recorded in this folder moves to the separate project
 - Knowledge recorded on other computers stays in their project
-- Knowledge whose origin is not known, or that both sides changed, stays in both
+- Knowledge whose origin is not known, or that both sides changed, stays in both. That includes what you recorded with a version that did not have this feature
+
+To take back "another project" or a separation, ask your AI to connect the two projects again. It detaches the project of this folder with `hive knowledge collection detach` and maps the folder to the project of the other computer with `hive knowledge collection map`.
+
+Before you go back to a version without this feature (`0.17.0-test.38` or older), do this in order. It sends and receives knowledge without waiting for your answer:
+
+1. Answer every open question with `hive knowledge cloud conflicts`
+2. Run `hive knowledge cloud sync`
+3. If you want to leave a question open, end the connection with `hive knowledge cloud disconnect` before you go back
 
 ## Match the settings
 
