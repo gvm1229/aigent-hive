@@ -1,10 +1,13 @@
 schema_version: 1
 migration_inert_retired_surfaces:
+  - capability:host-native-loop-graph
   - projection:.agents/skills/hive-judge-package/SKILL.md
   - projection:.agents/skills/hive-migrate/SKILL.md
   - projection:.agents/skills/hive-update/SKILL.md
   - projection:.agents/skills/package-review/SKILL.md
   - projection:.agents/skills/ralph-loop/SKILL.md
+  - schema:loop-dispatch.schema.json
+  - schema:loop-graph.schema.json
   - schema:platform-signing-evidence.schema.json
   - skill:hive-judge-package
   - skill:hive-migrate
