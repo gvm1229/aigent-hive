@@ -17,6 +17,8 @@ use std::{
 };
 
 mod old_owner;
+#[cfg(feature = "test-programs")]
+pub use old_owner::list_other_programs;
 use old_owner::Owner;
 
 const MARKER: &[u8] = b"schema_version=2\n";

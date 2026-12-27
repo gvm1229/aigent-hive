@@ -62,6 +62,7 @@ winsafe = { version = "=0.0.29", default-features = false, features = ["kernel"]
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+hive-wiki = { path = "../hive-wiki", features = ["test-programs"] }
 rcgen = { version = "=0.14.12", default-features = false, features = ["pem", "ring"] }
 sha2.workspace = true
 
