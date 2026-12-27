@@ -326,7 +326,7 @@ fn use_new_key(
     }
     let name = job.key_name(provider, &cloud.target);
     let stored = job.world.keys(connection.key_file).load(&name);
-    if let Some(old) = stored.map_err(|error| job.key_problem(error))? {
+    if let Some(old) = stored.map_err(|error| job.key_problem(provider, error))? {
         if accepted(job, connection, cloud, &old)? {
             let list = job.records.computers(cloud);
             return match list.iter().find(|one| one.computer_id == id) {
@@ -353,7 +353,7 @@ fn use_new_key(
             connection.key_replaced_for = Some(id.to_owned());
             job.records.save_connection(connection)?;
             let kept = job.world.keys(connection.key_file).save(&name, &key);
-            return kept.map_err(|error| job.key_problem(error));
+            return kept.map_err(|error| job.key_problem(provider, error));
         }
     }
     Err(job.cloud_problem(provider, CloudError::Unauthorized))

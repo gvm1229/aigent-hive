@@ -6,8 +6,11 @@
 //! [`CloudUpload::accepted`]. Every step can be repeated after a crash.
 //!
 //! Unlike a bundle, sync carries confidential claims and pages: the user chose to send all that
-//! the search index holds. Credentials and machine-bound absolute paths still never leave.
+//! the search index holds. Credentials and machine-bound absolute paths still never leave: a
+//! file whose text names a folder of the user is compared and received like any other, but its
+//! own content is not sent (`cloud_folders`).
 
+use super::cloud_folders::OwnFolders;
 use super::{
     activate_import, canonical_suppression_bytes, checked_portable_claim, checked_portable_page,
     claim_has_absolute_locator, collect_export_claims, collect_export_suppression,
@@ -276,6 +279,12 @@ pub fn sync_cloud_local(
     }
 
     let mut changes = Changes::resolve(&mut plan, &local, request)?;
+    let folders = OwnFolders::new(&root_path, &loaded.registry);
+    for path in changes.keep_folders_here(&folders) {
+        if !outcome.withheld.contains(&path) {
+            outcome.withheld.push(path);
+        }
+    }
     changes.stop_duplicate_claims(&mut plan, &local);
     let targets = Targets::new(&records.registry, roots);
     let writes = changes.writes(&mut plan, &targets, &local)?;
@@ -970,6 +979,20 @@ impl Changes {
             },
         );
         Ok(())
+    }
+
+    /// Send no text that names a folder of the user, and return the paths that stay here. The
+    /// next comparison finds them again, so they go up once the text no longer names one.
+    fn keep_folders_here(&mut self, folders: &OwnFolders) -> Vec<String> {
+        let mut kept = Vec::new();
+        for (path, change) in &mut self.0 {
+            let sent = change.upload.as_ref().and_then(|(bytes, _)| bytes.as_ref());
+            if sent.is_some_and(|bytes| folders.named_in(bytes)) {
+                change.upload = None;
+                kept.push(path.clone());
+            }
+        }
+        kept
     }
 
     fn conflict(&mut self, plan: &mut CloudPlan, path: &str, kind: CloudConflictKind) {

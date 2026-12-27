@@ -1110,6 +1110,12 @@ pub(crate) fn language() -> InterfaceLanguage {
     OPTIONS.with(|options| options.borrow().language)
 }
 
+/// Go on in the language the user just chose. The one from the start is that of the settings
+/// before this command, which a first setup does not have yet.
+pub(crate) fn use_language(language: InterfaceLanguage) {
+    OPTIONS.with(|options| options.borrow_mut().language = language);
+}
+
 pub(crate) fn emit_version(text: &str) {
     OPTIONS.with(|options| {
         let display = if options.borrow().language == InterfaceLanguage::Ko {

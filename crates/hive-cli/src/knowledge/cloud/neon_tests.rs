@@ -107,6 +107,16 @@ fn every_refusal_has_its_own_reason_and_never_shows_the_password() {
         ("53300", "too many", CloudError::RateLimited(None)),
         ("57014", "canceled", CloudError::TimedOut),
         ("57P01", "stopping", CloudError::Offline),
+        (
+            "XX000",
+            "The requested endpoint could not be found, or you don't have access to it.",
+            CloudError::ProjectGone,
+        ),
+        (
+            "XX000",
+            "The endpoint has been disabled. Enable it using Neon API and retry.",
+            CloudError::Paused,
+        ),
         ("XX000", "other", CloudError::Database),
     ] {
         let (port, server) = serve(&identity, refusal(code, message));

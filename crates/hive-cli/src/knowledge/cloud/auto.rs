@@ -133,6 +133,15 @@ pub(super) fn remember(
                     vec![("hive.cloud-local-problem", format!("{text} ({error})"))]
                 }
                 Stop::Failed { code, text } => vec![(*code, text.clone())],
+                // The text names the command that helps; another sync would only repeat it.
+                Stop::Next { code, text, .. }
+                    if matches!(
+                        *code,
+                        "hive.cloud-credential-invalid" | "hive.cloud-key-missing"
+                    ) =>
+                {
+                    vec![(*code, text.clone())]
+                }
                 Stop::Next { code, text, .. } => {
                     let command = job.command("sync", &[]);
                     let next = if job.language == InterfaceLanguage::Ko {
