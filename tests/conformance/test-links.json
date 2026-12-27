@@ -4595,6 +4595,18 @@
    "tests/fixtures/native-orchestration/agy-stub.py",
    "tests/fixtures/native-orchestration/plugin-host-stub.py"
   ],
+  "tests.conformance.release.test_update_matrix_local_vm": [
+   "crates/hive-core/src/project_store.rs",
+   "docs/architecture/update-matrix.md",
+   "requirements-conformance.txt",
+   "scripts/isolated_home.py",
+   "scripts/update-matrix/*",
+   "tests/conformance/release/test_update_matrix_local_vm.py",
+   "tests/fixtures/native-orchestration/agy-stub.py",
+   "tests/fixtures/native-orchestration/plugin-host-stub.py",
+   "tests/fixtures/setup/*",
+   "tests/fixtures/update-matrix-fake-tart.py"
+  ],
   "tests.conformance.release.test_update_migration": [
    ".github/workflows/ci.yml",
    ".github/workflows/public-test-acceptance.yml",
