@@ -307,6 +307,49 @@ fn an_upgrade_restores_the_skills_of_a_disabled_host_plugin() {
     }
 }
 
+/// OV170-389: the plugin set comes from the answer of `agy` itself. A plugin that is turned off
+/// brings the copies back and one that is turned on takes them away. An answer that does not say
+/// keeps what the project has: no copy goes away because of it.
+#[test]
+fn an_antigravity_plugin_that_is_turned_off_restores_the_skills() {
+    use crate::user_install::tests::plugin_switch::{plugins_seen_with, Listed};
+    let (_keep, root) = compact("antigravity");
+    let cap = target_dir(&root);
+    let answers = [
+        Listed::On,
+        Listed::Off,
+        Listed::WithoutFlag,
+        Listed::ImportsWithoutFlag,
+    ]
+    .map(|listed| (listed, plugins_seen_with(listed)));
+    let upgrade = |listed| {
+        let (_, plugin) = answers.iter().find(|(known, _)| *known == listed).unwrap();
+        apply(&cap, &prepare_with_plugin(&cap, plugin).unwrap()).unwrap();
+        let again = prepare_with_plugin(&cap, plugin).unwrap().changed_paths;
+        assert_eq!(again, Vec::<String>::new(), "{listed:?}");
+        // What the later automatic checks of the same project say.
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        let checked = sync::check(&root);
+        assert!(checked.is_ok(), "{listed:?}: {checked:?}");
+        assert_eq!(
+            sync::sync(&root).unwrap().code,
+            "hive.project-sync-current",
+            "{listed:?}"
+        );
+        assert_eq!(sync::deleted_files(&cap).unwrap(), Vec::<String>::new());
+        root.join(".agents/skills/prompt-refine/SKILL.md").is_file()
+    };
+    assert!(!upgrade(Listed::On));
+    assert!(!upgrade(Listed::ImportsWithoutFlag), "as before OV170-389");
+    assert!(upgrade(Listed::Off));
+    assert!(upgrade(Listed::ImportsWithoutFlag), "no copy is removed");
+    assert!(upgrade(Listed::WithoutFlag), "no copy is removed");
+    assert!(!upgrade(Listed::On));
+    assert!(!has_skill_files(&root));
+}
+
 /// OV170-353: only folders that Hive emptied go. A user's file keeps its folder, and a user's own
 /// Skill keeps the Skill folder of the host.
 #[test]

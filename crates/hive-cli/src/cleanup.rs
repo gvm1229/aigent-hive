@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(not(test))]
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 mod orphans;
 mod registered;
@@ -129,6 +129,14 @@ impl Report {
     /// Removals so far, counted against the per-run cap.
     fn removals(&self) -> usize {
         self.removed.len() + self.branches.len()
+    }
+
+    /// Whether an earlier rule already named this path as removable or waiting.
+    fn lists(&self, path: &str) -> bool {
+        self.candidates
+            .iter()
+            .chain(&self.pending)
+            .any(|item| item["path"] == path)
     }
 
     /// Note a problem once, however many rules meet it in this run.
@@ -253,6 +261,8 @@ pub(crate) fn run_with(
                 worktrees::sweep(target, base, now, apply, limit, &mut report);
             } else if target.cleanup == Cleanup::Orphaned {
                 orphans::sweep(target, base, apply, limit, &mut report);
+            } else if target.folder == REPLACEMENT_RETIRED {
+                retired_images(target, base, apply, &mut report);
             } else {
                 scan(target, base, now, apply, limit, &mut report);
             }
@@ -311,6 +321,60 @@ fn append_log(root: &Path, now: SystemTime, entries: &[Value], errors: &mut Vec<
     }
 }
 
+/// Since when an item is there. What an installer left can carry the date of its source: npm dates
+/// every packaged file 1985, so the date alone calls a file old that was made a second ago
+/// (OV170-393). There the newer of that date and the moment the file came to be in its place counts.
+fn written(target: &CleanupTarget, metadata: &fs::Metadata) -> std::io::Result<SystemTime> {
+    let modified = metadata.modified()?;
+    if !matches!(target.base, Base::InstallPrefix | Base::TempDir) {
+        return Ok(modified);
+    }
+    #[cfg(unix)]
+    let placed = {
+        use std::os::unix::fs::MetadataExt;
+        u64::try_from(metadata.ctime())
+            .ok()
+            .map(|seconds| UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+    };
+    #[cfg(not(unix))]
+    let placed = metadata.created().ok();
+    Ok(placed.map_or(modified, |placed| modified.max(placed)))
+}
+
+/// Old program images of the direct installer. No age decides here: an image goes once no program
+/// runs from it, and until then it is listed with its size.
+fn retired_images(target: &CleanupTarget, base: &Path, apply: bool, report: &mut Report) {
+    use crate::update_activation::{sweep_retired_images, RetiredImage};
+    let free = target
+        .lock
+        .is_none_or(|lock| try_lock(&under(base, lock)).is_ok());
+    for item in sweep_retired_images(base, apply && free) {
+        let path = under(base, &item.path.to_string_lossy().replace('\\', "/"));
+        match item.state {
+            RetiredImage::Removed => report.removed_because(
+                show(&path),
+                target.report_name,
+                "no program runs from it any more",
+            ),
+            RetiredImage::Removable if !apply => report.candidates.push(json!({
+                "path": show(&path), "kind": target.report_name, "bytes": item.bytes})),
+            _ => {
+                let reason = match item.state {
+                    RetiredImage::Kept(reason) => reason,
+                    RetiredImage::Running => {
+                        "a running program still uses it; a later Hive command removes it once none does"
+                    }
+                    _ => "in use: another Hive process holds its lock",
+                };
+                let mut waiting = pending(&path, target, reason, None);
+                waiting["bytes"] = json!(item.bytes);
+                waiting["running"] = json!(item.state == RetiredImage::Running);
+                report.pending.push(waiting);
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn scan(
     target: &CleanupTarget,
@@ -350,6 +414,7 @@ fn scan(
         .filter(|name| name.starts_with(target.prefix))
         .filter(|name| target.folder != ".hive/migrations" || !name.starts_with(&own_markers))
         .collect();
+    names.retain(|name| !report.lists(&show(&folder.join(name))));
     names.sort();
     if names.is_empty() {
         return;
@@ -395,7 +460,6 @@ fn scan(
         _ => STALE_AFTER_DAYS,
     };
     let keep = u64::from(keep_days) * DAY;
-    let mut sweep_retired = false;
     let mut upgrade_unfinished = None;
     for name in names {
         let path = folder.join(&name);
@@ -417,8 +481,7 @@ fn scan(
             ));
             continue;
         }
-        let at = metadata
-            .modified()
+        let at = written(target, &metadata)
             .map_or(u64::MAX, unix)
             .saturating_add(keep);
         if unix(now) < at {
@@ -475,11 +538,6 @@ fn scan(
                 "bytes": if metadata.is_file() { metadata.len() } else { 0 }}));
             continue;
         }
-        if target.base == Base::InstallPrefix && target.folder == REPLACEMENT_RETIRED {
-            // Retired images are checked against their recorded digest before removal.
-            sweep_retired = true;
-            continue;
-        }
         if report.removals() >= limit {
             report
                 .pending
@@ -498,17 +556,6 @@ fn scan(
             Err(error) => {
                 report.skipped_because(&show(&path), target.report_name, &error.to_string());
             }
-        }
-    }
-    if sweep_retired {
-        let minimum = Duration::from_secs(keep);
-        for relative in crate::update_activation::sweep_retired_replacements(base, minimum) {
-            let relative = relative.to_string_lossy().replace('\\', "/");
-            report.removed_because(
-                show(&under(base, &relative)),
-                target.report_name,
-                "older than its retention and matches its recorded digest",
-            );
         }
     }
 }
@@ -634,6 +681,7 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     const OLD: Duration = Duration::from_secs(40 * DAY);
 
@@ -798,6 +846,70 @@ mod tests {
         fs::remove_file(journal).unwrap();
         run(&roots(root), SystemTime::now() + OLD, true, 100);
         assert!(!backup.exists());
+    }
+
+    const STAGED: &str = "bin/.hive-install-0d3c1a52-6a51-4b0b-8a0e-3a4f5f0f7a11";
+
+    /// A direct install whose new program was just staged with the date of npm's files, 1985.
+    fn staged_1985(root: &Path) -> (PathBuf, Roots) {
+        fs::create_dir_all(root.join("share/aigent-hive")).unwrap();
+        let staged = write(root, STAGED);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)
+            .and_then(|file| {
+                file.set_modified(UNIX_EPOCH + std::time::Duration::from_mins(8_319_375))
+            })
+            .unwrap();
+        let roots = Roots {
+            hive: Vec::new(),
+            prefix: Some(root.to_path_buf()),
+            temp: None,
+        };
+        (staged, roots)
+    }
+
+    /// OV170-393: the file was made a moment ago, whatever its date says.
+    #[test]
+    fn a_staged_program_dated_1985_stays_until_it_is_really_old() {
+        let temporary = tempfile::tempdir().unwrap();
+        let (staged, roots) = staged_1985(temporary.path());
+        let report = run(&roots, SystemTime::now(), true, 100);
+        assert_eq!(report.removed, Vec::<String>::new());
+        assert!(staged.exists());
+        assert_eq!(report.pending.len(), 1);
+        let report = run(&roots, SystemTime::now() + OLD, true, 100);
+        assert!(removed(&report, temporary.path(), STAGED));
+        assert!(!staged.exists());
+    }
+
+    /// OV170-393: while an update holds its lock, no age makes its files abandoned.
+    #[test]
+    fn a_staged_program_stays_while_an_update_holds_the_lock() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let (staged, roots) = staged_1985(root);
+        let lock = root.join("share/aigent-hive/.aigent-hive-update.lock");
+        fs::write(&lock, b"").unwrap();
+        let held = fs::OpenOptions::new().write(true).open(&lock).unwrap();
+        held.lock().unwrap();
+        let report = run(&roots, SystemTime::now() + OLD, true, 100);
+        assert_eq!(report.removed, Vec::<String>::new());
+        assert!(staged.exists());
+        assert!(report.pending[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("lock"));
+        drop(held);
+        // The file alone, as a killed update leaves it, protects nothing. See the retry note above.
+        for _ in 0..50 {
+            run(&roots, SystemTime::now() + OLD, true, 100);
+            if !staged.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("the abandoned staged program was never removed");
     }
 
     #[test]

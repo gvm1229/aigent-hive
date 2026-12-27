@@ -775,6 +775,10 @@ struct AntigravityPluginState {
         skip_serializing_if = "is_true"
     )]
     enabled: bool,
+    /// Whether the answer itself said so. The `imports` list of an older `agy` has no flag, so
+    /// `enabled` is then only assumed (OV170-389).
+    #[serde(skip)]
+    switch_reported: bool,
 }
 
 fn antigravity_plugin_enabled_default() -> bool {
@@ -784,6 +788,35 @@ fn antigravity_plugin_enabled_default() -> bool {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+/// Whether a registered host plugin hands its Skills out (OV170-389).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PluginSwitch {
+    On,
+    /// The user turned it off: registered, but it delivers nothing.
+    Off,
+    /// The host does not say. The plugin counts as delivering, as before, but no copy is removed.
+    Unreported,
+}
+
+/// Names a [`PluginSwitch`] other than `On` in the data of a check.
+const PLUGIN_SWITCH: &str = "plugin_switch";
+const PLUGIN_SWITCH_OFF: &str = "off";
+const PLUGIN_SWITCH_UNREPORTED: &str = "unreported";
+
+/// Codex and Claude refuse a plugin that is turned off while their state is checked. The
+/// Antigravity check accepts it, because an update keeps that choice; whoever needs a plugin that
+/// works asks here (OV170-389).
+fn ensure_plugin_is_on(checked: &ActionResult) -> Result<(), InstallError> {
+    let switch = checked.data.as_ref().map(|data| &data[PLUGIN_SWITCH]);
+    if switch.is_some_and(|switch| switch == PLUGIN_SWITCH_OFF) {
+        return Err(InstallError::Verification(
+            "Antigravity aigent-hive plugin is turned off; run `agy plugin enable aigent-hive` to use it"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 impl AntigravityPluginState {
@@ -1349,7 +1382,7 @@ fn remove_owned_dir_contents(
 /// Removes a folder Hive just emptied. On Windows a folder cannot be removed while another process
 /// lists it, and `--validate`, `--dry-run` or an antivirus may do that for a moment without the
 /// setup lock, so a refused removal is tried again for a short time (OV170-336).
-fn remove_emptied_dir(parent: &Dir, name: &OsStr) -> io::Result<()> {
+pub(crate) fn remove_emptied_dir(parent: &Dir, name: &OsStr) -> io::Result<()> {
     const ACCESS_DENIED: i32 = 5;
     const SHARING_VIOLATION: i32 = 32;
     let started = std::time::Instant::now();
@@ -1435,6 +1468,7 @@ pub(crate) fn apply_configured_host(
         config,
         resolved_skills,
         UserMode::Apply,
+        &SystemCommandRunner,
     )
 }
 
@@ -1450,6 +1484,7 @@ pub(crate) fn preview_configured_host(
         config,
         resolved_skills,
         UserMode::DryRun,
+        &SystemCommandRunner,
     )
     .map_err(String::from)
 }
@@ -1466,6 +1501,7 @@ pub(crate) fn validate_configured_host(
         config,
         resolved_skills,
         UserMode::Validate,
+        &SystemCommandRunner,
     )
     .map_err(String::from)
 }
@@ -1517,12 +1553,20 @@ pub(crate) fn configured_host_has_open_transaction(
 pub(crate) fn validated_codex_plugin_files(
     user_root: &Path,
 ) -> Result<hive_render::skill_delivery::VerifiedPlugins, String> {
-    validated_plugin_files_for_host(user_root, crate::user_setup::SelectedHost::Codex)
-        .map(|files| hive_render::skill_delivery::VerifiedPlugins::for_host("codex", files))
+    let codex = crate::user_setup::SelectedHost::Codex;
+    validated_plugin_files_for_host(user_root, codex, &SystemCommandRunner)
+        .map(|(files, _)| hive_render::skill_delivery::VerifiedPlugins::for_host("codex", files))
 }
 
 pub(crate) fn validated_project_plugin_files(
     user_root: &Path,
+) -> Result<hive_render::skill_delivery::VerifiedPlugins, String> {
+    project_plugin_files_seen_by(user_root, &SystemCommandRunner)
+}
+
+fn project_plugin_files_seen_by(
+    user_root: &Path,
+    runner: &impl CommandRunner,
 ) -> Result<hive_render::skill_delivery::VerifiedPlugins, String> {
     let mut files = hive_render::skill_delivery::VerifiedPlugins::default();
     for (host, selected) in [
@@ -1530,8 +1574,13 @@ pub(crate) fn validated_project_plugin_files(
         ("claude", crate::user_setup::SelectedHost::Claude),
         ("antigravity", crate::user_setup::SelectedHost::Antigravity),
     ] {
-        if let Ok(projection) = validated_plugin_files_for_host(user_root, selected) {
+        if let Ok((projection, switch)) =
+            validated_plugin_files_for_host(user_root, selected, runner)
+        {
             files.hosts.insert(host.to_owned());
+            if switch == PluginSwitch::Unreported {
+                files.unconfirmed.insert(host.to_owned());
+            }
             files.files.insert(host.to_owned(), projection);
         }
     }
@@ -1544,7 +1593,8 @@ pub(crate) fn validated_project_plugin_files(
 fn validated_plugin_files_for_host(
     user_root: &Path,
     selected_host: crate::user_setup::SelectedHost,
-) -> Result<hive_render::skill_delivery::PluginSkillFiles, String> {
+    runner: &impl CommandRunner,
+) -> Result<(hive_render::skill_delivery::PluginSkillFiles, PluginSwitch), String> {
     let root = open_user_root_for_setup(user_root)?;
     let (config, skills) = crate::user_setup::resolved_operational_skills(&root)
         .map_err(|error| error.message().to_owned())?
@@ -1552,7 +1602,20 @@ fn validated_plugin_files_for_host(
     if !config.selected_hosts.contains(&selected_host) {
         return Err("plugin host is not selected".to_owned());
     }
-    validate_configured_host(user_root, selected_host, &config, &skills)?;
+    let checked = configured_host(
+        user_root,
+        selected_host,
+        &config,
+        &skills,
+        UserMode::Validate,
+        runner,
+    )
+    .map_err(String::from)?;
+    ensure_plugin_is_on(&checked).map_err(|error| error.message().to_owned())?;
+    let switch = match checked.data.as_ref().map(|data| &data[PLUGIN_SWITCH]) {
+        Some(switch) if switch == PLUGIN_SWITCH_UNREPORTED => PluginSwitch::Unreported,
+        _ => PluginSwitch::On,
+    };
     let language = match config.interface_language {
         crate::user_setup::InterfaceLanguage::Ko => DescriptorLanguage::Ko,
         crate::user_setup::InterfaceLanguage::En => DescriptorLanguage::En,
@@ -1568,13 +1631,14 @@ fn validated_plugin_files_for_host(
         language,
     )
     .map_err(|error| error.to_string())?;
-    Ok(projection
+    let files = projection
         .files
         .into_iter()
         .filter(|(path, _)| {
             path.starts_with(".agents/skills/") || path.starts_with(".claude/skills/")
         })
-        .collect())
+        .collect();
+    Ok((files, switch))
 }
 
 /// Every place where a released Hive wrote a Skill file for the user.
@@ -1656,6 +1720,7 @@ fn configured_host(
     config: &crate::user_setup::UserSetupConfig,
     resolved_skills: &[String],
     mode: UserMode,
+    runner: &impl CommandRunner,
 ) -> Result<ActionResult, HostFailure> {
     let host = match selected_host {
         crate::user_setup::SelectedHost::Codex => UserHost::Codex,
@@ -1687,7 +1752,7 @@ fn configured_host(
         return Ok(result);
     }
     // An apply ends an open transaction itself and then goes on (OV170-337).
-    let result = execute(UserOperation::Install, &arguments, &SystemCommandRunner)?;
+    let result = execute(UserOperation::Install, &arguments, runner)?;
     // The setup result keeps only the changed paths of a host, so a repair is told here.
     if result.data.as_ref().is_some_and(|data| {
         [
@@ -3899,15 +3964,24 @@ fn execute_planned(
             })?;
             let host_version = probe_supported_host_version(arguments.host, executable, runner)?;
             bind_host_version(plan, &host_version);
-            validate_installed_host(arguments, plan, executable, runner)?;
-            Ok(success_result(
+            let switch = validate_installed_host(arguments, plan, executable, runner)?;
+            let mut result = success_result(
                 operation,
                 arguments,
                 plan,
                 "hive.user-install-valid",
                 "user installation is valid",
                 None,
-            ))
+            );
+            let switch = match switch {
+                PluginSwitch::On => None,
+                PluginSwitch::Off => Some(PLUGIN_SWITCH_OFF),
+                PluginSwitch::Unreported => Some(PLUGIN_SWITCH_UNREPORTED),
+            };
+            if let (Some(switch), Some(data)) = (switch, result.data.as_mut()) {
+                data[PLUGIN_SWITCH] = json!(switch);
+            }
+            Ok(result)
         }
         UserMode::Apply => execute_apply(operation, arguments, runner, plan),
         UserMode::Recover => unreachable!("recovery returns before plan construction"),
@@ -4110,6 +4184,7 @@ fn execute_apply(
     .and_then(|()| validate_claude_activation(arguments, host_executable.as_ref(), runner))
     .and_then(|()| {
         validate_antigravity_activation(arguments, plan, host_executable.as_ref(), runner)
+            .map(|_| ())
     })
     .and_then(|()| validate_plugin_package(arguments, plan))
     .and_then(|()| {
@@ -10468,7 +10543,7 @@ fn restore_claim(
         .map_err(|error| retained_claim_error(relative, "clean restored claim directory", error))
 }
 
-fn claim_name(relative: &Path) -> OsString {
+pub(crate) fn claim_name(relative: &Path) -> OsString {
     let digest = sha256_digest(portable(relative).as_bytes());
     OsString::from(format!(
         ".hive-user-claim-{}",
@@ -10598,12 +10673,13 @@ fn unix_seconds() -> Result<u64, InstallError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     mod knowledge_notes;
     mod own_files;
     mod plugin_damage;
+    pub(crate) mod plugin_switch;
     mod uninstall_repair;
     mod user_files;
 
@@ -11243,6 +11319,8 @@ mod tests {
         /// `Some(enabled)` answers like Antigravity 1.5: a human `plugin list` and a
         /// `plugin list --json` array with the enabled flag, which `plugin install` keeps.
         listed_1_5_enabled: Mutex<Option<bool>>,
+        /// The 1.5 array without its enabled flag.
+        listed_1_5_omits_flag: Mutex<bool>,
         /// One `plugin install` leaves a stray file in its stage, so the update fails after
         /// activation and rolls back.
         stray_stage_file_on_install: Mutex<bool>,
@@ -11263,6 +11341,7 @@ mod tests {
                 old_version: Mutex::new(false),
                 listed: Mutex::new(("antigravity", vec!["skills", "hooks"])),
                 listed_1_5_enabled: Mutex::new(None),
+                listed_1_5_omits_flag: Mutex::new(false),
                 stray_stage_file_on_install: Mutex::new(false),
             }
         }
@@ -11343,6 +11422,9 @@ mod tests {
                     "source": source,
                     "path": "/fixture/plugins/aigent-hive",
                 });
+                if *self.listed_1_5_omits_flag.lock().expect("omits flag") {
+                    entry.as_object_mut().expect("entry").remove("enabled");
+                }
                 for component in components {
                     entry[component] = json!(["fixture"]);
                 }
@@ -18390,6 +18472,7 @@ mod tests {
                 source: "antigravity".to_owned(),
                 components: vec!["skills".to_owned()],
                 enabled: true,
+                switch_reported: true,
             })
         );
 

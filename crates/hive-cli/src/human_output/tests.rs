@@ -73,6 +73,26 @@ fn internal_component_tags_stay_out_of_human_text_but_remain_in_the_receipt() {
     );
 }
 
+/// OV170-393: the old program file is part of the storage a person asks about.
+#[test]
+fn storage_lists_the_old_program_that_still_runs() {
+    let value = json!({"action":"ReportStorage","status":"success","exit_code":0,"message":"x",
+        "data":{"total_bytes":1,"categories":[],"cleanup_candidates":[],"pending":[
+            {"path":"C:/p/bin/old","kind":"retired program image","bytes":53_182_976,"running":true},
+            {"path":"C:/p/other","kind":"staged program"}]}});
+    let korean = render(&value, InterfaceLanguage::Ko, "storage");
+    assert!(
+        korean.contains("아직 실행 중, 실행이 끝나면 자동으로 삭제 (C:/p/bin/old)"),
+        "{korean}"
+    );
+    let english = render(&value, InterfaceLanguage::En, "storage");
+    assert!(
+        english.contains("still running, removed automatically once it ends (C:/p/bin/old)"),
+        "{english}"
+    );
+    assert!(!english.contains("C:/p/other"), "{english}");
+}
+
 /// OV170-373: a setup preview says once where the slot dashboard would go.
 #[test]
 fn a_setup_preview_names_the_dashboard_channel_once() {

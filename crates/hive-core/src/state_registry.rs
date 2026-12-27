@@ -627,9 +627,12 @@ impl CleanupTarget {
 }
 
 const MONITOR_LOCK: &str = ".hive/runtime/usage-monitor/control.lock";
+/// Held for as long as a `hive update` of this install runs (`update_activation::turn`).
+const UPDATE_TURN: &str = "share/aigent-hive/.aigent-hive-update.lock";
 const REPLACEMENT_PENDING: &str = "share/aigent-hive/replacement-pending.json";
-/// Retired direct-install images; their records are checked against the image digest before
-/// removal (`update_activation::direct_replacement`).
+/// Records of retired direct-install images. The images are removed as soon as no program runs
+/// from them, whatever their age, and before their records; the cleanup also finds the images
+/// 0.17.0-test.15 to test.37 left in `bin/.hive-user-claim-*` (`update_activation::retired_images`).
 pub const REPLACEMENT_RETIRED: &str = "share/aigent-hive/replacement-retired";
 
 /// Every kind of item Hive creates and removes on its own, plus the user-facing backups it
@@ -804,21 +807,24 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         ".hive-install-",
         StaleUnlocked,
         "staged program",
-    ),
+    )
+    .locked_by(UPDATE_TURN),
     target(
         Base::InstallPrefix,
         "share/aigent-hive",
         ".install-receipt-",
         StaleUnlocked,
         "staged install receipt",
-    ),
+    )
+    .locked_by(UPDATE_TURN),
     target(
         Base::InstallPrefix,
         "share/aigent-hive",
         ".replacement-record-",
         StaleUnlocked,
         "staged replacement record",
-    ),
+    )
+    .locked_by(UPDATE_TURN),
     target(
         Base::InstallPrefix,
         "bin",
@@ -826,6 +832,7 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         StaleUnlocked,
         "replaced program copy",
     )
+    .locked_by(UPDATE_TURN)
     .kept_while(&[REPLACEMENT_PENDING, REPLACEMENT_RETIRED]),
     target(
         Base::TempDir,
@@ -842,14 +849,16 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         ".hive-install.",
         StaleUnlocked,
         "staged program (shell installer)",
-    ),
+    )
+    .locked_by(UPDATE_TURN),
     target(
         Base::InstallPrefix,
         "share/aigent-hive",
         ".install-receipt.",
         StaleUnlocked,
         "staged install receipt (shell installer)",
-    ),
+    )
+    .locked_by(UPDATE_TURN),
     target(
         Base::TempDir,
         "",
