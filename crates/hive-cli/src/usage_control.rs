@@ -6203,7 +6203,7 @@ usage_monitor:
         )
         .unwrap();
         let recorded = capture_from(user.path(), &serde_json::to_vec(input).unwrap()).ok()?;
-        let json = |path: PathBuf| -> Value {
+        let json = |path: std::path::PathBuf| -> Value {
             fs::read(path)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
