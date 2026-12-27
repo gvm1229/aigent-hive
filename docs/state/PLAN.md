@@ -43,7 +43,6 @@
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051,319,396–397,414` | 세션 작업 폴더와 샌드박스 |
 | [0.17.0-prerelease-fixes.md](../plans/active/0.17.0-prerelease-fixes.md) | `OV170-078–087,091–102,195,303–304,306,383,391–393` | 정식판 전 수정 |
 | [0.17.0-upgrade-closure.md](../plans/active/0.17.0-upgrade-closure.md) | `OV170-088–090,299–300,313–314,323–325,328,330,336–338,340–341,344–346,349–350,352–353,360–361,363–364,374,378,420,422` | 업그레이드 계약 닫기 |
-| [0.17.0-matrix-local-vm.md](../plans/active/0.17.0-matrix-local-vm.md) | `OV170-442` | 갱신 행렬의 로컬 macOS 가상 머신 |
 | [0.17.0-prerelease-fixes-2.md](../plans/active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204,229–236,238–239,359` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](../plans/active/0.17.0-update-path-audit.md) | `OV170-205–228,241,305,307,362` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](../plans/active/0.17.0-update-help.md) | `OV170-103–105,110,113–117,248,252,260,351,354,357–358,376,394` | 갱신 실패 안내·계획 밖 작업 등록 |
@@ -56,7 +55,7 @@
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173,175–181,185–186,240,245–246,249–251` | 사용량 모니터 auto 방식 |
 | [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258,329,332,334,335,368,371–373,380–382,384–385` | 사용량 모니터 전환 |
 | [0.17.0-cloud-sync.md](../plans/active/0.17.0-cloud-sync.md) | `OV170-271–285` | 클라우드 지식 동기화 |
-| [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289,297,301,331,342,347–348,355–356,379,430` | CI 속도 |
+| [0.17.0-ci-speed.md](../plans/active/0.17.0-ci-speed.md) | `OV170-286–289,297,301,331,342,347–348,355–356,379,430,442` | CI 속도 |
 
 ## 이전 근거
 
