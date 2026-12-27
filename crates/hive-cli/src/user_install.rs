@@ -3232,6 +3232,14 @@ pub(crate) fn replace_user_setup_file(
     .map_err(|error| error.message().to_owned())
 }
 
+/// Where a cut-off replacement of `relative` still holds the old file. Reads only: ending it
+/// belongs to the commands that write.
+pub(crate) fn interrupted_replacement(root: &Dir, relative: &Path) -> Option<String> {
+    let (parent, _) = capability_parent(root, relative, false).ok()??;
+    parent.symlink_metadata(claim_name(relative)).ok()?;
+    Some(portable(&recovery_locator(relative)))
+}
+
 fn setup_file_permissions(relative: &Path) -> FilePermissions {
     let mut permissions = installed_file_permissions(false);
     if cfg!(unix)

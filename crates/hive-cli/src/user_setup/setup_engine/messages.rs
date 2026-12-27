@@ -64,7 +64,8 @@ pub(in crate::user_setup) fn language(arguments: &[String]) -> InterfaceLanguage
     // The language an answers file chooses is the language of its own result, also before the
     // first setup has saved one (OV170-359).
     if option("--target").is_none() {
-        if let Some(language) = option("--answers").and_then(|path| chosen(&path)) {
+        let answers = option("--answers").or_else(|| option("--quick-answers"));
+        if let Some(language) = answers.and_then(|path| chosen(&path)) {
             return language;
         }
     }
@@ -195,13 +196,17 @@ mod tests {
     fn a_monitor_refusal_follows_the_language_of_the_answers_file() {
         let root = crate::test_tempdir();
         let answers = root.path().join("answers.json");
-        let arguments = [
-            "--answers".to_owned(),
-            answers.to_string_lossy().into_owned(),
-            "--user-root".to_owned(),
-            root.path().to_string_lossy().into_owned(),
-        ];
+        let named = |option: &str| {
+            [
+                option.to_owned(),
+                answers.to_string_lossy().into_owned(),
+                "--user-root".to_owned(),
+                root.path().to_string_lossy().into_owned(),
+            ]
+        };
+        let (arguments, quick) = (named("--answers"), named("--quick-answers"));
         assert_eq!(language(&arguments), InterfaceLanguage::En);
+        assert_eq!(language(&quick), InterfaceLanguage::En);
         for document in [
             json!({"interface_language":"ko"}),
             json!({"schema_version":1,"kind":"hive.setup-answer-patch",
@@ -209,6 +214,7 @@ mod tests {
         ] {
             std::fs::write(&answers, document.to_string()).unwrap();
             assert_eq!(language(&arguments), InterfaceLanguage::Ko);
+            assert_eq!(language(&quick), InterfaceLanguage::Ko);
         }
         let english =
             "monitor activation is unavailable here: launchctl could not be run".to_owned();
