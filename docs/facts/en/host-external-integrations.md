@@ -29,14 +29,11 @@ status: active
 
 # Discord Integration and Cancelled Notion Proposal
 
-Discord test and real usage alerts share a localized Markdown renderer; a test notice precedes
-the real content. Sections cover usage, safe task details, and a resume instruction. Real alerts
-omit raw prompts, session IDs, private paths, and credentials. One Discord bot, no webhook; the
-token is read from the fixed `HIVE_DISCORD_BOT_TOKEN`. On macOS and Linux the background monitor,
-`hive doctor` and a finished setup ask the login shell for that one variable when their environment
-lacks it; the value is never stored or printed. Setup stores the alert channel ID and
-resumable non-secret answers.
+Discord test and real usage alerts share a localized Markdown renderer; a test notice precedes the
+content. Real alerts omit raw prompts, session IDs, private paths and credentials. One Discord
+bot, no webhook; the token comes from `HIVE_DISCORD_BOT_TOKEN`. On macOS and Linux the monitor,
+`hive doctor` and setup ask the login shell for that one variable when it is absent; the value is
+never stored or printed. Setup stores the channel ID and non-secret answers.
 
-The maintainer cancelled the Notion canonical backend proposal on 2026-10-05. Its old design
-remains historical reference, not an upcoming v0.10 feature. This cancellation does not remove
-the completed Discord integration or authorize deletion of existing product data.
+The maintainer cancelled the Notion canonical backend proposal on 2026-10-05; its design is
+historical reference. This does not remove the Discord integration or authorize data deletion.

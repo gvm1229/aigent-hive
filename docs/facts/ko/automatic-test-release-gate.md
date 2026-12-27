@@ -20,9 +20,8 @@ status: active
 
 # 번호 시험판 자동 게시 gate
 
-번호 시험판의 별도 승인 질문 없음. milestone 완료 때 에이전트가 `docs/test-release-intent.json`에 다음 번호·완료 plan ID·제품 지문 기록.
-`check-test-release-gate.py`에서 해당 의도·마지막 수용 제품·후보 비교. 새 제품 byte만 후보·게시·공개 수용 자동 진행.
-동일 제품과 문서·계획·사실·source-only Skill·지침·시험·CI·안내 변경은 후보 생성 거부.
-안정판 명시 승인 유지.
+번호 시험판은 별도 승인 없음. milestone 완료 때 `docs/test-release-intent.json`에 다음 번호·완료 plan ID·제품 지문 기록.
+`check-test-release-gate.py`로 의도·마지막 수용 제품·후보 비교. 새 제품 byte만 후보·게시·공개 수용 진행.
+동일 제품과 문서·사실·source-only Skill·시험·CI 변경은 거부. 안정판 명시 승인 유지.
 
-게시 전에 후보의 정확한 SHA에 대한 필수 CI 성공 필요. 후보 생성은 그 전체 실행과 동시 진행 가능, 통과 전 게시 거부. 재시도 입력 변화 기록, 같은 실패군 두 번째 발생 시 전체 실패 작업·운영체제 조건 일괄 조사. 입력 변화 없는 재시도 제외.
+게시에는 같은 SHA의 CI 통과 필요. 후보 생성은 CI와 동시 가능. 재시도 입력 변화 기록, 같은 실패군 재발 시 전체 실패 작업 조사.

@@ -24,9 +24,12 @@ status: active
 
 # Hive Preserving Uninstall
 
-0.14.0 previews and confirms removal, stops the owned monitor first and preserves knowledge, preferences, project registrations, history and foreign bytes. Unknown ownership stays pending. Isolated OS removal and Windows Codex/monitor recovery passed; public14 artifacts remain separate.
+0.14.0 previews and confirms removal, stops the owned monitor first and preserves knowledge,
+preferences, registrations, history and foreign bytes. Unknown ownership stays pending.
 
-From 0.17.0, files the user added to an app's Hive plugin copy (Codex, Claude Code) are saved
-under `.hive/backups/user-edits/` before the app drops that copy, and the result names them.
+From 0.17.0, files the user added to a Codex or Claude Code plugin copy are saved under
+`.hive/backups/user-edits/` before the app drops it, and are named in the result.
 
-Earlier cleanup scope and test.19 Mac findings (44 empty agents leaves and an empty transaction folder), their exact fixture and 0.9.1 Windows zero-leftover evidence remain in [UOS-021–022](../../archive/plans/foundations/user-onboarding-shared-index.md). Authenticated empty ancestors are pruned leaf-first. Keep `.hive/dev-install` as developer rollback state. In 0.12.1, an enabled monitor required owned-task disable before uninstall.
+Earlier cleanup scope and test evidence:
+[UOS-021–022](../../archive/plans/foundations/user-onboarding-shared-index.md). Authenticated empty
+ancestors are pruned leaf-first. Keep `.hive/dev-install` for developer rollback.

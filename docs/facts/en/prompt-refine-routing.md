@@ -19,13 +19,12 @@ status: active
 
 # Prompt Refine Approval Routing
 
-Explicit prompt authoring uses `refine-only`. Delivering the prompt completes that writing task;
-`awaiting-approval` refers only to later execution. A local hash of the authored text is allowed,
-but project inspection, writes, memory capture, and task execution remain outside refinement.
-Explicit same-request run intent or later exact approval authorizes execution.
+Explicit prompt authoring uses `refine-only`; delivering the prompt completes it.
+`awaiting-approval` refers only to later execution. A local hash of the text is allowed; project
+inspection, writes, memory capture and task execution are not. Run intent in the same request or a
+later exact approval authorizes execution.
 
-Ambiguous ordinary work keeps `RunWork` and the host-native route, not automatic Skill
-activation. The user guidance intake check (OV170-076 S20) asks about a doubtful or
-unclear meaning and, from 0.17.0, before changing anything when a request seems to reverse an
-earlier user decision. It replaces the earlier optional refinement suggestion; once the meaning is
-clear, only actions marked as needing approval are asked. No prompt-classifier hook is introduced.
+Ambiguous ordinary work keeps `RunWork` and the host route, without automatic Skill activation.
+The intake check (OV170-076 S20) asks about a doubtful or unclear meaning and, from 0.17.0, before
+a change that seems to reverse an earlier user decision. Then only actions marked as needing
+approval are asked. No prompt-classifier hook exists.

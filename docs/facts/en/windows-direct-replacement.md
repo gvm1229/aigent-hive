@@ -19,8 +19,13 @@ status: active
 
 # Windows Direct Replacement
 
-For 0.14.0 completion, core and settings finish before the parent exits. Only the recorded old image waits for exit; pending cleanup never means verified removal. The record binds the prefix identity, versions and both image hashes. An exclusive new file, deleted by Windows on handle close, guards recovery and cleanup. Existing leaves are refused. Resume uses the same record without reinstalling. Hosted Windows normal and interrupted cleanup passed with private images; eight local file tests cover lease conflicts and recovery. Public signing and actual app control need separate evidence.
+Since 0.14.0 core and settings finish before the parent exits; only the recorded old image waits
+for exit, and pending cleanup never means verified removal. The record binds prefix identity,
+versions and both image hashes. An exclusive delete-on-close file guards recovery and cleanup.
+Existing leaves are refused. Resume reuses the record without reinstalling.
 
-From 0.17.0 an ordinary command, not only an update, also finishes a published replacement and
-removes the old program once it no longer runs. An unpublished replacement or a running old program
-keeps every file, and `hive storage` lists it.
+From 0.17.0 an ordinary command also finishes a published replacement. An unpublished one or a
+running old program keeps every file, listed by `hive storage`.
+
+Hosted Windows and local file tests passed. Public signing and real app control need separate
+evidence.

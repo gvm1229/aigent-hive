@@ -24,8 +24,7 @@ status: active
 
 # Hive 보존형 제거
 
-- 0.14.0: 미리보기·확인·소유 감시 종료 후 제거. 지식·선호·프로젝트 목록·이력·외부 바이트 보존. 소유 불명 본체는 미완료. 격리 OS 본체·Windows Codex/감시 제거·복구 수용, 공개 파일은 별도
-- 과거 정리 범위·test.19 macOS 빈 agents 말단44개/빈 처리 폴더·동일 표본과0.9.1 Windows 잔존0개 근거는 [UOS-021–022](../../archive/plans/foundations/user-onboarding-shared-index.md)에 보존
-- 인증된 빈 부모의 말단 우선 정리, `.hive/dev-install` 개발자 원복 상태 별도 유지
-- 0.12.1: 감시 활성 시 제거 거부, 소유 예약 작업 해제 필요
-- 0.17.0: 앱(Codex·Claude Code)의 Hive 플러그인 사본에 사용자가 넣은 파일은 앱이 사본을 지우기 전에 `.hive/backups/user-edits/`에 저장, 결과에 이름 표시
+- 0.14.0: 미리보기·확인·소유 감시 종료 후 제거. 지식·선호·프로젝트 목록·이력·외부 바이트 보존. 소유 불명 본체는 미완료
+- 0.17.0: Codex·Claude Code 플러그인 사본에 사용자가 넣은 파일은 삭제 전 `.hive/backups/user-edits/`에 저장, 결과에 이름 표시
+- 과거 정리 범위·시험 근거: [UOS-021–022](../../archive/plans/foundations/user-onboarding-shared-index.md)
+- 인증된 빈 부모는 말단부터 정리, `.hive/dev-install` 개발자 원복 상태 유지
