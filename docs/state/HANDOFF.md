@@ -1,8 +1,8 @@
 # 인계: 0.17.0 마무리
 
-> 작성: 2026-12-27, 시험판 36번 준비 작업
+> 작성: 2026-12-27, 시험판 36번 공개와 Windows PC 설치 뒤
 > 대상: 이 파일만 받고 시작하는 새 지휘 세션
-> 기준: `develop` `e2fe94a3d`(#772). Windows PC 설치판 `0.17.0-test.35`, 맥 설치판 `0.17.0-test.29`, 공개 안정판 `0.16.1`
+> 기준: `develop` `2136c4a1f`(#774). Windows PC 설치판 `0.17.0-test.36`, 맥 설치판 `0.17.0-test.29`, 공개 안정판 `0.16.1`
 
 이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 `python scripts/check-plan-state.py --summary`, 항목별 내용은 [활성 계획](PLAN.md)이 정본. 시험판 결과의 실행 번호는 [현재 상태](CURRENT.md).
 
@@ -23,24 +23,29 @@
 
 ## 2. 지금 상태
 
-- 시험판 35번: 공개, 세 운영체제의 공개판 확인과 갱신 행렬 15작업 통과. Windows PC에 설치 완료
+- 시험판 36번: 공개, 세 운영체제의 공개판 확인과 갱신 행렬 15작업 통과. Windows PC에 설치 완료
 - 맥: 29번 유지. 잠금과 클라우드 시험의 반복 실행은 통과, 나머지 시험과 갱신은 미실행. 결과는 [현재 상태](CURRENT.md)
-- 35번 뒤 `develop`에 병합: #765–#772. 세션 번호 확인 명령, 사용량 보류 문구, 복구 결과 표시, Antigravity 훅의 허락 창, npm 게시 순서와 대기, 한글 물음표 원인 기록(문서만)
+- 36번에 새로 든 변경: #765–#772. 세션 번호 확인 명령, 사용량 보류 문구, 복구 결과 표시, Antigravity 훅의 허락 창, npm 게시 순서와 대기, 한글 물음표 원인 기록(문서만)
+- 36번 뒤 `develop`에 병합: #774. 자리 예약 거부 문구의 언어(OV170-380). 36번에는 없고 다음 시험판에 포함
 - 열린 제품 PR: 0개(2026-12-27 기준). 시작할 때 `gh pr list`로 다시 확인
 
-## 3. 다음 할 일: 시험판 36번
+## 3. 다음 할 일: 36번 확인과 37번 준비
 
-1. 이 준비 PR 병합. 먼저 다른 제품 PR이 병합되면 `docs/test-release-intent.json`의 제품 지문 갱신
-2. 병합한 `develop` 커밋의 전체 시험 통과 확인 뒤 `Release candidate` 실행. 공개가 끝날 때까지 제품 파일을 바꾸는 PR 병합 금지
-3. 공개. 플랫폼 패키지 5개의 태그가 보인 뒤 `aigent-hive`를 게시하는 새 순서의 첫 확인(OV170-379). 한도 20분을 넘으면 [복구 안내](../guides/npm-trusted-publisher.md)
-4. 공개판 확인과 갱신 행렬(직전 시험판은 `0.17.0-test.35`), 백업 뒤 Windows PC 설치([절차](../../.agents/directives/references/development-workflow.md))
-5. 설치한 PC에서 확인
+1. 36번을 설치한 PC에서 확인
    - 터미널 Claude에서 `hive session id`로 예약 1회(OV170-371)
    - 보류 문구의 초기화 시각과 한국어(OV170-372), `hive project repair` 결과(OV170-375)
    - Antigravity 앱의 허락 창([방법](../research/overhaul/OV170-376.md#실제-앱-재확인), OV170-376)
    - 35번에서 남은 확인: 하위 에이전트의 모델(OV170-369, OV170-370), Codex 앱의 브라우저와 허가 표(OV170-367, OV170-368), 휴대폰의 Discord 메시지(OV170-373)
    - 나머지는 활성 계획에서 "시험판 34번", "시험판 35번", "시험판 36번"으로 검색
-6. 그다음 구현할 새 항목: 자리 예약 거부 문구의 언어(OV170-380)
+2. 36번에서 아직 하지 않은 사람 확인([확인 목록](../guides/0.17.0-person-checks.md))
+   - 맥: 14–17번, 21번
+   - Codex 앱: 20번과 6번 재확인
+   - Claude 앱 다시 시작: 19번
+   - 하루의 끝: 18번
+   - 1번 가운데 사용량 하한에서 멈춘 뒤 재개하는 경우
+3. 제품 변경이 모이면 37번 준비. `docs/test-release-intent.json`의 제품 지문 갱신, 병합한 `develop` 커밋의 전체 시험 통과 뒤 `Release candidate` 실행. 공개가 끝날 때까지 제품 PR 병합 금지
+4. 공개(한도 20분을 넘으면 [복구 안내](../guides/npm-trusted-publisher.md)), 공개판 확인, 갱신 행렬(직전 시험판은 `0.17.0-test.36`), 백업 뒤 Windows PC 설치([절차](../../.agents/directives/references/development-workflow.md))
+5. 37번을 설치한 PC에서 자리 예약 거부 문구의 언어 확인(OV170-380)
 
 한글 물음표 조사(OV170-377)는 완료. 원인은 Hive가 아닌 Codex 작업자의 PowerShell 5.1 통로([기록](../research/overhaul/OV170-377.md)). [사람 확인 결과](../research/overhaul/0.17.0-person-checks-results.md)의 1번에 남은 "원인 미확인"은 지문이 고정된 그날의 기록이라 수정 없이 유지.
 
@@ -68,7 +73,7 @@
 
 | 할 일 | 필요한 것 |
 | --- | --- |
-| 맥에서 검사와 갱신 | 유지관리자가 맥 세션을 열고 요청문 전달. 36번 공개 뒤에는 요청문의 버전, 커밋, 실행 번호 교체 필요. 관련 이슈 [#565](https://github.com/gvm1229/aigent-hive/issues/565), [#629](https://github.com/gvm1229/aigent-hive/issues/629) |
+| 맥에서 검사와 갱신 | 유지관리자가 맥 세션을 열고 요청문 전달. 요청문의 버전, 커밋, 실행 번호를 36번 값으로 교체 필요. 관련 이슈 [#565](https://github.com/gvm1229/aigent-hive/issues/565), [#629](https://github.com/gvm1229/aigent-hive/issues/629) |
 | 실제 Supabase의 새 프로젝트 만들기 재확인(OV170-276, OV170-358) | OV170-358이 든 번호 시험판과 시험용 무료 프로젝트 1개의 생성·삭제 승인. 세 서비스의 나머지 확인은 [기록](../research/overhaul/OV170-276.md) 참고 |
 | 옛 지식 잠금의 1시간 대기(OV170-378) | 유지 또는 단축의 결정 |
 | Windows PC의 실제 확인 | `local-windows` 이슈의 실행 승인 |
