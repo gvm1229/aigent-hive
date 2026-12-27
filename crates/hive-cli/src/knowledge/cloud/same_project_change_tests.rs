@@ -334,6 +334,31 @@ fn an_answer_counts_only_in_its_cloud_and_waits_there() {
     assert!(!one.questions() && !two.questions());
 }
 
+/// Found by random orders (seed 4090): a copy without a folder is only as good as the cloud that
+/// filled it. Back in the first cloud, its name means the project there.
+#[test]
+fn a_copy_another_cloud_filled_does_not_reach_the_first_one() {
+    let (mut one, mut two) = pair();
+    let here = one.place("a/app");
+    one.set_up(&here);
+    one.note(&here, "build.tool", "The build uses zebrafish");
+    one.settle_down();
+    two.settle_down();
+    let mut three = another_cloud();
+    let recipes = three.place("c/recipes");
+    three.set_up(&recipes);
+    same_path(&three, &recipes, &one.collection(&here).unwrap());
+    three.note(&recipes, "cook.tool", "The recipes use walrus");
+    three.settle_down();
+    go_to(&mut two, &three);
+    two.settle_down();
+    go_to(&mut two, &one);
+    exchange(&mut one, &mut two);
+    three.settle_down();
+    assert!(one.finds(&here, "zebrafish") && !one.finds(&here, "walrus"));
+    assert!(three.finds(&recipes, "walrus") && !three.finds(&recipes, "zebrafish"));
+}
+
 /// Two connected computers that both go on with another cloud are not asked again.
 #[test]
 fn a_connection_goes_along_to_another_cloud() {

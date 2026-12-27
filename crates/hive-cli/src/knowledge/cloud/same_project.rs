@@ -261,6 +261,9 @@ pub(super) fn prepare(
             links.here = true;
             links.elsewhere = false;
             links.moved = false;
+            if let Some(locator) = &record.local_locator {
+                links.remember_folder(locator);
+            }
         } else if !links.here && !links.moved && belongs_elsewhere(record, &projects) {
             links.elsewhere = true;
         }
@@ -844,13 +847,14 @@ pub(super) fn note_damaged(job: &Job<'_>, report: &mut SyncReport) -> Result<(),
 fn leave(
     job: &Job<'_>,
     cloud: Option<&CloudWikiPreferences>,
+    state: &CloudState,
     store: &RagStore,
     here: &mut Here,
     own: &str,
     report: &mut SyncReport,
 ) -> Result<String, Stop> {
     keep_copy(job, own, report)?;
-    let (stay, both) = parts(job, store, here, own)?;
+    let (stay, both) = parts(job, state, store, here, own)?;
     let mut moves = claim_ids(store, own)?;
     moves.retain(|id| !stay.contains(id) && !both.contains(id));
     let new = store.separate_project(own, &stay, &both, &here.projects)?;
@@ -877,9 +881,12 @@ fn leave(
     Ok(new)
 }
 
-/// The facts that stay in the shared project, and those whose origin nobody knows.
+/// The facts that stay in the shared project, and those whose origin nobody knows. One the cloud
+/// never had from here is in no other project yet. It only goes with the folder: a copy would
+/// bring it to a project that is not the same. What the cloud has all the same stays there.
 fn parts(
     job: &Job<'_>,
+    state: &CloudState,
     store: &RagStore,
     here: &Here,
     own: &str,
@@ -888,6 +895,7 @@ fn parts(
     let (mut stay, mut both) = (BTreeSet::new(), BTreeSet::new());
     for id in claim_ids(store, own)? {
         match origins.of(&id) {
+            None if !in_cloud(state, own, &id) => {}
             Some(Origin::Here) => {}
             Some(Origin::Elsewhere) => {
                 stay.insert(id);
@@ -932,7 +940,7 @@ pub(super) fn separate(
         return Ok(Separated::NotShared);
     }
     let own = own.collection_id.clone();
-    let (stay, both) = parts(job, &store, &here, &own)?;
+    let (stay, both) = parts(job, &state, &store, &here, &own)?;
     let facts = store.preview_separation(&own, &stay, &both)?;
     if !confirmed {
         return Ok(Separated::Ask {
@@ -941,7 +949,7 @@ pub(super) fn separate(
         });
     }
     here.look(&overview.registry, &state);
-    leave(job, cloud, &store, &mut here, &own, &mut report)?;
+    leave(job, cloud, &state, &store, &mut here, &own, &mut report)?;
     crate::project_catalog::after_project_change(job.user_root, &wanted);
     if let Some(cloud) = cloud {
         state.divergent.remove(&own);
@@ -1011,7 +1019,15 @@ pub(super) fn settle(
         here.confirm(cloud, &found.own, &links);
         here.save(job, Some(cloud))?;
     } else {
-        leave(job, Some(cloud), &store, &mut here, &found.own, &mut report)?;
+        leave(
+            job,
+            Some(cloud),
+            &state,
+            &store,
+            &mut here,
+            &found.own,
+            &mut report,
+        )?;
         crate::project_catalog::after_project_change(job.user_root, &found.folder);
     }
     state.divergent.remove(&found.own);

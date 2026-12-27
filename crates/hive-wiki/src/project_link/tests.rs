@@ -232,9 +232,47 @@ fn every_cloud_keeps_its_own_marks() {
     };
     assert_eq!(ProjectLinks::of(&registry.collections[0]), alone);
     enter_cloud(&mut registry, &first, &mut saved);
+    // Who uses the project now is what the cloud says.
+    links.members.clear();
     assert_eq!(ProjectLinks::of(&registry.collections[0]), links);
     enter_cloud(&mut registry, &second, &mut saved);
     assert_eq!(ProjectLinks::of(&registry.collections[0]), alone);
+}
+
+/// The user kept a folder apart from a project. It then got another name in another cloud, and in
+/// the first one the answer still is about the folder.
+#[test]
+fn an_answer_about_a_folder_survives_a_new_name() {
+    let (first, second) = ("1".repeat(64), "2".repeat(64));
+    let other = record("b", &[]).collection_id;
+    let place = Some("3".repeat(64));
+    let mut old = record("a", &[]);
+    let mut links = ProjectLinks {
+        here: true,
+        folder: place.clone(),
+        cloud: Some(first.clone()),
+        ..ProjectLinks::default()
+    };
+    links.say(&other, ProjectAnswer::Different, 1);
+    links.write(&mut old);
+    let mut registry = CollectionRegistry {
+        schema_version: COLLECTION_SCHEMA_VERSION,
+        collections: vec![old, record("c", &[]), record("b", &[])],
+    };
+    let mut saved = SavedLinks::new();
+    enter_cloud(&mut registry, &second, &mut saved);
+    // The folder goes on under the name `c`.
+    for (at, here) in [(0, false), (1, true)] {
+        let mut links = ProjectLinks::of(&registry.collections[at]);
+        links.here = here;
+        links.folder = place.clone().filter(|_| here);
+        links.write(&mut registry.collections[at]);
+    }
+    enter_cloud(&mut registry, &first, &mut saved);
+    let now = ProjectLinks::of(&registry.collections[1]);
+    assert_eq!(now.answers.get(&other), Some(&(2, ProjectAnswer::Ask)));
+    let index = ProjectIndex::new(&registry.collections);
+    assert_eq!(index.relation(1, 2), ProjectRelation::Unsure);
 }
 
 /// The number of comparisons grows with the projects, not with their square.

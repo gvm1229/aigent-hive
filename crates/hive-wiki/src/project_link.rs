@@ -334,6 +334,12 @@ impl ProjectLinks {
         }
     }
 
+    /// Remember that the project in `folder` uses this collection, so it is found again after the
+    /// list of projects was lost.
+    pub fn remember_folder(&mut self, folder: &str) {
+        self.folder = Some(folder_mark(folder));
+    }
+
     /// Whether some folder of this project has one of these addresses with its history.
     #[must_use]
     pub fn has_key(&self, keys: &BTreeSet<String>) -> bool {
@@ -388,6 +394,7 @@ pub fn enter_cloud(registry: &mut CollectionRegistry, cloud: &str, saved: &mut S
         }
         let id = &record.collection_id;
         let mut before = links.split_cloud();
+        before.folder.clone_from(&links.folder);
         if let Some(old) = before.cloud.take() {
             let known = saved.entry(old).or_default();
             if let Some(earlier) = known.get(id) {
@@ -396,9 +403,21 @@ pub fn enter_cloud(registry: &mut CollectionRegistry, cloud: &str, saved: &mut S
             }
             known.insert(id.clone(), before.aliases());
         }
-        let back = saved.get(cloud).and_then(|known| known.get(id));
-        let back = back.map_or_else(ProjectLinks::default, |aliases| ProjectLinks::read(aliases));
+        let known = saved.get(cloud);
+        let back = known.and_then(|known| known.get(id));
+        let mut back =
+            back.map_or_else(ProjectLinks::default, |aliases| ProjectLinks::read(aliases));
+        if links.here && links.folder.is_some() {
+            for (other, number) in known.map_or_else(BTreeMap::new, |known| {
+                kept_from_folder(known, id, links.folder.as_ref())
+            }) {
+                back.hear(&other, (number, ProjectAnswer::Ask));
+            }
+        }
         ProjectLinks {
+            // The cloud names them again. Here they would only suggest that a copy without a folder
+            // still is what this cloud knows, although another cloud can have filled it since.
+            members: BTreeMap::new(),
             moved: back.moved && !links.here,
             here: links.here,
             elsewhere: links.elsewhere,
@@ -408,6 +427,42 @@ pub fn enter_cloud(registry: &mut CollectionRegistry, cloud: &str, saved: &mut S
         }
         .write(record);
     }
+}
+
+/// Projects that `folder` was kept apart from under another name than `id`, with the number of the
+/// statement. The folder can have got its present name in another cloud. The user said no about
+/// the folder, so equal evidence alone must not connect it here.
+fn kept_from_folder(
+    known: &BTreeMap<String, Vec<String>>,
+    id: &str,
+    folder: Option<&String>,
+) -> BTreeMap<String, u32> {
+    let known = known
+        .iter()
+        .map(|(id, aliases)| (id, ProjectLinks::read(aliases)))
+        .collect::<BTreeMap<_, _>>();
+    let before = known
+        .iter()
+        .filter(|(name, links)| **name != id && links.folder.as_ref() == folder)
+        .collect::<Vec<_>>();
+    let mut kept = BTreeMap::new();
+    let mut keep = |other: &String, (number, answer): (u32, ProjectAnswer)| {
+        if answer != ProjectAnswer::Same && other != id {
+            let latest = kept.entry(other.clone()).or_insert(number);
+            *latest = number.max(*latest);
+        }
+    };
+    for (name, links) in before {
+        for (other, said) in &links.answers {
+            keep(other, *said);
+        }
+        for (other, links) in &known {
+            if let Some(said) = links.answers.get(*name) {
+                keep(other, *said);
+            }
+        }
+    }
+    kept
 }
 
 /// The project records of a registry, read once, with what can connect two of them. Every
@@ -1275,14 +1330,16 @@ impl RagStore {
         let _lock = CapabilityKnowledgeLock::acquire(self.root())?;
         self.reject_dirty_mutation()?;
         let mut change = Relocation::start(self, from)?;
-        let mut old = change.links(from)?;
-        if old.here {
-            // What the other computers say is about their project, not about what moves.
-            old.members.clear();
-            old.answers.clear();
-        }
+        let old = change.links(from)?;
+        // What the other computers say is about their project, not about what moves.
+        let new = ProjectLinks {
+            here: old.here,
+            elsewhere: old.elsewhere,
+            cloud: old.cloud.clone(),
+            ..ProjectLinks::default()
+        };
         let to = change.own_place(from, None)?;
-        change.set(&to, &old)?;
+        change.set(&to, &new)?;
         let gone = ProjectLinks {
             elsewhere: true,
             cloud: old.cloud.clone(),

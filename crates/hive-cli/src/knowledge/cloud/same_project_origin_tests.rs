@@ -2,7 +2,7 @@
 //! Without proof of its origin a fact stays in both projects, and nobody loses one.
 
 use super::super::{Computer, BEFORE_PUSH, END};
-use super::change::{address, clone, joined, BLOG};
+use super::change::{address, clone, joined, same_path, BLOG};
 use super::{age, age_cloud, exchange, pair, repository, APP};
 use crate::knowledge::cloud::cost::CloudProvider;
 use hive_wiki::cloud_sync::CloudItem;
@@ -61,6 +61,27 @@ fn after_an_update_a_separation_keeps_unknown_facts_on_both_sides() {
     for (computer, folder) in [(&one, &here), (&two, &there)] {
         assert!(computer.finds(folder, "zebrafish") && computer.finds(folder, "armadillo"));
     }
+}
+
+/// Found by random orders (seed 1021): facts from before the update in a folder that only has the
+/// same path. No cloud had them, so nobody loses them, and a copy would bring them to strangers.
+#[test]
+fn unknown_facts_that_no_cloud_had_go_only_with_their_folder() {
+    let (mut one, mut two) = pair();
+    let here = one.place("a/app");
+    one.set_up(&here);
+    one.note(&here, "build.tool", "The build uses zebrafish");
+    one.settle_down();
+    let there = two.place("b/recipes");
+    two.set_up(&there);
+    same_path(&two, &there, &one.collection(&here).unwrap());
+    two.note(&there, "cook.tool", "The recipes use armadillo");
+    fs::remove_file(two.root.path().join(".hive/runtime/cloud/recorded-here")).unwrap();
+    exchange(&mut one, &mut two);
+    two.answer(false);
+    exchange(&mut one, &mut two);
+    assert!(one.finds(&here, "zebrafish") && !one.finds(&here, "armadillo"));
+    assert!(two.finds(&there, "armadillo") && !two.finds(&there, "zebrafish"));
 }
 
 /// An older Hive synced once in the same user folder, or Hive ended right after it wrote the

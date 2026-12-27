@@ -470,6 +470,8 @@ impl World {
         self.sync(computer);
         age(&self.computers[computer]);
         self.say(&format!("computer {computer} comes from an older Hive"));
+        // An update starts a sync. Until then an older Hive never connected a folder.
+        self.sync(computer);
     }
 
     /// A folder with another address shares nothing new until the address or an answer proves it.
@@ -498,7 +500,12 @@ impl World {
         let kept = self.proven.iter().filter(|edge| kept(edge)).copied();
         self.proven = kept.collect();
         let mut others = self.members(&collection);
-        others.retain(|other| *other != folder);
+        // An answer that no cloud heard yet connects nobody.
+        let heard = |other: usize| {
+            let mut clouds = [0, 1].into_iter();
+            clouds.any(|place| self.named.contains(&(place, collection.clone(), other)))
+        };
+        others.retain(|other| *other != folder && heard(*other));
         if !others.is_empty() && !others.iter().any(|other| proven(&self.folders[*other])) {
             self.cuts.push(Cut {
                 said: false,
@@ -946,7 +953,7 @@ fn play(usual: &[u64], count: usize) {
         Some(many) => (first..first + many).collect(),
         None => usual.to_vec(),
     };
-    let one = move |seed: &u64| {
+    let play_one = move |seed: &u64| {
         let mut world = World::new(*seed, count);
         world.say(&format!("seed {seed} with {count} computers"));
         for _ in 0..35 {
@@ -957,23 +964,26 @@ fn play(usual: &[u64], count: usize) {
     let failed = std::thread::scope(|scope| {
         let lanes: Vec<_> = seeds
             .chunks(seeds.len().div_ceil(6).max(1))
-            .map(|seeds| scope.spawn(move || seeds.iter().for_each(one)))
+            .map(|seeds| {
+                // Every failure prints its own order first, and the next order goes on.
+                let failed = |seed: &&u64| std::panic::catch_unwind(|| play_one(seed)).is_err();
+                scope.spawn(move || seeds.iter().filter(failed).count())
+            })
             .collect();
-        // Every failure prints its own order first.
         lanes
             .into_iter()
-            .filter_map(|lane| lane.join().err())
-            .count()
+            .map(|lane| lane.join().unwrap())
+            .sum::<usize>()
     });
     assert_eq!(failed, 0, "orders that broke a promise");
 }
 
 #[test]
 fn two_computers_in_any_order_keep_the_promises() {
-    play(&[1, 17, 1077], 2);
+    play(&[1, 17, 1021, 1077], 2);
 }
 
 #[test]
 fn three_computers_in_any_order_keep_the_promises() {
-    play(&[5038, 10_047], 3);
+    play(&[4090, 5038, 10_047], 3);
 }
