@@ -434,6 +434,19 @@ fn path_items(value: &Value, planned: bool) -> Vec<Item> {
         .collect()
 }
 
+/// Changed paths a `--summary` result left out: it keeps only their count (OV170-383).
+fn omitted_paths(value: &Value) -> usize {
+    let data = &value["data"];
+    let listed = value["changed_paths"].as_array().map_or(0, Vec::len);
+    if data["summary"] != true || listed > 0 {
+        return 0;
+    }
+    data["changed_path_count"]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+        .unwrap_or(0)
+}
+
 /// Items for one result: explicit `items` win, then the per-action extractor.
 pub(crate) fn items(value: &Value) -> Option<Vec<Item>> {
     if let Some(existing) = value["items"].as_array() {
@@ -721,12 +734,13 @@ fn count(items: &[Item], outcome: Outcome) -> usize {
 /// Whether the result's notice is the one-line "nothing to do" form: no item was done, planned
 /// or failed. That line names no cause, so the result's own message must stay beside it.
 pub(crate) fn reports_nothing(value: &Value) -> bool {
-    value["items"].as_array().is_some_and(|items| {
-        items
-            .iter()
-            .filter_map(Item::from_value)
-            .all(|item| item.outcome == Outcome::Skipped)
-    })
+    omitted_paths(value) == 0
+        && value["items"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .filter_map(Item::from_value)
+                .all(|item| item.outcome == Outcome::Skipped)
+        })
 }
 
 /// Human notice block, or `None` when the result carries no notice.
@@ -747,8 +761,10 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     } else {
         format!("{actor} called")
     };
+    // Omitted paths are counted but cannot be listed.
+    let omitted = omitted_paths(value);
     let (done, skipped, failures, planned) = (
-        count(&items, Outcome::Done),
+        count(&items, Outcome::Done) + omitted,
         count(&items, Outcome::Skipped),
         count(&items, Outcome::Failed),
         count(&items, Outcome::Planned),
@@ -784,15 +800,15 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
         _ if planned > 0 && done == 0 => pick(words.planned).to_owned(),
         _ => pick(words.operation).to_owned(),
     };
-    let total = items.len();
+    let total = items.len() + omitted;
     let mut out = if ko {
         format!("{called} · {operation} {total}개")
     } else {
         format!("{called} · {operation}: {total}")
     };
     push_items(&mut out, &items, action, ko, MAX_SHOWN);
-    if total > MAX_SHOWN {
-        let rest = total - MAX_SHOWN;
+    if items.len() > MAX_SHOWN {
+        let rest = items.len() - MAX_SHOWN;
         if ko {
             write!(out, "\n- 외 {rest}개(전체 목록: 같은 명령에 --output json)")
         } else {
