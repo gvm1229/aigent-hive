@@ -825,14 +825,16 @@ pub(super) fn foresee(
         let stage = files_under(root, ANTIGRAVITY_STAGE_RELATIVE, &mut unknown);
         for path in stage {
             let source = path.replacen(ANTIGRAVITY_STAGE_RELATIVE, ANTIGRAVITY_SOURCE_RELATIVE, 1);
-            let digest = read_optional_regular(root, Path::new(&path), MAX_USER_FILE_BYTES)
-                .ok()
-                .flatten()
-                .map(|bytes| sha256_digest(&bytes));
-            if digest.is_some_and(|digest| evidence.proves(&source, &digest)) {
+            let read = read_optional_regular(root, Path::new(&path), MAX_USER_FILE_BYTES);
+            let digest = read.ok().flatten().map(|bytes| sha256_digest(&bytes));
+            if digest
+                .as_ref()
+                .is_some_and(|digest| evidence.proves(&source, digest))
+            {
                 continue;
             }
-            if !evidence.knows_path(&source) {
+            // An oversized file is moved unread, wherever it is.
+            if digest.is_none() || !evidence.knows_path(&source) {
                 unknown.push(path);
             } else if !changed.contains(&source) {
                 changed.push(source);

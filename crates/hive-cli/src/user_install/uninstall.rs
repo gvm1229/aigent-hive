@@ -342,7 +342,7 @@ fn preview(
     // Kept in its place, or moved to the backups and the quarantine before the removal.
     let mut skip = BTreeSet::new();
     for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
-        if let Some(planned) = repair::plan(arguments, host, runner)? {
+        if let Some(planned) = repair::plan(arguments, host, repaired.contains(&host), runner)? {
             hosts.push(host);
             skip.extend(planned.skipped());
             for path in planned.removed() {
