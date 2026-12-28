@@ -1360,5 +1360,47 @@
     "line": 63,
     "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
     "text_sha256": "57619ae3f5babace2e6d4b1eebef41ac0303fc5bea25ae2e4de1d499c651c3f5"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 72,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "42bf3c64cd8c477dba963611a93ba841320749d121691d6f8e4419102f8d231f"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 74,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "67dde04777f96accf6f3d3fc15e04f761126c97e27b0220c09a0a0748d66bd28"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 81,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "9cfa9465f86db563b6dfa1b58b17250f5477680a6d4133c97d0d3a865c8e332c"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 90,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "be8fc1d930d0f6253cc3f44b0153f84a0722f7ec6587d0997a19b463fe80922f"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 97,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "a34624e1c49b76f264f914f93b71a201777d98b0970447d2ae0de5bb20122a81"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 104,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "f746197cf163585715f80fb3bd085c55a2db4a1d4c6e18dd61c34c9214b6bc2e"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 113,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "6f5bfc086650cb28b48726adebec09a22272a09799833feff7bf97b67302e473"
   }
 ]

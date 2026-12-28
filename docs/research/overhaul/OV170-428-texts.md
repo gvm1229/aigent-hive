@@ -63,3 +63,53 @@ Your other computers already use this knowledge, so it cannot stay only here. To
 이 지식을 다음 동기화 때 클라우드로 보냅니다. 연결된 다른 컴퓨터에서도 보입니다.
 Hive sends this knowledge to the cloud with the next sync. Your other connected computers will see it.
 ```
+
+## P3
+
+첫 질문(`hive.cloud-share-projects-question`):
+
+```text
+프로젝트 지식 {p}개도 클라우드로 보낼까요? 지금은 이 컴퓨터에만 있습니다. 보내면 다른 컴퓨터에서 같은 프로젝트를 열 때 함께 쓸 수 있습니다. 기밀로 표시한 {c}개와 프로젝트 폴더의 이름도 올라갑니다. 먼저 모든 컴퓨터의 Hive를 갱신하세요. 옛 버전은 전역 지식의 동기화도 멈춥니다.
+Send {p} pieces of project knowledge to the cloud too? They are only on this computer now. Your other computers can then use them in the same project. This includes {c} marked confidential and the names of the project folders. Update Hive on every computer first: older versions also stop syncing global knowledge.
+보내기 / 이 컴퓨터에만 두기(나중에 바꿀 수 있음)
+Send them / Keep them only here (you can change this later)
+```
+
+같은 프로젝트 질문(`hive.cloud-same-project-question`):
+
+```text
+다른 컴퓨터에도 이름이 `{name}`인 프로젝트가 있습니다(지식 {n}개). 이 컴퓨터의 `{folder}`와 같은 프로젝트인가요? 같다고 답하면 두 컴퓨터가 지식을 함께 읽고 씁니다. 잘못 답하면 두 프로젝트의 지식이 섞이고, 나눈 뒤 직접 정리해야 합니다.
+Another computer also has a project named `{name}` ({n} pieces of knowledge). Is it the same project as `{folder}` on this computer? If you say yes, both computers read and write the same knowledge. A wrong yes mixes two projects, and you would have to sort them out by hand after separating them.
+같은 프로젝트 / 다른 프로젝트 / 나중에 정하기
+The same project / A different project / Decide later
+```
+
+연결 결과:
+
+```text
+이제 `{folder}`의 지식을 다른 컴퓨터와 함께 씁니다. 받은 지식 {r}개, 보낸 지식 {s}개, 서로 다르게 적힌 주제 {d}개.
+`{folder}` now shares its knowledge with your other computers. Received {r}, sent {s}, {d} topics have different answers.
+```
+
+함께 옮겨진 컴퓨터의 안내(한 번):
+
+```text
+다른 컴퓨터에서 `{name}`을 같은 프로젝트로 이어, 이 컴퓨터의 `{folder}`도 그 지식을 함께 씁니다. 다른 프로젝트라면 `{command}`로 나누세요.
+Another computer linked `{name}` as the same project, so `{folder}` on this computer now shares that knowledge too. If it is a different project, separate it with `{command}`.
+```
+
+다른 답이 많을 때(`hive.cloud-many-answers-question`):
+
+```text
+두 컴퓨터가 서로 다르게 적은 주제가 {d}개 있습니다. 어떻게 할까요? 고르지 않은 쪽도 지난 기록으로 남습니다.
+The two computers have different answers for {d} topics. What should happen? The side you do not choose stays as history.
+모두 클라우드 내용 쓰기 / 모두 이 컴퓨터 내용 쓰기 / 하나씩 고르기
+Use the cloud's for all / Use this computer's for all / Choose one by one
+```
+
+나누기 결과:
+
+```text
+`{folder}`를 나눴습니다. 두 컴퓨터의 지식은 모두 그대로 있고, 앞으로는 서로 보이지 않습니다. 함께 쓰는 동안 다른 컴퓨터에서 온 지식 {r}개가 여기에도 남아 있습니다. 필요 없는 것을 고르면 잊기로 표시합니다.
+`{folder}` is separate now. Both computers keep everything they have, and later changes no longer meet. {r} pieces that came from another computer are still here. Choose the ones you do not need and Hive marks them as forgotten.
+```
