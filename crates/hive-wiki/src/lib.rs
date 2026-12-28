@@ -18,6 +18,7 @@ pub mod graphify;
 pub mod notion;
 pub mod optimize;
 pub mod portable;
+pub mod project_columns;
 pub mod rag;
 pub mod rule_check;
 pub mod rule_gate;

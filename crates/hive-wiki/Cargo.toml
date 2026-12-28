@@ -26,6 +26,8 @@ sha2.workspace = true
 # The running programs prove whether an earlier Hive left its knowledge lock (OV170-378).
 sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 tempfile.workspace = true
+# Project names that look the same must be the same on macOS and Windows (OV170-411).
+unicode-normalization = "=0.1.26"
 zip.workspace = true
 
 [dev-dependencies]

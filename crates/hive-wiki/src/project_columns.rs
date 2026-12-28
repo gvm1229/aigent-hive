@@ -1,0 +1,910 @@
+//! Shared knowledge of one project on several computers (OV170-411): the rules, without files,
+//! network or time.
+//!
+//! Every computer writes only its own column. A statement gets a random tag, an ending stores the
+//! tags it saw, an erasure adds a mark and a row stores the marks its writer knew. Nothing here
+//! compares clocks or numbers a database assigned, so commands without a network, a changed cloud
+//! and answers that never arrived need no rule of their own.
+//!
+//! `docs/architecture/shared-project-knowledge.md` numbers the rules named below. Its model checks
+//! the same rules; the tests here run its orders and its judge against this code.
+
+use crate::rag::{AssertionStatus, ClaimKind, RagVisibility};
+use crate::scan::ScanClaimMetadata;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+use unicode_normalization::UnicodeNormalization;
+
+/// Version of the rows and headings in the cloud.
+pub const COLUMN_SCHEMA_VERSION: u32 = 1;
+/// The reason of an ending that no other fact replaces.
+pub const FORGOTTEN: &str = "forgotten";
+/// The label whose latest value counts when two computers set it without seeing each other.
+const EXPIRES_AT: &str = "expires_at";
+
+/// Makes a new random identifier for each call.
+pub type Random<'a> = &'a mut dyn FnMut() -> String;
+
+fn digest(kind: &str, parts: &[&str]) -> String {
+    let mut material = kind.to_owned();
+    for part in parts {
+        material.push('\0');
+        material.push_str(part);
+    }
+    let digest = hive_core::sha256_digest(material.as_bytes());
+    digest.trim_start_matches("sha256:").to_owned()
+}
+
+/// The number of one statement, the same on every computer: topic and text decide it.
+#[must_use]
+pub fn fact_id(topic: &str, text: &str) -> String {
+    digest("hive-fact-v1", &[topic, text.trim()])
+}
+
+/// The number of a text under any topic; an erasure uses it.
+#[must_use]
+pub fn text_id(text: &str) -> String {
+    digest("hive-text-v1", &[text.trim()])
+}
+
+/// The form of a project name that decides whether two names are the same (rule 3).
+#[must_use]
+pub fn project_name(name: &str) -> String {
+    let composed = name.nfc().flat_map(char::to_lowercase).collect::<String>();
+    let words = composed.split_whitespace().collect::<Vec<_>>();
+    words.join(" ").nfc().collect()
+}
+
+/// What a fact says.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fact {
+    /// Claim key.
+    pub topic: String,
+    /// Normalized fact.
+    pub text: String,
+    /// Claim class.
+    pub kind: ClaimKind,
+    /// Evidence status when it was stated.
+    pub status: AssertionStatus,
+    /// Visibility boundary.
+    pub visibility: RagVisibility,
+    /// Review metadata of a scanned fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<ScanClaimMetadata>,
+}
+
+impl Fact {
+    /// [`fact_id`] of this fact.
+    #[must_use]
+    pub fn id(&self) -> String {
+        fact_id(&self.topic, &self.text)
+    }
+}
+
+/// One computer said a fact.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Statement {
+    /// New for each statement.
+    pub tag: String,
+    /// The fact was here without a command: from before the first connection, or imported.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
+    /// What was said.
+    pub fact: Fact,
+}
+
+/// One value beside the text, such as a date (rule 10).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Label {
+    /// The value; `null` takes it away.
+    pub value: Value,
+    /// New for each change.
+    pub id: String,
+    /// Changes of this value that its writer knew.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub saw: BTreeSet<String>,
+}
+
+/// Everything one computer has to say about one fact.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Row {
+    /// Contract version.
+    pub schema_version: u32,
+    /// How often its writer changed it (rule 2).
+    pub n: u64,
+    /// [`text_id`] of the fact, also when only another computer said it.
+    pub text: String,
+    /// Absent when this computer only ended or labelled what another one said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement: Option<Statement>,
+    /// Tags of the older statements of this computer.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub former: BTreeSet<String>,
+    /// By reason, [`FORGOTTEN`] or the fact that replaces this one: the tags it ended (rule 5).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ended: BTreeMap<String, BTreeSet<String>>,
+    /// Values beside the text by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, Label>,
+    /// Erasure marks of this text its writer knew (rule 20).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub knows: BTreeSet<String>,
+}
+
+impl Row {
+    fn new(text: &str) -> Self {
+        Self {
+            schema_version: COLUMN_SCHEMA_VERSION,
+            n: 0,
+            text: text.to_owned(),
+            statement: None,
+            former: BTreeSet::new(),
+            ended: BTreeMap::new(),
+            labels: BTreeMap::new(),
+            knows: BTreeSet::new(),
+        }
+    }
+
+    fn tag(&self) -> Option<&str> {
+        self.statement.as_ref().map(|said| said.tag.as_str())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.statement.is_none() && self.ended.is_empty() && self.labels.is_empty()
+    }
+
+    fn say(&mut self, statement: Statement) {
+        if let Some(older) = self.statement.replace(statement) {
+            self.former.insert(older.tag);
+        }
+    }
+}
+
+/// The first line of a column. The name alone decides which columns belong together (rule 3).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Heading {
+    /// Contract version.
+    pub schema_version: u32,
+    /// How often it was changed.
+    pub n: u64,
+    /// Project name as the user sees it.
+    pub name: String,
+    /// Name of the computer in the list of computers, such as "Windows computer 1".
+    pub computer: String,
+    /// Digest of the first commit, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
+/// Rule 2: of two copies the one changed more often counts, then the content decides, so every
+/// computer picks the same.
+fn newer<T: Serialize + PartialEq>(left: (u64, &T), right: (u64, &T)) -> bool {
+    if left.0 != right.0 {
+        return left.0 > right.0;
+    }
+    let content = |value: &T| {
+        let bytes = serde_json::to_vec(value).unwrap_or_default();
+        hive_core::sha256_digest(&bytes)
+    };
+    left.1 != right.1 && content(left.1) > content(right.1)
+}
+
+/// Rows of one column by fact.
+pub type Column = BTreeMap<String, Row>;
+
+/// What the computers share: all columns with their headings, and the erasure marks.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shared {
+    /// By column.
+    #[serde(default)]
+    pub headings: BTreeMap<String, Heading>,
+    /// By column, then by fact.
+    #[serde(default)]
+    pub columns: BTreeMap<String, Column>,
+    /// Erasure marks by [`text_id`]. They are only ever added (rule 19).
+    #[serde(default)]
+    pub marks: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Shared {
+    /// Whether the writer of the row knew every erasure of its text (rule 20).
+    fn is_alive(&self, row: &Row) -> bool {
+        self.marks
+            .get(&row.text)
+            .is_none_or(|marks| marks.is_subset(&row.knows))
+    }
+
+    fn row(&self, column: &str, fact: &str) -> Option<&Row> {
+        self.columns.get(column)?.get(fact)
+    }
+
+    /// Take over what `other` has and this side lacks or has in an older form.
+    pub fn merge(&mut self, other: &Self) {
+        let news = other.missing_in(self);
+        self.headings.extend(news.headings);
+        for (column, rows) in news.columns {
+            self.columns.entry(column).or_default().extend(rows);
+        }
+        for (text, marks) in news.marks {
+            self.marks.entry(text).or_default().extend(marks);
+        }
+    }
+
+    /// What `other` lacks or has in an older form. Rows of an erased text never count.
+    #[must_use]
+    pub fn missing_in(&self, other: &Self) -> Self {
+        let mut missing = Self::default();
+        for (column, heading) in &self.headings {
+            let known = other.headings.get(column);
+            if known.is_none_or(|known| newer((heading.n, heading), (known.n, known))) {
+                missing.headings.insert(column.clone(), heading.clone());
+            }
+        }
+        for (column, rows) in &self.columns {
+            let news = rows
+                .iter()
+                .filter(|(_, row)| self.is_alive(row) && other.is_alive(row))
+                .filter(|(fact, row)| {
+                    let known = other.row(column, fact);
+                    known.is_none_or(|known| newer((row.n, *row), (known.n, known)))
+                })
+                .map(|(fact, row)| (fact.clone(), row.clone()))
+                .collect::<Column>();
+            if !news.is_empty() {
+                missing.columns.insert(column.clone(), news);
+            }
+        }
+        for (text, marks) in &self.marks {
+            let known = other.marks.get(text);
+            let news = marks
+                .iter()
+                .filter(|mark| known.is_none_or(|known| !known.contains(*mark)))
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            if !news.is_empty() {
+                missing.marks.insert(text.clone(), news);
+            }
+        }
+        missing
+    }
+
+    /// Remove the rows of erased texts. Returns their columns and facts.
+    pub fn drop_erased(&mut self) -> Vec<(String, String)> {
+        let marks = std::mem::take(&mut self.marks);
+        let mut dropped = Vec::new();
+        for (column, rows) in &mut self.columns {
+            rows.retain(|fact, row| {
+                let alive = marks
+                    .get(&row.text)
+                    .is_none_or(|marks| marks.is_subset(&row.knows));
+                if !alive {
+                    dropped.push((column.clone(), fact.clone()));
+                }
+                alive
+            });
+        }
+        self.columns.retain(|_, rows| !rows.is_empty());
+        self.marks = marks;
+        dropped
+    }
+}
+
+/// One fact of the screen.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Shown {
+    /// What it says.
+    pub fact: Fact,
+    /// Why it is no longer current: [`FORGOTTEN`] or the fact that replaces it.
+    pub ended_by: Option<String>,
+    /// Values beside the text by name.
+    pub labels: BTreeMap<String, Value>,
+    /// It was here before the first connection and another computer has it too, so nobody can tell
+    /// who wrote it.
+    pub unknown_author: bool,
+}
+
+impl Shown {
+    /// Whether the fact counts now.
+    #[must_use]
+    pub const fn is_current(&self) -> bool {
+        self.ended_by.is_none()
+    }
+}
+
+/// Why a command changes nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Refusal {
+    /// The copy of the columns is gone; connect once first (rule 17).
+    NoCopy,
+    /// Another computer may have the fact already, so it cannot become private (rule 14).
+    AlreadyShared,
+    /// The fact is not on the screen of this project (rule 12).
+    NotHere,
+}
+
+impl Display for Refusal {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::NoCopy => "the copy of the shared project knowledge is gone; connect once first",
+            Self::AlreadyShared => "another computer may already have this knowledge",
+            Self::NotHere => "this knowledge is not in this project now",
+        })
+    }
+}
+
+impl Error for Refusal {}
+
+/// One computer's copy of everything about one project folder.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Columns {
+    /// All columns this computer received, and its own.
+    pub shared: Shared,
+    /// The column this computer writes.
+    own: String,
+    /// Its earlier columns (rule 17).
+    #[serde(default)]
+    earlier: BTreeSet<String>,
+    /// The column that never leaves this computer (rule 13).
+    #[serde(default)]
+    private: Column,
+    /// Facts of the own column that the cloud has not confirmed.
+    #[serde(default)]
+    unsent: BTreeSet<String>,
+    /// The copy of the columns is gone: only unsent rows, marks and the private column are left.
+    #[serde(default)]
+    lost: bool,
+}
+
+impl Columns {
+    /// Start a column for a project folder.
+    #[must_use]
+    pub fn new(heading: Heading, random: Random<'_>) -> Self {
+        let own = random();
+        let mut shared = Shared::default();
+        shared.headings.insert(own.clone(), heading);
+        Self {
+            shared,
+            own,
+            earlier: BTreeSet::new(),
+            private: Column::new(),
+            unsent: BTreeSet::new(),
+            lost: false,
+        }
+    }
+
+    /// The column this computer writes.
+    #[must_use]
+    pub fn own(&self) -> &str {
+        &self.own
+    }
+
+    /// The earlier columns of this computer.
+    #[must_use]
+    pub const fn earlier(&self) -> &BTreeSet<String> {
+        &self.earlier
+    }
+
+    /// Whether the copy of the columns is gone.
+    #[must_use]
+    pub const fn is_lost(&self) -> bool {
+        self.lost
+    }
+
+    /// Whether the cloud has not confirmed something of the own column.
+    #[must_use]
+    pub fn has_unsent(&self) -> bool {
+        !self.unsent.is_empty()
+    }
+
+    /// Whether the fact was stated here only for this computer.
+    #[must_use]
+    pub fn is_private(&self, fact: &str) -> bool {
+        self.private
+            .get(fact)
+            .is_some_and(|row| row.statement.is_some())
+    }
+
+    /// Whether any column that leaves this computer has a row of the fact.
+    #[must_use]
+    pub fn is_shared(&self, fact: &str) -> bool {
+        self.shared
+            .columns
+            .values()
+            .any(|rows| rows.contains_key(fact))
+    }
+
+    /// The name of the project of this folder.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.shared
+            .headings
+            .get(&self.own)
+            .map_or("", |heading| heading.name.as_str())
+    }
+
+    /// The columns of this project and their rows, the private one last.
+    fn rows(&self) -> impl Iterator<Item = (&str, &str, &Row)> {
+        let name = project_name(self.name());
+        self.shared
+            .columns
+            .iter()
+            .filter(move |(column, _)| {
+                let heading = self.shared.headings.get(*column);
+                heading.is_some_and(|heading| project_name(&heading.name) == name)
+            })
+            .flat_map(|(column, rows)| {
+                rows.iter()
+                    .map(move |(fact, row)| (column.as_str(), fact.as_str(), row))
+            })
+            .chain(
+                self.private
+                    .iter()
+                    .map(|(fact, row)| ("", fact.as_str(), row)),
+            )
+            .filter(|(_, _, row)| self.shared.is_alive(row))
+    }
+
+    /// The screen: every fact of this project, computed from all columns (rules 6 to 10).
+    #[must_use]
+    pub fn view(&self) -> BTreeMap<String, Shown> {
+        let mut by_fact = BTreeMap::<&str, Vec<(&str, &Row)>>::new();
+        for (column, fact, row) in self.rows() {
+            by_fact.entry(fact).or_default().push((column, row));
+        }
+        by_fact.retain(|_, rows| rows.iter().any(|(_, row)| row.statement.is_some()));
+        let mut reasons = BTreeMap::<&str, BTreeSet<&str>>::new();
+        let mut covered = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for (fact, rows) in &by_fact {
+            let valid = rows
+                .iter()
+                .flat_map(|(_, row)| &row.ended)
+                .filter(|(by, _)| {
+                    let by = by.as_str();
+                    by == FORGOTTEN || (by != *fact && by_fact.contains_key(by))
+                })
+                .collect::<Vec<_>>();
+            let tags = valid
+                .iter()
+                .flat_map(|(_, tags)| tags.iter())
+                .chain(rows.iter().flat_map(|(_, row)| &row.former))
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>();
+            let open = rows
+                .iter()
+                .filter_map(|(_, row)| row.statement.as_ref())
+                .any(|said| !said.before && !tags.contains(said.tag.as_str()));
+            if !valid.is_empty() && !open {
+                let by = valid.iter().map(|(by, _)| by.as_str()).collect();
+                reasons.insert(fact, by);
+            }
+            covered.insert(fact, tags);
+        }
+        let ended = follow(reasons);
+        by_fact
+            .iter()
+            .filter_map(|(fact, rows)| {
+                let ended_by = ended.get(fact).map(|by| (*by).to_owned());
+                let shown = shown(rows, &covered[fact], ended_by)?;
+                Some(((*fact).to_owned(), shown))
+            })
+            .collect()
+    }
+
+    fn tags(&self, fact: &str) -> BTreeSet<String> {
+        self.rows()
+            .filter(|(_, other, _)| *other == fact)
+            .filter_map(|(_, _, row)| row.tag().map(str::to_owned))
+            .collect()
+    }
+
+    /// The row a command changes, with the marks known now.
+    fn write(&mut self, fact: &str, text: &str, private: bool) -> &mut Row {
+        let knows = self.shared.marks.get(text).cloned().unwrap_or_default();
+        let column = if private {
+            &mut self.private
+        } else {
+            self.unsent.insert(fact.to_owned());
+            self.shared.columns.entry(self.own.clone()).or_default()
+        };
+        let row = column
+            .entry(fact.to_owned())
+            .or_insert_with(|| Row::new(text));
+        row.n += 1;
+        row.knows = knows;
+        row
+    }
+
+    const fn ready(&self) -> Result<(), Refusal> {
+        if self.lost {
+            Err(Refusal::NoCopy)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Say a fact (rule 4). A fact that is private already stays private.
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal when the copy is gone, or when a shared fact should become private.
+    pub fn say(&mut self, fact: &Fact, private: bool, random: Random<'_>) -> Result<(), Refusal> {
+        self.ready()?;
+        let id = fact.id();
+        if private && !self.is_private(&id) && self.is_shared(&id) {
+            return Err(Refusal::AlreadyShared);
+        }
+        let private = private || self.is_private(&id);
+        self.state(fact, &id, private, false, random);
+        Ok(())
+    }
+
+    fn state(&mut self, fact: &Fact, id: &str, private: bool, before: bool, random: Random<'_>) {
+        let tag = random();
+        let fact = fact.clone();
+        let text = text_id(&fact.text);
+        self.write(id, &text, private)
+            .say(Statement { tag, before, fact });
+    }
+
+    /// End a fact, because it is forgotten or because `by` replaces it (rule 5).
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal when the copy is gone or a fact is not on the screen.
+    pub fn end(&mut self, fact: &str, by: Option<&str>) -> Result<(), Refusal> {
+        self.ready()?;
+        let text = self.text_of(fact).ok_or(Refusal::NotHere)?;
+        if by.is_some_and(|by| self.text_of(by).is_none()) {
+            return Err(Refusal::NotHere);
+        }
+        let private = self.is_private(fact) || by.is_some_and(|by| self.is_private(by));
+        let seen = self.tags(fact);
+        let row = self.write(fact, &text, private);
+        let reason = by.unwrap_or(FORGOTTEN).to_owned();
+        row.ended.entry(reason).or_default().extend(seen);
+        Ok(())
+    }
+
+    fn text_of(&self, fact: &str) -> Option<String> {
+        self.rows()
+            .find(|(_, other, row)| *other == fact && row.statement.is_some())
+            .map(|(_, _, row)| row.text.clone())
+    }
+
+    /// Set one value beside the text (rule 10).
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal when the copy is gone or the fact is not on the screen.
+    pub fn label(
+        &mut self,
+        fact: &str,
+        name: &str,
+        value: Value,
+        random: Random<'_>,
+    ) -> Result<(), Refusal> {
+        self.ready()?;
+        let text = self.text_of(fact).ok_or(Refusal::NotHere)?;
+        let mut saw = self
+            .rows()
+            .filter(|(_, other, _)| *other == fact)
+            .filter_map(|(_, _, row)| row.labels.get(name))
+            .map(|label| label.id.clone())
+            .collect::<BTreeSet<_>>();
+        let private = self.is_private(fact);
+        let id = random();
+        let row = self.write(fact, &text, private);
+        if let Some(older) = row.labels.remove(name) {
+            saw.extend(older.saw);
+        }
+        row.labels.insert(name.to_owned(), Label { value, id, saw });
+        Ok(())
+    }
+
+    /// Allow a private fact to leave (rule 15). It takes along what it ended, but no other private
+    /// fact and no reason that is still private.
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal when the copy is gone or the fact is not private.
+    pub fn release(&mut self, fact: &str) -> Result<(), Refusal> {
+        self.ready()?;
+        if !self.is_private(fact) {
+            return Err(Refusal::NotHere);
+        }
+        for (other, mut row) in std::mem::take(&mut self.private) {
+            let itself = other == fact;
+            let mut goes = BTreeMap::new();
+            if itself || row.statement.is_none() {
+                for (by, tags) in std::mem::take(&mut row.ended) {
+                    let leaves = by == fact || (itself && (by == FORGOTTEN || self.is_shared(&by)));
+                    let side = if leaves { &mut goes } else { &mut row.ended };
+                    side.insert(by, tags);
+                }
+            }
+            if itself || !goes.is_empty() {
+                let column = self.shared.columns.entry(self.own.clone()).or_default();
+                let public = column
+                    .entry(other.clone())
+                    .or_insert_with(|| Row::new(&row.text));
+                public.n += 1;
+                public.knows.extend(row.knows.iter().cloned());
+                for (by, tags) in goes {
+                    public.ended.entry(by).or_default().extend(tags);
+                }
+                if itself {
+                    public.former.append(&mut row.former);
+                    if let Some(statement) = row.statement.take() {
+                        public.say(statement);
+                    }
+                    public.labels.append(&mut row.labels);
+                }
+                self.unsent.insert(other.clone());
+            }
+            if !row.is_empty() {
+                self.private.insert(other, row);
+            }
+        }
+        Ok(())
+    }
+
+    /// Take over facts that are current here without a command: the first connection, an import, or
+    /// what is left after the copy was lost (rule 16).
+    pub fn join(&mut self, here: &[Fact], random: Random<'_>) {
+        for fact in here {
+            let id = fact.id();
+            let erased = self.shared.marks.contains_key(&text_id(&fact.text));
+            let mine = self.shared.row(&self.own, &id);
+            let said = mine.is_some_and(|row| row.statement.is_some());
+            if !erased && !said && !self.is_private(&id) {
+                self.state(fact, &id, false, true, random);
+            }
+        }
+    }
+
+    /// Keep a fact private that was private before the first connection, even when another
+    /// computer shares the same words.
+    pub fn keep_private(&mut self, fact: &Fact, random: Random<'_>) {
+        let id = fact.id();
+        if !self.is_private(&id) {
+            self.state(fact, &id, true, false, random);
+        }
+    }
+
+    /// Take over what the cloud has. `here` are the facts that are current in the files now; they
+    /// matter only when this computer goes on in a new column (rule 17).
+    ///
+    /// Returns whether it does.
+    pub fn receive(&mut self, cloud: &Shared, here: &[Fact], random: Random<'_>) -> bool {
+        self.shared.marks_from(cloud);
+        self.drop_erased();
+        let ahead = cloud.columns.get(&self.own).is_some_and(|rows| {
+            rows.iter().any(|(fact, row)| {
+                self.shared.is_alive(row)
+                    && self
+                        .shared
+                        .row(&self.own, fact)
+                        .is_none_or(|known| row.n > known.n)
+            })
+        });
+        let moves = self.lost || ahead;
+        if moves {
+            self.take_new_column(random);
+        }
+        self.lost = false;
+        self.shared.merge(cloud);
+        self.drop_erased();
+        if moves {
+            let unknown = here
+                .iter()
+                .filter(|fact| !self.is_shared(&fact.id()))
+                .cloned()
+                .collect::<Vec<_>>();
+            self.join(&unknown, random);
+        }
+        moves
+    }
+
+    /// Go on in a new column. What was not sent goes along with its tags.
+    fn take_new_column(&mut self, random: Random<'_>) {
+        let older = std::mem::replace(&mut self.own, random());
+        if let Some(heading) = self.shared.headings.get(&older).cloned() {
+            let heading = Heading { n: 1, ..heading };
+            self.shared.headings.insert(self.own.clone(), heading);
+        }
+        let mut moved = Column::new();
+        if let Some(rows) = self.shared.columns.get_mut(&older) {
+            for fact in &self.unsent {
+                if let Some(row) = rows.remove(fact) {
+                    moved.insert(fact.clone(), Row { n: 1, ..row });
+                }
+            }
+        }
+        if !moved.is_empty() {
+            self.shared.columns.insert(self.own.clone(), moved);
+        }
+        self.earlier.insert(older);
+    }
+
+    /// What the cloud lacks. Any computer sends any row it has in a newer form (rule 2); the
+    /// private column is never part of it.
+    #[must_use]
+    pub fn to_send(&self, cloud: &Shared) -> Shared {
+        if self.lost {
+            return Shared::default();
+        }
+        self.shared.missing_in(cloud)
+    }
+
+    /// The cloud confirmed everything [`Self::to_send`] returned.
+    pub fn sent(&mut self) {
+        self.unsent.clear();
+    }
+
+    /// Forget the received columns, as when their file is gone.
+    pub fn lose_copy(&mut self) {
+        let unsent = std::mem::take(&mut self.shared.columns)
+            .remove(&self.own)
+            .into_iter()
+            .flatten()
+            .filter(|(fact, _)| self.unsent.contains(fact))
+            .collect::<Column>();
+        if !unsent.is_empty() {
+            self.shared.columns.insert(self.own.clone(), unsent);
+        }
+        let Self {
+            shared,
+            own,
+            earlier,
+            ..
+        } = self;
+        shared
+            .headings
+            .retain(|column, _| column == own || earlier.contains(column));
+        self.lost = true;
+    }
+
+    /// Add an erasure mark the cloud accepted (rule 19) and drop what it covers.
+    pub fn erased(&mut self, text: &str, mark: String) {
+        let marks = self.shared.marks.entry(text.to_owned()).or_default();
+        marks.insert(mark);
+        self.drop_erased();
+    }
+
+    /// Delete a private text that no column has. Nothing about it may leave this computer. What
+    /// this computer ended about the same words under another topic stays; it holds no text.
+    pub fn erase_private(&mut self, text: &str) {
+        self.private.retain(|_, row| {
+            if row.text == text {
+                row.statement = None;
+                row.labels.clear();
+            }
+            !row.is_empty()
+        });
+    }
+
+    fn drop_erased(&mut self) {
+        for (column, fact) in self.shared.drop_erased() {
+            if column == self.own {
+                self.unsent.remove(&fact);
+            }
+        }
+        let Self {
+            shared, private, ..
+        } = self;
+        private.retain(|_, row| shared.is_alive(row));
+    }
+
+    /// Give the own column, and the chosen earlier ones, another project name (rule 23).
+    pub fn rename(&mut self, name: &str, also: &BTreeSet<String>) {
+        let own = std::iter::once(&self.own);
+        for column in own.chain(also.intersection(&self.earlier)) {
+            if let Some(heading) = self.shared.headings.get_mut(column) {
+                heading.n += 1;
+                name.clone_into(&mut heading.name);
+            }
+        }
+    }
+}
+
+impl Shared {
+    fn marks_from(&mut self, other: &Self) {
+        for (text, marks) in &other.marks {
+            let known = self.marks.entry(text.clone()).or_default();
+            known.extend(marks.iter().cloned());
+        }
+    }
+}
+
+/// Rule 9: follow every reason until it reaches a current or a forgotten fact. Facts that lead
+/// nowhere form rings; the smallest fact of a ring stays current. Returns the reason to show.
+fn follow<'a>(mut ended: BTreeMap<&'a str, BTreeSet<&'a str>>) -> BTreeMap<&'a str, &'a str> {
+    let mut settled = BTreeMap::<&str, &str>::new();
+    loop {
+        let found = ended
+            .iter()
+            .filter(|(fact, _)| !settled.contains_key(*fact))
+            .filter_map(|(fact, reasons)| {
+                let holds = |by: &&&str| {
+                    **by == FORGOTTEN || settled.contains_key(**by) || !ended.contains_key(**by)
+                };
+                Some((*fact, *reasons.iter().find(holds)?))
+            })
+            .collect::<Vec<_>>();
+        if !found.is_empty() {
+            settled.extend(found);
+            continue;
+        }
+        let open = |fact: &str| ended.contains_key(fact) && !settled.contains_key(fact);
+        let in_ring = |start: &str| {
+            let mut seen = BTreeSet::new();
+            let mut next = ended[start].iter().copied().collect::<Vec<_>>();
+            while let Some(fact) = next.pop() {
+                if open(fact) && seen.insert(fact) {
+                    next.extend(&ended[fact]);
+                }
+            }
+            seen.contains(start)
+        };
+        let Some(kept) = ended
+            .keys()
+            .copied()
+            .find(|fact| open(fact) && in_ring(fact))
+        else {
+            return settled;
+        };
+        ended.remove(kept);
+    }
+}
+
+fn shown(
+    rows: &[(&str, &Row)],
+    covered: &BTreeSet<&str>,
+    ended_by: Option<String>,
+) -> Option<Shown> {
+    let said = rows
+        .iter()
+        .filter_map(|(_, row)| row.statement.as_ref())
+        .collect::<Vec<_>>();
+    let latest = said
+        .iter()
+        .max_by_key(|said| (!covered.contains(said.tag.as_str()), &said.tag))?;
+    let mut names = BTreeMap::<&str, Vec<&Label>>::new();
+    for (name, label) in rows.iter().flat_map(|(_, row)| &row.labels) {
+        names.entry(name).or_default().push(label);
+    }
+    let labels = names
+        .into_iter()
+        .filter_map(|(name, labels)| {
+            let unseen = labels
+                .iter()
+                .filter(|label| !labels.iter().any(|other| other.saw.contains(&label.id)));
+            let label = unseen.max_by_key(|label| {
+                // No date is later than every date; ISO dates compare as text.
+                let date = (name == EXPIRES_AT)
+                    .then(|| (label.value.is_null(), label.value.as_str().unwrap_or("")));
+                (date, &label.id)
+            })?;
+            Some((name.to_owned(), label.value.clone()))
+        })
+        .collect();
+    Some(Shown {
+        fact: latest.fact.clone(),
+        ended_by,
+        labels,
+        unknown_author: said.len() > 1 && said.iter().any(|said| said.before),
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -813,6 +813,7 @@ dependencies = [
  "sha2",
  "sysinfo",
  "tempfile",
+ "unicode-normalization",
  "yaml_serde",
  "zip",
 ]

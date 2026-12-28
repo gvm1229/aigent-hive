@@ -1,0 +1,637 @@
+use super::*;
+
+mod random_orders;
+
+fn fact(topic: &str, text: &str) -> Fact {
+    Fact {
+        topic: topic.to_owned(),
+        text: text.to_owned(),
+        kind: ClaimKind::Decision,
+        status: AssertionStatus::UserStated,
+        visibility: RagVisibility::ProjectPrivate,
+        scan: None,
+    }
+}
+
+fn x() -> Fact {
+    fact("a", "x")
+}
+
+/// Computers that share clouds. Files are what the screen showed last.
+struct Desk {
+    clouds: Vec<Shared>,
+    pcs: Vec<(Columns, usize)>,
+    tags: u64,
+}
+
+fn random(tags: &mut u64) -> String {
+    *tags += 1;
+    format!("{:04x}", tags.wrapping_mul(40_503) & 0xffff)
+}
+
+impl Desk {
+    /// Computers whose folder is named `app`, connected to one cloud.
+    fn new(count: usize) -> Self {
+        let mut desk = Self {
+            clouds: vec![Shared::default()],
+            pcs: Vec::new(),
+            tags: 0,
+        };
+        for _ in 0..count {
+            desk.connect(0, &[]);
+        }
+        desk
+    }
+
+    /// One more computer with these facts in its files. Returns its number.
+    fn connect(&mut self, cloud: usize, files: &[Fact]) -> usize {
+        let heading = Heading {
+            schema_version: COLUMN_SCHEMA_VERSION,
+            n: 1,
+            name: "app".to_owned(),
+            computer: "computer".to_owned(),
+            repository: None,
+        };
+        let columns = Columns::new(heading, &mut || random(&mut self.tags));
+        self.pcs.push((columns, cloud));
+        let pc = self.pcs.len() - 1;
+        self.sync(pc);
+        let Self { pcs, tags, .. } = self;
+        pcs[pc].0.join(files, &mut || random(tags));
+        self.sync(pc);
+        pc
+    }
+
+    fn receive(&mut self, pc: usize) -> bool {
+        let files = self.current(pc);
+        let Self { clouds, pcs, tags } = self;
+        let (columns, cloud) = &mut pcs[pc];
+        columns.receive(&clouds[*cloud], &files, &mut || random(tags))
+    }
+
+    fn send(&mut self, pc: usize) {
+        let (columns, cloud) = &self.pcs[pc];
+        let cloud = &mut self.clouds[*cloud];
+        let send = columns.to_send(cloud);
+        cloud.merge(&send);
+        cloud.drop_erased();
+    }
+
+    fn sync(&mut self, pc: usize) {
+        self.receive(pc);
+        self.send(pc);
+        self.pcs[pc].0.sent();
+    }
+
+    fn sync_all(&mut self) {
+        for _ in 0..3 {
+            for pc in 0..self.pcs.len() {
+                self.sync(pc);
+            }
+        }
+    }
+
+    fn say(&mut self, pc: usize, said: &Fact) -> Result<(), Refusal> {
+        let Self { pcs, tags, .. } = self;
+        pcs[pc].0.say(said, false, &mut || random(tags))
+    }
+
+    fn say_private(&mut self, pc: usize, said: &Fact) -> Result<(), Refusal> {
+        let Self { pcs, tags, .. } = self;
+        pcs[pc].0.say(said, true, &mut || random(tags))
+    }
+
+    fn forget(&mut self, pc: usize, ended: &Fact) -> Result<(), Refusal> {
+        self.pcs[pc].0.end(&ended.id(), None)
+    }
+
+    fn replace(&mut self, pc: usize, old: &Fact, new: &Fact) {
+        self.say(pc, new).unwrap();
+        self.pcs[pc].0.end(&old.id(), Some(&new.id())).unwrap();
+    }
+
+    fn label(&mut self, pc: usize, of: &Fact, name: &str, value: Value) {
+        let Self { pcs, tags, .. } = self;
+        let columns = &mut pcs[pc].0;
+        columns
+            .label(&of.id(), name, value, &mut || random(tags))
+            .unwrap();
+    }
+
+    /// Erase a shared text. The command connects first and again at its end.
+    fn erase(&mut self, pc: usize, text: &str) {
+        self.sync(pc);
+        let mark = random(&mut self.tags);
+        let (columns, cloud) = &mut self.pcs[pc];
+        let marks = &mut self.clouds[*cloud].marks;
+        marks.entry(text_id(text)).or_default().insert(mark.clone());
+        columns.erased(&text_id(text), mark);
+        self.sync(pc);
+    }
+
+    fn rename(&mut self, pc: usize, name: &str) {
+        self.sync(pc);
+        let columns = &mut self.pcs[pc].0;
+        let earlier = columns.earlier.clone();
+        columns.rename(name, &earlier);
+        self.sync(pc);
+    }
+
+    fn current(&self, pc: usize) -> Vec<Fact> {
+        let view = self.pcs[pc].0.view().into_values();
+        view.filter(Shown::is_current)
+            .map(|shown| shown.fact)
+            .collect()
+    }
+
+    /// The texts on the screen, in order.
+    fn screen(&self, pc: usize) -> Vec<String> {
+        let mut texts = self.current(pc);
+        texts.sort_by(|left, right| left.text.cmp(&right.text));
+        texts.into_iter().map(|fact| fact.text).collect()
+    }
+
+    fn assert_screens(&self, expected: &[&[&str]]) {
+        for (pc, expected) in expected.iter().enumerate() {
+            assert_eq!(self.screen(pc), *expected, "computer {pc}");
+        }
+    }
+
+    fn rows_in_cloud(&self, cloud: usize) -> usize {
+        self.clouds[cloud].columns.values().map(Column::len).sum()
+    }
+}
+
+#[test]
+fn an_ending_covers_only_what_it_saw() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.forget(1, &x()).unwrap();
+    desk.say(0, &x()).unwrap();
+    desk.sync(0);
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+}
+
+#[test]
+fn a_private_answer_hides_only_what_it_saw() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    let own = fact("a", "own");
+    desk.say_private(1, &own).unwrap();
+    desk.pcs[1].0.end(&x().id(), Some(&own.id())).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["own"]]);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["own", "x"]]);
+}
+
+#[test]
+fn a_replacement_of_a_replacement_leaves_only_the_last() {
+    let mut desk = Desk::new(2);
+    let days = ["friday", "monday", "tuesday"].map(|day| fact("day", day));
+    desk.say(0, &days[0]).unwrap();
+    desk.replace(0, &days[0], &days[1]);
+    desk.replace(0, &days[1], &days[2]);
+    desk.sync_all();
+    desk.assert_screens(&[&["tuesday"], &["tuesday"]]);
+}
+
+#[test]
+fn opposite_tidying_keeps_one_for_everybody() {
+    let mut desk = Desk::new(2);
+    let y = fact("a", "y");
+    desk.say(0, &x()).unwrap();
+    desk.say(0, &y).unwrap();
+    desk.sync_all();
+    desk.pcs[0].0.end(&x().id(), Some(&y.id())).unwrap();
+    desk.pcs[1].0.end(&y.id(), Some(&x().id())).unwrap();
+    desk.sync_all();
+    desk.connect(0, &[]);
+    assert_eq!(desk.screen(0).len(), 1);
+    assert_eq!(desk.screen(0), desk.screen(1));
+    assert_eq!(desk.screen(0), desk.screen(2));
+}
+
+#[test]
+fn the_same_words_are_one_fact_with_two_authors() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    assert_eq!(desk.rows_in_cloud(0), 1, "received knowledge goes up again");
+    desk.say(1, &x()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+    assert_eq!(desk.rows_in_cloud(0), 2);
+    desk.rename(0, "other");
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+}
+
+#[test]
+fn a_value_changed_later_wins_and_dates_set_apart_keep_the_later() {
+    let mut desk = Desk::new(3);
+    let date = |desk: &Desk, pc: usize| {
+        let view = desk.pcs[pc].0.view();
+        view[&x().id()].labels[EXPIRES_AT].clone()
+    };
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.label(1, &x(), EXPIRES_AT, "2027-01-30".into());
+    desk.sync_all();
+    desk.label(0, &x(), EXPIRES_AT, "2027-01-20".into());
+    desk.sync_all();
+    assert_eq!(date(&desk, 1), "2027-01-20", "it saw the older date");
+    desk.label(1, &x(), EXPIRES_AT, "2027-01-05".into());
+    desk.label(2, &x(), EXPIRES_AT, "2027-01-07".into());
+    desk.sync_all();
+    assert_eq!(date(&desk, 0), "2027-01-07");
+    desk.label(0, &x(), EXPIRES_AT, "2027-02-01".into());
+    desk.label(2, &x(), EXPIRES_AT, Value::Null);
+    desk.sync_all();
+    assert!(
+        (0..3).all(|pc| date(&desk, pc).is_null()),
+        "no date is the latest"
+    );
+}
+
+#[test]
+fn a_later_computer_sees_everything_and_brings_what_is_current() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    desk.sync(0);
+    let old = desk.connect(0, &[x(), fact("a", "old")]);
+    desk.sync_all();
+    desk.assert_screens(&[&["old", "x"], &["old", "x"]]);
+    let view = desk.pcs[old].0.view();
+    assert!(view[&x().id()].unknown_author, "both had it before");
+    assert!(!view[&fact("a", "old").id()].unknown_author);
+}
+
+#[test]
+fn files_of_an_old_backup_undo_neither_a_forgetting_nor_an_erasure() {
+    let mut desk = Desk::new(2);
+    let y = fact("a", "y");
+    desk.say(0, &x()).unwrap();
+    desk.say(0, &y).unwrap();
+    desk.sync_all();
+    desk.forget(1, &x()).unwrap();
+    desk.sync(1);
+    desk.erase(1, "y");
+    desk.connect(0, &[x(), y.clone()]);
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[], &[]]);
+    let cloud = &desk.clouds[0].columns;
+    assert!(!cloud.values().any(|rows| rows.contains_key(&y.id())));
+    desk.say(1, &y).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["y"], &["y"], &["y"]]);
+}
+
+#[test]
+fn an_import_does_not_undo_the_own_forgetting() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.forget(0, &x()).unwrap();
+    desk.pcs[0]
+        .0
+        .join(&[x()], &mut || unreachable!("nothing new"));
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[]]);
+}
+
+#[test]
+fn another_project_keeps_the_same_sentence_after_the_two_are_taken_apart() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    desk.forget(0, &x()).unwrap();
+    desk.sync(0);
+    let diary = desk.connect(0, &[x()]);
+    desk.sync_all();
+    desk.rename(diary, "diary");
+    desk.sync_all();
+    desk.assert_screens(&[&[], &["x"]]);
+}
+
+#[test]
+fn taking_two_projects_apart_returns_what_the_other_ended() {
+    let mut desk = Desk::new(2);
+    let (shop, diary) = (fact("a", "shop"), fact("a", "diary"));
+    desk.say(0, &shop).unwrap();
+    desk.sync_all();
+    desk.replace(1, &shop, &diary);
+    desk.sync_all();
+    desk.assert_screens(&[&["diary"], &["diary"]]);
+    desk.rename(1, "diary");
+    desk.sync_all();
+    desk.assert_screens(&[&["shop"], &["diary"]]);
+}
+
+#[test]
+fn both_computers_take_the_same_new_name() {
+    let mut desk = Desk::new(2);
+    let (friday, monday) = (fact("day", "friday"), fact("day", "monday"));
+    desk.say(0, &friday).unwrap();
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.replace(1, &friday, &monday);
+    desk.forget(1, &x()).unwrap();
+    desk.sync_all();
+    desk.rename(1, "Shop");
+    desk.rename(0, "  shop ");
+    desk.sync_all();
+    desk.assert_screens(&[&["monday"], &["monday"]]);
+}
+
+#[test]
+fn private_knowledge_never_leaves() {
+    let mut desk = Desk::new(2);
+    let own = fact("a", "own");
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.say_private(1, &own).unwrap();
+    desk.pcs[1].0.end(&x().id(), Some(&own.id())).unwrap();
+    desk.label(1, &own, "subject", "secret".into());
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["own"]]);
+    let sent = serde_json::to_string(&desk.clouds).unwrap();
+    for trace in [own.id(), text_id("own"), "own".into(), "secret".into()] {
+        assert!(!sent.contains(&format!("\"{trace}\"")), "{trace}");
+    }
+    desk.pcs[1].0.erase_private(&text_id("own"));
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+    assert!(desk.clouds[0].marks.is_empty());
+}
+
+#[test]
+fn deleting_a_private_text_keeps_what_was_ended_about_the_same_words() {
+    let mut desk = Desk::new(1);
+    let (own, same) = (fact("a", "own"), fact("b", "x"));
+    desk.say(0, &x()).unwrap();
+    desk.say_private(0, &own).unwrap();
+    desk.pcs[0].0.end(&x().id(), Some(&own.id())).unwrap();
+    desk.say_private(0, &same).unwrap();
+    desk.pcs[0].0.erase_private(&text_id("x"));
+    desk.assert_screens(&[&["own"]]);
+}
+
+#[test]
+fn releasing_takes_along_what_it_ended_and_nothing_else() {
+    let mut desk = Desk::new(2);
+    let (one, two) = (fact("a", "one"), fact("a", "two"));
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.say_private(1, &one).unwrap();
+    desk.say_private(1, &two).unwrap();
+    desk.pcs[1].0.end(&one.id(), Some(&two.id())).unwrap();
+    desk.pcs[1].0.end(&x().id(), Some(&two.id())).unwrap();
+    desk.pcs[1].0.release(&two.id()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["two"], &["two"]]);
+    assert!(!serde_json::to_string(&desk.clouds)
+        .unwrap()
+        .contains(&one.id()));
+    assert_eq!(desk.pcs[1].0.release(&two.id()), Err(Refusal::NotHere));
+}
+
+#[test]
+fn shared_knowledge_cannot_become_private_even_without_an_answer() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    assert_eq!(desk.say_private(0, &x()), Err(Refusal::AlreadyShared));
+    desk.receive(0);
+    desk.send(0);
+    assert!(desk.pcs[0].0.has_unsent(), "the answer was lost");
+    assert_eq!(desk.say_private(0, &x()), Err(Refusal::AlreadyShared));
+    desk.sync_all();
+    assert_eq!(desk.say_private(1, &x()), Err(Refusal::AlreadyShared));
+    desk.assert_screens(&[&["x"], &["x"]]);
+}
+
+#[test]
+fn an_erasure_reaches_every_copy_of_the_text() {
+    let mut desk = Desk::new(3);
+    desk.say(0, &x()).unwrap();
+    desk.say(0, &fact("b", "x")).unwrap();
+    let Desk { pcs, tags, .. } = &mut desk;
+    pcs[2].0.keep_private(&x(), &mut || random(tags));
+    desk.sync(0);
+    desk.sync(1);
+    desk.erase(1, "x");
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[], &[]]);
+    assert_eq!(desk.rows_in_cloud(0), 0);
+    for (columns, _) in &desk.pcs {
+        assert!(!serde_json::to_string(columns).unwrap().contains("\"x\""));
+    }
+}
+
+#[test]
+fn two_erasures_leave_two_marks() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.erase(0, "x");
+    desk.say(0, &x()).unwrap();
+    desk.sync(0);
+    let phone = desk.clouds.len();
+    desk.clouds.push(Shared::default());
+    let other = desk.connect(phone, &[]);
+    desk.say(other, &x()).unwrap();
+    desk.erase(other, "x");
+    desk.say(other, &x()).unwrap();
+    desk.sync(other);
+    desk.pcs.iter_mut().for_each(|pc| pc.1 = phone);
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[], &[]]);
+    assert_eq!(desk.clouds[phone].marks[&text_id("x")].len(), 2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"], &["x"]]);
+}
+
+#[test]
+fn an_erased_text_does_not_come_back_through_another_cloud() {
+    for order in [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 1, 0]] {
+        let mut desk = Desk::new(3);
+        desk.say(1, &x()).unwrap();
+        desk.sync_all();
+        // Only the first computer knows; the others were off.
+        desk.erase(0, "x");
+        desk.clouds.push(Shared::default());
+        for pc in order {
+            desk.pcs[pc].1 = 1;
+            desk.sync(pc);
+        }
+        desk.sync_all();
+        desk.assert_screens(&[&[], &[], &[]]);
+        assert_eq!(desk.rows_in_cloud(1), 0, "{order:?}");
+    }
+}
+
+#[test]
+fn another_cloud_keeps_every_column_and_the_newer_row() {
+    let mut desk = Desk::new(2);
+    let z = fact("a", "z");
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.forget(1, &x()).unwrap();
+    desk.say(1, &z).unwrap();
+    desk.sync(1);
+    // The first computer has an older copy of the second column.
+    desk.clouds.push(Shared::default());
+    desk.pcs[0].1 = 1;
+    desk.sync(0);
+    desk.assert_screens(&[&["x"]]);
+    desk.pcs[1].1 = 1;
+    desk.sync_all();
+    desk.assert_screens(&[&["z"], &["z"]]);
+}
+
+#[test]
+fn headings_changed_twice_at_once_agree() {
+    let mut desk = Desk::new(2);
+    let column = desk.pcs[0].0.own.clone();
+    desk.sync_all();
+    for (pc, name) in ["shop", "store"].into_iter().enumerate() {
+        let heading = desk.pcs[pc].0.shared.headings.get_mut(&column).unwrap();
+        heading.n += 1;
+        name.clone_into(&mut heading.name);
+    }
+    desk.sync_all();
+    let name = |pc: usize| desk.pcs[pc].0.shared.headings[&column].name.clone();
+    assert_eq!(name(0), name(1));
+}
+
+#[test]
+fn without_a_copy_nothing_is_written() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.forget(0, &x()).unwrap();
+    desk.sync_all();
+    let kept = desk.pcs[0].0.own.clone();
+    desk.pcs[0].0.lose_copy();
+    assert_eq!(desk.say(0, &x()), Err(Refusal::NoCopy));
+    assert_eq!(desk.forget(0, &x()), Err(Refusal::NoCopy));
+    assert_eq!(
+        desk.pcs[0].0.to_send(&Shared::default()),
+        Shared::default(),
+        "half a copy is not sent"
+    );
+    desk.sync(0);
+    assert_ne!(desk.pcs[0].0.own, kept, "a new column");
+    assert!(desk.pcs[0].0.earlier().contains(&kept));
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+}
+
+#[test]
+fn unsent_rows_survive_a_lost_copy() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.forget(0, &x()).unwrap();
+    desk.say(0, &fact("a", "y")).unwrap();
+    desk.pcs[0].0.lose_copy();
+    desk.sync_all();
+    desk.assert_screens(&[&["y"], &["y"]]);
+}
+
+#[test]
+fn a_lost_copy_and_another_cloud_keep_the_files() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    desk.sync(0);
+    let files = desk.current(0);
+    desk.clouds.push(Shared::default());
+    let Desk { clouds, pcs, tags } = &mut desk;
+    let columns = &mut pcs[0].0;
+    columns.lose_copy();
+    columns.receive(&clouds[1], &files, &mut || random(tags));
+    desk.pcs[0].1 = 1;
+    desk.sync_all();
+    desk.assert_screens(&[&["x"]]);
+}
+
+#[test]
+fn an_old_copy_of_the_folder_goes_on_in_a_new_column() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    let old = desk.pcs[0].0.clone();
+    for _ in 0..3 {
+        desk.forget(0, &x()).unwrap();
+        desk.say(0, &x()).unwrap();
+    }
+    desk.forget(0, &x()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[]]);
+    desk.pcs[0].0 = old.clone();
+    assert!(desk.receive(0));
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[]]);
+    // The same, with a command before the next connection.
+    desk.pcs[0].0 = old;
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&["x"], &["x"]]);
+}
+
+#[test]
+fn a_fact_that_left_the_screen_takes_no_command() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    assert_eq!(desk.forget(1, &x()), Err(Refusal::NotHere));
+    let end = desk.pcs[0].0.end(&x().id(), Some(&fact("a", "y").id()));
+    assert_eq!(end, Err(Refusal::NotHere));
+    desk.assert_screens(&[&["x"], &[]]);
+}
+
+#[test]
+fn names_that_look_the_same_are_the_same() {
+    // The same Korean name as Windows and as macOS store it.
+    let (windows, mac) = (
+        "한글 앱",
+        "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af} 앱",
+    );
+    assert_ne!(windows, mac);
+    assert_eq!(project_name(windows), project_name(mac));
+    assert_eq!(project_name("  My   App "), project_name("my app"));
+    assert_ne!(project_name("my-app"), project_name("my app"));
+}
+
+#[test]
+fn a_row_keeps_its_form() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    desk.label(0, &x(), EXPIRES_AT, "2026-12-31".into());
+    desk.forget(0, &x()).unwrap();
+    desk.sync(0);
+    let columns = &desk.pcs[0].0;
+    let row = &columns.shared.columns[&columns.own][&x().id()];
+    let text = serde_json::to_string(row).unwrap();
+    assert_eq!(serde_json::from_str::<Row>(&text).unwrap(), *row);
+    let value = serde_json::to_value(row).unwrap();
+    let names = value.as_object().unwrap().keys().collect::<Vec<_>>();
+    let expected = [
+        "ended",
+        "labels",
+        "n",
+        "schema_version",
+        "statement",
+        "text",
+    ];
+    assert_eq!(names, expected, "empty parts are left out");
+    let mut unknown = value;
+    unknown["later"] = 1.into();
+    assert!(serde_json::from_value::<Row>(unknown).is_err());
+    let kept = serde_json::to_string(columns).unwrap();
+    assert_eq!(serde_json::from_str::<Columns>(&kept).unwrap(), *columns);
+}
