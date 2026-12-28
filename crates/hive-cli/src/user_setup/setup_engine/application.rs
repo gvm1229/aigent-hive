@@ -1,6 +1,6 @@
 //! Shared lifecycle bookkeeping; callers retain their input, locks and execution limits.
 use crate::user_setup::{
-    progress_store::{ProgressPhase, ProgressSnapshot, ProgressStore, SetupProgress},
+    progress_store::{preflight, ProgressPhase, ProgressSnapshot, ProgressStore, SetupProgress},
     SetupError,
 };
 
@@ -9,6 +9,7 @@ pub(super) fn begin(
     snapshot: &ProgressSnapshot,
     progress: &mut SetupProgress,
 ) -> Result<(), SetupError> {
+    preflight(store.user_root_path()).map_err(SetupError::Conflict)?;
     progress.phase = ProgressPhase::Applying;
     store.save(snapshot, progress)?;
     store.record_applying(progress)

@@ -10,6 +10,67 @@ use std::path::{Path, PathBuf};
 const DIRECTORY: &str = ".hive/history/lifecycle";
 const LIMIT: u64 = 16384;
 
+thread_local! {
+    /// Finished records this account may not read, for the result of the command (OV170-446).
+    static UNREAD: std::cell::RefCell<std::collections::BTreeSet<String>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// The finished records this command left unread, once.
+pub(crate) fn take_unread() -> Vec<String> {
+    UNREAD.take().into_iter().collect()
+}
+
+/// The part of a saved progress file that says which record the next setup needs.
+#[derive(Deserialize)]
+struct Unfinished {
+    phase: ProgressPhase,
+    operation_id: String,
+}
+
+/// OV170-446: what would stop a setup or an update halfway, looked at before its first change:
+/// a record folder it may not use, and the record of an unfinished operation it may not read.
+/// A finished record is not needed, so [`retain_completed`] goes past it.
+pub(crate) fn preflight(user_root: &Path) -> Result<(), String> {
+    let stopped = |operation: &str, path: &str, error: &str| {
+        format!("cannot {operation} user installation path {path}: {error}; nothing was changed")
+    };
+    let folder = user_root.join(DIRECTORY);
+    if folder.exists() {
+        let refused = std::fs::read_dir(&folder)
+            .err()
+            .or_else(|| hive_core::write_access::refusal(&folder));
+        if let Some(error) =
+            refused.filter(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            return Err(stopped("open", DIRECTORY, &error.to_string()));
+        }
+    }
+    // A progress file that does not read is reported by the setup itself.
+    let Some(progress) = std::fs::read(user_root.join(crate::user_setup::USER_PROGRESS))
+        .ok()
+        .and_then(|bytes| serde_yaml::from_slice::<Unfinished>(&bytes).ok())
+    else {
+        return Ok(());
+    };
+    if !matches!(
+        progress.phase,
+        ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+    ) {
+        return Ok(());
+    }
+    let Ok(relative) = path(&progress.operation_id) else {
+        return Ok(());
+    };
+    match std::fs::File::open(user_root.join(&relative)) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            let relative = format!("{DIRECTORY}/{}.json", progress.operation_id);
+            Err(stopped("read", &relative, &error.to_string()))
+        }
+        _ => Ok(()),
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -600,10 +661,17 @@ pub(super) fn retain_completed(store: &ProgressStore, current: &str) -> Result<(
         };
         let Ok(relative) = path(id) else { continue };
         // Inspect scope before considering recovery; another project's write is not ours.
-        let Some(bytes) =
-            read_user_setup_file(&store.root, &relative, LIMIT).map_err(SetupError::Conflict)?
-        else {
-            continue;
+        let bytes = match read_user_setup_file(&store.root, &relative, LIMIT) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            // Only the trimming of old records reads this one, so it stays as it is.
+            Err(error) if crate::user_install::backup::skipped::access_denied(&error) => {
+                UNREAD.with_borrow_mut(|unread| {
+                    unread.insert(format!("{DIRECTORY}/{id}.json"));
+                });
+                continue;
+            }
+            Err(error) => return Err(SetupError::Conflict(error)),
         };
         let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) else {
             continue;
