@@ -31,7 +31,7 @@ below must be concrete.
   precedents and ask the maintainer with one page: the simplest working method, its problems, at
   most two alternatives, size and time (maintainer, 2026-12-28).
 - Two reviews with a high finding (lost or leaked data, a broken promise) stop the design: add no
-  rules; ask again with a smaller version. Record other findings for later.
+  rules; ask again with a smaller version. Collect other findings; fix them once, in this version.
 
 ## Each implementation step
 
