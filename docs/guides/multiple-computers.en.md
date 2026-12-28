@@ -223,6 +223,21 @@ The answer applies to every connected computer.
 4. Decide later (nothing changes now)
 ```
 
+### Keep one piece of knowledge only on this computer
+
+This command marks one piece of knowledge to stay only here. `<id>` is its number.
+
+```console
+hive knowledge cloud keep-here --claim <id> --answer yes
+```
+
+- Marked knowledge is never sent to the cloud and is left out of export files. A newer text that replaces it keeps the mark. The command also works on a computer without a cloud
+- Hive's backup of this computer keeps it, with the mark
+- To remove the mark, run the same command with `--answer no`. One piece at a time
+- Knowledge your other computers already use cannot be marked. To stop using it everywhere, forget it
+- Note: putting back a backup made before you marked it can remove the mark. Mark it again afterwards
+- Note: an older Hive on this computer cannot read a marked knowledge file
+
 ## Match the settings
 
 - Shared: language, about you, persona, Skills, usage thresholds, Discord channel numbers and a few more
@@ -302,6 +317,8 @@ Only this computer has these 1 pieces of knowledge. They may be deleted on your 
 3. Back them up, then delete them here
    hive knowledge cloud sync --local-only delete
 ```
+
+Answer 2 also marks those pieces to stay only here. Answer 1 sends only unmarked knowledge and never removes a mark.
 
 ## Block a lost computer
 
