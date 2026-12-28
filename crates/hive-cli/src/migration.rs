@@ -25,7 +25,7 @@ pub(crate) const GUIDE_COMMAND: &str = "hive migration guide";
 pub(crate) const LEGACY_PRINTER_KEY: &str = "message";
 const MIGRATION_TABLE: &str = include_str!("../../../harness/release/0.17.0/migration-table.json");
 const HOSTS: [&str; 3] = ["codex", "claude", "antigravity"];
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Usage:
   hive migration guide [--from <version>] [--user-root <path>] [--output json]
   hive migration old-formats [--user-root <path>] [--output json]

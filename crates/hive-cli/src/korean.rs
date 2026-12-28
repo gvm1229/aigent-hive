@@ -16,7 +16,7 @@ const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PACK_BYTES: u64 = 2 * 1024 * 1024;
 const UPSTREAM_VERSION_URL: &str =
     "https://raw.githubusercontent.com/epoko77-ai/im-not-ai/main/plugin.json";
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Inspect and verify Korean text without calling a model provider.
 
 USAGE:

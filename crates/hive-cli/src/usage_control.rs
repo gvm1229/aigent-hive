@@ -65,7 +65,7 @@ const MAX_CAPTURE_BYTES: usize = 1024 * 1024;
 const CLAUDE_CAPTURE_MAX_AGE_SECONDS: u64 = 120;
 const CONFIG_PATH: &str = ".hive/config/harness.toml";
 const USER_CONFIG_PATH: &str = ".hive/config/user-setup.yml";
-const USAGE_CONTROL: &str = "\
+pub(crate) const USAGE_CONTROL: &str = "\
 Inspect or change the installed usage monitor.
 
 USAGE:

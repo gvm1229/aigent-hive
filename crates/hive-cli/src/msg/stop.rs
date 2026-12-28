@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Stop new mediated work. A stop is a cancel event: no new message, flow step, requeue, claim or
 hook continuation is created in its scope until it is cleared. Claimed work is not interrupted:
 it shows cancel-requested and ends only by the host's official cancel receipt or by its lease.

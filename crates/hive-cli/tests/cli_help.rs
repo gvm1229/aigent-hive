@@ -236,7 +236,8 @@ fn hive_advanced_runs_the_moved_commands_and_lists_them() {
     assert!(help.contains("hive advanced prompt validate"), "{help}");
     let (code, bare) = text(&["advanced"], "en");
     assert_eq!(code, Some(0));
-    assert_eq!(bare, help);
+    // Without `--help` it still lists the syntax.
+    assert!(bare.contains("hive advanced route --request"), "{bare}");
     // The moved parser still runs: a missing request file is its own input error.
     let (code, value) = json(&["advanced", "route", "--request", "missing.json"]);
     assert_eq!(code, Some(2));
