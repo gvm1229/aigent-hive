@@ -445,7 +445,7 @@ fn hold_back_replaced(
                     .filter(|_| is_shared_path(&upload.path))
                     .and_then(|id| claims.get(id))
                     .and_then(replaced_by)
-                    .is_none_or(&reaches)
+                    .is_none_or(reaches)
         });
         if uploads.len() == before {
             break;
