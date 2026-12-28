@@ -1,13 +1,12 @@
 # Implementation handoff contract
 
-Read when creating or materially revising a plan. An implementer follows the saved plan;
-they need not reload this authoring guide on each step.
+Read when creating or materially revising a plan. An implementer reads only the saved plan.
 
 The planner must resolve the design, not leave it for the implementer to rediscover. Assume
 the next model has neither the planner's reasoning capacity nor its conversation history.
 Do not hardcode model names or require a more capable model to finish an ordinary step.
-Use detail proportional to risk: a small edit can use a short plan, but applicable fields
-below must be concrete. Length and step count are not quality measures.
+Use detail proportional to risk: a small edit gets a short plan, but applicable fields
+below must be concrete.
 
 ## Required decisions
 
@@ -28,16 +27,11 @@ below must be concrete. Length and step count are not quality measures.
 
 ## Simplest design first
 
-Maintainer rule, 2026-12-28, after project knowledge sharing grew through four designs:
-
-- **Ask before a large feature is designed in full.** Large: more than one product PR, or new
-  synced or stored data. Look for precedents, then put one page to the maintainer: the simplest
-  method that works, its problems, and at most two alternatives with size and time. Write the
-  detailed plan after the answer; other work goes on meanwhile.
-- **Two reviews with a high finding stop the design.** Do not add rules for a third round. Ask
-  again with one page: what keeps failing, and the smaller version without that part.
-- A high finding is lost data, leaked data, or a broken promise to the user. Record every other
-  finding for a later version; it starts no new design round.
+- Before designing a large feature (several product PRs, or new stored or synced data), look for
+  precedents and ask the maintainer with one page: the simplest working method, its problems, at
+  most two alternatives, size and time (maintainer, 2026-12-28).
+- Two reviews with a high finding (lost or leaked data, a broken promise) stop the design: add no
+  rules; ask again with a smaller version. Other findings are recorded for later.
 
 ## Each implementation step
 
@@ -88,7 +82,6 @@ Format: [plan state](../../../docs/guides/plan-state.md).
 
 ## Handoff review
 
-Before calling a plan ready, mentally walk through its first implementation step as a worker with only the saved plan.
+Before calling a plan ready, walk through its first implementation step as a worker with only the saved plan.
 Can that worker identify the next file/symbol, required change, success signal and failure path
-without inventing a design decision? Repeat for cross-step dependencies; this does not require an extra model call or subagent. Fix gaps before handoff;
-never mark implementation complete merely because the plan is detailed.
+without inventing a design decision? Repeat for cross-step dependencies. Fix gaps before handoff.
