@@ -470,6 +470,8 @@ fn a_no_is_not_undone_by_another_cloud() {
     let other = another_cloud();
     go_to(&mut one, &other);
     go_to(&mut two, &other);
+    // The first one brought a copy of this very project.
+    two.answer(true);
     exchange(&mut one, &mut two);
     assert!(!two.finds(&there, "zebrafish") && !one.finds(&here, "armadillo"));
     assert!(two.questions());
