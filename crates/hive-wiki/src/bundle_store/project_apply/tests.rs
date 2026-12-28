@@ -485,7 +485,10 @@ fn a_missing_or_unknown_file_says_nothing() {
     let text = render_claim_markdown(&foreign).unwrap();
     fs::write(pc.root.path().join(&foreign.locator), text).unwrap();
     pc.store().rebuild().unwrap();
+    // A command about something else does not speak for it.
+    pc.say("a.z", "said meanwhile");
     assert_eq!(pc.sync(&mut cloud).unknown_files, 1);
+    pc.forget("said meanwhile").unwrap();
     sync_all(&[&pc, &mac], &mut cloud);
     assert_eq!(pc.screen(), ["from a backup", "shared words"]);
     assert_eq!(mac.screen(), ["shared words"]);
@@ -1078,6 +1081,9 @@ fn a_fact_that_is_private_only_here_holds_up_nothing_else() {
     mac.say("a.y", "something else");
     mac.edit(&text, |claim| claim.subject = Some("shop".to_owned()))
         .unwrap();
+    // Saying the same words tells nobody anything new, so it is no refusal.
+    mac.forget(&text).unwrap();
+    mac.say("a.x", &text);
     let alias = |claim: &mut CanonicalClaim| {
         let lifetime = claim.lifetime.get_or_insert_default();
         lifetime.aliases = vec![format!("{SHOP}/secret")];
@@ -1293,4 +1299,80 @@ fn values_set_before_the_first_connection_do_not_beat_shared_ones() {
         let lifetime = computer.active()[0].lifetime.clone().unwrap();
         assert_eq!(lifetime.expires_at.as_deref(), Some("2027-01-31"));
     }
+}
+
+#[test]
+fn a_folder_from_a_backup_brings_back_neither_forgotten_nor_erased_words() {
+    let (pc, mac, mut cloud) = pair();
+    for (topic, text) in [
+        ("a.x", "forgotten words"),
+        ("a.y", "erased words"),
+        ("a.z", "stays"),
+    ] {
+        pc.say(topic, text);
+    }
+    sync_all(&[&pc, &mac], &mut cloud);
+    let old = files(pc.root.path());
+    pc.forget("forgotten words").unwrap();
+    pc.sync(&mut cloud);
+    let marks = BTreeSet::from(["mark".to_owned()]);
+    cloud.marks.insert(text_id("erased words"), marks);
+    cloud.drop_erased();
+    sync_all(&[&pc, &mac], &mut cloud);
+    assert_eq!(pc.screen(), ["stays"]);
+
+    let new = changes(pc.root.path(), &old);
+    killed(&old, &new, 0);
+    pc.store().rebuild().unwrap();
+    assert_eq!(pc.screen().len(), 3);
+    for (text, subject) in [
+        ("forgotten words", "one"),
+        ("forgotten words", "two"),
+        ("erased words", "one"),
+    ] {
+        pc.edit(text, |claim| claim.subject = Some(subject.to_owned()))
+            .unwrap();
+    }
+    assert!(pc.sync(&mut cloud).new_column);
+    sync_all(&[&pc, &mac], &mut cloud);
+    for computer in [&pc, &mac] {
+        assert_eq!(computer.screen(), ["stays"]);
+        for (path, bytes) in files(computer.root.path()) {
+            let text = String::from_utf8(bytes).unwrap();
+            assert!(!text.contains("erased words"), "{}", path.display());
+        }
+    }
+    assert!(!serde_json::to_string(&cloud)
+        .unwrap()
+        .contains("erased words"));
+}
+
+#[test]
+fn two_copies_of_a_user_folder_lose_nothing() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "said again");
+    pc.say("a.y", "kept");
+    sync_all(&[&pc, &mac], &mut cloud);
+    // Another computer with the whole folder of the PC.
+    let copy = Computer::new('a');
+    for (path, bytes) in files(pc.root.path()) {
+        let path = copy
+            .root
+            .path()
+            .join(path.strip_prefix(pc.root.path()).unwrap());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    copy.store().rebuild().unwrap();
+    assert_eq!(copy.screen(), ["kept", "said again"]);
+    pc.say("a.x", "said again");
+    copy.forget("said again").unwrap();
+    copy.say("a.z", "only the copy said it");
+    let all = [&pc, &copy, &mac];
+    sync_all(&all, &mut cloud);
+    for computer in all {
+        let screen = ["kept", "only the copy said it", "said again"];
+        assert_eq!(computer.screen(), screen);
+    }
+    assert_eq!(cloud.columns.len(), 2);
 }

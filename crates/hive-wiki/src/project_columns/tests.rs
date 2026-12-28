@@ -49,6 +49,8 @@ impl Desk {
             schema_version: COLUMN_SCHEMA_VERSION,
             n: 1,
             name: "app".to_owned(),
+            id: String::new(),
+            saw: BTreeSet::new(),
             computer: "computer".to_owned(),
             repository: None,
         };
@@ -134,9 +136,10 @@ impl Desk {
 
     fn rename(&mut self, pc: usize, name: &str) {
         self.sync(pc);
-        let columns = &mut self.pcs[pc].0;
+        let Self { pcs, tags, .. } = self;
+        let columns = &mut pcs[pc].0;
         let earlier = columns.earlier.clone();
-        columns.rename(name, &earlier);
+        columns.rename(name, &earlier, &mut || random(tags));
         self.sync(pc);
     }
 
@@ -725,4 +728,149 @@ fn the_two_files_make_the_same_state_and_one_alone_is_a_lost_copy() {
     let mut lost = columns;
     lost.lose_copy();
     assert_eq!(alone, lost);
+}
+
+#[test]
+fn a_folder_from_a_backup_does_not_bring_back_what_was_forgotten() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    let backup = desk.pcs[0].clone();
+    desk.forget(0, &x()).unwrap();
+    desk.sync_all();
+    desk.pcs[0] = backup;
+    // More changes than the forgotten row had, so counting them would not notice.
+    desk.label(0, &x(), EXPIRES_AT, "2027-01-01".into());
+    desk.label(0, &x(), EXPIRES_AT, "2027-01-02".into());
+    assert!(desk.receive(0));
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[]]);
+}
+
+#[test]
+fn two_copies_of_a_folder_lose_nothing() {
+    // The tags decide which of two rows with the same count wins, so try many.
+    for start in 0..40 {
+        let mut desk = Desk::new(2);
+        desk.tags += start * 100;
+        desk.say(0, &x()).unwrap();
+        desk.sync_all();
+        let copy = desk.pcs[0].clone();
+        desk.pcs.push(copy);
+        desk.say(0, &x()).unwrap();
+        desk.forget(2, &x()).unwrap();
+        desk.sync_all();
+        desk.assert_screens(&[&["x"], &["x"], &["x"]]);
+        assert_ne!(desk.pcs[0].0.own(), desk.pcs[2].0.own());
+        let split = desk.pcs.iter().map(|(columns, _)| columns.split().len());
+        let split = split.collect::<Vec<_>>();
+        assert_eq!(split, [0, 0, 1], "only the later one moves on, {start}");
+        // From here on each writes its own column.
+        desk.forget(0, &x()).unwrap();
+        desk.sync_all();
+        desk.assert_screens(&[&[], &[], &[]]);
+    }
+}
+
+#[test]
+fn a_folder_from_a_backup_does_not_bring_back_erased_text() {
+    let (gone, own) = (fact("a", "gone words"), fact("b", "own words"));
+    let mut desk = Desk::new(2);
+    desk.say(0, &gone).unwrap();
+    desk.say_private(0, &own).unwrap();
+    desk.sync_all();
+    let backup = desk.pcs[0].clone();
+    desk.erase(1, &gone.text);
+    desk.sync_all();
+    desk.pcs[0] = backup;
+    desk.label(0, &gone, EXPIRES_AT, "2027-01-01".into());
+    desk.say(0, &gone).unwrap();
+    desk.sync_all();
+    desk.assert_screens(&[&[&own.text], &[]]);
+    let cloud = serde_json::to_string(&desk.clouds[0]).unwrap();
+    assert!(!cloud.contains(&gone.text) && !cloud.contains(&own.text));
+    assert!(!serde_json::to_string(&desk.pcs[0].0)
+        .unwrap()
+        .contains(&gone.text));
+}
+
+#[test]
+fn a_lost_answer_and_another_cloud_are_no_copy() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    for day in 1..4 {
+        // It arrived, but the answer did not; then work goes on.
+        desk.send(0);
+        desk.label(0, &x(), EXPIRES_AT, format!("2027-01-0{day}").into());
+        assert!(!desk.receive(0));
+    }
+    desk.sync(0);
+    desk.clouds.push(Shared::default());
+    for (cloud, day) in [(1, 5), (0, 6), (1, 7), (0, 8)] {
+        desk.pcs[0].1 = cloud;
+        // This cloud has the rows of some time ago.
+        assert!(!desk.receive(0), "cloud {cloud}");
+        desk.forget(0, &x()).unwrap();
+        desk.say(0, &x()).unwrap();
+        desk.label(0, &x(), EXPIRES_AT, format!("2027-01-0{day}").into());
+        desk.sync(0);
+    }
+    assert!(desk.pcs[0].0.earlier().is_empty());
+}
+
+#[test]
+fn a_copy_keeps_its_project_name_when_the_other_changes_it() {
+    let mut desk = Desk::new(1);
+    desk.say(0, &x()).unwrap();
+    desk.sync(0);
+    let copy = desk.pcs[0].clone();
+    desk.pcs.push(copy);
+    desk.rename(0, "diary");
+    desk.say(1, &fact("b", "y")).unwrap();
+    desk.sync_all();
+    assert_eq!(
+        [desk.pcs[0].0.name(), desk.pcs[1].0.name()],
+        ["diary", "app"]
+    );
+    // What both had said before the copy went with the older column.
+    desk.assert_screens(&[&["x"], &["y"]]);
+    assert_eq!(desk.pcs[1].0.split(), desk.pcs[1].0.earlier());
+}
+
+#[test]
+fn a_copy_that_met_another_cloud_keeps_its_rows() {
+    // Both copies are up to date in their own cloud before they meet.
+    for start in 0..40 {
+        let mut desk = Desk::new(1);
+        desk.tags += start * 100;
+        desk.say(0, &x()).unwrap();
+        desk.sync(0);
+        let copy = desk.pcs[0].clone();
+        desk.pcs.push(copy);
+        desk.clouds.push(desk.clouds[0].clone());
+        desk.pcs[1].1 = 1;
+        desk.say(0, &x()).unwrap();
+        desk.forget(1, &x()).unwrap();
+        desk.sync_all();
+        desk.pcs[1].1 = 0;
+        desk.sync_all();
+        desk.assert_screens(&[&["x"], &["x"]]);
+    }
+}
+
+#[test]
+fn an_older_statement_of_a_copy_stays_ended() {
+    let mut desk = Desk::new(2);
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    let copy = desk.pcs[0].clone();
+    desk.say(0, &x()).unwrap();
+    desk.sync_all();
+    // The computer that forgets it sees only the later statement as the latest.
+    desk.forget(1, &x()).unwrap();
+    desk.sync_all();
+    desk.pcs.push(copy);
+    desk.label(2, &x(), EXPIRES_AT, "2027-01-01".into());
+    desk.sync_all();
+    desk.assert_screens(&[&[], &[], &[]]);
 }

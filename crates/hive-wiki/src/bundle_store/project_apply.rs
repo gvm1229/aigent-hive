@@ -591,6 +591,8 @@ pub fn link_project(
         schema_version: COLUMN_SCHEMA_VERSION,
         n: 1,
         name: name.to_owned(),
+        id: String::new(),
+        saw: BTreeSet::new(),
         computer: computer.to_owned(),
         repository: None,
     };
