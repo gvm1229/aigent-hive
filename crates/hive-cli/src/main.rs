@@ -312,8 +312,8 @@ struct SetupArguments {
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let hook = human_output::machine_protocol(&arguments);
-    console::finish(run(arguments), hook)
+    let keep_code = console::answers_a_host(&arguments);
+    console::finish(run(arguments), keep_code)
 }
 
 fn run(mut arguments: Vec<String>) -> ExitCode {

@@ -141,12 +141,35 @@ fn a_full_disk_stays_reported() {
             .unwrap()
             .into()
     };
-    let cases: [(&[&str], i32); 4] = [
+    let cases: [(&[&str], i32); 6] = [
         (&["doctor"], 10),
         (&["--help"], 10),
         (&["no-such-command"], 2),
         // A hook's exit code is its answer to the host, so only the report is added.
         (&["hook", "--event", "Stop"], 0),
+        (
+            &[
+                "knowledge",
+                "rule-reminder",
+                "--host",
+                "antigravity",
+                "--stdin-json",
+            ],
+            0,
+        ),
+        (
+            &[
+                "run",
+                "auto-handoff",
+                "hook",
+                "--host",
+                "antigravity",
+                "--event",
+                "Stop",
+                "--stdin-json",
+            ],
+            0,
+        ),
     ];
     for (arguments, expected) in cases {
         let output = support::hive()
