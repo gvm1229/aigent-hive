@@ -1324,5 +1324,17 @@
     "line": 585,
     "reason": "Exact text of a Hive Discord message or a maintainer quote, compared before and after OV170-373.",
     "text_sha256": "f9f35301c307c4607914ba24e66dc39cba949fcae37cde033fac70223f004620"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 26,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "e21991b95c8c545aeb29f30dc75a48db89081dc1a0b0eb5507c4530edc1be907"
+  },
+  {
+    "path": "docs/research/overhaul/OV170-428-texts.md",
+    "line": 33,
+    "reason": "OV170-428에서 제품 화면에 그대로 넣을 문구 초안",
+    "text_sha256": "9d1a38909a660b3d39a1e5dc13b6610fb9fa53f729abce101860a65747dd3cc1"
   }
 ]
