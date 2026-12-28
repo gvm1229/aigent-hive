@@ -9,7 +9,7 @@
 
 > A provider-neutral local harness for Codex, Claude Code (unverified), and Gemini Antigravity.
 
-**Hand over a task with trust: the AI works to the end, and the important questions wait for last.**
+**Hand off the work. The AI sees it through and saves the important questions for the end.**
 This way of working arrives with 0.17.0 and is not in stable 0.16.1. The agent still stops for
 permission prompts, blocking or approval questions and usage limits. In Claude Code and
 Antigravity, you send one prepared `/goal` line at the start. Several behaviours in real apps are
