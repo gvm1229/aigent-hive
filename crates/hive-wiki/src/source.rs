@@ -314,12 +314,12 @@ impl SourceRoot {
         let name = canonical_path
             .file_name()
             .ok_or_else(|| WikiError::InvalidInput("source root has no name".to_owned()))?;
-        let parent_dir = Dir::open_ambient_dir(parent, ambient_authority())
+        let parent_dir = hive_core::dir_open::open_ambient_dir(parent, ambient_authority())
             .map_err(|error| WikiError::Io(format!("cannot pin source root parent: {error}")))?;
         let expected = parent_dir.symlink_metadata(name).map_err(|error| {
             WikiError::Io(format!("cannot inspect source root identity: {error}"))
         })?;
-        let dir = parent_dir.open_dir_nofollow(name).map_err(|error| {
+        let dir = hive_core::dir_open::open_dir_nofollow(&parent_dir, name).map_err(|error| {
             WikiError::Verification(format!("cannot pin source root no-follow: {error}"))
         })?;
         let pinned = dir.dir_metadata().map_err(|error| {

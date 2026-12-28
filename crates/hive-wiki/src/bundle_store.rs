@@ -3557,7 +3557,7 @@ fn pin_absolute_directory(path: &Path, label: &str) -> Result<Dir, WikiError> {
     if !path.is_absolute() {
         return Err(WikiError::InvalidInput(format!("{label} must be absolute")));
     }
-    let expected = Dir::open_ambient_dir(path, ambient_authority())
+    let expected = hive_core::dir_open::open_ambient_dir(path, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot capture {label}: {error}")))?
         .dir_metadata()
         .map_err(|error| WikiError::Io(format!("cannot inspect {label}: {error}")))?;
@@ -3578,8 +3578,8 @@ fn pin_absolute_directory(path: &Path, label: &str) -> Result<Dir, WikiError> {
     if filesystem_root.as_os_str().is_empty() {
         return Err(WikiError::InvalidInput(format!("{label} must be absolute")));
     }
-    let mut current =
-        Dir::open_ambient_dir(&filesystem_root, ambient_authority()).map_err(|error| {
+    let mut current = hive_core::dir_open::open_ambient_dir(&filesystem_root, ambient_authority())
+        .map_err(|error| {
             WikiError::Io(format!(
                 "cannot open {label} filesystem root {}: {error}",
                 filesystem_root.display()
@@ -3594,9 +3594,10 @@ fn pin_absolute_directory(path: &Path, label: &str) -> Result<Dir, WikiError> {
                 "{label} contains a symlink or non-directory component"
             )));
         }
-        let next = current.open_dir_nofollow(&component).map_err(|error| {
-            WikiError::Conflict(format!("cannot open {label} component no-follow: {error}"))
-        })?;
+        let next =
+            hive_core::dir_open::open_dir_nofollow(&current, &component).map_err(|error| {
+                WikiError::Conflict(format!("cannot open {label} component no-follow: {error}"))
+            })?;
         let actual = next
             .dir_metadata()
             .map_err(|error| WikiError::Io(format!("cannot inspect pinned {label}: {error}")))?;

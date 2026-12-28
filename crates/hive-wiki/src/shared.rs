@@ -319,7 +319,7 @@ fn read_project_registry_bytes(user_root: &Path) -> Result<Option<Vec<u8>>, Wiki
     validate_absolute_root(user_root, "user root")?;
     ensure_no_symlink_ancestors(user_root, Path::new(PROJECT_REGISTRY_RELATIVE))
         .map_err(|error| WikiError::Conflict(error.to_string()))?;
-    let root = Dir::open_ambient_dir(user_root, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(user_root, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open user root: {error}")))?;
     let mut options = CapOpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
@@ -384,7 +384,7 @@ fn ensure_project_registry_with_scope(
     inspect_projects: bool,
 ) -> Result<ProjectRegistryOutcome, WikiError> {
     validate_absolute_root(user_root, "user root")?;
-    let root = Dir::open_ambient_dir(user_root, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(user_root, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open user root: {error}")))?;
     ensure_project_registry_on_root(user_root, &root, inspect_projects)
 }
@@ -531,7 +531,7 @@ fn register_project_without_index(
     project: RegisteredProject,
     remove_derived: bool,
 ) -> Result<(AtomicProjectRegistrationOutcome, Vec<String>), WikiError> {
-    let root = Dir::open_ambient_dir(user_root, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(user_root, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open user root: {error}")))?;
     let _lock = crate::CapabilityKnowledgeLock::acquire(&root)?;
     let prior = crate::read_capability_optional(&root, Path::new(PROJECT_REGISTRY_RELATIVE))?;
@@ -696,7 +696,7 @@ pub fn rebuild_shared_index(user_root: &Path) -> Result<SharedIndexOutcome, Wiki
 /// replacement, or rollback failure.
 pub fn remove_shared_derived_state(user_root: &Path) -> Result<Vec<String>, WikiError> {
     validate_absolute_root(user_root, "user root")?;
-    let root = Dir::open_ambient_dir(user_root, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(user_root, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open user root: {error}")))?;
     let _lock = crate::CapabilityKnowledgeLock::acquire(&root)?;
     let mut snapshots = SHARED_DERIVED_RELATIVES
@@ -722,7 +722,7 @@ pub fn remove_shared_derived_state(user_root: &Path) -> Result<Vec<String>, Wiki
 /// still exists.
 pub fn validate_shared_derived_state_absent(user_root: &Path) -> Result<(), WikiError> {
     validate_absolute_root(user_root, "user root")?;
-    let root = Dir::open_ambient_dir(user_root, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(user_root, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open user root: {error}")))?;
     let _lock = match crate::store::unlocked::write_refusal(user_root) {
         Some(_) => None,
@@ -787,7 +787,7 @@ pub(crate) fn rebuild_legacy_shared_index_for_test(
     user_root: &Path,
 ) -> Result<SharedIndexOutcome, WikiError> {
     validate_absolute_root(user_root, "user root")?;
-    let root = Dir::open_ambient_dir(user_root, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(user_root, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open user root: {error}")))?;
     let _lock = crate::CapabilityKnowledgeLock::acquire(&root)?;
     rebuild_legacy_shared_index_locked(user_root, &root)
@@ -1278,7 +1278,7 @@ fn injected_shared_ancestor_open_race(path: &Path) {
 fn pin_source_root(path: &Path, name: &str) -> Result<Dir, WikiError> {
     let path = platform_canonical_root(path);
     validate_absolute_root(&path, name)?;
-    let expected = Dir::open_ambient_dir(&path, ambient_authority())
+    let expected = hive_core::dir_open::open_ambient_dir(&path, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot capture {name} identity: {error}")))?;
     let expected = expected
         .dir_metadata()
@@ -1321,8 +1321,8 @@ fn open_source_root_nofollow(path: &Path, name: &str) -> Result<Dir, WikiError> 
     if filesystem_root.as_os_str().is_empty() {
         return Err(WikiError::InvalidInput(format!("{name} must be absolute")));
     }
-    let mut current =
-        Dir::open_ambient_dir(&filesystem_root, ambient_authority()).map_err(|error| {
+    let mut current = hive_core::dir_open::open_ambient_dir(&filesystem_root, ambient_authority())
+        .map_err(|error| {
             WikiError::Io(format!(
                 "cannot open {name} filesystem root {}: {error}",
                 filesystem_root.display()
@@ -1347,12 +1347,13 @@ fn open_source_root_nofollow(path: &Path, name: &str) -> Result<Dir, WikiError> 
         if index == last {
             injected_shared_root_open_race(&path);
         }
-        let next = current.open_dir_nofollow(&component).map_err(|error| {
-            WikiError::Conflict(format!(
-                "cannot open {name} component no-follow {}: {error}",
-                walked.display()
-            ))
-        })?;
+        let next =
+            hive_core::dir_open::open_dir_nofollow(&current, &component).map_err(|error| {
+                WikiError::Conflict(format!(
+                    "cannot open {name} component no-follow {}: {error}",
+                    walked.display()
+                ))
+            })?;
         let actual = next.dir_metadata().map_err(|error| {
             WikiError::Io(format!(
                 "cannot inspect pinned {name} component {}: {error}",

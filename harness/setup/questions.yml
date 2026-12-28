@@ -75,7 +75,7 @@ questions:
       - {"value":"wiki","label":{"ko":"위키","en":"Knowledge documents"}}
       - {"value":"vector","label":{"ko":"의미 검색 희망 여부","en":"Semantic search preference"}}
       - {"value":"profile","label":{"ko":"배경과 관심사","en":"Background and interests"}}
-      - {"value":"persona","label":{"ko":"답변 방식","en":"Response style"}}
+      - {"value":"persona","label":{"ko":"답변 방식과 작업 방식","en":"Response and work style"}}
       - {"value":"hosts","label":{"ko":"사용할 앱","en":"Apps"}}
       - {"value":"review","label":{"ko":"독립 검토와 AI 공동 작성자","en":"Independent review and AI co-authors"}}
       - {"value":"tools","label":{"ko":"브라우저와 디자인","en":"Browser and design"}}
@@ -143,6 +143,16 @@ questions:
     minimum: 1
     maximum: 500
     when: [{"key":"/persona/id","equals":"custom"}]
+  - id: user-work-style
+    revision: 1
+    scope: "user"
+    section: "persona"
+    key: "/work_style"
+    input: "choice"
+    prompt: {"ko":"AI에게 일을 맡기면 어떤 방식으로 할까요?","en":"How should the AI work on a task you give it?"}
+    help: {"ko":"AI가 맡은 일을 어떤 방식으로 할지 정합니다. 맡기기: 혼자 할 수 있는 일을 모두 끝내고 중요한 질문은 마지막에 한 번 모아서 묻습니다. 일이 여러 개면 지휘(여러 작업자에게 나눠 맡기기)를 씁니다. 함께하기: 한 대화에서 진행하고 질문이 생길 때마다 멈춰 묻습니다. 짧게 끊기: 지휘 없이 일마다 짧은 새 대화를 쓰고, 끝날 때 다음 대화에 넘길 인계 글을 남깁니다. 지우기, 돈 쓰기, 정식 출시처럼 승인이 필요한 일은 어느 방식에서도 먼저 묻습니다. 나중에 바꾸려면 AI에게 \"함께하기로 바꿔\"(그 대화만) 또는 \"앞으로는 함께하기로 해 줘\"(계속)라고 말하거나 `hive setup --scope user --section persona`를 실행합니다.","en":"This decides how the AI works on what you give it. Entrust: it finishes everything it can alone and asks the questions that matter once, at the end. For several tasks it uses an orchestrator (splits them among worker sessions). Together: it works in one conversation and stops to ask whenever a question comes up. Short sessions: no orchestrator; each task gets a short new conversation that ends with a handoff note for the next one. Actions that need your approval, such as deleting, spending money or a stable release, are asked first in every style. To change it later, tell the AI \"switch to together\" (that conversation only) or \"from now on, work together\" (kept), or run `hive setup --scope user --section persona`."}
+    default: "entrust"
+    options: [{"value":"entrust","label":{"ko":"맡기기(추천)","en":"Entrust (recommended)"}},{"value":"together","label":{"ko":"함께하기","en":"Together"}},{"value":"short","label":{"ko":"짧게 끊기","en":"Short sessions"}}]
   - id: user-judge
     revision: 1
     scope: "user"

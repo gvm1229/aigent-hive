@@ -85,6 +85,7 @@ fn add_status(data: &Value, summary: &mut Value) {
         &[
             "interface_language",
             "selected_hosts",
+            "work_style",
             "setup_mode",
             "project_name",
             "project_identity",

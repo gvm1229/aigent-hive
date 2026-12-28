@@ -325,7 +325,7 @@ impl ProjectProfile {
     /// Infer facts from root and one-level marker files without commands or writes.
     #[must_use]
     pub fn detect(target: &Path) -> Self {
-        let Ok(dir) = Dir::open_ambient_dir(target, ambient_authority()) else {
+        let Ok(dir) = crate::dir_open::open_ambient_dir(target, ambient_authority()) else {
             return Self {
                 category: "general".into(),
                 ..Self::default()

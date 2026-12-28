@@ -9,7 +9,7 @@ use super::{
     project_skill_provider_bytes_in, read_installed_answers, read_installed_harness,
     read_installed_resolution, read_target_required, skill_delivery,
 };
-use cap_std::{ambient_authority, fs::Dir};
+use cap_std::ambient_authority;
 use std::path::Path;
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -100,7 +100,8 @@ pub fn reads_approved_hooks(target: &Path) -> Result<u32, String> {
 /// # Errors
 /// Returns the reader's message when no ledger exists or it is invalid.
 pub fn reads_skill_providers(target: &Path) -> Result<u32, String> {
-    let dir = Dir::open_ambient_dir(target, ambient_authority()).map_err(message)?;
+    let dir =
+        hive_core::dir_open::open_ambient_dir(target, ambient_authority()).map_err(message)?;
     let bytes = project_skill_provider_bytes_in(&dir)
         .map_err(message)?
         .ok_or("no Skill provider ledger")?;
