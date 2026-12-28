@@ -53,6 +53,9 @@ const TRANSIENT: Duration = Duration::from_secs(1);
 #[derive(Deserialize, Serialize)]
 struct Note {
     process_id: u32,
+    /// Seconds; absent in the note of an older Hive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started: Option<u64>,
 }
 
 struct Lease {
@@ -158,7 +161,7 @@ impl Turn {
                 Ok(lease) => break lease,
                 Err(Refused::Busy) => {
                     unusable_since = None;
-                    let now = note(folder);
+                    let now = note(folder).map(|note| note.process_id);
                     if now.is_some() && now != running {
                         running = now;
                         busy_since = Instant::now();
@@ -185,7 +188,7 @@ impl Turn {
         if folder.exists(NOTE) {
             self.interrupted.set(true);
             if let Some(ended) = note(folder) {
-                waited |= self.wait_for_installer(ended);
+                waited |= self.wait_for_installer(&ended);
             }
         }
         if waited {
@@ -220,7 +223,7 @@ impl Turn {
 
     /// Windows gives a lock to one process only, so an installer that outlives its killed update
     /// is looked up by its parent. `true`: there was one.
-    fn wait_for_installer(&self, ended: u32) -> bool {
+    fn wait_for_installer(&self, ended: &Note) -> bool {
         if !cfg!(windows) || !has_running_child(ended) {
             return false;
         }
@@ -336,7 +339,7 @@ fn grab(folder: &Dir) -> Result<Lease, Refused> {
     })
 }
 
-fn note(folder: &Dir) -> Option<u32> {
+fn note(folder: &Dir) -> Option<Note> {
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let mut bytes = Vec::new();
@@ -346,9 +349,7 @@ fn note(folder: &Dir) -> Option<u32> {
         .take(NOTE_LIMIT)
         .read_to_end(&mut bytes)
         .ok()?;
-    serde_json::from_slice::<Note>(&bytes)
-        .ok()
-        .map(|note| note.process_id)
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn write_note(folder: &Dir) -> std::io::Result<()> {
@@ -359,26 +360,75 @@ fn write_note(folder: &Dir) -> std::io::Result<()> {
         .follow(FollowSymlinks::No);
     let note = Note {
         process_id: std::process::id(),
+        started: own_start(),
     };
     open_shared_file(folder, Path::new(NOTE), &options)?.write_all(&serde_json::to_vec(&note)?)
 }
 
-/// Whether a process that `ended` started still runs. A number that is in use again belongs to
-/// another program, whose children are no installer.
-fn has_running_child(ended: u32) -> bool {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-    let ended = Pid::from_u32(ended);
+/// When this process started, in seconds, as [`running`] reports it.
+fn own_start() -> Option<u64> {
+    let found = running().into_iter().find(Running::is_own);
+    found.map(|process| process.started)
+}
+
+struct Running {
+    id: u32,
+    parent: Option<u32>,
+    started: u64,
+}
+
+impl Running {
+    fn is_own(&self) -> bool {
+        self.id == std::process::id()
+    }
+}
+
+/// Every process. A list without this one was not read, so it is read again a few times.
+fn running() -> Vec<Running> {
+    let mut processes = read_processes();
+    for _ in 0..3 {
+        if processes.iter().any(Running::is_own) {
+            break;
+        }
+        thread::sleep(POLL);
+        processes = read_processes();
+    }
+    processes
+}
+
+fn read_processes() -> Vec<Running> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
         ProcessRefreshKind::nothing().without_tasks(),
     );
-    system.process(ended).is_none()
-        && system
-            .processes()
-            .values()
-            .any(|process| process.parent() == Some(ended))
+    let processes = system.processes().values();
+    let processes = processes.map(|process| Running {
+        id: process.pid().as_u32(),
+        parent: process.parent().map(sysinfo::Pid::as_u32),
+        started: process.start_time(),
+    });
+    processes.collect()
+}
+
+/// Whether a program that the update `ended` started still runs. Windows lists an ended process for
+/// a moment longer and gives its number to a new one soon; the start time tells them apart.
+fn runs_child_of(ended: &Note, processes: &[Running]) -> bool {
+    let holder = processes
+        .iter()
+        .find(|process| process.id == ended.process_id);
+    let holder = holder.filter(|holder| ended.started != Some(holder.started));
+    processes.iter().any(|process| {
+        // What the new holder of the number started began after it.
+        process.parent == Some(ended.process_id)
+            && holder.is_none_or(|holder| process.started <= holder.started)
+    })
+}
+
+fn has_running_child(ended: &Note) -> bool {
+    runs_child_of(ended, &running())
 }
 
 #[cfg(test)]
@@ -395,6 +445,55 @@ mod tests {
         Turn::new(Some(folder.path()), Language::En).with_wait(wait)
     }
 
+    fn noted(turn: &Turn) -> Option<u32> {
+        note(turn.folder.as_ref().unwrap()).map(|note| note.process_id)
+    }
+
+    #[test]
+    fn an_installer_is_found_although_its_update_ended_or_the_number_is_used_again() {
+        let process = |id, parent, started| Running {
+            id,
+            parent: Some(parent),
+            started,
+        };
+        let ended = |started| Note {
+            process_id: 7,
+            started,
+        };
+        let installer = process(20, 7, 101);
+        let runs = |started, others: Vec<Running>| {
+            let mut processes = vec![process(1, 0, 1)];
+            processes.extend(others);
+            runs_child_of(&ended(started), &processes)
+        };
+        assert!(!runs(Some(100), vec![]));
+        for started in [Some(100), None] {
+            assert!(runs(started, vec![process(20, 7, 101)]));
+            // Another program has the number now; its own child is no installer.
+            assert!(runs(started, vec![process(7, 1, 150), process(20, 7, 101)]));
+            assert!(!runs(
+                started,
+                vec![process(7, 1, 150), process(21, 7, 160)]
+            ));
+        }
+        // Windows still lists the update that was just ended.
+        assert!(runs(Some(100), vec![process(7, 1, 100), installer]));
+    }
+
+    #[test]
+    fn a_note_says_when_its_update_started_and_an_older_one_is_read() {
+        let folder = tempdir().unwrap();
+        let turn = turn(&folder, WAIT);
+        turn.take().unwrap();
+        let replacing = turn.replacing();
+        let started = note(turn.folder.as_ref().unwrap()).unwrap().started;
+        assert!(started.is_some_and(|started| started > 0));
+        std::fs::write(folder.path().join(NOTE), "{\"process_id\":7}").unwrap();
+        let older = note(turn.folder.as_ref().unwrap()).unwrap();
+        assert_eq!((older.process_id, older.started), (7, None));
+        drop(replacing);
+    }
+
     #[test]
     fn updates_take_turns_and_leave_nothing_behind() {
         let folder = tempdir().unwrap();
@@ -407,14 +506,11 @@ mod tests {
                         turn.take().unwrap();
                         let replacing = turn.replacing();
                         assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
-                        assert_eq!(
-                            note(turn.folder.as_ref().unwrap()),
-                            Some(std::process::id())
-                        );
+                        assert_eq!(noted(&turn), Some(std::process::id()));
                         assert!(!turn.interrupted(), "every update before it ended normally");
                         thread::sleep(Duration::from_millis(1));
                         drop(replacing);
-                        assert_eq!(note(turn.folder.as_ref().unwrap()), None);
+                        assert_eq!(noted(&turn), None);
                         inside.fetch_sub(1, Ordering::SeqCst);
                     }
                 });
