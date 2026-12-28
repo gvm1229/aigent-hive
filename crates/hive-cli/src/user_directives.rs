@@ -68,11 +68,11 @@ pub(crate) fn work_completion_block_with_notice_alerts(
     let (prefix, alert) = match language {
         UserDirectiveLanguage::En => (
             "- After a Hive write command,",
-            "- After a Hive write command, put its sub-function notice in the final response unchanged as a GitHub Markdown alert box, never inside a code block: paste the JSON `notice_alert_markdown` value as is (if absent, wrap `notice_markdown` in an alert). With only the human output or `notice`, keep every word and use the same shape with `>` blank lines: `> [!NOTE]` (`[!CAUTION]` for cleanup or failures, `[!WARNING]` for setup/update or skipped warnings, `[!IMPORTANT]` for planning/implementation/design, `[!TIP]` for research/writing); for a sub-function, the call (`> # Apollon called`), its role line (`> > …`), the rest of the first line (`> ## record knowledge: 3`); for Hive itself, `> **Hive called** · …`; item lines `> - …`; the result line `> Result: …`. Never shorten it to a count such as \"recorded 3 facts\".",
+            "- After a Hive write command, put its sub-function notice in the final response unchanged as a GitHub Markdown alert box, never inside a code block: paste JSON `notice_alert_markdown` (if absent, alert-wrap `notice_markdown`). With only human output or `notice`, keep every word, same shape, `>` blank lines: `> [!NOTE]` (`[!CAUTION]` for cleanup or failures, `[!WARNING]` for setup/update or skipped warnings, `[!IMPORTANT]` for planning/implementation/design, `[!TIP]` for research/writing); for a sub-function, the call (`> # Apollon called`), its role line (`> > …`), the rest of the first line (`> ## record knowledge: 3`); for Hive itself, `> **Hive called** · …`; item lines `> - …`; the result line `> Result: …`. Never shorten it to a count.",
         ),
         UserDirectiveLanguage::Ko => (
             "- Hive 쓰기 명령 뒤",
-            "- Hive 쓰기 명령 뒤 최종 응답에 하위 기능 호출 안내를 고치지 않고 코드 블록 없이 GitHub Markdown 알림 상자로 포함: JSON `notice_alert_markdown` 값을 그대로 붙임(없으면 `notice_markdown`을 알림 상자로 감쌈). 사람용 출력이나 `notice`만 있으면 낱말은 그대로 두고 같은 모양을 `>` 빈 줄로 나눠 사용: `> [!NOTE]`(정리·실패 `[!CAUTION]`, 설정·갱신·건너뜀 경고 `[!WARNING]`, 계획·구현·디자인 `[!IMPORTANT]`, 조사·글쓰기 `[!TIP]`), 하위 기능은 호출(`> # Apollon 호출`)·역할 줄(`> > …`)·첫 줄 나머지(`> ## 지식 기록 3개`), Hive 자신은 `> **Hive 호출** · …`, 항목 줄 `> - …`, 결과 줄 `> 결과: …`. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.",
+            "- Hive 쓰기 명령 뒤 최종 응답에 하위 기능 호출 안내를 고치지 않고 코드 블록 없이 Markdown 알림 상자로 포함: JSON `notice_alert_markdown` 값을 붙임(없으면 `notice_markdown`을 감쌈). 사람용 출력이나 `notice`만 있으면 낱말 그대로 같은 모양, `>` 빈 줄 구분: `> [!NOTE]`(정리·실패 `[!CAUTION]`, 설정·갱신·건너뜀 경고 `[!WARNING]`, 계획·구현·디자인 `[!IMPORTANT]`, 조사·글쓰기 `[!TIP]`), 하위 기능은 호출(`> # Apollon 호출`)·역할 줄(`> > …`)·첫 줄 나머지(`> ## 지식 기록 3개`), Hive 자신은 `> **Hive 호출** · …`, 항목 줄 `> - …`, 결과 줄 `> 결과: …`. 개수만 말하기 금지.",
         ),
     };
     let mut rendered = block
@@ -126,6 +126,39 @@ pub(crate) enum WorkspaceHookMode {
     InstructionOnly,
 }
 
+/// The one line about the chosen work style (OV170-436); an unanswered setup gets none. Kept
+/// short because the guidance has a size limit. Antigravity has no workers in 0.17.0.
+pub(crate) fn work_style_line(
+    language: UserDirectiveLanguage,
+    style: crate::user_setup::WorkStyle,
+    workers: bool,
+) -> String {
+    use crate::user_setup::WorkStyle::{Entrust, Short, Together};
+    let (name, how, change) = match language {
+        UserDirectiveLanguage::En => (
+            "Work style",
+            match style {
+                Entrust if workers => "`autonomous-workflow`; `orchestrator` for many tasks.",
+                Entrust => "`autonomous-workflow` by default.",
+                Together => "one session; ask as questions come up.",
+                Short => "new session per task, then a handoff.",
+            },
+            "A called Skill wins. A spoken change is for this chat; \"from now on\" saves it with `user-setup`.",
+        ),
+        UserDirectiveLanguage::Ko => (
+            "작업 방식",
+            match style {
+                Entrust if workers => "`autonomous-workflow`, 일이 여럿이면 `orchestrator`.",
+                Entrust => "`autonomous-workflow` 기본.",
+                Together => "한 세션, 질문마다 멈춤.",
+                Short => "일마다 새 세션, 끝에 인계 글.",
+            },
+            "부른 Skill 우선. 바꾸란 말은 이 대화만, \"앞으로\"면 `user-setup`으로 저장.",
+        ),
+    };
+    format!("- {name} `{}`: {how} {change}\n", style.as_str())
+}
+
 /// Session workspace folder rules (0.17.0, OV170-047), rendered into every host's user block.
 /// Rule 1 names the backup folder the user chose (OV170-109); the default keeps the words.
 pub(crate) fn workspace_block(
@@ -143,7 +176,7 @@ pub(crate) fn workspace_block(
                     "- In Claude Code the Hive plugin hook refuses new items directly under the home folder in a rule 1 session, gives the rule 2 question at session start and saves its answer, and lists new items at the end of a turn so you can ask whether to move them. Never move or delete them without the user's answer.\n"
                 }
                 WorkspaceHookMode::Antigravity => {
-                    "- In Antigravity the Hive plugin hook refuses new items directly under the home folder in a rule 1 session (`PreToolUse`) and adds the rule 2 question at session start (`SessionStart`); Google Antigravity terms allow no turn-end continuation (`Stop`) hook. Never move or delete items without the user's answer.\n"
+                    "- In Antigravity the Hive hook refuses new home-folder items in a rule 1 session (`PreToolUse`) and adds the rule 2 question at session start (`SessionStart`); there is no `Stop` hook. Never move or delete items without the user's answer.\n"
                 }
                 WorkspaceHookMode::InstructionOnly => {
                     "- On this host Hive hooks for these rules are unverified: follow them from this instruction alone. Never move or delete items without the user's answer.\n"
@@ -159,7 +192,7 @@ pub(crate) fn workspace_block(
                     "- Claude Code에서는 Hive 플러그인 훅이 규칙 1 세션의 사용자 폴더 바로 아래 새 항목을 거부하고, 세션 시작 때 규칙 2 질문을 주고 답을 저장하며, 턴 끝에 새 항목을 옮길지 질문하게 함. 사용자 답 없이 이동·삭제 금지.\n"
                 }
                 WorkspaceHookMode::Antigravity => {
-                    "- Antigravity에서는 Hive 플러그인 훅이 규칙 1 세션의 사용자 폴더 바로 아래 새 항목을 거부(`PreToolUse`)하고 세션 시작 때 규칙 2 질문을 안내(`SessionStart`)하며, Google 약관에 따라 턴 끝 자동 계속(`Stop`) 훅은 없음. 사용자 답 없이 이동·삭제 금지.\n"
+                    "- Antigravity: Hive 훅이 규칙 1 세션의 사용자 폴더 직속 새 항목 거부(`PreToolUse`), 시작 때 규칙 2 질문(`SessionStart`). `Stop` 훅 없음. 사용자 답 없이 이동·삭제 금지.\n"
                 }
                 WorkspaceHookMode::InstructionOnly => {
                     "- 이 호스트의 Hive 훅 지원은 미검증: 이 지침만으로 두 규칙 준수. 사용자 답 없이 항목 이동·삭제 금지.\n"

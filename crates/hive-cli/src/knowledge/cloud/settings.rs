@@ -80,6 +80,12 @@ const SHARED: &[Rule] = &[
         ],
     },
     Rule {
+        key: "work_style",
+        ko: "작업 방식",
+        en: "Work style",
+        parts: &[("/work_style", "", "")],
+    },
+    Rule {
         key: "skills",
         ko: "사용할 Skill",
         en: "Skills",

@@ -200,6 +200,14 @@
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
+      "text": "Together => \"one session; ask as questions come up.\","
+    },
+    {
+      "path": "crates/hive-cli/src/user_directives.rs",
+      "text": "Together => \"한 세션, 질문마다 멈춤.\","
+    },
+    {
+      "path": "crates/hive-cli/src/user_directives.rs",
       "text": "\"- Session workspace folder, rule 1: when a session starts in the user home folder itself (Windows `C:\\\\Users\\\\<name>`, macOS `/Users/<name>`), do not ask. Create `~/hive-workspace/<YYYY-MM-DD>-<short-name>/` for the task and keep every new file and folder there. Editing existing files, dot-prefixed tool settings (such as `~/.gitconfig`, `~/.claude/`, or `~/.gemini/`) and `~/hive-backups/` stay allowed; only new items directly under the home folder are refused.\\n\\"
     },
     {
@@ -232,7 +240,7 @@
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
-      "text": "\"- Antigravity에서는 Hive 플러그인 훅이 규칙 1 세션의 사용자 폴더 바로 아래 새 항목을 거부(`PreToolUse`)하고 세션 시작 때 규칙 2 질문을 안내(`SessionStart`)하며, Google 약관에 따라 턴 끝 자동 계속(`Stop`) 훅은 없음. 사용자 답 없이 이동·삭제 금지.\\n\""
+      "text": "\"- Antigravity: Hive 훅이 규칙 1 세션의 사용자 폴더 직속 새 항목 거부(`PreToolUse`), 시작 때 규칙 2 질문(`SessionStart`). `Stop` 훅 없음. 사용자 답 없이 이동·삭제 금지.\\n\""
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -1049,6 +1057,10 @@
     {
       "path": "harness/skills/user-setup/SKILL.md",
       "text": "through `user-worker-limit-count`, or no limit). Unanswered means 3; updates never ask it."
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
+      "text": "In a first setup (quick too) and in the persona group, ask `user-work-style`. Unanswered keeps"
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
