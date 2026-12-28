@@ -30,7 +30,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::usage_monitor::session_choice::Switches;
 pub(crate) use hook::{hook_limits, judge_stored};
-pub(crate) use notice::{notify_passed_resets, notify_stored, record_reading_and_notify};
+pub(crate) use notice::{
+    notify_passed_resets, notify_stored, record_reading_and_notify, send_pending,
+};
 #[cfg(test)]
 pub(crate) use notice::{
     notify_passed_resets_with, notify_stored_with, record_with as record_with_for_test,

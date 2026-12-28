@@ -1,5 +1,6 @@
 use super::{emit_action_result, ActionResult, Evidence};
 mod auto_handoff;
+pub(crate) use auto_handoff::holds_likely_secret;
 pub(crate) mod policy_review;
 use crate::usage::{
     qualify_and_dispatch_snapshot, AutomaticDispatchError, SensorError, UsageMonitorEvidence,

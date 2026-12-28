@@ -885,8 +885,13 @@ fn clean(text: &str, limit: usize) -> String {
 
 /// No likely secret and no absolute path.
 fn publishable(text: &str) -> bool {
-    hive_wiki::check_no_likely_credentials(without_task_numbers(text).as_bytes()).is_ok()
-        && !holds_absolute_path(text)
+    !holds_likely_secret(text) && !holds_absolute_path(text)
+}
+
+/// Whether text a person or an agent wrote seems to hold a password, key or token. Task names
+/// such as `OV170-417-discord` do not count.
+pub(crate) fn holds_likely_secret(text: &str) -> bool {
+    hive_wiki::check_no_likely_credentials(without_task_numbers(text).as_bytes()).is_err()
 }
 
 /// The text with `x` for each digit of a task name such as `OV170-232-uninstall-check`. The

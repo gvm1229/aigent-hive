@@ -1,7 +1,7 @@
 //! One named test per approved spec item (OV170-053 fix 3) and per ADR-0032 rule (UM-1 to UM-3).
 //! Temporary folders only; fake Discord sender; no real host, network or user folder.
 use super::hook::{decide, Event};
-use super::notice::record_with;
+use super::notice::{record_with, send_pending_with};
 use super::reading::{self, Limit, LimitReading, ToolReading};
 use super::*;
 use crate::discord::NotificationOutcome;
@@ -1779,4 +1779,205 @@ fn the_picked_alert_shape_is_sent_with_both_limits() {
         arrives(root.path(), &value, NOW),
         [format!("⚠️ **Antigravity 사용량 알림**\n\n⏱️ 5시간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 95.4% · Gemini 모델\n📅 주간  🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 98.4% · 타사 모델\n🎯 기준  99%\n\n🔄 5시간 초기화  <t:{five}:F> (<t:{five}:R>)\n🔄 주간 초기화  <t:{week}:F> (<t:{week}:R>)\n\n💡 작은 작업부터 추천\n▶️ 시키신 일은 계속 진행")]
     );
+}
+
+// ---- OV170-445: a notice that could not be sent waits for a process that can ----
+
+/// A process whose every send ends with `outcome`; returns what reached Discord.
+fn process(
+    outcome: NotificationOutcome,
+    run: impl FnOnce(&mut dyn FnMut(bool, Option<&str>, &str) -> NotificationOutcome),
+) -> Vec<String> {
+    let mut arrived = Vec::new();
+    run(&mut |_, _, text| {
+        if outcome == NotificationOutcome::Sent {
+            arrived.push(text.to_owned());
+        }
+        outcome
+    });
+    arrived
+}
+
+fn hook_process(
+    root: &std::path::Path,
+    value: &ToolReading,
+    now: u64,
+    outcome: NotificationOutcome,
+) -> Vec<String> {
+    process(outcome, |send| {
+        record_with(root, value, now, send);
+    })
+}
+
+fn monitor_process(root: &std::path::Path, now: u64, outcome: NotificationOutcome) -> Vec<String> {
+    process(outcome, |send| {
+        send_pending_with(root, now, &mut *send);
+        if let Some(value) = reading::read(root, "claude") {
+            notify_stored_with(root, &value, now, &mut *send);
+        }
+        notify_passed_resets_with(root, now, send);
+    })
+}
+
+const NO_TOKEN: NotificationOutcome = NotificationOutcome::MissingBotToken;
+const WITH_TOKEN: NotificationOutcome = NotificationOutcome::Sent;
+
+#[test]
+fn ov170_445_a_floor_notice_of_a_hook_without_a_token_is_sent_once_by_the_monitor() {
+    let root = all_hosts();
+    let low = weekly(10.0, NOW);
+    assert_eq!(
+        hook_process(root.path(), &low, NOW, NO_TOKEN),
+        Vec::<String>::new()
+    );
+    // Another tokenless event changes nothing.
+    assert_eq!(
+        hook_process(root.path(), &low, NOW + 5, NO_TOKEN),
+        Vec::<String>::new()
+    );
+    let sent = monitor_process(root.path(), NOW + 60, WITH_TOKEN);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        monitor_process(root.path(), NOW + 120, WITH_TOKEN),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        hook_process(root.path(), &low, NOW + 130, WITH_TOKEN),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn ov170_445_a_floor_notice_the_monitor_sent_first_is_not_queued_by_a_hook() {
+    let root = all_hosts();
+    let low = weekly(10.0, NOW);
+    reading::write(root.path(), &low, NOW).unwrap();
+    assert_eq!(monitor_process(root.path(), NOW, WITH_TOKEN).len(), 1);
+    assert_eq!(
+        hook_process(root.path(), &low, NOW + 5, NO_TOKEN),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        monitor_process(root.path(), NOW + 60, WITH_TOKEN),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn ov170_445_a_hook_and_the_monitor_at_once_send_one_floor_notice() {
+    for _ in 0..20 {
+        let root = all_hosts();
+        let low = weekly(10.0, NOW);
+        reading::write(root.path(), &low, NOW).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let mut sent = std::thread::scope(|scope| {
+            let hook = scope.spawn(|| {
+                barrier.wait();
+                hook_process(root.path(), &low, NOW, NO_TOKEN)
+            });
+            barrier.wait();
+            let mut sent = monitor_process(root.path(), NOW, WITH_TOKEN);
+            sent.extend(hook.join().unwrap());
+            sent
+        });
+        sent.extend(monitor_process(root.path(), NOW + 60, WITH_TOKEN));
+        sent.extend(monitor_process(root.path(), NOW + 120, WITH_TOKEN));
+        assert_eq!(sent.len(), 1, "{sent:?}");
+    }
+}
+
+/// The monitor was off. A notice is sent while its value is current and never a day later.
+#[test]
+fn ov170_445_a_monitor_that_starts_later_sends_only_a_current_notice() {
+    for (later, expected) in [
+        (NOW + reading::STALE_AFTER_SECONDS - 60, 1),
+        (NOW + reading::STALE_AFTER_SECONDS + 1, 0),
+        (NOW + 86_400, 0),
+    ] {
+        let root = all_hosts();
+        hook_process(root.path(), &weekly(10.0, NOW), NOW, NO_TOKEN);
+        let sent = monitor_process(root.path(), later, WITH_TOKEN);
+        assert_eq!(sent.len(), expected, "{later}: {sent:?}");
+    }
+}
+
+#[test]
+fn ov170_445_both_reset_notices_wait_for_a_process_with_a_token() {
+    // A measured reset seen by the tokenless hook.
+    let root = all_hosts();
+    hook_process(root.path(), &weekly(50.0, NOW), NOW, WITH_TOKEN);
+    let next = ToolReading::new("claude", "claude-statusline", NOW + 60).with_limit(
+        Limit::Weekly,
+        100.0,
+        WEEK_END + 600_000,
+    );
+    assert_eq!(
+        hook_process(root.path(), &next, NOW + 60, NO_TOKEN),
+        Vec::<String>::new()
+    );
+    let sent = monitor_process(root.path(), NOW + 90, WITH_TOKEN);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("was reset"), "{sent:?}");
+    assert_eq!(
+        monitor_process(root.path(), NOW + 150, WITH_TOKEN),
+        Vec::<String>::new()
+    );
+
+    // A passed reset time seen by a monitor without a token; the next hook sends it.
+    let root = all_hosts();
+    let low = ToolReading::new("claude", "claude-statusline", NOW).with_limit(
+        Limit::Weekly,
+        5.0,
+        NOW + 100,
+    );
+    assert_eq!(hook_process(root.path(), &low, NOW, WITH_TOKEN).len(), 1);
+    assert_eq!(
+        monitor_process(root.path(), NOW + 100, NO_TOKEN),
+        Vec::<String>::new()
+    );
+    let sent = hook_process(root.path(), &low, NOW + 130, WITH_TOKEN);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("next Claude session"), "{sent:?}");
+    assert_eq!(
+        monitor_process(root.path(), NOW + 160, WITH_TOKEN),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn ov170_445_a_failed_delivery_waits_a_minute_and_an_unused_discord_keeps_nothing() {
+    let root = all_hosts();
+    let failed = NotificationOutcome::DeliveryFailed;
+    hook_process(root.path(), &weekly(10.0, NOW), NOW, failed);
+    assert_eq!(
+        monitor_process(root.path(), NOW + 30, WITH_TOKEN),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        monitor_process(root.path(), NOW + 60, failed),
+        Vec::<String>::new()
+    );
+    assert_eq!(monitor_process(root.path(), NOW + 120, WITH_TOKEN).len(), 1);
+    assert_eq!(
+        monitor_process(root.path(), NOW + 180, WITH_TOKEN),
+        Vec::<String>::new()
+    );
+
+    for outcome in [
+        NotificationOutcome::Disabled,
+        NotificationOutcome::ChannelNotConfigured,
+    ] {
+        let root = all_hosts();
+        hook_process(root.path(), &weekly(10.0, NOW), NOW, outcome);
+        assert_eq!(
+            monitor_process(root.path(), NOW + 60, WITH_TOKEN),
+            Vec::<String>::new()
+        );
+        let record = fs::read_to_string(
+            root.path()
+                .join(".hive/runtime/usage-readings/tools/notices.json"),
+        )
+        .unwrap();
+        assert!(!record.contains("pending"), "{record}");
+    }
 }

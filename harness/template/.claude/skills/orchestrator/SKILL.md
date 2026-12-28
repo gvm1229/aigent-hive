@@ -21,13 +21,13 @@ user, fix a few lines in one file. Workers handle large documents: all share you
 turn, wake-up turns and turns with no merge too, by reporting plan progress as "63% (24/38)" and the
 biggest item left. Add section 5 counts: "running 3, ready but waiting 2, blocked 7". A waiting
 count above zero goes first, bold, with reasons. If nothing needs the user, send only that line.
-- Worker questions come to you. At every wake check each worker for open questions and for a stop
-  waiting for input, not only progress. Answer pure fact lookups (a file's place, a PR's state)
-  yourself: they are not decisions. If the host cannot message a worker, answer in its next brief.
+- Worker questions come to you. At every wake check each worker for open questions and for a stop waiting for input,
+  not only progress. Answer pure fact lookups (a file's place, a PR's state) yourself: they are not decisions. If the host cannot message a worker, answer in its next brief.
 - Default, manual control: never decide for the user, who manages only this session. Make each
   question stand alone, name its worker and task, and batch all workers' questions in one question
   tool call (`AskUserQuestion`, `request_user_input`, `ask_question`; else numbered options): at
-  once if a worker can do nothing without the answer, else when the user next speaks. Relay answers.
+  once if a worker can do nothing without the answer, else when the user next speaks. Relay answers. User away and
+  Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval.
 - Only while `autonomous-workflow` is also active, answer them yourself by its three classes;
   otherwise the default applies. What it keeps for the user waits for the end of the stage unless it
   blocks all later work. Log each answer: worker and task, question, options, choice, reason.

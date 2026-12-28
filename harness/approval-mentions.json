@@ -468,6 +468,14 @@
     },
     {
       "path": "harness/skills/autonomous-workflow/SKILL.md",
+      "text": "Discord is set up, use `hive discord ask` and then `hive discord wait` as rule 6 says; that"
+    },
+    {
+      "path": "harness/skills/autonomous-workflow/SKILL.md",
+      "text": "answer never approves anything. Give two to four concrete"
+    },
+    {
+      "path": "harness/skills/autonomous-workflow/SKILL.md",
       "text": "- Approval-required actions stay approval-required: sending messages, publishing (except what an"
     },
     {
@@ -661,6 +669,10 @@
     {
       "path": "harness/skills/orchestrator/SKILL.md",
       "text": "Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval."
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
