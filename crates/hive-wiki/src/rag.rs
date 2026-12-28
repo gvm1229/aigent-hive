@@ -8357,4 +8357,51 @@ mod tests {
         assert!(inherits_keep_here(targets, "Another text.", &published));
         assert!(!inherits_keep_here([&other], "The same text.", &waiting));
     }
+
+    #[test]
+    fn a_successor_of_a_marked_claim_is_marked_in_every_collection() {
+        for collection in [
+            USER_ROOT_COLLECTION_ID,
+            &format!("collection-{}", "a".repeat(64)),
+        ] {
+            let mut first = plan_remember(&[], &remember_request(collection, "Use tabs."), 1)
+                .expect("first")
+                .new_claim
+                .expect("claim");
+            set_kept_here(&mut first, true);
+            let mut request = remember_request(collection, "Use spaces.");
+            request.supersedes = vec![first.claim_id.clone()];
+            let next = plan_remember(std::slice::from_ref(&first), &request, 2)
+                .expect("replace")
+                .new_claim
+                .expect("claim");
+            assert!(is_kept_here(&next), "{collection}");
+        }
+    }
+
+    #[test]
+    fn a_returned_fact_keeps_its_mark() {
+        let collection = USER_ROOT_COLLECTION_ID;
+        let mut first = plan_remember(&[], &remember_request(collection, "Use tabs."), 1)
+            .expect("first")
+            .new_claim
+            .expect("claim");
+        set_kept_here(&mut first, true);
+        let mut request = remember_request(collection, "Use spaces.");
+        request.supersedes = vec![first.claim_id.clone()];
+        let plan = plan_remember(std::slice::from_ref(&first), &request, 2).expect("replace");
+        // Its replacement disappears and the fact is said again with labels of its own.
+        let claims = vec![plan.superseded_claims[0].clone()];
+        let mut restated = remember_request(collection, "Use tabs.");
+        restated.lifetime = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        let revived = plan_remember(&claims, &restated, 3)
+            .expect("revive")
+            .new_claim
+            .expect("revived");
+        assert_eq!(revived.claim_id, first.claim_id);
+        assert!(is_kept_here(&revived));
+    }
 }

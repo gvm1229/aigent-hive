@@ -1818,8 +1818,8 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
             )
         } else if !global {
             job.say(
-                "표시를 풀었습니다. 지금은 프로젝트 지식을 클라우드로 보내지 않습니다.",
-                "The mark is removed. Hive does not send project knowledge to the cloud now.",
+                "표시를 풀었습니다. 이 시험판은 아직 프로젝트 지식을 클라우드로 보내지 않습니다.",
+                "The mark is removed. This test version does not send project knowledge to the cloud yet.",
             )
         } else if connected {
             job.say(

@@ -1,7 +1,7 @@
 use super::super::cloud_apply::tests::{claim, claim_path, page_portable, Cloud, Computer};
 use super::super::SUPPRESSION_RELATIVE;
 use super::*;
-use crate::cloud_sync::CloudPolicy;
+use crate::cloud_sync::{CloudConflict, CloudConflictKind, CloudPolicy};
 use crate::rag::{claim_digest, plan_remember, ClaimLifetime};
 use std::fs;
 
@@ -291,4 +291,31 @@ fn an_answer_does_not_fit_changed_content() {
     dated.digest = claim_digest(&dated);
     second.write_claim(&dated);
     assert_ne!(ask(&second, &arrived).remove(0).id, before.id);
+}
+
+/// No answer could send a marked claim, so a saved difference about it asks nothing.
+#[test]
+fn nothing_is_asked_about_a_marked_claim() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let (mut fact, _) = facts();
+    computer.write_claim(&fact);
+    computer.sync(&mut cloud);
+    let path = claim_path(&fact);
+    let mut other = cloud.items[&path].clone();
+    let mut changed = fact.clone();
+    changed.normalized_fact = "Changed elsewhere.".to_owned();
+    changed.digest = claim_digest(&changed);
+    other.content = crate::rag::render_claim_markdown(&changed).expect("render");
+    computer.state.conflicts.insert(
+        path,
+        CloudConflict {
+            kind: CloudConflictKind::DeletedInCloud,
+            cloud: other,
+        },
+    );
+    assert_eq!(ask(&computer, &BTreeSet::new()).len(), 1);
+    crate::rag::set_kept_here(&mut fact, true);
+    computer.write_claim(&fact);
+    assert!(ask(&computer, &BTreeSet::new()).is_empty());
 }

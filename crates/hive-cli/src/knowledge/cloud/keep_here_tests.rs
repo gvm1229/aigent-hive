@@ -148,6 +148,11 @@ fn keeping_the_shown_knowledge_marks_it() {
     two.forget_last_sync();
     two.run("sync --local-only upload");
     assert!(!two.requests().contains(SECRET));
+    // Removing the mark ends the answer, so the next sync sends it.
+    two.run("sync --local-only keep");
+    assert_eq!(two.keep_here(SECRET, "no").exit_code, 0);
+    two.run("sync");
+    assert!(two.requests().contains(SECRET));
 }
 
 #[test]
@@ -430,7 +435,8 @@ fn removing_a_project_mark_says_projects_stay_here() {
         assert_eq!(done.exit_code, 0, "{}", done.message);
         if answer == "no" {
             assert!(
-                done.message.contains("does not send project knowledge"),
+                done.message
+                    .contains("does not send project knowledge to the cloud yet"),
                 "{}",
                 done.message
             );

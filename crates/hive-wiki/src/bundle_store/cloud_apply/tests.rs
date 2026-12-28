@@ -1,4 +1,5 @@
 use super::*;
+use crate::cloud_sync::{CloudConflict, CloudConflictKind};
 use crate::collection::{CollectionKind, CollectionVisibility};
 use crate::rag::{
     claim_digest, render_claim_markdown, AssertionStatus, CanonicalClaim, ClaimDeprecation,
@@ -64,7 +65,7 @@ fn page(id: &str, body: &str) -> String {
 #[derive(Default)]
 pub(in crate::bundle_store) struct Cloud {
     version: u64,
-    items: BTreeMap<String, CloudItem>,
+    pub(in crate::bundle_store) items: BTreeMap<String, CloudItem>,
 }
 
 impl Cloud {
@@ -1395,6 +1396,24 @@ fn the_last_gate_refuses_a_marked_claim() {
         base_version: 0,
         deleted: false,
     };
+    // The mark alone refuses, whatever is shared: a project claim and a deletion too.
+    let mut project = claim(&project_id(), 'c', "Only here, in a project.");
+    crate::rag::set_kept_here(&mut project, true);
+    let empty = |kept: &[&CanonicalClaim]| LocalFiles {
+        files: BTreeMap::new(),
+        withheld: BTreeSet::new(),
+        left_out: BTreeSet::new(),
+        kept: kept.iter().map(|claim| claim_path(claim)).collect(),
+    };
+    assert!(mark_keeps_here(&upload(&project), &empty(&[])));
+    assert!(!mark_keeps_here(&upload(&free), &empty(&[])));
+    let deletion = CloudUpload {
+        content: String::new(),
+        deleted: true,
+        ..upload(&free)
+    };
+    assert!(mark_keeps_here(&deletion, &empty(&[&free])));
+    assert!(!mark_keeps_here(&deletion, &empty(&[])));
     let mut uploads = vec![upload(&marked), upload(&free)];
     let plan = CloudPlan {
         steps: BTreeMap::new(),
@@ -1410,6 +1429,41 @@ fn the_last_gate_refuses_a_marked_claim() {
     gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
     let left: Vec<_> = uploads.into_iter().map(|upload| upload.path).collect();
     assert_eq!(left, [claim_path(&free)]);
+}
+
+/// Two computers can hold one fact under one ID. A mark on one of them is neither overwritten
+/// by the cloud's copy nor answered with a deletion (OV170-428).
+#[test]
+fn a_marked_claim_the_cloud_has_stays_as_it_is() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let fact = global('a', "The same fact.");
+    let mut marked = fact.clone();
+    crate::rag::set_kept_here(&mut marked, true);
+    first.write_claim(&fact);
+    first.sync(&mut cloud);
+    second.write_claim(&marked);
+    second.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let here = fs::read_to_string(second.root.path().join(&marked.locator)).expect("claim");
+    assert!(here.contains("keep_here: true"), "{here}");
+
+    // Marked after it was sent: nothing changes or goes away in the cloud.
+    let before = cloud.live();
+    first.write_claim(&marked);
+    let path = claim_path(&marked);
+    first.state.deferred = BTreeSet::from([path.clone()]);
+    first.state.conflicts.insert(
+        path.clone(),
+        CloudConflict {
+            kind: CloudConflictKind::BothChanged,
+            cloud: cloud.items[&path].clone(),
+        },
+    );
+    let outcome = first.sync(&mut cloud);
+    assert!(outcome.uploads.is_empty());
+    assert_eq!(cloud.live(), before);
+    assert!(first.state.deferred.is_empty() && first.state.conflicts.is_empty());
 }
 
 /// A global page that cannot be read in a run keeps its waiting answer.

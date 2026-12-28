@@ -1474,12 +1474,6 @@ impl RagStore {
                     )?;
                     let mut promoted = promoted_claim_from_plan(&plan, &claims, &request)?;
                     writes.extend(remember_plan_writes(&plan, &known)?);
-                    // The same fact may be there already, unmarked.
-                    if is_kept_here(&promoted_source) && !is_kept_here(&promoted) {
-                        set_kept_here(&mut promoted, true);
-                        insert_claim_write(&mut writes, &promoted)?;
-                        replace_loaded_claim(&mut claims, promoted.clone());
-                    }
                     apply_remember_plan_to_claims(&mut claims, &plan);
                     // A subject relabel never stamps scan metadata onto an existing claim.
                     if plan.new_claim.is_some() && plan.disposition != RememberDisposition::Update {
@@ -4097,8 +4091,8 @@ fn plan_reviewed_claim_upserts(
             .find(|existing| scan_claim_semantically_matches(existing, &candidate))
         {
             let current_id = current.claim_id.clone();
-            // The claim that stays replaces the others, so it inherits their mark. Scan
-            // claims belong to projects, which the cloud never has.
+            // The claim that stays replaces the others, so it inherits their mark. No
+            // exception for what the cloud has: a rescan marks rather than guesses.
             if !is_kept_here(current)
                 && inherits_keep_here(&active, &current.normalized_fact, &BTreeSet::new())
             {
@@ -8053,6 +8047,55 @@ mod tests {
     }
 
     #[test]
+    fn the_claim_a_rescan_keeps_takes_the_mark_of_its_twin() {
+        let (temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        let collection_id = store
+            .register_collection(registration(scanned.path(), "twins"))
+            .expect("register scan collection")
+            .collection
+            .collection_id;
+        let inventory = scan_inventory(&[("docs/keep.md", b"stable evidence\n")]);
+        let reviewed = validate_claims(
+            &inventory,
+            &[reviewed_scan_claim(
+                "keep",
+                "The project keeps stable documentation.",
+                "docs/keep.md",
+                &inventory,
+            )],
+        )
+        .expect("reviewed claims");
+        store
+            .apply_reviewed_claims(&collection_id, &reviewed)
+            .expect("apply");
+        let registry = store.load_registry().expect("registry");
+        let first = store.load_claims(&registry).expect("claims").remove(0);
+        let mut twin = first.clone();
+        twin.claim_id = format!("claim-{}", "f".repeat(64));
+        twin.locator = first.locator.replace(&first.claim_id, &twin.claim_id);
+        twin.digest = claim_digest(&twin);
+        crate::rag::set_kept_here(&mut twin, true);
+        std::fs::write(
+            temporary.path().join(&twin.locator),
+            render_claim_markdown(&twin).expect("render"),
+        )
+        .expect("twin");
+        store.rebuild().expect("rebuild");
+
+        store
+            .apply_reviewed_claims(&collection_id, &reviewed)
+            .expect("apply again");
+        let claims = store.load_claims(&registry).expect("claims");
+        let kept = claims
+            .iter()
+            .find(|claim| claim.status != AssertionStatus::Superseded)
+            .expect("one stays");
+        assert_eq!(kept.claim_id, first.claim_id);
+        assert!(crate::rag::is_kept_here(kept));
+    }
+
+    #[test]
     fn an_explicitly_promoted_claim_keeps_its_mark() {
         let (_temporary, store) = store();
         let scanned = tempfile::tempdir().expect("scanned root");
@@ -8118,6 +8161,18 @@ mod tests {
             )
             .expect("atomic promotion");
         assert!(crate::rag::is_kept_here(&promoted.promoted_claim));
+        let global = BTreeSet::from([promoted.promoted_claim.claim_id.clone()]);
+        store.set_keep_here(&global, false).expect("unmark");
+        let again = store
+            .promote_reviewed_scan_claim_atomic(
+                &collection.collection_id,
+                "promotable-profile",
+                &promoted.source_claim.digest,
+                &request,
+            )
+            .expect("repeat");
+        assert!(crate::rag::is_kept_here(&again.promoted_claim));
+        assert!(!again.store.changed_paths.is_empty());
     }
 
     #[test]

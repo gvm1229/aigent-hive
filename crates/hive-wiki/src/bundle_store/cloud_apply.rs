@@ -477,13 +477,16 @@ fn gate_uploads(
     plan: &CloudPlan,
     local: &LocalFiles,
 ) -> usize {
-    uploads.retain(|upload| {
-        is_shared_path(&upload.path)
-            && !local.kept.contains(&upload.path)
-            && !claim_of(&upload.path, upload.content.as_bytes())
-                .is_some_and(|claim| is_kept_here(&claim))
-    });
+    uploads.retain(|upload| is_shared_path(&upload.path) && !mark_keeps_here(upload, local));
     hold_back_replaced(uploads, state, plan, local)
+}
+
+/// Whether "keep only on this computer" keeps this upload here (OV170-428). It never asks which
+/// collections are shared: the mark holds for a project claim as it does for a global one.
+fn mark_keeps_here(upload: &CloudUpload, local: &LocalFiles) -> bool {
+    local.kept.contains(&upload.path)
+        || claim_of(&upload.path, upload.content.as_bytes())
+            .is_some_and(|claim| is_kept_here(&claim))
 }
 
 /// Send no mark that retires a fact unless the fact that replaces it reaches the other computers

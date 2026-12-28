@@ -1150,8 +1150,7 @@ fn adopt_rehomes(
     )?;
     // Read again: an adopt that also committed other decisions changed the store just now.
     let claims = store.load_canonical_snapshot(1)?.claims;
-    let published = super::cloud::published_claims(user_root);
-    let prepared = super::optimize_rehome::prepare(store, &claims, rehomes, &published)?;
+    let prepared = super::optimize_rehome::prepare(store, &claims, rehomes)?;
     let backup = full_backup(user_root, &operation_id)?;
     // The record is written first, so an interrupted move still has its exact originals.
     let record_path = user_root
