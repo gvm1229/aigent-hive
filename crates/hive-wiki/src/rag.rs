@@ -3354,20 +3354,6 @@ pub fn plan_remember_batch(
     requests: &[RememberRequest],
     revision: u64,
 ) -> Result<Vec<RememberPlan>, RagError> {
-    plan_remember_batch_published(existing, requests, revision, &BTreeSet::new())
-}
-
-/// [`plan_remember_batch`] with the claims the cloud has now ([`plan_remember_published`]).
-///
-/// # Errors
-///
-/// As [`plan_remember_batch`].
-pub fn plan_remember_batch_published(
-    existing: &[CanonicalClaim],
-    requests: &[RememberRequest],
-    revision: u64,
-    published: &BTreeSet<String>,
-) -> Result<Vec<RememberPlan>, RagError> {
     if requests.is_empty() {
         return Err(RagError::InvalidInput(
             "remember batch requires at least one fact".to_owned(),
@@ -3390,18 +3376,15 @@ pub fn plan_remember_batch_published(
     let mut working = existing.to_vec();
     let mut plans = Vec::with_capacity(requests.len());
     for (index, request) in requests.iter().enumerate() {
-        let plan =
-            plan_remember_published(&working, request, revision, published).map_err(|error| {
-                match error {
-                    RagError::InvalidInput(message) => {
-                        RagError::InvalidInput(format!("batch fact {}: {message}", index + 1))
-                    }
-                    RagError::Conflict(message) => {
-                        RagError::Conflict(format!("batch fact {}: {message}", index + 1))
-                    }
-                    other => other,
-                }
-            })?;
+        let plan = plan_remember(&working, request, revision).map_err(|error| match error {
+            RagError::InvalidInput(message) => {
+                RagError::InvalidInput(format!("batch fact {}: {message}", index + 1))
+            }
+            RagError::Conflict(message) => {
+                RagError::Conflict(format!("batch fact {}: {message}", index + 1))
+            }
+            other => other,
+        })?;
         for rewritten in &plan.superseded_claims {
             if let Some(slot) = working
                 .iter_mut()
