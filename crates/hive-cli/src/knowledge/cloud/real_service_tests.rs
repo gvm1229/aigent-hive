@@ -471,8 +471,9 @@ fn the_side_dropped_in_a_conflict_is_not_kept_only_here() {
     let screen = second.run("connect --provider supabase");
     let question = second.choose(&screen, 0);
     assert_eq!(question.code, "hive.cloud-local-only-question");
+    // The mark travels with the fact, so another service is never asked about it (OV170-428).
     assert!(
-        question.message.contains("quiet shell"),
+        !question.message.contains("quiet shell"),
         "{}",
         question.message
     );
