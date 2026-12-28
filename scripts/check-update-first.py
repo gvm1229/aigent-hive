@@ -46,6 +46,7 @@ FLOW_FORBIDDEN = (
 ALLOWED_CRATE_PATHS = {
     "crate::user_install::resolve_user_root_path": "finds the user root folder; reads no state",
     "crate::emit_action_result": "prints the result; reads no state",
+    "crate::console::stderr": "writes output; reads no state",
     "crate::human_output::guidance": "prints guidance lines; reads no state",
     "crate::display_options::quiet": "reads the in-process quiet flag",
     "crate::migration::pointer_sentence": "formats a sentence from a given value",
