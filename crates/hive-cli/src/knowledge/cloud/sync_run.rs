@@ -23,9 +23,10 @@ use hive_wiki::bundle_store::cloud_apply::{
 use hive_wiki::cloud_sync::{
     is_held_mark, is_shared_path, CloudDecision, CloudItem, CloudPolicy, CloudState,
 };
+use hive_wiki::store::RagStore;
 use hive_wiki::WikiError;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::time::Duration;
 
@@ -60,6 +61,8 @@ pub(super) struct SyncReport {
     pub(super) deleted: Vec<String>,
     /// Paths only this computer has, kept back for the user's answer or because of it.
     pub(super) held: Vec<String>,
+    /// Claims the answer "keep only here" marked in this run.
+    pub(super) marked: usize,
     /// Where the deleted and replaced files were copied first.
     pub(super) backups: Vec<String>,
     /// Paths changed on both sides; this computer keeps its own content.
@@ -123,6 +126,10 @@ fn sync_once(
 ) -> Result<SyncReport, Stop> {
     let provider = cloud.provider;
     let mut report = SyncReport::default();
+    // Before anything can fail: the answer is written into the knowledge itself.
+    if options.local_only == Some(LocalOnly::Keep) {
+        report.marked = mark_kept(job, cloud)?;
+    }
     check_plan(job, connection, cloud, &mut report)?;
     if options.address == Some(AddressAnswer::Always) {
         connection.address = options.address;
@@ -272,6 +279,21 @@ fn sync_once(
         job.records.save_computers(cloud, computers)?;
     }
     Ok(report)
+}
+
+/// The answer "keep only here": mark every claim the question showed. A page has no place
+/// for the mark and stays held by its path. Returns how many claims got it.
+fn mark_kept(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usize, WikiError> {
+    let shown = kept(job.user_root, &job.records.state(cloud))?;
+    let claims = shown
+        .iter()
+        .filter_map(|path| path.split_once("/Claims/")?.1.strip_suffix(".md"))
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    if !claims.is_empty() {
+        RagStore::open(job.user_root)?.set_keep_here(&claims, true)?;
+    }
+    Ok(claims.len())
 }
 
 /// Name what only this computer has, and whether the user still has to decide about it.

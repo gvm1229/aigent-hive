@@ -109,6 +109,9 @@ pub struct BundleExportResult {
     pub absolute_path_excluded_count: usize,
     /// Entries excluded by the confidential boundary.
     pub confidential_excluded_count: usize,
+    /// Claims left out because they are marked "keep only on this computer".
+    #[serde(default)]
+    pub kept_here_excluded_count: usize,
     /// Durable destination publication result.
     pub disposition: BundleExportDisposition,
     /// Digest of the exact complete archive bytes.
@@ -136,6 +139,9 @@ pub struct BundleExportPreview {
     pub absolute_path_excluded_count: usize,
     /// Entries excluded by the confidential boundary.
     pub confidential_excluded_count: usize,
+    /// Claims left out because they are marked "keep only on this computer".
+    #[serde(default)]
+    pub kept_here_excluded_count: usize,
     /// Digest of the exact archive that a subsequent export would publish.
     pub archive_sha256: String,
     /// Exact prospective archive byte length.
@@ -679,6 +685,8 @@ struct ExportExclusions {
     candidate_bytes: usize,
     /// Portable paths whose file here is not knowledge.
     left_out: BTreeSet<String>,
+    /// Portable paths of claims marked "keep only on this computer" (OV170-428).
+    kept_here: BTreeSet<String>,
 }
 
 impl ExportExclusions {
@@ -800,6 +808,7 @@ pub fn export_bundle(
         credential_excluded_count: prepared.exclusions.credential,
         absolute_path_excluded_count: prepared.exclusions.absolute_path,
         confidential_excluded_count: prepared.exclusions.confidential,
+        kept_here_excluded_count: prepared.exclusions.kept_here.len(),
         disposition,
         archive_sha256: receipt.archive_sha256().to_owned(),
         byte_length: receipt.byte_length(),
@@ -829,6 +838,7 @@ pub fn preview_export_bundle(
         credential_excluded_count: prepared.exclusions.credential,
         absolute_path_excluded_count: prepared.exclusions.absolute_path,
         confidential_excluded_count: prepared.exclusions.confidential,
+        kept_here_excluded_count: prepared.exclusions.kept_here.len(),
         archive_sha256: encoded.plan().archive_sha256().to_owned(),
         byte_length: u64::try_from(encoded.archive().len())
             .map_err(|_| WikiError::Io("bundle preview length does not fit u64".to_owned()))?,
@@ -1637,6 +1647,11 @@ fn collect_export_claims(
                 continue;
             }
         };
+        // Sync and export both read claims here, so a marked one reaches neither.
+        if crate::rag::is_kept_here(&claim) {
+            exclusions.kept_here.insert(portable_path);
+            continue;
+        }
         if claim_has_absolute_locator(&claim) {
             exclusions.absolute_path += 1;
             push_export_entry(

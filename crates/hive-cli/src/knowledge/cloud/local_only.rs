@@ -3,7 +3,7 @@
 
 use super::job::{question, Choice, Job, Stop};
 use crate::user_setup::InterfaceLanguage;
-use hive_wiki::bundle_store::cloud_apply::cloud_local_files;
+use hive_wiki::bundle_store::cloud_apply::{cloud_local_files, cloud_marked_paths};
 use hive_wiki::cloud_sync::{is_shared_path, CloudState};
 use hive_wiki::rag::{is_retired, parse_claim_markdown, CanonicalClaim, RagVisibility};
 use hive_wiki::WikiError;
@@ -52,6 +52,9 @@ pub(super) fn kept(user_root: &Path, state: &CloudState) -> Result<Vec<String>, 
         .filter(|path| is_shared_path(path))
         .cloned()
         .collect();
+    // A marked claim is answered already; only `keep-here` changes that.
+    let marked = cloud_marked_paths(user_root)?;
+    held.retain(|path| !marked.contains(path));
     let topics = replaced_by_cloud(user_root, state)?;
     let files = cloud_local_files(user_root, &held)?;
     held.retain(|path| {

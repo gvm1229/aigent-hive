@@ -424,3 +424,20 @@ Neon keeps a deleted project for a while so that it can be recovered.
 - Not checked: a sync after resetting the database password on the real Supabase website. Creating a new project and connecting to it was checked with `0.17.0-test.37`
 - Not checked yet: two physically different computers, macOS and Linux, running inside the AI apps, and the screens after a free limit is exceeded
 - If your screen differs from this guide, follow the screen
+
+## Keep one piece of knowledge only on this computer
+
+This command marks one piece of knowledge to stay only here. `<id>` is its number.
+
+```console
+hive knowledge cloud keep-here --claim <id> --answer yes
+```
+
+- Marked knowledge is never sent to the cloud and is left out of export files. A newer text that replaces it keeps the mark. The command also works on a computer without a cloud
+- Hive's backup of this computer keeps it, with the mark
+- To remove the mark, run the same command with `--answer no`. One piece at a time
+- Knowledge your other computers already use cannot be marked. To stop using it everywhere, forget it
+- Note: putting back a backup made before you marked it can remove the mark. Mark it again afterwards
+- Note: an older Hive on this computer cannot read a marked knowledge file
+
+When connecting asks what to do, keeping knowledge on this computer (`--local-only keep`) marks it the same way. Sending (`--local-only upload`) sends only unmarked knowledge and never removes a mark.

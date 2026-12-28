@@ -10,12 +10,13 @@ use crate::collection::{
 };
 use crate::left_out::{self, LeftOutNote, LeftOutReason};
 use crate::rag::{
-    build_rag_index, claim_digest, document_digest, parse_claim_markdown, plan_remember,
-    render_claim_markdown, retrieve_serialized, validate_document, AssertionStatus, CanonicalClaim,
-    CanonicalDocument, ClaimKind, ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact,
-    RagLanguage, RagSnapshot, RagVisibility, RememberDisposition, RememberPlan, RememberRequest,
-    RememberSourceKind, RetrievalRequest, RetrievalResult, RetrievalScope,
-    MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
+    build_rag_index, claim_digest, document_digest, inherits_keep_here, is_kept_here,
+    parse_claim_markdown, plan_remember, render_claim_markdown, retrieve_serialized, set_kept_here,
+    validate_document, AssertionStatus, CanonicalClaim, CanonicalDocument, ClaimKind,
+    ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact, RagLanguage, RagSnapshot,
+    RagVisibility, RememberDisposition, RememberPlan, RememberRequest, RememberSourceKind,
+    RetrievalRequest, RetrievalResult, RetrievalScope, MAX_SERIALIZED_INDEX_BYTES,
+    RAG_SCHEMA_VERSION,
 };
 use crate::scan::{
     ClaimKind as ScanClaimKind, ReviewedClaim, ScanClaimMetadata, ScanPromotionStatus,
@@ -1151,6 +1152,35 @@ impl RagStore {
         self.commit_canonical_writes_locked(writes.into_iter().collect())
     }
 
+    /// Set or remove "keep only on this computer" (OV170-428) on the claims with these IDs,
+    /// replaced ones too. Nothing else changes. Returns the changed paths.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a dirty store, invalid canonical files or a failed publication.
+    pub fn set_keep_here(
+        &self,
+        claim_ids: &BTreeSet<String>,
+        kept: bool,
+    ) -> Result<Vec<String>, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let registry = self.load_registry()?;
+        let mut writes = BTreeMap::new();
+        for mut claim in self.load_claims(&registry)? {
+            if claim_ids.contains(&claim.claim_id) && is_kept_here(&claim) != kept {
+                set_kept_here(&mut claim, kept);
+                insert_claim_write(&mut writes, &claim)?;
+            }
+        }
+        if writes.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .commit_canonical_writes_locked(writes.into_iter().collect())?
+            .changed_paths)
+    }
+
     /// Move claims to another collection or visibility in one canonical commit (cross-project
     /// rehome). The remember plans write each fact at its new place, with the usual same-key
     /// replacement there; each `(current, deprecated)` pair keeps an original as a deprecated
@@ -1432,7 +1462,11 @@ impl RagStore {
             validate_automatic_promotion_source(&source)?;
             let request = automatic_scan_promotion_request(&source)?;
             match plan_remember(&claims, &request, target_generation) {
-                Ok(plan) => {
+                Ok(mut plan) => {
+                    // A marked source makes a marked global claim, without the exception.
+                    if let Some(claim) = plan.new_claim.as_mut().filter(|_| is_kept_here(&source)) {
+                        set_kept_here(claim, true);
+                    }
                     let promoted_source = advance_scan_promotion_status(
                         source,
                         ScanPromotionStatus::Promoted,
@@ -1588,15 +1622,27 @@ impl RagStore {
         )?;
         validate_scan_promotion_request(&source, user_root_request)?;
         let target_generation = self.next_generation()?;
-        let remember_plan =
+        let mut remember_plan =
             plan_remember(&claims, user_root_request, target_generation).map_err(rag_error)?;
-        let promoted_claim = promoted_claim_from_plan(&remember_plan, &claims, user_root_request)?;
+        if let Some(claim) = remember_plan
+            .new_claim
+            .as_mut()
+            .filter(|_| is_kept_here(&source))
+        {
+            set_kept_here(claim, true);
+        }
+        let mut promoted_claim =
+            promoted_claim_from_plan(&remember_plan, &claims, user_root_request)?;
         let known = registry
             .collections
             .iter()
             .map(|collection| collection.collection_id.as_str())
             .collect::<BTreeSet<_>>();
         let mut writes = remember_plan_writes(&remember_plan, &known)?;
+        if is_kept_here(&source) && !is_kept_here(&promoted_claim) {
+            set_kept_here(&mut promoted_claim, true);
+            insert_claim_write(&mut writes, &promoted_claim)?;
+        }
         let mut source_claim = source;
         if source_claim
             .scan_metadata
@@ -4045,6 +4091,16 @@ fn plan_reviewed_claim_upserts(
             .find(|existing| scan_claim_semantically_matches(existing, &candidate))
         {
             let current_id = current.claim_id.clone();
+            // The claim that stays replaces the others, so it inherits their mark. No
+            // exception for what the cloud has: a rescan marks rather than guesses.
+            if !is_kept_here(current)
+                && inherits_keep_here(&active, &current.normalized_fact, &BTreeSet::new())
+            {
+                let mut marked = current.clone();
+                set_kept_here(&mut marked, true);
+                insert_claim_write(writes, &marked)?;
+                replace_loaded_claim(claims, marked);
+            }
             for existing in active
                 .iter()
                 .filter(|existing| existing.claim_id != current_id)
@@ -4073,6 +4129,9 @@ fn plan_reviewed_claim_upserts(
                 claims,
                 writes,
             )?;
+        }
+        if inherits_keep_here(&active, &candidate.normalized_fact, &BTreeSet::new()) {
+            set_kept_here(&mut candidate, true);
         }
         candidate.supersedes = active.iter().map(|claim| claim.claim_id.clone()).collect();
         candidate.digest = claim_digest(&candidate);
@@ -7886,6 +7945,272 @@ mod tests {
             .iter()
             .filter(|claim| claim.collection_id == USER_ROOT_COLLECTION_ID)
             .all(|claim| claim.status == AssertionStatus::Superseded));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn a_rescanned_claim_keeps_its_mark() {
+        let (_temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        let registration = store
+            .register_collection(registration(scanned.path(), "incremental-inventory"))
+            .expect("register scan collection");
+        let collection_id = registration.collection.collection_id;
+        let before = scan_inventory(&[
+            ("docs/keep.md", b"stable evidence\n"),
+            ("docs/old.md", b"movable evidence\n"),
+            ("docs/delete.md", b"delete-only evidence\n"),
+        ]);
+        let before_review = validate_claims(
+            &before,
+            &[
+                reviewed_scan_claim(
+                    "keep",
+                    "The project keeps stable documentation.",
+                    "docs/keep.md",
+                    &before,
+                ),
+                reviewed_scan_claim(
+                    "moved",
+                    "The project documents a movable convention.",
+                    "docs/old.md",
+                    &before,
+                ),
+                reviewed_scan_claim(
+                    "deleted",
+                    "The project documents delete-only behavior.",
+                    "docs/delete.md",
+                    &before,
+                ),
+            ],
+        )
+        .expect("before reviewed claims");
+        store
+            .apply_reviewed_claims(&collection_id, &before_review)
+            .expect("apply before claims");
+        let registry = store.load_registry().expect("registry");
+        let before_claims = store.load_claims(&registry).expect("before claims");
+        let before_by_key = before_claims
+            .iter()
+            .filter(|claim| claim.collection_id == collection_id)
+            .map(|claim| (claim.claim_key.clone(), claim.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let ids = before_by_key
+            .values()
+            .map(|claim| claim.claim_id.clone())
+            .collect();
+        store.set_keep_here(&ids, true).expect("mark");
+        let after = scan_inventory(&[
+            ("docs/keep.md", b"stable evidence\n"),
+            ("docs/new.md", b"movable evidence\n"),
+        ]);
+        let delta = diff_inventory(&before, &after);
+        assert_eq!(delta.removed, vec!["docs/delete.md"]);
+        assert_eq!(
+            delta.renamed,
+            vec![("docs/old.md".to_owned(), "docs/new.md".to_owned())]
+        );
+        let after_review = validate_claims(
+            &after,
+            &[
+                reviewed_scan_claim(
+                    "keep",
+                    "The project keeps stable documentation.",
+                    "docs/keep.md",
+                    &after,
+                ),
+                reviewed_scan_claim(
+                    "moved",
+                    "The project documents a movable convention.",
+                    "docs/new.md",
+                    &after,
+                ),
+            ],
+        )
+        .expect("after reviewed claims");
+        store
+            .apply_reviewed_claims(&collection_id, &after_review)
+            .expect("apply incremental reviewed claims");
+        let after_claims = store.load_claims(&registry).expect("after claims");
+        let moved = after_claims.iter().find(|claim| {
+            claim.claim_key == "scan.moved" && claim.status != AssertionStatus::Superseded
+        });
+        let moved = moved.expect("moved claim");
+        assert_ne!(moved.claim_id, before_by_key["scan.moved"].claim_id);
+        assert!(crate::rag::is_kept_here(moved));
+    }
+
+    #[test]
+    fn the_claim_a_rescan_keeps_takes_the_mark_of_its_twin() {
+        let (temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        let collection_id = store
+            .register_collection(registration(scanned.path(), "twins"))
+            .expect("register scan collection")
+            .collection
+            .collection_id;
+        let inventory = scan_inventory(&[("docs/keep.md", b"stable evidence\n")]);
+        let reviewed = validate_claims(
+            &inventory,
+            &[reviewed_scan_claim(
+                "keep",
+                "The project keeps stable documentation.",
+                "docs/keep.md",
+                &inventory,
+            )],
+        )
+        .expect("reviewed claims");
+        store
+            .apply_reviewed_claims(&collection_id, &reviewed)
+            .expect("apply");
+        let registry = store.load_registry().expect("registry");
+        let first = store.load_claims(&registry).expect("claims").remove(0);
+        let mut twin = first.clone();
+        twin.claim_id = format!("claim-{}", "f".repeat(64));
+        twin.locator = first.locator.replace(&first.claim_id, &twin.claim_id);
+        twin.digest = claim_digest(&twin);
+        crate::rag::set_kept_here(&mut twin, true);
+        std::fs::write(
+            temporary.path().join(&twin.locator),
+            render_claim_markdown(&twin).expect("render"),
+        )
+        .expect("twin");
+        store.rebuild().expect("rebuild");
+
+        store
+            .apply_reviewed_claims(&collection_id, &reviewed)
+            .expect("apply again");
+        let claims = store.load_claims(&registry).expect("claims");
+        let kept = claims
+            .iter()
+            .find(|claim| claim.status != AssertionStatus::Superseded)
+            .expect("one stays");
+        assert_eq!(kept.claim_id, first.claim_id);
+        assert!(crate::rag::is_kept_here(kept));
+    }
+
+    #[test]
+    fn an_explicitly_promoted_claim_keeps_its_mark() {
+        let (_temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        let inventory = scan_inventory(&[("README.md", b"promotion evidence\n")]);
+        let mut reviewed = reviewed_scan_claim(
+            "promotable-profile",
+            "The reviewed project has a portable purpose.",
+            "README.md",
+            &inventory,
+        );
+        reviewed.kind = ScanClaimKind::Decision;
+        reviewed.applicability = Some("Any Hive-managed repository knowledge scan".to_owned());
+        reviewed.global_promotion_candidate = true;
+        let validated = validate_claims(&inventory, &[reviewed]).expect("promotion candidate");
+        let mut registration = registration(scanned.path(), "ignored");
+        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
+        let collection = store
+            .register_scanned_collection_atomic(registration, &validated)
+            .expect("atomic scan registration")
+            .collection;
+        let registry = store.load_registry().expect("registry");
+        let ids = store
+            .load_claims(&registry)
+            .expect("claims")
+            .into_iter()
+            .map(|claim| claim.claim_id)
+            .collect();
+        store.set_keep_here(&ids, true).expect("mark");
+        let preview = store
+            .preview_reviewed_scan_promotions(&collection.collection_id)
+            .expect("typed promotion preview");
+        assert_eq!(preview.len(), 1);
+        let source = &preview[0];
+        let request = RememberRequest {
+            collection_id: USER_ROOT_COLLECTION_ID.to_owned(),
+            claim_key: "promoted.project-purpose".to_owned(),
+            claim_id: None,
+            locator: ".hive/knowledge/Claims/user-root/pending.md".to_owned(),
+            kind: source.kind,
+            status: source.status,
+            visibility: RagVisibility::Shared,
+            normalized_fact: source.normalized_fact.clone(),
+            subject: None,
+            provenance: ClaimProvenance {
+                source_kind: RememberSourceKind::ReviewedArtifact,
+                summary: "Explicitly approved reviewed scan promotion".to_owned(),
+                locator: source.locator.clone(),
+                digest: source.provenance.digest.clone(),
+            },
+            sources: vec![source.locator.clone()],
+            supersedes: Vec::new(),
+            expected_active_digest: None,
+            observed_at: None,
+            verified_at: None,
+            lifetime: None,
+        };
+        let promoted = store
+            .promote_reviewed_scan_claim_atomic(
+                &collection.collection_id,
+                "promotable-profile",
+                &source.digest,
+                &request,
+            )
+            .expect("atomic promotion");
+        assert!(crate::rag::is_kept_here(&promoted.promoted_claim));
+        let global = BTreeSet::from([promoted.promoted_claim.claim_id.clone()]);
+        store.set_keep_here(&global, false).expect("unmark");
+        let again = store
+            .promote_reviewed_scan_claim_atomic(
+                &collection.collection_id,
+                "promotable-profile",
+                &promoted.source_claim.digest,
+                &request,
+            )
+            .expect("repeat");
+        assert!(crate::rag::is_kept_here(&again.promoted_claim));
+        assert_ne!(again.store.changed_paths.len(), 0);
+    }
+
+    #[test]
+    fn a_promoted_claim_keeps_its_mark() {
+        let (_temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        std::fs::write(scanned.path().join("README.md"), b"promotion evidence\n")
+            .expect("evidence");
+        let inventory = scan_inventory(&[("README.md", b"promotion evidence\n")]);
+        let mut reviewed = reviewed_scan_claim(
+            "automatic-decision",
+            "Hive keeps automatic promotion separate from retrieval.",
+            "README.md",
+            &inventory,
+        );
+        reviewed.kind = ScanClaimKind::Decision;
+        reviewed.applicability = Some("All scanned Hive knowledge collections".to_owned());
+        reviewed.global_promotion_candidate = true;
+        let validated = validate_claims(&inventory, &[reviewed]).expect("automatic candidate");
+        let mut registration = registration(scanned.path(), "ignored");
+        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
+        let collection = store
+            .register_scanned_collection_atomic(registration, &validated)
+            .expect("scan registration")
+            .collection;
+        let registry = store.load_registry().expect("registry");
+        let ids = store
+            .load_claims(&registry)
+            .expect("claims")
+            .into_iter()
+            .map(|claim| claim.claim_id)
+            .collect::<BTreeSet<_>>();
+        store.set_keep_here(&ids, true).expect("mark");
+
+        let promoted = store
+            .auto_promote_reviewed_scan_claims_atomic(&collection.collection_id)
+            .expect("automatic promotion");
+        assert_eq!(promoted.promoted_claims.len(), 1);
+        assert!(crate::rag::is_kept_here(&promoted.promoted_claims[0]));
+        assert!(store
+            .load_claims(&store.load_registry().expect("registry"))
+            .expect("claims")
+            .iter()
+            .all(crate::rag::is_kept_here));
     }
 
     #[test]

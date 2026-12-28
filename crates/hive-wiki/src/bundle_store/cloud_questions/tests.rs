@@ -1,8 +1,8 @@
 use super::super::cloud_apply::tests::{claim, claim_path, page_portable, Cloud, Computer};
 use super::super::SUPPRESSION_RELATIVE;
 use super::*;
-use crate::cloud_sync::CloudPolicy;
-use crate::rag::{claim_digest, ClaimLifetime};
+use crate::cloud_sync::{CloudConflict, CloudConflictKind, CloudPolicy};
+use crate::rag::{claim_digest, plan_remember, ClaimLifetime};
 use std::fs;
 
 /// Compare, remember what arrived and return the open questions, as the command does.
@@ -19,7 +19,7 @@ fn ask(computer: &Computer, arrived: &BTreeSet<String>) -> Vec<CloudQuestion> {
 fn answer(computer: &mut Computer, cloud: &mut Cloud, question: &CloudQuestion, by: CloudAnswer) {
     let decisions = cloud_decisions(question, by);
     if decisions.is_empty() {
-        settle_same_topic(computer.root.path(), question, by).expect("settled");
+        settle_same_topic(computer.root.path(), question, by, &BTreeSet::new()).expect("settled");
         computer.sync(cloud);
     } else {
         computer.sync_with(cloud, &decisions, CloudPolicy::default());
@@ -106,8 +106,9 @@ fn the_same_answer_on_two_computers_ends_without_a_second_question() {
         sync(&mut first, &mut cloud, &mut first_new);
         let (mine, theirs) = (ask(&first, &first_new), ask(&second, &second_new));
         assert_eq!((mine.len(), theirs.len()), (1, 1));
-        settle_same_topic(first.root.path(), &mine[0], by_first).expect("first");
-        settle_same_topic(second.root.path(), &theirs[0], by_second).expect("second");
+        settle_same_topic(first.root.path(), &mine[0], by_first, &BTreeSet::new()).expect("first");
+        settle_same_topic(second.root.path(), &theirs[0], by_second, &BTreeSet::new())
+            .expect("second");
         for _ in 0..2 {
             sync(&mut first, &mut cloud, &mut first_new);
             sync(&mut second, &mut cloud, &mut second_new);
@@ -283,4 +284,31 @@ fn an_answer_does_not_fit_changed_content() {
     dated.digest = claim_digest(&dated);
     second.write_claim(&dated);
     assert_ne!(ask(&second, &arrived).remove(0).id, before.id);
+}
+
+/// No answer could send a marked claim, so a saved difference about it asks nothing.
+#[test]
+fn nothing_is_asked_about_a_marked_claim() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let (mut fact, _) = facts();
+    computer.write_claim(&fact);
+    computer.sync(&mut cloud);
+    let path = claim_path(&fact);
+    let mut other = cloud.items[&path].clone();
+    let mut changed = fact.clone();
+    changed.normalized_fact = "Changed elsewhere.".to_owned();
+    changed.digest = claim_digest(&changed);
+    other.content = crate::rag::render_claim_markdown(&changed).expect("render");
+    computer.state.conflicts.insert(
+        path,
+        CloudConflict {
+            kind: CloudConflictKind::DeletedInCloud,
+            cloud: other,
+        },
+    );
+    assert_eq!(ask(&computer, &BTreeSet::new()).len(), 1);
+    crate::rag::set_kept_here(&mut fact, true);
+    computer.write_claim(&fact);
+    assert_eq!(ask(&computer, &BTreeSet::new()).len(), 0);
 }

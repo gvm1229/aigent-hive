@@ -434,7 +434,7 @@ fn the_side_dropped_in_a_conflict_is_not_kept_only_here() {
     let question = second.run(line.strip_prefix("hive setup --").unwrap());
     assert_eq!(question.code, "hive.cloud-local-only-question");
     assert_eq!(second.run("sync --local-only keep").exit_code, 0);
-    assert_eq!(second.run("status").data.unwrap()["held"], 1);
+    assert_eq!(second.run("status").data.unwrap()["kept_here"], 1);
     let screen = second.run("conflicts");
     let cloud = choices(&screen)
         .iter()
@@ -446,12 +446,14 @@ fn the_side_dropped_in_a_conflict_is_not_kept_only_here() {
     assert_eq!(second.choose(&screen, cloud).exit_code, 0);
     assert_eq!(second.run("sync").exit_code, 0);
     let status = second.run("status");
+    // The dropped side is history, not one more piece kept only here.
     assert_eq!(
-        status.data.as_ref().unwrap()["held"],
+        status.data.as_ref().unwrap()["kept_here"],
         1,
         "{}",
         status.message
     );
+    assert_eq!(status.data.as_ref().unwrap()["held"], 0);
 
     // Another service that holds knowledge already asks only about facts that still count.
     let mut third = Computer::empty();
@@ -469,8 +471,9 @@ fn the_side_dropped_in_a_conflict_is_not_kept_only_here() {
     let screen = second.run("connect --provider supabase");
     let question = second.choose(&screen, 0);
     assert_eq!(question.code, "hive.cloud-local-only-question");
+    // The mark travels with the fact, so another service is never asked about it (OV170-428).
     assert!(
-        question.message.contains("quiet shell"),
+        !question.message.contains("quiet shell"),
         "{}",
         question.message
     );

@@ -18,9 +18,12 @@ use crate::knowledge::{
 };
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
-use hive_wiki::cloud_sync::{is_held_mark, is_shared_path};
+use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path};
+use hive_wiki::rag::{is_kept_here, is_retired};
+use hive_wiki::store::RagStore;
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,6 +37,7 @@ const CONFLICTS: &str = "ShowCloudConflicts";
 const RESOLVE: &str = "ResolveCloudConflict";
 const AUTO: &str = "SetCloudAutoSync";
 const SETTINGS: &str = "SyncCloudSettings";
+const KEEP_HERE: &str = "KeepKnowledgeHere";
 /// How long a command of the user waits for another one. A sync in the background mostly ends
 /// within seconds. Tests hold the lock on purpose and need not wait that long.
 const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -51,6 +55,7 @@ pub(super) enum Command {
     Conflicts,
     Resolve,
     Settings,
+    KeepHere,
     /// `on` or `off` follows.
     Auto,
     /// The separate process of the automatic sync.
@@ -69,6 +74,7 @@ impl Command {
             "conflicts" => Self::Conflicts,
             "resolve" => Self::Resolve,
             "settings" => Self::Settings,
+            "keep-here" => Self::KeepHere,
             "auto" => Self::Auto,
             auto::WORKER => Self::Worker,
             _ => return None,
@@ -85,6 +91,7 @@ impl Command {
             Self::Conflicts => CONFLICTS,
             Self::Resolve => RESOLVE,
             Self::Settings => SETTINGS,
+            Self::KeepHere => KEEP_HERE,
             Self::Auto => AUTO,
             Self::Worker => auto::WORKER,
         }
@@ -122,6 +129,7 @@ impl Command {
             ],
             Self::RemoveComputer => &["--user-root", "--computer", "--confirm", "--key-replaced"],
             Self::Resolve => &["--user-root", "--id", "--answer"],
+            Self::KeepHere => &["--user-root", "--claim", "--answer"],
             Self::Settings => &[
                 "--user-root",
                 "--apply",
@@ -145,7 +153,7 @@ pub(crate) fn run(arguments: &[String]) -> KnowledgeResult {
         return failure(
             STATUS,
             &WikiError::InvalidInput(
-                "knowledge cloud takes connect, status, sync, disconnect, add-computer, remove-computer, settings, auto, conflicts or resolve"
+                "knowledge cloud takes connect, status, sync, disconnect, add-computer, remove-computer, settings, auto, conflicts, resolve or keep-here"
                     .to_owned(),
             ),
         );
@@ -275,6 +283,7 @@ pub(super) fn run_in(
         Command::Conflicts => run_conflicts(&job),
         Command::Resolve => run_resolve(&mut job, &options),
         Command::Settings => run_settings(&mut job, &options),
+        Command::KeepHere => run_keep_here(&mut job, &options),
         Command::Auto => run_auto(&job, switch),
         Command::Worker => {
             auto::work(&mut job);
@@ -1017,6 +1026,7 @@ fn run_auto(job: &Job<'_>, switch: &str) -> Result<KnowledgeResult, Stop> {
 }
 
 /// Reads only this computer: no program starts and nothing goes over the network.
+#[allow(clippy::too_many_lines)] // One screen, line by line.
 fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
     let cloud = job.saved()?;
     let ko = job.language == InterfaceLanguage::Ko;
@@ -1087,6 +1097,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         .map_or_else(Vec::new, |cloud| job.records.computers(cloud));
     let held = cloud.as_ref().map_or(0, |cloud| held(job, cloud));
     lines.extend(sharing(job, &list, own.unwrap_or_default(), held));
+    lines.extend(marked_line(job));
     let (information, marks_to_send, marks_received) =
         kept_here_lines(job, cloud.as_ref(), connection.as_ref(), &notes, &mut lines);
     let problems = problem_lines(job, &notes, started, &mut lines);
@@ -1110,6 +1121,7 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "computer_id": own,
         "computers": list,
         "held": held,
+        "kept_here": marked(job),
     });
     Ok(done(
         STATUS,
@@ -1213,6 +1225,30 @@ fn marks_lines(job: &Job<'_>, to_send: usize, received: usize) -> Vec<String> {
         });
     }
     lines
+}
+
+/// For `status`: the current knowledge marked "keep only on this computer".
+fn marked(job: &Job<'_>) -> usize {
+    RagStore::open(job.user_root)
+        .and_then(|store| store.load_canonical_snapshot(1))
+        .map_or(0, |snapshot| {
+            snapshot
+                .claims
+                .iter()
+                .filter(|claim| is_kept_here(claim) && !is_retired(claim))
+                .count()
+        })
+}
+
+/// The line of `status` about the marked knowledge, when there is some.
+fn marked_line(job: &Job<'_>) -> Option<String> {
+    let marked = marked(job);
+    let text = if job.language == InterfaceLanguage::Ko {
+        format!("- 이 컴퓨터에만 두기로 표시한 지식: {marked}개. 하나씩 풀려면 `hive knowledge cloud keep-here --claim <번호> --answer no`")
+    } else {
+        format!("- Knowledge marked to stay only here: {marked}. To remove one mark, run `hive knowledge cloud keep-here --claim <id> --answer no`")
+    };
+    (marked > 0).then_some(text)
 }
 
 /// For `status`: the knowledge that stays only here.
@@ -1374,6 +1410,12 @@ fn synced(
         "skipped",
     );
     count(
+        report.marked,
+        "이 컴퓨터에만 두기로 표시한 지식",
+        "Knowledge marked to stay only here",
+        "skipped",
+    );
+    count(
         report.held.len(),
         "이 컴퓨터에만 두고 올리지 않은 파일",
         "Files only this computer has, not sent",
@@ -1442,6 +1484,7 @@ fn synced(
         "withheld": report.withheld,
         "without_folder": report.without_folder,
         "held": report.held,
+        "kept_here": report.marked,
         "questions": report.questions,
         "settings_sent": report.settings_sent,
         "settings_waiting": report.settings_waiting,
@@ -1564,6 +1607,7 @@ pub(crate) fn human(value: &Value, korean: bool) -> Option<String> {
                 | RESOLVE
                 | AUTO
                 | SETTINGS
+                | KEEP_HERE
         )
     ) {
         return None;
@@ -1672,6 +1716,129 @@ pub(crate) fn save_join_answer(user_root: &Path, answer: JoinAnswer) -> Result<(
     Records::new(user_root)
         .save_join_answer(answer)
         .map_err(|error| error.to_string())
+}
+
+/// The claims the cloud holds now, as of the last sync: the ones with an agreed content. Empty
+/// without a connection or a readable state, so a successor of a marked claim is marked then
+/// (OV170-428).
+pub(crate) fn published_claims(user_root: &Path) -> BTreeSet<String> {
+    let records = Records::new(user_root);
+    crate::user_setup::operational_wiki_preferences(user_root)
+        .ok()
+        .and_then(|wiki| wiki.cloud)
+        .filter(|cloud| {
+            records
+                .connection()
+                .is_some_and(|known| known.is_for(cloud))
+        })
+        .map(|cloud| records.state(&cloud))
+        .into_iter()
+        .flat_map(|state| state.base)
+        .filter(|(path, base)| is_shared_path(path) && base.sha256.is_some())
+        .filter_map(|(path, _)| {
+            let (_, name) = path.split_once("/Claims/")?;
+            name.strip_suffix(".md").map(str::to_owned)
+        })
+        .collect()
+}
+
+/// `keep-here`: mark one claim, or remove its mark, which nothing else does (OV170-428).
+fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult, Stop> {
+    let id = required(options, "--claim")?.to_owned();
+    let kept = match required(options, "--answer")? {
+        "yes" => true,
+        "no" => false,
+        _ => return Err(WikiError::InvalidInput("--answer takes yes or no".to_owned()).into()),
+    };
+    ensure_converted(job)?;
+    locked(job, |job| {
+        let store = RagStore::open(job.user_root)?;
+        let claims = store.load_canonical_snapshot(1)?.claims;
+        let found = claims
+            .iter()
+            .filter(|claim| claim.claim_id == id)
+            .collect::<Vec<_>>();
+        if found.is_empty() {
+            return Err(Stop::Failed {
+                code: "hive.cloud-keep-here-unknown",
+                text: job
+                    .say(
+                        "이 번호의 지식이 없습니다. 바뀐 것은 없습니다.",
+                        "No knowledge has this ID. Nothing changed.",
+                    )
+                    .to_owned(),
+            });
+        }
+        let global = found
+            .iter()
+            .any(|claim| is_shared_collection(&claim.collection_id));
+        let result = |text: &str, changed: Vec<String>| {
+            let items = if changed.is_empty() {
+                json!([])
+            } else {
+                json!([{ "target": id, "outcome": "done" }])
+            };
+            done(
+                KEEP_HERE,
+                "hive.cloud-keep-here",
+                text,
+                changed,
+                json!({ "claim_id": id, "keep_here": kept, "items": items }),
+            )
+        };
+        if found.iter().all(|claim| is_kept_here(claim) == kept) {
+            let text = if kept {
+                job.say(
+                    "이 지식은 이미 이 컴퓨터에만 둡니다. 바뀐 것은 없습니다.",
+                    "This knowledge already stays only on this computer. Nothing changed.",
+                )
+            } else {
+                job.say(
+                    "이 지식에는 표시가 없습니다. 바뀐 것은 없습니다.",
+                    "This knowledge has no mark. Nothing changed.",
+                )
+            };
+            return Ok(result(text, Vec::new()));
+        }
+        if kept && published_claims(job.user_root).contains(&id) {
+            return Err(Stop::Failed {
+                code: "hive.cloud-keep-here-shared",
+                text: job
+                    .say(
+                        "이 지식은 이미 다른 컴퓨터와 함께 쓰고 있어 이 컴퓨터에만 둘 수 없습니다. 어디에서도 쓰지 않으려면 잊기로 표시하세요.",
+                        "Your other computers already use this knowledge, so it cannot stay only here. To stop using it everywhere, forget it.",
+                    )
+                    .to_owned(),
+            });
+        }
+        let changed = store.set_keep_here(&BTreeSet::from([id.clone()]), kept)?;
+        let connected = job.records.connection().is_some();
+        if !kept {
+            job.records.send_after_unmarking(&id)?;
+        }
+        let text = if kept {
+            job.say(
+                "이 지식은 이제 이 컴퓨터에만 둡니다. 나중에 고쳐도 클라우드로 보내지 않고, 내보내기 파일에도 넣지 않습니다.",
+                "This knowledge now stays only on this computer. Hive does not send it to the cloud, also after you change it, and leaves it out of export files.",
+            )
+        } else if !global {
+            job.say(
+                "표시를 풀었습니다. 이 시험판은 아직 프로젝트 지식을 클라우드로 보내지 않습니다.",
+                "The mark is removed. This test version does not send project knowledge to the cloud yet.",
+            )
+        } else if connected {
+            job.say(
+                "이 지식을 다음 동기화 때 클라우드로 보냅니다. 연결된 다른 컴퓨터에서도 보입니다.",
+                "Hive sends this knowledge to the cloud with the next sync. Your other connected computers will see it.",
+            )
+        } else {
+            job.say(
+                "표시를 풀었습니다. 지금은 클라우드에 연결되어 있지 않아 보내지 않습니다.",
+                "The mark is removed. No cloud is connected, so Hive sends nothing now.",
+            )
+        };
+        Ok(result(text, changed))
+    })
 }
 
 /// The knowledge here was put back to an older state, so the last sync says nothing about it.

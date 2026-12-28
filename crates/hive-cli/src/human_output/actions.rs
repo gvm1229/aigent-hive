@@ -148,6 +148,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("SyncCloudKnowledge", "지식 클라우드 동기화 처리 완료", "Knowledge cloud sync processed"),
     ("ShowCloudConflicts", "지식 클라우드 충돌 확인 완료", "Knowledge cloud conflicts inspected"),
     ("ResolveCloudConflict", "지식 클라우드 충돌 선택 처리 완료", "Knowledge cloud choice processed"),
+    ("KeepKnowledgeHere", "지식을 이 컴퓨터에만 두는 표시 처리 완료", "Keep-only-here mark processed"),
     ("SyncCloudSettings", "여러 컴퓨터의 Hive 설정 맞춤 처리 완료", "Hive settings of several computers processed"),
     ("SetCloudAutoSync", "지식 클라우드 자동 동기화 설정 완료", "Knowledge cloud automatic sync setting processed"),
     ("DisconnectCloudKnowledge", "지식 클라우드 연결 해제 처리 완료", "Knowledge cloud disconnection processed"),

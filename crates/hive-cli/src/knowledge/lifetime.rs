@@ -168,6 +168,8 @@ pub(super) fn merge(
         // Recording the fact again confirms it and lifts any deprecation (S9).
         reconfirmed_at: None,
         deprecated: None,
+        // Only `cloud keep-here --answer no` removes it (OV170-428).
+        keep_here: base.keep_here,
     };
     if next.is_unused() {
         return Ok(stored.map(|_| ClaimLifetime::default()));
@@ -453,6 +455,16 @@ pub(super) fn apply_to_hits(user_root: &Path, result: &mut Value, automatic: boo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn another_setting_leaves_the_mark() {
+        let marked = hive_wiki::rag::ClaimLifetime {
+            keep_here: true,
+            ..hive_wiki::rag::ClaimLifetime::default()
+        };
+        let next = super::merge(Some(&marked), &super::LifetimePatch::default()).expect("merge");
+        assert!(next.expect("lifetime").keep_here);
+    }
+
     use super::{check_time_words, merge, parse_patch, LifetimePatch};
     use hive_wiki::rag::ClaimLifetime;
     use hive_wiki::rag::RememberRequest;

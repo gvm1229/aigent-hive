@@ -195,7 +195,8 @@ pub(super) fn settle(
 ) -> Result<SyncReport, Stop> {
     let mut report = SyncReport::default();
     if asked.kind == CloudQuestionKind::SameTopic {
-        report.written = settle_same_topic(job.user_root, asked, answer)?;
+        let published = super::published_claims(job.user_root);
+        report.written = settle_same_topic(job.user_root, asked, answer, &published)?;
         return Ok(report);
     }
     if answer == CloudAnswer::Cloud
