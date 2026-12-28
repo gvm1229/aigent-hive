@@ -137,14 +137,30 @@ impl World {
 
     /// Whether the later statement took the place of the older one in one row.
     fn same_row(&self, known: &Known, older: usize, later: usize) -> bool {
-        let (one, other) = (&self.events[older], &self.events[later]);
-        one.column == other.column
-            || one.private != other.private
-            || (one.private && other.private)
+        let release = |index: usize| {
+            let event = &self.events[index];
+            known.iter().copied().find(|at| {
+                let release = &self.events[*at];
+                release.did == Did::Release
+                    && release.fact == event.fact
+                    && self.is_own(release.who, index)
+            })
+        };
+        // A private statement has the private row until its release puts it into a column.
+        let place = |index: usize| {
+            let event = &self.events[index];
+            let at = if event.private {
+                release(index)?
+            } else {
+                index
+            };
+            Some(self.events[at].column.as_str())
+        };
+        place(older) == place(later)
             || known.iter().any(|index| {
                 let moved = &self.events[*index];
                 matches!(&moved.did, Did::Move { of, .. } if of.contains(&older))
-                    && moved.column == other.column
+                    && Some(moved.column.as_str()) == place(later)
             })
     }
 
@@ -199,9 +215,17 @@ impl World {
             let said = &self.events[*said];
             matches!(said.did, Did::Say { .. }) && said.private && said.fact == event.fact
         });
-        let kept = !releases.iter().any(|later| {
-            self.is_own(who, *later) && (!itself || self.events[*later].fact == event.fact)
+        let deleted = known.range(index..).any(|later| {
+            let erased = &self.events[*later];
+            erased.did == Did::ErasePrivate
+                && erased.text == event.text
+                && self.is_own(who, *later)
+                && !matches!(event.did, Did::End { .. })
         });
+        let kept = !deleted
+            && !releases.iter().any(|later| {
+                self.is_own(who, *later) && (!itself || self.events[*later].fact == event.fact)
+            });
         (self.is_own(who, index) && kept)
             || releases
                 .iter()
