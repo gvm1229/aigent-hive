@@ -757,7 +757,7 @@ fn export_message(done: &str, kept_here: usize) -> String {
     if kept_here == 0 {
         done.to_owned()
     } else {
-        format!("{done}; {kept_here} claim(s) marked to stay only on this computer were left out")
+        format!("{done}; {kept_here} claim(s) kept only on this computer, or replaced by one, were left out")
     }
 }
 

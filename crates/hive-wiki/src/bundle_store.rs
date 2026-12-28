@@ -931,6 +931,8 @@ fn prepare_export_unlocked(
         }
     }
 
+    leave_out_replaced_by_kept(root, &loaded.registry, &mut entries, &mut exclusions)?;
+
     let portable_entry_count = entries
         .iter()
         .filter(|entry| is_portable_classification(entry.classification))
@@ -1593,6 +1595,36 @@ fn collect_export_wiki(
             )?;
         }
     }
+    Ok(())
+}
+
+/// Leave out of an export what a marked claim replaced, and count it with the marked ones. The
+/// chain may run through any collection, so every claim is read, whatever the scope.
+fn leave_out_replaced_by_kept(
+    user_root: &Dir,
+    registry: &CollectionRegistry,
+    entries: &mut Vec<BundleEntryInput>,
+    exclusions: &mut ExportExclusions,
+) -> Result<(), WikiError> {
+    let mut claims = Vec::new();
+    let mut seen = ExportExclusions::default();
+    for collection in &registry.collections {
+        collect_export_claims(
+            user_root,
+            collection,
+            &BundleScope::AllPortable,
+            &mut claims,
+            &mut seen,
+        )?;
+    }
+    let gone = cloud_apply::replaced_by_kept(
+        claims
+            .iter()
+            .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
+        &seen.kept_here,
+    );
+    entries.retain(|entry| !gone.contains(&entry.relative_path));
+    exclusions.kept_here.extend(gone);
     Ok(())
 }
 

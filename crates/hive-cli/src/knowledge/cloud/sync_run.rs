@@ -291,7 +291,8 @@ fn mark_kept(job: &Job<'_>, cloud: &CloudWikiPreferences) -> Result<usize, WikiE
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
     if !claims.is_empty() {
-        RagStore::open(job.user_root)?.set_keep_here(&claims, true)?;
+        let published = super::published_claims(job.user_root);
+        RagStore::open(job.user_root)?.keep_here_with_history(&claims, &published)?;
     }
     Ok(claims.len())
 }

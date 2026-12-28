@@ -1478,3 +1478,159 @@ fn a_skipped_global_path_stays_held() {
     computer.sync(&mut cloud);
     assert_eq!(computer.state.held, BTreeSet::from([page_portable("mine")]));
 }
+
+/// An export must not say "replaced" about a claim whose replacement stays out of the file.
+#[test]
+fn an_export_drops_what_a_marked_claim_replaced() {
+    let computer = Computer::new();
+    let mut kept = global('a', "Pay 120.");
+    crate::rag::set_kept_here(&mut kept, true);
+    // A chain of two steps, both ways of retiring.
+    let mut merged = global('b', "Pay 110.");
+    merged.lifetime = Some(ClaimLifetime {
+        deprecated: Some(ClaimDeprecation {
+            at: "2026-08-01T00:00:00Z".to_owned(),
+            reason: "merged".to_owned(),
+            replaced_by: Some(kept.claim_id.clone()),
+        }),
+        ..ClaimLifetime::default()
+    });
+    let replaced = |id: char, by: &CanonicalClaim| {
+        let mut claim = global(id, "An old fact.");
+        claim.status = AssertionStatus::Superseded;
+        claim.replacement = Some(by.claim_id.clone());
+        claim.digest = claim_digest(&claim);
+        claim
+    };
+    let older = replaced('c', &merged);
+    // A cycle that reaches no marked claim ends too.
+    let one = replaced('d', &global('e', "Unused."));
+    let two = replaced('e', &one);
+    for claim in [&kept, &merged, &older, &one, &two] {
+        computer.write_claim(claim);
+    }
+    let export = crate::bundle_store::prepare_export_bundle(
+        computer.root.path(),
+        BundleScope::Global,
+        crate::portable::BundleLimits::default(),
+    )
+    .expect("export");
+    let paths: BTreeSet<_> = export
+        .request
+        .entries
+        .iter()
+        .map(|entry| entry.relative_path.clone())
+        .collect();
+    for claim in [&kept, &merged, &older] {
+        assert!(!paths.contains(&claim_path(claim)), "{}", claim.claim_id);
+    }
+    for claim in [&one, &two] {
+        assert!(paths.contains(&claim_path(claim)), "{}", claim.claim_id);
+    }
+    assert_eq!(export.exclusions.kept_here.len(), 3);
+}
+
+/// A marked claim moved into a project under its ID: no answer deletes it in the cloud.
+#[test]
+fn no_deletion_is_sent_for_a_marked_claim_that_moved_into_a_project() {
+    let fact = global('a', "Only here.");
+    let moved = claim(&project_id(), 'a', "Only here.");
+    let local = LocalFiles {
+        files: BTreeMap::new(),
+        withheld: BTreeSet::new(),
+        left_out: BTreeSet::new(),
+        kept: BTreeSet::from([claim_path(&moved)]),
+    };
+    let mut uploads = vec![CloudUpload {
+        path: claim_path(&fact),
+        collection_id: USER_ROOT_COLLECTION_ID.to_owned(),
+        content: String::new(),
+        sha256: String::new(),
+        base_version: 1,
+        deleted: true,
+    }];
+    let plan = plan_cloud(&CloudPlanInput {
+        local: &BTreeMap::new(),
+        unobserved: &|_| false,
+        state: &CloudState::default(),
+        pulled: &[],
+        decisions: &BTreeMap::new(),
+        policy: CloudPolicy::default(),
+    });
+    gate_uploads(&mut uploads, &CloudState::default(), &plan, &local);
+    assert_eq!(uploads, []);
+}
+
+fn marked_claim(collection_id: &str, id: char, fact: &str) -> CanonicalClaim {
+    let mut claim = claim(collection_id, id, fact);
+    crate::rag::set_kept_here(&mut claim, true);
+    claim
+}
+
+/// The claim moved into a project under its ID and is marked there: its old place says nothing.
+#[test]
+fn a_marked_claim_that_moved_keeps_what_both_sides_agreed_on() {
+    let mut cloud = Cloud::default();
+    let mut computer = Computer::new();
+    let folder = knowledge_folder();
+    computer.attach_project(folder.path());
+    let fact = global('a', "Moves into a project.");
+    computer.write_claim(&fact);
+    computer.sync(&mut cloud);
+    let agreed = computer.state.base[&claim_path(&fact)].clone();
+    fs::remove_file(computer.root.path().join(&fact.locator)).expect("move away");
+    computer.write_claim(&marked_claim(&project_id(), 'a', "Moves into a project."));
+    let outcome = computer.sync(&mut cloud);
+    assert_eq!(outcome.uploads.len(), 0);
+    assert_eq!(computer.state.base[&claim_path(&fact)], agreed);
+    assert_eq!(
+        outcome.projects_kept_here, 1,
+        "a marked project claim counts"
+    );
+}
+
+/// A marked claim holds its ID, so a second copy from the cloud is not written beside it.
+#[test]
+fn a_marked_claim_holds_its_id() {
+    let mut cloud = Cloud::default();
+    let mut other = Computer::new();
+    let fact = global('a', "From the cloud.");
+    other.write_claim(&fact);
+    other.sync(&mut cloud);
+    let mut computer = Computer::new();
+    let folder = knowledge_folder();
+    computer.attach_project(folder.path());
+    computer.write_claim(&marked_claim(&project_id(), 'a', "Only here."));
+    computer.sync(&mut cloud);
+    assert!(!computer.root.path().join(&fact.locator).exists());
+}
+
+/// A received "replaced by" applies when the replacement is here, marked.
+#[test]
+fn a_replacement_that_is_marked_counts_as_here() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let old = global('a', "The old way.");
+    first.write_claim(&old);
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let new = marked_claim(USER_ROOT_COLLECTION_ID, 'b', "The new way.");
+    second.write_claim(&new);
+    let mut retired = old.clone();
+    retired.status = AssertionStatus::Superseded;
+    retired.replacement = Some(new.claim_id.clone());
+    retired.digest = claim_digest(&retired);
+    let path = claim_path(&old);
+    let content = render_claim_markdown(&retired).expect("render");
+    cloud.push(&CloudUpload {
+        path: path.clone(),
+        collection_id: USER_ROOT_COLLECTION_ID.to_owned(),
+        sha256: sha256_digest(content.as_bytes()),
+        content,
+        base_version: cloud.items[&path].version,
+        deleted: false,
+    });
+    second.sync(&mut cloud);
+    let here = fs::read_to_string(second.root.path().join(&old.locator)).expect("claim");
+    assert!(here.contains("status: superseded"), "{here}");
+}

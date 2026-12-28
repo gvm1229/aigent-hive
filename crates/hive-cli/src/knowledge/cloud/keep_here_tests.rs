@@ -274,11 +274,13 @@ fn kept_claim_is_in_backup_not_in_bundle() {
     ];
     let exported = crate::knowledge::run_export(&arguments.map(str::to_owned)).unwrap();
     assert!(
-        exported.message.contains("1 claim(s) marked to stay only"),
+        exported
+            .message
+            .contains("2 claim(s) kept only on this computer"),
         "{}",
         exported.message
     );
-    assert_eq!(exported.data.unwrap()["kept_here_excluded_count"], 1);
+    assert_eq!(exported.data.unwrap()["kept_here_excluded_count"], 2);
     let fresh = Computer::empty();
     let root = fresh.root.path().canonicalize().unwrap();
     let root = root.to_str().unwrap();
@@ -327,7 +329,7 @@ fn keep_here_marks_unmarks_and_refuses() {
     // Without a cloud.
     let yes = computer.keep_here(SECRET, "yes");
     assert!(
-        yes.message.contains("stays only on this computer"),
+        yes.message.contains("may still be in the cloud"),
         "{}",
         yes.message
     );
@@ -441,4 +443,212 @@ fn removing_a_project_mark_says_projects_stay_here() {
             );
         }
     }
+}
+
+/// Marking a claim takes what it replaced along, or the older text leaves (OV170-428).
+#[test]
+fn marking_takes_the_older_versions_along() {
+    let mut computer = Computer::new();
+    computer.record("pay", "The user prefers pay 100", &[]);
+    computer.record("pay", "The user prefers pay 110", &[]);
+    assert_eq!(computer.keep_here("pay 110", "yes").exit_code, 0);
+    assert!(computer.marked("pay 100"));
+    // Removing the mark is for the chosen claim only, so the older text stays.
+    assert_eq!(computer.keep_here("pay 110", "no").exit_code, 0);
+    computer.connect("neon");
+    computer.run("sync");
+    assert!(computer.requests().contains("pay 110"));
+    assert!(!computer.requests().contains("pay 100"));
+}
+
+#[test]
+fn marking_says_which_older_versions_the_cloud_has() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.record("pay", "The user prefers pay 100", &[]);
+    computer.run("sync");
+    computer.record("pay", "The user prefers pay 110", &[]);
+    let result = computer.keep_here("pay 110", "yes");
+    assert!(
+        result
+            .message
+            .contains("Earlier versions already in the cloud stay there: 1."),
+        "{}",
+        result.message
+    );
+    assert!(!computer.marked("pay 100"));
+}
+
+/// "Both" gives the new key to the marked side, so no computer receives one text twice.
+#[test]
+fn both_keeps_the_public_text_under_its_key() {
+    let mut one = Computer::new();
+    one.connect("neon");
+    let mut two = Computer::empty().sign_in_like(&one);
+    two.record("editor", "The user prefers a light editor", &[]);
+    assert_eq!(two.keep_here("light editor", "yes").exit_code, 0);
+    let joined = two.run("join neon --merge one-by-one");
+    if joined.code == "hive.cloud-confirmation-needed" {
+        two.choose(&joined, 0);
+    }
+    two.run("sync");
+    let asked = two.run("conflicts");
+    assert!(
+        asked
+            .message
+            .contains("`The user prefers a light editor` is marked"),
+        "{}",
+        asked.message
+    );
+    let both = choices(&asked)
+        .into_iter()
+        .flatten()
+        .find(|line| line.ends_with("--answer both"))
+        .expect("a choice for both");
+    let answered = two.run(both.strip_prefix("hive knowledge cloud ").unwrap());
+    assert!(
+        answered.message.contains("does not change"),
+        "{}",
+        answered.message
+    );
+    two.run("sync");
+    one.run("sync");
+    let current = |computer: &Computer| {
+        let claims = computer.texts_of_claims().into_iter();
+        claims
+            .filter(|(_, text)| !text.contains("status: superseded"))
+            .count()
+    };
+    assert_eq!(current(&one), 1, "{:?}", one.texts_of_claims());
+    assert_eq!(current(&two), 2, "{:?}", two.texts_of_claims());
+    assert!(two.marked("light editor"));
+    assert!(!two.requests().contains("light editor"));
+}
+
+/// "Cloud" takes the other computers' text, which is public: the successor carries no mark.
+#[test]
+fn taking_the_cloud_side_leaves_no_mark_on_it() {
+    let mut one = Computer::new();
+    one.connect("neon");
+    let mut two = Computer::empty().sign_in_like(&one);
+    two.record("editor", "The user prefers a light editor", &[]);
+    assert_eq!(two.keep_here("light editor", "yes").exit_code, 0);
+    let joined = two.run("join neon --merge one-by-one");
+    if joined.code == "hive.cloud-confirmation-needed" {
+        two.choose(&joined, 0);
+    }
+    two.run("sync");
+    let asked = two.run("conflicts");
+    let theirs = choices(&asked)
+        .into_iter()
+        .flatten()
+        .find(|line| line.ends_with("--answer cloud"))
+        .expect("a choice for the cloud");
+    two.run(theirs.strip_prefix("hive knowledge cloud ").unwrap());
+    let claims = two.texts_of_claims();
+    let (_, text) = claims
+        .iter()
+        .find(|(_, text)| text.contains("dark editor") && !text.contains("status: superseded"))
+        .unwrap_or_else(|| panic!("no current claim: {claims:?}"));
+    assert!(!text.contains("keep_here"), "{text}");
+}
+
+#[test]
+fn only_what_the_cloud_holds_now_counts_as_published() {
+    use crate::knowledge::cloud::published_claims;
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.run("sync");
+    let root = computer.root.path().to_owned();
+    let id = computer.id_holding("dark editor");
+    assert!(published_claims(&root).contains(&id));
+    let folder = root.join(".hive/runtime/cloud");
+    let state = fs::read_to_string(folder.join("state.json")).unwrap();
+    let mut deleted: Value = serde_json::from_str(&state).unwrap();
+    for (_, base) in deleted["state"]["base"].as_object_mut().unwrap() {
+        base["sha256"] = Value::Null;
+    }
+    fs::write(folder.join("state.json"), deleted.to_string()).unwrap();
+    assert!(published_claims(&root).is_empty(), "a deleted entry");
+    fs::write(folder.join("state.json"), state).unwrap();
+    fs::remove_file(folder.join("connection.json")).unwrap();
+    assert!(published_claims(&root).is_empty(), "no connection");
+}
+
+#[test]
+fn status_counts_only_current_marked_knowledge() {
+    let mut computer = Computer::new();
+    computer.record("pay", "The user prefers pay 100", &[]);
+    computer.record("pay", "The user prefers pay 110", &[]);
+    assert_eq!(computer.keep_here("pay 110", "yes").exit_code, 0);
+    let status = computer.run("status");
+    assert_eq!(status.data.unwrap()["kept_here"], 1);
+}
+
+#[test]
+fn a_merge_adds_no_mark_to_a_claim_the_cloud_has() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.run("sync");
+    let root = computer.root.path().to_owned();
+    let store = hive_wiki::store::RagStore::open(&root).unwrap();
+    let claims = store.load_canonical_snapshot(1).unwrap().claims;
+    let survivor = claims[0].clone();
+    let mut retired = survivor.clone();
+    retired.claim_id = format!("claim-{}", "0".repeat(64));
+    hive_wiki::rag::set_kept_here(&mut retired, true);
+    let mut merged = retired.clone();
+    merged.lifetime = Some(hive_wiki::rag::ClaimLifetime {
+        deprecated: Some(hive_wiki::rag::ClaimDeprecation {
+            at: "2026-12-25T00:00:00Z".to_owned(),
+            reason: "same text".to_owned(),
+            replaced_by: Some(survivor.claim_id.clone()),
+        }),
+        keep_here: true,
+        ..hive_wiki::rag::ClaimLifetime::default()
+    });
+    let pairs = [(retired, merged)];
+    let changed =
+        crate::knowledge::optimize_apply::mark_survivors(&store, &root, &claims, &pairs).unwrap();
+    assert!(changed.is_empty(), "{changed:?}");
+}
+
+#[test]
+fn removing_a_mark_drops_the_old_answer_and_compares_everything() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.run("sync");
+    let cloud = computer.cloud().unwrap();
+    let records = Records::new(computer.root.path());
+    let mut state = records.state(&cloud);
+    let held = ".hive/portable/collections/user-root/Claims/claim-one.md".to_owned();
+    state.held.insert(held.clone());
+    state.last_version = 7;
+    records.save_state(&cloud, &state).unwrap();
+    records.send_after_unmarking("claim-one").unwrap();
+    let state = records.state(&cloud);
+    assert!(!state.held.contains(&held));
+    assert_eq!(state.last_version, 0);
+}
+
+/// The answer "keep" is written into the knowledge before anything can stop the run.
+#[test]
+fn keeping_marks_even_when_the_plan_stops_the_sync() {
+    let mut one = Computer::new();
+    one.connect("neon");
+    let mut two = Computer::empty().sign_in_like(&one);
+    two.record("mouse", "The user prefers a small mouse", &[]);
+    let screen = two.run("connect --provider neon");
+    let step = two.choose(&screen, 0);
+    if step.code == "hive.cloud-confirmation-needed" {
+        two.choose(&step, 0);
+    }
+    two.world.organizations[0].2 = "launch";
+    let stopped = two.on("2027-04-02", "sync --local-only keep");
+    assert_eq!(
+        stopped.code, "hive.cloud-sync-stopped",
+        "{}",
+        stopped.message
+    );
+    assert!(two.marked(SECRET));
 }

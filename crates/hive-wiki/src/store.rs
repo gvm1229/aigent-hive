@@ -11,12 +11,12 @@ use crate::collection::{
 use crate::left_out::{self, LeftOutNote, LeftOutReason};
 use crate::rag::{
     build_rag_index, claim_digest, document_digest, inherits_keep_here, is_kept_here,
-    parse_claim_markdown, plan_remember, render_claim_markdown, retrieve_serialized, set_kept_here,
-    validate_document, AssertionStatus, CanonicalClaim, CanonicalDocument, ClaimKind,
-    ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact, RagLanguage, RagSnapshot,
-    RagVisibility, RememberDisposition, RememberPlan, RememberRequest, RememberSourceKind,
-    RetrievalRequest, RetrievalResult, RetrievalScope, MAX_SERIALIZED_INDEX_BYTES,
-    RAG_SCHEMA_VERSION,
+    parse_claim_markdown, plan_remember, render_claim_markdown, replaced_by, retrieve_serialized,
+    set_kept_here, validate_document, AssertionStatus, CanonicalClaim, CanonicalDocument,
+    ClaimKind, ClaimProvenance, GenerationManifest, RagError, RagIndexArtifact, RagLanguage,
+    RagSnapshot, RagVisibility, RememberDisposition, RememberPlan, RememberRequest,
+    RememberSourceKind, RetrievalRequest, RetrievalResult, RetrievalScope,
+    MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
 };
 use crate::scan::{
     ClaimKind as ScanClaimKind, ReviewedClaim, ScanClaimMetadata, ScanPromotionStatus,
@@ -197,6 +197,17 @@ pub struct CollectionCommit {
     pub collection: CollectionRecord,
     /// Atomic store commit.
     pub store: StoreCommit,
+}
+
+/// What marking a claim "keep only on this computer" did.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct KeptHere {
+    /// Files that changed; none when everything was marked already.
+    pub changed_paths: Vec<String>,
+    /// Earlier versions the cloud has now, which therefore carry no mark.
+    pub older_in_cloud: usize,
+    /// The cloud has a copy made for all projects.
+    pub copy_in_cloud: bool,
 }
 
 /// Atomic user-root promotion of one exact reviewed scan claim.
@@ -1175,6 +1186,113 @@ impl RagStore {
         }
         if writes.is_empty() {
             return Ok(Vec::new());
+        }
+        Ok(self
+            .commit_canonical_writes_locked(writes.into_iter().collect())?
+            .changed_paths)
+    }
+
+    /// Mark `chosen` "keep only on this computer" together with everything it replaced, to the
+    /// end of the chain, and the copies made of it for all projects. What the cloud has now
+    /// (`published`) is not marked: it is there already.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a dirty store, failed publication or failed rollback.
+    pub fn keep_here_with_history(
+        &self,
+        chosen: &BTreeSet<String>,
+        published: &BTreeSet<String>,
+    ) -> Result<KeptHere, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let registry = self.load_registry()?;
+        let claims = self.load_claims(&registry)?;
+        let mut reach = chosen.clone();
+        let mut copies = BTreeSet::new();
+        loop {
+            let before = reach.len();
+            let reached = claims
+                .iter()
+                .filter(|claim| reach.contains(&claim.claim_id))
+                .collect::<Vec<_>>();
+            let superseded = reached
+                .iter()
+                .flat_map(|claim| claim.supersedes.iter())
+                .collect::<BTreeSet<_>>();
+            let reviewed = reached
+                .iter()
+                .filter(|claim| {
+                    claim.scan_metadata.is_some() && claim.collection_id != USER_ROOT_COLLECTION_ID
+                })
+                .map(|claim| claim.locator.as_str())
+                .collect::<BTreeSet<_>>();
+            let mut next = Vec::new();
+            for claim in &claims {
+                if reach.contains(&claim.claim_id) {
+                    continue;
+                }
+                let copy = claim.collection_id == USER_ROOT_COLLECTION_ID
+                    && claim.provenance.source_kind == RememberSourceKind::ReviewedArtifact
+                    && reviewed.contains(claim.provenance.locator.as_str());
+                if copy {
+                    copies.insert(claim.claim_id.clone());
+                }
+                if copy
+                    || superseded.contains(&claim.claim_id)
+                    || replaced_by(claim).is_some_and(|by| reach.contains(by))
+                {
+                    next.push(claim.claim_id.clone());
+                }
+            }
+            reach.extend(next);
+            if reach.len() == before {
+                break;
+            }
+        }
+        let older_in_cloud = reach
+            .iter()
+            .filter(|id| !chosen.contains(*id) && !copies.contains(*id) && published.contains(*id))
+            .count();
+        let copy_in_cloud = copies.iter().any(|id| published.contains(id));
+        let mut writes = BTreeMap::new();
+        for mut claim in claims {
+            if reach.contains(&claim.claim_id)
+                && !published.contains(&claim.claim_id)
+                && !is_kept_here(&claim)
+            {
+                set_kept_here(&mut claim, true);
+                insert_claim_write(&mut writes, &claim)?;
+            }
+        }
+        let changed_paths = if writes.is_empty() {
+            Vec::new()
+        } else {
+            self.commit_canonical_writes_locked(writes.into_iter().collect())?
+                .changed_paths
+        };
+        Ok(KeptHere {
+            changed_paths,
+            older_in_cloud,
+            copy_in_cloud,
+        })
+    }
+
+    /// Give one claim another current-truth key, so two facts stop sharing one. For a claim
+    /// that stays on this computer: no other computer has to follow.
+    pub(crate) fn rekey_claim(&self, claim_id: &str, key: &str) -> Result<Vec<String>, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let registry = self.load_registry()?;
+        let revision = self.next_generation()?;
+        let mut writes = BTreeMap::new();
+        for mut claim in self.load_claims(&registry)? {
+            if claim.claim_id == claim_id {
+                key.clone_into(&mut claim.claim_key);
+                claim.revision = revision;
+                claim.digest = claim_digest(&claim);
+                insert_claim_write(&mut writes, &claim)?;
+            }
         }
         Ok(self
             .commit_canonical_writes_locked(writes.into_iter().collect())?
@@ -8211,6 +8329,64 @@ mod tests {
             .expect("claims")
             .iter()
             .all(crate::rag::is_kept_here));
+    }
+
+    #[test]
+    fn marking_the_original_marks_its_copy_for_all_projects() {
+        let (_temporary, store) = store();
+        let scanned = tempfile::tempdir().expect("scanned root");
+        std::fs::write(scanned.path().join("README.md"), b"promotion evidence\n")
+            .expect("evidence");
+        let inventory = scan_inventory(&[("README.md", b"promotion evidence\n")]);
+        let mut reviewed = reviewed_scan_claim(
+            "automatic-decision",
+            "Hive keeps automatic promotion separate from retrieval.",
+            "README.md",
+            &inventory,
+        );
+        reviewed.kind = ScanClaimKind::Decision;
+        reviewed.applicability = Some("All scanned Hive knowledge collections".to_owned());
+        reviewed.global_promotion_candidate = true;
+        let validated = validate_claims(&inventory, &[reviewed]).expect("automatic candidate");
+        let mut registration = registration(scanned.path(), "ignored");
+        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
+        let collection = store
+            .register_scanned_collection_atomic(registration, &validated)
+            .expect("scan registration")
+            .collection;
+        store
+            .auto_promote_reviewed_scan_claims_atomic(&collection.collection_id)
+            .expect("automatic promotion");
+        let claims = || {
+            let registry = store.load_registry().expect("registry");
+            store.load_claims(&registry).expect("claims")
+        };
+        let id_in = |user_root: bool| {
+            claims()
+                .into_iter()
+                .find(|claim| (claim.collection_id == USER_ROOT_COLLECTION_ID) == user_root)
+                .expect("claim")
+                .claim_id
+        };
+        let original = BTreeSet::from([id_in(false)]);
+        let public = BTreeSet::from([id_in(true)]);
+        let report = store
+            .keep_here_with_history(&original, &public)
+            .expect("mark beside a public copy");
+        assert!(report.copy_in_cloud);
+        assert_eq!(report.older_in_cloud, 0);
+        assert_eq!(
+            claims()
+                .iter()
+                .filter(|claim| crate::rag::is_kept_here(claim))
+                .count(),
+            1
+        );
+        let report = store
+            .keep_here_with_history(&original, &BTreeSet::new())
+            .expect("mark");
+        assert!(!report.copy_in_cloud);
+        assert!(claims().iter().all(crate::rag::is_kept_here));
     }
 
     #[test]

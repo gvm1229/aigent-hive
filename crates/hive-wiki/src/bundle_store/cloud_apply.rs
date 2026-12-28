@@ -16,10 +16,10 @@ use super::{
     claim_has_absolute_locator, collect_export_claims, collect_export_suppression,
     collect_export_wiki, is_absolute_like, load_registry, merge_claim_lifetime, merge_suppression,
     parse_portable_payload_path, payload_destination, payload_max_bytes, pin_absolute_directory,
-    rag_error, read_bounded_optional, registry_bytes, reject_dirty, validate_local_registry,
-    validate_planned_suppressions, wiki_indexing_enabled, ExportExclusions, ImportPlan,
-    IncomingKind, PlannedWrite, PortableCollectionRecord, TargetRoot, SUPPRESSION_RELATIVE,
-    WIKI_RELATIVE,
+    portable_claim_path, rag_error, read_bounded_optional, registry_bytes, reject_dirty,
+    validate_local_registry, validate_planned_suppressions, wiki_indexing_enabled,
+    ExportExclusions, ImportPlan, IncomingKind, PlannedWrite, PortableCollectionRecord, TargetRoot,
+    SUPPRESSION_RELATIVE, WIKI_RELATIVE,
 };
 use crate::cloud_sync::{
     is_shared_collection, is_shared_path, plan_cloud, CloudConflictKind, CloudDecision, CloudItem,
@@ -30,7 +30,8 @@ use crate::collection::{
 };
 use crate::portable::{BundleEntryInput, BundleScope, PortableEntryClassification};
 use crate::rag::{
-    claim_digest, is_kept_here, is_retired, render_claim_markdown, AssertionStatus, CanonicalClaim,
+    claim_digest, is_kept_here, is_retired, render_claim_markdown, replaced_by, AssertionStatus,
+    CanonicalClaim,
 };
 use crate::store::{CLAIMS_RELATIVE, COLLECTION_REGISTRY_RELATIVE};
 use crate::WikiError;
@@ -505,6 +506,7 @@ fn hold_back_replaced(
     let kept_here = local
         .files
         .keys()
+        .chain(&local.kept)
         .filter(|path| !is_shared_path(path))
         .filter_map(|path| claim_id(path))
         .collect::<BTreeSet<_>>();
@@ -556,19 +558,25 @@ fn hold_back_replaced(
     held
 }
 
-/// The claim that took over from a retired one.
-fn replaced_by(claim: &CanonicalClaim) -> Option<&str> {
-    claim
-        .replacement
-        .as_deref()
-        .filter(|_| claim.status == AssertionStatus::Superseded)
-        .or_else(|| {
-            claim
-                .lifetime
-                .as_ref()
-                .and_then(|lifetime| lifetime.deprecated.as_ref())
-                .and_then(|deprecated| deprecated.replaced_by.as_deref())
+/// Portable paths of the retired claims among `files` whose chain of replacements reaches a claim
+/// that stays here. Told alone, "replaced" would take their fact away from a receiver (OV170-428).
+pub(super) fn replaced_by_kept<'a>(
+    files: impl Iterator<Item = (&'a str, &'a [u8])>,
+    kept: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let claims = claims_by_id(files);
+    let kept = kept
+        .iter()
+        .filter_map(|path| claim_id(path))
+        .collect::<BTreeSet<_>>();
+    claims
+        .values()
+        .filter(|claim| {
+            replaced_by(claim)
+                .is_some_and(|next| chain_reaches(next, &claims, |id| kept.contains(id)))
         })
+        .map(|claim| portable_claim_path(&claim.collection_id, &format!("{}.md", claim.claim_id)))
+        .collect()
 }
 
 fn is_record_path(path: &str) -> bool {

@@ -226,16 +226,6 @@ fn follow(language: InterfaceLanguage) {
     let only = walk.pick(&mut old, &merge, 1, "hive.cloud-local-only-question");
     walk.pick(&mut old, &only, 1, "hive.cloud-synced");
 
-    // One piece of knowledge stays only on this computer.
-    let keep = "hive knowledge cloud keep-here --claim <id> --answer yes";
-    assert!(walk.blocks("console").iter().any(|block| block == keep));
-    let mut private = walk.computer();
-    private.remember("editor", dark);
-    let id = private.claims()[0].replace(".md", "");
-    let kept = private.run(&format!("keep-here --claim {id} --answer yes"));
-    assert_eq!(kept.code, "hive.cloud-keep-here", "{}", kept.message);
-    walk.ran.insert(keep.to_owned());
-
     // A lost computer.
     let remove = "hive knowledge cloud remove-computer";
     let which = walk.copy(&mut one, remove, "hive.cloud-computer-question");

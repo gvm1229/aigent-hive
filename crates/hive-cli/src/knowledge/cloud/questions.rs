@@ -60,13 +60,20 @@ pub(super) fn screen(job: &Job<'_>, asked: &CloudQuestion, count: usize) -> Stop
             side(&asked.cloud, ko)
         ));
     }
-    lines.push(
-        job.say(
-            "고른 결과는 연결된 모든 컴퓨터에 적용됩니다.",
-            "The answer applies to every connected computer.",
-        )
-        .to_owned(),
-    );
+    let marked = [&asked.here, &asked.cloud]
+        .into_iter()
+        .find(|side| side.stays_here)
+        .and_then(|side| side.text.as_deref());
+    lines.push(match marked {
+        Some(text) if ko => format!("`{text}`은(는) 이 컴퓨터에만 두는 글입니다. 어느 답을 골라도 이 글은 다른 컴퓨터에 보내지 않고, 다른 컴퓨터의 글은 바뀌지 않습니다."),
+        Some(text) => format!("`{text}` is marked to stay only on this computer. Whatever you answer, it is not sent and the text of your other computers does not change."),
+        None => job
+            .say(
+                "고른 결과는 연결된 모든 컴퓨터에 적용됩니다.",
+                "The answer applies to every connected computer.",
+            )
+            .to_owned(),
+    });
     if count > 1 {
         lines.push(if ko {
             format!("이 질문 뒤에 {}개가 더 있습니다.", count - 1)

@@ -20,7 +20,7 @@ use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage}
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
 use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path};
 use hive_wiki::rag::{is_kept_here, is_retired};
-use hive_wiki::store::RagStore;
+use hive_wiki::store::{KeptHere, RagStore};
 use hive_wiki::WikiError;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -819,12 +819,20 @@ fn run_resolve(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResu
         job.records.save_auto(&notes)?;
         let left = notes.questions.len();
         let ko = job.language == InterfaceLanguage::Ko;
-        let mut text = job
-            .say(
+        let stays =
+            answer != CloudAnswer::Cloud && (asked.here.stays_here || asked.cloud.stays_here);
+        let mut text = if stays {
+            job.say(
+                "고른 대로 이 컴퓨터의 지식을 정리했습니다. 이 컴퓨터에만 두는 글은 보내지 않으며 다른 컴퓨터의 글은 그대로입니다.",
+                "The knowledge on this computer now follows your answer. The text that stays only here is not sent, and the text of your other computers does not change.",
+            )
+        } else {
+            job.say(
                 "고른 대로 이 컴퓨터의 지식을 정리했습니다. 다음 동기화 때 다른 컴퓨터에도 적용됩니다.",
                 "The knowledge on this computer now follows your answer. The next sync brings it to the other computers.",
             )
-            .to_owned();
+        }
+        .to_owned();
         if job.records.auto_off() {
             text.push_str(job.say(
                 " 자동 동기화가 꺼져 있으니 `hive knowledge cloud sync`를 실행하세요.",
@@ -1743,6 +1751,7 @@ pub(crate) fn published_claims(user_root: &Path) -> BTreeSet<String> {
 }
 
 /// `keep-here`: mark one claim, or remove its mark, which nothing else does (OV170-428).
+#[allow(clippy::too_many_lines)] // One command: every refusal and every text.
 fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeResult, Stop> {
     let id = required(options, "--claim")?.to_owned();
     let kept = match required(options, "--answer")? {
@@ -1786,21 +1795,15 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
                 json!({ "claim_id": id, "keep_here": kept, "items": items }),
             )
         };
-        if found.iter().all(|claim| is_kept_here(claim) == kept) {
-            let text = if kept {
-                job.say(
-                    "이 지식은 이미 이 컴퓨터에만 둡니다. 바뀐 것은 없습니다.",
-                    "This knowledge already stays only on this computer. Nothing changed.",
-                )
-            } else {
-                job.say(
-                    "이 지식에는 표시가 없습니다. 바뀐 것은 없습니다.",
-                    "This knowledge has no mark. Nothing changed.",
-                )
-            };
+        if !kept && !found.iter().any(|claim| is_kept_here(claim)) {
+            let text = job.say(
+                "이 지식에는 표시가 없습니다. 바뀐 것은 없습니다.",
+                "This knowledge has no mark. Nothing changed.",
+            );
             return Ok(result(text, Vec::new()));
         }
-        if kept && published_claims(job.user_root).contains(&id) {
+        let published = published_claims(job.user_root);
+        if kept && published.contains(&id) {
             return Err(Stop::Failed {
                 code: "hive.cloud-keep-here-shared",
                 text: job
@@ -1811,15 +1814,35 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
                     .to_owned(),
             });
         }
-        let changed = store.set_keep_here(&BTreeSet::from([id.clone()]), kept)?;
+        let chosen = BTreeSet::from([id.clone()]);
         let connected = job.records.connection().is_some();
-        if !kept {
+        let (changed, older) = if kept {
+            let report = store.keep_here_with_history(&chosen, &published)?;
+            (report.changed_paths.clone(), Some(report))
+        } else {
+            let changed = store.set_keep_here(&chosen, false)?;
             job.records.send_after_unmarking(&id)?;
+            (changed, None)
+        };
+        if older
+            .as_ref()
+            .is_some_and(|report| report.changed_paths.is_empty())
+        {
+            let text = job.say(
+                "이 지식은 이미 이 컴퓨터에만 둡니다. 바뀐 것은 없습니다.",
+                "This knowledge already stays only on this computer. Nothing changed.",
+            );
+            return Ok(result(text, Vec::new()));
         }
-        let text = if kept {
+        let text = if kept && connected {
             job.say(
                 "이 지식은 이제 이 컴퓨터에만 둡니다. 나중에 고쳐도 클라우드로 보내지 않고, 내보내기 파일에도 넣지 않습니다.",
                 "This knowledge now stays only on this computer. Hive does not send it to the cloud, also after you change it, and leaves it out of export files.",
+            )
+        } else if kept {
+            job.say(
+                "이 지식은 이제부터 Hive가 클라우드로 보내지 않고 내보내기 파일에도 넣지 않습니다. 지금은 클라우드에 연결되어 있지 않아, 전에 보낸 사본은 클라우드에 남아 있을 수 있습니다.",
+                "Hive does not send this knowledge to the cloud from now on and leaves it out of export files. No cloud is connected now, so a copy sent earlier may still be in the cloud.",
             )
         } else if !global {
             job.say(
@@ -1837,8 +1860,34 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
                 "The mark is removed. No cloud is connected, so Hive sends nothing now.",
             )
         };
-        Ok(result(text, changed))
+        let text = older.map_or_else(
+            || text.to_owned(),
+            |report| with_cloud_rest(job, text, &report),
+        );
+        Ok(result(&text, changed))
     })
+}
+
+/// Add what of a marked claim's past the cloud has already.
+fn with_cloud_rest(job: &Job<'_>, text: &str, report: &KeptHere) -> String {
+    let mut text = text.to_owned();
+    let count = report.older_in_cloud;
+    if count > 0 {
+        let rest = if job.language == InterfaceLanguage::Ko {
+            format!("이전 글 {count}개는 이미 클라우드에 있어 거기에 남습니다.")
+        } else {
+            format!("Earlier versions already in the cloud stay there: {count}.")
+        };
+        text = format!("{text} {rest}");
+    }
+    if report.copy_in_cloud {
+        text.push(' ');
+        text.push_str(job.say(
+            "모든 프로젝트용 복사본은 이미 클라우드에 있습니다.",
+            "Its copy for all projects is already in the cloud.",
+        ));
+    }
+    text
 }
 
 /// The knowledge here was put back to an older state, so the last sync says nothing about it.

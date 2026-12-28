@@ -68,6 +68,9 @@ pub struct CloudQuestionSide {
     /// Day the claim was recorded, when it is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded_on: Option<String>,
+    /// The claim is marked "keep only on this computer".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stays_here: bool,
 }
 
 /// One open question.
@@ -240,6 +243,12 @@ pub fn settle_same_topic(
             "the knowledge changed after the question; look at it again".to_owned(),
         ));
     };
+    // Two facts stay: the marked one takes the new key, so the public one keeps its own and no
+    // other computer receives the same text twice (OV170-428).
+    if answer == CloudAnswer::Both && is_kept_here(here) != is_kept_here(cloud) {
+        let marked = if is_kept_here(here) { here } else { cloud };
+        return store.rekey_claim(&marked.claim_id, &free_key(&claims, marked));
+    }
     let (keep, other) = match answer {
         CloudAnswer::ThisComputer => (here, cloud),
         // The same choice on every computer, whichever side is "here".
@@ -411,6 +420,7 @@ fn claim_side(claim: &CanonicalClaim, claims: &[CanonicalClaim]) -> CloudQuestio
             .and_then(|lifetime| lifetime.recorded_at.as_deref())
             .and_then(|time| time.get(..10))
             .map(str::to_owned),
+        stays_here: is_kept_here(claim),
     }
 }
 

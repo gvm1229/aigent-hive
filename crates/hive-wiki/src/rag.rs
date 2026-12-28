@@ -93,6 +93,21 @@ impl ClaimLifetime {
     }
 }
 
+/// The claim that took over from a retired one.
+pub(crate) fn replaced_by(claim: &CanonicalClaim) -> Option<&str> {
+    claim
+        .replacement
+        .as_deref()
+        .filter(|_| claim.status == AssertionStatus::Superseded)
+        .or_else(|| {
+            claim
+                .lifetime
+                .as_ref()
+                .and_then(|lifetime| lifetime.deprecated.as_ref())
+                .and_then(|deprecated| deprecated.replaced_by.as_deref())
+        })
+}
+
 /// Whether the claim is marked "keep only on this computer". Every path that lets a claim leave
 /// this computer asks this function.
 #[must_use]
@@ -8386,5 +8401,26 @@ mod tests {
             .expect("revived");
         assert_eq!(revived.claim_id, first.claim_id);
         assert!(is_kept_here(&revived));
+    }
+
+    #[test]
+    fn a_relabel_with_settings_of_its_own_keeps_the_mark() {
+        let collection = USER_ROOT_COLLECTION_ID;
+        let mut first = plan_remember(&[], &remember_request(collection, "Use tabs."), 1)
+            .expect("first")
+            .new_claim
+            .expect("claim");
+        set_kept_here(&mut first, true);
+        let mut request = remember_request(collection, "Use tabs.");
+        request.subject = Some("tools/editor".to_owned());
+        request.lifetime = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        let relabeled = plan_remember(std::slice::from_ref(&first), &request, 2)
+            .expect("relabel")
+            .new_claim
+            .expect("claim");
+        assert!(is_kept_here(&relabeled));
     }
 }

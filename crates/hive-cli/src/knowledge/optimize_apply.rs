@@ -164,7 +164,7 @@ fn is_pinned(claim: &CanonicalClaim) -> bool {
 /// A claim that survives a merge replaces the retired ones, so it inherits "keep only on this
 /// computer" (OV170-428) unless the cloud has it already. The mark is written before the merge,
 /// outside its restore record: undoing the merge never removes it.
-fn mark_survivors(
+pub(super) fn mark_survivors(
     store: &RagStore,
     user_root: &Path,
     claims: &[CanonicalClaim],
