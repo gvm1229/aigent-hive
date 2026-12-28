@@ -516,35 +516,23 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "description: \"(autonomous-workflow) Get the work done without stopping to ask about every small thing. Decide trivial choices yourself, keep going until everything doable is done, and ask only the questions you truly cannot answer, once, at the end. Use when the user asks to work autonomously, not to stop midway, to just get it done, or to save questions for the end.\""
+      "text": "description: \"(autonomous-workflow) Finish everything you can without stopping to ask, decide trivial choices yourself, and ask the questions you truly cannot answer once, at the end. Use when the user asks to work autonomously, not to stop midway, to just get it done, or to save questions for the end.\""
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "only decisions waiting. **Do not halt and ask midway.** The **autonomy stage** runs from a clear"
+      "text": "makes sense as is; ask whether a doubtful point is really meant. Words that seem to reverse an"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "and ask your questions."
+      "text": "earlier decision of the user are never \"obvious\": before changing anything ask at once, showing"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "when it makes sense. When a point is doubtful, ask whether the user really means it or meant"
+      "text": "keep asking until it is clear, and offer two to four candidate goals as options. Do right away any"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "before changing anything ask at once, showing both, whether to change it, keep it or make an"
-    },
-    {
-      "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "exception just this time. When the goal is unclear, keep asking until it is clear, and offer two to"
-    },
-    {
-      "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "four candidate goals as options. Do right away any part that does not depend on the answer. Ask only about meaning: once it is clear,"
-    },
-    {
-      "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "never ask permission for an action that no instruction marks as needing approval."
+      "text": "part that does not depend on the answer. Ask only about meaning, never for a permission that no"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -552,15 +540,19 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "is not marked approval-required. The request, the code, recorded preferences or common"
+      "text": "secret, safety and approval rules get no exception."
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "security, an irreversible step or an approval-required action. Take a safe provisional path"
+      "text": "is not marked approval-required. Naming, file placement, formatting, equivalent library"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "- **A serious blocker: ask now.** Only a blocker that stops all later work counts. One blocked"
+      "text": "security, an irreversible step or an approval-required action. Take a safe provisional path if"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "- **A serious blocker: ask now.** Only a blocker that stops all later work counts. The question"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -568,11 +560,7 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "decide and log it. A repeat of an approved action follows the first limit below. A recommendation"
-    },
-    {
-      "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "3. **Keep a decision log.** For each obvious choice that you would otherwise have asked about, record"
+      "text": "3. **Keep a decision log.** For each obvious choice that you would otherwise have asked about,"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
@@ -584,7 +572,7 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "instead. It sends a serious blocker there at once and never asks the user itself."
+      "text": "instead. It sends a serious blocker there at once and never asks the user itself. Never end with"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",

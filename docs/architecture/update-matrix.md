@@ -185,7 +185,7 @@
 
 - 쉬운 요약: GitHub의 Apple silicon 실행기가 부족해 macOS 칸이 시작도 못 하고 취소되는 때를 위한 두 번째 실행 장소. 유지관리자의 Mac에서 Tart로 만든 macOS 15 가상 머신을 칸마다 새로 복제해 쓰고 바로 삭제
 - 결정(유지관리자, 2026-12-28): Intel 실행기는 Apple silicon을 증명하지 못해 제외. 가상 머신은 Mac 세션이 준비
-- 지금 상태: 측정과 비교 완료(2026-12-28, macOS 15.7.7). 0.17.0-test.37 칸과 0.13.1 칸의 결과가 GitHub 실행 52126482772와 실행마다 일치. [`local-vm.json`](../../scripts/update-matrix/local-vm.json)에 비교 결과가 저장되기 전에는 합친 판정 불가. `state`가 `not-measured`이면 모든 컴퓨터에서 거부
+- 지금 상태: 측정과 비교 완료(2026-12-28, macOS 15.7.7). 0.17.0-test.37 칸과 0.13.1 칸의 결과가 GitHub 실행 52126482772와 실행마다 일치. 0.17.0-test.39 후보의 0.17.0-test.38 칸과 0.11.0 칸도 GitHub 실행 52209580095와 일치(저장된 비교). [`local-vm.json`](../../scripts/update-matrix/local-vm.json)에 비교 결과가 저장되기 전에는 합친 판정 불가. `state`가 `not-measured`이면 모든 컴퓨터에서 거부
 
 ### 실행 조건
 

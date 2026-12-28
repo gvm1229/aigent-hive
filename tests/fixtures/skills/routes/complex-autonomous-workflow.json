@@ -12,7 +12,7 @@
     {
       "name": "autonomous-workflow",
       "source_type": "built-in",
-      "content_digest": "sha256:8657e835ae9e52d3e744dc6a65c4d625ad4a8b457f44fb42d676a925355879bc",
+      "content_digest": "sha256:d831de18a4a8e5d3e638a018127d06b4c3bf744f692b19b4c01f30a27ab1125f",
       "side_effect_class": "project-write",
       "capabilities": ["filesystem-read", "filesystem-write", "shell"],
       "consent_digest": null,
