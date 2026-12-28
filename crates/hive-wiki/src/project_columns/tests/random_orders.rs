@@ -33,13 +33,29 @@ impl Dice {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Did {
-    Say { before: bool },
-    End { by: Option<String> },
-    Label { name: &'static str, value: u64 },
+    Say {
+        before: bool,
+    },
+    End {
+        by: Option<String>,
+    },
+    Label {
+        name: &'static str,
+        value: u64,
+    },
     Release,
     Erase,
     ErasePrivate,
-    Name { column: String, name: String },
+    Name {
+        column: String,
+        name: String,
+    },
+    /// Earlier commands about a fact went along into a new column. Those in `only` never came to
+    /// stay in the older one.
+    Move {
+        of: Known,
+        only: Known,
+    },
 }
 
 type Known = BTreeSet<usize>;
@@ -69,12 +85,43 @@ struct World {
     left: BTreeSet<String>,
     people: usize,
     tags: u64,
+    /// By computer that began as a copy: the commands its folder already held as its own.
+    inherited: BTreeMap<usize, Known>,
+    /// Columns that two folders had at some time.
+    copied: BTreeSet<String>,
+    /// Commands whose row gave way to the row of another copy of the same folder. The folder that
+    /// gave them brings them back in a new column with its next connection.
+    pushed_out: Known,
+    /// Folders that lost their copy or are gone: they can bring nothing back.
+    fallen: BTreeSet<usize>,
+    /// Every folder has connected, so whoever could bring something back has done it.
+    settled: bool,
 }
 
 impl World {
     fn tag(&mut self) -> String {
         self.tags += 1;
         format!("{:016x}", Dice(self.tags).next())
+    }
+
+    /// Whether the folder of `who` ran the command, before or after it was copied.
+    fn is_own(&self, who: usize, index: usize) -> bool {
+        self.events[index].who == who
+            || self
+                .inherited
+                .get(&who)
+                .is_some_and(|own| own.contains(&index))
+    }
+
+    /// Another folder that holds `columns` and knows `past`, as `who` did then.
+    fn copy(&mut self, who: usize, columns: &Columns, past: &Known) -> usize {
+        self.people += 1;
+        let own = past.iter().copied();
+        let own = own.filter(|index| self.is_own(who, *index)).collect();
+        self.inherited.insert(self.people, own);
+        self.past.insert(self.people, past.clone());
+        self.copied.insert(columns.own.clone());
+        self.people
     }
 
     fn name_of(&self, column: &str, known: &Known) -> String {
@@ -88,6 +135,79 @@ impl World {
             .unwrap_or_default()
     }
 
+    /// Whether the later statement took the place of the older one in one row.
+    fn same_row(&self, known: &Known, older: usize, later: usize) -> bool {
+        let (one, other) = (&self.events[older], &self.events[later]);
+        one.column == other.column
+            || one.private != other.private
+            || (one.private && other.private)
+            || known.iter().any(|index| {
+                let moved = &self.events[*index];
+                matches!(&moved.did, Did::Move { of, .. } if of.contains(&older))
+                    && moved.column == other.column
+            })
+    }
+
+    /// Whether what the command says about `fact` counts in the project `name`: its column has that
+    /// name, or one it was moved to.
+    fn is_in(&self, pc: &Pc, index: usize, fact: &str, name: &str, known: &Known) -> bool {
+        let named = |column: &str| self.name_of(column, known) == name;
+        let event = &self.events[index];
+        let moves = known.iter().map(|later| &self.events[*later]);
+        let moves = moves.filter(|later| later.fact == fact);
+        let mut left = false;
+        for later in moves {
+            if let Did::Move { of, only } = &later.did {
+                if of.contains(&index) && named(&later.column) {
+                    return true;
+                }
+                left |= only.contains(&index);
+            }
+        }
+        // Another copy of the folder may have brought the same command there all the same.
+        let there = || {
+            let row = pc.columns.shared.row(&event.column, fact)?;
+            Some(match self.log.get(&version(&event.column, row)) {
+                Some(told) => told.contains(&index),
+                // The command that is noted now changed it.
+                None => self.is_own(pc.who, index) && tells(row, fact, event),
+            })
+        };
+        (!left || there().unwrap_or(false)) && named(&event.column)
+    }
+
+    /// Whether the command counts on the screen of `who`. The private column goes wherever the
+    /// folder goes; what was released counts where it was released.
+    fn is_here(&self, pc: &Pc, index: usize, name: &str, known: &Known) -> bool {
+        let who = pc.who;
+        let event = &self.events[index];
+        if !event.private {
+            return self.is_in(pc, index, &event.fact, name, known);
+        }
+        let by = match &event.did {
+            Did::End { by } => by.as_ref(),
+            _ => None,
+        };
+        let releases = known.range(index..).copied().filter(|later| {
+            let release = &self.events[*later];
+            release.did == Did::Release && (release.fact == event.fact || Some(&release.fact) == by)
+        });
+        let releases = releases.filter(|later| self.is_own(self.events[*later].who, index));
+        let releases = releases.collect::<Vec<_>>();
+        // An ending stays with a private statement of the same fact, whatever its reason does.
+        let itself = known.iter().any(|said| {
+            let said = &self.events[*said];
+            matches!(said.did, Did::Say { .. }) && said.private && said.fact == event.fact
+        });
+        let kept = !releases.iter().any(|later| {
+            self.is_own(who, *later) && (!itself || self.events[*later].fact == event.fact)
+        });
+        (self.is_own(who, index) && kept)
+            || releases
+                .iter()
+                .any(|later| self.is_in(pc, *later, &event.fact, name, known))
+    }
+
     fn note(&mut self, pc: &Pc, fact: &Fact, did: Did, private: bool) -> usize {
         let index = self.events.len();
         let past = self.past.entry(pc.who).or_default().clone();
@@ -95,7 +215,7 @@ impl World {
         let shown = past
             .iter()
             .copied()
-            .filter(|event| self.name_of(&self.events[*event].column, &past) == here)
+            .filter(|event| self.is_here(pc, *event, &here, &past))
             .collect();
         self.events.push(Event {
             who: pc.who,
@@ -128,7 +248,20 @@ impl World {
                 let key = version(column, row);
                 let told = past.iter().copied().filter(|index| {
                     let event = &self.events[*index];
-                    event.who == pc.who && tells(row, fact, event)
+                    let here = match &event.did {
+                        Did::Move { .. } => event.column == *column && event.fact == *fact,
+                        _ => tells(row, fact, event),
+                    };
+                    let freed = || {
+                        past.range(*index..).any(|later| {
+                            let release = &self.events[*later];
+                            let by = matches!(&event.did, Did::End { by: Some(by) } if *by == release.fact);
+                            release.did == Did::Release
+                                && self.is_own(pc.who, *later)
+                                && (release.fact == event.fact || by)
+                        })
+                    };
+                    self.is_own(pc.who, *index) && here && (!event.private || freed())
                 });
                 let told = told.collect();
                 self.log.entry(key).or_insert(told);
@@ -150,16 +283,42 @@ impl World {
         told
     }
 
+    /// Note what a copy holds no longer after `new` came in.
+    fn push_out(&mut self, older: &Shared, new: &Shared) {
+        for (column, rows) in &older.columns {
+            for (fact, row) in rows {
+                let Some(next) = new.row(column, fact).filter(|next| !next.covers(row)) else {
+                    continue;
+                };
+                let told = self.log[&version(column, row)].clone();
+                let next = &self.log[&version(column, next)];
+                let gone = told.difference(next).copied().collect::<Vec<_>>();
+                self.pushed_out.extend(gone);
+            }
+        }
+    }
+
+    /// Whether nobody can expect the command on a screen at this moment.
+    fn is_pushed_out(&self, index: usize) -> bool {
+        self.pushed_out.contains(&index)
+            && (!self.settled || self.fallen.iter().any(|who| self.is_own(*who, index)))
+    }
+
     /// A computer that lost its copy knows what it has not sent and what never left it.
     fn forget(&mut self, pc: &Pc) {
+        self.fallen.insert(pc.who);
         let mut known = self.told_by(&pc.columns.shared);
         let mine = |index: &usize| {
             let event = &self.events[*index];
             let row = pc.columns.private.get(&event.fact);
             let kept = row.is_some_and(|row| tells(row, &event.fact, event));
-            event.who == pc.who && event.private && kept
+            self.is_own(pc.who, *index) && event.private && kept
         };
         known.extend(self.past[&pc.who].iter().copied().filter(mine));
+        let releases = self.past[&pc.who].iter().copied();
+        let releases = releases
+            .filter(|index| self.events[*index].did == Did::Release && self.is_own(pc.who, *index));
+        known.extend(releases);
         self.past.insert(pc.who, known);
     }
 }
@@ -190,7 +349,8 @@ struct Pc {
     files: BTreeMap<String, Fact>,
     private_files: BTreeSet<String>,
     backup: BTreeMap<String, Fact>,
-    whole: Option<Columns>,
+    /// A backup of the whole folder, with what it knew.
+    whole: Option<(Columns, usize, Known)>,
 }
 
 fn heading(name: &str) -> Heading {
@@ -198,6 +358,8 @@ fn heading(name: &str) -> Heading {
         schema_version: COLUMN_SCHEMA_VERSION,
         n: 1,
         name: name.to_owned(),
+        id: String::new(),
+        saw: BTreeSet::new(),
         computer: "computer".to_owned(),
         repository: None,
     }
@@ -347,11 +509,27 @@ impl Pc {
         let unsent = self.columns.unsent.clone();
         let before = self.columns.own.clone();
         let own = |columns: &Columns| columns.shared.columns.get(&columns.own).cloned();
+        let lost = self.columns.is_lost();
+        let older = self.columns.shared.clone();
         if self.columns.receive(&cloud, &here, &mut || world.tag()) {
             assert_ne!(self.columns.own, before);
+            assert!(lost || world.copied.contains(&before), "taken for a copy");
             let name = self.columns.name().to_owned();
             self.note_name(world, &name);
             for (id, row) in own(&self.columns).unwrap_or_default() {
+                let of = world.past[&self.who].iter().copied().filter(|index| {
+                    let event = &world.events[*index];
+                    world.is_own(self.who, *index) && tells(&row, &id, event)
+                });
+                let of = of.collect::<Known>();
+                let there = cloud.row(&before, &id);
+                let there = there.map(|row| world.log[&version(&before, row)].clone());
+                let there = there.unwrap_or_default();
+                let only = of.difference(&there).copied().collect();
+                let did = Did::Move { of, only };
+                let index = world.note(self, &nothing(), did, false);
+                world.events[index].fact.clone_from(&id);
+                world.events[index].text.clone_from(&row.text);
                 let statement = row.statement.as_ref();
                 if statement.is_some_and(|said| said.before) && !unsent.contains(&id) {
                     self.note_before(world, &statement.unwrap().fact);
@@ -359,6 +537,7 @@ impl Pc {
             }
         }
         world.write_down(self);
+        world.push_out(&older, &self.columns.shared);
         let told = world.told_by(&self.columns.shared);
         world.past.get_mut(&self.who).unwrap().extend(told);
         self.refresh();
@@ -382,9 +561,12 @@ impl Pc {
             facts.chain(reasons).collect::<Vec<_>>()
         }));
         let cloud = &mut world.clouds[self.cloud];
+        let older = cloud.clone();
         cloud.marks_from(send);
         cloud.merge(send);
         cloud.drop_erased();
+        let cloud = cloud.clone();
+        world.push_out(&older, &cloud);
     }
 
     fn note_before(&self, world: &mut World, fact: &Fact) {
@@ -430,8 +612,9 @@ impl Pc {
             let known = &world.past[&self.who];
             let cloud = world.told_by(&world.clouds[self.cloud]);
             assert!(cloud.is_subset(known), "renamed without a true preview");
-            let also = self.columns.earlier.clone();
-            self.columns.rename(name, &also);
+            let also = self.columns.earlier.difference(&self.columns.split);
+            let also = also.cloned().collect::<BTreeSet<_>>();
+            self.columns.rename(name, &also, &mut || world.tag());
             let own = std::iter::once(&self.columns.own).chain(&also);
             for column in own.cloned().collect::<Vec<_>>() {
                 let name = name.to_owned();
@@ -463,9 +646,10 @@ struct Promise {
 /// may be known too.
 fn is_free(world: &World, known: &Known, event: &Event, index: usize) -> bool {
     let release = |fact: &str| {
-        known.iter().copied().find(|other| {
-            let other = &world.events[*other];
-            other.did == Did::Release && other.who == event.who && other.fact == fact
+        known.iter().copied().find(|at| {
+            let other = &world.events[*at];
+            let same = world.is_own(other.who, index);
+            other.did == Did::Release && same && other.fact == fact
         })
     };
     let by = match &event.did {
@@ -509,18 +693,21 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
     };
     let events = known.iter().copied().filter(|index| {
         let event = &world.events[*index];
-        let seen = !event.private || event.who == pc.who || free(*index);
+        let own = world.is_own(pc.who, *index);
+        let seen = !event.private || own || free(*index);
         let deleted = matches!(event.did, Did::Say { .. } | Did::Label { .. })
             && event.private
-            && event.who == pc.who
+            && own
             && !free(*index)
-            && known.range(*index..).any(|later| {
-                let later = &world.events[*later];
-                later.did == Did::ErasePrivate && later.who == pc.who && later.text == event.text
+            && known.range(*index..).any(|at| {
+                let (at, later) = (*at, &world.events[*at]);
+                later.did == Did::ErasePrivate
+                    && world.is_own(pc.who, at)
+                    && later.text == event.text
             });
         seen && !deleted
             && marks(event).is_subset(&event.past)
-            && world.name_of(&event.column, known) == here
+            && world.is_here(pc, *index, &here, known)
     });
     let mut facts = BTreeMap::<&str, Vec<usize>>::new();
     for index in events {
@@ -536,7 +723,8 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
         let latest = said.iter().copied().filter(|index| {
             !said.iter().any(|later| {
                 let event = &world.events[*later];
-                event.who == world.events[*index].who
+                world.is_own(event.who, *index)
+                    && world.same_row(known, *index, *later)
                     && event.past.contains(index)
                     && (is_before(*index) || !is_before(*later))
             })
@@ -584,7 +772,7 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
             labels,
             before: latest.iter().any(|index| {
                 let who = world.events[*index].who;
-                let own = said.iter().filter(|said| world.events[**said].who == who);
+                let own = said.iter().filter(|said| world.is_own(who, **said));
                 own.copied().all(is_before) && said.len() > own_count(world, &said, who)
             }),
         };
@@ -594,7 +782,7 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
 }
 
 fn own_count(world: &World, said: &[usize], who: usize) -> usize {
-    let own = said.iter().filter(|said| world.events[**said].who == who);
+    let own = said.iter().filter(|said| world.is_own(who, **said));
     own.count()
 }
 
@@ -624,9 +812,20 @@ fn look(world: &World, pc: &Pc) -> Vec<String> {
     }
     let promise = promise(world, pc);
     let view = pc.columns.view();
+    let known = &world.past[&pc.who];
+    let open = known.iter().filter(|index| world.is_pushed_out(**index));
+    let mut open = open
+        .map(|index| world.events[*index].fact.clone())
+        .collect::<BTreeSet<_>>();
+    while let Some((fact, _)) = promise.iter().find(|(fact, want)| {
+        let reasons = want.reasons.iter().flatten();
+        !open.contains(*fact) && reasons.into_iter().any(|by| open.contains(by))
+    }) {
+        open.insert(fact.clone());
+    }
     let mut wrong = Vec::new();
     let mut found = |what: &str, fact: &Fact| wrong.push(format!("{what}: {}", fact.text));
-    for (id, shown) in &view {
+    for (id, shown) in view.iter().filter(|(id, _)| !open.contains(*id)) {
         let Some(want) = promise.get(id) else {
             found("shows what nobody here said", &shown.fact);
             continue;
@@ -661,7 +860,7 @@ fn look(world: &World, pc: &Pc) -> Vec<String> {
         }
     }
     for (id, want) in &promise {
-        if want.current && !view.contains_key(id) {
+        if want.current && !view.contains_key(id) && !open.contains(id) {
             wrong.push(format!("a fact disappeared: {id}"));
         }
     }
@@ -710,7 +909,10 @@ fn judge(world: &World, pcs: &[Pc]) -> Vec<String> {
     let cloud = &world.clouds[pcs[0].cloud];
     for row in cloud.columns.values().flat_map(Column::values) {
         let erased = world.events.iter().enumerate();
-        let erased = erased.filter(|(_, event)| event.did == Did::Erase && event.text == row.text);
+        // A mark that only a folder knew which is gone now cannot be kept.
+        let kept = cloud.marks.get(&row.text).into_iter().flatten();
+        let kept = kept.map(|mark| world.marks[mark]).collect::<Known>();
+        let erased = erased.filter(|(index, _)| kept.contains(index));
         let erased = erased.map(|(index, _)| index).collect::<Known>();
         let knows = |event: &Event| event.text == row.text && erased.is_subset(&event.past);
         if !erased.is_empty() && !world.events.iter().any(knows) {
@@ -798,18 +1000,37 @@ fn step(world: &mut World, pcs: &mut [Pc], at: usize, dice: &mut Dice, count: &m
             pc.columns.lose_copy();
             world.forget(pc);
         }
-        (55, _) if pc.linked && !pc.columns.is_lost() => pc.whole = Some(pc.columns.clone()),
-        (56..=57, _) if pc.linked && !pc.columns.has_unsent() => {
-            // An old copy of the folder comes back. Private facts and marks have files of their own.
-            let whole = pc.whole.take().filter(|whole| whole.own == pc.columns.own);
-            if let Some(mut whole) = whole {
-                whole.private = pc.columns.private.clone();
-                whole.shared.marks = pc.columns.shared.marks.clone();
-                whole.unsent.clear();
-                pc.columns = whole;
-                pc.columns.drop_erased();
+        (55, _) if pc.linked && !pc.columns.is_lost() => {
+            pc.whole = Some((pc.columns.clone(), pc.who, world.past[&pc.who].clone()));
+        }
+        (56, _) if pc.linked => {
+            // The whole folder comes back from a backup, and work goes on before the next sync.
+            if let Some((columns, who, past)) = pc.whole.clone() {
+                world.copied.insert(pc.columns.own.clone());
+                world.fallen.insert(pc.who);
+                pc.who = world.copy(who, &columns, &past);
+                pc.columns = columns;
                 pc.refresh();
-                pc.sync(world, None);
+            }
+        }
+        (57, _) if pc.linked && !pc.columns.is_lost() => {
+            // The folder is copied to another computer, and both go on.
+            let past = world.past[&pc.who].clone();
+            let copy = Pc {
+                who: world.copy(pc.who, &pc.columns, &past),
+                truth: pc.truth,
+                cloud: pc.cloud,
+                columns: pc.columns.clone(),
+                linked: true,
+                files: pc.files.clone(),
+                private_files: pc.private_files.clone(),
+                backup: pc.backup.clone(),
+                whole: None,
+            };
+            let other = dice.below(pcs.len());
+            if other != at {
+                world.fallen.insert(pcs[other].who);
+                pcs[other] = copy;
             }
         }
         (58, _) if pc.linked && !pc.columns.has_unsent() && !pc.columns.is_lost() => {
@@ -822,6 +1043,7 @@ fn step(world: &mut World, pcs: &mut [Pc], at: usize, dice: &mut Dice, count: &m
             again.columns.earlier.clone_from(&pc.columns.earlier);
             again.columns.earlier.insert(pc.columns.own.clone());
             again.link(world);
+            world.fallen.insert(pcs[at].who);
             pcs[at] = again;
         }
         (59, _) if pc.linked && newest == 0 => {
@@ -884,9 +1106,10 @@ fn run(seed: u64) -> Vec<String> {
         pc.cloud = newest;
     }
     settle(&mut world, &mut pcs);
+    world.settled = true;
     let mut wrong = judge(&world, &pcs);
     // Take the two projects apart, or let everybody follow to a new name.
-    let one = who.chars().all(|truth| truth == 'P');
+    let one = pcs.iter().all(|pc| pc.truth == pcs[0].truth);
     for pc in pcs.iter_mut().filter(|pc| one || pc.truth == 'Q') {
         pc.rename(&mut world, "new");
         let current = pc.files.values().cloned().collect::<Vec<_>>();

@@ -156,6 +156,26 @@ impl Row {
         self.statement.as_ref().map(|said| said.tag.as_str())
     }
 
+    /// Whether this copy holds everything `other` tells. Commands only ever add to a row, so of two
+    /// copies by one writer the later holds the earlier. When neither does, two folders wrote it.
+    fn covers(&self, other: &Self) -> bool {
+        let later =
+            |label: &Label, older: &Label| label.id == older.id || label.saw.contains(&older.id);
+        other
+            .tag()
+            .is_none_or(|tag| self.tag() == Some(tag) || self.former.contains(tag))
+            && other.former.is_subset(&self.former)
+            && other.knows.is_subset(&self.knows)
+            && other.ended.iter().all(|(by, tags)| {
+                let known = self.ended.get(by);
+                known.is_some_and(|known| tags.is_subset(known))
+            })
+            && other.labels.iter().all(|(name, older)| {
+                let label = self.labels.get(name);
+                label.is_some_and(|label| later(label, older))
+            })
+    }
+
     fn is_empty(&self) -> bool {
         self.statement.is_none() && self.ended.is_empty() && self.labels.is_empty()
     }
@@ -177,11 +197,23 @@ pub struct Heading {
     pub n: u64,
     /// Project name as the user sees it.
     pub name: String,
+    /// New for each change.
+    #[serde(default)]
+    pub id: String,
+    /// Changes its writer made before.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub saw: BTreeSet<String>,
     /// Name of the computer in the list of computers, such as "Windows computer 1".
     pub computer: String,
     /// Digest of the first commit, when it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+}
+
+impl Heading {
+    fn covers(&self, other: &Self) -> bool {
+        self.id == other.id || self.saw.contains(&other.id)
+    }
 }
 
 /// Rule 2: of two copies the one changed more often counts, then the content decides, so every
@@ -354,6 +386,9 @@ pub struct Columns {
     /// Its earlier columns (rule 17).
     #[serde(default)]
     earlier: BTreeSet<String>,
+    /// The earlier columns that a copy of this folder may still write.
+    #[serde(default)]
+    split: BTreeSet<String>,
     /// The column that never leaves this computer (rule 13).
     #[serde(default)]
     private: Column,
@@ -375,6 +410,9 @@ pub struct Kept {
     own: String,
     /// Headings of the own and the earlier columns; all others are other computers'.
     headings: BTreeMap<String, Heading>,
+    /// The earlier columns that a copy of this folder may still write.
+    #[serde(default)]
+    split: BTreeSet<String>,
     /// Rows of the own column the cloud has not confirmed.
     #[serde(default)]
     unsent: Column,
@@ -401,6 +439,7 @@ impl Columns {
             headings: headings
                 .map(|(id, heading)| (id.clone(), heading.clone()))
                 .collect(),
+            split: self.split.clone(),
             unsent: unsent
                 .map(|(fact, row)| (fact.clone(), row.clone()))
                 .collect(),
@@ -434,6 +473,7 @@ impl Columns {
             shared,
             own: kept.own,
             earlier,
+            split: kept.split,
             private: kept.private,
             unsent,
             lost,
@@ -442,14 +482,16 @@ impl Columns {
 
     /// Start a column for a project folder.
     #[must_use]
-    pub fn new(heading: Heading, random: Random<'_>) -> Self {
+    pub fn new(mut heading: Heading, random: Random<'_>) -> Self {
         let own = random();
+        heading.id = random();
         let mut shared = Shared::default();
         shared.headings.insert(own.clone(), heading);
         Self {
             shared,
             own,
             earlier: BTreeSet::new(),
+            split: BTreeSet::new(),
             private: Column::new(),
             unsent: BTreeSet::new(),
             lost: false,
@@ -466,6 +508,13 @@ impl Columns {
     #[must_use]
     pub const fn earlier(&self) -> &BTreeSet<String> {
         &self.earlier
+    }
+
+    /// Those of [`Self::earlier`] that were left because this folder is a copy or came from a
+    /// backup. Another computer may still write them, so nothing renames them unasked.
+    #[must_use]
+    pub const fn split(&self) -> &BTreeSet<String> {
+        &self.split
     }
 
     /// Whether the copy of the columns is gone.
@@ -495,6 +544,13 @@ impl Columns {
             .columns
             .values()
             .any(|rows| rows.contains_key(fact))
+    }
+
+    /// Whether any column, the private one too, states the fact. Only then can it be ended or
+    /// replace another one.
+    #[must_use]
+    pub fn is_known(&self, fact: &str) -> bool {
+        self.text_of(fact).is_some()
     }
 
     /// The name of the project of this folder.
@@ -574,10 +630,17 @@ impl Columns {
             .collect()
     }
 
+    /// Every statement of a fact on the screen. The older ones count too: a copy of the folder may
+    /// still hold one of them as its latest.
     fn tags(&self, fact: &str) -> BTreeSet<String> {
         self.rows()
             .filter(|(_, other, _)| *other == fact)
-            .filter_map(|(_, _, row)| row.tag().map(str::to_owned))
+            .flat_map(|(_, _, row)| {
+                row.tag()
+                    .into_iter()
+                    .chain(row.former.iter().map(String::as_str))
+            })
+            .map(str::to_owned)
             .collect()
     }
 
@@ -762,18 +825,10 @@ impl Columns {
     pub fn receive(&mut self, cloud: &Shared, here: &[Fact], random: Random<'_>) -> bool {
         self.shared.marks_from(cloud);
         self.drop_erased();
-        let ahead = cloud.columns.get(&self.own).is_some_and(|rows| {
-            rows.iter().any(|(fact, row)| {
-                self.shared.is_alive(row)
-                    && self
-                        .shared
-                        .row(&self.own, fact)
-                        .is_none_or(|known| row.n > known.n)
-            })
-        });
-        let moves = self.lost || ahead;
+        let split = self.is_split(cloud);
+        let moves = self.lost || split;
         if moves {
-            self.take_new_column(random);
+            self.take_new_column(cloud, split, random);
         }
         self.lost = false;
         self.shared.merge(cloud);
@@ -791,23 +846,65 @@ impl Columns {
         moves
     }
 
-    /// Go on in a new column. What was not sent goes along with its tags.
-    fn take_new_column(&mut self, random: Random<'_>) {
+    /// Whether the cloud has something in the own column that this folder did not write: the folder
+    /// is a copy, or came back from a backup (rule 17). What this folder sent without hearing the
+    /// answer, and older rows of another cloud, are covered by its own rows.
+    fn is_split(&self, cloud: &Shared) -> bool {
+        let heading = || {
+            let theirs = cloud.headings.get(&self.own)?;
+            let known = self.shared.headings.get(&self.own)?;
+            Some(!known.covers(theirs) || newer((theirs.n, theirs), (known.n, known)))
+        };
+        let foreign = |(fact, row): (&String, &Row)| {
+            let known = self.shared.row(&self.own, fact);
+            self.shared.is_alive(row)
+                && known
+                    .is_none_or(|known| !known.covers(row) || newer((row.n, row), (known.n, known)))
+        };
+        let rows = cloud.columns.get(&self.own);
+        heading().unwrap_or(false) || rows.into_iter().flatten().any(foreign)
+    }
+
+    /// Go on in a new column. What the cloud does not have goes along with its tags; the older
+    /// column stays as the cloud has it.
+    fn take_new_column(&mut self, cloud: &Shared, split: bool, random: Random<'_>) {
         let older = std::mem::replace(&mut self.own, random());
         if let Some(heading) = self.shared.headings.get(&older).cloned() {
-            let heading = Heading { n: 1, ..heading };
+            let heading = Heading {
+                n: 1,
+                id: random(),
+                saw: BTreeSet::new(),
+                ..heading
+            };
             self.shared.headings.insert(self.own.clone(), heading);
+        }
+        if let Some(heading) = cloud.headings.get(&older) {
+            self.shared.headings.insert(older.clone(), heading.clone());
         }
         let mut moved = Column::new();
         if let Some(rows) = self.shared.columns.get_mut(&older) {
-            for fact in &self.unsent {
-                if let Some(row) = rows.remove(fact) {
-                    moved.insert(fact.clone(), Row { n: 1, ..row });
+            let unsent = &self.unsent;
+            rows.retain(|fact, row| {
+                let there = cloud.row(&older, fact);
+                let goes = there.map_or(unsent.contains(fact), |there| !there.covers(row));
+                if goes {
+                    moved.insert(
+                        fact.clone(),
+                        Row {
+                            n: 1,
+                            ..row.clone()
+                        },
+                    );
                 }
-            }
+                !goes
+            });
         }
+        self.unsent = moved.keys().cloned().collect();
         if !moved.is_empty() {
             self.shared.columns.insert(self.own.clone(), moved);
+        }
+        if split {
+            self.split.insert(older.clone());
         }
         self.earlier.insert(older);
     }
@@ -891,11 +988,13 @@ impl Columns {
     }
 
     /// Give the own column, and the chosen earlier ones, another project name (rule 23).
-    pub fn rename(&mut self, name: &str, also: &BTreeSet<String>) {
+    pub fn rename(&mut self, name: &str, also: &BTreeSet<String>, random: Random<'_>) {
         let own = std::iter::once(&self.own);
         for column in own.chain(also.intersection(&self.earlier)) {
             if let Some(heading) = self.shared.headings.get_mut(column) {
                 heading.n += 1;
+                let before = std::mem::replace(&mut heading.id, random());
+                heading.saw.insert(before);
                 name.clone_into(&mut heading.name);
             }
         }
