@@ -917,3 +917,84 @@ fn scanned_and_moved_facts_arrive() {
     sync_all(&[&mac, &pc], &mut cloud);
     assert_eq!(pc.screen(), ["the project prints maps", "true everywhere"]);
 }
+
+#[test]
+fn a_likely_secret_is_private_even_when_a_file_brings_it() {
+    let pc = Computer::new('a');
+    pc.say("a.x", "plain words");
+    let root = pin_absolute_directory(pc.root.path(), "user root").unwrap();
+    let registry = load_registry(pc.root.path(), &root).unwrap().registry;
+    let privacy = Privacy::new(pc.root.path(), &registry);
+    let mut claim = pc.active().remove(0);
+    assert!(!privacy.keeps(&claim).unwrap());
+    claim.normalized_fact = format!("the token is ghp_{}", "a1B2".repeat(9));
+    assert!(privacy.keeps(&claim).unwrap());
+}
+
+#[test]
+fn a_row_of_a_later_hive_is_not_replaced_by_its_older_copy() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "shared words");
+    sync_all(&[&pc, &mac], &mut cloud);
+    for row in cloud.columns.values_mut().flat_map(BTreeMap::values_mut) {
+        row.schema_version += 1;
+        row.n += 1;
+    }
+    let done = mac.receive(&cloud);
+    assert_eq!((done.damaged_rows, done.send), (1, Shared::default()));
+    assert_eq!(mac.screen(), ["shared words"]);
+}
+
+#[test]
+fn what_leaves_the_project_leaves_the_folder() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "from the pc");
+    mac.say("a.y", "from the mac");
+    sync_all(&[&pc, &mac], &mut cloud);
+    let own = |computer: &Computer| {
+        let kept = computer.state()[0].clone().unwrap();
+        let kept = serde_json::from_slice::<Value>(&kept).unwrap();
+        kept["own"].as_str().unwrap().to_owned()
+    };
+    // The PC gave its project another name.
+    let heading = cloud.headings.get_mut(&own(&pc)).unwrap();
+    heading.n += 1;
+    heading.name = "elsewhere".to_owned();
+    mac.receive(&cloud);
+    assert_eq!(mac.screen(), ["from the mac"]);
+    assert_eq!(mac.claims().len(), 1);
+}
+
+#[test]
+fn a_fact_said_back_elsewhere_reuses_the_ended_file() {
+    let (pc, mac, mut cloud) = pair();
+    pc.say("a.x", "shared words");
+    sync_all(&[&pc, &mac], &mut cloud);
+    let first = pc.active().remove(0).claim_id;
+    mac.forget("shared words").unwrap();
+    sync_all(&[&mac, &pc], &mut cloud);
+    assert_eq!(pc.screen(), NONE);
+    let old = mac.claims().remove(0);
+    let mut again = old.clone();
+    again.lifetime = None;
+    again.digest = claim_digest(&again);
+    mac.store().replace_active_claims(&[(old, again)]).unwrap();
+    sync_all(&[&mac, &pc], &mut cloud);
+    assert_eq!(pc.screen(), ["shared words"]);
+    let claims = pc.claims();
+    assert_eq!((claims.len(), &claims[0].claim_id), (1, &first));
+}
+
+#[test]
+fn what_arrived_no_longer_waits() {
+    let (pc, _mac, mut cloud) = pair();
+    let waiting = || {
+        let kept = pc.state()[0].clone().unwrap();
+        let kept = serde_json::from_slice::<Value>(&kept).unwrap();
+        kept["unsent"].as_object().unwrap().len()
+    };
+    pc.say("a.x", "shared words");
+    assert_eq!(waiting(), 1);
+    pc.sync(&mut cloud);
+    assert_eq!(waiting(), 0);
+}
