@@ -5,6 +5,8 @@
 //! (verification failed), with the reason and the one next step that ends that state. An invalid
 //! host keeps the failure it always had. Hosts the user did not select are not part of a check.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use cap_std::fs::Dir;
@@ -12,9 +14,9 @@ use serde_json::{json, Map, Value};
 
 use super::{
     action_name, aggregate_hosts, claim_recovery, ensure_plugin_is_on, execute, failure,
-    has_open_transaction_at, host_arguments, host_program, open_user_root, pending_host,
-    selected_host, stopped_at_host, InstallError, UserCommandArguments, UserHost, UserMode,
-    UserOperation,
+    has_open_transaction_at, host_arguments, host_program, is_missing_host_executable,
+    is_unresponsive_host_probe, open_user_root, pending_host, selected_host, stopped_at_host,
+    user_edits, InstallError, UserCommandArguments, UserHost, UserMode, UserOperation,
 };
 use crate::human_output;
 use crate::usage::CommandRunner;
@@ -145,16 +147,76 @@ pub(super) fn validate_hosts(
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
 ) -> ActionResult {
-    judge(
+    let gone = RefCell::new(Vec::new());
+    let mut result = judge(
         operation,
         command,
         |host| {
-            host_arguments(command, host, UserMode::Validate)
-                .and_then(|arguments| execute(operation, &arguments, runner))
-                .and_then(|checked| ensure_plugin_is_on(&checked).map(|()| checked))
+            let arguments = host_arguments(command, host, UserMode::Validate)?;
+            let checked = execute(operation, &arguments, runner)
+                .and_then(|checked| ensure_plugin_is_on(&checked).map(|()| checked));
+            // A check that could not reach the host keeps its own reason.
+            if let Err(error) = &checked {
+                let message = error.message();
+                if is_missing_host_executable(message) || is_unresponsive_host_probe(message) {
+                    return checked;
+                }
+            }
+            let files = user_edits::deleted_files(&arguments.root_cap, &[host]);
+            if files.is_empty() {
+                return checked;
+            }
+            gone.borrow_mut().push((host, files));
+            Err(InstallError::Verification(
+                "Hive files are missing".to_owned(),
+            ))
         },
         |host| runner.qualify(host_program(host)).is_ok(),
-    )
+    );
+    name_deleted(&command.user_root, gone.into_inner(), &mut result);
+    result
+}
+
+/// OV170-450: a check that found deleted Hive files names them and the command that puts them
+/// back. It changes nothing.
+fn name_deleted(
+    user_root: &Path,
+    gone: Vec<(UserHost, BTreeSet<String>)>,
+    result: &mut ActionResult,
+) {
+    // A host that could not be checked keeps its own next step.
+    if gone.is_empty() || is_unverified(result) {
+        return;
+    }
+    let hosts = gone
+        .iter()
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    let files = gone
+        .into_iter()
+        .flat_map(|(_, files)| files)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let korean = !human_output::machine() && human_output::language() == InterfaceLanguage::Ko;
+    let named = user_edits::file_list(&files, korean);
+    let count = files.len();
+    result.message = if korean {
+        format!("없는 Hive 파일 {count}개: {named}.")
+    } else {
+        format!("{count} Hive file(s) are missing: {named}.")
+    };
+    let command = format!(
+        "hive install --scope user --hosts {hosts} --apply{}",
+        user_edits::repair::user_root_option(user_root)
+    );
+    result.next_action = Some(if korean {
+        format!("다음 명령을 실행해 없는 Hive 파일을 다시 만드세요: {command}")
+    } else {
+        format!("run this command to put the missing Hive files back: {command}")
+    });
+    result.data.get_or_insert_with(|| json!({}))["missing_files"] = json!(files);
 }
 
 fn judge(

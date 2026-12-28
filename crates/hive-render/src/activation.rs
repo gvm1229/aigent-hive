@@ -434,8 +434,9 @@ pub(super) fn open_target_capability(target: &Path) -> Result<Dir, RenderError> 
     let name = target
         .file_name()
         .ok_or_else(|| RenderError::Input("activation target has no directory name".to_owned()))?;
-    let parent_dir = Dir::open_ambient_dir(parent, ambient_authority()).map_err(io_internal)?;
-    parent_dir.open_dir_nofollow(name).map_err(|error| {
+    let parent_dir =
+        hive_core::dir_open::open_ambient_dir(parent, ambient_authority()).map_err(io_internal)?;
+    hive_core::dir_open::open_dir_nofollow(&parent_dir, name).map_err(|error| {
         RenderError::Conflict(format!(
             "activation target cannot be opened as a no-follow directory {}: {error}",
             target.display()

@@ -337,8 +337,9 @@ fn main() -> ExitCode {
         // need the old image, and waiting for it made a 0.14.0-0.16.1 parent stop with exit 2.
         if code == ExitCode::SUCCESS {
             defer_replacement_cleanup();
-            // OV170-284: last, so whatever happens to this question the update is finished.
-            user_setup::ask_cloud_copy_after_update(&arguments[1..]);
+            // OV170-284, OV170-437: last, so whatever happens to the question the update is
+            // finished.
+            user_setup::ask_after_update(&arguments[1..]);
         }
         return code;
     }
@@ -1913,7 +1914,13 @@ fn emit_action_result(result: &ActionResult) -> ExitCode {
     let refused = (result.exit_code != 0 && result.next_action.is_none())
         .then(|| unwritable::next_step(&result.message))
         .flatten()
-        .or_else(|| user_setup::unreadable_user_file_step(result));
+        .or_else(|| user_setup::unreadable_user_file_step(result))
+        .or_else(|| {
+            let step = &result.data.as_ref()?["unrestored_files"]["next_step"];
+            (result.next_action.is_none())
+                .then(|| step.as_str().map(str::to_owned))
+                .flatten()
+        });
     if let Some(next) = refused {
         emit_json_result(&ActionResult {
             next_action: Some(next),
@@ -2957,6 +2964,14 @@ fn doctor_message(
 
 /// The doctor summary: flags a usage monitor copy that is not this program's version.
 fn doctor_monitor_message(monitor: &serde_json::Value) -> (&'static str, String, Option<String>) {
+    // OV170-449: on Windows a record this process cannot read says nothing about its version.
+    if cfg!(windows) && monitor["error"].is_string() && monitor["monitor_version"].is_null() {
+        return (
+            "hive.doctor-monitor-unverified",
+            "Hive installation inspected; the usage monitor copy could not be checked".into(),
+            Some("check with `hive usage monitor status`, outside the sandbox if this session runs in one".into()),
+        );
+    }
     if monitor["installed"] == true && monitor["version_matches"] != true {
         let saved = monitor["monitor_version"].as_str().unwrap_or("unknown");
         let program = monitor["program_version"].as_str().unwrap_or("unknown");
@@ -3074,6 +3089,17 @@ mod tests {
             "doctor",
         );
         assert!(ko.contains("백그라운드 측정 사본"), "{ko}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn doctor_does_not_call_an_unreadable_monitor_copy_outdated() {
+        let (code, message, next) = super::doctor_monitor_message(&serde_json::json!({
+            "installed":true,"monitor_version":null,"program_version":"0.17.0",
+            "version_matches":false,"error":"cannot read monitor record"}));
+        assert_eq!(code, "hive.doctor-monitor-unverified");
+        assert!(message.contains("could not be checked"), "{message}");
+        assert!(!next.unwrap().contains("hive update"));
     }
 
     #[test]

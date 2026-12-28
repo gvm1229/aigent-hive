@@ -3056,13 +3056,14 @@ fn open_user_root(root: &Path) -> Result<Dir, InstallError> {
     let name = root
         .file_name()
         .ok_or_else(|| InstallError::Input("user root has no directory name".to_owned()))?;
-    let parent_cap = Dir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
-        InstallError::Input(format!(
-            "cannot open user root parent {}: {error}",
-            parent.display()
-        ))
-    })?;
-    parent_cap.open_dir_nofollow(name).map_err(|error| {
+    let parent_cap =
+        hive_core::dir_open::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
+            InstallError::Input(format!(
+                "cannot open user root parent {}: {error}",
+                parent.display()
+            ))
+        })?;
+    hive_core::dir_open::open_dir_nofollow(&parent_cap, name).map_err(|error| {
         InstallError::Conflict(format!(
             "user root must be a no-follow directory {}: {error}",
             root.display()
@@ -3852,9 +3853,7 @@ fn recovery_before_install(
     if knowledge_files::waiting(arguments) {
         return Ok(Some((&BLOCKED_KNOWLEDGE, Vec::new())));
     }
-    // A setup applies its host without settling these files, so its preview still refuses them.
-    if arguments.setup_override.is_some()
-        || record_recovery::damage(root, host).is_some()
+    if record_recovery::damage(root, host).is_some()
         || pending_host::copy_is_away(root, selected_host(host))
     {
         return Ok(None);
@@ -5387,6 +5386,26 @@ fn render_user_guidance(
             }
         })
     });
+    let work_style_rule = setup.map_or_default(|config| {
+        let language = match config.interface_language {
+            crate::user_setup::InterfaceLanguage::En => {
+                crate::user_directives::UserDirectiveLanguage::En
+            }
+            crate::user_setup::InterfaceLanguage::Ko => {
+                crate::user_directives::UserDirectiveLanguage::Ko
+            }
+        };
+        config.work_style.map_or_else(
+            || crate::user_directives::work_style_ask_line(language).to_owned(),
+            |style| {
+                crate::user_directives::work_style_line(
+                    language,
+                    style,
+                    host != UserHost::Antigravity,
+                )
+            },
+        )
+    });
     let workspace_rules = setup.map_or_else(String::new, |config| {
         crate::user_directives::workspace_block(
             match config.interface_language {
@@ -5421,7 +5440,7 @@ fn render_user_guidance(
         ""
     };
     format!(
-        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{migration_rules}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
+        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{migration_rules}{work_style_rule}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
         host.as_str()
     )
     .into_bytes()
@@ -13631,6 +13650,7 @@ pub(crate) mod tests {
             available_providers: None,
             worker_limit: crate::user_setup::WorkerLimitPreferences::default(),
             host_updates: crate::user_setup::HostUpdatePreferences::default(),
+            work_style: None,
             usage_monitor: UsageMonitorPreferences {
                 enabled: false,
                 threshold_remaining_percent: 20,
@@ -13726,7 +13746,7 @@ pub(crate) mod tests {
 
     #[test]
     fn user_guidance_stays_within_the_always_read_budget_and_keeps_decision_rules() {
-        use crate::user_setup::{DesignBundle, InterfaceLanguage, SelectedHost};
+        use crate::user_setup::{DesignBundle, InterfaceLanguage, SelectedHost, WorkStyle};
         for language in [InterfaceLanguage::En, InterfaceLanguage::Ko] {
             let mut config = operational_config(language);
             config.selected_hosts = vec![
@@ -13757,6 +13777,20 @@ pub(crate) mod tests {
                     assert_eq!(text.contains("`hive storage`)"), bytes != limit);
                 }
             }
+            // OV170-436: every work style stays within the limit beside the longest backup path.
+            for style in [WorkStyle::Entrust, WorkStyle::Together, WorkStyle::Short] {
+                let mut styled = config.clone();
+                styled.work_style = Some(style);
+                styled.backup.location = Some(format!("/{}", "b".repeat(limit - 1)));
+                for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
+                    let length = render_user_guidance(host, Some(&styled), true).len();
+                    println!("{host:?} {language:?} {style:?}: {length} bytes");
+                    assert!(
+                        length <= MAX_USER_GUIDANCE_BYTES,
+                        "{host:?} {language:?} {style:?}: {length}"
+                    );
+                }
+            }
             for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
                 let rendered = render_user_guidance(host, Some(&config), true);
                 println!("{host:?} {language:?}: {} bytes", rendered.len());
@@ -13783,6 +13817,54 @@ pub(crate) mod tests {
                     "{host:?} {language:?}"
                 );
             }
+        }
+    }
+
+    /// OV170-436: the chosen work style is one line in each app's guidance, in the user's
+    /// language. Until it is answered, that line says how to ask (OV170-437).
+    #[test]
+    fn work_style_adds_one_line_and_an_unanswered_setup_asks_for_it() {
+        use crate::user_setup::{InterfaceLanguage, WorkStyle};
+        for (language, host, style, line) in [
+            (
+                InterfaceLanguage::En,
+                UserHost::Claude,
+                WorkStyle::Entrust,
+                "- Work style `entrust`: `autonomous-workflow`; `orchestrator` for many tasks. A called Skill wins. A spoken change is for this chat; \"from now on\" saves it with `user-setup`.",
+            ),
+            (
+                InterfaceLanguage::En,
+                UserHost::Antigravity,
+                WorkStyle::Entrust,
+                "- Work style `entrust`: `autonomous-workflow` by default. A called Skill wins. A spoken change is for this chat; \"from now on\" saves it with `user-setup`.",
+            ),
+            (
+                InterfaceLanguage::Ko,
+                UserHost::Codex,
+                WorkStyle::Together,
+                "- 작업 방식 `together`: 한 세션, 질문마다 멈춤. 부른 Skill 우선. 바꾸란 말은 이 대화만, \"앞으로\"면 `user-setup`으로 저장.",
+            ),
+            (
+                InterfaceLanguage::Ko,
+                UserHost::Claude,
+                WorkStyle::Short,
+                "- 작업 방식 `short`: 일마다 새 세션, 끝에 인계 글. 부른 Skill 우선. 바꾸란 말은 이 대화만, \"앞으로\"면 `user-setup`으로 저장.",
+            ),
+        ] {
+            let mut config = operational_config(language);
+            let open = String::from_utf8(render_user_guidance(host, Some(&config), false))
+                .expect("guidance");
+            assert!(!open.contains("Work style") && !open.contains("작업 방식"));
+            let ask = crate::user_directives::work_style_ask_line(match language {
+                InterfaceLanguage::En => crate::user_directives::UserDirectiveLanguage::En,
+                InterfaceLanguage::Ko => crate::user_directives::UserDirectiveLanguage::Ko,
+            });
+            assert_eq!(open.matches(ask).count(), 1);
+            let plain = open.replacen(ask, "", 1);
+            config.work_style = Some(style);
+            let styled = String::from_utf8(render_user_guidance(host, Some(&config), false))
+                .expect("guidance");
+            assert_eq!(styled.replacen(&format!("{line}\n"), "", 1), plain);
         }
     }
 

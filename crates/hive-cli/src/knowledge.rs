@@ -6,7 +6,8 @@ mod cloud;
 pub(crate) use cloud::{
     compare_again as cloud_compare_again, copy_possible as cloud_copy_possible,
     human as cloud_human, join_answer, pending_join, save_join_answer,
-    session_start as cloud_session_start, setup_offer as cloud_offer, CloudProvider, JoinAnswer,
+    session_start as cloud_session_start, setting_shared as cloud_setting_shared,
+    setup_offer as cloud_offer, CloudProvider, JoinAnswer,
 };
 mod host_memory;
 pub(crate) mod index_state;
@@ -3051,7 +3052,7 @@ fn authorization_root(user_root: &Path, create: bool) -> Result<(PathBuf, Dir), 
     let canonical = hive_wiki::shared::canonical_root(user_root)?;
     ensure_no_symlink_ancestors(&canonical, Path::new(KNOWLEDGE_AUTHORIZATION_RELATIVE))
         .map_err(|error| WikiError::Conflict(error.to_string()))?;
-    let root = Dir::open_ambient_dir(&canonical, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot pin knowledge user root: {error}")))?;
     if create {
         for relative in [

@@ -33,6 +33,7 @@ REQUIRED_SAMPLES = {
     ("user-setup", 2),
     ("user-setup", 3),
     ("user-feature-answers", 1),
+    ("user-feature-answers", 3),
     ("project-registry", 1),
     ("folder-workspaces", 1),
     ("roster", 0),

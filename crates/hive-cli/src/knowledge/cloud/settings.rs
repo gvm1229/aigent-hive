@@ -80,6 +80,12 @@ const SHARED: &[Rule] = &[
         ],
     },
     Rule {
+        key: "work_style",
+        ko: "작업 방식",
+        en: "Work style",
+        parts: &[("/work_style", "", "")],
+    },
+    Rule {
         key: "skills",
         ko: "사용할 Skill",
         en: "Skills",
@@ -804,6 +810,12 @@ impl SettingsState {
             return None;
         }
         serde_json::from_value(value).ok()
+    }
+
+    /// Whether the cloud copy holds a value of this setting, from this or another computer.
+    pub(super) fn holds(&self, key: &str) -> bool {
+        self.document()
+            .is_some_and(|document| document.settings.contains_key(key))
     }
 
     /// Take the document out of what the cloud sent. Returns its version when there was one.

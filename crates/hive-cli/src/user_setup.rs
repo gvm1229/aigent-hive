@@ -55,9 +55,15 @@ pub(crate) fn run_update_completion(arguments: &[String]) -> ExitCode {
     setup_engine::run_update_completion(arguments)
 }
 
-/// OV170-284: the last step of `hive update` in a terminal, after every conversion.
-pub(crate) fn ask_cloud_copy_after_update(arguments: &[String]) {
-    setup_engine::ask_cloud_copy_after_update(arguments);
+/// The last step of `hive update` in a terminal, after every conversion: at most one new
+/// question, the work style (OV170-437) before the cloud copy (OV170-284).
+pub(crate) fn ask_after_update(arguments: &[String]) {
+    setup_engine::ask_after_update(arguments);
+}
+
+/// OV170-437: what a new session says while the work style question is open.
+pub(crate) fn work_style_question_line(user_root: &Path) -> Option<String> {
+    setup_engine::work_style_question::session_line(user_root)
 }
 
 /// The question as it appears at the end of an update, with the screen it leaves.
@@ -193,6 +199,8 @@ USAGE:
     hive setup feature answer --id vector-search --answer yes|no [--user-root <dir>] [--output json]
     hive setup feature status|claim --id cloud-copy [--user-root <dir>] [--output json]
     hive setup feature answer --id cloud-copy --answer local|new|other-computer|later [--user-root <dir>] [--output json]
+    hive setup feature status|claim --id work-style [--user-root <dir>] [--output json]
+    hive setup feature answer --id work-style --answer entrust|together|short [--user-root <dir>] [--output json]
     hive setup --progress save --scope user --step <step> (--answers|--quick-answers) <yml> [--user-root <dir>] [--output json]
     hive setup --progress status|clear --scope user [--user-root <dir>] [--output json]
     hive setup --progress save|status|clear --scope project --target <dir> [--step <step> --answers <yml>] [--user-root <dir>] [--output json]
@@ -787,6 +795,28 @@ impl JudgeInvocation {
     }
 }
 
+/// The work style the user chose (OV170-436).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WorkStyle {
+    /// Finish everything it can alone, then ask the questions that matter once.
+    Entrust,
+    /// One session that stops at each question.
+    Together,
+    /// A short new session for each task, with a handoff note.
+    Short,
+}
+
+impl WorkStyle {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Entrust => "entrust",
+            Self::Together => "together",
+            Self::Short => "short",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UserSetupConfig {
@@ -795,6 +825,10 @@ pub(crate) struct UserSetupConfig {
     pub(crate) wiki: WikiPreferences,
     pub(crate) profile: UserProfile,
     pub(crate) persona: CatalogSelection,
+    /// How the agent works on a task (OV170-436). Absent means not answered yet, which changes
+    /// nothing, so older setup files keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work_style: Option<WorkStyle>,
     pub(crate) selected_hosts: Vec<SelectedHost>,
     /// Other providers this person can use for review or delegation (OV170-163): `claude`,
     /// `codex`, or only `none`. Absent until asked, so older setup files keep their bytes.
@@ -875,9 +909,23 @@ struct CloudCopyQuestion {
     answered_at_unix: Option<u64>,
 }
 
+/// When the question about the work style was asked (OV170-437). The answer itself is
+/// `work_style` in the user setup and nowhere else.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WorkStyleQuestion {
+    asked_at_unix: u64,
+    /// Set while one session or terminal is asking; it hides the question from the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claimed_at_unix: Option<u64>,
+}
+
 /// Version of a file that holds the answer about a cloud copy. A file without it stays v1, so
 /// an older Hive goes on reading it.
-const FEATURE_ANSWERS_VERSION: u32 = 2;
+const CLOUD_COPY_VERSION: u32 = 2;
+
+/// Version of a file that holds the record of the work style question, and the newest one.
+const FEATURE_ANSWERS_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -897,6 +945,8 @@ struct UserFeatureAnswers {
     setup_operation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cloud_copy: Option<CloudCopyQuestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_style: Option<WorkStyleQuestion>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1179,6 +1229,9 @@ struct FeatureArguments {
 }
 
 fn run_feature(arguments: &[String]) -> ExitCode {
+    if setup_engine::work_style_question::handles(arguments) {
+        return emit_action_result(&setup_engine::work_style_question::feature(arguments));
+    }
     if setup_engine::cloud_question::handles(arguments) {
         return emit_action_result(&setup_engine::cloud_question::feature(arguments));
     }
@@ -1223,7 +1276,8 @@ fn parse_feature(arguments: &[String]) -> Result<FeatureArguments, SetupError> {
         || output.as_deref().is_some_and(|value| value != "json")
     {
         return Err(SetupError::Input(
-            "setup feature requires --id vector-search or cloud-copy and --output json".to_owned(),
+            "setup feature requires --id vector-search, work-style or cloud-copy and --output json"
+                .to_owned(),
         ));
     }
     let action = match action.as_str() {
@@ -1275,6 +1329,7 @@ fn load_feature_answers(root: &Dir) -> Result<(Option<Vec<u8>>, UserFeatureAnswe
             decision: None,
             setup_operation: None,
             cloud_copy: None,
+            work_style: None,
         },
     };
     if !(1..=FEATURE_ANSWERS_VERSION).contains(&answers.schema_version) {
@@ -1316,6 +1371,13 @@ fn save_feature_answers(
 /// U3 link v1 -> v2: the form that can hold the answer about a cloud copy. `false` when the
 /// answers have it already.
 fn feature_answers_to_v2(answers: &mut UserFeatureAnswers) -> bool {
+    let old = answers.schema_version < CLOUD_COPY_VERSION;
+    answers.schema_version = answers.schema_version.max(CLOUD_COPY_VERSION);
+    old
+}
+
+/// U3 link v2 -> v3: the form that can hold the record of the work style question.
+fn feature_answers_to_v3(answers: &mut UserFeatureAnswers) -> bool {
     let old = answers.schema_version < FEATURE_ANSWERS_VERSION;
     answers.schema_version = answers.schema_version.max(FEATURE_ANSWERS_VERSION);
     old
@@ -1364,6 +1426,12 @@ fn render_feature_answers(answers: &UserFeatureAnswers) -> Result<String, SetupE
     if let Some(cloud) = &answers.cloud_copy {
         desired.push_str(
             &serde_yaml::to_string(&serde_json::json!({"cloud_copy":cloud}))
+                .map_err(|error| SetupError::Internal(error.to_string()))?,
+        );
+    }
+    if let Some(question) = &answers.work_style {
+        desired.push_str(
+            &serde_yaml::to_string(&serde_json::json!({"work_style":question}))
                 .map_err(|error| SetupError::Internal(error.to_string()))?,
         );
     }
@@ -2315,28 +2383,27 @@ fn execute_answers(
                     .collect();
             for host in &config.selected_hosts {
                 // A host an earlier update skipped: put its set-aside Hive copy back first, so
-                // its ownership record matches again and this run refreshes it.
-                let restored =
+                // its ownership record matches again and this run refreshes it. Then, as an
+                // install does, put deleted Hive files back and list the files the user changed.
+                let settled =
                     super::user_install::pending_host::restore(&arguments.user_root, *host)
                         .and_then(|()| {
-                            if was_pending.contains(host) {
-                                super::user_install::settle_restored_host(
-                                    &arguments.user_root,
-                                    *host,
-                                )
-                            } else {
-                                Ok(())
-                            }
+                            super::user_install::settle_restored_host(&arguments.user_root, *host)
                         });
-                if let Err(error) = restored {
-                    if held_by_app(&arguments.user_root, *host, &error) {
-                        skipped.push(*host);
+                if let Err(error) = settled {
+                    let held = held_by_app(&arguments.user_root, *host, &error);
+                    // For any other host, the activation below meets the same problem and
+                    // reports it as its failure.
+                    if held || was_pending.contains(host) {
+                        if held {
+                            skipped.push(*host);
+                        }
+                        unverified_hosts.push((
+                            *host,
+                            failure_reason_of(&arguments.user_root, *host, &error),
+                        ));
+                        continue;
                     }
-                    unverified_hosts.push((
-                        *host,
-                        failure_reason_of(&arguments.user_root, *host, &error),
-                    ));
-                    continue;
                 }
                 if matches!(expected_config, SetupBase::Bound { .. }) {
                     match super::user_install::validate_configured_host(
@@ -4528,6 +4595,33 @@ fn render_projection_manifest(
     Ok(manifest_bytes)
 }
 
+/// The files the setup record names that Hive writes again after a deletion. A deleted Skill
+/// stays deleted, so it is not among them.
+pub(crate) fn restorable_projection_paths(root: &Dir) -> Vec<String> {
+    let bytes = super::user_install::read_user_setup_file(
+        root,
+        Path::new(USER_PROJECTION_MANIFEST_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    );
+    let Ok(Some(bytes)) = bytes else {
+        return Vec::new();
+    };
+    let Ok(record) = serde_json::from_slice::<UserProjectionManifest>(&bytes) else {
+        return Vec::new();
+    };
+    record
+        .entries
+        .into_iter()
+        .map(|entry| entry.path)
+        .filter(|path| {
+            !path.starts_with(".agents/skills/")
+                && Path::new(path)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+        .collect()
+}
+
 /// The Hive originals that the record names. [`projection_recovery::read`] gives every record
 /// this form, also one of 0.7.0 that names digests only.
 fn projection_base_files(prior: Option<&UserProjectionManifest>) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -4911,6 +5005,13 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         directive_language,
     ));
     rendered.push_str(crate::user_directives::migration_block(directive_language));
+    if let Some(style) = config.work_style {
+        rendered.push_str(&crate::user_directives::work_style_line(
+            directive_language,
+            style,
+            true,
+        ));
+    }
     rendered.into_bytes()
 }
 

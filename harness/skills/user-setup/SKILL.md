@@ -26,6 +26,10 @@ Global setup never authorizes project inspection or setup.
    delegation; separate from `selected_hosts`). Unanswered means none: work stays on this provider.
    There also ask `user-worker-limit` (most workers an orchestrator runs at once: 3, a number
    through `user-worker-limit-count`, or no limit). Unanswered means 3; updates never ask it.
+   In a first setup (quick too) and in the persona group, ask `user-work-style`. Unanswered keeps
+   the current behavior; never pick it for the user. "From now on, work this way" saves
+   `work_style` (`entrust`, `together` or `short`) through step 3; a change for this conversation
+   only saves nothing.
    The terminal `hive setup --scope user --user-root <home>` is optional, only on request.
    A hidden tool PTY is not a user terminal; never wait for hidden input.
 3. For a named setting, read only [reconfiguration](references/reconfiguration.md). Copy
