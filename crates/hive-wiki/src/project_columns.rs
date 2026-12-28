@@ -958,7 +958,7 @@ impl Columns {
             let unsent = &self.unsent;
             rows.retain(|fact, row| {
                 let there = cloud.row(&older, fact);
-                let goes = there.map_or(unsent.contains(fact), |there| !there.covers(row));
+                let goes = unsent.contains(fact) && there.is_none_or(|there| !there.covers(row));
                 if goes {
                     moved.insert(fact.clone(), row.clone());
                 }
