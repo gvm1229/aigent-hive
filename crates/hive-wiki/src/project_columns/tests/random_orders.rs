@@ -724,6 +724,25 @@ fn is_free(world: &World, known: &Known, event: &Event, index: usize) -> bool {
     })
 }
 
+/// The statements that count: until a later one took their place in every row that has them.
+fn latest(world: &World, places: &BTreeMap<usize, BTreeSet<&str>>) -> Vec<usize> {
+    let is_before = |index: usize| world.events[index].did == (Did::Say { before: true });
+    let replaced = |index: usize, place: &str| {
+        places.iter().any(|(later, there)| {
+            let event = &world.events[*later];
+            there.contains(place)
+                && world.is_own(event.who, index)
+                && event.past.contains(&index)
+                && (is_before(index) || !is_before(*later))
+        })
+    };
+    let counts = places.iter().filter(|(index, there)| {
+        let gone = there.iter().all(|place| replaced(**index, place));
+        !gone
+    });
+    counts.map(|(index, _)| *index).collect()
+}
+
 fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
     let known = &world.past[&pc.who];
     let here = world.name_of(&pc.columns.own, known);
@@ -763,23 +782,11 @@ fn promise(world: &World, pc: &Pc) -> BTreeMap<String, Promise> {
         let is_before = |index: usize| world.events[index].did == (Did::Say { before: true });
         let said = events.iter().copied().filter(|index| is_said(index));
         let said = said.collect::<Vec<_>>();
-        // A statement counts until a later one took its place in every row that has it.
         let places = said
             .iter()
             .map(|index| (*index, world.places(pc, known, *index)))
             .collect::<BTreeMap<_, _>>();
-        let latest = said.iter().copied().filter(|index| {
-            !places[index].iter().all(|place| {
-                said.iter().any(|later| {
-                    let event = &world.events[*later];
-                    places[later].contains(place)
-                        && world.is_own(event.who, *index)
-                        && event.past.contains(index)
-                        && (is_before(*index) || !is_before(*later))
-                })
-            })
-        });
-        let latest = latest.collect::<Vec<_>>();
+        let latest = latest(world, &places);
         let mut reasons = BTreeSet::new();
         let mut covered = Known::new();
         for index in events {
