@@ -23,7 +23,7 @@ const MAX_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_REPLAY_EVENTS: u64 = 4096;
 const SNAPSHOT_INTERVAL: u64 = 64;
 const SEGMENT_INTERVAL: u64 = 256;
-const ORCHESTRATION_USAGE: &str = "\
+pub(crate) const ORCHESTRATION_USAGE: &str = "\
 Manage provider-neutral durable orchestration state without spawning a host process.
 
 USAGE:

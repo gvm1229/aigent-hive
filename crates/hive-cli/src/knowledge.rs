@@ -32,6 +32,7 @@ use subjects::run_subjects;
 mod transfer;
 #[path = "vector.rs"]
 mod vector;
+pub(crate) const VECTOR_USAGE: &str = vector::USAGE;
 use cap_fs_ext::{FollowSymlinks, MetadataExt as CapMetadataExt, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions as CapOpenOptions};

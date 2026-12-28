@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(super) const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Save progress and a handoff record without a user request.
 
 USAGE:

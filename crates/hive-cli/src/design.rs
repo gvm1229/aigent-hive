@@ -2,7 +2,7 @@
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
-const USAGE: &str = "hive design [status] [--output json]\n";
+pub(crate) const USAGE: &str = "hive design [status] [--output json]\n";
 const UPSTREAM_LOCK: &str = include_str!("../../../harness/upstream/UPSTREAM.lock");
 const CONFLICTS: &str =
     include_str!("../../../harness/skills/design-curate/references/conflicts.md");

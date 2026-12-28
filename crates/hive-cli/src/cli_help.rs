@@ -1147,7 +1147,20 @@ pub(crate) fn wrap_into(line: &str, output: &mut String) {
     };
     let mut current = indent.to_owned();
     let mut empty = true;
-    for word in body.split(' ').filter(|word| !word.is_empty()) {
+    // A list of values wider than a whole line breaks after a `|`.
+    let words = body.split(' ').flat_map(|word| {
+        if width(&continuation) + width(word) <= COLUMNS {
+            vec![word]
+        } else {
+            let middle = word
+                .match_indices('|')
+                .take_while(|(at, _)| *at <= word.len() / 2)
+                .last()
+                .map_or(word.len(), |(at, _)| at + 1);
+            vec![&word[..middle], &word[middle..]]
+        }
+    });
+    for word in words.filter(|word| !word.is_empty()) {
         if !empty && width(&current) + 1 + width(word) > COLUMNS {
             output.push_str(&current);
             output.push('\n');
@@ -1223,6 +1236,7 @@ Results use your saved language. Machine output: --output json
 
 type Row = (&'static str, &'static str, &'static str);
 
+#[derive(Clone, Copy)]
 struct Detailed {
     title: &'static str,
     summary: (&'static str, &'static str),
@@ -1519,6 +1533,9 @@ const PLACEHOLDERS: &[(&str, &str)] = &[
     ("<이름>", "<name>"),
     ("<폴더>", "<dir>"),
     ("<호스트>", "<host>"),
+    ("<시간>", "<time>"),
+    ("<파일>", "<file>"),
+    ("<값>", "<value>"),
 ];
 
 fn push_rows(text: &mut String, rows: &[Row], ko: bool) {
@@ -1545,22 +1562,31 @@ fn detailed_text(help: &Detailed, syntax: &[String], ko: bool) -> String {
     } else {
         (help.summary.1, help.about.1)
     };
-    let mut text = format!("{}: {summary}\n\n{about}\n\n", help.title);
-    text.push_str(if ko {
-        "필수 옵션\n"
-    } else {
-        "Required options\n"
-    });
-    if help.required.is_empty() {
-        text.push_str(if ko { "  없음\n" } else { "  None\n" });
+    let mut text = format!("{}: {summary}\n\n{about}\n", help.title);
+    // A command that only programs call has no options and no example to show.
+    let short = help.required.is_empty() && help.optional.is_empty() && help.examples.is_empty();
+    if !short {
+        text.push('\n');
+        for (heading, rows) in [
+            (
+                if ko {
+                    "필수 옵션"
+                } else {
+                    "Required options"
+                },
+                help.required,
+            ),
+            (if ko { "선택 옵션" } else { "Optional" }, help.optional),
+        ] {
+            writeln!(text, "{heading}").expect("formatting a String");
+            if rows.is_empty() {
+                text.push_str(if ko { "  없음\n" } else { "  None\n" });
+            }
+            push_rows(&mut text, rows, ko);
+            text.push('\n');
+        }
+        text.pop();
     }
-    push_rows(&mut text, help.required, ko);
-    text.push_str(if ko {
-        "\n선택 옵션\n"
-    } else {
-        "\nOptional\n"
-    });
-    push_rows(&mut text, help.optional, ko);
     if !help.exits.is_empty() {
         text.push_str(if ko {
             "\n종료 번호\n"
@@ -1569,7 +1595,9 @@ fn detailed_text(help: &Detailed, syntax: &[String], ko: bool) -> String {
         });
         push_rows(&mut text, help.exits, ko);
     }
-    text.push_str(if ko { "\n예시\n" } else { "\nExamples\n" });
+    if !short {
+        text.push_str(if ko { "\n예시\n" } else { "\nExamples\n" });
+    }
     for example in help.examples {
         writeln!(text, "  {example}").expect("formatting a String");
     }
@@ -1750,6 +1778,11 @@ fn only_help(arguments: &[String]) -> bool {
 pub(crate) fn help_request(arguments: &[String], language: InterfaceLanguage) -> Option<String> {
     let ko = language == InterfaceLanguage::Ko;
     let rest = arguments.get(1..)?;
+    if asks_help(rest) {
+        if let Some(text) = screens::help(arguments, language) {
+            return Some(text);
+        }
+    }
     match arguments.first()?.as_str() {
         "install" if asks_help(rest) => Some(detailed_text(
             &INSTALL_HELP,
@@ -1810,5 +1843,6 @@ pub(crate) fn help_request(arguments: &[String], language: InterfaceLanguage) ->
     }
 }
 
+mod screens;
 #[cfg(test)]
 mod tests;
