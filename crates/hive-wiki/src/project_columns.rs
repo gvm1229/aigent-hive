@@ -365,7 +365,81 @@ pub struct Columns {
     lost: bool,
 }
 
+/// What must outlive the received copy: a small file of its own that commands write too.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kept {
+    /// Contract version.
+    pub schema_version: u32,
+    /// The column this computer writes.
+    own: String,
+    /// Headings of the own and the earlier columns; all others are other computers'.
+    headings: BTreeMap<String, Heading>,
+    /// Rows of the own column the cloud has not confirmed.
+    #[serde(default)]
+    unsent: Column,
+    /// The column that never leaves this computer.
+    #[serde(default)]
+    private: Column,
+    /// Known erasure marks (rule 21).
+    #[serde(default)]
+    marks: BTreeMap<String, BTreeSet<String>>,
+}
+
 impl Columns {
+    /// The two files of this state: what must be kept, and the copy that can be received again.
+    #[must_use]
+    pub fn parts(&self) -> (Kept, &Shared) {
+        let mine = |column: &String| *column == self.own || self.earlier.contains(column);
+        let headings = self.shared.headings.iter();
+        let headings = headings.filter(|(column, _)| mine(column));
+        let own = self.shared.columns.get(&self.own).into_iter().flatten();
+        let unsent = own.filter(|(fact, _)| self.unsent.contains(*fact));
+        let kept = Kept {
+            schema_version: COLUMN_SCHEMA_VERSION,
+            own: self.own.clone(),
+            headings: headings
+                .map(|(id, heading)| (id.clone(), heading.clone()))
+                .collect(),
+            unsent: unsent
+                .map(|(fact, row)| (fact.clone(), row.clone()))
+                .collect(),
+            private: self.private.clone(),
+            marks: self.shared.marks.clone(),
+        };
+        (kept, &self.shared)
+    }
+
+    /// Put the two files together. Without the copy, or with one of another column, only what was
+    /// kept is known and [`Self::is_lost`] holds.
+    #[must_use]
+    pub fn from_parts(kept: Kept, copy: Option<Shared>) -> Self {
+        let copy = copy.filter(|copy| copy.headings.contains_key(&kept.own));
+        let lost = copy.is_none();
+        let mut shared = copy.unwrap_or_default();
+        let earlier = kept.headings.keys().filter(|column| **column != kept.own);
+        let earlier = earlier.cloned().collect();
+        let unsent = kept.unsent.keys().cloned().collect();
+        let mut news = Shared {
+            headings: kept.headings,
+            columns: BTreeMap::new(),
+            marks: kept.marks,
+        };
+        if !kept.unsent.is_empty() {
+            news.columns.insert(kept.own.clone(), kept.unsent);
+        }
+        shared.marks_from(&news);
+        shared.merge(&news);
+        Self {
+            shared,
+            own: kept.own,
+            earlier,
+            private: kept.private,
+            unsent,
+            lost,
+        }
+    }
+
     /// Start a column for a project folder.
     #[must_use]
     pub fn new(heading: Heading, random: Random<'_>) -> Self {
@@ -704,6 +778,8 @@ impl Columns {
         self.lost = false;
         self.shared.merge(cloud);
         self.drop_erased();
+        // What the cloud has did arrive, even when its answer never came.
+        self.confirm(cloud);
         if moves {
             let unknown = here
                 .iter()
@@ -746,9 +822,18 @@ impl Columns {
         self.shared.missing_in(cloud)
     }
 
-    /// The cloud confirmed everything [`Self::to_send`] returned.
-    pub fn sent(&mut self) {
-        self.unsent.clear();
+    /// The cloud took `sent`. Rows that changed since then still wait.
+    pub fn confirm(&mut self, sent: &Shared) {
+        let Self {
+            shared,
+            own,
+            unsent,
+            ..
+        } = self;
+        unsent.retain(|fact| {
+            let row = shared.row(own, fact);
+            row.is_some() && row != sent.row(own, fact)
+        });
     }
 
     /// Forget the received columns, as when their file is gone.
