@@ -1503,6 +1503,10 @@ fn no_way_out_takes_a_note_about_a_folder_along() {
     sync_all(&[&pc, &mac], &mut cloud);
     assert!(!serde_json::to_string(&cloud).unwrap().contains(SHOP));
     assert_eq!([applies(&pc), applies(&mac)], [Some(note.clone()), None]);
+    // The folder moved, so the note hides nothing any more; it stays here all the same.
+    move_project(&pc, &format!("{SHOP}-new"));
+    sync_all(&[&pc, &mac], &mut cloud);
+    assert_eq!([applies(&pc), applies(&mac)], [Some(note.clone()), None]);
 
     // A mark that is taken away, with and without another computer, and after the note went.
     for (shared, again) in [(true, false), (false, false), (false, true)] {
