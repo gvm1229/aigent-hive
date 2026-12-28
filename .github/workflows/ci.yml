@@ -453,6 +453,14 @@ jobs:
           -r requirements-conformance.txt
       - name: Check the account name of the disposable runner
         run: python scripts/isolated_home.py
+      # Rust's sync_all empties the drive's own cache on macOS (F_FULLFSYNC), and the tests save
+      # thousands of small files. In memory that costs nothing; the tests stay the same.
+      - name: Put the temporary folders of the tests in memory
+        run: |
+          disk="$(hdiutil attach -nomount ram://8388608 | tr -d '[:space:]')"
+          diskutil erasevolume APFS hive-tests "$disk"
+          mkdir /Volumes/hive-tests/tmp
+          echo "TMPDIR=/Volumes/hive-tests/tmp/" >> "$GITHUB_ENV"
       - name: Run the macOS checks
         env:
           HIVE_TEST_SHARD: ${{ matrix.shard }}
