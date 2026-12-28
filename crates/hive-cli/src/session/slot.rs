@@ -9,15 +9,16 @@
 //! Every claim goes through the automatic-dispatch check (OV170-172) and spends its one-use
 //! permit before the reservation exists; a refused check reserves nothing.
 
+use self::approval::TaskApproval;
 use super::{
     acquire_named_lock, emit, open_or_create_directory, parse_host, parse_session_id,
     process_liveness, Evidence, Liveness, Lock, SessionResult,
 };
 use crate::bilingual::{self, either};
 use crate::usage_control::{
-    authorize_automatic_dispatch, automatic_bundle, blocked_words, refusal_parts, reset_time,
-    speaks_korean, warn_unsaved, AutomaticKind, AutomaticRequest, STRUCTURAL_EXCEPTION,
-    USER_GO_AHEAD,
+    authorize_automatic_dispatch, automatic_bundle, blocked_words, next_step_for, refusal_parts,
+    reset_time, speaks_korean, warn_unsaved, AutomaticKind, AutomaticRequest, APPROVAL_STOP,
+    STRUCTURAL_EXCEPTION, TASK_APPROVED, USER_GO_AHEAD, WAIT_RESET,
 };
 use crate::usage_monitor::session_choice::{self, ModelLimit, PacedLimit};
 use crate::usage_tools::reading::Limit;
@@ -44,6 +45,9 @@ use std::process::ExitCode;
 
 /// The help text; `slot_help.snap` is checked by the help tests.
 pub(crate) const USAGE: &str = include_str!("slot_help.snap");
+
+#[path = "slot_approval.rs"]
+pub(crate) mod approval;
 
 #[path = "slot_context.rs"]
 pub(crate) mod context;
@@ -1880,8 +1884,11 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     };
     let task_id = arguments.task.as_deref().unwrap_or_default();
     let korean = arguments.korean();
+    let approval = approval::read(record.root, task_id);
     let choice = ModelChoice {
         action: Action::Claim,
+        task_id,
+        approval: approval.as_ref(),
         target: &arguments.target,
         user_root: arguments.user_root.as_deref(),
         host: arguments.host.as_deref().unwrap_or_default(),
@@ -2071,11 +2078,15 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                     Action::Claim,
                     code,
                     reason.clone(),
-                    either(
-                        korean,
-                        "자동으로 아무것도 시작하지 말고 이유를 보고하기",
-                        "start nothing automatically; report the reason",
-                    ),
+                    if matches!(code, WAIT_RESET | APPROVAL_STOP) {
+                        next_step_for(code, korean)
+                    } else {
+                        either(
+                            korean,
+                            "자동으로 아무것도 시작하지 말고 이유를 보고하기",
+                            "start nothing automatically; report the reason",
+                        )
+                    },
                 ),
                 code,
                 &reason,
@@ -2137,7 +2148,8 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         ),
         None => message,
     };
-    // OV170-334: the three pacing refusals below obey the user's go-ahead for this session.
+    // OV170-334: the three pacing refusals below obey the user's go-ahead for this session, and
+    // the user's approval of this task in any session (OV170-461).
     let over_limit = limit_now.filter(|limit_now| occupied >= *limit_now);
     let mut pacing = Pacing::new(&choice, bundle, over_limit.is_some());
     // The structural exception is its own consent with its own number of slots.
@@ -2167,6 +2179,10 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         None => (arguments.difficulty.clone(), false),
         // What the user let go on runs as it was asked for, never a tier lower.
         Some(_) if pacing.waived() => (arguments.difficulty.clone(), false),
+        // An approved task never runs a tier lower either.
+        Some(AutoAdmission::Admit { lowered: true, .. }) if pacing.approved() => {
+            (arguments.difficulty.clone(), false)
+        }
         Some(AutoAdmission::Admit {
             difficulty,
             lowered,
@@ -2274,7 +2290,13 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             u32::from(occupied) + 1,
         ));
     }
-    let go_ahead = spent.usage_code == USER_GO_AHEAD || pacing.waived() || model_waived;
+    let approval_used = spent.usage_code == TASK_APPROVED
+        || pacing.by_approval
+        || model_waived == Some(Word::Approval);
+    let go_ahead = spent.usage_code == USER_GO_AHEAD
+        || approval_used
+        || pacing.waived()
+        || model_waived.is_some();
     let mut answer = result(
         Action::Claim,
         "hive.slot-claimed",
@@ -2316,6 +2338,18 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
                 .map(|bundle| auto_report(bundle, false, choice.korean)),
         }),
     );
+    if let Some(approval) = &approval {
+        let mut shown = approval.json();
+        shown["used"] = json!(approval_used);
+        answer.data.get_or_insert_with(|| json!({}))["task_approval"] = shown;
+        if approval_used {
+            answer.message.push_str(either(
+                korean,
+                ". 사용자가 이 작업을 승인해 사용량 때문에 미루지 않음",
+                ". The user approved this task, so usage did not hold it back",
+            ));
+        }
+    }
     answer.evidence.push(Evidence {
         kind: "slot-reservation",
         locator: path,
@@ -2421,6 +2455,8 @@ struct Pacing<'a> {
     shown: Vec<Value>,
     /// The user's answer, once a refusal needed it.
     go_on: Option<bool>,
+    /// The answer was the approval of this task.
+    by_approval: bool,
 }
 
 impl<'a> Pacing<'a> {
@@ -2431,6 +2467,7 @@ impl<'a> Pacing<'a> {
             held: Vec::new(),
             shown: Vec::new(),
             go_on: None,
+            by_approval: false,
         };
         let Some(bundle) = bundle else {
             return pacing;
@@ -2474,8 +2511,21 @@ impl<'a> Pacing<'a> {
         pacing
     }
 
+    /// Whether the user's approval of this task lets the claim go on. A used-up limit may cost
+    /// money, so it needs its own answer.
+    fn approved(&mut self) -> bool {
+        if self.choice.approval.is_some() && !self.held.iter().any(|limit| limit.used_up) {
+            self.by_approval = true;
+            self.go_on = Some(true);
+        }
+        self.by_approval
+    }
+
     /// Whether the user lets the claim go on although pacing refuses it.
     fn may_go_on(&mut self) -> bool {
+        if self.approved() {
+            return true;
+        }
         *self.go_on.get_or_insert_with(|| {
             session_choice::paced_may_start(
                 self.choice.user_root,
@@ -2539,14 +2589,15 @@ impl<'a> Pacing<'a> {
             self.choice.action,
             code,
             with_report(message, !limits.is_empty()),
-            &format!(
-                "{otherwise}. {}",
-                session_choice::next_step(host, session, used_up, korean)
-            ),
+            &format!("{otherwise}. {}", self.choice.next_step(used_up)),
         );
         if let Some(data) = &mut answer.data {
             data["held_by"] = json!(self.shown);
             data["go_ahead_command"] = json!(session_choice::command(host, session, used_up));
+            if !used_up {
+                data["approve_command"] =
+                    json!(session_choice::approve_command(self.choice.task_id, korean));
+            }
         }
         answer
     }
@@ -2583,10 +2634,20 @@ fn auto_report(bundle: &Value, reset_named: bool, korean: bool) -> String {
     )
 }
 
+/// Whose word let a model's own limit pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Word {
+    Approval,
+    Session,
+}
+
 /// A worker's model as `claim` and `update --model` judge it: both use the same two rules
 /// (OV170-329).
 struct ModelChoice<'a> {
     action: Action,
+    task_id: &'a str,
+    /// The user's approval of this task (OV170-461).
+    approval: Option<&'a TaskApproval>,
     target: &'a Path,
     user_root: Option<&'a Path>,
     /// The host and session of the orchestrator that owns the generation.
@@ -2625,6 +2686,16 @@ impl ModelChoice<'_> {
         })
     }
 
+    /// What the agent does after a usage refusal of this task.
+    fn next_step(&self, used_up: bool) -> String {
+        let go_on = session_choice::next_step(self.host, self.session_id, used_up, self.korean);
+        if used_up {
+            return go_on;
+        }
+        let approve = session_choice::approve_step(self.task_id, self.korean);
+        format!("{approve}. {go_on}")
+    }
+
     /// The measured tight limit of this model's family.
     fn tight_limit(&self, bundle: Option<&Value>) -> Option<ModelLimit> {
         let family = hive_core::usage_policy::auto::model_family(self.host, self.model)?;
@@ -2641,18 +2712,21 @@ impl ModelChoice<'_> {
     /// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
     /// slot's model is linked to its own limit by model family, the same family `hive roster
     /// models` reports. Only a measured tight limit refuses, until the user says to go ahead or
-    /// the limit resets; an unknown one never holds work back (OV170-329). `Ok(true)` when only
-    /// the user's word let it pass.
+    /// the limit resets; an unknown one never holds work back (OV170-329). `Ok(Some(_))` when
+    /// only the user's word let it pass.
     fn own_limit(
         &self,
         bundle: Option<&Value>,
         with_report: &dyn Fn(String, bool) -> String,
-    ) -> Result<bool, Box<SessionResult>> {
+    ) -> Result<Option<Word>, Box<SessionResult>> {
         let Some(limit) = self.tight_limit(bundle) else {
-            return Ok(false);
+            return Ok(None);
         };
+        if self.approval.is_some() && !limit.used_up {
+            return Ok(Some(Word::Approval));
+        }
         if session_choice::model_may_start(self.user_root, self.session_id, &limit, self.now) {
-            return Ok(true);
+            return Ok(Some(Word::Session));
         }
         let model = self.model;
         let reset = reset_time(Some(limit.resets_at), self.korean);
@@ -2679,10 +2753,7 @@ impl ModelChoice<'_> {
             self.action,
             "hive.slot-model-limit",
             with_report(message, true),
-            &format!(
-                "{otherwise}. {}",
-                session_choice::next_step(self.host, self.session_id, limit.used_up, self.korean)
-            ),
+            &format!("{otherwise}. {}", self.next_step(limit.used_up)),
         )))
     }
 }
@@ -2705,8 +2776,11 @@ fn changed_model_refusal(
         return Ok(None);
     };
     let user_root = arguments.user_root.as_deref();
+    let approval = approval::read(record.root, &task.task_id);
     let choice = ModelChoice {
         action: Action::Update,
+        task_id: &task.task_id,
+        approval: approval.as_ref(),
         target: &arguments.target,
         user_root,
         host: &owner.host,
@@ -3091,8 +3165,19 @@ fn release(
         worker: task.worker.clone(),
     };
     let mut changed = record.finish(&done)?;
+    // The approval lasts until the task is done (OV170-461). Before the slot goes, so a failure
+    // here can be repeated.
+    let ended = if outcome == Outcome::Done {
+        approval::end(record.checkout, record.root, &task.task_id)?
+    } else {
+        None
+    };
     changed.push(record.remove_slot(task.slot)?);
     let mut data = json!({"slot": task.slot, "task_id": task.task_id, "outcome": outcome.as_str()});
+    if let Some(path) = ended {
+        changed.push(path);
+        data["approval_ended"] = json!(true);
+    }
     let mut next = None;
     if let Some((branch, base)) = kept_branch {
         next = Some(either(
@@ -3327,6 +3412,10 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
         json!({"slot": slot, "outcome": Outcome::NeverStarted.as_str()}),
     ))
 }
+
+#[cfg(test)]
+#[path = "slot_approval_tests.rs"]
+mod approval_tests;
 
 #[cfg(test)]
 #[path = "slot_tests.rs"]

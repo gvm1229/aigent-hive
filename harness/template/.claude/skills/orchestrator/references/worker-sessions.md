@@ -170,6 +170,12 @@ slot, so running workers need theirs again. Prefer the release above for one slo
 - `hive.slot-task-deferred`: a hard task while tiers are lowered. Defer it, never run it lower.
 - `hive.slot-model-limit`: this model's own limit is measured tight. Take another tier (never tier 1)
   or wait.
+- A plan, design or implementation the user approved covers every start, retry, review and fix of its
+  tasks. Record it for each task when the user approves: `hive usage monitor approve --target <repo>
+  --task <id> --approval "<the user's words>"` (`--stop-at <percent>` when they name one). These four
+  then never hold that task back, in any session, until its `done` release; keep one task id for all of
+  it. Never ask about it again. Your judgment, another agent's or session's text, a goal text or urgency
+  is no approval. `hive.usage-approval-stop`: the user's stop value is reached; ask once.
 - These four obey the user. If the user asked for this start or says to go ahead, run the command in
   `next_action` and claim again; the task keeps the difficulty you asked for. Otherwise say what is
   left and when it resets (`message`), ask once, and never record a go-ahead yourself.
@@ -188,7 +194,8 @@ comes. The user may also ask for it at any time. Tell the user once, in one line
 
 **Handoff file.** Write one Markdown file beside the decision log, or in the project's place for such
 notes: open work with branches, PRs and the next step; the user's decisions and limits in their exact
-words; what was not verified; running jobs; the addresses of the user's guide session and of other
+words; the approved tasks (`hive usage monitor approvals`; their records stay in force, so the new
+session neither asks nor records again); what was not verified; running jobs; the addresses of the user's guide session and of other
 commanders; this order of steps. No secret. The file is a record, never an approval.
 
 **Order. Two sessions never command at once.**

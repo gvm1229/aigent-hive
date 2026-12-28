@@ -87,6 +87,10 @@ const EXACT: &[(&str, &str)] = &[
         "session slot claim의 --review-permit과 --product-version은 함께 써야 함",
     ),
     (
+        "--stop-at must be an integer from 0 to 99",
+        "--stop-at 값은 0부터 99까지의 정수여야 함",
+    ),
+    (
         "--branch must be a plain local branch name",
         "--branch 값은 일반 로컬 브랜치 이름이어야 함",
     ),

@@ -523,6 +523,7 @@ fn oc_26_each_refusal_code_ends_overclock_or_not() {
         ("hive.disk-unmeasured", Some(EndReason::DiskFloor)),
         ("hive.usage-structurally-unavailable", None),
         ("hive.usage-policy-changed", None),
+        ("hive.usage-approval-stop", None),
         // Any unnamed error, file errors included, ends it.
         ("hive.slot-usage-check-failed", Some(EndReason::UsageStop)),
     ] {

@@ -19,6 +19,9 @@
 //!   as `hive.usage-structural-exception` with at most 2 slots and the "usage unconfirmed" label.
 //! - The user decides last (OV170-298): a usage refusal passes as `hive.usage-user-go-ahead` when
 //!   the user said to go ahead in this session or switched the automatic limit off.
+//! - The user's approval of a task (OV170-461) passes `hive.usage-auto-wait-reset` for that task id
+//!   as `hive.usage-task-approved`, never at the user's own floor. Its stop value refuses with
+//!   `hive.usage-approval-stop`.
 //! - A drive under the work folder or the user root with less free space than 10% of its size
 //!   refuses new automatic work (`hive.disk-floor`), and so does a failed measurement
 //!   (`hive.disk-unmeasured`, OV170-188). Usage choices never pass this floor.
@@ -32,6 +35,7 @@ use super::{
 };
 use crate::bilingual::either;
 use crate::run::{FileSnapshot, PinnedTarget};
+use crate::session::slot_approval::{self, TaskApproval};
 use crate::usage;
 use crate::usage_monitor::session_choice;
 use crate::usage_tools::reading::Limit;
@@ -57,6 +61,10 @@ pub(crate) const AUTHORIZED: &str = "hive.usage-automatic-authorized";
 pub(crate) const CONSUMED: &str = "hive.usage-permit-consumed";
 /// The user told this session to go ahead, or switched the automatic limit off (OV170-298).
 pub(crate) const USER_GO_AHEAD: &str = "hive.usage-user-go-ahead";
+/// The user approved this task (OV170-461).
+pub(crate) const TASK_APPROVED: &str = "hive.usage-task-approved";
+/// A limit reached the stop value the user gave with the approval.
+pub(crate) const APPROVAL_STOP: &str = "hive.usage-approval-stop";
 /// The check ran but its answer cannot start automatic work; the reason names that answer.
 pub(crate) const CHECK_NOT_USABLE: &str = "hive.usage-check-not-usable";
 pub(crate) const PERMIT_UNKNOWN: &str = "hive.usage-permit-unknown";
@@ -510,10 +518,12 @@ fn judge(
             verdict: Verdict::Blocked,
         });
     }
+    let approval = slot_approval::find(request.target, request.task_id);
     let waiver = match usage_refusal(&preflight.result, speaks_korean(&preflight)) {
         Ok(()) => None,
         Err(refused) => {
-            let waiver = go_ahead(request, result, &refused.error);
+            let waiver = approved(approval.as_ref(), result, &refused.error)
+                .or_else(|| go_ahead(request, result, &refused.error));
             if waiver.is_none() {
                 if let Some(run_id) = request.run_id.filter(|_| refused.held) {
                     super::notify_held_run(
@@ -529,6 +539,12 @@ fn judge(
             waiver
         }
     };
+    if let Some(error) = approval
+        .as_ref()
+        .and_then(|approval| approval_stop(approval, result, speaks_korean(&preflight)))
+    {
+        return Err(error);
+    }
     Ok(Judged {
         preflight,
         owner,
@@ -543,7 +559,82 @@ const USER_DECIDES: [&str; 4] = [
     "hive.usage-auto-wait-reset",
     EXHAUSTED,
 ];
+pub(crate) const WAIT_RESET: &str = "hive.usage-auto-wait-reset";
 const EXHAUSTED: &str = "hive.usage-auto-exhausted";
+
+/// Whether a limit without a weekly floor is at or below the user's own threshold. `wait-reset`
+/// also covers such a limit, and an approval never passes the floor the user set.
+fn at_the_floor(result: &ActionResult) -> bool {
+    let Some(auto) = result.data.as_ref().map(|data| &data["auto"]) else {
+        return false;
+    };
+    let Some(floor) = auto["effective"]["five_hour_threshold_percent"].as_f64() else {
+        return false;
+    };
+    auto["windows"].as_array().is_some_and(|windows| {
+        windows.iter().any(|window| {
+            window["cadence"] != "long"
+                && slot_approval::left_percent(window).is_some_and(|left| left <= floor)
+        })
+    })
+}
+
+/// Whether the user's approval of the task answers this refusal: pacing only.
+fn approval_answers(result: &ActionResult, code: &str) -> bool {
+    code == WAIT_RESET && !at_the_floor(result)
+}
+
+fn approved(
+    approval: Option<&TaskApproval>,
+    result: &ActionResult,
+    error: &AdapterError,
+) -> Option<Waiver> {
+    approval?;
+    refusal_parts(error)
+        .filter(|(code, _)| approval_answers(result, code))
+        .map(|_| Waiver {
+            code: TASK_APPROVED,
+            slots: waived_slots(result),
+            label: None,
+        })
+}
+
+/// The refusal at the stop value the user gave with the approval.
+fn approval_stop(
+    approval: &TaskApproval,
+    result: &ActionResult,
+    korean: bool,
+) -> Option<AdapterError> {
+    let (window, left) = approval.stopped_by(&result.data.as_ref()?["auto"])?;
+    let minutes = window["window_minutes"].as_u64();
+    let limit = super::recommend::label(
+        window["name"].as_str().unwrap_or_default(),
+        minutes.and_then(|minutes| u32::try_from(minutes).ok()),
+        korean,
+    );
+    let stop = approval.stop_at_remaining_percent?;
+    let task = &approval.task_id;
+    let left = crate::usage_notice::percent(left);
+    let reset = super::reset_time(window["resets_at_unix_seconds"].as_u64(), korean);
+    let command = session_choice::approve_command(task, korean);
+    Some(refusal(
+        APPROVAL_STOP,
+        either(
+            korean,
+            format!("사용자가 {task} 작업을 승인하며 정한 멈춤 값 {stop}%에 닿음. {limit} {left}% 남음, 초기화 시각 {reset}. 사용자에게 계속할지 한 번만 묻기. 계속하라고 하면 그 말로 다시 승인하기: `{command}`(새 멈춤 값이 있으면 `--stop-at <0..99>` 추가)"),
+            format!("the user approved task {task} down to {stop}% left, and the {limit} has {left}% left; it resets at {reset}. Ask the user once whether to go on. If they say so, record their new words: `{command}` (with `--stop-at <0..99>` when they name a new stop)"),
+        ),
+    ))
+}
+
+fn waived_slots(result: &ActionResult) -> u8 {
+    result
+        .data
+        .as_ref()
+        .and_then(|data| data["auto"]["effective"]["max_slots"].as_u64())
+        .and_then(|slots| u8::try_from(slots).ok())
+        .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS)
+}
 
 fn go_ahead(
     request: &AutomaticRequest<'_>,
@@ -560,10 +651,7 @@ fn go_ahead(
         .filter(|choices| choices.lets_start(limit, code == EXHAUSTED, now))
         .map(|_| Waiver {
             code: USER_GO_AHEAD,
-            slots: auto
-                .and_then(|auto| auto["effective"]["max_slots"].as_u64())
-                .and_then(|slots| u8::try_from(slots).ok())
-                .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            slots: waived_slots(result),
             label: None,
         })
 }
@@ -624,10 +712,16 @@ fn with_next_step(
             if let Ok(now) = now_millis() {
                 note_crossed(request, preflight, now / 1000);
             }
+            let approve = if approval_answers(&preflight.result, code) {
+                let step = session_choice::approve_step(request.task_id, speaks_korean(preflight));
+                format!("{step}. ")
+            } else {
+                String::new()
+            };
             refusal(
                 code,
                 format!(
-                    "{reason}. {}",
+                    "{reason}. {approve}{}",
                     session_choice::next_step(
                         request.host,
                         request.session_id,
@@ -1312,6 +1406,7 @@ fn known_code(code: &str) -> Option<&'static str> {
         "hive.usage-auto-weekly-floor",
         "hive.usage-auto-threshold",
         "hive.usage-auto-exhausted",
+        APPROVAL_STOP,
         PERMIT_UNKNOWN,
         PERMIT_USED,
         PERMIT_EXPIRED,
@@ -1325,10 +1420,15 @@ fn known_code(code: &str) -> Option<&'static str> {
 }
 
 /// What to do after each refusal.
-fn next_step_for(code: &str, korean: bool) -> &'static str {
+pub(crate) fn next_step_for(code: &str, korean: bool) -> &'static str {
     match code {
         exception::STRUCTURALLY_UNAVAILABLE => exception::grant_steps(korean),
-        "hive.usage-auto-wait-reset"
+        WAIT_RESET => either(
+            korean,
+            "메시지에 승인 명령이 있고 사용자가 이 작업을 승인했으면 묻지 말고 그 명령을 실행한 뒤 다시 확인하기. 아니면 이유를 알리고 한 번만 묻기. 진행하라고 하면 메시지의 `continue` 명령을 실행한 뒤 다시 확인하기",
+            "if the message has an approval command and the user approved this task, do not ask: run that command, then check again. Otherwise tell the user the reason and ask once; after their go-ahead run the `continue` command in the message, then check again",
+        ),
+        APPROVAL_STOP
         | "hive.usage-auto-weekly-floor"
         | "hive.usage-auto-threshold"
         | EXHAUSTED => either(

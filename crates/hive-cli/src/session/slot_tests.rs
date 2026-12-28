@@ -11,7 +11,7 @@ const HEALTHY: &[(&str, u32, f64, u64)] =
 /// The test clock starts at the real time, so folder ages read from the file system agree.
 pub(in crate::session) static START: std::sync::LazyLock<u64> =
     std::sync::LazyLock::new(super::now);
-const OTHER: &str = "other-orchestrator";
+pub(super) const OTHER: &str = "other-orchestrator";
 
 pub(in crate::session) struct Repo {
     _root: tempfile::TempDir,
@@ -1418,14 +1418,14 @@ fn context_readings_never_create_a_hive_project() {
 // OV170-166: what `auto` makes of a claim (design "소비자: orchestrator", tests 13–18, 65, 70).
 
 /// The short limit is low and resets in two hours at a matching pace: `small-only`, 2 slots.
-const SMALL_ONLY_TWO: &[(&str, u32, f64, u64)] =
+pub(super) const SMALL_ONLY_TWO: &[(&str, u32, f64, u64)] =
     &[("session", 300, 35.0, 120), ("weekly", 10_080, 80.0, 120)];
 /// The short limit runs out before its reset: `small-only`, 1 slot. 25% left is still
 /// above the saved 20% threshold.
 const SMALL_ONLY_ONE: &[(&str, u32, f64, u64)] =
     &[("session", 300, 25.0, 200), ("weekly", 10_080, 80.0, 120)];
 
-fn small(repo: &Repo, task: &str, more: &[&str]) -> Value {
+pub(super) fn small(repo: &Repo, task: &str, more: &[&str]) -> Value {
     let mut extra = vec!["--size", "small"];
     extra.extend_from_slice(more);
     repo.claim_from(&repo.main, 1, task, &extra)
@@ -1636,7 +1636,7 @@ fn claim_with_sonnet_limit(sonnet_used: u8) -> (Value, Value) {
     )
 }
 
-fn repo_with_sonnet_limit(sonnet_used: u8) -> Repo {
+pub(super) fn repo_with_sonnet_limit(sonnet_used: u8) -> Repo {
     let repo = repo();
     // The owner names the process that relayed, as an orchestrator session does.
     let owner = ["--host", "claude", "--session-id", TEST_SESSION];
@@ -1742,7 +1742,7 @@ fn a_go_ahead_covers_a_model_limit_until_its_reset() {
 
 /// The weekly limit is spent faster than time passes and resets in 100 hours: `defer-large`,
 /// 1 slot, while the 5-hour limit has plenty.
-const WEEKLY_TIGHT: &[(&str, u32, f64, u64)] =
+pub(super) const WEEKLY_TIGHT: &[(&str, u32, f64, u64)] =
     &[("session", 300, 80.0, 60), ("weekly", 10_080, 30.0, 6_000)];
 
 fn go_on(home: &Path, session: &str, at: u64) {
@@ -1882,7 +1882,10 @@ fn the_three_pacing_refusals_speak_the_saved_language() {
             };
             assert_eq!(refused["message"], format!("{words}{ending}"));
             let next = session_choice::next_step("claude", TEST_SESSION, false, language == "ko");
-            assert_eq!(refused["next_action"], format!("{otherwise}. {next}"));
+            // OV170-461: an approved task is recorded and goes on without a question.
+            let approve = session_choice::approve_step("task", language == "ko");
+            let expected = format!("{otherwise}. {approve}. {next}");
+            assert_eq!(refused["next_action"], expected);
         }
     }
 }
@@ -2003,6 +2006,8 @@ fn a_refused_claim_says_when_the_reset_is_unknown() {
     ] {
         let choice = ModelChoice {
             action: Action::Claim,
+            task_id: "t",
+            approval: None,
             target: &repo.main,
             user_root: Some(&repo.home),
             host: "claude",

@@ -58,6 +58,23 @@ hive usage monitor continue --session <세션 ID> [--host claude|codex|antigravi
 - 자리 예약(`hive session slot claim`)도 같은 허락으로 통과(OV170-334): 자리 수 줄임 `hive.slot-usage-limit`, 큰 작업 `hive.slot-task-too-large`, 어려운 작업 미룸 `hive.slot-task-deferred`, 모델별 한도 `hive.slot-model-limit`. 거부 답의 `data.held_by`에 걸린 한도·남은 양·초기화 시각, `data.go_ahead_command`에 실행할 명령 표시. 허락한 작업은 난이도를 낮추지 않고 처음 요청한 대로 시작. 어느 보류든 사용자의 허락으로 통과한 예약은 `data.user_go_ahead`가 `true`
 - 통과하지 않는 것: 디스크 여유 공간 확인, 사용자가 정한 작업자 수 상한, 지휘 세션 하나 규칙, 1단계 모델의 작업자 사용 금지, 구독 한도가 없는 계정의 자리 상한
 
+### 승인한 작업은 다시 묻지 않음
+
+계획, 설계, 구현을 승인하면 에이전트가 그 말을 작업 번호와 함께 기록. 그 뒤로 사용량이 빠듯해도 같은 작업을 미루거나 다시 묻지 않음(OV170-461).
+
+```text
+hive usage monitor approve --target <저장소> --task <작업 번호> --approval "<사용자가 한 말>" [--stop-at <0..99>]
+hive usage monitor approvals --target <저장소>
+hive usage monitor revoke --target <저장소> --task <작업 번호>
+```
+
+- 유효 기간: 작업을 `done`으로 끝내거나 사용자가 `revoke`로 거둘 때까지. 한도 초기화, 새 세션, 다른 작업 폴더, 지휘 인계 뒤에도 유지
+- 범위: 그 저장소의 그 작업 번호만. 재시도, 검토, 수정은 같은 작업. 다른 작업은 전과 같이 보류
+- 통과하는 보류: 위의 자리 예약 네 가지와 5시간 한도 초기화 대기(`hive.usage-auto-wait-reset`). 난이도도 낮추지 않음
+- 그대로 묻거나 멈추는 것: 다 쓴 한도의 유료 사용, 사용자가 정한 하한, 디스크 여유 공간, 작업자 수 상한, 모델 규칙
+- "진행하되 35% 남으면 멈춰": `--stop-at 35`. 계정의 한도 하나라도 그 값 이하가 되면 `hive.usage-approval-stop`으로 멈추고 한 번 질문
+- 기록 위치: 자리 기록 폴더의 `approvals/`. 없거나 손상된 기록은 승인으로 치지 않음
+
 ## 제안과 제한 끄기
 
 "사용량 제안 꺼 줘"처럼 말하거나 `usage-monitor` Skill 호출. 직접 실행하는 명령:
