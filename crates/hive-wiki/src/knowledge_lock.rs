@@ -645,7 +645,9 @@ mod tests {
         let message = refusal(acquire(&dir, &rules(&look, Duration::ZERO)));
         assert!(message.contains("which waits until"), "{message}");
         assert_eq!(marker(root.path()), LEGACY[0]);
-        let mut rules = rules(&look, Duration::from_millis(100));
+        // Longer than `LOOK_EVERY`, as in the product: a slow computer looks just before the end
+        // of the wait and must still get its next look.
+        let mut rules = rules(&look, LOCK_TIMEOUT);
         rules.wait = Duration::from_millis(500);
         rules.tell = Some(|_| {});
         let started = Instant::now();
