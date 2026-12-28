@@ -2006,6 +2006,7 @@ impl Scenario {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one table of orders
 fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
     use End::{Arrives, Gone, NeverLeaves, StaysCurrent};
     use Step::{Drop, Mark, Promote, Record, RemoveFolder, RemoveOld, Rescan, Scan, Sync, Unmark};
@@ -2113,7 +2114,9 @@ fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
     for (name, steps, end) in cases {
         let mut scenario = Scenario::new();
         if matches!(end, StaysCurrent | Gone) {
-            shared.iter().for_each(|step| scenario.step(*step));
+            for step in shared {
+                scenario.step(step);
+            }
             let mut other = Computer::new();
             other.sync(&mut scenario.cloud);
             scenario.other = Some(other);
