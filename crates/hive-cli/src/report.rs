@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const REPORT_USAGE: &str = "\
+pub(crate) const REPORT_USAGE: &str = "\
 Create a local, sanitized report for an Aigent Hive developer.
 
 USAGE:

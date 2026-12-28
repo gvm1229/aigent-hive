@@ -315,13 +315,15 @@ fn an_old_record_that_may_not_be_read_stops_nothing() {
             let Some(blocked) = Blocked::new(&record, denial) else {
                 return;
             };
+            // A Unix record closed only for writing still reads, so nothing is reported.
+            let unreadable = fs::read(&record).is_err();
             let (code, result) = home.run(&command);
             drop(blocked);
             // A direct install writes no lifecycle record, so it reads none.
             let named = result["message"]
                 .as_str()
                 .is_some_and(|message| message.contains(HISTORY));
-            if code != 0 || named == (name == "install") {
+            if code != 0 || named != (unreadable && name != "install") {
                 failures.push(format!("{denial:?} {name}: {code} {result}"));
             }
             assert_eq!(fs::read(&record).unwrap(), bytes, "{denial:?} {name}");

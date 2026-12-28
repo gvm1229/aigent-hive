@@ -27,7 +27,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Preview, recommend, create, apply, validate, attest, route, or remove one consented Hive custom-agent profile.\n\
 \n\
 USAGE:\n\

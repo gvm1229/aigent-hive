@@ -1,5 +1,6 @@
 use super::{emit_action_result, ActionResult, Evidence};
 mod auto_handoff;
+pub(crate) const HANDOFF_USAGE_TEXT: &str = auto_handoff::USAGE;
 pub(crate) use auto_handoff::holds_likely_secret;
 pub(crate) mod policy_review;
 use crate::usage::{

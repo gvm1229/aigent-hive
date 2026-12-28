@@ -559,7 +559,6 @@ fn knowledge_help_is_found_after_other_words_and_free_text_is_kept() {
     for line in [
         "knowledge query --text --help",
         "knowledge remember --user-statement --help",
-        "knowledge vector --help",
         "setup --join neon",
     ] {
         assert_eq!(help(line), None, "{line}");

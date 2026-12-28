@@ -37,7 +37,7 @@ const LATER_SECONDS: u64 = 7 * 24 * 60 * 60;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
 const UPDATE_TIMEOUT: Duration = Duration::from_mins(30);
 const DETAIL_CHARS: usize = 1_500;
-const USAGE: &str = "hive host update --host <codex|claude|antigravity> [--confirm|--later|--never-ask] [--user-root <dir>] [--output json]";
+pub(crate) const USAGE: &str = "hive host update --host <codex|claude|antigravity> [--confirm|--later|--never-ask] [--user-root <dir>] [--output json]";
 
 pub(crate) const fn core_host(host: SelectedHost) -> Host {
     match host {
