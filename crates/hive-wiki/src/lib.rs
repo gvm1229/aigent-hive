@@ -567,7 +567,7 @@ fn ingest_with_projection(
 ) -> Result<KnowledgeOutcome, WikiError> {
     validate_target(target)?;
     let lock = KnowledgeLock::acquire(target)?;
-    let root = Dir::open_ambient_dir(target, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(target, ambient_authority())
         .map_err(|error| WikiError::Io(error.to_string()))?;
     let initialized_ledger = fresh_compact_knowledge(&root)?;
     if initialized_ledger {
@@ -2224,7 +2224,7 @@ fn scan_pages(target: &Path) -> Result<BTreeMap<String, WikiPage>, WikiError> {
 }
 
 fn open_target(target: &Path) -> Result<Dir, WikiError> {
-    Dir::open_ambient_dir(target, ambient_authority())
+    hive_core::dir_open::open_ambient_dir(target, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open {}: {error}", target.display())))
 }
 
@@ -2807,7 +2807,7 @@ fn validate_nonempty(name: &str, value: &str) -> Result<(), WikiError> {
 }
 
 fn read_suppression(target: &Path) -> Result<SuppressionLedger, WikiError> {
-    let root = Dir::open_ambient_dir(target, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(target, ambient_authority())
         .map_err(|error| WikiError::Io(error.to_string()))?;
     read_suppression_capability(&root)
 }
@@ -3396,7 +3396,7 @@ impl PinnedRoot {
         let name = canonical_path.file_name().ok_or_else(|| {
             WikiError::InvalidInput("knowledge root has no directory name".to_owned())
         })?;
-        let parent_dir = Dir::open_ambient_dir(parent, ambient_authority())
+        let parent_dir = hive_core::dir_open::open_ambient_dir(parent, ambient_authority())
             .map_err(|error| WikiError::Io(format!("cannot pin knowledge root parent: {error}")))?;
         let expected = parent_dir.symlink_metadata(name).map_err(|error| {
             WikiError::Io(format!(
@@ -3404,7 +3404,7 @@ impl PinnedRoot {
                 canonical_path.display()
             ))
         })?;
-        let dir = parent_dir.open_dir_nofollow(name).map_err(|error| {
+        let dir = hive_core::dir_open::open_dir_nofollow(&parent_dir, name).map_err(|error| {
             WikiError::Conflict(format!(
                 "knowledge root cannot be pinned no-follow {}: {error}",
                 canonical_path.display()
@@ -4645,7 +4645,7 @@ impl KnowledgeLock {
             .parent()
             .ok_or_else(|| WikiError::Io("lock path has no parent directory".into()))?;
         let remove_parent_on_drop = !parent.exists();
-        let root = Dir::open_ambient_dir(target, ambient_authority())
+        let root = hive_core::dir_open::open_ambient_dir(target, ambient_authority())
             .map_err(|error| WikiError::Io(format!("cannot open knowledge lock root: {error}")))?;
         let guard = CapabilityKnowledgeLock::acquire(&root)?;
         Ok(Self {

@@ -827,7 +827,7 @@ fn read_discovered_files_with_observer(
             "scan discovery contains a duplicate path".to_owned(),
         ));
     }
-    let root = Dir::open_ambient_dir(target, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(target, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open scan target: {error}")))?;
     let mut entries = Vec::with_capacity(paths.len());
     let mut included_count = 0_usize;
@@ -1113,7 +1113,7 @@ fn discover_non_git_files_with_bounds(
         ));
     }
     let limits = options.limits;
-    let root = Dir::open_ambient_dir(target, ambient_authority())
+    let root = hive_core::dir_open::open_ambient_dir(target, ambient_authority())
         .map_err(|error| WikiError::Io(format!("cannot open scan target: {error}")))?;
     let mut pending = vec![PathBuf::new()];
     let mut paths = Vec::new();

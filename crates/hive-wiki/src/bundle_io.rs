@@ -3,7 +3,7 @@
 use crate::portable::{
     decode_bundle, encode_bundle, BundleLimits, BundleRequest, PortableError, ValidatedBundlePlan,
 };
-use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt as CapMetadataExt, OpenOptionsFollowExt};
+use cap_fs_ext::{FollowSymlinks, MetadataExt as CapMetadataExt, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions as CapOpenOptions};
 use hive_core::normalize_platform_root;
@@ -341,7 +341,7 @@ fn open_directory_nofollow(path: &Path) -> Result<(Dir, ObjectIdentity), BundleI
             "bundle parent has no absolute filesystem anchor".to_owned(),
         ));
     }
-    let mut current = Dir::open_ambient_dir(&anchor, ambient_authority())
+    let mut current = hive_core::dir_open::open_ambient_dir(&anchor, ambient_authority())
         .map_err(|error| BundleIoError::Io(format!("cannot open filesystem root: {error}")))?;
     for component in descendants {
         let expected = current.symlink_metadata(&component).map_err(|error| {
@@ -352,11 +352,12 @@ fn open_directory_nofollow(path: &Path) -> Result<(Dir, ObjectIdentity), BundleI
                 "bundle parent contains a symlink or non-directory component".to_owned(),
             ));
         }
-        let next = current.open_dir_nofollow(&component).map_err(|error| {
-            BundleIoError::Conflict(format!(
-                "cannot pin bundle parent component no-follow: {error}"
-            ))
-        })?;
+        let next =
+            hive_core::dir_open::open_dir_nofollow(&current, &component).map_err(|error| {
+                BundleIoError::Conflict(format!(
+                    "cannot pin bundle parent component no-follow: {error}"
+                ))
+            })?;
         let actual = next.dir_metadata().map_err(|error| {
             BundleIoError::Io(format!("cannot inspect pinned bundle parent: {error}"))
         })?;

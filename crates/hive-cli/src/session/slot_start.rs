@@ -294,7 +294,7 @@ fn project(cwd: &Path, user_root: &Path) -> Result<Option<Checkout>, String> {
 
 /// The record folder when it is there; judging a start never creates it.
 pub(super) fn existing_record(checkout: &Checkout) -> Result<Option<Dir>, String> {
-    let mut folder = Dir::open_ambient_dir(&checkout.main, ambient_authority())
+    let mut folder = hive_core::dir_open::open_ambient_dir(&checkout.main, ambient_authority())
         .map_err(|error| format!("cannot open the main checkout: {error}"))?;
     for name in checkout.ledger().split('/') {
         match folder.symlink_metadata(name) {

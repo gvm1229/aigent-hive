@@ -3056,13 +3056,14 @@ fn open_user_root(root: &Path) -> Result<Dir, InstallError> {
     let name = root
         .file_name()
         .ok_or_else(|| InstallError::Input("user root has no directory name".to_owned()))?;
-    let parent_cap = Dir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
-        InstallError::Input(format!(
-            "cannot open user root parent {}: {error}",
-            parent.display()
-        ))
-    })?;
-    parent_cap.open_dir_nofollow(name).map_err(|error| {
+    let parent_cap =
+        hive_core::dir_open::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
+            InstallError::Input(format!(
+                "cannot open user root parent {}: {error}",
+                parent.display()
+            ))
+        })?;
+    hive_core::dir_open::open_dir_nofollow(&parent_cap, name).map_err(|error| {
         InstallError::Conflict(format!(
             "user root must be a no-follow directory {}: {error}",
             root.display()
@@ -3852,9 +3853,7 @@ fn recovery_before_install(
     if knowledge_files::waiting(arguments) {
         return Ok(Some((&BLOCKED_KNOWLEDGE, Vec::new())));
     }
-    // A setup applies its host without settling these files, so its preview still refuses them.
-    if arguments.setup_override.is_some()
-        || record_recovery::damage(root, host).is_some()
+    if record_recovery::damage(root, host).is_some()
         || pending_host::copy_is_away(root, selected_host(host))
     {
         return Ok(None);

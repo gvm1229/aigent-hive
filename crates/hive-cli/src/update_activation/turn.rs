@@ -92,8 +92,9 @@ impl Turn {
     /// `folder`: see `launcher::turn_folder`; without one there is nobody to wait for.
     pub(super) fn new(folder: Option<&Path>, language: Language) -> Self {
         Self {
-            folder: folder
-                .and_then(|path| Dir::open_ambient_dir(path, cap_std::ambient_authority()).ok()),
+            folder: folder.and_then(|path| {
+                hive_core::dir_open::open_ambient_dir(path, cap_std::ambient_authority()).ok()
+            }),
             language,
             wait: WAIT,
             lease: RefCell::new(None),
