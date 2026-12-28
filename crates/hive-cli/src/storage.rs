@@ -91,8 +91,15 @@ fn measure(user_root: &Path) -> Result<(Vec<CategoryRow>, u64), String> {
             let entry =
                 entry.map_err(|error| format!("read: cannot read directory entry: {error}"))?;
             let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)
-                .map_err(|error| format!("read: cannot inspect {}: {error}", path.display()))?;
+            // Other commands add and remove lock and temporary files meanwhile. The listing holds
+            // the size on Windows, where a file that is just being removed cannot be opened.
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("read: cannot inspect {}: {error}", path.display()))
+                }
+            };
             if metadata.is_dir() {
                 pending.push(path);
             } else if metadata.is_file() {
@@ -645,6 +652,37 @@ mod tests {
         assert_eq!(by_name("other"), 50);
         assert_eq!(categories.iter().map(|row| row.1).sum::<u64>(), total);
         assert_eq!(total, 1060);
+    }
+
+    /// OV170-464: lock and temporary files of other commands come and go during the walk.
+    #[test]
+    fn files_that_disappear_meanwhile_do_not_stop_the_measurement() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), ".hive/index/hive.sqlite3", &[2; 200]);
+        let index = root.path().join(".hive/index");
+        let done = AtomicBool::new(false);
+        let failures = std::thread::scope(|scope| {
+            for writer in 0..3 {
+                let (index, done) = (&index, &done);
+                scope.spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        for number in 0..20 {
+                            let lock = index.join(format!(".lock-{writer}-{number}"));
+                            // A virus scanner may hold a file for a moment; the next round retries.
+                            let _ = fs::write(&lock, b"x");
+                            let _ = fs::remove_file(&lock);
+                        }
+                    }
+                });
+            }
+            let failures = (0..60)
+                .filter_map(|_| measure(root.path()).err())
+                .collect::<Vec<_>>();
+            done.store(true, Ordering::Relaxed);
+            failures
+        });
+        assert_eq!(failures, Vec::<String>::new());
     }
 
     fn home_fixture() -> tempfile::TempDir {

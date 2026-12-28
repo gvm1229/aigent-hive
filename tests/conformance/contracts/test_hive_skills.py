@@ -562,6 +562,7 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "never an approval",
                 "From the 8th on, start no new worker. From the 10th on, hand over",
                 "to tell, shown, answered, passed on",
+                "corrects it with `set_session_title`",
                 "one that runs, waits for the user or has unsaved or unpushed work in its folder stays",
                 "never delete one, and leave sessions of other projects and other commanders alone",
                 "Hive cannot archive for them",

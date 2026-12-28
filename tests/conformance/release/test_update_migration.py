@@ -1226,7 +1226,10 @@ class Phase6StaticContracts(unittest.TestCase):
         )
         self.assertIsNotNone(parameter_block)
         self.assertNotIn("AuthorizedSigner", parameter_block.group(1))
-        self.assertIn("Get-Command tar.exe", powershell)
+        # OV170-463: the tar of Git can come first on PATH and reads "C:" as a remote host.
+        system_tar = powershell.index('[IO.Path]::Combine([Environment]::SystemDirectory, "tar.exe")')
+        self.assertLess(system_tar, powershell.index("Get-Command tar.exe"))
+        self.assertNotIn("& $tarCommand", powershell)
         self.assertIn(
             "registry.npmjs.org/@aigent-hive/$npmPackage/-",
             powershell,
