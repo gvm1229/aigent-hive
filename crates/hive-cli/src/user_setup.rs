@@ -787,6 +787,28 @@ impl JudgeInvocation {
     }
 }
 
+/// The work style the user chose (OV170-436).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WorkStyle {
+    /// Finish everything it can alone, then ask the questions that matter once.
+    Entrust,
+    /// One session that stops at each question.
+    Together,
+    /// A short new session for each task, with a handoff note.
+    Short,
+}
+
+impl WorkStyle {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Entrust => "entrust",
+            Self::Together => "together",
+            Self::Short => "short",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UserSetupConfig {
@@ -795,6 +817,10 @@ pub(crate) struct UserSetupConfig {
     pub(crate) wiki: WikiPreferences,
     pub(crate) profile: UserProfile,
     pub(crate) persona: CatalogSelection,
+    /// How the agent works on a task (OV170-436). Absent means not answered yet, which changes
+    /// nothing, so older setup files keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work_style: Option<WorkStyle>,
     pub(crate) selected_hosts: Vec<SelectedHost>,
     /// Other providers this person can use for review or delegation (OV170-163): `claude`,
     /// `codex`, or only `none`. Absent until asked, so older setup files keep their bytes.
@@ -4911,6 +4937,13 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         directive_language,
     ));
     rendered.push_str(crate::user_directives::migration_block(directive_language));
+    if let Some(style) = config.work_style {
+        rendered.push_str(&crate::user_directives::work_style_line(
+            directive_language,
+            style,
+            true,
+        ));
+    }
     rendered.into_bytes()
 }
 

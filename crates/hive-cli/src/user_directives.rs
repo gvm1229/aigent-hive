@@ -126,6 +126,39 @@ pub(crate) enum WorkspaceHookMode {
     InstructionOnly,
 }
 
+/// The one line about the chosen work style (OV170-436); an unanswered setup gets none. Kept
+/// short because the guidance has a size limit. Antigravity has no workers in 0.17.0.
+pub(crate) fn work_style_line(
+    language: UserDirectiveLanguage,
+    style: crate::user_setup::WorkStyle,
+    workers: bool,
+) -> String {
+    use crate::user_setup::WorkStyle::{Entrust, Short, Together};
+    let (name, how, change) = match language {
+        UserDirectiveLanguage::En => (
+            "Work style",
+            match style {
+                Entrust if workers => "`autonomous-workflow`; `orchestrator` for many tasks.",
+                Entrust => "`autonomous-workflow` by default.",
+                Together => "one session; ask as questions come up.",
+                Short => "new session per task, then a handoff.",
+            },
+            "A called Skill wins. A spoken change is for this chat; \"from now on\" saves it with `user-setup`.",
+        ),
+        UserDirectiveLanguage::Ko => (
+            "작업 방식",
+            match style {
+                Entrust if workers => "`autonomous-workflow`, 일이 여럿이면 `orchestrator`.",
+                Entrust => "`autonomous-workflow` 기본.",
+                Together => "한 세션, 질문마다 멈춤.",
+                Short => "일마다 새 세션, 끝에 인계 글.",
+            },
+            "부른 Skill 우선. 바꾸란 말은 이 대화만, \"앞으로\"면 `user-setup`으로 저장.",
+        ),
+    };
+    format!("- {name} `{}`: {how} {change}\n", style.as_str())
+}
+
 /// Session workspace folder rules (0.17.0, OV170-047), rendered into every host's user block.
 /// Rule 1 names the backup folder the user chose (OV170-109); the default keeps the words.
 pub(crate) fn workspace_block(
