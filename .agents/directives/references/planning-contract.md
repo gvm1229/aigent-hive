@@ -5,7 +5,7 @@ Read when creating or materially revising a plan. An implementer reads only the 
 The planner must resolve the design, not leave it for the implementer to rediscover. Assume
 the next model has neither the planner's reasoning capacity nor its conversation history.
 Do not hardcode model names or require a more capable model to finish an ordinary step.
-Use detail proportional to risk: a small edit gets a short plan, but applicable fields
+Use detail proportional to risk: a small edit gets a short plan, but these fields
 below must be concrete.
 
 ## Required decisions
@@ -31,7 +31,7 @@ below must be concrete.
   precedents and ask the maintainer with one page: the simplest working method, its problems, at
   most two alternatives, size and time (maintainer, 2026-12-28).
 - Two reviews with a high finding (lost or leaked data, a broken promise) stop the design: add no
-  rules; ask again with a smaller version. Other findings are recorded for later.
+  rules; ask again with a smaller version. Record other findings for later.
 
 ## Each implementation step
 
