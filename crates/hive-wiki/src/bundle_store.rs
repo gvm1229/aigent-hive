@@ -1639,14 +1639,9 @@ fn hold_claims_back(
             .iter()
             .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
     );
-    // Count only what this file would have held.
-    entries.retain(|entry| {
-        let left = gone.contains(&entry.relative_path);
-        if left {
-            exclusions.kept_here.insert(entry.relative_path.clone());
-        }
-        !left
-    });
+    // `gone` names entries of this file only, so the count is what it left out.
+    entries.retain(|entry| !gone.contains(&entry.relative_path));
+    exclusions.kept_here.extend(gone);
     Ok(())
 }
 

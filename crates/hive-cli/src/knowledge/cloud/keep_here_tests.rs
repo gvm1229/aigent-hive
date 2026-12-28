@@ -754,3 +754,49 @@ fn removing_a_mark_removes_it_from_the_same_text() {
         "{claims:?}"
     );
 }
+
+/// The claim under `key`.
+fn id_under(computer: &Computer, key: &str) -> String {
+    let line = format!("claim_key: {key}\n");
+    let claims = computer.texts_of_claims();
+    let (id, _) = claims
+        .iter()
+        .find(|(_, text)| text.contains(&line))
+        .unwrap_or_else(|| panic!("no claim under {key}: {claims:?}"));
+    id.clone()
+}
+
+#[test]
+fn marking_says_that_the_same_text_is_in_the_cloud() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.record("pay", "The user prefers pay 100", &[]);
+    computer.run("sync");
+    computer.record("salary", "The user prefers pay 100", &[]);
+    let id = id_under(&computer, "salary");
+    let marked = computer.run(&format!("keep-here --claim {id} --answer yes"));
+    assert!(
+        marked
+            .message
+            .contains("Knowledge with the same text is already in the cloud."),
+        "{}",
+        marked.message
+    );
+}
+
+/// A claim that only its text holds can be released too.
+#[test]
+fn removing_a_mark_works_from_a_claim_held_by_its_text() {
+    let mut computer = Computer::new();
+    computer.record("pay", "The user prefers pay 100", &[]);
+    computer.record("salary", "The user prefers pay 100", &[]);
+    let (pay, salary) = (id_under(&computer, "pay"), id_under(&computer, "salary"));
+    let marked = computer.run(&format!("keep-here --claim {pay} --answer yes"));
+    assert_eq!(marked.exit_code, 0, "{}", marked.message);
+    computer.run(&format!("keep-here --claim {salary} --answer no"));
+    let claims = computer.texts_of_claims();
+    assert!(
+        !claims.iter().any(|(_, text)| text.contains("keep_here")),
+        "{claims:?}"
+    );
+}

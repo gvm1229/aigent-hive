@@ -2163,3 +2163,33 @@ fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
         }
     }
 }
+
+/// A computer that joins learns from what it pulls that the cloud has a claim, so a marked
+/// claim with the same text does not keep the cloud's newer state away from it.
+#[test]
+fn a_claim_the_joining_computer_pulls_counts_as_in_the_cloud() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let fact = global('a', "The same fact.");
+    let mut retired = fact.clone();
+    retired.lifetime = Some(ClaimLifetime {
+        deprecated: Some(ClaimDeprecation {
+            at: "2026-12-24T00:00:00Z".to_owned(),
+            reason: "no longer true".to_owned(),
+            replaced_by: None,
+        }),
+        ..ClaimLifetime::default()
+    });
+    retired.digest = claim_digest(&retired);
+    first.write_claim(&retired);
+    first.sync(&mut cloud);
+    second.write_claim(&fact);
+    second.write_claim(&marked_claim(
+        USER_ROOT_COLLECTION_ID,
+        'b',
+        "The same fact.",
+    ));
+    second.sync(&mut cloud);
+    let text = fs::read_to_string(second.root.path().join(&fact.locator)).expect("claim");
+    assert!(text.contains("no longer true"), "{text}");
+}

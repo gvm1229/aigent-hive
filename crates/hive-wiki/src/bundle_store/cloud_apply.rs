@@ -193,19 +193,21 @@ pub(super) fn cloud_forgotten_pages(
         .collect())
 }
 
-/// Portable paths of the claims that stay here: marked, or saying the same and not in `had`.
+/// Portable paths of the claims that stay here: marked, or saying the same as a marked one.
 ///
 /// # Errors
 ///
 /// Returns an error for an unsafe user root or invalid canonical files.
-pub fn cloud_marked_paths(
-    user_root: &Path,
-    had: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, WikiError> {
+pub fn cloud_marked_paths(user_root: &Path) -> Result<BTreeSet<String>, WikiError> {
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
-    Ok(LocalFiles::read(&visible_roots(&root, &registry)?, &registry, had)?.kept)
+    Ok(LocalFiles::read(
+        &visible_roots(&root, &registry)?,
+        &registry,
+        &BTreeSet::new(),
+    )?
+    .kept)
 }
 
 /// Compare this computer with the pulled cloud changes and write the local side.
