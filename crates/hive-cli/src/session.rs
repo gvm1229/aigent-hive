@@ -92,6 +92,7 @@ pub(crate) use slot::start::{judge_start, StartGate, SET_MODEL_TOOL};
 
 pub(crate) use overclock::{human as overclock_human, slot_notice as overclock_slot_notice};
 pub(crate) use overclock::{run as run_overclock, USAGE as OVERCLOCK_USAGE};
+pub(crate) use slot::approval as slot_approval;
 pub(crate) use slot::context as slot_context;
 pub(crate) use slot::main_checkout as slot_main_checkout;
 

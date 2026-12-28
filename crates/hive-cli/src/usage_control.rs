@@ -11,8 +11,9 @@ pub(crate) use auto_mode::{reset_time, AutoView};
 pub(crate) use automatic::tests::{Refused, NO_NEW_FILE};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_bundle, automatic_check_host, blocked_words, labelled,
-    refusal_parts, spend_hook_permit, usage_view, warn_unsaved, AutomaticAuthorization,
-    AutomaticKind, AutomaticRequest, UsageView, USAGE_UNKNOWN, USER_GO_AHEAD,
+    next_step_for, refusal_parts, spend_hook_permit, usage_view, warn_unsaved,
+    AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView, APPROVAL_STOP,
+    TASK_APPROVED, USAGE_UNKNOWN, USER_GO_AHEAD, WAIT_RESET,
 };
 pub(crate) use exception::{STRUCTURALLY_UNAVAILABLE, STRUCTURAL_EXCEPTION};
 pub(crate) use relay::relay_steps;

@@ -16,8 +16,8 @@ use super::slot::{
 use super::{emit, open_or_create_directory, SessionResult};
 use crate::bilingual::{self, either};
 use crate::usage_control::{
-    speaks_korean, usage_view, AutomaticKind, AutomaticRequest, UsageView, POLICY_CHANGED,
-    STRUCTURALLY_UNAVAILABLE, USAGE_UNKNOWN,
+    speaks_korean, usage_view, AutomaticKind, AutomaticRequest, UsageView, APPROVAL_STOP,
+    POLICY_CHANGED, STRUCTURALLY_UNAVAILABLE, USAGE_UNKNOWN,
 };
 use cap_std::fs::Dir;
 use hive_core::overclock::{
@@ -462,10 +462,11 @@ pub(super) fn carry_to_generation(
 
 /// Which end a refused claim means, or `None` when the refusal says only that the account has no
 /// limit to measure or that the check must run again (OV170-311). Unknown usage refuses no claim
-/// (OV170-329). Any other code ends overclock, a new one included.
+/// (OV170-329), and the stop value of one approved task is no limit of the others (OV170-461). Any
+/// other code ends overclock, a new one included.
 fn refusal_end(code: &str) -> Option<EndReason> {
     match code {
-        STRUCTURALLY_UNAVAILABLE | POLICY_CHANGED => None,
+        STRUCTURALLY_UNAVAILABLE | POLICY_CHANGED | APPROVAL_STOP => None,
         hive_core::disk_floor::DISK_FLOOR_CODE | hive_core::disk_floor::DISK_UNMEASURED_CODE => {
             Some(EndReason::DiskFloor)
         }

@@ -672,43 +672,51 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "the slot cap and merge queue. When another live session commands, ask the user once whether command moves"
+      "text": "advise against `orchestrator` here and why, then ask once: one session (recommended) or use it anyway. [How to"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "name for the work may follow. The app asks the user before replacing a name they set; if refused, never retry."
+      "text": "queue. When another live session commands, ask the user once whether command moves here; if not, work alone. With no launch tool or"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the"
+      "text": "other step. A short name for the work may follow. The app asks the user before replacing a name they set; if refused, never retry."
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no approval."
+      "text": "Read the plan, split tasks, write briefs, review PRs lightly, run the merge queue, clean up, ask the user, fix a few lines in one"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "blocks all later work or the user tells you to ask or show the open questions. Log each answer: worker and task, question, options, choice, reason."
+      "text": "away and Discord set up (Claude, Codex): `hive discord ask`, then `hive discord wait` in the background. Its answer is no"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "- Your model is the user's choice; the table's `orchestrator` answer is only the default. Tier 1 is allowed for you, never required: do not ask for it or switch to it."
+      "text": "approval."
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "- Every brief also carries the question rule: never ask the user or open a question tool in the"
+      "text": "keeps for the user waits for the end of the stage unless it blocks all later work or the user tells you to ask or show the open"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "approval-required step goes in its report as a choice question; post-merge steps are yours."
+      "text": "do not ask for it or switch to it."
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "ask its task, branch and files. Agree scopes so no two edit the same files; merges and new tasks"
+      "text": "- Every brief also carries the question rule: never ask the user or open a question tool in the worker session; it blocks where"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "Approval-gated steps stay gated and yours: a relayed approval only informs a worker. Before calling a source or"
+      "text": "2FA, physical actions or GUIs it cannot drive go to the user; an approval-required step goes in its report as a choice question;"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "session of this project outside the record: you coordinate now; ask its task, branch and files. Agree scopes so no two edit the"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "Approval-gated steps stay gated and yours: a relayed approval only informs a worker. Before calling a source or capability missing,"
     },
     {
       "path": "harness/skills/orchestrator-cloud/SKILL.md",

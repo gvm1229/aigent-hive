@@ -448,6 +448,27 @@ pub(crate) fn command(host: &str, session: &str, used_up: bool) -> Option<String
     ))
 }
 
+/// What the agent does first when usage pacing held an approved task back (OV170-461): record the
+/// user's approval of the task and go on without a question.
+pub(crate) fn approve_step(task_id: &str, korean: bool) -> String {
+    let command = approve_command(task_id, korean);
+    crate::bilingual::either(
+        korean,
+        format!("사용자가 이 작업의 계획, 설계, 구현 중 하나를 직접 승인했으면(검토와 수정도 같은 작업) 묻지 않기: `{command}`를 실행하고 같은 시작을 다시 하기"),
+        format!("If the user approved this task in their own words (its plan, design or implementation; its review and fixes count too), do not ask: run `{command}` and start it again"),
+    )
+}
+
+pub(crate) fn approve_command(task_id: &str, korean: bool) -> String {
+    let plain = task_id
+        .chars()
+        .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_' | '.'));
+    // An id that needs quoting is left for the agent to fill in.
+    let task = if plain { task_id } else { "<task-id>" };
+    let words = crate::bilingual::either(korean, "사용자가 한 말", "the user's words");
+    format!("hive usage monitor approve --target <dir> --task {task} --approval \"<{words}>\"")
+}
+
 /// What the agent does after a refusal: obey the user, else ask once.
 pub(crate) fn next_step(host: &str, session: &str, used_up: bool, korean: bool) -> String {
     let Some(command) = command(host, session, used_up) else {

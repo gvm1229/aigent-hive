@@ -768,16 +768,20 @@ pub(crate) fn status_line(status: &Value, korean: bool) -> Option<String> {
 }
 
 #[derive(Default)]
-struct Options<'a> {
+pub(super) struct Options<'a> {
     host: Option<&'a str>,
     event: Option<&'a str>,
     session: Option<&'a str>,
     user_root: Option<&'a str>,
+    pub(super) target: Option<&'a str>,
+    pub(super) task: Option<&'a str>,
+    pub(super) approval: Option<&'a str>,
+    pub(super) stop_at: Option<&'a str>,
     stdin_json: bool,
     paid_ok: bool,
 }
 
-fn parse<'a>(arguments: &'a [String], allowed: &[&str]) -> Result<Options<'a>, String> {
+pub(super) fn parse<'a>(arguments: &'a [String], allowed: &[&str]) -> Result<Options<'a>, String> {
     let mut options = Options::default();
     let mut rest = arguments.iter().map(String::as_str);
     while let Some(option) = rest.next() {
@@ -800,6 +804,10 @@ fn parse<'a>(arguments: &'a [String], allowed: &[&str]) -> Result<Options<'a>, S
             "--event" => &mut options.event,
             "--session" => &mut options.session,
             "--user-root" => &mut options.user_root,
+            "--target" => &mut options.target,
+            "--task" => &mut options.task,
+            "--approval" => &mut options.approval,
+            "--stop-at" => &mut options.stop_at,
             _ if value == "json" => continue,
             _ => return Err("--output accepts only json".to_owned()),
         };
@@ -810,7 +818,7 @@ fn parse<'a>(arguments: &'a [String], allowed: &[&str]) -> Result<Options<'a>, S
     Ok(options)
 }
 
-fn user_root(options: &Options) -> Result<PathBuf, String> {
+pub(super) fn user_root(options: &Options) -> Result<PathBuf, String> {
     options
         .user_root
         .map_or_else(crate::user_install::resolve_user_root_path, |root| {
@@ -941,7 +949,7 @@ pub(crate) fn continue_for_test(root: &Path, session: &str, paid_ok: bool, now: 
     continue_session(root, session, "claude", paid_ok, now).unwrap();
 }
 
-fn action(
+pub(super) fn action(
     exit_code: u8,
     code: &'static str,
     message: String,

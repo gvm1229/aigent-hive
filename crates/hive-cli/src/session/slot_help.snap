@@ -48,7 +48,9 @@ refuses a task without --size small while only small tasks may start,
 defers a --hard task while tiers are lowered (an easy one gets the next
 lighter --difficulty), and refuses a model whose own limit is measured
 tight. All of these obey "hive usage monitor continue", the user's
-go-ahead for this session, until the limit resets. Usage that is not known
+go-ahead for this session, until the limit resets, and the user's approval
+of the task ("hive usage monitor approve"), in every session until it is
+done. Usage that is not known
 refuses nothing: the claim carries the label "usage unconfirmed". update
 refuses a new --model that claim would refuse. The largest generation
 owns the record.
