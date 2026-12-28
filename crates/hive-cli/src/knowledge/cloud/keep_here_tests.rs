@@ -745,7 +745,9 @@ fn removing_a_mark_removes_it_from_the_same_text() {
     let removed = computer.run(&format!("keep-here --claim {original} --answer no"));
     let message = &removed.message;
     assert!(
-        message.contains("Marks removed from claims with the same text: 2. Projects: scanned."),
+        message.contains(
+            "Marks removed that kept this knowledge or its text here: 2. Projects: scanned."
+        ),
         "{message}"
     );
     let claims = computer.texts_of_claims();
@@ -798,5 +800,49 @@ fn removing_a_mark_works_from_a_claim_held_by_its_text() {
     assert!(
         !claims.iter().any(|(_, text)| text.contains("keep_here")),
         "{claims:?}"
+    );
+}
+
+/// What a mark keeps here without its own mark is named, counted apart and can be released.
+#[test]
+fn a_claim_held_along_with_a_mark_is_shown_and_released() {
+    let mut computer = Computer::new();
+    computer.connect("neon");
+    computer.record("pay", "The user prefers pay 100", &[]);
+    computer.record("salary", "The user prefers pay 100", &[]);
+    let (pay, salary) = (id_under(&computer, "pay"), id_under(&computer, "salary"));
+    computer.run(&format!("keep-here --claim {pay} --answer yes"));
+    let status = computer.run("status");
+    let data = status.data.unwrap();
+    assert_eq!(data["held_with_mark"][0]["claim_id"], salary.as_str());
+    assert_eq!(data["held_with_mark"][0]["why"], "same-text");
+    assert!(status.message.contains(&salary), "{}", status.message);
+
+    let root = computer.root.path().canonicalize().unwrap();
+    let bundle = root.join("along.hivekb").to_string_lossy().into_owned();
+    let root = root.to_string_lossy().into_owned();
+    let arguments = [
+        "--user-root",
+        &root,
+        "--scope",
+        "global",
+        "--bundle",
+        &bundle,
+    ];
+    let exported = crate::knowledge::run_export(&arguments.map(str::to_owned)).unwrap();
+    assert!(
+        exported
+            .message
+            .contains("1 claim(s) kept only on this computer")
+            && exported.message.contains("1 claim(s) without a mark"),
+        "{}",
+        exported.message
+    );
+
+    computer.run(&format!("keep-here --claim {salary} --answer no"));
+    let status = computer.run("status");
+    assert_eq!(
+        status.data.unwrap()["held_with_mark"],
+        serde_json::json!([])
     );
 }

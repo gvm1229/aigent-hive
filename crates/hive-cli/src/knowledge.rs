@@ -740,6 +740,7 @@ fn run_transfer_export(arguments: &[String]) -> Result<KnowledgeResult, WikiErro
     let message = export_message(
         "portable canonical knowledge export preview completed without bundle write",
         preview.kept_here_excluded_count,
+        preview.held_along_excluded_count,
     );
     Ok(success(
         "ExportKnowledge",
@@ -752,13 +753,20 @@ fn run_transfer_export(arguments: &[String]) -> Result<KnowledgeResult, WikiErro
     ))
 }
 
-/// The export result also says what "keep only on this computer" left out (OV170-428).
-fn export_message(done: &str, kept_here: usize) -> String {
-    if kept_here == 0 {
-        done.to_owned()
-    } else {
-        format!("{done}; {kept_here} claim(s) kept only on this computer, or replaced by one, were left out")
+/// The export result also says what "keep only on this computer" left out (OV170-428), and
+/// apart from that what carries no mark itself.
+fn export_message(done: &str, kept_here: usize, held_along: usize) -> String {
+    let mut text = done.to_owned();
+    let marked = kept_here.saturating_sub(held_along);
+    if marked > 0 {
+        text = format!(
+            "{text}; {marked} claim(s) kept only on this computer, or replaced by one, were left out"
+        );
     }
+    if held_along > 0 {
+        text = format!("{text}; {held_along} claim(s) without a mark were left out because they say the same as a marked one, follow one or are an earlier version of one");
+    }
+    text
 }
 
 fn resolve_transfer_root(options: &[(&str, &str)]) -> Result<PathBuf, WikiError> {
@@ -1951,6 +1959,7 @@ fn run_export(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let message = export_message(
         "portable canonical knowledge bundle published",
         exported.kept_here_excluded_count,
+        exported.held_along_excluded_count,
     );
     Ok(success(
         "ExportKnowledge",

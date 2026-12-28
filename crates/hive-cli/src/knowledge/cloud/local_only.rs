@@ -53,7 +53,7 @@ pub(super) fn kept(user_root: &Path, state: &CloudState) -> Result<Vec<String>, 
         .cloned()
         .collect();
     // A marked claim is answered already; only `keep-here` changes that.
-    let marked = cloud_marked_paths(user_root)?;
+    let marked = cloud_marked_paths(user_root, state)?;
     held.retain(|path| !marked.contains(path));
     let topics = replaced_by_cloud(user_root, state)?;
     let files = cloud_local_files(user_root, &held)?;

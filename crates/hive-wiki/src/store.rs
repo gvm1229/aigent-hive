@@ -1291,10 +1291,30 @@ impl RagStore {
             .filter(|claim| chosen.contains(&claim.claim_id))
             .map(|claim| claim.normalized_fact.clone())
             .collect::<BTreeSet<_>>();
+        let all = claims
+            .iter()
+            .map(|claim| (claim.claim_id.clone(), claim.clone()))
+            .collect::<BTreeMap<_, _>>();
+        // Every mark that holds a chosen claim, by the rule the exits use.
+        let holding = claims
+            .iter()
+            .filter(|mark| {
+                if !is_kept_here(mark) {
+                    return false;
+                }
+                let holds = crate::bundle_store::Holds::of(std::slice::from_ref(*mark), &all);
+                chosen.contains(&mark.claim_id)
+                    || facts.contains(&mark.normalized_fact)
+                    || claims
+                        .iter()
+                        .any(|claim| chosen.contains(&claim.claim_id) && holds.why(claim).is_some())
+            })
+            .map(|mark| (mark.claim_id.clone(), mark.collection_id.clone()))
+            .collect::<BTreeSet<_>>();
         let mut writes = BTreeMap::new();
         let mut removed = Vec::new();
         for mut claim in claims {
-            if is_kept_here(&claim) && facts.contains(&claim.normalized_fact) {
+            if holding.contains(&(claim.claim_id.clone(), claim.collection_id.clone())) {
                 removed.push((claim.claim_id.clone(), claim.collection_id.clone()));
                 set_kept_here(&mut claim, false);
                 insert_claim_write(&mut writes, &claim)?;

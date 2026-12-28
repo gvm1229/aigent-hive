@@ -19,6 +19,7 @@ use crate::portable::{
     encode_bundle, BundleEntryInput, BundleLimits, BundleRequest, BundleScope,
     BundleSourceIdentity, BundleSourceKind, PortableEntryClassification, ValidatedBundlePlan,
 };
+use crate::rag::replaced_by;
 use crate::rag::{
     build_rag_index, parse_claim_markdown, render_claim_markdown, CanonicalClaim,
     GenerationManifest, RagVisibility, MAX_SERIALIZED_INDEX_BYTES, RAG_SCHEMA_VERSION,
@@ -112,6 +113,10 @@ pub struct BundleExportResult {
     /// Claims left out because they are marked "keep only on this computer".
     #[serde(default)]
     pub kept_here_excluded_count: usize,
+    /// How many of those carry no mark: they say what a marked one says, follow one, or are an
+    /// earlier version of one.
+    #[serde(default)]
+    pub held_along_excluded_count: usize,
     /// Durable destination publication result.
     pub disposition: BundleExportDisposition,
     /// Digest of the exact complete archive bytes.
@@ -142,6 +147,9 @@ pub struct BundleExportPreview {
     /// Claims left out because they are marked "keep only on this computer".
     #[serde(default)]
     pub kept_here_excluded_count: usize,
+    /// How many of those carry no mark: they say what a marked one says, follow one, or are an
+    /// earlier version of one.
+    pub held_along_excluded_count: usize,
     /// Digest of the exact archive that a subsequent export would publish.
     pub archive_sha256: String,
     /// Exact prospective archive byte length.
@@ -687,8 +695,10 @@ struct ExportExclusions {
     left_out: BTreeSet<String>,
     /// Portable paths of claims marked "keep only on this computer" (OV170-428).
     kept_here: BTreeSet<String>,
-    /// The claims behind `kept_here`: the marked ones, and those held for saying the same.
+    /// The claims behind `kept_here`: the marked ones, and those the marks hold.
     held: Vec<CanonicalClaim>,
+    /// How many of `kept_here` carry no mark and are no replaced history.
+    held_along: usize,
 }
 
 impl ExportExclusions {
@@ -811,6 +821,7 @@ pub fn export_bundle(
         absolute_path_excluded_count: prepared.exclusions.absolute_path,
         confidential_excluded_count: prepared.exclusions.confidential,
         kept_here_excluded_count: prepared.exclusions.kept_here.len(),
+        held_along_excluded_count: prepared.exclusions.held_along,
         disposition,
         archive_sha256: receipt.archive_sha256().to_owned(),
         byte_length: receipt.byte_length(),
@@ -841,6 +852,7 @@ pub fn preview_export_bundle(
         absolute_path_excluded_count: prepared.exclusions.absolute_path,
         confidential_excluded_count: prepared.exclusions.confidential,
         kept_here_excluded_count: prepared.exclusions.kept_here.len(),
+        held_along_excluded_count: prepared.exclusions.held_along,
         archive_sha256: encoded.plan().archive_sha256().to_owned(),
         byte_length: u64::try_from(encoded.archive().len())
             .map_err(|_| WikiError::Io("bundle preview length does not fit u64".to_owned()))?,
@@ -1630,13 +1642,15 @@ fn hold_claims_back(
             .iter()
             .map(|claim| (claim.claim_id.clone(), claim.clone())),
     );
-    hold_same_text(entries, exclusions, &seen.held, &claims, &BTreeSet::new());
+    hold_same_text(entries, exclusions, &seen.held, &claims, SameText::NoCloud);
     let gone = cloud_apply::retirements_to_hold(
         all.iter()
             .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
         &seen.held,
         entries
             .iter()
+            // Only what the file really gets: a confidential claim ends no chain there.
+            .filter(|claim| is_portable_classification(claim.classification))
             .map(|claim| (claim.relative_path.as_str(), claim.bytes.as_slice())),
     );
     // `gone` names entries of this file only, so the count is what it left out.
@@ -1670,55 +1684,163 @@ fn after_marked_scans<'a>(
     }
 }
 
-/// The one rule of sync and export for a claim the receiving side does not have yet (`had`):
-/// it stays here when it says what a marked claim says. That holds for the claims for all
-/// projects, and for the collection of the marked claim; another folder's own claim goes as it
-/// did.
+/// What came before the scanned claim that a marked one is, or was made from: everything that
+/// claim replaced, and the earlier scans of the same review entry, whose words may differ. The
+/// history of a hand-written claim got the mark itself when it was marked.
+fn before_marked<'a>(
+    marked: &'a [CanonicalClaim],
+    all: &'a BTreeMap<String, CanonicalClaim>,
+) -> BTreeSet<&'a str> {
+    let mut line = marked
+        .iter()
+        .filter_map(|claim| {
+            let scanned = claim.scan_metadata.as_ref();
+            cloud_apply::scanned_source(claim).or_else(|| scanned.map(|_| claim.claim_id.as_str()))
+        })
+        .collect::<BTreeSet<_>>();
+    loop {
+        let before = line.len();
+        let entries = all
+            .values()
+            .filter(|claim| line.contains(claim.claim_id.as_str()))
+            .filter(|claim| claim.claim_key.starts_with("scan."))
+            .map(|claim| (claim.collection_id.as_str(), claim.claim_key.as_str()))
+            .collect::<BTreeSet<_>>();
+        for claim in all.values() {
+            if line.contains(claim.claim_id.as_str()) {
+                line.extend(claim.supersedes.iter().map(String::as_str));
+            }
+            if replaced_by(claim).is_some_and(|next| line.contains(next))
+                || entries.contains(&(claim.collection_id.as_str(), claim.claim_key.as_str()))
+            {
+                line.insert(claim.claim_id.as_str());
+            }
+        }
+        if line.len() == before {
+            return line;
+        }
+    }
+}
+
+/// Why a claim stays here because of a mark it does not carry itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeldBy {
+    /// It says what a marked claim says.
+    SameText,
+    /// It comes from a later scan of what a marked claim was made from.
+    LaterScan,
+    /// It is an earlier version of a marked claim.
+    EarlierVersion,
+}
+
+/// What the marks hold besides the marked claims. The exits, `status` and the removal of a
+/// mark ask this one place, and what several marks hold is what each of them holds.
+pub(crate) struct Holds<'a> {
+    later: BTreeSet<&'a str>,
+    earlier: BTreeSet<&'a str>,
+    /// Texts of the marked claims, for the claims for all projects.
+    everywhere: BTreeSet<&'a str>,
+    /// Texts with their collections. A marked claim made from a scan has two: where it is, and
+    /// where the scan found it.
+    own: BTreeSet<(&'a str, &'a str)>,
+}
+
+impl<'a> Holds<'a> {
+    pub(crate) fn of(
+        marked: &'a [CanonicalClaim],
+        all: &'a BTreeMap<String, CanonicalClaim>,
+    ) -> Self {
+        Self {
+            later: after_marked_scans(marked, all),
+            earlier: before_marked(marked, all),
+            everywhere: marked
+                .iter()
+                .map(|claim| claim.normalized_fact.as_str())
+                .collect(),
+            own: marked
+                .iter()
+                .flat_map(|claim| {
+                    let scanned = claim
+                        .provenance
+                        .locator
+                        .strip_prefix(CLAIMS_RELATIVE)
+                        .and_then(|rest| rest.trim_start_matches('/').split_once('/'))
+                        .map(|(collection, _)| collection);
+                    [Some(claim.collection_id.as_str()), scanned]
+                        .into_iter()
+                        .flatten()
+                        .map(|collection| (collection, claim.normalized_fact.as_str()))
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn why(&self, claim: &CanonicalClaim) -> Option<HeldBy> {
+        let text = claim.normalized_fact.as_str();
+        let same = if claim.collection_id == USER_ROOT_COLLECTION_ID {
+            self.everywhere.contains(text)
+        } else {
+            self.own.contains(&(claim.collection_id.as_str(), text))
+        };
+        if same {
+            Some(HeldBy::SameText)
+        } else if self.later.contains(claim.claim_id.as_str()) {
+            Some(HeldBy::LaterScan)
+        } else if self.earlier.contains(claim.claim_id.as_str())
+            || cloud_apply::scanned_source(claim)
+                .is_some_and(|source| self.earlier.contains(source))
+        {
+            Some(HeldBy::EarlierVersion)
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether a claim with the same text as a marked one is held, and what the cloud has of it.
+#[derive(Clone, Copy)]
+enum SameText<'a> {
+    /// Reading files here, for a backup or a question: only marks count.
+    NotApplied,
+    /// An export, which has no cloud.
+    NoCloud,
+    /// A sync, by the paths the cloud has. A digest lets only those bytes through.
+    Cloud(&'a BTreeMap<String, Option<String>>),
+}
+
+/// The one rule of sync and export for a claim the receiving side does not have yet: it stays
+/// here when the marks hold it, see [`Holds`]. That holds for the claims for all projects, and
+/// for the collection of the marked claim; another folder's own claim goes as it did.
 fn hold_same_text(
     entries: &mut Vec<BundleEntryInput>,
     exclusions: &mut ExportExclusions,
     marked: &[CanonicalClaim],
     all: &BTreeMap<String, CanonicalClaim>,
-    had: &BTreeSet<String>,
+    same_text: SameText<'_>,
 ) {
-    let line = after_marked_scans(marked, all);
-    let everywhere = marked
-        .iter()
-        .map(|claim| claim.normalized_fact.as_str())
-        .collect::<BTreeSet<_>>();
-    // A marked claim made from a scan has two folders of its own: where it is, and where the
-    // scan found it.
-    let own = marked
-        .iter()
-        .flat_map(|claim| {
-            let scanned = claim
-                .provenance
-                .locator
-                .strip_prefix(CLAIMS_RELATIVE)
-                .and_then(|rest| rest.trim_start_matches('/').split_once('/'))
-                .map(|(collection, _)| collection);
-            [Some(claim.collection_id.as_str()), scanned]
-                .into_iter()
-                .flatten()
-                .map(|collection| (collection, claim.normalized_fact.as_str()))
-        })
-        .collect::<BTreeSet<_>>();
+    let had = match same_text {
+        SameText::NotApplied => return,
+        SameText::NoCloud => None,
+        SameText::Cloud(had) => Some(had),
+    };
+    let holds = Holds::of(marked, all);
     entries.retain(|entry| {
-        if had.contains(&entry.relative_path) {
+        let cloud_has = had
+            .and_then(|had| had.get(&entry.relative_path))
+            .is_some_and(|only| {
+                only.as_ref()
+                    .is_none_or(|digest| *digest == sha256_digest(&entry.bytes))
+            });
+        if cloud_has {
             return true;
         }
         let Some(claim) = cloud_apply::claim_of(&entry.relative_path, &entry.bytes) else {
             return true;
         };
-        let held = if line.contains(claim.claim_id.as_str()) {
-            true
-        } else if claim.collection_id == USER_ROOT_COLLECTION_ID {
-            everywhere.contains(claim.normalized_fact.as_str())
-        } else {
-            own.contains(&(claim.collection_id.as_str(), claim.normalized_fact.as_str()))
-        };
+        let held = holds.why(&claim).is_some();
         if held {
             exclusions.kept_here.insert(entry.relative_path.clone());
+            exclusions.held_along += 1;
             exclusions.held.push(claim);
         }
         !held

@@ -431,7 +431,8 @@ You can mark one piece of knowledge to stay only here. Tell your AI tool which p
 
 - Marked knowledge is never sent to the cloud and is left out of export files. A newer text that replaces it keeps the mark. Other knowledge with exactly the same text stays here too, unless it was sent before. The command also works on a computer without a cloud
 - Hive's backup of this computer keeps it, with the mark
-- To remove the mark, run the same command with `--answer no`. This also removes the mark from knowledge with the same text
+- Some knowledge without a mark stays here along with marked knowledge: knowledge with exactly the same text, knowledge that a later scan found in the same source, and earlier versions of marked knowledge. `hive knowledge cloud status` lists their numbers and why
+- To remove the mark, run the same command with `--answer no`. You can also use the number of knowledge that stays along with it. This removes every mark that keeps that knowledge here, and the marks of knowledge with the same text
 - Knowledge your other computers already use cannot be marked. To stop using it everywhere, forget it
 - Note: putting back a backup made before you marked it can remove the mark. Mark it again afterwards
 - Note: an older Hive on this computer cannot read a marked knowledge file

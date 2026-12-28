@@ -128,13 +128,22 @@ pub fn cloud_pull_from(user_root: &Path, state: &CloudState) -> Result<u64, Wiki
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
     let roots = visible_roots(&root, &registry)?;
-    Ok(state.pull_from(&|path| {
+    let from = state.pull_from(&|path| {
         !is_shared_path(path)
             || portable_parts(path).is_none_or(|(collection, leaf)| {
                 // Claims need no project folder, so only pages can become visible again.
                 leaf == "Claims" || !roots.iter().any(|root| root.collection_id == collection)
             })
-    }))
+    });
+    // A claim the cloud is agreed to have, with a change that was not taken, is read again from
+    // that agreement on: the change may be its deletion. Versions count up across all paths.
+    Ok(state
+        .deferred
+        .iter()
+        .filter(|path| is_shared_path(path) && claim_id(path).is_some())
+        .filter_map(|path| state.base.get(path))
+        .filter(|agreed| agreed.sha256.is_some())
+        .fold(from, |from, agreed| from.min(agreed.version)))
 }
 
 /// Present content of the given portable paths, for a backup before they are deleted here.
@@ -152,7 +161,7 @@ pub fn cloud_local_files(
     let mut files = LocalFiles::read(
         &visible_roots(&root, &registry)?,
         &registry,
-        &BTreeSet::new(),
+        super::SameText::NotApplied,
     )?
     .files;
     files.retain(|path, _| paths.contains(path));
@@ -174,7 +183,7 @@ pub(super) fn cloud_forgotten_pages(
     let files = LocalFiles::read(
         &visible_roots(&root, &registry)?,
         &registry,
-        &BTreeSet::new(),
+        super::SameText::NotApplied,
     )?
     .files;
     Ok(files
@@ -193,21 +202,93 @@ pub(super) fn cloud_forgotten_pages(
         .collect())
 }
 
-/// Portable paths of the claims that stay here: marked, or saying the same as a marked one.
+/// Portable paths of the claims that stay here: marked, or saying the same as a marked one and
+/// not in the cloud by `state`.
 ///
 /// # Errors
 ///
 /// Returns an error for an unsafe user root or invalid canonical files.
-pub fn cloud_marked_paths(user_root: &Path) -> Result<BTreeSet<String>, WikiError> {
+pub fn cloud_marked_paths(
+    user_root: &Path,
+    state: &CloudState,
+) -> Result<BTreeSet<String>, WikiError> {
     let root_path = crate::shared::canonical_root(user_root)?;
     let root = pin_absolute_directory(&root_path, "user root")?;
     let registry = load_registry(&root_path, &root)?.registry;
     Ok(LocalFiles::read(
         &visible_roots(&root, &registry)?,
         &registry,
-        &BTreeSet::new(),
+        super::SameText::Cloud(&cloud_has(state, &[])),
     )?
     .kept)
+}
+
+/// What the cloud has, by the last agreement, the open questions and what was pulled now. No
+/// digest lets any bytes of a path through; a digest only those.
+fn cloud_has(state: &CloudState, pulled: &[CloudItem]) -> BTreeMap<String, Option<String>> {
+    let waiting = state.conflicts.values().map(|conflict| &conflict.cloud);
+    let mut has = state
+        .base
+        .iter()
+        .filter(|(_, base)| base.sha256.is_some())
+        .map(|(path, _)| path)
+        .chain(waiting.filter(|item| !item.deleted).map(|item| &item.path))
+        .map(|path| (path.clone(), None))
+        .collect::<BTreeMap<_, _>>();
+    // A change not taken may be a deletion, so of those only the agreed bytes count.
+    for path in &state.deferred {
+        if let Some(digest) = state.base.get(path).and_then(|base| base.sha256.clone()) {
+            has.insert(path.clone(), Some(digest));
+        }
+    }
+    for item in pulled {
+        if !item.deleted {
+            has.insert(item.path.clone(), None);
+            continue;
+        }
+        // Taking another computer's deletion sends nothing. Bytes changed here stay held.
+        let agreed = state.base.get(&item.path);
+        match agreed.and_then(|base| base.sha256.clone()) {
+            Some(digest) => has.insert(item.path.clone(), Some(digest)),
+            None => has.remove(&item.path),
+        };
+    }
+    has
+}
+
+/// The current claims without a mark that the marks keep here, with the reason.
+///
+/// # Errors
+///
+/// Returns an error for an unsafe user root or invalid canonical files.
+pub fn cloud_held_along(
+    user_root: &Path,
+    state: &CloudState,
+) -> Result<Vec<(String, super::HeldBy)>, WikiError> {
+    let root_path = crate::shared::canonical_root(user_root)?;
+    let root = pin_absolute_directory(&root_path, "user root")?;
+    let registry = load_registry(&root_path, &root)?.registry;
+    // What a sync would hold now, so this never says another thing than the exit does.
+    let held = LocalFiles::read(
+        &visible_roots(&root, &registry)?,
+        &registry,
+        super::SameText::Cloud(&cloud_has(state, &[])),
+    )?
+    .held;
+    let (marked, rest): (Vec<_>, Vec<_>) = held.into_iter().partition(is_kept_here);
+    let claims = crate::store::RagStore::open(user_root)?
+        .load_canonical_snapshot(1)?
+        .claims;
+    let all = claims
+        .into_iter()
+        .map(|claim| (claim.claim_id.clone(), claim))
+        .collect::<BTreeMap<_, _>>();
+    let holds = super::Holds::of(&marked, &all);
+    Ok(rest
+        .iter()
+        .filter(|claim| !is_retired(claim))
+        .filter_map(|claim| Some((claim.claim_id.clone(), holds.why(claim)?)))
+        .collect())
 }
 
 /// Compare this computer with the pulled cloud changes and write the local side.
@@ -233,21 +314,8 @@ pub fn sync_cloud_local(
     let records = RecordMerge::new(&loaded.registry, request)?;
     validate_local_registry(&root_path, &records.registry)?;
     let roots = visible_roots(&root, &loaded.registry)?;
-    let mut had = request
-        .state
-        .base
-        .iter()
-        .filter(|(_, base)| base.sha256.is_some())
-        .map(|(path, _)| path.clone())
-        .collect::<BTreeSet<_>>();
-    for item in request.pulled {
-        if item.deleted {
-            had.remove(&item.path);
-        } else {
-            had.insert(item.path.clone());
-        }
-    }
-    let local = LocalFiles::read(&roots, &loaded.registry, &had)?;
+    let had = cloud_has(request.state, request.pulled);
+    let local = LocalFiles::read(&roots, &loaded.registry, super::SameText::Cloud(&had))?;
     let files = request
         .pulled
         .iter()
@@ -369,7 +437,20 @@ pub fn sync_cloud_local(
     outcome
         .state
         .deferred
-        .retain(|path| !local.kept.contains(path));
+        // A deletion not taken stays to be read again: forgotten, the old agreement would say
+        // the cloud still has the claim, and a later edit would send it back.
+        .retain(|path| {
+            !local.kept.contains(path)
+                || request.pulled.iter().any(|item| {
+                    item.path == *path
+                        && item.deleted
+                        && request
+                            .state
+                            .base
+                            .get(path)
+                            .is_some_and(|agreed| agreed.sha256.is_some())
+                })
+        });
     outcome
         .state
         .conflicts
@@ -737,11 +818,10 @@ struct LocalFiles {
 }
 
 impl LocalFiles {
-    /// `had` names the paths the cloud has; only those may say what a marked claim says.
     fn read(
         roots: &[TargetRoot],
         registry: &CollectionRegistry,
-        had: &BTreeSet<String>,
+        same_text: super::SameText<'_>,
     ) -> Result<Self, WikiError> {
         let mut entries = Vec::new();
         let mut exclusions = ExportExclusions::default();
@@ -779,7 +859,7 @@ impl LocalFiles {
                 .iter()
                 .map(|claim| (claim.claim_id.clone(), claim.clone())),
         );
-        super::hold_same_text(&mut entries, &mut exclusions, &marked, &claims, had);
+        super::hold_same_text(&mut entries, &mut exclusions, &marked, &claims, same_text);
         let mut local = Self {
             files: BTreeMap::new(),
             withheld: BTreeSet::new(),

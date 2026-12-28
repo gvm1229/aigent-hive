@@ -17,8 +17,10 @@ use crate::knowledge::{
     failure, lifetime, optional, parse_options, required, resolve_transfer_root, KnowledgeResult,
 };
 use crate::user_setup::{set_cloud_wiki, CloudWikiPreferences, InterfaceLanguage};
+use hive_wiki::bundle_store::cloud_apply::cloud_held_along;
 use hive_wiki::bundle_store::cloud_questions::CloudAnswer;
-use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path};
+use hive_wiki::bundle_store::HeldBy;
+use hive_wiki::cloud_sync::{is_held_mark, is_shared_collection, is_shared_path, CloudState};
 use hive_wiki::rag::{is_kept_here, is_retired};
 use hive_wiki::store::Unmarked;
 use hive_wiki::store::{KeptHere, RagStore};
@@ -1106,6 +1108,8 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
     let held = cloud.as_ref().map_or(0, |cloud| held(job, cloud));
     lines.extend(sharing(job, &list, own.unwrap_or_default(), held));
     lines.extend(marked_line(job));
+    let along = held_along(job, cloud.as_ref());
+    lines.extend(along_lines(job, &along));
     let (information, marks_to_send, marks_received) =
         kept_here_lines(job, cloud.as_ref(), connection.as_ref(), &notes, &mut lines);
     let problems = problem_lines(job, &notes, started, &mut lines);
@@ -1130,6 +1134,10 @@ fn run_status(job: &Job<'_>) -> Result<KnowledgeResult, Stop> {
         "computers": list,
         "held": held,
         "kept_here": marked(job),
+        "held_with_mark": along
+            .iter()
+            .map(|(id, why)| json!({ "claim_id": id, "why": why_code(*why) }))
+            .collect::<Vec<_>>(),
     });
     Ok(done(
         STATUS,
@@ -1246,6 +1254,49 @@ fn marked(job: &Job<'_>) -> usize {
                 .filter(|claim| is_kept_here(claim) && !is_retired(claim))
                 .count()
         })
+}
+
+/// For `status`: the current claims without a mark that a mark keeps here.
+fn held_along(job: &Job<'_>, cloud: Option<&CloudWikiPreferences>) -> Vec<(String, HeldBy)> {
+    let state = cloud.map_or_else(CloudState::default, |cloud| job.records.state(cloud));
+    cloud_held_along(job.user_root, &state).unwrap_or_default()
+}
+
+const fn why_code(why: HeldBy) -> &'static str {
+    match why {
+        HeldBy::SameText => "same-text",
+        HeldBy::LaterScan => "later-scan",
+        HeldBy::EarlierVersion => "earlier-version",
+    }
+}
+
+/// The lines of `status` about that knowledge, with the IDs its release takes.
+fn along_lines(job: &Job<'_>, along: &[(String, HeldBy)]) -> Vec<String> {
+    const SHOWN: usize = 10;
+    if along.is_empty() {
+        return Vec::new();
+    }
+    let count = along.len();
+    let mut lines = vec![if job.language == InterfaceLanguage::Ko {
+        format!("- 표시는 없지만 표시 때문에 이 컴퓨터에 남는 지식: {count}개. 풀려면 `hive knowledge cloud keep-here --claim <번호> --answer no`")
+    } else {
+        format!("- Knowledge without a mark that stays here because of a mark: {count}. To release one, run `hive knowledge cloud keep-here --claim <id> --answer no`")
+    }];
+    lines.extend(along.iter().take(SHOWN).map(|(id, why)| {
+        let why = match why {
+            HeldBy::SameText => job.say("표시한 지식과 글이 같음", "says the same as a marked one"),
+            HeldBy::LaterScan => job.say(
+                "표시한 지식을 만든 자료를 다시 훑어 나온 것",
+                "a later scan of what a marked one was made from",
+            ),
+            HeldBy::EarlierVersion => job.say(
+                "표시한 지식의 옛 내용",
+                "an earlier version of a marked one",
+            ),
+        };
+        format!("  - {id}: {why}")
+    }));
+    lines
 }
 
 /// The line of `status` about the marked knowledge, when there is some.
@@ -1795,20 +1846,6 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
                 json!({ "claim_id": id, "keep_here": kept, "items": items }),
             )
         };
-        // A mark anywhere on the same text holds this claim too.
-        let marked_text = claims.iter().any(|claim| {
-            is_kept_here(claim)
-                && found
-                    .iter()
-                    .any(|chosen| chosen.normalized_fact == claim.normalized_fact)
-        });
-        if !kept && !marked_text {
-            let text = job.say(
-                "이 지식에는 표시가 없습니다. 바뀐 것은 없습니다.",
-                "This knowledge has no mark. Nothing changed.",
-            );
-            return Ok(result(text, Vec::new()));
-        }
         let published = published_claims(job.user_root);
         if kept && published.contains(&id) {
             return Err(Stop::Failed {
@@ -1828,6 +1865,13 @@ fn run_keep_here(job: &mut Job<'_>, options: &Options<'_>) -> Result<KnowledgeRe
             (report.changed_paths.clone(), Some(report), None)
         } else {
             let removed = store.remove_keep_here(&chosen)?;
+            if removed.removed.is_empty() {
+                let text = job.say(
+                    "이 지식에는 표시가 없고, 표시 때문에 남는 것도 아닙니다. 바뀐 것은 없습니다.",
+                    "This knowledge has no mark, and no mark keeps it here. Nothing changed.",
+                );
+                return Ok(result(text, Vec::new()));
+            }
             job.records.send_after_unmarking(&id)?;
             for (other, _) in &removed.removed {
                 job.records.send_after_unmarking(other)?;
@@ -1899,7 +1943,7 @@ fn project_names(store: &RagStore, removed: &Unmarked) -> Result<Vec<String>, Wi
         .collect())
 }
 
-/// How many marks went with the same text, and in which projects.
+/// How many marks went, and in which projects.
 fn with_same_text(job: &Job<'_>, text: &str, removed: &Unmarked, names: &[String]) -> String {
     let count = removed.removed.len();
     if count < 2 && names.is_empty() {
@@ -1912,9 +1956,11 @@ fn with_same_text(job: &Job<'_>, text: &str, removed: &Unmarked, names: &[String
         (false, false) => format!(" Projects: {}.", names.join(", ")),
     };
     if ko {
-        format!("{text} 같은 글의 표시를 모두 풀었습니다: {count}개.{projects}")
+        format!("{text} 이 지식이나 같은 글을 남기던 표시를 모두 풀었습니다: {count}개.{projects}")
     } else {
-        format!("{text} Marks removed from claims with the same text: {count}.{projects}")
+        format!(
+            "{text} Marks removed that kept this knowledge or its text here: {count}.{projects}"
+        )
     }
 }
 

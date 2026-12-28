@@ -1,4 +1,5 @@
 use super::*;
+use crate::bundle_store::cloud_questions::CloudQuestionKind;
 use crate::cloud_sync::{CloudConflict, CloudConflictKind};
 use crate::collection::{CollectionKind, CollectionVisibility};
 use crate::rag::{
@@ -224,7 +225,7 @@ impl Computer {
         let root = pin_absolute_directory(&path, "root").expect("pin");
         let registry = load_registry(&path, &root).expect("registry").registry;
         let roots = visible_roots(&root, &registry).expect("roots");
-        LocalFiles::read(&roots, &registry, &BTreeSet::new())
+        LocalFiles::read(&roots, &registry, super::super::SameText::NotApplied)
             .expect("files")
             .files
             .into_iter()
@@ -2101,6 +2102,74 @@ fn no_order_of_marking_and_scanning_sends_or_loses_a_fact() {
             Gone,
         ),
         (
+            "the wording changed before the mark, then renamed",
+            &[
+                Scan(0, "one", X),
+                Scan(0, "one", Y),
+                Mark(Copy),
+                Scan(0, "two", Y),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "the wording changed before the mark, then dropped",
+            &[Scan(0, "one", X), Scan(0, "one", Y), Mark(Copy), Drop(0)],
+            NeverLeaves,
+        ),
+        (
+            "dropped and back in new words before the mark",
+            &[
+                Scan(0, "one", X),
+                Drop(0),
+                Scan(0, "one", Y),
+                Mark(Copy),
+                Drop(0),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "the original is marked after the wording changed",
+            &[
+                Scan(0, "one", X),
+                Scan(0, "one", Y),
+                Mark(Original(0)),
+                Drop(0),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "the old original of an earlier wording is removed",
+            &[
+                Scan(0, "one", X),
+                Scan(0, "one", Y),
+                Mark(Copy),
+                RemoveOld(0),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "dropped and back, then the original is marked",
+            &[
+                Scan(0, "one", X),
+                Drop(0),
+                Scan(0, "one", Y),
+                Mark(Original(0)),
+                Drop(0),
+            ],
+            NeverLeaves,
+        ),
+        (
+            "new wording after the old original is removed",
+            &[
+                Scan(0, "one", X),
+                Mark(Copy),
+                Rescan(0, "one", Y),
+                RemoveOld(0),
+                Promote(0),
+            ],
+            NeverLeaves,
+        ),
+        (
             "mark removed",
             &[
                 Scan(0, "one", X),
@@ -2195,4 +2264,339 @@ fn a_claim_the_joining_computer_pulls_counts_as_in_the_cloud() {
     second.sync(&mut cloud);
     let text = fs::read_to_string(second.root.path().join(&fact.locator)).expect("claim");
     assert!(text.contains("no longer true"), "{text}");
+}
+
+/// G is in the cloud and on both computers. The first one then marks S, which says the same.
+fn shared_then_marked() -> (Cloud, Computer, Computer, CanonicalClaim, CanonicalClaim) {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let public = global('a', "Said twice.");
+    first.write_claim(&public);
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    let marked = marked_claim(USER_ROOT_COLLECTION_ID, 'b', "Said twice.");
+    first.write_claim(&marked);
+    first.sync(&mut cloud);
+    (cloud, first, second, public, marked)
+}
+
+/// The claim with the same text and another subject.
+fn filed_under(claim: &CanonicalClaim, subject: &str) -> CanonicalClaim {
+    let mut claim = claim.clone();
+    claim.subject = Some(subject.to_owned());
+    claim.digest = claim_digest(&claim);
+    claim
+}
+
+fn assert_quiet(computer: &mut Computer, cloud: &mut Cloud) {
+    let (files, version) = (computer.files(), cloud.version);
+    let outcome = computer.sync(cloud);
+    assert_eq!(outcome.uploads, Vec::new());
+    assert_eq!(outcome.written, Vec::<String>::new());
+    assert_eq!(outcome.deleted, Vec::<String>::new());
+    assert_eq!((computer.files(), cloud.version), (files, version));
+}
+
+#[test]
+fn a_shared_claim_with_the_text_of_a_marked_one_is_still_read_as_a_file() {
+    let (_, first, _, public, _) = shared_then_marked();
+    let path = claim_path(&public);
+    let files = cloud_local_files(first.root.path(), std::slice::from_ref(&path)).expect("files");
+    assert!(
+        files.contains_key(&path),
+        "no backup and no 'mine' without it"
+    );
+    let marked = cloud_marked_paths(first.root.path(), &first.state).expect("marked");
+    assert!(!marked.contains(&path), "the cloud has it");
+}
+
+#[test]
+fn a_cloud_change_to_a_claim_with_the_text_of_a_marked_one_is_taken() {
+    let (mut cloud, mut first, mut second, public, _) = shared_then_marked();
+    second.write_claim(&filed_under(&public, "tests/elsewhere"));
+    second.sync(&mut cloud);
+    let path = claim_path(&public);
+    let preview = first
+        .run(
+            &cloud.since(first.state.last_version),
+            &BTreeMap::new(),
+            CloudPolicy::default(),
+            CloudSyncMode::Preview,
+        )
+        .expect("preview");
+    let backed = cloud_local_files(first.root.path(), &preview.written).expect("backup");
+    assert!(backed.contains_key(&path), "prefer_cloud backs this up");
+    first.sync(&mut cloud);
+    assert_eq!(first.files()[&path], second.files()[&path]);
+    assert_quiet(&mut first, &mut cloud);
+}
+
+#[test]
+fn a_change_on_both_sides_to_such_a_claim_is_asked_as_one() {
+    let (mut cloud, mut first, mut second, public, _) = shared_then_marked();
+    second.write_claim(&filed_under(&public, "tests/elsewhere"));
+    second.sync(&mut cloud);
+    first.write_claim(&filed_under(&public, "tests/here"));
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(outcome.uploads, Vec::new());
+    let questions = crate::bundle_store::cloud_questions::cloud_questions(
+        first.root.path(),
+        &first.state,
+        &BTreeSet::new(),
+    )
+    .expect("questions");
+    let kinds = questions.iter().map(|one| one.kind).collect::<Vec<_>>();
+    assert_eq!(kinds, vec![CloudQuestionKind::BothChanged]);
+    assert_eq!(questions[0].here.text.as_deref(), Some("Said twice."));
+    assert_quiet(&mut first, &mut cloud);
+}
+
+#[test]
+fn a_cloud_deletion_of_a_claim_with_the_text_of_a_marked_one_is_taken() {
+    let (mut cloud, mut first, mut second, public, marked) = shared_then_marked();
+    fs::remove_file(second.root.path().join(&public.locator)).expect("forget");
+    second.rebuild();
+    second.sync(&mut cloud);
+    let path = claim_path(&public);
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(outcome.deleted, vec![path.clone()]);
+    assert!(!first.files().contains_key(&path));
+    assert!(first.root.path().join(&marked.locator).exists());
+    assert!(!cloud.live().contains_key(&claim_path(&marked)));
+    assert_quiet(&mut first, &mut cloud);
+    assert_quiet(&mut second, &mut cloud);
+}
+
+/// G was deleted on the other computer while this one holds changed bytes of it.
+fn deleted_while_changed_here() -> (Cloud, Computer, Computer, CanonicalClaim, CanonicalClaim) {
+    let (mut cloud, mut first, mut second, public, marked) = shared_then_marked();
+    fs::remove_file(second.root.path().join(&public.locator)).expect("forget");
+    second.rebuild();
+    second.sync(&mut cloud);
+    first.write_claim(&filed_under(&public, "tests/here"));
+    assert_quiet(&mut first, &mut cloud);
+    (cloud, first, second, public, marked)
+}
+
+fn asked(computer: &Computer) -> Vec<CloudQuestionKind> {
+    crate::bundle_store::cloud_questions::cloud_questions(
+        computer.root.path(),
+        &computer.state,
+        &BTreeSet::new(),
+    )
+    .expect("questions")
+    .iter()
+    .map(|one| one.kind)
+    .collect()
+}
+
+#[test]
+fn a_cloud_deletion_of_such_a_claim_changed_here_sends_and_deletes_nothing() {
+    let (mut cloud, mut first, _, public, _) = deleted_while_changed_here();
+    let path = claim_path(&public);
+    for _ in 0..2 {
+        assert_quiet(&mut first, &mut cloud);
+        assert_eq!(asked(&first), Vec::new());
+        // Read from the agreed version on, not from the start.
+        let from = cloud_pull_from(first.root.path(), &first.state).expect("from");
+        assert_eq!(from, first.state.base[&path].version);
+        assert!(from > 0 && from < first.state.last_version);
+    }
+    assert!(first.files().contains_key(&path));
+    assert!(!cloud.live().contains_key(&path));
+    let held = cloud_held_along(first.root.path(), &first.state).expect("held along");
+    assert_eq!(held.len(), 1, "status does not count it as in the cloud");
+}
+
+#[test]
+fn a_newer_change_after_such_a_deletion_arrives_once() {
+    let (mut cloud, mut first, mut second, public, _) = deleted_while_changed_here();
+    let other = global('c', "Something else.");
+    second.write_claim(&other);
+    second.sync(&mut cloud);
+    let outcome = first.sync(&mut cloud);
+    assert_eq!(outcome.written, vec![claim_path(&other)]);
+    assert_quiet(&mut first, &mut cloud);
+    assert!(!cloud.live().contains_key(&claim_path(&public)));
+}
+
+#[test]
+fn such_a_deletion_is_asked_about_once_the_claim_is_no_longer_held() {
+    for unmark in [false, true] {
+        let (mut cloud, mut first, _, public, marked) = deleted_while_changed_here();
+        if unmark {
+            let chosen = BTreeSet::from([marked.claim_id.clone()]);
+            RagStore::open(first.root.path())
+                .expect("open store")
+                .remove_keep_here(&chosen)
+                .expect("unmark");
+        } else {
+            let mut changed = filed_under(&public, "tests/here");
+            changed.normalized_fact = "Said another way.".to_owned();
+            changed.digest = claim_digest(&changed);
+            first.write_claim(&changed);
+        }
+        let outcome = first.sync(&mut cloud);
+        assert!(outcome
+            .uploads
+            .iter()
+            .all(|upload| upload.path != claim_path(&public)));
+        assert_eq!(
+            asked(&first),
+            vec![CloudQuestionKind::DeletedInCloud],
+            "{unmark}"
+        );
+    }
+}
+
+/// A claim that must not travel is read again and nothing else changes.
+#[test]
+fn a_change_to_a_claim_withheld_here_is_read_again_and_not_applied() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let public = global('a', "Fine.");
+    first.write_claim(&public);
+    first.sync(&mut cloud);
+    second.sync(&mut cloud);
+    second.write_claim(&filed_under(&public, "tests/elsewhere"));
+    second.sync(&mut cloud);
+    let mut private = public.clone();
+    keep_back(&mut private);
+    first.write_claim(&private);
+    let path = claim_path(&public);
+    for _ in 0..2 {
+        assert_quiet(&mut first, &mut cloud);
+        assert_eq!(asked(&first), Vec::new());
+    }
+    let from = cloud_pull_from(first.root.path(), &first.state).expect("from");
+    assert_eq!(from, first.state.base[&path].version);
+}
+
+/// Every claim for all projects that was ever written, by its fact.
+fn copy_of(scenario: &Scenario, fact: &str) -> String {
+    let claims = scenario.claims();
+    let found = claims.iter().find(|claim| {
+        claim.collection_id == USER_ROOT_COLLECTION_ID && claim.normalized_fact == fact
+    });
+    found.expect("copy").claim_id.clone()
+}
+
+/// Removing the mark through a claim that is only held along releases that claim.
+#[test]
+fn releasing_a_later_or_an_earlier_scan_removes_the_marks_that_hold_it() {
+    use Step::{Mark, Scan};
+    for (steps, released) in [
+        (
+            [Scan(0, "one", X), Mark(Target::Copy), Scan(0, "one", Y)],
+            Y,
+        ),
+        (
+            [Scan(0, "one", X), Scan(0, "one", Y), Mark(Target::Copy)],
+            X,
+        ),
+    ] {
+        let mut scenario = Scenario::new();
+        for step in steps {
+            scenario.step(step);
+        }
+        let along = cloud_held_along(scenario.computer.root.path(), &scenario.computer.state)
+            .expect("held along");
+        let claims = scenario.claims();
+        assert!(
+            along.iter().all(|(id, _)| claims
+                .iter()
+                .any(|claim| claim.claim_id == *id && !crate::rag::is_retired(claim))),
+            "{released}: status lists current knowledge only"
+        );
+        let chosen = BTreeSet::from([copy_of(&scenario, released)]);
+        let unmarked = scenario.store().remove_keep_here(&chosen).expect("release");
+        assert!(!unmarked.removed.is_empty(), "{released}");
+        let held = cloud_held_along(scenario.computer.root.path(), &scenario.computer.state)
+            .expect("held along");
+        assert_eq!(held, Vec::new(), "{released}");
+        scenario.step(Step::Sync);
+        assert!(scenario.sent.contains(released), "{released}: not sent");
+    }
+}
+
+/// A first connection's question survives the syncs after it and its answer still applies.
+#[test]
+fn a_waiting_question_about_a_claim_with_the_text_of_a_marked_one_stays() {
+    let mut cloud = Cloud::default();
+    let (mut first, mut second) = (Computer::new(), Computer::new());
+    let public = global('a', "Said twice.");
+    first.write_claim(&filed_under(&public, "tests/there"));
+    first.sync(&mut cloud);
+    let here = filed_under(&public, "tests/here");
+    second.write_claim(&here);
+    second.write_claim(&marked_claim(USER_ROOT_COLLECTION_ID, 'b', "Said twice."));
+    second.sync(&mut cloud);
+    let path = claim_path(&public);
+    assert!(second.state.conflicts.contains_key(&path), "asked");
+    for _ in 0..2 {
+        assert_quiet(&mut second, &mut cloud);
+        assert!(second.state.conflicts.contains_key(&path), "still asked");
+    }
+    let answer = BTreeMap::from([(path.clone(), CloudDecision::KeepLocal)]);
+    let outcome = second.sync_with(&mut cloud, &answer, CloudPolicy::default());
+    assert_eq!(outcome.uploads.len(), 1);
+    assert!(cloud.live()[&path].contains("tests/here"));
+}
+
+/// A chain that ends in a confidential claim does not end in the file.
+#[test]
+fn an_export_holds_a_chain_whose_end_is_confidential() {
+    let computer = Computer::new();
+    let mut old = global('a', "Old.");
+    let mut middle = marked_claim(USER_ROOT_COLLECTION_ID, 'b', "Middle.");
+    let mut end = global('c', "End.");
+    end.visibility = RagVisibility::Confidential;
+    replace(&mut old, &mut middle);
+    replace(&mut middle, &mut end);
+    for claim in [&old, &middle, &end] {
+        computer.write_claim(claim);
+    }
+    let export = crate::bundle_store::prepare_export_bundle(
+        computer.root.path(),
+        BundleScope::AllPortable,
+        crate::portable::BundleLimits::default(),
+    )
+    .expect("export");
+    let path = claim_path(&old);
+    assert!(!export
+        .request
+        .entries
+        .iter()
+        .any(|entry| entry.relative_path == path));
+}
+
+/// An earlier version is found through its replacement, also when that file is gone.
+#[test]
+fn an_older_copy_is_held_when_the_replacing_scan_claim_is_gone() {
+    let computer = Computer::new();
+    let mut older = global('a', "Old words.");
+    older.status = AssertionStatus::Superseded;
+    older.replacement = Some(format!("claim-{}", "b".repeat(64)));
+    older.digest = claim_digest(&older);
+    let mut marked = marked_claim(USER_ROOT_COLLECTION_ID, 'c', "New words.");
+    marked.provenance.locator = format!(
+        ".hive/knowledge/Claims/{}/claim-{}.md",
+        project_id(),
+        "b".repeat(64)
+    );
+    marked.digest = claim_digest(&marked);
+    computer.write_claim(&older);
+    computer.write_claim(&marked);
+    let export = crate::bundle_store::prepare_export_bundle(
+        computer.root.path(),
+        BundleScope::AllPortable,
+        crate::portable::BundleLimits::default(),
+    )
+    .expect("export");
+    let path = claim_path(&older);
+    assert!(!export
+        .request
+        .entries
+        .iter()
+        .any(|entry| entry.relative_path == path));
 }
