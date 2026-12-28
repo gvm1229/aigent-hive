@@ -485,12 +485,35 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             self.assertIn(rule, flat)
         self.assertLessEqual(len(source.splitlines()), 120)
 
+    def test_orchestrator_checks_the_fit_before_it_starts_workers(self) -> None:
+        """OV170-462: no blind parallel work; a poor fit is advised against and asked once."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            body = " ".join((root / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
+            self.assertLess(body.index("**Check the fit first, also when the user calls this Skill by name.**"),
+                            body.index("## 2. What you do yourself"))
+            self.assertIn("start nothing yet: say that you advise against `orchestrator` here and why, then ask once", body)
+            self.assertIn("references/worker-sessions.md#fit-check", body)
+            details = (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8")
+            section = " ".join(details.split("## Fit check", 1)[1].split("\n## ", 1)[0].split())
+            for rule in (
+                "Judge this before `takeover`, a claim or a start",
+                "need no result of each other and do not rewrite the same code",
+                "the cap is a limit, not a goal",
+                "also while `autonomous-workflow` is active",
+                "Options: work in this one session (recommended); use `orchestrator` anyway",
+                "the user did not call this Skill, just work alone; ask nothing",
+                "are not asked again",
+            ):
+                self.assertIn(rule, section)
+
     def test_a_long_command_hands_over_to_one_independent_session(self) -> None:
         """OV170-458: automatic handover, a top-level session, and never two commanders at once."""
         for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
             body = " ".join((root / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
-            self.assertIn("After 3 compactions [hand command over](references/worker-sessions.md#handing-over-command) "
-                          "unasked, at a calm point, to a new independent session, never a side session of yours.", body)
+            self.assertIn("After 10 compactions [hand command over](references/worker-sessions.md#handing-over-command) "
+                          "unasked, at a calm point, to a new independent session, never a side session of yours; "
+                          "it archives the old ones.", body)
+            self.assertIn("reuse it; only a handover replaces it", body)
             self.assertIn("[time limit](references/worker-sessions.md#long-background-jobs)", body)
             details = (root / "orchestrator/references/worker-sessions.md").read_text(encoding="utf-8")
             jobs = " ".join(details.split("## Long background jobs", 1)[1].split("\n## ", 1)[0].split())
@@ -500,9 +523,12 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             steps = [
                 "Start the new session at the top level, not as a side session of yours",
                 "call `detach_session` with its ID",
-                'sends you "read" with its first three tasks, and waits',
+                "starts its own guide session",
+                'sends you "read" with its first three tasks',
                 'Answer "handed over"',
                 "runs `takeover` with `--previous-owner-ended`",
+                "Only when none is missing it tells the old guide session to stop",
+                "Then it archives the old guide session, the old command session",
             ]
             places = [section.index(step) for step in steps]
             self.assertEqual(places, sorted(places), root)
@@ -516,6 +542,11 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "Do not retry, word it differently or ask another session to do it",
                 "Hosts that cannot open a session of its own",
                 "never an approval",
+                "From the 8th on, start no new worker. From the 10th on, hand over",
+                "to tell, shown, answered, passed on",
+                "one that runs, waits for the user or has unsaved or unpushed work in its folder stays",
+                "never delete one, and leave sessions of other projects and other commanders alone",
+                "Hive cannot archive for them",
             ):
                 self.assertIn(rule, section)
 
@@ -751,8 +782,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             for rule in (
                 "Steps only the user can do (a login, a key, a check on another computer or app): never write that "
                 "guide here; it clutters this chat and your updates push it out of sight.",
-                "Keep one session titled `> USER HERE <` (brief line `hive-slot: read-only`) and reuse it, never a "
-                "second one.",
+                "Keep one session titled `> USER HERE <` (brief line `hive-slot: read-only`) and reuse it; "
+                "only a handover replaces it.",
                 "It writes the guide in easy steps, takes the user's results and passes them to you; it never has a "
                 "secret (key, token) pasted into chat.",
                 "Decisions and worker questions stay here.",

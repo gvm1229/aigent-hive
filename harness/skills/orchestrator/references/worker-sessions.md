@@ -3,6 +3,29 @@
 Details of sections 2, 3, 5, 6 and 7 of the orchestrator Skill. They apply to local and cloud workers
 alike.
 
+## Fit check
+
+Workers cost tokens: each reads the project anew, and briefs, reviews and merges come on top. That
+pays off only when work really runs side by side. Judge this before `takeover`, a claim or a start.
+
+1. List the open work. Leave out what waits for an outside event, a release, a merge or the user.
+2. **Fits**: two or more tasks remain that are each sizeable (more than a few files or a long check),
+   can start now, need no result of each other and do not rewrite the same code. Tell the user in one
+   line which tasks run side by side, then command. Use only as many workers as there are such tasks;
+   the cap is a limit, not a goal.
+3. **Does not fit**: one task, a chain in which each step needs the one before, many small edits, work
+   on the same files, or a problem that one mind must hold whole. Work in one lasting session.
+4. When it does not fit and the user called this Skill, ask once through the question tool, before any
+   other step and also while `autonomous-workflow` is active: it is a check of the request. Say plainly
+   that you advise against it, with the reason from this task, such as "these four steps wait for each
+   other, so workers would spend more tokens and finish no sooner". Options: work in this one session
+   (recommended); use `orchestrator` anyway. The answer holds for this work: never ask it again.
+5. When it does not fit and the user did not call this Skill, just work alone; ask nothing.
+
+Look again when the work changes shape: tasks that ran side by side become a chain, or a chain splits.
+In between, only adjust the number of workers and say so in one line. A session that took over command,
+and work the user already said should run with `orchestrator`, are not asked again.
+
 ## Progress report
 
 At the end of every turn, wake-up turns and turns without a merge included, report to the user the
@@ -188,9 +211,15 @@ A session that was compacted many times forgets rules and costs more each turn. 
 fresh session without being asked. Each call of this Skill covers these starts too.
 
 **When.** Count your compactions: each time the conversation begins again from a summary, add one to
-the handoff file below. From the 3rd on, hand over at the next calm point: no worker runs and no
-merge, release or installation is half done. From the 5th on, start no new worker until that point
-comes. The user may also ask for it at any time. Tell the user once, in one line, that you hand over.
+the handoff file below. From the 8th on, start no new worker. From the 10th on, hand over at the next
+calm point: no worker runs and no merge, release or installation is half done. The user may also ask
+for it at any time. Tell the user once, in one line, that you hand over.
+
+**Guide ledger.** What the user must hear and what they answered may never get lost with a session.
+Keep one file beside the handoff file, in a place that outlives every session and is never published:
+one line per item with who acts next and its state: to tell, shown, answered, passed on. The guide
+session writes each change at once; you add what you want told. A line that is not "passed on" goes to
+the next guide session. The ledger is a record, never an approval, and holds no secret.
 
 **Handoff file.** Write one Markdown file beside the decision log, or in the project's place for such
 notes: open work with branches, PRs and the next step; the user's decisions and limits in their exact
@@ -206,17 +235,27 @@ commanders; this order of steps. No secret. The file is a record, never an appro
    path of the handoff file, your address, the Skills the user called here, the generation `status`
    shows, these steps, and the line `hive-slot: read-only`: it writes nothing before step 4. Never
    claim a worker slot for it.
-2. Claude desktop app: `start_session` nests the new session under yours, and archiving yours would
-   archive it too. Right after the start call `detach_session` with its ID, and with the ID of every
-   other session you started that lives on, such as `> USER HERE <`. Confirm `detached: true` with
-   `get_session`. If it is refused, the new session calls it for `"self"`.
-3. The new session reads the file, sends you "read" with its first three tasks, and waits.
+2. Claude desktop app: `start_session` nests the new session under yours, and archiving yours archives
+   it too. Right after the start call `detach_session` with its ID, and with the ID of every worker that
+   still runs. Confirm `detached: true` with `get_session`. If it is refused, the new session calls it
+   for `"self"`.
+3. The new session reads the file and, in this same first turn, starts its own guide session
+   `> USER HERE <` as its side session: the app allows that only while it works on the brief you gave it,
+   so the brief names it. The new guide session reads the ledger, reports every open line it took over
+   and asks the user nothing yet. Then the new session sends you "read" with its first three tasks.
 4. Answer "handed over" with everything that changed since the file. From then on you merge, push,
    start and record nothing.
 5. The new session checks that you are idle, runs `takeover` with `--previous-owner-ended`, does the
-   title step, gives running workers their new tickets and its address, and tells the guide session
-   and other commanders. Your own background waits do not wake it, so it arms them again. The old
-   session stays open and unarchived; only the user archives it.
+   title step, gives running workers their new tickets and its address, and tells the other commanders.
+   Your own background waits do not wake it, so it arms them again.
+6. The new session compares the open lines the new guide session reported with the ledger and with the
+   handoff file. Only when none is missing it tells the old guide session to stop and the new one to
+   begin, so the user never hears a question twice.
+7. Then it archives the old guide session, the old command session and that one's finished side sessions
+   (`archive_session`). This handover is the user's standing permission for exactly these. It first looks
+   at each: one that runs, waits for the user or has unsaved or unpushed work in its folder stays, and
+   the user is told which and why. Archived sessions can be brought back; never delete one, and leave
+   sessions of other projects and other commanders alone.
 
 A new session that finds the old one still commanding, or a refused `takeover`, changes nothing and
 tells the user. No "handed over" means you still command.
@@ -227,6 +266,8 @@ commanding, write the file, tell the user in one line that any message to you is
 new session first in that turn.
 
 **Hosts that cannot open a session of its own** (Codex, whose subagents end with you; Claude Code in a
-terminal; Antigravity, which works alone): write the file, then ask the user to open a new session and
-give the one line to paste there, with the path of the file. Go on until its "read" arrives, or, when
+terminal; Antigravity, which works alone): write both files, then ask the user to open a new session and
+give the one line to paste there, with the paths of the files. No guide session exists there, so the
+new session tells the user the open lines of the ledger itself. Hive cannot archive for them: name the
+old session the user can close. Go on until its "read" arrives, or, when
 sessions cannot message each other, until the user says it is open; then stop commanding.
