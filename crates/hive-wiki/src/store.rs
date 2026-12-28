@@ -7842,6 +7842,8 @@ mod tests {
             )
             .expect("approved promotion")
             .promoted_claim;
+        // The stored shape of every approval made before this fix.
+        assert!(promoted.scan_metadata.is_none());
         (collection_id, reviewed, promoted)
     }
 
@@ -7905,6 +7907,39 @@ mod tests {
             .apply_reviewed_claims(&collection_id, &empty)
             .expect("rescan without the fact");
         assert_source_invalidated(&store, &promoted.claim_id);
+    }
+
+    #[test]
+    fn rescans_succeed_after_automatic_promotion_meets_an_approved_copy() {
+        let (_temporary, store) = store();
+        let first = tempfile::tempdir().expect("first root");
+        let second = tempfile::tempdir().expect("second root");
+        let (first_id, reviewed, approved) = approved_promotion(&store, first.path());
+        let inventory = scan_inventory(&[("README.md", b"first evidence\n")]);
+        let validated = validate_claims(&inventory, &[reviewed]).expect("same fact");
+        let mut registration = registration(second.path(), "ignored");
+        registration.aliases = vec!["second".to_owned()];
+        registration.reviewed_inventory_digest = Some(validated.inventory_digest.clone());
+        let second_id = store
+            .register_scanned_collection_atomic(registration, &validated)
+            .expect("second registration")
+            .collection
+            .collection_id;
+        let second_copy = store
+            .auto_promote_reviewed_scan_claims_atomic(&second_id)
+            .expect("automatic promotion onto the same key")
+            .promoted_claims
+            .remove(0);
+
+        let changed = scan_inventory(&[("README.md", b"second evidence\n")]);
+        let empty = validate_claims(&changed, &[]).expect("empty rescan");
+        for collection_id in [&first_id, &second_id] {
+            store
+                .apply_reviewed_claims(collection_id, &empty)
+                .expect("rescan after both promotions");
+        }
+        assert_source_invalidated(&store, &approved.claim_id);
+        assert_source_invalidated(&store, &second_copy.claim_id);
     }
 
     #[test]
